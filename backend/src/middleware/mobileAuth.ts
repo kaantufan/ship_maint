@@ -42,3 +42,22 @@ export async function authenticateMobile(req: Request, res: Response, next: Next
         res.status(500).json(mobileErrorBody('MOBILE_AUTH_UNAVAILABLE', 'Mobile authentication is unavailable'));
     }
 }
+
+export function requireMobileDomainWrite(req: Request, res: Response, next: NextFunction): void {
+    const mode = req.mobileAuth?.accountAccess?.mode;
+    if (mode === 'FULL') {
+        next();
+        return;
+    }
+    if (mode === 'READ_ONLY') {
+        res.status(403).json(mobileErrorBody(
+            'MOBILE_ACCOUNT_READ_ONLY',
+            'Mobile account is read-only; changes are unavailable',
+        ));
+        return;
+    }
+    res.status(403).json(mobileErrorBody(
+        'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        'Mobile account access is restricted',
+    ));
+}

@@ -19,6 +19,11 @@ function auth(role: UserRole): MobileAuthContext {
         } satisfies MobileAccessClaims,
         accessToken: 'access',
         authzFingerprint: 'a'.repeat(64),
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
         device: { id: DEVICE_ID, sessionId: SESSION_ID, userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
         user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.com', name: 'Crew', role, rank: null },
     };

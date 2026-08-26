@@ -187,6 +187,11 @@ describe('mobile auth service hostile boundaries', () => {
             claims: {} as MobileAuthContext['claims'],
             accessToken: 'access',
             authzFingerprint: 'a'.repeat(64),
+            accountAccess: {
+                state: 'ACTIVE', mode: 'FULL',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
             device: { id: DEVICE_ID, sessionId: '00000000-0000-4000-8000-000000000005', userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
             user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.com', name: 'Crew Member', role: UserRole.TECHNICIAN, rank: null },
         };
@@ -287,6 +292,7 @@ describe('mobile auth service hostile boundaries', () => {
             authzFingerprint: accessClaims.authzVersion,
         });
         await expect(service.authenticate(login.accessToken)).resolves.toMatchObject({
+            accountAccess: { state: 'ACTIVE', mode: 'FULL' },
             device: { id: DEVICE_ID, sessionId: login.deviceSessionId },
             user: { id: USER_ID, companyId: COMPANY_ID },
         });
@@ -883,6 +889,32 @@ describe('mobile auth service hostile boundaries', () => {
         }, Math.floor(NOW.getTime() / 1_000));
         await expect(ineligible.authenticate(validButIneligible)).rejects.toMatchObject({ code: 'MOBILE_AUTH_FAILED' });
     });
+
+    it.each([
+        ['READ_ONLY_GRACE', 401, 'MOBILE_AUTH_FAILED'],
+        ['SUSPENDED', 403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'],
+    ] as const)(
+        'does not activate existing access tokens for %s accounts before restricted-session rollout',
+        async (state, statusCode, code) => {
+            const passwordHash = await bcrypt.hash('password', 4);
+            const principal = accountGraph(passwordHash, state);
+            const service = managementService({ user: { findFirst: vi.fn().mockResolvedValue(principal) } }).service;
+            const token = service.tokenService.issueAccessToken({
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                email: principal.email,
+                role: principal.role,
+                deviceId: DEVICE_ID,
+                deviceSessionId: '00000000-0000-4000-8000-000000000005',
+                authzVersion: 'a'.repeat(64),
+            }, Math.floor(NOW.getTime() / 1_000));
+
+            await expect(service.authenticate(token)).rejects.toMatchObject({
+                statusCode,
+                code,
+            });
+        },
+    );
 
     it('revokes, updates and pushes only the authenticated current device', async () => {
         const { service, tx } = managementService();

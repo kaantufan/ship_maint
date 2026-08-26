@@ -24,7 +24,7 @@ import {
     MobileSyncRecoveryCommandSchema,
     MobileWorkOrderCommandSchema,
 } from '@neryth/shared/mobile';
-import { authenticateMobile, getMobileBearerToken, mobileErrorBody } from '../middleware/mobileAuth';
+import { authenticateMobile, getMobileBearerToken, mobileErrorBody, requireMobileDomainWrite } from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
@@ -266,7 +266,7 @@ router.post('/auth/logout', authenticateMobile, route(async (req, res) => {
 
 router.get('/me', authenticateMobile, route(async (req, res) => { res.json(await mobileAuthorizationService.getSnapshot(req.mobileAuth!, requestedMobileProtocolVersion(req))); }));
 
-router.post('/devices', authenticateMobile, route(async (req, res) => {
+router.post('/devices', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const body = exactObject(req.body, ['deviceId', 'deviceName', 'osVersion', 'appVersion', 'publicKey']);
     res.json(await mobileAuthService.registerCurrentDevice(req.mobileAuth!, {
         deviceId: requiredString(body, 'deviceId', 64), deviceName: requiredString(body, 'deviceName', 160),
@@ -283,7 +283,7 @@ router.delete('/devices/:deviceId', authenticateMobile, route(async (req, res) =
     res.json(result);
 }));
 
-router.put('/devices/:deviceId/push-token', authenticateMobile, route(async (req, res) => {
+router.put('/devices/:deviceId/push-token', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const parsed = MobilePushRegistrationSchema.safeParse(req.body);
     if (!parsed.success || parsed.data.deviceId !== req.params.deviceId) throw new MobileApiError(400, 'MOBILE_PUSH_REGISTRATION_INVALID', 'Push registration is invalid');
     assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
@@ -295,14 +295,14 @@ router.post('/bootstrap', authenticateMobile, route(async (req, res) => {
     res.json(await mobileAuthorizationService.bootstrap(req.mobileAuth!, requestContext(req), requestedMobileProtocolVersion(req)));
 }));
 
-router.post('/offline-lease/refresh', authenticateMobile, route(async (req, res) => {
+router.post('/offline-lease/refresh', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const body = exactObject(req.body, ['facilityId', 'requestedDays']);
     const requestedDays = body.requestedDays;
     if (requestedDays !== undefined && (typeof requestedDays !== 'number' || !Number.isInteger(requestedDays))) throw new MobileApiError(400, 'MOBILE_LEASE_DURATION_INVALID', 'requestedDays must be an integer');
     res.json(await mobileAuthorizationService.issueLease(req.mobileAuth!, requiredString(body, 'facilityId', 64), requestedDays as number | undefined, requestContext(req), requestedMobileProtocolVersion(req)));
 }));
 
-router.post('/field/requests', authenticateMobile, route(async (req, res) => {
+router.post('/field/requests', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const parsed = MobileFieldRequestCreateSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_REQUEST_INVALID', 'Field request is invalid');
     assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
@@ -375,7 +375,7 @@ router.get('/field/work-orders/:workOrderId', authenticateMobile, route(async (r
     ));
 }));
 
-router.post('/field/work-orders/:workOrderId/commands', authenticateMobile, route(async (req, res) => {
+router.post('/field/work-orders/:workOrderId/commands', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const parsed = MobileWorkOrderCommandSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_WORK_COMMAND_INVALID', 'Work-order command is invalid');
     assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
@@ -393,7 +393,7 @@ router.get('/field/inbox', authenticateMobile, route(async (req, res) => {
     res.json(await mobileFieldOperationsService.getInbox(req.mobileAuth!, parsed.data));
 }));
 
-router.post('/field/sync-operations/:operationId/recovery', authenticateMobile, route(async (req, res) => {
+router.post('/field/sync-operations/:operationId/recovery', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const parsed = MobileSyncRecoveryCommandSchema.safeParse(req.body);
     const operationId = requiredUuid(req.params.operationId, 'MOBILE_RECOVERY_COMMAND_INVALID', 'Recovery operation ID is invalid');
     if (!parsed.success || parsed.data.operationId !== operationId) {
@@ -417,7 +417,7 @@ router.post('/deep-links/authorize', authenticateMobile, route(async (req, res) 
     res.json(await mobileFieldOperationsService.authorizeDeepLink(req.mobileAuth!, parsed.data));
 }));
 
-router.post('/sync/batches', authenticateMobile, route(async (req, res) => {
+router.post('/sync/batches', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const parsed = MobileSyncBatchRequestSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_BATCH_INVALID', 'Mobile sync batch is invalid');
     assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
@@ -440,7 +440,7 @@ router.get('/sync/changes', authenticateMobile, route(async (req, res) => {
     res.json(await mobileSyncService.getChanges(req.mobileAuth!, facilityId, parsed.data, requestedMobileProtocolVersion(req)));
 }));
 
-router.post('/attachments/init', authenticateMobile, route(async (req, res) => {
+router.post('/attachments/init', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     const protocolVersion = requiredAttachmentProtocolVersion(req);
     const parsed = MobileAttachmentInitRequestSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment initialization request is invalid');
@@ -448,7 +448,7 @@ router.post('/attachments/init', authenticateMobile, route(async (req, res) => {
     res.status(201).json(await mobileAttachmentService.init(req.mobileAuth!, parsed.data, requestContext(req)));
 }));
 
-router.post('/attachments/:attachmentId/complete', authenticateMobile, route(async (req, res) => {
+router.post('/attachments/:attachmentId/complete', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     requiredAttachmentProtocolVersion(req);
     const attachmentId = requiredUuid(req.params.attachmentId, 'MOBILE_ATTACHMENT_INVALID', 'Attachment ID is invalid');
     const parsed = MobileAttachmentCompleteRequestSchema.safeParse(req.body);
@@ -458,7 +458,7 @@ router.post('/attachments/:attachmentId/complete', authenticateMobile, route(asy
     res.json(await mobileAttachmentService.complete(req.mobileAuth!, attachmentId, parsed.data, requestContext(req)));
 }));
 
-router.delete('/attachments/:attachmentId', authenticateMobile, route(async (req, res) => {
+router.delete('/attachments/:attachmentId', authenticateMobile, requireMobileDomainWrite, route(async (req, res) => {
     requiredAttachmentProtocolVersion(req);
     const attachmentId = requiredUuid(req.params.attachmentId, 'MOBILE_ATTACHMENT_INVALID', 'Attachment ID is invalid');
     res.json(await mobileAttachmentService.cancel(req.mobileAuth!, attachmentId));

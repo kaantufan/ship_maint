@@ -191,6 +191,11 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             claims: {} as never,
             accessToken: 'disposable-hostile-access-token',
             authzFingerprint,
+            accountAccess: {
+                state: 'ACTIVE', mode: 'FULL',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
             device: { id: deviceId, sessionId, userId, companyId: environment.companyId, platform: 'IOS' },
             user: {
                 id: userId,

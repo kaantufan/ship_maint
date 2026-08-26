@@ -19,6 +19,11 @@ function auth(): MobileAuthContext {
         claims: {} as never,
         accessToken: 'access-token',
         authzFingerprint: 'a'.repeat(64),
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
         device: {
             id: ids.device,
             sessionId: ids.session,

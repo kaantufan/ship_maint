@@ -29,6 +29,11 @@ function context(role: UserRole = UserRole.TECHNICIAN): MobileAuthContext {
         claims: {} as never,
         accessToken: 'access',
         authzFingerprint: FINGERPRINT,
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
         device: { id: ids.device, sessionId: ids.session, userId: ids.user, companyId: ids.company, platform: 'IOS' },
         user: { id: ids.user, companyId: ids.company, email: 'crew@example.com', name: 'Crew', role, rank: null },
     };

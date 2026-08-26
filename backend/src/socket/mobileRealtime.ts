@@ -62,6 +62,7 @@ function safePrincipal(auth: MobileAuthContext): StoredMobilePrincipal {
         claims: auth.claims,
         accessToken: '',
         authzFingerprint: auth.authzFingerprint,
+        accountAccess: auth.accountAccess,
         device: { ...auth.device },
         user: { ...auth.user },
     };

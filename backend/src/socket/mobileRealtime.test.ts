@@ -17,6 +17,11 @@ function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContex
     const value: MobileAuthContext = {
         accessToken: 'mobile-access-token',
         authzFingerprint: 'authz-v1',
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
         claims: {
             type: 'mobile_access',
             clientType: 'MOBILE',

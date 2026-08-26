@@ -358,6 +358,11 @@ if (!integrationConfigured) {
                 claims: {} as never,
                 accessToken: 'bounded-test-access-token',
                 authzFingerprint: fingerprint,
+                accountAccess: {
+                    state: 'ACTIVE', mode: 'FULL',
+                    dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                    support: { email: null, url: null }, checkoutEnabled: false,
+                },
                 device: { id: deviceId, sessionId, userId: technician.id, companyId: companyIds[0], platform: 'IOS' },
                 user: { ...technician, rank: null },
             };

@@ -77,6 +77,7 @@ export type MobileAuthContext = {
     claims: MobileAccessClaims;
     accessToken: string;
     authzFingerprint: string;
+    accountAccess: MobileAccountAccess;
     device: { id: string; sessionId: string; userId: string; companyId: string; platform: string };
     user: { id: string; companyId: string; email: string; name: string; role: UserRole; rank: MobileRank };
 };
@@ -676,6 +677,10 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(claims.companyId);
         const user = await currentUser(db, claims.userId);
         assertEligibleUser(user);
+        const accountAccess = accountAccessFor(user);
+        if (accountAccess.mode !== 'FULL') {
+            throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
+        }
         assertMobileAccessEnabled(user);
         const authzFingerprint = buildUserAuthorizationVersion(user);
         if (!safeEqual(claims.authzVersion, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again');
@@ -684,7 +689,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             select: { id: true, sessionId: true, userId: true, companyId: true, platform: true, authzFingerprint: true },
         });
         if (!device?.sessionId || !device.authzFingerprint || !safeEqual(device.authzFingerprint, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
-        return { claims, accessToken, authzFingerprint, device: { id: device.id, sessionId: device.sessionId, userId: device.userId, companyId: device.companyId, platform: device.platform }, user: { id: user.id, companyId: user.companyId, email: user.email, name: user.name, role: user.role, rank: user.rank } };
+        return { claims, accessToken, authzFingerprint, accountAccess, device: { id: device.id, sessionId: device.sessionId, userId: device.userId, companyId: device.companyId, platform: device.platform }, user: { id: user.id, companyId: user.companyId, email: user.email, name: user.name, role: user.role, rank: user.rank } };
     }
 
     async function refresh(refreshToken: string, context: RequestContext) {

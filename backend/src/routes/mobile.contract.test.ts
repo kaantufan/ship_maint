@@ -36,7 +36,29 @@ type RouteLayer = {
 };
 type InspectableRouter = { stack: RouteLayer[] };
 
-function mobileAuth(): MobileAuthContext {
+function accountAccess(mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL') {
+    if (mode === 'READ_ONLY') {
+        return {
+            state: 'READ_ONLY_GRACE' as const, mode,
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+            support: { email: null, url: null }, checkoutEnabled: false as const,
+        };
+    }
+    if (mode === 'BLOCKED') {
+        return {
+            state: 'SUSPENDED' as const, mode,
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false as const,
+        };
+    }
+    return {
+        state: 'ACTIVE' as const, mode,
+        dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+        support: { email: null, url: null }, checkoutEnabled: false as const,
+    };
+}
+
+function mobileAuth(mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL'): MobileAuthContext {
     return {
         claims: {
             type: 'mobile_access', clientType: 'MOBILE', companyId: 'company-1', userId: 'user-1',
@@ -45,6 +67,7 @@ function mobileAuth(): MobileAuthContext {
         },
         accessToken: 'access-token',
         authzFingerprint: 'a'.repeat(64),
+        accountAccess: accountAccess(mode),
         device: { id: 'device-1', sessionId: 'session-1', userId: 'user-1', companyId: 'company-1', platform: 'IOS' },
         user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
     };
@@ -624,6 +647,7 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileFieldOperationsService, 'createRequest').mockResolvedValue({} as never),
             vi.spyOn(mobileFieldOperationsService, 'commandWorkOrder').mockResolvedValue({} as never),
             vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation').mockResolvedValue({} as never),
+            vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'complete').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'cancel').mockResolvedValue({} as never),
@@ -639,6 +663,7 @@ describe('mobile route contract', () => {
             ['POST', '/field/requests', fixture.request],
             ['POST', `/field/work-orders/${fixture.recordId}/commands`, fixture.command],
             ['POST', `/field/sync-operations/${fixture.operationId}/recovery`, fixture.recovery],
+            ['POST', '/sync/batches', syncBatchRequest(2)],
             ['POST', '/attachments/init', fixture.attachment],
             ['POST', `/attachments/${fixture.operationId}/complete`, {
                 attachmentId: fixture.operationId, uploadId: 'upload-1', parts: [{ partNumber: 1, etag: 'etag-1' }],
@@ -657,6 +682,113 @@ describe('mobile route contract', () => {
         }
         expect(authenticate).toHaveBeenCalledTimes(cases.length);
         for (const serviceSpy of serviceSpies) expect(serviceSpy).toHaveBeenCalledOnce();
+    });
+
+    it('rejects every guarded domain mutation for read-only accounts before domain or provider work', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth('READ_ONLY'));
+        const serviceSpies = [
+            vi.spyOn(mobileAuthService, 'registerCurrentDevice').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthService, 'registerPushToken').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'createRequest').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'commandWorkOrder').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation').mockResolvedValue({} as never),
+            vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'complete').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'cancel').mockResolvedValue({} as never),
+        ];
+        const baseUrl = await startMountedMobileRouter();
+        const fixture = protocolMutationFixtures(2);
+        const headers = authenticatedHeaders(2);
+        const cases: Array<[string, string, unknown?]> = [
+            ['POST', '/devices', {}],
+            ['PUT', `/devices/${fixture.deviceId}/push-token`, {}],
+            ['POST', '/offline-lease/refresh', {}],
+            ['POST', '/field/requests', {}],
+            ['POST', `/field/work-orders/${fixture.recordId}/commands`, {}],
+            ['POST', `/field/sync-operations/${fixture.operationId}/recovery`, {}],
+            ['POST', '/sync/batches', {}],
+            ['POST', '/attachments/init', {}],
+            ['POST', `/attachments/${fixture.operationId}/complete`, {}],
+            ['DELETE', `/attachments/${fixture.operationId}`],
+        ];
+
+        for (const [method, routePath, body] of cases) {
+            const result = await fetch(`${baseUrl}${routePath}`, {
+                method,
+                headers,
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            });
+            expect(result.status, `${method} ${routePath}`).toBe(403);
+            await expect(result.json()).resolves.toEqual({
+                error: {
+                    code: 'MOBILE_ACCOUNT_READ_ONLY',
+                    message: 'Mobile account is read-only; changes are unavailable',
+                },
+            });
+        }
+        expect(authenticate).toHaveBeenCalledTimes(cases.length);
+        for (const serviceSpy of serviceSpies) expect(serviceSpy).not.toHaveBeenCalled();
+    });
+
+    it('fails guarded routes closed for blocked or missing account policy', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate')
+            .mockResolvedValueOnce(mobileAuth('BLOCKED'))
+            .mockResolvedValueOnce({ ...mobileAuth(), accountAccess: undefined } as unknown as MobileAuthContext);
+        const register = vi.spyOn(mobileAuthService, 'registerCurrentDevice').mockResolvedValue({} as never);
+        const baseUrl = await startMountedMobileRouter();
+
+        for (const expectedCall of [1, 2]) {
+            const result = await fetch(`${baseUrl}/devices`, {
+                method: 'POST', headers: authenticatedHeaders(2), body: '{}',
+            });
+            expect(result.status).toBe(403);
+            await expect(result.json()).resolves.toEqual({
+                error: {
+                    code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+                    message: 'Mobile account access is restricted',
+                },
+            });
+            expect(authenticate).toHaveBeenCalledTimes(expectedCall);
+        }
+        expect(register).not.toHaveBeenCalled();
+    });
+
+    it('keeps read-only-safe reads, authorization and self-service routes reachable', async () => {
+        const auth = mobileAuth('READ_ONLY');
+        vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const serviceSpies = [
+            vi.spyOn(mobileAuthService, 'revokeDevice').mockResolvedValue({ revoked: true }),
+            vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({ leases: [] } as never),
+            vi.spyOn(mobileFieldOperationsService, 'authorizeQr').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'authorizeDeepLink').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+        ];
+        const baseUrl = await startMountedMobileRouter();
+        const fixture = protocolMutationFixtures(2);
+        const headers = authenticatedHeaders(2);
+        const cases: Array<[string, string, unknown?]> = [
+            ['POST', '/auth/logout', {}],
+            ['DELETE', '/devices/device-1'],
+            ['GET', '/me'],
+            ['POST', '/bootstrap', {}],
+            ['POST', '/field/qr/authorize', fixture.qr],
+            ['POST', '/deep-links/authorize', fixture.deepLink],
+            ['POST', '/privacy/deletion-requests', fixture.deletion],
+        ];
+
+        for (const [method, routePath, body] of cases) {
+            const result = await fetch(`${baseUrl}${routePath}`, {
+                method,
+                headers,
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            });
+            expect(result.status, `${method} ${routePath}`).toBeLessThan(300);
+        }
+        expect(serviceSpies[0]).toHaveBeenCalledTimes(2);
+        for (const serviceSpy of serviceSpies.slice(1)) expect(serviceSpy).toHaveBeenCalledOnce();
     });
 
     it('binds every protocol-bearing request body to its header before service work over real HTTP', async () => {

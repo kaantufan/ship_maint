@@ -9,7 +9,7 @@ vi.mock('../services/mobileAuthService', async () => {
 });
 
 import { MobileApiError } from '../services/mobileAuthService';
-import { authenticateMobile, getMobileBearerToken, resolveMobileAuth } from './mobileAuth';
+import { authenticateMobile, getMobileBearerToken, requireMobileDomainWrite, resolveMobileAuth } from './mobileAuth';
 
 function response() {
   const result = { status: vi.fn(), json: vi.fn() };
@@ -39,6 +39,11 @@ describe('mobile authentication middleware', () => {
     const context = {
       accessToken: 'new-token',
       authzFingerprint: 'authz-1',
+      accountAccess: {
+        state: 'ACTIVE', mode: 'FULL',
+        dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+        support: { email: null, url: null }, checkoutEnabled: false,
+      },
       user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: 'TECHNICIAN', rank: null },
     };
     mocks.authenticate.mockResolvedValue(context);
@@ -69,10 +74,84 @@ describe('mobile authentication middleware', () => {
     mocks.authenticate.mockResolvedValue({
       accessToken: 'token',
       authzFingerprint: 'authz-1',
+      accountAccess: {
+        state: 'ACTIVE', mode: 'FULL',
+        dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+        support: { email: null, url: null }, checkoutEnabled: false,
+      },
       user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: 'TECHNICIAN', rank: null },
     });
     const next = vi.fn() as NextFunction;
     await authenticateMobile({ headers: { authorization: 'Bearer token' } } as Request, response() as unknown as Response, next);
     expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows domain writes only for an authenticated full-access account', () => {
+    const next = vi.fn() as NextFunction;
+    const res = response();
+    const req = {
+      mobileAuth: {
+        accountAccess: {
+          state: 'ACTIVE', mode: 'FULL',
+          dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+          support: { email: null, url: null }, checkoutEnabled: false,
+        },
+      },
+    } as unknown as Request;
+
+    requireMobileDomainWrite(req, res as unknown as Response, next);
+
+    expect(next).toHaveBeenCalledOnce();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('returns the canonical read-only denial without reaching domain work', () => {
+    const next = vi.fn() as NextFunction;
+    const res = response();
+    const req = {
+      mobileAuth: {
+        accountAccess: {
+          state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+          dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+          support: { email: null, url: null }, checkoutEnabled: false,
+        },
+      },
+    } as unknown as Request;
+
+    requireMobileDomainWrite(req, res as unknown as Response, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      error: {
+        code: 'MOBILE_ACCOUNT_READ_ONLY',
+        message: 'Mobile account is read-only; changes are unavailable',
+      },
+    });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['blocked', {
+      accountAccess: {
+        state: 'SUSPENDED', mode: 'BLOCKED',
+        dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+        support: { email: null, url: null }, checkoutEnabled: false,
+      },
+    }],
+    ['missing policy', {}],
+  ])('fails closed for %s account access', (_label, mobileAuth) => {
+    const next = vi.fn() as NextFunction;
+    const res = response();
+
+    requireMobileDomainWrite({ mobileAuth } as unknown as Request, res as unknown as Response, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      error: {
+        code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        message: 'Mobile account access is restricted',
+      },
+    });
+    expect(next).not.toHaveBeenCalled();
   });
 });
