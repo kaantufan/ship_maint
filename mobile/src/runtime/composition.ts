@@ -664,6 +664,18 @@ export class ProductionMobileRuntime {
         (refreshToken) => this.requestSessionRefresh(refreshToken),
         ACTIVE_REFRESH_TOKEN_KEY,
       );
+      if (!this.snapshot.online) {
+        this.publish({
+          phase: 'LOCKED_OFFLINE',
+          online: false,
+          principal: null,
+          accountAccess: null,
+          accountAccessRevision: null,
+          writeAuthority: 'UNKNOWN',
+          errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+        });
+        return;
+      }
       await this.session.refresh();
       await this.loadAuthoritativeSession();
       this.bindAuthoritySession(this.session);

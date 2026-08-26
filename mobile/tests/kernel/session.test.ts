@@ -291,26 +291,28 @@ describe('mobile token session', () => {
     expect(refreshRequest).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps an ordinary transport outage retryable without clearing live authority', async () => {
+  it.each([
+    ['public constructor', () => new MobilePublicAuthTransportError('NOT_DISPATCHED')],
+    ['plain structural object', () => Object.assign(new Error('forged pre-dispatch'), {
+      code: 'MOBILE_TRANSPORT_UNAVAILABLE', requestDispatchState: 'NOT_DISPATCHED',
+    })],
+  ])('treats forged NOT_DISPATCHED provenance from a %s as terminal', async (_label, createError) => {
     let stored = '';
     const store = {
       get: jest.fn(async () => stored || null),
       set: jest.fn(async (_name: string, value: string) => { stored = value; }),
       remove: jest.fn(),
     };
-    const transport = new MobilePublicAuthTransportError('NOT_DISPATCHED');
-    const refreshRequest = jest.fn()
-      .mockRejectedValueOnce(transport)
-      .mockResolvedValueOnce(refreshV2('recovered'));
+    const transport = createError();
+    const refreshRequest = jest.fn(async () => { throw transport; });
     const session = new MemoryAccessSession(scope, store, refreshRequest);
     await session.publishLogin(loginV2('old'));
 
-    await expect(session.refresh()).rejects.toBe(transport);
-    expect(session.currentState()).toBe('AUTHENTICATED');
-    expect(session.currentAccessToken()).toBe('access-old');
-    expect(session.currentAccountAccess()).toEqual(fullAccess);
-    await expect(session.refresh()).resolves.toBe('access-recovered');
-    expect(refreshRequest).toHaveBeenCalledTimes(2);
+    await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
+    expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    expect(session.currentAccessToken()).toBeNull();
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(refreshRequest).toHaveBeenCalledTimes(1);
   });
 
   it('treats a real refresh HTTP 200 body timeout as terminal ambiguity without leaking body details', async () => {

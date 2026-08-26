@@ -5,6 +5,7 @@ import {
   type MobileRefreshV2Response,
 } from '@neryth/shared/mobile';
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
+import { isRetryablePreDispatchTransportError } from '@/runtime/authGateway';
 
 type MobileSessionLoginResponse = Extract<MobileLoginV2Response, { outcome: 'SESSION' }>;
 type MobileSessionAccountAccess = MobileSessionLoginResponse['accountAccess'];
@@ -24,9 +25,7 @@ function isExplicitRefreshRejection(error: unknown): error is { status: number; 
 }
 
 function isOrdinaryTransportOutage(error: unknown): boolean {
-  return Boolean(error && typeof error === 'object'
-    && (error as { code?: unknown }).code === 'MOBILE_TRANSPORT_UNAVAILABLE'
-    && (error as { requestDispatchState?: unknown }).requestDispatchState === 'NOT_DISPATCHED');
+  return isRetryablePreDispatchTransportError(error);
 }
 
 export class MemoryAccessSession {

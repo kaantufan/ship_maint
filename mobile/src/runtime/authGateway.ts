@@ -26,11 +26,28 @@ export const MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS = 60_000;
 
 export type MobileRequestDispatchState = 'NOT_DISPATCHED' | 'DISPATCHED';
 
+const RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS = new WeakSet<object>();
+
 export class MobilePublicAuthTransportError extends MobileTransportError {
   constructor(public readonly requestDispatchState: MobileRequestDispatchState) {
     super();
     this.name = 'MobilePublicAuthTransportError';
   }
+}
+
+function createPublicAuthTransportError(
+  requestDispatchState: MobileRequestDispatchState,
+): MobilePublicAuthTransportError {
+  const error = new MobilePublicAuthTransportError(requestDispatchState);
+  if (requestDispatchState === 'NOT_DISPATCHED') {
+    RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS.add(error);
+  }
+  return error;
+}
+
+export function isRetryablePreDispatchTransportError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object'
+    && RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS.has(error));
 }
 
 function parsePublicProtocolBoundary<T>(schema: { parse(value: unknown): T }, value: unknown): T {
@@ -87,7 +104,7 @@ export class MobilePublicAuthGateway {
     const abortFromCaller = () => failBoundary(new MobileRequestAbortedError());
     callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeout = setTimeout(() => failBoundary(
-      new MobilePublicAuthTransportError(dispatch.started ? 'DISPATCHED' : 'NOT_DISPATCHED'),
+      createPublicAuthTransportError(dispatch.started ? 'DISPATCHED' : 'NOT_DISPATCHED'),
     ), this.timeoutMs);
     try {
       return await Promise.race([task(controller.signal), cancellationBoundary]);
@@ -124,7 +141,7 @@ export class MobilePublicAuthGateway {
       });
     } catch {
       throwIfPublicAuthAborted(signal);
-      throw new MobilePublicAuthTransportError('DISPATCHED');
+      throw createPublicAuthTransportError('DISPATCHED');
     }
     throwIfPublicAuthAborted(signal);
     assertCurrentMobileContract(response);

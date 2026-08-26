@@ -13,7 +13,7 @@ import {
 import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY, loadActiveVaultSlot } from '@/runtime/sessionLocator';
 import { MemoryAccessSession } from '@/auth/session';
-import { MobilePublicAuthTransportError } from '@/runtime/authGateway';
+import { MobilePublicAuthGateway } from '@/runtime/authGateway';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
 
@@ -1348,17 +1348,24 @@ describe('production mobile runtime cold start', () => {
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: '10000000-0000-4000-8000-000000000001' })],
     ]);
-    const fixture = dependencies({
-      secrets,
-      refresh: async () => { throw new MobilePublicAuthTransportError('NOT_DISPATCHED'); },
+    const fixture = dependencies({ secrets });
+    const fetcher = jest.fn(async () => { throw new Error('fetch must not be dispatched while known offline'); });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch),
     });
-    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    runtime.setOnline(false);
     const firstStart = runtime.start();
     const concurrentStart = runtime.start();
     expect(concurrentStart).toBe(firstStart);
     await Promise.all([firstStart, concurrentStart]);
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'LOCKED_OFFLINE', online: false, principal: null, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+      slot: '10000000-0000-4000-8000-000000000001', offlineDeny: null,
     });
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
