@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
-import { classifyMobileAccountAccess } from '../services/mobileAccountAccessService';
+import {
+    classifyMobileAccountAccess,
+    type MobileAccountAccessCompany,
+    type MobileAccountAccessSubscription,
+} from '../services/mobileAccountAccessService';
 import {
     assertNativeChangeEventOperationIds,
     readNativeChangeEventsForRun,
@@ -51,6 +55,143 @@ function execute(change: NodeJS.ProcessEnv) {
     return executeMode('create', change);
 }
 
+type PaidAccountContract = {
+    companyMirror: Pick<MobileAccountAccessCompany,
+        'isActive' | 'status' | 'subscriptionStartDate' | 'subscriptionEndDate' | 'trialEndsAt' | 'suspendedAt'> & {
+            isActive: true;
+            status: 'active';
+            subscriptionStartDate: Date;
+            subscriptionEndDate: Date;
+            trialEndsAt: null;
+            suspendedAt: null;
+        };
+    subscription: MobileAccountAccessSubscription & {
+        id: string;
+        companyId: string;
+        planCode: 'enterprise';
+        status: 'ACTIVE';
+        source: 'ADMIN';
+        provider: 'MANUAL';
+        startedAt: Date;
+        trialStartedAt: null;
+        trialEndsAt: null;
+        readOnlyEndsAt: null;
+        currentPeriodStart: Date;
+        currentPeriodEnd: Date;
+        cancelAtPeriodEnd: false;
+        canceledAt: null;
+        endedAt: null;
+        version: 1;
+    };
+    receipt: { subscriptionId: string; status: 'ACTIVE'; source: 'ADMIN' };
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+    const actual = Object.keys(value).sort();
+    const expected = [...keys].sort();
+    return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+}
+
+function parseIsoDate(value: unknown): Date | null {
+    if (typeof value !== 'string') return null;
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString() === value ? parsed : null;
+}
+
+function parsePaidAccountContract(stdout: string, expectedCompanyId: string): PaidAccountContract {
+    let value: unknown;
+    try {
+        value = JSON.parse(stdout);
+    } catch {
+        throw new Error('Paid account fixture contract is malformed');
+    }
+    if (!isRecord(value)
+        || !hasExactKeys(value, ['companyMirror', 'subscription', 'receipt'])
+        || !isRecord(value.companyMirror)
+        || !hasExactKeys(value.companyMirror, [
+            'isActive', 'status', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'suspendedAt',
+        ])
+        || value.companyMirror.isActive !== true
+        || value.companyMirror.status !== 'active'
+        || value.companyMirror.trialEndsAt !== null
+        || value.companyMirror.suspendedAt !== null
+        || !isRecord(value.subscription)
+        || !hasExactKeys(value.subscription, [
+            'id', 'companyId', 'planCode', 'status', 'source', 'provider', 'startedAt', 'trialStartedAt',
+            'trialEndsAt', 'readOnlyEndsAt', 'currentPeriodStart', 'currentPeriodEnd', 'cancelAtPeriodEnd',
+            'canceledAt', 'endedAt', 'version',
+        ])
+        || typeof value.subscription.id !== 'string'
+        || value.subscription.id.length === 0
+        || value.subscription.companyId !== expectedCompanyId
+        || value.subscription.planCode !== 'enterprise'
+        || value.subscription.status !== 'ACTIVE'
+        || value.subscription.source !== 'ADMIN'
+        || value.subscription.provider !== 'MANUAL'
+        || value.subscription.trialStartedAt !== null
+        || value.subscription.trialEndsAt !== null
+        || value.subscription.readOnlyEndsAt !== null
+        || value.subscription.cancelAtPeriodEnd !== false
+        || value.subscription.canceledAt !== null
+        || value.subscription.endedAt !== null
+        || value.subscription.version !== 1
+        || !isRecord(value.receipt)
+        || !hasExactKeys(value.receipt, ['subscriptionId', 'status', 'source'])
+        || value.receipt.subscriptionId !== value.subscription.id
+        || value.receipt.status !== value.subscription.status
+        || value.receipt.source !== value.subscription.source) {
+        throw new Error('Paid account fixture contract is malformed');
+    }
+    const subscriptionStartDate = parseIsoDate(value.companyMirror.subscriptionStartDate);
+    const subscriptionEndDate = parseIsoDate(value.companyMirror.subscriptionEndDate);
+    const startedAt = parseIsoDate(value.subscription.startedAt);
+    const currentPeriodStart = parseIsoDate(value.subscription.currentPeriodStart);
+    const currentPeriodEnd = parseIsoDate(value.subscription.currentPeriodEnd);
+    if (!subscriptionStartDate || !subscriptionEndDate || !startedAt || !currentPeriodStart || !currentPeriodEnd
+        || subscriptionStartDate.getTime() !== startedAt.getTime()
+        || startedAt.getTime() !== currentPeriodStart.getTime()
+        || subscriptionEndDate.getTime() !== currentPeriodEnd.getTime()) {
+        throw new Error('Paid account fixture contract is malformed');
+    }
+    return {
+        companyMirror: {
+            isActive: true,
+            status: 'active',
+            subscriptionStartDate,
+            subscriptionEndDate,
+            trialEndsAt: null,
+            suspendedAt: null,
+        },
+        subscription: {
+            id: value.subscription.id,
+            companyId: expectedCompanyId,
+            planCode: 'enterprise',
+            status: 'ACTIVE',
+            source: 'ADMIN',
+            provider: 'MANUAL',
+            startedAt,
+            trialStartedAt: null,
+            trialEndsAt: null,
+            readOnlyEndsAt: null,
+            currentPeriodStart,
+            currentPeriodEnd,
+            cancelAtPeriodEnd: false,
+            canceledAt: null,
+            endedAt: null,
+            version: 1,
+        },
+        receipt: {
+            subscriptionId: value.subscription.id,
+            status: 'ACTIVE',
+            source: 'ADMIN',
+        },
+    };
+}
+
 describe('mobile E2E fixture environment contract', () => {
     it('builds a deterministic paid account graph that the mobile authority classifies as FULL', () => {
         const runNonce = 'a'.repeat(32);
@@ -61,11 +202,9 @@ describe('mobile E2E fixture environment contract', () => {
         expect(firstRun.status).toBe(0);
         expect(firstRun.stderr).toBe('');
         expect(secondRun.stdout).toBe(firstRun.stdout);
-        const first = JSON.parse(firstRun.stdout) as {
-            companyMirror: Record<string, unknown>;
-            subscription: Record<string, unknown> & { id: string };
-            receipt: Record<string, unknown>;
-        };
+        const first = parsePaidAccountContract(firstRun.stdout, companyId);
+        expect(() => parsePaidAccountContract('{"companyMirror":{}}', companyId))
+            .toThrow('Paid account fixture contract is malformed');
         expect(first.receipt).toEqual({
             subscriptionId: first.subscription.id,
             status: 'ACTIVE',
@@ -82,28 +221,28 @@ describe('mobile E2E fixture environment contract', () => {
             canceledAt: null,
             endedAt: null,
         });
-        const date = (value: unknown) => typeof value === 'string' ? new Date(value) : value;
         expect(classifyMobileAccountAccess({
             now: new Date('2026-08-26T00:00:00.000Z'),
             subscription: {
-                ...first.subscription,
-                startedAt: date(first.subscription.startedAt),
-                trialStartedAt: date(first.subscription.trialStartedAt),
-                trialEndsAt: date(first.subscription.trialEndsAt),
-                readOnlyEndsAt: date(first.subscription.readOnlyEndsAt),
-                currentPeriodStart: date(first.subscription.currentPeriodStart),
-                currentPeriodEnd: date(first.subscription.currentPeriodEnd),
-                canceledAt: date(first.subscription.canceledAt),
-                endedAt: date(first.subscription.endedAt),
+                companyId: first.subscription.companyId,
+                status: first.subscription.status,
+                source: first.subscription.source,
+                trialStartedAt: first.subscription.trialStartedAt,
+                trialEndsAt: first.subscription.trialEndsAt,
+                readOnlyEndsAt: first.subscription.readOnlyEndsAt,
+                currentPeriodEnd: first.subscription.currentPeriodEnd,
+                canceledAt: first.subscription.canceledAt,
+                endedAt: first.subscription.endedAt,
             },
             enrollment: null,
             company: {
                 id: companyId,
-                ...first.companyMirror,
-                subscriptionStartDate: date(first.companyMirror.subscriptionStartDate),
-                subscriptionEndDate: date(first.companyMirror.subscriptionEndDate),
-                trialEndsAt: date(first.companyMirror.trialEndsAt),
-                suspendedAt: date(first.companyMirror.suspendedAt),
+                isActive: first.companyMirror.isActive,
+                status: first.companyMirror.status,
+                subscriptionStartDate: first.companyMirror.subscriptionStartDate,
+                subscriptionEndDate: first.companyMirror.subscriptionEndDate,
+                trialEndsAt: first.companyMirror.trialEndsAt,
+                suspendedAt: first.companyMirror.suspendedAt,
                 supportEmail: null,
                 supportUrl: null,
             },
