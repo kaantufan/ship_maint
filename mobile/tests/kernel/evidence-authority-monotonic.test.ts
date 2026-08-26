@@ -1,15 +1,21 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SqlDatabase } from '@/db/types';
 import { migrateVault } from '@/db/migrations';
-import { cleanupOwnedEvidenceStaging, discardOwnedReadyEvidence } from '@/evidence/pipeline';
+import {
+  cleanupOwnedEvidenceStaging,
+  discardOwnedReadyEvidence,
+  protectCapturedEvidence,
+} from '@/evidence/pipeline';
 import type { EvidenceFile, EvidenceFileStore, EvidenceRecord } from '@/evidence/types';
 
 class RealSqliteDatabase implements SqlDatabase {
   private readonly connection = new DatabaseSync(':memory:');
+  afterRun: ((sql: string) => void) | null = null;
 
   async execAsync(sql: string) { this.connection.exec(sql); }
   async runAsync(sql: string, ...params: any[]) {
     const result = this.connection.prepare(sql).run(...params);
+    this.afterRun?.(sql);
     return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {
@@ -144,6 +150,64 @@ describe('evidence authority monotonicity on real SQLite', () => {
     await expect(database.getFirstAsync<{ sync_state: string }>(
       'SELECT sync_state FROM evidence_metadata WHERE local_id=?',
       evidence.localId,
+    )).resolves.toEqual({ sync_state: 'QUARANTINED' });
+    await database.closeAsync();
+  });
+
+  it('never turns a frozen plaintext cleanup record into RETRYABLE through the cleanup UPSERT', async () => {
+    const database = new RealSqliteDatabase();
+    await migrateVault(database);
+    const evidence = record('00000000-0000-4000-8000-000000000013');
+    await insertEvidence(database, evidence, 'FROZEN', evidence);
+    const files = new RaceFiles(new RaceFile('/owned-capture.jpg', () => undefined));
+
+    await expect(protectCapturedEvidence({
+      database,
+      files,
+      keys: {} as never,
+      crypto: {} as never,
+      reencodeJpeg: async (uri) => uri,
+      sourceUri: '/owned-capture.jpg',
+      scope,
+      randomId: () => evidence.localId,
+      isRuntimeCurrent: () => true,
+    })).rejects.toThrow('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+    await expect(database.getFirstAsync<{ sync_state: string }>(
+      'SELECT sync_state FROM evidence_metadata WHERE local_id=?',
+      evidence.localId,
+    )).resolves.toEqual({ sync_state: 'QUARANTINED' });
+    await database.closeAsync();
+  });
+
+  it('rolls back a RETRYABLE plaintext cleanup write when authority changes inside its transaction', async () => {
+    const database = new RealSqliteDatabase();
+    await migrateVault(database);
+    const localId = '00000000-0000-4000-8000-000000000014';
+    let current = true;
+    let fencedInsideTransaction = false;
+    database.afterRun = (sql) => {
+      if (!fencedInsideTransaction && sql.includes('ON CONFLICT(company_id,principal_id,facility_id,local_id)')) {
+        fencedInsideTransaction = true;
+        current = false;
+      }
+    };
+    const files = new RaceFiles(new RaceFile('/owned-capture.jpg', () => undefined));
+
+    await expect(protectCapturedEvidence({
+      database,
+      files,
+      keys: {} as never,
+      crypto: {} as never,
+      reencodeJpeg: async (uri) => uri,
+      sourceUri: '/owned-capture.jpg',
+      scope,
+      randomId: () => localId,
+      isRuntimeCurrent: () => current,
+    })).rejects.toThrow('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+    expect(fencedInsideTransaction).toBe(true);
+    await expect(database.getFirstAsync<{ sync_state: string }>(
+      'SELECT sync_state FROM evidence_metadata WHERE local_id=?',
+      localId,
     )).resolves.toEqual({ sync_state: 'QUARANTINED' });
     await database.closeAsync();
   });

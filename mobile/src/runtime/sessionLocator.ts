@@ -7,6 +7,7 @@ export const ACTIVE_REFRESH_TOKEN_KEY = 'neryth.refresh-token.active.v1';
 export type OfflineDenyReason =
   | 'EXPLICIT_AUTH_REJECTION'
   | 'AUTHORITY_PERSISTENCE_FAILED'
+  | 'IDENTITY_TRANSITION'
   | 'ACCOUNT_RESTRICTED'
   | 'PRIVACY_ONLY';
 
@@ -31,6 +32,7 @@ const MARKER_NONCE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0
 const OFFLINE_DENY_REASONS = new Set<OfflineDenyReason>([
   'EXPLICIT_AUTH_REJECTION',
   'AUTHORITY_PERSISTENCE_FAILED',
+  'IDENTITY_TRANSITION',
   'ACCOUNT_RESTRICTED',
   'PRIVACY_ONLY',
 ]);

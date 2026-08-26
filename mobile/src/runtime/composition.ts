@@ -70,7 +70,6 @@ import {
   activateVaultSlot,
   clearOfflineDenyAndActivateVaultSlot,
   clearActiveVaultSlot,
-  deactivateVaultSlot,
   denyOfflineVaultAccess,
   loadActiveVaultSlot,
   loadOrCreateInstallationId,
@@ -225,7 +224,7 @@ export class ProductionMobileRuntime {
   private readonly logoutQuiescenceTimeoutMs: number;
   private session: MemoryAccessSession | null = null;
   private unsubscribeAuthority: (() => void) | null = null;
-  private authorityFlight: Promise<void> | null = null;
+  private readonly authorityFlights = new Set<Promise<void>>();
   private runtimeGeneration = 0;
   private privacyStatusToken: string | null = null;
   private api: MobileApiClient | null = null;
@@ -244,6 +243,7 @@ export class ProductionMobileRuntime {
   private offlineDenyLatched = false;
   private passwordSessionMayClearOfflineDeny = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
+  private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
   private foreground = true;
   private uploadFlights = new Map<string, Promise<void>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -311,7 +311,7 @@ export class ProductionMobileRuntime {
   private async persistOfflineDeny(
     reason: OfflineDenyReason,
     knownLocator?: ActiveVaultSlot | null,
-  ): Promise<void> {
+  ): Promise<ActiveVaultSlot> {
     this.offlineDenyLatched = true;
     this.passwordSessionMayClearOfflineDeny = false;
     let locator = knownLocator;
@@ -325,7 +325,7 @@ export class ProductionMobileRuntime {
           offlineDeny: null,
         };
       }
-      await denyOfflineVaultAccess(this.secrets, locator ?? null, reason, this.randomId());
+      return await denyOfflineVaultAccess(this.secrets, locator ?? null, reason, this.randomId());
     } catch (cause) {
       // If the authenticated SecureStore write cannot be confirmed, removing
       // the locator alias is the remaining durable fail-closed operation. The
@@ -336,14 +336,28 @@ export class ProductionMobileRuntime {
   }
 
   private async retryPendingVaultClosure(): Promise<void> {
-    const pending = this.pendingVaultLock;
-    if (!pending) return;
-    try {
-      await pending.lock();
-      if (this.pendingVaultLock === pending) this.pendingVaultLock = null;
-    } catch (cause) {
-      throw new Error('MOBILE_VAULT_LOCK_RETRY_FAILED', { cause });
+    const pendingVault = this.pendingVaultLock;
+    const pendingQueryCleanup = this.pendingQueryScopeCleanup;
+    if (!pendingVault && !pendingQueryCleanup) return;
+    if (!await this.quiesceLogoutFlights()) throw new Error('MOBILE_VAULT_CLOSURE_QUIESCENCE_TIMEOUT');
+    let cleanupFailure: unknown = null;
+    if (pendingQueryCleanup) {
+      try {
+        await pendingQueryCleanup();
+        if (this.pendingQueryScopeCleanup === pendingQueryCleanup) this.pendingQueryScopeCleanup = null;
+      } catch (cause) {
+        cleanupFailure = cause;
+      }
     }
+    if (pendingVault) {
+      try {
+        await pendingVault.lock();
+        if (this.pendingVaultLock === pendingVault) this.pendingVaultLock = null;
+      } catch (cause) {
+        cleanupFailure ??= cause;
+      }
+    }
+    if (cleanupFailure) throw new Error('MOBILE_LOCAL_CLOSURE_RETRY_FAILED', { cause: cleanupFailure });
   }
 
   private unbindAuthoritySession(): void {
@@ -383,9 +397,9 @@ export class ProductionMobileRuntime {
           if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
           this.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
         }).finally(() => {
-          if (this.authorityFlight === flight) this.authorityFlight = null;
+          this.authorityFlights.delete(flight);
         });
-        this.authorityFlight = flight;
+        this.authorityFlights.add(flight);
         return;
       }
       const vault = this.vault;
@@ -399,9 +413,9 @@ export class ProductionMobileRuntime {
           });
         })
         .finally(() => {
-          if (this.authorityFlight === flight) this.authorityFlight = null;
+          this.authorityFlights.delete(flight);
         });
-      this.authorityFlight = flight;
+      this.authorityFlights.add(flight);
     });
   }
 
@@ -473,8 +487,12 @@ export class ProductionMobileRuntime {
     this.privacyStatusToken = null;
     const previousSession = this.session;
     const previousVault = this.vault;
+    const previousQueryScopeCleaner = this.queryScopeCleaner;
+    this.pendingQueryScopeCleanup = previousQueryScopeCleaner;
+    if (previousVault) this.pendingVaultLock = previousVault;
     let markerError: unknown = null;
     try { await this.persistOfflineDeny(reason); } catch (error) { markerError = error; }
+    const quiesced = await this.quiesceLogoutFlights();
     this.session = null;
     this.api = null;
     this.vault = null;
@@ -482,11 +500,20 @@ export class ProductionMobileRuntime {
     this.loginDeviceId = null;
     const cleanup = await Promise.allSettled([
       previousSession?.logout() ?? Promise.resolve(),
-      previousVault?.lock() ?? Promise.resolve(),
+      quiesced ? Promise.resolve().then(previousQueryScopeCleaner) : Promise.resolve(),
+      quiesced ? previousVault?.lock() ?? Promise.resolve() : Promise.resolve(),
       this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY),
     ]);
-    if (previousVault && cleanup[1]?.status === 'rejected') this.pendingVaultLock = previousVault;
-    if (markerError || cleanup.some((result) => result.status === 'rejected')) {
+    if (quiesced && cleanup[1]?.status === 'fulfilled'
+      && this.pendingQueryScopeCleanup === previousQueryScopeCleaner) {
+      this.pendingQueryScopeCleanup = null;
+    }
+    if (previousVault && (!quiesced || cleanup[2]?.status === 'rejected')) this.pendingVaultLock = previousVault;
+    if (previousVault && quiesced && cleanup[2]?.status === 'fulfilled'
+      && this.pendingVaultLock === previousVault) {
+      this.pendingVaultLock = null;
+    }
+    if (markerError || !quiesced || cleanup.some((result) => result.status === 'rejected')) {
       throw new Error('MOBILE_IDENTITY_CLEANUP_FAILED');
     }
   }
@@ -551,16 +578,10 @@ export class ProductionMobileRuntime {
     const previousSnapshot = this.snapshot;
     this.publish({ phase: 'AUTHENTICATING', errorCode: null, online: true });
     let enrollmentKey: DeviceSigningKey | null = null;
-    let rollbackLocator: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
-    let rollbackRefreshToken: string | null = null;
-    let identitySecretsCommitted = false;
     let nonSessionCleanupStarted = false;
     let identityTransitionStarted = false;
     try {
       const existingLocator = await loadActiveVaultSlot(this.secrets);
-      const existingRefreshToken = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN');
-      rollbackLocator = existingLocator;
-      rollbackRefreshToken = existingRefreshToken;
       const installationId = await loadOrCreateInstallationId(this.secrets, this.randomId);
       enrollmentKey = await DeviceSigningKey.loadOrCreateEnrollment({
         workspace: input.workspace,
@@ -630,7 +651,6 @@ export class ProductionMobileRuntime {
         || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
         throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
       }
-      this.passwordSessionMayClearOfflineDeny = true;
       const adoptedSigner = await DeviceSigningKey.adoptEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
@@ -652,27 +672,10 @@ export class ProductionMobileRuntime {
       this.unbindAuthoritySession();
       previousSession?.requireSignIn();
       identityTransitionStarted = true;
+      if (previousVault) this.pendingVaultLock = previousVault;
+      await this.persistOfflineDeny('IDENTITY_TRANSITION', existingLocator);
       const quiesced = await this.quiesceLogoutFlights();
       if (!quiesced) throw new Error('MOBILE_IDENTITY_TRANSITION_QUIESCENCE_TIMEOUT');
-      await session.publishLogin(login);
-      try {
-        await persistActiveVaultSlot(
-          this.secrets,
-          deactivateVaultSlot(existingLocator ?? { version: 2, slot: null, slots: [], offlineDeny: null }),
-        );
-      } catch (cause) {
-        session.requireSignIn();
-        try {
-          if (existingRefreshToken === null) await this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY);
-          else await this.secrets.set(ACTIVE_REFRESH_TOKEN_KEY, existingRefreshToken, 'REFRESH_TOKEN');
-          if (existingLocator === null) await clearActiveVaultSlot(this.secrets);
-          else await persistActiveVaultSlot(this.secrets, existingLocator);
-        } catch (rollbackCause) {
-          throw new Error('MOBILE_IDENTITY_TRANSITION_ROLLBACK_FAILED', { cause: rollbackCause });
-        }
-        throw cause;
-      }
-      identitySecretsCommitted = true;
       this.vault = null;
       this.authorization = null;
       this.syncEngine = null;
@@ -685,14 +688,16 @@ export class ProductionMobileRuntime {
           this.pendingVaultLock = previousVault;
           throw new Error('MOBILE_IDENTITY_TRANSITION_VAULT_LOCK_FAILED', { cause });
         }
+        if (this.pendingVaultLock === previousVault) this.pendingVaultLock = null;
       }
+      await session.publishLogin(login);
+      this.passwordSessionMayClearOfflineDeny = true;
       this.session = session;
       this.bindAuthoritySession(session);
       this.api = api;
       this.loginDeviceId = login.deviceId;
       this.bootstrap = bootstrap;
       this.privacyStatusToken = null;
-      identitySecretsCommitted = false;
       const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
         ?? bootstrap.facilities[0]
         ?? null;
@@ -712,20 +717,7 @@ export class ProductionMobileRuntime {
       });
     } catch (error) {
       enrollmentKey?.destroy();
-      let reportedError = error;
-      if (identitySecretsCommitted) {
-        try {
-          if (rollbackRefreshToken === null) await this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY);
-          else await this.secrets.set(ACTIVE_REFRESH_TOKEN_KEY, rollbackRefreshToken, 'REFRESH_TOKEN');
-          if (rollbackLocator === null) {
-            await clearActiveVaultSlot(this.secrets);
-          } else {
-            await persistActiveVaultSlot(this.secrets, rollbackLocator);
-          }
-        } catch (rollbackCause) {
-          reportedError = new Error('MOBILE_IDENTITY_TRANSITION_ROLLBACK_FAILED', { cause: rollbackCause });
-        }
-      }
+      const reportedError = error;
       if (nonSessionCleanupStarted) {
         this.publish({
           ...INITIAL_SNAPSHOT,
@@ -995,6 +987,13 @@ export class ProductionMobileRuntime {
       }
       if (this.snapshot.online) await this.resumeOnline();
       else await this.hydrateWork(false);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
+        if (this.vault === vault) {
+          this.vault = null;
+          try { await vault.lock(); } catch { this.pendingVaultLock = vault; }
+        }
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
       return vault;
     } catch (error) {
       if (openedVault) {
@@ -1693,7 +1692,7 @@ export class ProductionMobileRuntime {
   private async settleLogoutFlights(): Promise<void> {
     while (true) {
       const flights: Promise<unknown>[] = [...this.uploadFlights.values()];
-      if (this.authorityFlight) flights.push(this.authorityFlight);
+      flights.push(...this.authorityFlights);
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
       if (this.onlineFlight) flights.push(this.onlineFlight);
       if (flights.length === 0) return;

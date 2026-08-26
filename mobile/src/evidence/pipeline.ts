@@ -30,6 +30,7 @@ function persistenceError(error: unknown): EvidenceError {
 const OPAQUE_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const TEMPORARY_NAME = new RegExp(`^${OPAQUE_ID}\\.tmp$`, 'i');
 const COMMITTED_NAME = new RegExp(`^${OPAQUE_ID}\\.bin$`, 'i');
+const RUNTIME_GENERATION_STALE = 'MOBILE_RUNTIME_GENERATION_STALE';
 
 function evidenceAdditionalData(record: Pick<EvidenceRecord,
   'companyId' | 'principalId' | 'facilityId' | 'workOrderId' | 'localId' | 'plaintextSha256'>): Uint8Array {
@@ -62,7 +63,7 @@ async function persistPlaintextCleanupRetry(input: {
   cleanupUris: readonly string[];
   protectedRecord: EvidenceRecord | null;
   now: Date;
-  runtimeCurrent: boolean;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<void> {
   const payload = {
     ...(input.protectedRecord ?? { ...input.scope, localId: input.localId, state: 'PLAINTEXT_CLEANUP' }),
@@ -72,17 +73,72 @@ async function persistPlaintextCleanupRetry(input: {
     cleanupDueAt: new Date(input.now.getTime() + 2_000).toISOString(),
     restoreSyncState: input.protectedRecord ? 'LOCAL_DRAFT' : 'DELETED',
   };
-  const persisted = await input.database.runAsync(
-    `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,server_id,base_version,
-       server_version,tombstone,sync_state,payload_json,updated_at)
-     VALUES (?,?,?,?,NULL,NULL,NULL,0,?,?,?)
-     ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
-       sync_state=excluded.sync_state,payload_json=excluded.payload_json,updated_at=excluded.updated_at
-     WHERE evidence_metadata.tombstone=0`,
-    input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.localId,
-    input.runtimeCurrent ? 'RETRYABLE' : 'QUARANTINED', JSON.stringify(payload), input.now.toISOString(),
-  );
-  if (persisted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  const isCurrent = () => !input.isRuntimeCurrent || input.isRuntimeCurrent();
+  const persist = async (state: 'RETRYABLE' | 'QUARANTINED', requireCurrent: boolean): Promise<void> => {
+    await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      if (requireCurrent && !isCurrent()) throw new Error(RUNTIME_GENERATION_STALE);
+      const persisted = await transaction.runAsync(
+        `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,server_id,base_version,
+           server_version,tombstone,sync_state,payload_json,updated_at)
+         VALUES (?,?,?,?,NULL,NULL,NULL,0,?,?,?)
+         ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
+           sync_state=CASE
+             WHEN evidence_metadata.sync_state IN ('FROZEN','QUARANTINED') THEN 'QUARANTINED'
+             ELSE excluded.sync_state
+           END,
+           payload_json=excluded.payload_json,updated_at=excluded.updated_at
+         WHERE evidence_metadata.tombstone=0`,
+        input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.localId,
+        state, JSON.stringify(payload), input.now.toISOString(),
+      );
+      if (persisted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      if (requireCurrent && !isCurrent()) throw new Error(RUNTIME_GENERATION_STALE);
+    });
+  };
+  if (!isCurrent()) {
+    await persist('QUARANTINED', false);
+    return;
+  }
+  try {
+    await persist('RETRYABLE', true);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== RUNTIME_GENERATION_STALE) throw error;
+    await persist('QUARANTINED', false);
+  }
+}
+
+async function persistStagingCleanupState(input: {
+  database: EvidenceDependencies['database'];
+  scope: EvidenceScope;
+  localId: string;
+  now: Date;
+  isRuntimeCurrent?: () => boolean;
+}): Promise<void> {
+  const isCurrent = () => !input.isRuntimeCurrent || input.isRuntimeCurrent();
+  const persist = async (state: 'RETRYABLE' | 'QUARANTINED', requireCurrent: boolean): Promise<void> => {
+    await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      if (requireCurrent && !isCurrent()) throw new Error(RUNTIME_GENERATION_STALE);
+      await transaction.runAsync(
+        `UPDATE evidence_metadata SET sync_state=?,
+           payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?
+           AND sync_state IN ('STAGING','RETRYABLE')`,
+        state, new Date(input.now.getTime() + 2_000).toISOString(), input.now.toISOString(),
+        input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.localId,
+      );
+      if (requireCurrent && !isCurrent()) throw new Error(RUNTIME_GENERATION_STALE);
+    });
+  };
+  if (!isCurrent()) {
+    await persist('QUARANTINED', false);
+    return;
+  }
+  try {
+    await persist('RETRYABLE', true);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== RUNTIME_GENERATION_STALE) throw error;
+    await persist('QUARANTINED', false);
+  }
 }
 
 async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencies & {
@@ -221,15 +277,13 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
             now.toISOString(), input.scope.companyId, input.scope.principalId, input.scope.facilityId, localId,
           );
         } else {
-          const runtimeCurrent = !input.isRuntimeCurrent || input.isRuntimeCurrent();
-          await input.database.runAsync(
-            `UPDATE evidence_metadata SET sync_state=?,
-               payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
-             WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
-            runtimeCurrent ? 'RETRYABLE' : 'QUARANTINED',
-            new Date(now.getTime() + 2_000).toISOString(), now.toISOString(), input.scope.companyId,
-            input.scope.principalId, input.scope.facilityId, localId,
-          );
+          await persistStagingCleanupState({
+            database: input.database,
+            scope: input.scope,
+            localId,
+            now,
+            ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
+          });
         }
       } catch {
         // A later scoped recovery pass handles the still-durable STAGING manifest.
@@ -250,7 +304,7 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
         await persistPlaintextCleanupRetry({
           database: input.database, scope: input.scope, localId, cleanupUris,
           protectedRecord, now: input.now?.() ?? new Date(),
-          runtimeCurrent: !input.isRuntimeCurrent || input.isRuntimeCurrent(),
+          ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
         });
       } catch (error) {
         throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED', error);

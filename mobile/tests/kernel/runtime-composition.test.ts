@@ -126,6 +126,13 @@ function dependencies(input: {
   };
 }
 
+async function settleAuthorityFlights(runtime: ProductionMobileRuntime): Promise<void> {
+  const tracked = runtime as unknown as { authorityFlights: Set<Promise<void>> };
+  while (tracked.authorityFlights.size > 0) {
+    await Promise.allSettled([...tracked.authorityFlights]);
+  }
+}
+
 class RuntimeEvidenceDatabase implements SqlDatabase {
   authorizationFixture = false;
   authorizationRevision = ACCOUNT_REVISION_R1;
@@ -442,6 +449,116 @@ describe('production mobile runtime cold start', () => {
     adopt.mockRestore();
   });
 
+  it.each([
+    {
+      outcome: 'RESTRICTED',
+      response: {
+        outcome: 'RESTRICTED' as const,
+        accountAccess: blockedAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      },
+      phase: 'ACCOUNT_ACTION_REQUIRED',
+      markerReason: 'ACCOUNT_RESTRICTED',
+    },
+    {
+      outcome: 'PRIVACY_ONLY',
+      response: {
+        outcome: 'PRIVACY_ONLY' as const,
+        privacyStatusToken: 'privacy-secret-token',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 300,
+        access: 'PRIVACY_STATUS_ONLY' as const,
+      },
+      phase: 'PRIVACY_STATUS_ONLY',
+      markerReason: 'PRIVACY_ONLY',
+    },
+  ])('settles every overlapping authority flight before $outcome query purge and vault lock', async ({
+    response, phase, markerReason,
+  }) => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-a'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const meResolvers: ((value: typeof me) => void)[] = [];
+    const oldMe = jest.fn(() => new Promise<typeof me>((resolve) => { meResolvers.push(resolve); }));
+    let notify: () => void = () => undefined;
+    const oldSession = {
+      currentState: () => 'AUTHENTICATED',
+      currentAccountAccess: () => fullAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+      subscribeAuthority: (listener: () => void) => { notify = listener; return () => undefined; },
+      logout: jest.fn(async () => undefined),
+    };
+    const lock = jest.fn(async () => undefined);
+    const clearQueryScope = jest.fn(async () => undefined);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => response,
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+      } as never,
+      randomId: () => '50000000-0000-4000-8000-000000000005',
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      }),
+      session: oldSession,
+      api: { me: oldMe, bootstrap: async () => bootstrap },
+      vault: {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: 'neryth-account-a.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock,
+      },
+      bootstrap,
+    });
+    runtime.registerQueryScopeCleaner(clearQueryScope);
+    (runtime as unknown as { bindAuthoritySession(value: unknown): void }).bindAuthoritySession(oldSession);
+
+    notify();
+    while (oldMe.mock.calls.length < 1) await Promise.resolve();
+    notify();
+    while (oldMe.mock.calls.length < 2) await Promise.resolve();
+    expect((runtime as unknown as { authorityFlights: Set<Promise<void>> }).authorityFlights.size).toBe(2);
+
+    const specialOutcome = runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'secret' });
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const locator = await loadActiveVaultSlot(fixture.dependencies.secretStore);
+      if (locator?.offlineDeny) break;
+      await Promise.resolve();
+    }
+    expect(clearQueryScope).not.toHaveBeenCalled();
+    expect(lock).not.toHaveBeenCalled();
+
+    meResolvers[0]!(me);
+    for (let attempt = 0; attempt < 50
+      && (runtime as unknown as { authorityFlights: Set<Promise<void>> }).authorityFlights.size !== 1;
+      attempt += 1) await Promise.resolve();
+    expect(clearQueryScope).not.toHaveBeenCalled();
+    expect(lock).not.toHaveBeenCalled();
+
+    meResolvers[1]!(me);
+    await specialOutcome;
+    expect((runtime as unknown as { authorityFlights: Set<Promise<void>> }).authorityFlights.size).toBe(0);
+    expect(clearQueryScope).toHaveBeenCalledTimes(1);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(oldSession.logout).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({ phase, principal: null, writeAuthority: 'FROZEN' });
+    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+      slot: null,
+      slots: [slot],
+      offlineDeny: { reason: markerReason },
+    });
+  });
+
   it('fences writes synchronously and withholds read-only authority until durable quarantine commits', async () => {
     const database = new RuntimeEvidenceDatabase();
     const gate = database.deferNextTransaction();
@@ -489,7 +606,7 @@ describe('production mobile runtime cold start', () => {
     await gate.started;
     expect(runtime.getSnapshot().accountAccess).toEqual(fullAccess);
     gate.release();
-    await (runtime as unknown as { authorityFlight: Promise<void> }).authorityFlight;
+    await settleAuthorityFlights(runtime);
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'READY',
       accountAccess: readOnlyAccess,
@@ -555,7 +672,7 @@ describe('production mobile runtime cold start', () => {
     await gate.started;
     expect(signerLoad).not.toHaveBeenCalled();
     gate.release();
-    await (runtime as unknown as { authorityFlight: Promise<void> }).authorityFlight;
+    await settleAuthorityFlights(runtime);
 
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'READY',
@@ -652,7 +769,7 @@ describe('production mobile runtime cold start', () => {
     notify();
     releaseUpload();
     await upload;
-    await (runtime as unknown as { authorityFlight: Promise<void> }).authorityFlight;
+    await settleAuthorityFlights(runtime);
 
     expect(runtime.getSnapshot()).toMatchObject({
       writeAuthority: 'FROZEN',
@@ -890,7 +1007,7 @@ describe('production mobile runtime cold start', () => {
     await expect(runtime.unlock()).rejects.toThrow('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
     expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
       slot: null,
-      offlineDeny: { reason: 'EXPLICIT_AUTH_REJECTION' },
+      offlineDeny: { reason: 'IDENTITY_TRANSITION' },
     });
     database.bootstrapCachePersistenceVisible = true;
     await runtime.unlock();
@@ -938,6 +1055,48 @@ describe('production mobile runtime cold start', () => {
     expect(lock).toHaveBeenCalledTimes(1);
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null, activeFacility: null });
     expect(JSON.stringify(consoleError.mock.calls)).not.toContain(ids.principalId);
+    consoleError.mockRestore();
+  });
+
+  it('rejects a stale unlock after its final online hydration await without republishing the old principal', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const lock = jest.fn(async () => undefined);
+    fixture.dependencies.openVault.mockResolvedValue({
+      database: new RuntimeEvidenceDatabase(),
+      databaseName: 'neryth-final-await.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    });
+    let markResumeStarted!: () => void;
+    let releaseResume!: () => void;
+    const resumeStarted = new Promise<void>((resolve) => { markResumeStarted = resolve; });
+    const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve; });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    const resumeOnline = jest.spyOn(runtime, 'resumeOnline').mockImplementation(async () => {
+      markResumeStarted();
+      await resumeGate;
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runtime.start();
+
+    const unlock = runtime.unlock();
+    await resumeStarted;
+    await runtime.logout();
+    releaseResume();
+
+    await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT', principal: null, activeFacility: null, cachedWork: null, draft: null,
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain(ids.principalId);
+    resumeOnline.mockRestore();
     consoleError.mockRestore();
   });
 
@@ -1151,7 +1310,11 @@ describe('production mobile runtime cold start', () => {
       version: 2,
       slot: null,
       slots: [slotA],
-      offlineDeny: null,
+      offlineDeny: {
+        version: 1,
+        reason: 'IDENTITY_TRANSITION',
+        nonce: '30000000-0000-4000-8000-000000000003',
+      },
     });
 
     const coldB = new ProductionMobileRuntime({
@@ -1161,6 +1324,121 @@ describe('production mobile runtime cold start', () => {
     await coldB.start();
     expect(coldB.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('denies A offline before committing B refresh state and survives the exact crash window', async () => {
+    const slotA = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-a'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot: slotA, slots: [slotA], offlineDeny: null })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const baseStore = fixture.dependencies.secretStore;
+    let crashAfterRefreshWrite = true;
+    const crashStore = {
+      get: baseStore.get,
+      set: async (key: string, value: string, secretClass?: string) => {
+        void secretClass;
+        await baseStore.set(key, value);
+        if (key === ACTIVE_REFRESH_TOKEN_KEY && value === 'refresh-b' && crashAfterRefreshWrite) {
+          crashAfterRefreshWrite = false;
+          throw new Error('SIMULATED_PROCESS_DEATH_AFTER_REFRESH_WRITE');
+        }
+      },
+      remove: baseStore.remove,
+    };
+    const login = {
+      outcome: 'SESSION' as const,
+      accessToken: 'access-b', refreshToken: 'refresh-b', tokenType: 'Bearer' as const,
+      expiresInSeconds: 900, deviceId: ids.deviceId,
+      deviceSessionId: '00000000-0000-4000-8000-000000000106', integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    };
+    const oldSession = { requireSignIn: jest.fn() };
+    const oldVault = {
+      database: new RuntimeEvidenceDatabase(),
+      databaseName: 'neryth-account-a.db',
+      vaultId: slotA,
+      scope: {
+        companyId: '00000000-0000-4000-8000-000000000101',
+        principalId: '00000000-0000-4000-8000-000000000102',
+      },
+      lock: jest.fn(async () => undefined),
+    };
+    const interrupted = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      secretStore: crashStore,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-b', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge-b', challengeToken: 'challenge-b', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => login,
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        refresh: async () => ({
+          accessToken: 'access-b2', refreshToken: 'refresh-b2', tokenType: 'Bearer', expiresInSeconds: 900,
+          accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+        }),
+      } as never,
+      randomId: () => '30000000-0000-4000-8000-000000000003',
+    });
+    Object.assign(interrupted as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(interrupted, {
+        principal: {
+          ...me.principal,
+          companyId: oldVault.scope.companyId,
+          principalId: oldVault.scope.principalId,
+        },
+      }),
+      session: oldSession,
+      vault: oldVault,
+      bootstrap,
+    });
+
+    await interrupted.signIn({ workspace: 'company-b', identifier: 'b@example.com', password: 'password' });
+    expect(oldVault.lock).toHaveBeenCalledTimes(1);
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-b');
+    expect(await loadActiveVaultSlot(crashStore)).toEqual({
+      version: 2,
+      slot: null,
+      slots: [slotA],
+      offlineDeny: {
+        version: 1,
+        reason: 'IDENTITY_TRANSITION',
+        nonce: '30000000-0000-4000-8000-000000000003',
+      },
+    });
+    expect(interrupted.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT', principal: null, errorCode: 'REFRESH_TOKEN_COMMIT_FAILED',
+    });
+
+    const ambiguous = dependencies({ secrets, refresh: async () => { throw new MobileTransportError(); } });
+    const relaunched = new ProductionMobileRuntime(ambiguous.dependencies);
+    await relaunched.start();
+    expect(relaunched.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT', principal: null, errorCode: 'MOBILE_OFFLINE_ACCESS_REAUTH_REQUIRED',
+    });
+    expect(ambiguous.dependencies.openVault).not.toHaveBeenCalled();
+
+    const recoveredVault = {
+      database: new RuntimeEvidenceDatabase(),
+      databaseName: 'neryth-account-b.db',
+      vaultId: '30000000-0000-4000-8000-000000000003',
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    fixture.dependencies.openVault.mockImplementation(async ({ slot }: { slot: string }) => {
+      if (slot === slotA) throw new VaultError('VAULT_SCOPE_MISMATCH', 'retained account A vault');
+      return recoveredVault;
+    });
+    await interrupted.signIn({ workspace: 'company-b', identifier: 'b@example.com', password: 'password' });
+    interrupted.setOnline(false);
+    await interrupted.unlock();
+    expect(await loadActiveVaultSlot(crashStore)).toEqual({
+      version: 2,
+      slot: recoveredVault.vaultId,
+      slots: [recoveredVault.vaultId, slotA],
+      offlineDeny: null,
+    });
   });
 
   it('preserves the current vault, session, refresh token and locator when a new login fails', async () => {
@@ -1293,6 +1571,95 @@ describe('production mobile runtime cold start', () => {
       phase: 'LOCKED',
       principal: { companyId: ids.companyId, principalId: ids.principalId },
     });
+  });
+
+  it('retains the A vault for controlled closure when B transition quiescence times out', async () => {
+    jest.useFakeTimers();
+    try {
+      const slotA = '10000000-0000-4000-8000-000000000001';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-a'],
+        ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot: slotA, slots: [slotA], offlineDeny: null })],
+      ]);
+      const fixture = dependencies({ secrets });
+      let releaseOldFlight!: () => void;
+      const oldFlightGate = new Promise<void>((resolve) => { releaseOldFlight = resolve; });
+      const uploadFlights = new Map<string, Promise<void>>();
+      const oldFlight = oldFlightGate.finally(() => uploadFlights.delete('account-a-flight'));
+      uploadFlights.set('account-a-flight', oldFlight);
+      const oldSession = { requireSignIn: jest.fn() };
+      const oldVault = {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: 'neryth-account-a.db',
+        vaultId: slotA,
+        scope: {
+          companyId: '00000000-0000-4000-8000-000000000101',
+          principalId: '00000000-0000-4000-8000-000000000102',
+        },
+        lock: jest.fn(async () => undefined),
+      };
+      const login = {
+        outcome: 'SESSION' as const,
+        accessToken: 'access-b', refreshToken: 'refresh-b', tokenType: 'Bearer' as const,
+        expiresInSeconds: 900, deviceId: ids.deviceId,
+        deviceSessionId: '00000000-0000-4000-8000-000000000106', integrityVerification: 'METADATA_ONLY' as const,
+        accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+      };
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        authGateway: {
+          discoverWorkspace: async () => ({ workspaceToken: 'workspace-b', expiresInSeconds: 60, next: 'CHALLENGE' }),
+          challenge: async () => ({ challenge: 'challenge-b', challengeToken: 'challenge-b', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+          login: async () => login,
+          me: async () => me,
+          bootstrap: async () => bootstrap,
+          refresh: async () => ({
+            accessToken: 'access-b2', refreshToken: 'refresh-b2', tokenType: 'Bearer', expiresInSeconds: 900,
+            accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+          }),
+        } as never,
+        logoutQuiescenceTimeoutMs: 1_000,
+        randomId: () => '40000000-0000-4000-8000-000000000004',
+      });
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(runtime, {
+          principal: {
+            ...me.principal,
+            companyId: oldVault.scope.companyId,
+            principalId: oldVault.scope.principalId,
+          },
+        }),
+        session: oldSession,
+        vault: oldVault,
+        bootstrap,
+        uploadFlights,
+      });
+
+      const transition = runtime.signIn({ workspace: 'company-b', identifier: 'b@example.com', password: 'password' });
+      while (!oldSession.requireSignIn.mock.calls.length) await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await transition;
+
+      expect(oldVault.lock).not.toHaveBeenCalled();
+      expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBe(oldVault);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', principal: null, errorCode: 'MOBILE_IDENTITY_TRANSITION_QUIESCENCE_TIMEOUT',
+      });
+      expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+        slot: null,
+        slots: [slotA],
+        offlineDeny: { reason: 'IDENTITY_TRANSITION' },
+      });
+      expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-a');
+
+      releaseOldFlight();
+      await oldFlight;
+      await (runtime as unknown as { retryPendingVaultClosure(): Promise<void> }).retryPendingVaultClosure();
+      expect(oldVault.lock).toHaveBeenCalledTimes(1);
+      expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([
