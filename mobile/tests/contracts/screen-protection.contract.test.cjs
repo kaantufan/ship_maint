@@ -22,6 +22,8 @@ test('owns one private fixed-key bounded native arm with iOS app-switcher protec
   assert.match(source, /const SCREEN_PROTECTION_KEY = ['"]neryth\.[^'"]+['"]/);
   assert.doesNotMatch(source, /export const SCREEN_PROTECTION_KEY/);
   assert.match(source, /SCREEN_PROTECTION_ARM_TIMEOUT_MS = 5_000/);
+  assert.match(source, /import\(['"]expo-screen-capture['"]\)/);
+  assert.doesNotMatch(source, /^import .* from ['"]expo-screen-capture['"];$/m);
   assert.match(source, /preventScreenCaptureAsync\(SCREEN_PROTECTION_KEY\)/);
   assert.match(source, /enableAppSwitcherProtectionAsync\(1\)/);
   assert.doesNotMatch(source, /allowScreenCaptureAsync|disableAppSwitcherProtectionAsync/);

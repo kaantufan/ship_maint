@@ -1,4 +1,3 @@
-import * as ScreenCapture from 'expo-screen-capture';
 import { Platform } from 'react-native';
 
 const SCREEN_PROTECTION_KEY = 'neryth.root-screen-protection.v1';
@@ -16,6 +15,14 @@ export interface ScreenProtectionArm {
 }
 
 type ScreenProtectionPlatform = 'android' | 'ios';
+type ScreenCaptureModule = typeof import('expo-screen-capture');
+
+let moduleFlight: Promise<ScreenCaptureModule> | null = null;
+
+function loadScreenCaptureModule(): Promise<ScreenCaptureModule> {
+  if (!moduleFlight) moduleFlight = import('expo-screen-capture');
+  return moduleFlight;
+}
 
 function unavailable(): Error {
   return new Error(SCREEN_PROTECTION_ERROR);
@@ -83,10 +90,14 @@ export class ScreenProtectionController implements ScreenProtectionArm {
 
 export const productionScreenProtection: ScreenProtectionArm = new ScreenProtectionController(
   {
-    preventScreenCaptureAsync: (key) => ScreenCapture.preventScreenCaptureAsync(key),
-    enableAppSwitcherProtectionAsync: (blurIntensity) => (
-      ScreenCapture.enableAppSwitcherProtectionAsync(blurIntensity)
-    ),
+    preventScreenCaptureAsync: async (key) => {
+      const screenCapture = await loadScreenCaptureModule();
+      await screenCapture.preventScreenCaptureAsync(key);
+    },
+    enableAppSwitcherProtectionAsync: async (blurIntensity) => {
+      const screenCapture = await loadScreenCaptureModule();
+      await screenCapture.enableAppSwitcherProtectionAsync(blurIntensity);
+    },
   },
   Platform.OS === 'ios' ? 'ios' : 'android',
 );
