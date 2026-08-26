@@ -242,6 +242,72 @@ describe('public auth deadline lifecycle', () => {
     }
   });
 
+  it('does not consume a response that arrives after the timeout boundary settles', async () => {
+    jest.useFakeTimers();
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      let resolveFetch!: (response: Response) => void;
+      const fetcher = jest.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+      const json = jest.fn(async () => { throw new Error('late-timeout-body-secret'); });
+      const gateway = new MobilePublicAuthGateway(
+        'https://api.neryth.test',
+        fetcher as typeof fetch,
+        5_000,
+      );
+      const request = gateway.discoverWorkspace('neryth');
+
+      const rejection = expect(request).rejects.toBeInstanceOf(MobileTransportError);
+      await jest.advanceTimersByTimeAsync(5_000);
+      await rejection;
+      resolveFetch({
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json,
+      } as unknown as Response);
+      await flushMicrotasks();
+
+      expect(json).not.toHaveBeenCalled();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.removeListener('unhandledRejection', unhandled);
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not consume a response that arrives after caller cancellation', async () => {
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const caller = new AbortController();
+      let resolveFetch!: (response: Response) => void;
+      const fetcher = jest.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+      const json = jest.fn(async () => { throw new Error('late-caller-body-secret'); });
+      const gateway = new MobilePublicAuthGateway(
+        'https://api.neryth.test',
+        fetcher as typeof fetch,
+        5_000,
+      );
+      const request = gateway.discoverWorkspace('neryth', caller.signal);
+
+      caller.abort(new Error('hostile-caller-reason'));
+      await expect(request).rejects.toBeInstanceOf(MobileRequestAbortedError);
+      resolveFetch({
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json,
+      } as unknown as Response);
+      await flushMicrotasks();
+
+      expect(json).not.toHaveBeenCalled();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.removeListener('unhandledRejection', unhandled);
+    }
+  });
+
   it('does not publish a late successful body after the timeout boundary settles', async () => {
     jest.useFakeTimers();
     try {

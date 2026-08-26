@@ -36,6 +36,14 @@ function assertCurrentPublicProtocolScope(
   ))) throw new MobileProtocolError();
 }
 
+function throwIfPublicAuthAborted(signal: AbortSignal): void {
+  if (!signal.aborted) return;
+  if (signal.reason instanceof MobileRequestAbortedError || signal.reason instanceof MobileTransportError) {
+    throw signal.reason;
+  }
+  throw new MobileTransportError();
+}
+
 export class MobilePublicAuthGateway {
   constructor(
     private readonly baseUrl: string,
@@ -101,17 +109,19 @@ export class MobilePublicAuthGateway {
         ...(path.endsWith('/me') ? {} : { body: JSON.stringify(body) }),
       });
     } catch {
-      if (signal.aborted) throw signal.reason ?? new MobileTransportError();
+      throwIfPublicAuthAborted(signal);
       throw new MobileTransportError();
     }
+    throwIfPublicAuthAborted(signal);
     assertCurrentMobileContract(response);
     let decoded: unknown;
     try {
       decoded = await response.json();
     } catch {
-      if (signal.aborted) throw signal.reason ?? new MobileTransportError();
+      throwIfPublicAuthAborted(signal);
       throw new MobileProtocolError();
     }
+    throwIfPublicAuthAborted(signal);
     if (!response.ok) {
       const parsed = CanonicalApiErrorSchema.safeParse(decoded);
       if (!parsed.success) throw new MobileProtocolError();
