@@ -1,5 +1,9 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
+import {
+    isCurrentUserAuthorizationVersion,
+    isLegacyUserAuthorizationVersion,
+} from '../utils/userAuthorizationVersion';
 
 const MOBILE_ISSUER = 'neryth-api';
 const MOBILE_AUDIENCE = 'neryth-mobile';
@@ -171,10 +175,13 @@ export function assertMobileChallengeTokenLength(token: string): void {
  * SHA-256 fingerprint carried in signed server tokens and current DB state.
  */
 export function toMobileWireAuthzVersion(fingerprint: string): number {
-    if (!/^[a-f0-9]{64}$/.test(fingerprint)) {
+    const digest = isCurrentUserAuthorizationVersion(fingerprint)
+        ? fingerprint.slice('v2:'.length)
+        : isLegacyUserAuthorizationVersion(fingerprint) ? fingerprint : null;
+    if (!digest) {
         throw new MobileTokenError('Invalid authorization fingerprint');
     }
-    const value = Buffer.from(fingerprint, 'hex').readUInt32BE(0) & 0x7fffffff;
+    const value = Buffer.from(digest, 'hex').readUInt32BE(0) & 0x7fffffff;
     return value || 1;
 }
 
@@ -185,8 +192,20 @@ function assertString(value: unknown, field: string): asserts value is string {
 }
 
 function assertFingerprint(value: unknown): asserts value is string {
-    if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) {
+    if (!isCurrentUserAuthorizationVersion(value) && !isLegacyUserAuthorizationVersion(value)) {
         throw new MobileTokenError('Invalid authorization fingerprint');
+    }
+}
+
+function assertCurrentFingerprint(value: unknown): asserts value is string {
+    if (!isCurrentUserAuthorizationVersion(value)) {
+        throw new MobileTokenError('Invalid current authorization fingerprint');
+    }
+}
+
+function assertSha256Revision(value: unknown): asserts value is string {
+    if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) {
+        throw new MobileTokenError('Invalid authorization revision');
     }
 }
 
@@ -203,7 +222,7 @@ function assertMobileSessionClaims(
     ) {
         throw new MobileTokenError('Invalid mobile session contract claims');
     }
-    assertFingerprint(value.accountAccessRevision);
+    assertSha256Revision(value.accountAccessRevision);
 }
 
 export function createMobileTokenService(secret: string) {
@@ -372,6 +391,7 @@ export function createMobileTokenService(secret: string) {
             claims: MobileAccessTokenInput,
             nowSeconds = Math.floor(Date.now() / 1_000),
         ): string {
+            assertCurrentFingerprint(claims.authzVersion);
             assertMobileSessionClaims(claims);
             return signJwt({
                 ...claims,
@@ -397,6 +417,7 @@ export function createMobileTokenService(secret: string) {
             claims: MobileRefreshTokenInput,
             nowSeconds = Math.floor(Date.now() / 1_000),
         ): string {
+            assertCurrentFingerprint(claims.authzVersion);
             assertMobileSessionClaims(claims);
             return signJwt({ ...claims, type: 'mobile_refresh', clientType: 'MOBILE' }, nowSeconds, REFRESH_TTL_SECONDS);
         },
@@ -412,8 +433,9 @@ export function createMobileTokenService(secret: string) {
         ): string {
             const { expiresAtSeconds, ...payload } = claims;
             if (!Number.isInteger(expiresAtSeconds) || expiresAtSeconds <= nowSeconds) throw new MobileTokenError();
+            assertCurrentFingerprint(payload.authzVersion);
             if (payload.protocolVersion >= 2 || payload.accountAccessRevision !== undefined) {
-                assertFingerprint(payload.accountAccessRevision);
+                assertSha256Revision(payload.accountAccessRevision);
             }
             return signJwt({ ...payload, type: 'mobile_offline_lease', clientType: 'MOBILE' }, nowSeconds, expiresAtSeconds - nowSeconds);
         },
@@ -424,7 +446,7 @@ export function createMobileTokenService(secret: string) {
             if (!Number.isInteger(claims.protocolVersion)) throw new MobileTokenError();
             if (!Number.isInteger(claims.iat) || !Number.isInteger(claims.exp)) throw new MobileTokenError();
             if (claims.protocolVersion >= 2 || claims.accountAccessRevision !== undefined) {
-                assertFingerprint(claims.accountAccessRevision);
+                assertSha256Revision(claims.accountAccessRevision);
             }
             return claims;
         },

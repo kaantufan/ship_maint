@@ -453,7 +453,7 @@ describe('AuthService', () => {
                     role: 'ADMIN',
                     companyId: 'company-1',
                     type: 'user',
-                    authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
+                    authzVersion: expect.stringMatching(/^v2:[0-9a-f]{64}$/),
                     securityVersion: 1,
                 },
                 'test-secret-minimum-16-chars!!',

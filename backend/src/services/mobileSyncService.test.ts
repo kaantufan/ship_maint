@@ -1,11 +1,16 @@
 import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MobileMyWorkSnapshotPayloadSchema, type MobileSyncBatchRequest } from '@neryth/shared/mobile';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { createMobileTokenService, toMobileWireAuthzVersion } from './mobileTokenService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from './mobileSyncProtocol';
-import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
+import {
+    buildLegacyUserAuthorizationVersion,
+    buildUserAuthorizationVersion,
+    type UserAuthorizationState,
+} from '../utils/userAuthorizationVersion';
 import {
     assertMobileDomainMutationAllowed,
     readMobileAccountAuthority,
@@ -426,6 +431,7 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
             .rejects.toMatchObject({ statusCode: 403, code });
         expect(state.batches).toHaveLength(1);
+        expect(state.batches[0]?.authzFingerprint).toMatch(/^v2:[a-f0-9]{64}$/);
         expect(state.operations).toHaveLength(1);
         expect(state.audit).not.toHaveBeenCalled();
         expect(wakeBatch).not.toHaveBeenCalled();
@@ -725,6 +731,53 @@ describe('mobile durable-sync batch acceptance', () => {
             data: expect.objectContaining({ eventCode: 'MOBILE_SYNC_BATCH_ACCEPTED', companyId: ids.company, facilityId: ids.facility }),
         }));
         expect(wakeBatch).toHaveBeenCalledWith(ids.company, ids.batch);
+    });
+
+    it('never accepts a new batch under an already-issued legacy fingerprint', async () => {
+        const fixture = buildBatch();
+        const state = database(fixture.publicKey);
+        const wakeBatch = vi.fn().mockResolvedValue(undefined);
+        const legacyFingerprint = buildLegacyUserAuthorizationVersion(
+            LIVE_PRINCIPAL as unknown as UserAuthorizationState,
+        );
+        const legacyLeaseToken = jwt.sign({
+            type: 'mobile_offline_lease',
+            clientType: 'MOBILE',
+            companyId: ids.company,
+            userId: ids.user,
+            facilityId: ids.facility,
+            deviceId: ids.device,
+            deviceSessionId: ids.session,
+            leaseId: '00000000-0000-4000-8000-000000000009',
+            authzVersion: legacyFingerprint,
+            accountAccessRevision: 'b'.repeat(64),
+            protocolVersion: 2,
+            iat: Math.floor(NOW.getTime() / 1_000) - 1,
+            exp: Math.floor(NOW.getTime() / 1_000) + 3_600,
+        }, 'mobile-sync-service-test-secret-that-is-long-enough', {
+            algorithm: 'HS256',
+            issuer: 'neryth-api',
+            audience: 'neryth-mobile',
+            jwtid: '00000000-0000-4000-8000-000000000098',
+        });
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+            wakeBatch,
+        });
+
+        await expect(service.acceptBatch(context(), {
+            ...fixture.batch,
+            offlineLeaseToken: legacyLeaseToken,
+        }, { ipAddress: '127.0.0.1' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_LEASE_STALE',
+        });
+        expect(state.batches).toHaveLength(0);
+        expect(state.operations).toHaveLength(0);
+        expect(wakeBatch).not.toHaveBeenCalled();
     });
 
     it('rejects stale authorization assertions, unassigned facilities and payload tampering before a ledger write', async () => {

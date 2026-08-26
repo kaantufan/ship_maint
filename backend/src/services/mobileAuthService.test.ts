@@ -476,6 +476,19 @@ describe('mobile auth service hostile boundaries', () => {
         });
         expect(harness.transaction).toHaveBeenCalledOnce();
         expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        if (!('accessToken' in result)) throw new Error('expected contract-v2 access token');
+        expect(harness.service.tokenService.verifyAccessToken(
+            result.accessToken,
+            Math.floor(NOW.getTime() / 1_000),
+        ).authzVersion).toMatch(/^v2:[a-f0-9]{64}$/);
+        expect(harness.mobileDevice.upsert).toHaveBeenCalledWith(expect.objectContaining({
+            create: expect.objectContaining({
+                authzFingerprint: expect.stringMatching(/^v2:[a-f0-9]{64}$/),
+            }),
+            update: expect.objectContaining({
+                authzFingerprint: expect.stringMatching(/^v2:[a-f0-9]{64}$/),
+            }),
+        }));
         if (state === 'ACTIVE') {
             const lockQuery = harness.tx.$queryRaw.mock.calls
                 .map(([query]) => query as { strings?: string[]; values?: unknown[] })
@@ -884,7 +897,7 @@ describe('mobile auth service hostile boundaries', () => {
         });
         const token = service.tokenService.issueRefreshToken({
             companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID,
-            deviceSessionId: activeDevice.sessionId, authzVersion: 'a'.repeat(64), refreshGeneration: 1,
+            deviceSessionId: activeDevice.sessionId, authzVersion: `v2:${'a'.repeat(64)}`, refreshGeneration: 1,
         }, Math.floor(NOW.getTime() / 1_000));
 
         await expect(service.refresh(token, { ipAddress: '127.0.0.1', userAgent: 'test' }, 1)).rejects.toBeInstanceOf(MobileApiError);
@@ -1070,7 +1083,7 @@ describe('mobile auth service hostile boundaries', () => {
             role: seed.role,
             deviceId: DEVICE_ID,
             deviceSessionId: '00000000-0000-4000-8000-000000000005',
-            authzVersion: 'b'.repeat(64),
+            authzVersion: `v2:${'b'.repeat(64)}`,
         }, Math.floor(NOW.getTime() / 1_000));
         await expect(service.authenticate(authzVersion)).rejects.toMatchObject({ code: 'MOBILE_AUTHORIZATION_CHANGED' });
         await expect(service.authenticate('invalid')).rejects.toMatchObject({ code: 'MOBILE_TOKEN_INVALID' });
@@ -1083,7 +1096,7 @@ describe('mobile auth service hostile boundaries', () => {
             role: seed.role,
             deviceId: DEVICE_ID,
             deviceSessionId: '00000000-0000-4000-8000-000000000005',
-            authzVersion: 'a'.repeat(64),
+            authzVersion: `v2:${'a'.repeat(64)}`,
         }, Math.floor(NOW.getTime() / 1_000));
         await expect(ineligible.authenticate(validButIneligible)).rejects.toMatchObject({ code: 'MOBILE_AUTH_FAILED' });
     });
@@ -1131,7 +1144,7 @@ describe('mobile auth service hostile boundaries', () => {
         const token = service.tokenService.issueAccessToken({
             companyId: COMPANY_ID, userId: USER_ID, email: principal.email, role: principal.role,
             deviceId: DEVICE_ID, deviceSessionId: '00000000-0000-4000-8000-000000000005',
-            authzVersion: 'a'.repeat(64), contractVersion: 2, accountAccess: 'READ_ONLY',
+            authzVersion: `v2:${'a'.repeat(64)}`, contractVersion: 2, accountAccess: 'READ_ONLY',
             accountAccessRevision: 'c'.repeat(64),
         }, Math.floor(NOW.getTime() / 1_000));
         await expect(service.authenticate(token)).rejects.toMatchObject({

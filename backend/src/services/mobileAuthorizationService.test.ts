@@ -384,6 +384,7 @@ describe('mobile authorization service hostile scope boundaries', () => {
         });
         expect(lease.leaseToken).toEqual(expect.any(String));
         expect(lease.authorizationRevision).toBe(authzFingerprint);
+        expect(lease.authorizationRevision).toMatch(/^v2:[a-f0-9]{64}$/);
         expect(MobileLeaseV2ResponseSchema.safeParse(lease).success).toBe(true);
         expect(lease).toMatchObject({
             accountAccess: fullAuthority(principal).accountAccess,
@@ -413,6 +414,8 @@ describe('mobile authorization service hostile scope boundaries', () => {
 
         const bootstrap = await service.bootstrap(auth(UserRole.TECHNICIAN, principal), { ipAddress: '127.0.0.1' });
         expect(bootstrap.leases).toHaveLength(1);
+        expect(bootstrap.authorizationRevision).toMatch(/^v2:[a-f0-9]{64}$/);
+        expect(bootstrap.leases[0]?.authorizationRevision).toMatch(/^v2:[a-f0-9]{64}$/);
         expect(bootstrap.offlineLeasePolicy.defaultDays).toBe(3);
         expect(MobileBootstrapV2ResponseSchema.safeParse(bootstrap).success).toBe(true);
     });

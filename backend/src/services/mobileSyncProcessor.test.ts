@@ -1,6 +1,9 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import {
+    buildLegacyUserAuthorizationVersion,
+    buildUserAuthorizationVersion,
+} from '../utils/userAuthorizationVersion';
 import * as inventoryService from './inventoryService';
 import * as accountAuthorityService from './mobileAccountAuthorityService';
 import {
@@ -206,6 +209,7 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
                 userId: USER_ID,
                 deviceId: 'device-id',
                 facilityId: FACILITY_ID,
+                authzFingerprint: fingerprint,
                 status: 'ACCEPTED',
             }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -463,6 +467,97 @@ describe('mobile durable-sync processor', () => {
         expect(state.db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'APPLIED', serverVersion: expect.any(String) }),
         }));
+    });
+
+    it('drains an exact pre-bump legacy batch without minting a replacement fingerprint', async () => {
+        const state = processorDatabase();
+        const legacyFingerprint = buildLegacyUserAuthorizationVersion(authorizationUser());
+        (state.stored as typeof state.stored & { batch: { authzFingerprint: string } })
+            .batch.authzFingerprint = legacyFingerprint;
+        state.db.mobileDevice.findFirst.mockResolvedValue({
+            id: 'device-id', sessionId: 'session-id', authzFingerprint: legacyFingerprint,
+        });
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
+            state: 'APPLIED', opId: state.stored.opId,
+        });
+        expect(state.db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'APPLIED' }),
+        }));
+    });
+
+    it.each([
+        ['security epoch bump', buildLegacyUserAuthorizationVersion(authorizationUser()), 2],
+        ['malformed prefix collision', `v2::${'a'.repeat(64)}`, 1],
+    ])('quarantines a legacy batch after %s before domain writes or audit', async (_label, fingerprint, securityVersion) => {
+        const state = processorDatabase();
+        (state.stored as typeof state.stored & { batch: { authzFingerprint: string } })
+            .batch.authzFingerprint = fingerprint;
+        state.db.mobileDevice.findFirst.mockResolvedValue({
+            id: 'device-id', sessionId: 'session-id', authzFingerprint: fingerprint,
+        });
+        const authority = accountAuthority();
+        authority.principal.securityVersion = securityVersion;
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockResolvedValueOnce(authority as never);
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
+            state: 'QUARANTINED', operationId: 'receipt-id',
+        });
+        expect(state.db.mobileSyncOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: 'QUARANTINED',
+                errorCode: 'MOBILE_AUTHORIZATION_STALE',
+            }),
+        }));
+        expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(state.db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('quarantines an accepted legacy batch at the worker wake gate after a security bump', async () => {
+        const state = processorDatabase({ outstanding: 1 });
+        const legacyFingerprint = buildLegacyUserAuthorizationVersion(authorizationUser());
+        state.db.mobileSyncBatch.findFirst.mockResolvedValue({
+            id: 'batch-id',
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            deviceId: 'device-id',
+            facilityId: FACILITY_ID,
+            authzFingerprint: legacyFingerprint,
+            status: 'ACCEPTED',
+        });
+        const bumpedAuthority = accountAuthority();
+        bumpedAuthority.principal.securityVersion = 2;
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockResolvedValueOnce(
+            bumpedAuthority as never,
+        );
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await expect(processor.processBatch(COMPANY_ID, 'batch-id')).resolves.toEqual({
+            processed: 0,
+            outstanding: 0,
+            restricted: true,
+        });
+        expect(state.db.mobileSyncOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: 'QUARANTINED',
+                errorCode: 'MOBILE_AUTHORIZATION_STALE',
+            }),
+        }));
+        expect(state.db.mobileSyncOperation.findMany).not.toHaveBeenCalled();
+        expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(state.db.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('atomically quarantines every nonterminal operation and completes the batch when grace expires before an exact retry', async () => {

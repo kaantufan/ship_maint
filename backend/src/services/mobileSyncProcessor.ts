@@ -2,7 +2,10 @@ import crypto from 'crypto';
 import { LogAction, Prisma, UserRole, type MobileSyncOperation } from '@prisma/client';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { parseQuantityDecimalString, toPrismaDecimal } from '../lib/decimalString';
-import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import {
+    buildUserAuthorizationVersion,
+    resolveUserAuthorizationVersion,
+} from '../utils/userAuthorizationVersion';
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
@@ -22,7 +25,10 @@ import {
 
 type OperationState = 'CONFLICT' | 'REJECTED' | 'QUARANTINED';
 type MobileActor = { id: string; companyId: string; name: string; role: UserRole };
-type AccountRestriction = { code: 'MOBILE_ACCOUNT_READ_ONLY' | 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'; message: string };
+type AccountRestriction = {
+    code: 'MOBILE_ACCOUNT_READ_ONLY' | 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' | 'MOBILE_AUTHORIZATION_STALE';
+    message: string;
+};
 type ProcessorBatch = {
     id: string;
     companyId: string;
@@ -113,6 +119,17 @@ function accountRestriction(authority: MobileAccountAuthority): AccountRestricti
         };
     }
     return null;
+}
+
+function currentProcessorAuthorizationFingerprint(
+    presented: unknown,
+    principal: MobileAccountAuthorityPrincipal,
+): string | null {
+    return resolveUserAuthorizationVersion(presented, principal, {
+        // Pre-versioned server records can drain only while the durable epoch
+        // proves that it has never moved from its initial value.
+        allowInitialSecurityVersionLegacy: true,
+    });
 }
 
 function batchScopeIsCurrent(
@@ -874,7 +891,22 @@ export function createMobileSyncProcessor(dependencies: {
                     return { state: 'QUARANTINED' as const, operationId };
                 }
                 const principal = authority.principal!;
-                const authzFingerprint = buildUserAuthorizationVersion(principal);
+                const authzFingerprint = currentProcessorAuthorizationFingerprint(
+                    durableOperation.batch.authzFingerprint,
+                    principal,
+                );
+                if (!authzFingerprint) {
+                    await quarantineAccountRestrictedBatch(
+                        tenantTransaction,
+                        durableOperation.batch,
+                        {
+                            code: 'MOBILE_AUTHORIZATION_STALE',
+                            message: 'Authorization changed after batch acceptance',
+                        },
+                        authority.databaseNow,
+                    );
+                    return { state: 'QUARANTINED' as const, operationId };
+                }
                 await lockCurrentProcessorAuthorization(
                     tenantTransaction,
                     durableOperation,
@@ -1017,6 +1049,7 @@ export function createMobileSyncProcessor(dependencies: {
                     userId: true,
                     deviceId: true,
                     facilityId: true,
+                    authzFingerprint: true,
                     status: true,
                 },
             });
@@ -1028,6 +1061,17 @@ export function createMobileSyncProcessor(dependencies: {
             const restriction = accountRestriction(authority);
             if (restriction) {
                 await quarantineAccountRestrictedBatch(tx, batch, restriction, authority.databaseNow);
+                return { batch, restricted: true };
+            }
+            const authzFingerprint = currentProcessorAuthorizationFingerprint(
+                batch.authzFingerprint,
+                authority.principal!,
+            );
+            if (!authzFingerprint) {
+                await quarantineAccountRestrictedBatch(tx, batch, {
+                    code: 'MOBILE_AUTHORIZATION_STALE',
+                    message: 'Authorization changed after batch acceptance',
+                }, authority.databaseNow);
                 return { batch, restricted: true };
             }
             return { batch, restricted: false };

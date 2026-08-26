@@ -244,7 +244,7 @@ describe('mobile field request boundary', () => {
         expect(mocks.resolveFacilityMock).toHaveBeenCalledWith(
             mocks.transactionDb,
             expect.objectContaining({
-                authzFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+                authzFingerprint: expect.stringMatching(/^v2:[a-f0-9]{64}$/),
                 user: expect.objectContaining({
                     id: USER_ID,
                     companyId: COMPANY_ID,

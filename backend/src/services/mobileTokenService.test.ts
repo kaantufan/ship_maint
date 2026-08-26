@@ -9,6 +9,7 @@ import {
 } from './mobileTokenService';
 
 const SECRET = 'test-secret-that-is-long-enough-for-mobile-token-tests';
+const CURRENT_FINGERPRINT = `v2:${'a'.repeat(64)}`;
 
 describe('mobile token service', () => {
     const sessionClaims = {
@@ -18,7 +19,7 @@ describe('mobile token service', () => {
         role: 'TECHNICIAN' as const,
         deviceId: '00000000-0000-4000-8000-000000000003',
         deviceSessionId: '00000000-0000-4000-8000-000000000004',
-        authzVersion: 'a'.repeat(64),
+        authzVersion: CURRENT_FINGERPRINT,
     };
 
     it('keeps workspace eligibility opaque while preserving a signed short-lived round trip', () => {
@@ -37,7 +38,7 @@ describe('mobile token service', () => {
     });
 
     it('uses the full fingerprint as authority and only a deterministic positive integer on wire DTOs', () => {
-        const fingerprint = 'a'.repeat(64);
+        const fingerprint = CURRENT_FINGERPRINT;
         const version = toMobileWireAuthzVersion(fingerprint);
         expect(version).toBeGreaterThan(0);
         expect(version).toBeLessThanOrEqual(2_147_483_647);
@@ -59,6 +60,39 @@ describe('mobile token service', () => {
             authzVersion: fingerprint,
             authzWireVersion: version,
         });
+    });
+
+    it('never issues an unversioned authorization fingerprint but can parse an already-signed legacy token', () => {
+        const service = createMobileTokenService(SECRET);
+        const legacyFingerprint = 'a'.repeat(64);
+
+        expect(() => service.issueAccessToken({
+            ...sessionClaims,
+            authzVersion: legacyFingerprint,
+        }, 1_000)).toThrow('Invalid current authorization fingerprint');
+
+        const legacyToken = jwt.sign({
+            ...sessionClaims,
+            authzVersion: legacyFingerprint,
+            authzWireVersion: toMobileWireAuthzVersion(legacyFingerprint),
+            type: 'mobile_access',
+            clientType: 'MOBILE',
+            iat: 1_000,
+            exp: 1_900,
+        }, SECRET, {
+            algorithm: 'HS256', issuer: 'neryth-api', audience: 'neryth-mobile',
+            jwtid: '00000000-0000-4000-8000-000000000097',
+        });
+        expect(service.verifyAccessToken(legacyToken, 1_001).authzVersion).toBe(legacyFingerprint);
+    });
+
+    it.each([
+        `v2::${'a'.repeat(64)}`,
+        `V2:${'a'.repeat(64)}`,
+        `v2:${'a'.repeat(63)}`,
+        `v20:${'a'.repeat(64)}`,
+    ])('rejects malformed or prefix-colliding authorization fingerprints: %s', (fingerprint) => {
+        expect(() => toMobileWireAuthzVersion(fingerprint)).toThrow('Invalid authorization fingerprint');
     });
 
     it('keeps legacy session claims exact and requires all contract-v2 lifecycle claims together', () => {
@@ -140,7 +174,7 @@ describe('mobile token service', () => {
             userId: '00000000-0000-4000-8000-000000000002',
             deviceId: '00000000-0000-4000-8000-000000000003',
             deviceSessionId: '00000000-0000-4000-8000-000000000004',
-            authzVersion: 'b'.repeat(64),
+            authzVersion: `v2:${'b'.repeat(64)}`,
         };
         const refresh = service.issueRefreshToken({ ...common, refreshGeneration: 7 }, 1_000);
         expect(service.verifyRefreshToken(refresh, 1_001)).toMatchObject({
@@ -190,7 +224,7 @@ describe('mobile token service', () => {
             deviceId: '00000000-0000-4000-8000-000000000003',
             deviceSessionId: '00000000-0000-4000-8000-000000000004',
             leaseId: '00000000-0000-4000-8000-000000000006',
-            authzVersion: 'b'.repeat(64),
+            authzVersion: `v2:${'b'.repeat(64)}`,
             protocolVersion: 2,
             expiresAtSeconds: 1_400,
         };
