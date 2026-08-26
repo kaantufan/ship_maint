@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
-import router, { createMobilePublicLimiter } from './mobile';
+import router, { createMobilePublicLimiter, requestedMobileContractVersion } from './mobile';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { mobileSyncService } from '../services/mobileSyncService';
@@ -141,6 +141,7 @@ function attachmentInitRequest(protocolVersion = 2) {
 
 async function startMountedMobileRouter(): Promise<string> {
     const app = express();
+    app.set('trust proxy', 1);
     app.use(express.json());
     app.use('/api/v1/mobile', router);
     const server = app.listen(0);
@@ -369,6 +370,167 @@ describe('mobile route contract', () => {
             expect(await response.json()).toMatchObject({ error: { code: 'MOBILE_PROTOCOL_UNSUPPORTED' } });
         }
         expect(discoverWorkspace).toHaveBeenCalledTimes(2);
+    });
+
+    it('negotiates the login contract independently over the real Express chain and never caches auth responses', async () => {
+        const discoverWorkspace = vi.spyOn(mobileAuthService, 'discoverWorkspace')
+            .mockResolvedValue({ workspaceToken: 'opaque', expiresInSeconds: 300, next: 'CHALLENGE' });
+        const baseUrl = await startMountedMobileRouter();
+
+        for (const [protocolVersion, contractVersion, expectedContract] of [
+            ['1', undefined, '1'],
+            ['1', '2', '2'],
+            ['2', '1', '1'],
+            ['2', '2', '2'],
+        ] as const) {
+            const result = await fetch(`${baseUrl}/auth/workspace`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-neryth-mobile-protocol-version': protocolVersion,
+                    ...(contractVersion === undefined ? {} : { 'x-neryth-mobile-contract-version': contractVersion }),
+                },
+                body: JSON.stringify({ workspace: 'fleet.example.com' }),
+            });
+            expect(result.status).toBe(200);
+            expect(result.headers.get('x-neryth-mobile-contract-version')).toBe(expectedContract);
+            expect(result.headers.get('cache-control')).toBe('no-store');
+            expect(result.headers.get('pragma')).toBe('no-cache');
+            expect(result.headers.get('vary')?.toLowerCase()).toContain('x-neryth-mobile-contract-version');
+        }
+        expect(discoverWorkspace).toHaveBeenCalledTimes(4);
+
+        for (const contractVersion of ['0', '3', '2.0', '1, 2', 'invalid']) {
+            const result = await fetch(`${baseUrl}/auth/workspace`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-neryth-mobile-protocol-version': '2',
+                    'x-neryth-mobile-contract-version': contractVersion,
+                },
+                body: JSON.stringify({ workspace: 'fleet.example.com' }),
+            });
+            expect(result.status).toBe(426);
+            await expect(result.json()).resolves.toEqual({
+                error: {
+                    code: 'MOBILE_CONTRACT_UNSUPPORTED',
+                    message: 'Mobile contract is unsupported; use version 1 or 2',
+                },
+            });
+        }
+        expect(discoverWorkspace).toHaveBeenCalledTimes(4);
+
+        for (const [header, rawHeaders] of [
+            [' 2', ['x-neryth-mobile-contract-version', ' 2']],
+            ['2 ', ['x-neryth-mobile-contract-version', '2 ']],
+            [['1', '2'], ['x-neryth-mobile-contract-version', '1', 'x-neryth-mobile-contract-version', '2']],
+        ] as const) {
+            expect(() => requestedMobileContractVersion({
+                headers: { 'x-neryth-mobile-contract-version': header }, rawHeaders,
+            } as unknown as Parameters<typeof requestedMobileContractVersion>[0])).toThrowError(expect.objectContaining({
+                statusCode: 426, code: 'MOBILE_CONTRACT_UNSUPPORTED',
+            }));
+        }
+    });
+
+    it('returns strict legacy and v2 login bodies and redacts unexpected failures over the mounted router', async () => {
+        const accountAccess = {
+            state: 'ACTIVE' as const, mode: 'FULL' as const,
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false as const,
+        };
+        const session = {
+            accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer' as const, expiresInSeconds: 900,
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            deviceSessionId: '00000000-0000-4000-8000-000000000004', integrityVerification: 'METADATA_ONLY' as const,
+        };
+        const privacy = {
+            privacyStatusToken: 'privacy', tokenType: 'Bearer' as const,
+            expiresInSeconds: 900, access: 'PRIVACY_STATUS_ONLY' as const,
+        };
+        const login = vi.spyOn(mobileAuthService, 'login')
+            .mockResolvedValueOnce(session)
+            .mockResolvedValueOnce(privacy)
+            .mockResolvedValueOnce({ outcome: 'SESSION', accountAccess, ...session })
+            .mockResolvedValueOnce({
+                outcome: 'RESTRICTED',
+                accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' },
+            })
+            .mockResolvedValueOnce({ outcome: 'PRIVACY_ONLY', ...privacy })
+            .mockRejectedValueOnce(new Error('database contains tenant-secret'));
+        const baseUrl = await startMountedMobileRouter();
+        const body = JSON.stringify({
+            challengeToken: 'opaque-challenge', identifier: 'crew@example.com', password: 'password',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: '2026-08-26T00:00:00.000Z' },
+        });
+        const cases = [
+            { contract: undefined, expected: session },
+            { contract: '1', expected: privacy },
+            { contract: '2', expected: { outcome: 'SESSION', accountAccess, ...session } },
+            { contract: '2', expected: { outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' } } },
+            { contract: '2', expected: { outcome: 'PRIVACY_ONLY', ...privacy } },
+        ];
+        for (const [index, fixture] of cases.entries()) {
+            const result = await fetch(`${baseUrl}/auth/login`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json', 'x-neryth-mobile-protocol-version': '2',
+                    'x-forwarded-for': `192.0.2.${index + 1}`,
+                    ...(fixture.contract ? { 'x-neryth-mobile-contract-version': fixture.contract } : {}),
+                },
+                body,
+            });
+            expect(result.status).toBe(200);
+            expect(await result.json()).toStrictEqual(fixture.expected);
+            expect(result.headers.get('cache-control')).toBe('no-store');
+            expect(result.headers.get('pragma')).toBe('no-cache');
+        }
+
+        const failed = await fetch(`${baseUrl}/auth/login`, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json', 'x-neryth-mobile-protocol-version': '2',
+                'x-neryth-mobile-contract-version': '2', 'x-forwarded-for': '192.0.2.99',
+            },
+            body,
+        });
+        expect(failed.status).toBe(500);
+        expect(await failed.json()).toStrictEqual({
+            error: { code: 'MOBILE_INTERNAL_ERROR', message: 'Mobile request could not be completed' },
+        });
+        expect(failed.headers.get('cache-control')).toBe('no-store');
+        expect(failed.headers.get('x-neryth-mobile-contract-version')).toBe('2');
+        expect(login).toHaveBeenCalledTimes(6);
+        expect(login.mock.calls.map((call) => call[2])).toStrictEqual([1, 1, 2, 2, 2, 2]);
+    });
+
+    it('keeps legacy and v2 public credential failures on the same generic 401 wire shape', async () => {
+        const login = vi.spyOn(mobileAuthService, 'login').mockRejectedValue(
+            new MobileApiError(401, 'MOBILE_AUTH_FAILED', 'Unable to complete mobile authentication'),
+        );
+        const baseUrl = await startMountedMobileRouter();
+        const body = JSON.stringify({
+            challengeToken: 'opaque-challenge', identifier: 'crew@example.com', password: 'wrong',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: '2026-08-26T00:00:00.000Z' },
+        });
+
+        for (const [index, contract] of [undefined, '1', '2'].entries()) {
+            const result = await fetch(`${baseUrl}/auth/login`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json', 'x-neryth-mobile-protocol-version': '2',
+                    'x-forwarded-for': `198.51.100.${index + 1}`,
+                    ...(contract ? { 'x-neryth-mobile-contract-version': contract } : {}),
+                },
+                body,
+            });
+            expect(result.status).toBe(401);
+            expect(await result.json()).toStrictEqual({
+                error: { code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication' },
+            });
+            expect(result.headers.get('cache-control')).toBe('no-store');
+        }
+        expect(login).toHaveBeenCalledTimes(3);
     });
 
     it('uses real Express middleware to allow only the protocol-v1 drain and safety allowlist', async () => {

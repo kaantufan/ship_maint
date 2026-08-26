@@ -4,6 +4,8 @@ export * from './signing.js';
 
 export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
 export const MOBILE_MINIMUM_PROTOCOL_VERSION = 1;
+export const MOBILE_CURRENT_CONTRACT_VERSION = 2;
+export const MOBILE_MINIMUM_CONTRACT_VERSION = 1;
 export const MOBILE_SCHEMA_VERSION = 1;
 export const MOBILE_MAX_BATCH_OPERATIONS = 50;
 export const MOBILE_MAX_PAYLOAD_BYTES = 1_048_576;
@@ -220,6 +222,13 @@ export const MobileLoginResponseSchema = MobileTokenResponseSchema.extend({
   integrityVerification: z.literal('METADATA_ONLY'),
 }).strict();
 
+export const MobilePrivacyLoginResponseSchema = z.object({
+  privacyStatusToken: z.string().min(1),
+  tokenType: z.literal('Bearer'),
+  expiresInSeconds: z.number().int().positive(),
+  access: z.literal('PRIVACY_STATUS_ONLY'),
+}).strict();
+
 export const MobileRefreshResponseSchema = MobileTokenResponseSchema;
 
 export const MobileDeviceRegistrationResponseSchema = z.object({
@@ -319,6 +328,34 @@ export const MobileAccountAccessSchema = z.discriminatedUnion('state', [
   MobileAccountAccessBaseSchema.extend({ state: z.literal('TRIAL_ENDED'), mode: z.literal('BLOCKED') }).strict(),
   MobileAccountAccessBaseSchema.extend({ state: z.literal('SUSPENDED'), mode: z.literal('BLOCKED') }).strict(),
   MobileAccountAccessBaseSchema.extend({ state: z.literal('USER_INACTIVE'), mode: z.literal('BLOCKED') }).strict(),
+]);
+
+const MobileLoginV2SessionResponseSchema = MobileLoginResponseSchema.extend({
+  outcome: z.literal('SESSION'),
+  accountAccess: MobileAccountAccessSchema,
+}).strict().superRefine((value, context) => {
+  if (value.accountAccess.mode !== 'FULL') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['accountAccess', 'mode'], message: 'A session requires full account access' });
+  }
+});
+
+const MobileLoginV2RestrictedResponseSchema = z.object({
+  outcome: z.literal('RESTRICTED'),
+  accountAccess: MobileAccountAccessSchema,
+}).strict().superRefine((value, context) => {
+  if (value.accountAccess.mode === 'FULL') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['accountAccess', 'mode'], message: 'Restricted login cannot carry full account access' });
+  }
+});
+
+const MobileLoginV2PrivacyResponseSchema = MobilePrivacyLoginResponseSchema.extend({
+  outcome: z.literal('PRIVACY_ONLY'),
+}).strict();
+
+export const MobileLoginV2ResponseSchema = z.union([
+  MobileLoginV2SessionResponseSchema,
+  MobileLoginV2RestrictedResponseSchema,
+  MobileLoginV2PrivacyResponseSchema,
 ]);
 
 export type MobileAccountAccessState = z.infer<typeof MobileAccountAccessStateSchema>;
@@ -1177,6 +1214,8 @@ export type MobileWorkspaceResponse = z.infer<typeof MobileWorkspaceResponseSche
 export type MobileChallengeResponse = z.infer<typeof MobileChallengeResponseSchema>;
 export type MobileTokenResponse = z.infer<typeof MobileTokenResponseSchema>;
 export type MobileLoginResponse = z.infer<typeof MobileLoginResponseSchema>;
+export type MobilePrivacyLoginResponse = z.infer<typeof MobilePrivacyLoginResponseSchema>;
+export type MobileLoginV2Response = z.infer<typeof MobileLoginV2ResponseSchema>;
 export type MobileRefreshResponse = z.infer<typeof MobileRefreshResponseSchema>;
 export type MobileDeviceRegistrationResponse = z.infer<typeof MobileDeviceRegistrationResponseSchema>;
 export type MobileDeviceRevocationResponse = z.infer<typeof MobileDeviceRevocationResponseSchema>;

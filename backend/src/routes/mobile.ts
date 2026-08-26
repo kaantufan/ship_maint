@@ -1,6 +1,8 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
+    MOBILE_CURRENT_CONTRACT_VERSION,
+    MOBILE_MINIMUM_CONTRACT_VERSION,
     MobileAttachmentCompleteRequestSchema,
     MobileAttachmentInitRequestSchema,
     MobileDeletionRequestCreateSchema,
@@ -11,6 +13,9 @@ import {
     MobileFieldListQuerySchema,
     MobileFieldRequestCreateSchema,
     MobileInboxQuerySchema,
+    MobileLoginResponseSchema,
+    MobileLoginV2ResponseSchema,
+    MobilePrivacyLoginResponseSchema,
     MobileMyWorkQuerySchema,
     MobilePushRegistrationSchema,
     MobileSyncBatchRequestSchema,
@@ -102,6 +107,30 @@ function requestedMobileProtocolVersion(req: Request): number {
     return version;
 }
 
+export function requestedMobileContractVersion(req: Request): 1 | 2 {
+    const header = req.headers['x-neryth-mobile-contract-version'];
+    if (header === undefined) return MOBILE_MINIMUM_CONTRACT_VERSION;
+    const rawValues: string[] = [];
+    const rawHeaders = req.rawHeaders ?? [];
+    for (let index = 0; index < rawHeaders.length; index += 2) {
+        if (rawHeaders[index]?.toLowerCase() === 'x-neryth-mobile-contract-version') {
+            rawValues.push(rawHeaders[index + 1] ?? '');
+        }
+    }
+    if (typeof header !== 'string'
+        || rawValues.length > 1
+        || (rawValues.length === 1 && rawValues[0] !== header)
+        || (header !== String(MOBILE_MINIMUM_CONTRACT_VERSION)
+            && header !== String(MOBILE_CURRENT_CONTRACT_VERSION))) {
+        throw new MobileApiError(
+            426,
+            'MOBILE_CONTRACT_UNSUPPORTED',
+            `Mobile contract is unsupported; use version ${MOBILE_MINIMUM_CONTRACT_VERSION} or ${MOBILE_CURRENT_CONTRACT_VERSION}`,
+        );
+    }
+    return Number(header) as 1 | 2;
+}
+
 function requiredAttachmentProtocolVersion(req: Request): number {
     if (req.headers['x-neryth-mobile-protocol-version'] === undefined) {
         assertSupportedMobileProtocol(Number.NaN);
@@ -139,6 +168,30 @@ function route(handler: (req: Request, res: Response) => Promise<void>) {
         }
     };
 }
+
+router.use((req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    res.vary('x-neryth-mobile-contract-version');
+    res.setHeader('x-neryth-mobile-contract-version', String(MOBILE_CURRENT_CONTRACT_VERSION));
+    try {
+        const contractVersion = requestedMobileContractVersion(req);
+        res.setHeader('x-neryth-mobile-contract-version', String(contractVersion));
+        next();
+    } catch (error) {
+        if (error instanceof MobileApiError) {
+            res.status(error.statusCode).json(mobileErrorBody(error.code, error.message));
+            return;
+        }
+        logger.error('Mobile contract validation failed', {
+            path: req.path,
+            method: req.method,
+            requestId: req.requestId,
+            error,
+        });
+        res.status(500).json(mobileErrorBody('MOBILE_INTERNAL_ERROR', 'Mobile request could not be completed'));
+    }
+});
 
 router.use((req, res, next) => {
     try {
@@ -182,10 +235,21 @@ router.post('/auth/challenge', mobileChallengeLimiter, route(async (req, res) =>
 
 router.post('/auth/login', mobileLoginLimiter, route(async (req, res) => {
     const body = exactObject(req.body, ['challengeToken', 'identifier', 'password', 'integritySignals']);
-    res.json(await mobileAuthService.login({
+    const contractVersion = requestedMobileContractVersion(req);
+    const result = await mobileAuthService.login({
         challengeToken: requiredString(body, 'challengeToken', MOBILE_CHALLENGE_TOKEN_MAX_LENGTH), identifier: requiredString(body, 'identifier', 320),
         password: requiredString(body, 'password', 1_024), integritySignals: body.integritySignals,
-    }, requestContext(req)));
+    }, requestContext(req), contractVersion);
+    if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
+        res.json(MobileLoginV2ResponseSchema.parse(result));
+        return;
+    }
+    const session = MobileLoginResponseSchema.safeParse(result);
+    if (session.success) {
+        res.json(session.data);
+        return;
+    }
+    res.json(MobilePrivacyLoginResponseSchema.parse(result));
 }));
 
 router.post('/auth/refresh', mobileRefreshLimiter, route(async (req, res) => {

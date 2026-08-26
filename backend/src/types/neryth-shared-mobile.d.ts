@@ -7,6 +7,10 @@
 declare module '@neryth/shared/mobile' {
     export const MOBILE_CURRENT_PROTOCOL_VERSION:
         typeof import('../../../shared/dist/types/mobile/index').MOBILE_CURRENT_PROTOCOL_VERSION;
+    export const MOBILE_CURRENT_CONTRACT_VERSION:
+        typeof import('../../../shared/dist/types/mobile/index').MOBILE_CURRENT_CONTRACT_VERSION;
+    export const MOBILE_MINIMUM_CONTRACT_VERSION:
+        typeof import('../../../shared/dist/types/mobile/index').MOBILE_MINIMUM_CONTRACT_VERSION;
     export const MOBILE_MINIMUM_PROTOCOL_VERSION:
         typeof import('../../../shared/dist/types/mobile/index').MOBILE_MINIMUM_PROTOCOL_VERSION;
     export const MOBILE_SCHEMA_VERSION:
@@ -33,6 +37,12 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessDatesSchema;
     export const MobileAccountAccessSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessSchema;
+    export const MobileLoginResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileLoginResponseSchema;
+    export const MobilePrivacyLoginResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobilePrivacyLoginResponseSchema;
+    export const MobileLoginV2ResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileLoginV2ResponseSchema;
     export const MobileAccountSupportSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountSupportSchema;
     export const OfflineAuthorizationLeaseSchema:
@@ -87,6 +97,12 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
     export type MobileAccountAccess =
         import('../../../shared/dist/types/mobile/index').MobileAccountAccess;
+    export type MobileLoginResponse =
+        import('../../../shared/dist/types/mobile/index').MobileLoginResponse;
+    export type MobilePrivacyLoginResponse =
+        import('../../../shared/dist/types/mobile/index').MobilePrivacyLoginResponse;
+    export type MobileLoginV2Response =
+        import('../../../shared/dist/types/mobile/index').MobileLoginV2Response;
     export type MobileAccountAccessState =
         import('../../../shared/dist/types/mobile/index').MobileAccountAccessState;
     export type MobileAccountAccessMode =

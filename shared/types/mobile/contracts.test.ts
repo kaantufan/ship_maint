@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   CanonicalApiErrorSchema,
   FacilityCapabilityManifestSchema,
+  MOBILE_CURRENT_CONTRACT_VERSION,
   MOBILE_CURRENT_PROTOCOL_VERSION,
   MOBILE_MAX_PAYLOAD_BYTES,
+  MOBILE_MINIMUM_CONTRACT_VERSION,
   MOBILE_MINIMUM_PROTOCOL_VERSION,
   MOBILE_SCHEMA_VERSION,
   MobileAttachmentDescriptorSchema,
@@ -23,6 +25,8 @@ import {
   MobileDeviceRevocationResponseSchema,
   MobileLeaseResponseSchema,
   MobileLoginResponseSchema,
+  MobileLoginV2ResponseSchema,
+  MobilePrivacyLoginResponseSchema,
   MobileMeResponseSchema,
   MobileOperationEnvelopeSchema,
   MobileOperationState,
@@ -58,6 +62,48 @@ describe('mobile wire protocol authority', () => {
     expect(MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
     expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
     expect(MOBILE_SCHEMA_VERSION).toBe(1);
+  });
+});
+
+describe('mobile login contract negotiation', () => {
+  it('publishes an independent two-version login contract window', () => {
+    expect(MOBILE_MINIMUM_CONTRACT_VERSION).toBe(1);
+    expect(MOBILE_CURRENT_CONTRACT_VERSION).toBe(2);
+  });
+
+  it('keeps legacy login exact while accepting only strict discriminated v2 outcomes', () => {
+    const session = {
+      accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      deviceId: '00000000-0000-4000-8000-000000000003',
+      deviceSessionId: '00000000-0000-4000-8000-000000000004',
+      integrityVerification: 'METADATA_ONLY' as const,
+    };
+    const accountAccess = {
+      state: 'ACTIVE' as const, mode: 'FULL' as const,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null }, checkoutEnabled: false as const,
+    };
+    const privacy = {
+      privacyStatusToken: 'privacy', tokenType: 'Bearer' as const,
+      expiresInSeconds: 900, access: 'PRIVACY_STATUS_ONLY' as const,
+    };
+
+    expect(MobileLoginResponseSchema.safeParse(session).success).toBe(true);
+    expect(MobileLoginResponseSchema.safeParse({ ...session, outcome: 'SESSION' }).success).toBe(false);
+    expect(MobilePrivacyLoginResponseSchema.safeParse(privacy).success).toBe(true);
+    expect(MobileLoginV2ResponseSchema.safeParse({ outcome: 'SESSION', accountAccess, ...session }).success).toBe(true);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' },
+    }).success).toBe(true);
+    expect(MobileLoginV2ResponseSchema.safeParse({ outcome: 'PRIVACY_ONLY', ...privacy }).success).toBe(true);
+
+    for (const leaked of [
+      { outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' }, company: {} },
+      { outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' }, reason: 'billing' },
+      { outcome: 'PRIVACY_ONLY', ...privacy, accountAccess },
+      { outcome: 'SESSION', accountAccess, ...session, provider: 'PADDLE' },
+    ]) expect(MobileLoginV2ResponseSchema.safeParse(leaked).success).toBe(false);
   });
 });
 

@@ -30,8 +30,75 @@ function user(passwordHash: string) {
         updatedAt: new Date('2026-08-01T00:00:00.000Z'),
         rank: null,
         name: 'Crew Member',
-        company: { isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, features: {} },
+        company: {
+            id: COMPANY_ID,
+            isActive: true, status: 'active', suspendedAt: null,
+            subscriptionStartDate: null, subscriptionEndDate: null, trialEndsAt: null,
+            supportEmail: 'support@neryth.com', supportUrl: 'https://app.neryth.com/support', features: {},
+            subscription: {
+                companyId: COMPANY_ID,
+                status: 'ACTIVE', source: 'ADMIN', trialStartedAt: null, trialEndsAt: null,
+                readOnlyEndsAt: null, currentPeriodEnd: null, canceledAt: null, endedAt: null,
+            },
+            selfServiceEnrollment: null,
+        },
     };
+}
+
+function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ONLY_GRACE' | 'EMAIL_UNVERIFIED' | 'PENDING_ADMIN_APPROVAL' | 'TRIAL_ENDED' | 'SUSPENDED' | 'USER_INACTIVE') {
+    const candidate = user(passwordHash);
+    let company: Record<string, unknown> = candidate.company;
+    const trialStartedAt = new Date(state === 'TRIAL' ? '2026-08-01T00:00:00.000Z' : '2026-07-11T00:00:00.000Z');
+    const trialEndsAt = new Date(state === 'TRIAL' ? '2026-08-31T00:00:00.000Z' : '2026-08-10T00:00:00.000Z');
+    const approvedEnrollment = {
+        companyId: COMPANY_ID, status: 'APPROVED', ownerUserId: USER_ID, verifiedAt: trialStartedAt,
+        reviewRequestedAt: trialStartedAt, reviewedAt: trialStartedAt,
+        reviewedByAdminId: 'admin-1', approvedTrialDays: 30,
+    };
+    if (state === 'TRIAL' || state === 'READ_ONLY_GRACE' || state === 'TRIAL_ENDED') {
+        company = {
+            ...company,
+            status: 'trial', subscriptionStartDate: trialStartedAt,
+            subscriptionEndDate: trialEndsAt, trialEndsAt,
+            subscription: {
+                companyId: COMPANY_ID, status: 'TRIALING', source: 'SELF_SERVICE', trialStartedAt, trialEndsAt,
+                readOnlyEndsAt: state === 'READ_ONLY_GRACE' ? new Date('2026-08-20T00:00:00.000Z') : null,
+                currentPeriodEnd: trialEndsAt, canceledAt: null, endedAt: null,
+            },
+            selfServiceEnrollment: approvedEnrollment,
+        };
+    }
+    if (state === 'EMAIL_UNVERIFIED' || state === 'PENDING_ADMIN_APPROVAL') {
+        const verified = state === 'PENDING_ADMIN_APPROVAL' ? new Date('2026-08-01T00:00:00.000Z') : null;
+        candidate.status = 'PENDING';
+        candidate.isActive = false;
+        candidate.emailVerified = state === 'PENDING_ADMIN_APPROVAL';
+        company = {
+            ...company,
+            isActive: false, status: 'pending', subscriptionStartDate: null,
+            subscriptionEndDate: null, trialEndsAt: null,
+            subscription: {
+                companyId: COMPANY_ID,
+                status: state === 'EMAIL_UNVERIFIED' ? 'PENDING_EMAIL_VERIFICATION' : 'PENDING_ADMIN_APPROVAL',
+                source: 'SELF_SERVICE', trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null,
+                currentPeriodEnd: null, canceledAt: null, endedAt: null,
+            },
+            selfServiceEnrollment: {
+                companyId: COMPANY_ID,
+                status: state === 'EMAIL_UNVERIFIED' ? 'PENDING_EMAIL_VERIFICATION' : 'PENDING_ADMIN_APPROVAL',
+                ownerUserId: USER_ID, verifiedAt: verified, reviewRequestedAt: verified,
+                reviewedAt: null, reviewedByAdminId: null, approvedTrialDays: null,
+            },
+        };
+    }
+    if (state === 'SUSPENDED') {
+        company = {
+            ...company,
+            subscription: { ...(company.subscription as Record<string, unknown>), status: 'SUSPENDED' },
+        };
+    }
+    if (state === 'USER_INACTIVE') candidate.isActive = false;
+    return { ...candidate, company };
 }
 
 function challengeStore(): MobileChallengeStore {
@@ -44,6 +111,57 @@ function challengeStore(): MobileChallengeStore {
             return record;
         },
     };
+}
+
+type LoginPrincipal = Omit<ReturnType<typeof accountGraph>, 'invitedById' | 'mobileDeletionRequestedAt'> & {
+    invitedById: string | null;
+    mobileDeletionRequestedAt: Date | null;
+};
+
+function loginHarness(
+    principal: LoginPrincipal,
+    transactionPrincipal: LoginPrincipal = principal,
+    lock = { locked: false },
+) {
+    const mobileDevice = {
+        upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    };
+    const tx = {
+        user: { findFirst: vi.fn().mockResolvedValue(transactionPrincipal) },
+        mobileDevice,
+        mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090' }) },
+        activityLog: { create: vi.fn().mockResolvedValue({}) },
+        $queryRaw: vi.fn().mockResolvedValue([{ id: principal.id }]),
+    };
+    const transaction = vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx));
+    const db = { user: { findFirst: vi.fn().mockResolvedValue(principal) }, $transaction: transaction };
+    const recordLoginAttempt = vi.fn().mockResolvedValue(undefined);
+    const checkAccountLock = vi.fn().mockResolvedValue(lock);
+    const service = createMobileAuthService({
+        workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue({
+            id: COMPANY_ID, isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null,
+        }) } },
+        tenantDb: () => db as never,
+        tokenSecret: SECRET,
+        challengeStore: challengeStore(),
+        now: () => NOW,
+        minimumPublicLatencyMs: 0,
+        checkAccountLock,
+        recordLoginAttempt,
+    });
+    return { service, db, tx, transaction, mobileDevice, recordLoginAttempt, checkAccountLock };
+}
+
+async function issueLoginChallenge(service: ReturnType<typeof createMobileAuthService>, principal: { email: string }) {
+    const workspace = await service.discoverWorkspace('fleet.example');
+    return service.issueChallenge({
+        workspaceToken: workspace.workspaceToken,
+        identifier: principal.email,
+        installationId: '00000000-0000-4000-8000-000000000010',
+        deviceName: 'Bridge iPad',
+        platform: 'IOS',
+    });
 }
 
 describe('mobile auth service hostile boundaries', () => {
@@ -170,6 +288,275 @@ describe('mobile auth service hostile boundaries', () => {
         });
     });
 
+    it.each([
+        'READ_ONLY_GRACE', 'EMAIL_UNVERIFIED', 'PENDING_ADMIN_APPROVAL',
+        'TRIAL_ENDED', 'SUSPENDED', 'USER_INACTIVE',
+    ] as const)('discloses %s only after correct proof in contract v2 and creates no session', async (state) => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const restricted = accountGraph(passwordHash, state);
+        const transaction = vi.fn();
+        const mobileDevice = { upsert: vi.fn(), updateMany: vi.fn() };
+        const db = { user: { findFirst: vi.fn().mockResolvedValue(restricted) }, mobileDevice, $transaction: transaction };
+        const recordLoginAttempt = vi.fn().mockResolvedValue(undefined);
+        const service = createMobileAuthService({
+            workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue({
+                id: COMPANY_ID, isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null,
+            }) } },
+            tenantDb: () => db as never,
+            tokenSecret: SECRET,
+            challengeStore: challengeStore(),
+            now: () => NOW,
+            minimumPublicLatencyMs: 0,
+            checkAccountLock: vi.fn().mockResolvedValue({ locked: false }),
+            recordLoginAttempt,
+        });
+        const issueAccessToken = vi.spyOn(service.tokenService, 'issueAccessToken');
+        const issueRefreshToken = vi.spyOn(service.tokenService, 'issueRefreshToken');
+        const issuePrivacyStatusToken = vi.spyOn(service.tokenService, 'issuePrivacyStatusToken');
+        const workspace = await service.discoverWorkspace('fleet.example');
+        const challenge = await service.issueChallenge({
+            workspaceToken: workspace.workspaceToken,
+            identifier: restricted.email,
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Bridge iPad', platform: 'IOS',
+        });
+
+        await expect(service.login({
+            challengeToken: challenge.challengeToken,
+            identifier: restricted.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toStrictEqual({
+            outcome: 'RESTRICTED',
+            accountAccess: expect.objectContaining({ state }),
+        });
+        expect(transaction).not.toHaveBeenCalled();
+        expect(mobileDevice.upsert).not.toHaveBeenCalled();
+        expect(issueAccessToken).not.toHaveBeenCalled();
+        expect(issueRefreshToken).not.toHaveBeenCalled();
+        expect(issuePrivacyStatusToken).not.toHaveBeenCalled();
+        expect(recordLoginAttempt).toHaveBeenCalledWith(expect.any(String), '127.0.0.1', true, COMPANY_ID, 'test');
+    });
+
+    it('keeps a proven restricted account generic for legacy contract clients', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const restricted = accountGraph(passwordHash, 'SUSPENDED');
+        const db = { user: { findFirst: vi.fn().mockResolvedValue(restricted) }, $transaction: vi.fn() };
+        const service = createMobileAuthService({
+            workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue({
+                id: COMPANY_ID, isActive: false, status: 'suspended', subscriptionEndDate: null, trialEndsAt: null,
+            }) } }, tenantDb: () => db as never, tokenSecret: SECRET, challengeStore: challengeStore(), now: () => NOW,
+            minimumPublicLatencyMs: 0, checkAccountLock: vi.fn().mockResolvedValue({ locked: false }), recordLoginAttempt: vi.fn(),
+        });
+        const workspace = await service.discoverWorkspace('fleet.example');
+        const challenge = await service.issueChallenge({
+            workspaceToken: workspace.workspaceToken, identifier: restricted.email,
+            installationId: '00000000-0000-4000-8000-000000000010', deviceName: 'iPad', platform: 'IOS',
+        });
+        await expect(service.login({
+            challengeToken: challenge.challengeToken, identifier: restricted.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 1)).rejects.toMatchObject({
+            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+        });
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each(['ACTIVE', 'TRIAL'] as const)('creates a v2 session only for proven %s full access', async (state) => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, state);
+        const harness = loginHarness(principal);
+        const challenge = await issueLoginChallenge(harness.service, principal);
+
+        const result = await harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2);
+
+        expect(result).toMatchObject({
+            outcome: 'SESSION', accountAccess: { state, mode: 'FULL' },
+            accessToken: expect.any(String), refreshToken: expect.any(String), deviceId: DEVICE_ID,
+        });
+        expect(harness.transaction).toHaveBeenCalledOnce();
+        expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+    });
+
+    it('returns v2 privacy-only before classification and never issues a session token', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = { ...accountGraph(passwordHash, 'ACTIVE'), mobileDeletionRequestedAt: NOW };
+        const transactionPrincipal = { ...principal };
+        const harness = loginHarness(principal, transactionPrincipal);
+        const challenge = await issueLoginChallenge(harness.service, principal);
+
+        const result = await harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2);
+
+        expect(result).toStrictEqual({
+            outcome: 'PRIVACY_ONLY', privacyStatusToken: expect.any(String),
+            tokenType: 'Bearer', expiresInSeconds: 900, access: 'PRIVACY_STATUS_ONLY',
+        });
+        expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+    });
+
+    it('reclassifies under the principal lock and creates no token or device when lifecycle changes', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const initial = accountGraph(passwordHash, 'ACTIVE');
+        const raced = accountGraph(passwordHash, 'SUSPENDED');
+        const harness = loginHarness(initial, raced);
+        const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
+        const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
+        const challenge = await issueLoginChallenge(harness.service, initial);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: initial.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
+            outcome: 'RESTRICTED', accountAccess: { state: 'SUSPENDED', mode: 'BLOCKED' },
+        });
+        expect(harness.tx.$queryRaw).toHaveBeenCalledOnce();
+        const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
+        expect(lockQuery.strings?.join(' ')).toContain('WHERE "companyId" =');
+        expect(lockQuery.strings?.join(' ')).toContain('FOR UPDATE');
+        expect(lockQuery.values).toStrictEqual([COMPANY_ID, USER_ID]);
+        expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
+        expect(issueAccessToken).not.toHaveBeenCalled();
+        expect(issueRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it('fails generically under the principal lock when the password hash races', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const initial = accountGraph(passwordHash, 'ACTIVE');
+        const raced = accountGraph(await bcrypt.hash('new-password', 4), 'ACTIVE');
+        const harness = loginHarness(initial, raced);
+        const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
+        const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
+        const challenge = await issueLoginChallenge(harness.service, initial);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: initial.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject({
+            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+        });
+        expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
+        expect(issueAccessToken).not.toHaveBeenCalled();
+        expect(issueRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it('allows an invited active principal to inherit an approved self-service company lifecycle', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const ownerGraph = accountGraph(passwordHash, 'TRIAL');
+        const invited = {
+            ...ownerGraph,
+            id: '00000000-0000-4000-8000-000000000099',
+            email: 'invited@example.com',
+            username: 'invited',
+            invitedById: USER_ID,
+        };
+        const harness = loginHarness(invited, invited);
+        const challenge = await issueLoginChallenge(harness.service, invited);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: invited.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
+            outcome: 'SESSION', accountAccess: { state: 'TRIAL', mode: 'FULL' },
+        });
+    });
+
+    it('keeps unknown, mismatched, locked-known, and wrong-password failures indistinguishable with bcrypt work', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'SUSPENDED');
+        const compare = vi.spyOn(bcrypt, 'compare');
+        const expectedError = {
+            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+        };
+        const integritySignals = { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() };
+
+        const wrongPassword = loginHarness(principal);
+        const wrongPasswordChallenge = await issueLoginChallenge(wrongPassword.service, principal);
+        await expect(wrongPassword.service.login({
+            challengeToken: wrongPasswordChallenge.challengeToken, identifier: principal.email,
+            password: 'wrong-password', integritySignals,
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject(expectedError);
+        expect(compare).toHaveBeenLastCalledWith('wrong-password', passwordHash);
+        expect(wrongPassword.transaction).not.toHaveBeenCalled();
+
+        const mismatched = loginHarness(principal);
+        const mismatchChallenge = await issueLoginChallenge(mismatched.service, principal);
+        await expect(mismatched.service.login({
+            challengeToken: mismatchChallenge.challengeToken, identifier: 'other@example.com',
+            password: 'correct-horse-battery-staple', integritySignals,
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject(expectedError);
+        expect(compare.mock.calls.at(-1)?.[1]).not.toBe(passwordHash);
+        expect(mismatched.transaction).not.toHaveBeenCalled();
+
+        const locked = loginHarness(principal, principal, { locked: true });
+        const lockedChallenge = await issueLoginChallenge(locked.service, principal);
+        await expect(locked.service.login({
+            challengeToken: lockedChallenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple', integritySignals,
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject(expectedError);
+        expect(compare.mock.calls.at(-1)?.[1]).not.toBe(passwordHash);
+        expect(locked.db.user.findFirst).toHaveBeenCalledOnce();
+        expect(locked.transaction).not.toHaveBeenCalled();
+
+        const unknownDb = { user: { findFirst: vi.fn().mockResolvedValue(null) }, $transaction: vi.fn() };
+        const unknown = createMobileAuthService({
+            workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue({
+                id: COMPANY_ID, isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null,
+            }) } }, tenantDb: () => unknownDb as never, tokenSecret: SECRET, challengeStore: challengeStore(), now: () => NOW,
+            minimumPublicLatencyMs: 0, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(),
+        });
+        const unknownChallenge = await issueLoginChallenge(unknown, { email: 'unknown@example.com' });
+        await expect(unknown.login({
+            challengeToken: unknownChallenge.challengeToken, identifier: 'unknown@example.com',
+            password: 'correct-horse-battery-staple', integritySignals,
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject(expectedError);
+        expect(compare.mock.calls.at(-1)?.[1]).not.toBe(passwordHash);
+        expect(unknownDb.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('does not evaluate account lifecycle before password and integrity proof', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const lifecycleRead = vi.fn(() => { throw new Error('classifier must not run'); });
+        Object.defineProperty(principal.company, 'subscription', { configurable: true, get: lifecycleRead });
+        const harness = loginHarness(principal);
+        const challenge = await issueLoginChallenge(harness.service, principal);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'wrong-password',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject({
+            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+        });
+        expect(lifecycleRead).not.toHaveBeenCalled();
+        expect(harness.transaction).not.toHaveBeenCalled();
+
+        const provenChallenge = await issueLoginChallenge(harness.service, principal);
+        await expect(harness.service.login({
+            challengeToken: provenChallenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject({
+            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+        });
+        expect(lifecycleRead).toHaveBeenCalledOnce();
+        expect(harness.transaction).not.toHaveBeenCalled();
+    });
+
     it('never resurrects a deletion-pending principal and issues only a restricted privacy-status credential', async () => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
         const deletionPending = { ...user(passwordHash), mobileDeletionRequestedAt: NOW };
@@ -220,9 +607,9 @@ describe('mobile auth service hostile boundaries', () => {
         expect(result).not.toHaveProperty('accessToken');
         expect(result).not.toHaveProperty('refreshToken');
         expect(upsert).not.toHaveBeenCalled();
-        if (typeof result.privacyStatusToken !== 'string') throw new Error('expected a privacy-status credential');
-        expect(() => service.tokenService.verifyAccessToken(result.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();
-        expect(() => service.tokenService.verifyRefreshToken(result.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();
+        if (!('privacyStatusToken' in result) || typeof result.privacyStatusToken !== 'string') throw new Error('expected a privacy-status credential');
+        expect(() => service.tokenService.verifyAccessToken(result.privacyStatusToken, Math.floor(NOW.getTime() / 1_000))).toThrow();
+        expect(() => service.tokenService.verifyRefreshToken(result.privacyStatusToken, Math.floor(NOW.getTime() / 1_000))).toThrow();
     });
 
     it('revokes the active device when a replayed refresh token fails its stored hash or CAS generation', async () => {
@@ -298,6 +685,64 @@ describe('mobile auth service hostile boundaries', () => {
             deviceName: 'iPad',
             platform: 'IOS',
         })).rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_AUTH_UNAVAILABLE' });
+    });
+
+    it('keeps active, pending, suspended, and unknown workspace/challenge responses opaque and shape-identical', async () => {
+        const passwordHash = await bcrypt.hash('password', 4);
+        const principals = [
+            accountGraph(passwordHash, 'ACTIVE'),
+            accountGraph(passwordHash, 'PENDING_ADMIN_APPROVAL'),
+            accountGraph(passwordHash, 'SUSPENDED'),
+            null,
+        ];
+        const workspaceResponses: Array<Record<string, unknown>> = [];
+        const challengeResponses: Array<Record<string, unknown>> = [];
+
+        for (const [index, principal] of principals.entries()) {
+            const tenantFind = vi.fn().mockResolvedValue(principal);
+            const service = createMobileAuthService({
+                workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue(principal ? {
+                    id: COMPANY_ID, isActive: principal.isActive, status: String(principal.company.status),
+                    subscriptionEndDate: null, trialEndsAt: null,
+                } : null) } },
+                tenantDb: () => ({ user: { findFirst: tenantFind } } as never),
+                tokenSecret: `${SECRET}-${index}`,
+                challengeStore: challengeStore(),
+                now: () => NOW,
+                minimumPublicLatencyMs: 0,
+                checkAccountLock: vi.fn(),
+                recordLoginAttempt: vi.fn(),
+            });
+            const workspace = await service.discoverWorkspace('fleet.example');
+            const challenge = await service.issueChallenge({
+                workspaceToken: workspace.workspaceToken,
+                identifier: principal?.email ?? 'unknown@example.com',
+                installationId: '00000000-0000-4000-8000-000000000010',
+                deviceName: 'Bridge iPad', platform: 'IOS',
+            });
+            workspaceResponses.push(workspace);
+            challengeResponses.push(challenge);
+            if (principal) {
+                expect(tenantFind).toHaveBeenCalledWith(expect.objectContaining({ select: { id: true } }));
+            } else {
+                expect(tenantFind).not.toHaveBeenCalled();
+            }
+        }
+
+        expect(workspaceResponses.map((value) => Object.keys(value))).toStrictEqual([
+            ['workspaceToken', 'expiresInSeconds', 'next'],
+            ['workspaceToken', 'expiresInSeconds', 'next'],
+            ['workspaceToken', 'expiresInSeconds', 'next'],
+            ['workspaceToken', 'expiresInSeconds', 'next'],
+        ]);
+        expect(new Set(workspaceResponses.map((value) => String(value.workspaceToken).length)).size).toBe(1);
+        expect(challengeResponses.map((value) => Object.keys(value))).toStrictEqual([
+            ['challenge', 'challengeToken', 'expiresInSeconds', 'integrityVerification'],
+            ['challenge', 'challengeToken', 'expiresInSeconds', 'integrityVerification'],
+            ['challenge', 'challengeToken', 'expiresInSeconds', 'integrityVerification'],
+            ['challenge', 'challengeToken', 'expiresInSeconds', 'integrityVerification'],
+        ]);
+        expect(new Set(challengeResponses.map((value) => String(value.challengeToken).length)).size).toBe(1);
     });
 
     it('authenticates a current access token and rejects stale authorization or device state', async () => {

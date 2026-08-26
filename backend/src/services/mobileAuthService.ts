@@ -2,8 +2,14 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { LogAction, Prisma, UserRole } from '@prisma/client';
 import {
+    MOBILE_CURRENT_CONTRACT_VERSION,
     MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_CONTRACT_VERSION,
     MOBILE_SCHEMA_VERSION,
+    type MobileAccountAccess,
+    type MobileLoginResponse,
+    type MobileLoginV2Response,
+    type MobilePrivacyLoginResponse,
     type MobilePushRegistration,
 } from '@neryth/shared/mobile';
 import { prisma } from '../config/database';
@@ -28,6 +34,7 @@ import {
     type MobileChallengeRecord,
     type MobileChallengeStore,
 } from './mobileChallengeStore';
+import { classifyMobileAccountAccess } from './mobileAccountAccessService';
 
 export type { MobileChallengeRecord, MobileChallengeStore } from './mobileChallengeStore';
 
@@ -147,7 +154,42 @@ const userAuthenticationSelect = {
     ...USER_AUTHORIZATION_STATE_SELECT,
     name: true,
     rank: { select: { ...USER_AUTHORIZATION_STATE_SELECT.rank.select, name: true, department: true } },
-    company: { select: { ...COMPANY_AUTHENTICATION_STATE_SELECT, features: true } },
+    company: {
+        select: {
+            id: true,
+            ...COMPANY_AUTHENTICATION_STATE_SELECT,
+            suspendedAt: true,
+            subscriptionStartDate: true,
+            supportEmail: true,
+            supportUrl: true,
+            features: true,
+            subscription: {
+                select: {
+                    companyId: true,
+                    status: true,
+                    source: true,
+                    trialStartedAt: true,
+                    trialEndsAt: true,
+                    readOnlyEndsAt: true,
+                    currentPeriodEnd: true,
+                    canceledAt: true,
+                    endedAt: true,
+                },
+            },
+            selfServiceEnrollment: {
+                select: {
+                    companyId: true,
+                    status: true,
+                    ownerUserId: true,
+                    verifiedAt: true,
+                    reviewRequestedAt: true,
+                    reviewedAt: true,
+                    reviewedByAdminId: true,
+                    approvedTrialDays: true,
+                },
+            },
+        },
+    },
 } as const;
 
 type MobileUser = Prisma.UserGetPayload<{ select: typeof userAuthenticationSelect }>;
@@ -203,6 +245,40 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
 
     async function currentUser(db: MobileDataClient, userId: string): Promise<MobileUser | null> {
         return db.user.findFirst({ where: { id: userId }, select: userAuthenticationSelect });
+    }
+
+    function accountAccessFor(user: MobileUser): MobileAccountAccess {
+        return classifyMobileAccountAccess({
+            now: now(),
+            subscription: user.company?.subscription ?? null,
+            enrollment: user.company?.selfServiceEnrollment ?? null,
+            company: user.company ?? null,
+            user,
+        });
+    }
+
+    function assertLoginContractVersion(contractVersion: number): asserts contractVersion is 1 | 2 {
+        if (contractVersion !== MOBILE_MINIMUM_CONTRACT_VERSION
+            && contractVersion !== MOBILE_CURRENT_CONTRACT_VERSION) {
+            throw new MobileApiError(
+                426,
+                'MOBILE_CONTRACT_UNSUPPORTED',
+                `Mobile contract is unsupported; use version ${MOBILE_MINIMUM_CONTRACT_VERSION} or ${MOBILE_CURRENT_CONTRACT_VERSION}`,
+            );
+        }
+    }
+
+    async function recordLoginAttemptSafely(
+        lockKey: string,
+        context: RequestContext,
+        succeeded: boolean,
+        companyId: string,
+    ): Promise<void> {
+        try {
+            await dependencies.recordLoginAttempt(lockKey, context.ipAddress, succeeded, companyId, context.userAgent);
+        } catch {
+            // Login result shape must not become an account or infrastructure oracle.
+        }
     }
 
     function assertEligibleUser(user: MobileUser | null, allowDeletionPending = false): asserts user is MobileUser {
@@ -263,7 +339,9 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 select: { id: true, ...COMPANY_AUTHENTICATION_STATE_SELECT },
             });
         } catch { /* return a padded decoy response rather than an infrastructure oracle */ }
-        const eligible = Boolean(company && isCompanyAuthenticationEligible(company, now()));
+        // Existence is sealed inside an opaque token. Lifecycle eligibility is
+        // deliberately evaluated only after credential and integrity proof.
+        const eligible = Boolean(company);
         const workspaceToken = tokenService.issueWorkspaceToken(company?.id ?? crypto.randomUUID(), eligible, Math.floor(now().getTime() / 1_000));
         await padPublicResponse(startedAt, minimumPublicLatencyMs);
         return { workspaceToken, expiresInSeconds: 300, next: 'CHALLENGE' as const };
@@ -292,10 +370,9 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         if (workspace.eligible) {
             try {
                 const user = await dependencies.tenantDb(workspace.companyId).user.findFirst({
-                    where: { OR: [{ email: identifier }, { username: identifier }] }, select: userAuthenticationSelect,
+                    where: { OR: [{ email: identifier }, { username: identifier }] }, select: { id: true },
                 });
                 if (user) {
-                    assertEligibleUser(user, true);
                     userId = user.id;
                     eligible = true;
                 }
@@ -323,18 +400,30 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         return { challenge, challengeToken, expiresInSeconds: 120, integrityVerification: 'METADATA_ONLY' as const };
     }
 
-    async function login(input: { challengeToken: string; identifier: string; password: string; integritySignals: unknown }, context: RequestContext) {
+    async function login(
+        input: { challengeToken: string; identifier: string; password: string; integritySignals: unknown },
+        context: RequestContext,
+        contractVersion = MOBILE_MINIMUM_CONTRACT_VERSION,
+    ): Promise<MobileLoginResponse | MobilePrivacyLoginResponse | MobileLoginV2Response> {
+        assertLoginContractVersion(contractVersion);
         const startedAt = Date.now();
         const identifier = normalizeIdentifier(input.identifier);
         let challenge: ReturnType<typeof tokenService.verifyChallengeToken> | null = null;
         try { challenge = tokenService.verifyChallengeToken(input.challengeToken, Math.floor(now().getTime() / 1_000)); } catch { /* dummy bcrypt below */ }
         const lockKey = digest(`mobile:${challenge?.companyId ?? 'decoy'}:${identifier}`);
         if (challenge?.eligible) {
-            const lock = await dependencies.checkAccountLock(lockKey, challenge.companyId);
+            let lock: Awaited<ReturnType<typeof dependencies.checkAccountLock>>;
+            try {
+                lock = await dependencies.checkAccountLock(lockKey, challenge.companyId);
+            } catch {
+                await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
+                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
             if (lock.locked) {
                 await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
                 await padPublicResponse(startedAt, minimumPublicLatencyMs);
-                throw new MobileApiError(429, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             }
         }
         let record: MobileChallengeRecord | null = null;
@@ -350,13 +439,13 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             try {
                 db = dependencies.tenantDb(challenge.companyId);
                 user = await currentUser(db, challenge.userId);
-                assertEligibleUser(user, true);
             } catch { db = null; user = null; }
         }
         const passwordMatches = await bcrypt.compare(input.password, user?.passwordHash ?? DUMMY_BCRYPT_HASH);
-        try { assertIntegritySignals(input.integritySignals); } catch { user = null; }
-        if (!challenge || !record || !db || !user || !passwordMatches) {
-            if (challenge?.eligible) await dependencies.recordLoginAttempt(lockKey, context.ipAddress, false, challenge.companyId, context.userAgent);
+        let integritySignalsValid = true;
+        try { assertIntegritySignals(input.integritySignals); } catch { integritySignalsValid = false; }
+        if (!challenge || !record || !db || !user || !passwordMatches || !integritySignalsValid) {
+            if (challenge?.eligible) await recordLoginAttemptSafely(lockKey, context, false, challenge.companyId);
             await padPublicResponse(startedAt, minimumPublicLatencyMs);
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
@@ -365,8 +454,11 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 const tenantTx = tx as unknown as MobileDataClient;
                 await lockMobilePrincipal(tenantTx, user.companyId, user.id);
                 const current = await currentUser(tenantTx, user.id);
-                assertEligibleUser(current, true);
-                if (!current.mobileDeletionRequestedAt) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+                if (!current
+                    || !safeEqual(current.passwordHash, user.passwordHash)
+                    || !current.mobileDeletionRequestedAt) {
+                    throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+                }
                 const deletionRequest = await tx.mobileDeletionRequest.findFirst({
                     where: { companyId: current.companyId, userId: current.id },
                     select: { id: true },
@@ -388,18 +480,41 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     'MobileDeletionRequest',
                 );
                 return token;
+            }).catch(async (error: unknown) => {
+                await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
+                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                throw error;
             });
-            await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
+            await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
             await padPublicResponse(startedAt, minimumPublicLatencyMs);
-            return {
+            const privacyResponse: MobilePrivacyLoginResponse = {
                 privacyStatusToken,
                 tokenType: 'Bearer' as const,
                 expiresInSeconds: 900,
                 access: 'PRIVACY_STATUS_ONLY' as const,
             };
+            return contractVersion === MOBILE_CURRENT_CONTRACT_VERSION
+                ? { outcome: 'PRIVACY_ONLY', ...privacyResponse }
+                : privacyResponse;
+        }
+        let accountAccess: MobileAccountAccess;
+        try {
+            accountAccess = accountAccessFor(user);
+        } catch {
+            await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+        }
+        if (accountAccess.mode !== 'FULL') {
+            await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
+                return { outcome: 'RESTRICTED', accountAccess };
+            }
+            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
         try { assertMobileAccessEnabled(user); } catch (error) {
-            await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
+            await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
             await padPublicResponse(startedAt, minimumPublicLatencyMs);
             throw error;
         }
@@ -410,7 +525,13 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             const tenantTx = tx as unknown as TenantPrismaClient;
             await lockMobilePrincipal(tenantTx, user.companyId, user.id);
             const transactionUser = await currentUser(tenantTx, user.id);
-            assertEligibleUser(transactionUser);
+            if (!transactionUser || !safeEqual(transactionUser.passwordHash, user.passwordHash)) {
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
+            const transactionAccountAccess = accountAccessFor(transactionUser);
+            if (transactionAccountAccess.mode !== 'FULL') {
+                return { kind: 'RESTRICTED' as const, accountAccess: transactionAccountAccess };
+            }
             assertMobileAccessEnabled(transactionUser);
             const authzFingerprint = buildUserAuthorizationVersion(transactionUser);
             const device = await tx.mobileDevice.upsert({
@@ -438,11 +559,32 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             });
             if (stored.count !== 1) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             await writeAudit(tenantTx, transactionUser, LogAction.LOGIN, 'MOBILE_LOGIN', device.id, context, { integrityVerification: 'METADATA_ONLY' });
-            return { deviceId: device.id, accessToken, refreshToken };
+            return { kind: 'SESSION' as const, deviceId: device.id, accessToken, refreshToken, accountAccess: transactionAccountAccess };
+        }).catch(async (error: unknown) => {
+            await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
+            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            throw error;
         });
-        await dependencies.recordLoginAttempt(lockKey, context.ipAddress, true, user.companyId, context.userAgent);
+        await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
         await padPublicResponse(startedAt, minimumPublicLatencyMs);
-        return { ...activated, tokenType: 'Bearer' as const, expiresInSeconds: 900, deviceSessionId: sessionId, integrityVerification: 'METADATA_ONLY' as const };
+        if (activated.kind === 'RESTRICTED') {
+            if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
+                return { outcome: 'RESTRICTED', accountAccess: activated.accountAccess };
+            }
+            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+        }
+        const sessionResponse: MobileLoginResponse = {
+            deviceId: activated.deviceId,
+            accessToken: activated.accessToken,
+            refreshToken: activated.refreshToken,
+            tokenType: 'Bearer',
+            expiresInSeconds: 900,
+            deviceSessionId: sessionId,
+            integrityVerification: 'METADATA_ONLY',
+        };
+        return contractVersion === MOBILE_CURRENT_CONTRACT_VERSION
+            ? { outcome: 'SESSION', accountAccess: activated.accountAccess, ...sessionResponse }
+            : sessionResponse;
     }
 
     async function authenticate(accessToken: string): Promise<MobileAuthContext> {

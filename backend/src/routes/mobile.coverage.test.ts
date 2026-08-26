@@ -125,8 +125,17 @@ describe('mobile route behavior coverage', () => {
     } });
     expect(mocks.auth.issueChallenge).toHaveBeenCalledWith(expect.objectContaining({ platform: 'IOS', identifier: 'crew@example.test' }));
 
+    mocks.auth.login.mockResolvedValue({
+      accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      deviceId: '00000000-0000-4000-8000-000000000003',
+      deviceSessionId: '00000000-0000-4000-8000-000000000004', integrityVerification: 'METADATA_ONLY',
+    });
     await invoke('post', '/auth/login', { body: { challengeToken: 'challenge', identifier: 'crew@example.test', password: 'secret', integritySignals: { verdict: 'ok' } } });
-    expect(mocks.auth.login).toHaveBeenCalledWith(expect.objectContaining({ password: 'secret' }), expect.objectContaining({ requestId: 'request-1' }));
+    expect(mocks.auth.login).toHaveBeenCalledWith(
+      expect.objectContaining({ password: 'secret' }),
+      expect.objectContaining({ requestId: 'request-1' }),
+      1,
+    );
 
     await invoke('post', '/auth/refresh', { body: { refreshToken: 'refresh' } });
     expect(mocks.auth.refresh).toHaveBeenCalledWith('refresh', expect.objectContaining({ ipAddress: '203.0.113.7' }));
