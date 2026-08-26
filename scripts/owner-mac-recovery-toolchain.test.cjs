@@ -15,13 +15,15 @@ const ownerGid = process.getgid();
 const systemOnlyOtool = (file) => `${file}:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n`;
 
 function withTemporaryDirectory(run) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-recovery-toolchain-test-'));
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-recovery-toolchain-test-'));
+  const directory = path.join(temporaryRoot, 'workspace');
   try {
+    fs.mkdirSync(directory, { mode: 0o700 });
     fs.chmodSync(directory, 0o700);
     return run(directory);
   } finally {
-    fs.chmodSync(directory, 0o700);
-    fs.rmSync(directory, { recursive: true });
+    fs.chmodSync(temporaryRoot, 0o700);
+    fs.rmSync(temporaryRoot, { recursive: true });
   }
 }
 
