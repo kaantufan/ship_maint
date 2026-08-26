@@ -1,4 +1,4 @@
-import { LogAction, UserRole, type MobileSyncOperation } from '@prisma/client';
+import { Department, LogAction, Prisma, UserRole, type MobileSyncOperation } from '@prisma/client';
 import type {
     MobileAssetSearchQuery,
     MobileContextualQrRequest,
@@ -40,6 +40,7 @@ import { assertCurrentMobileProtocol, computeCanonicalPayloadHash } from './mobi
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import {
     assertMobileDomainMutationAllowed,
+    type MobileAccountAuthority,
     type MobileAccountAuthorityTransactionDb,
 } from './mobileAccountAuthorityService';
 
@@ -289,6 +290,178 @@ function assertWorkProjectionSize(row: { checklist?: unknown[] | null }): void {
     }
 }
 
+function denyMalformedMobileAuthority(): never {
+    throw new MobileApiError(
+        403,
+        'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        'Mobile account access is restricted',
+    );
+}
+
+function validAuthorityDate(value: unknown): value is Date {
+    return value instanceof Date && Number.isFinite(value.getTime());
+}
+
+function validAuthorityRank(
+    value: unknown,
+    expectedRankId: string,
+): value is NonNullable<MobileAuthContext['user']['rank']> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const rank = value as Record<string, unknown>;
+    return rank.id === expectedRankId
+        && typeof rank.name === 'string' && rank.name.length > 0
+        && Number.isSafeInteger(rank.level)
+        && (rank.maxManageableLevel === null || Number.isSafeInteger(rank.maxManageableLevel))
+        && typeof rank.canManagePersonnel === 'boolean'
+        && Array.isArray(rank.permissions)
+        && rank.permissions.every((permission) => typeof permission === 'string')
+        && typeof rank.canApprove === 'boolean'
+        && typeof rank.canAssignPermissions === 'boolean'
+        && typeof rank.canCreateRanks === 'boolean'
+        && validAuthorityDate(rank.updatedAt)
+        && (Object.values(Department) as unknown[]).includes(rank.department);
+}
+
+/**
+ * Replace request-time authorization fields with the principal read under the
+ * account topology lock. Device identifiers remain those proven by the access
+ * token and are revalidated separately before any facility or entity access.
+ */
+function bindLockedMobilePrincipal(
+    auth: MobileAuthContext,
+    authority: MobileAccountAuthority,
+): MobileAuthContext {
+    const principal = authority.principal;
+    const roleIsKnown = principal
+        ? (Object.values(UserRole) as string[]).includes(principal.role)
+        : false;
+    const rankMatches = principal
+        ? (principal.rankId === null
+            ? principal.rank === null
+            : typeof principal.rankId === 'string'
+                && principal.rankId.length > 0
+                && validAuthorityRank(principal.rank, principal.rankId))
+        : false;
+    if (authority.graphStatus !== 'SCOPED'
+        || authority.accountAccess.mode !== 'FULL'
+        || !principal
+        || principal.id !== auth.user.id
+        || principal.companyId !== auth.user.companyId
+        || typeof principal.email !== 'string' || principal.email.length === 0
+        || typeof principal.passwordHash !== 'string' || principal.passwordHash.length === 0
+        || typeof principal.name !== 'string' || principal.name.length === 0
+        || typeof principal.status !== 'string' || principal.status.length === 0
+        || (principal.invitedById !== null && typeof principal.invitedById !== 'string')
+        || typeof principal.isActive !== 'boolean'
+        || !Number.isSafeInteger(principal.securityVersion) || principal.securityVersion < 1
+        || typeof principal.emailVerified !== 'boolean'
+        || (principal.deletedAt !== null && !validAuthorityDate(principal.deletedAt))
+        || (principal.mobileDeletionRequestedAt !== null
+            && principal.mobileDeletionRequestedAt !== undefined
+            && !validAuthorityDate(principal.mobileDeletionRequestedAt))
+        || !validAuthorityDate(principal.createdAt)
+        || !validAuthorityDate(principal.updatedAt)
+        || !validAuthorityDate(authority.databaseNow)
+        || !roleIsKnown
+        || !rankMatches) {
+        return denyMalformedMobileAuthority();
+    }
+
+    let authzFingerprint: string;
+    try {
+        authzFingerprint = buildUserAuthorizationVersion(principal as unknown as UserAuthorizationState);
+    } catch {
+        return denyMalformedMobileAuthority();
+    }
+    const currentRole = principal.role as UserRole;
+    const currentRank = principal.rank === null ? null : {
+        id: principal.rank.id,
+        name: principal.rank.name,
+        level: principal.rank.level,
+        maxManageableLevel: principal.rank.maxManageableLevel,
+        canManagePersonnel: principal.rank.canManagePersonnel,
+        permissions: [...principal.rank.permissions],
+        canApprove: principal.rank.canApprove,
+        canAssignPermissions: principal.rank.canAssignPermissions,
+        canCreateRanks: principal.rank.canCreateRanks,
+        updatedAt: principal.rank.updatedAt,
+        department: principal.rank.department,
+    };
+    return {
+        ...auth,
+        claims: {
+            ...auth.claims,
+            companyId: principal.companyId,
+            userId: principal.id,
+            email: principal.email,
+            role: currentRole,
+            deviceId: auth.device.id,
+            deviceSessionId: auth.device.sessionId,
+            authzVersion: authzFingerprint,
+        },
+        authzFingerprint,
+        accountAccess: authority.accountAccess,
+        device: {
+            ...auth.device,
+            userId: principal.id,
+            companyId: principal.companyId,
+        },
+        user: {
+            id: principal.id,
+            companyId: principal.companyId,
+            email: principal.email,
+            name: principal.name,
+            role: currentRole,
+            rank: currentRank,
+        },
+    };
+}
+
+async function assertCurrentFieldDevice(
+    tx: TenantPrismaClient,
+    auth: MobileAuthContext,
+    databaseNow: Date,
+): Promise<void> {
+    const device = await tx.mobileDevice.findFirst({
+        where: {
+            id: auth.device.id,
+            companyId: auth.user.companyId,
+            userId: auth.user.id,
+            sessionId: auth.device.sessionId,
+            isActive: true,
+            revokedAt: null,
+            refreshExpiresAt: { gt: databaseNow },
+        },
+        select: { id: true },
+    });
+    if (!device) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_DEVICE_NOT_AUTHORIZED',
+            'Mobile device session is not authorized',
+        );
+    }
+    const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id"
+        FROM "mobile_devices"
+        WHERE "id" = ${auth.device.id}
+          AND "companyId" = ${auth.user.companyId}
+          AND "userId" = ${auth.user.id}
+          AND "sessionId" = ${auth.device.sessionId}
+          AND "isActive" = TRUE
+          AND "revokedAt" IS NULL
+          AND "refreshExpiresAt" > ${databaseNow}
+        FOR UPDATE
+    `);
+    if (!Array.isArray(locked) || locked.length !== 1 || locked[0]?.id !== device.id) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_DEVICE_NOT_AUTHORIZED',
+            'Mobile device session is not authorized',
+        );
+    }
+}
+
 export function createMobileFieldOperationsService(dependencies: DomainDependencies) {
     const now = dependencies.now ?? (() => new Date());
     const resolveFacility = dependencies.resolveFacility ?? resolveMobileFieldFacility;
@@ -299,13 +472,15 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         try {
             return await db.$transaction(async (transaction) => {
                 const tx = transaction as unknown as TenantPrismaClient;
-                await assertMobileDomainMutationAllowed(
+                const authority = await assertMobileDomainMutationAllowed(
                     tx as unknown as MobileAccountAuthorityTransactionDb,
                     { companyId: auth.user.companyId, principalId: auth.user.id },
                 );
-                assertMobileMutationRole(auth);
-                const facility = await resolveFacility(tx, auth, input.facilityId);
-                if (auth.user.role !== UserRole.REQUESTER) {
+                const currentAuth = bindLockedMobilePrincipal(auth, authority);
+                await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
+                assertMobileMutationRole(currentAuth);
+                const facility = await resolveFacility(tx, currentAuth, input.facilityId);
+                if (currentAuth.user.role !== UserRole.REQUESTER) {
                     requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
                 }
                 let asset: { id: string; name: string } | null = null;
@@ -326,7 +501,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     },
                 });
                 if (existing) {
-                    if (!requestMatches(existing, input, auth.user.id)) {
+                    if (!requestMatches(existing, input, currentAuth.user.id)) {
                         throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Request ID was already used for a different request');
                     }
                     return publicRequest(existing);
@@ -335,7 +510,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 const created = await tx.workOrder.create({
                     data: {
                         id: input.requestId,
-                        workOrderNumber: await generateWorkOrderNumber(tx, auth.user.companyId),
+                        workOrderNumber: await generateWorkOrderNumber(tx, currentAuth.user.companyId),
                         type: 'CORRECTIVE',
                         priority: input.priority,
                         status: 'DRAFT',
@@ -343,11 +518,11 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                         description: input.description,
                         facilityId: input.facilityId,
                         partId: asset?.id ?? null,
-                        createdById: auth.user.id,
-                        companyId: auth.user.companyId,
+                        createdById: currentAuth.user.id,
+                        companyId: currentAuth.user.companyId,
                         facilityNameSnapshot: facility.name,
                         partNameSnapshot: asset?.name ?? null,
-                        createdByNameSnapshot: auth.user.name,
+                        createdByNameSnapshot: currentAuth.user.name,
                     },
                     select: {
                         id: true, facilityId: true, createdById: true, title: true, description: true,
@@ -361,13 +536,15 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             if ((error as { code?: string })?.code === 'P2002') {
                 return db.$transaction(async (transaction) => {
                     const tx = transaction as unknown as TenantPrismaClient;
-                    await assertMobileDomainMutationAllowed(
+                    const authority = await assertMobileDomainMutationAllowed(
                         tx as unknown as MobileAccountAuthorityTransactionDb,
                         { companyId: auth.user.companyId, principalId: auth.user.id },
                     );
-                    assertMobileMutationRole(auth);
-                    const facility = await resolveFacility(tx, auth, input.facilityId);
-                    if (auth.user.role !== UserRole.REQUESTER) {
+                    const currentAuth = bindLockedMobilePrincipal(auth, authority);
+                    await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
+                    assertMobileMutationRole(currentAuth);
+                    const facility = await resolveFacility(tx, currentAuth, input.facilityId);
+                    if (currentAuth.user.role !== UserRole.REQUESTER) {
                         requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
                     }
                     if (input.assetId) {
@@ -385,7 +562,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                             partNameSnapshot: true,
                         },
                     });
-                    if (raced && requestMatches(raced, input, auth.user.id)) return publicRequest(raced);
+                    if (raced && requestMatches(raced, input, currentAuth.user.id)) return publicRequest(raced);
                     throw new MobileApiError(409, 'MOBILE_REQUEST_ID_CONFLICT', 'Request could not be created with this request ID');
                 });
             }
@@ -561,8 +738,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     tx as unknown as MobileAccountAuthorityTransactionDb,
                     { companyId: auth.user.companyId, principalId: auth.user.id },
                 );
-                assertMobileMutationRole(auth);
-                const loaded = await loadWorkOrderFrom(tx, auth, command.facilityId, workOrderId);
+                const currentAuth = bindLockedMobilePrincipal(auth, authority);
+                await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
+                assertMobileMutationRole(currentAuth);
+                const loaded = await loadWorkOrderFrom(tx, currentAuth, command.facilityId, workOrderId);
                 requireMobileCapability(loaded.facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
                 assertWorkProjectionSize(loaded.row);
                 if (loaded.row.version !== command.expectedVersion) {
@@ -571,7 +750,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 if (command.command === 'DEFER' || command.command === 'RESUME') {
                     const updated = await tx.workOrder.updateMany({
                         where: {
-                            ...mobileWorkOrderScope(auth, command.facilityId, workOrderId),
+                            ...mobileWorkOrderScope(currentAuth, command.facilityId, workOrderId),
                             version: command.expectedVersion,
                             status: { notIn: ['COMPLETED', 'CANCELLED'] },
                         },
@@ -587,9 +766,9 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     if (updated.count !== 1) {
                         throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was committed');
                     }
-                    const refreshed = await loadWorkOrderFrom(tx, auth, command.facilityId, workOrderId);
+                    const refreshed = await loadWorkOrderFrom(tx, currentAuth, command.facilityId, workOrderId);
                     assertWorkProjectionSize(refreshed.row);
-                    return { workOrder: publicWorkOrder(refreshed.row, auth.user.role) };
+                    return { workOrder: publicWorkOrder(refreshed.row, currentAuth.user.role) };
                 }
                 throw new MobileApiError(
                     409,
@@ -810,26 +989,17 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 tx as unknown as MobileAccountAuthorityTransactionDb,
                 { companyId: auth.user.companyId, principalId: auth.user.id },
             );
-            assertMobileMutationRole(auth);
-            const facility = await resolveFacility(tx, auth, command.facilityId);
-            const allowedOperationTypes = mobileAllowedOperationTypes(auth.user.role, facility.capabilities);
-            const device = await tx.mobileDevice.findFirst({
-                where: {
-                    id: auth.device.id,
-                    userId: auth.user.id,
-                    sessionId: auth.device.sessionId,
-                    isActive: true,
-                    revokedAt: null,
-                },
-                select: { id: true },
-            });
-            if (!device) throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
+            const currentAuth = bindLockedMobilePrincipal(auth, authority);
+            await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
+            assertMobileMutationRole(currentAuth);
+            const facility = await resolveFacility(tx, currentAuth, command.facilityId);
+            const allowedOperationTypes = mobileAllowedOperationTypes(currentAuth.user.role, facility.capabilities);
             const operation = await tx.mobileSyncOperation.findFirst({
                 where: {
                     opId: command.operationId,
                     facilityId: command.facilityId,
-                    userId: auth.user.id,
-                    deviceId: auth.device.id,
+                    userId: currentAuth.user.id,
+                    deviceId: currentAuth.device.id,
                 },
                 select: {
                     id: true, opId: true, batchId: true, facilityId: true, userId: true, deviceId: true,
@@ -846,7 +1016,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 where: {
                     entityType: 'MobileSyncOperation',
                     entityId: operation.opId,
-                    userId: auth.user.id,
+                    userId: currentAuth.user.id,
                     facilityId: command.facilityId,
                     category: 'MOBILE_SYNC_RECOVERY',
                     metadata: { path: ['idempotencyKey'], equals: command.idempotencyKey },
@@ -907,7 +1077,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 state = operation.status;
                 data = { availableAt };
             } else if (command.action === 'CORRECT') {
-                const corrected = await correctedOperation(tx, auth, operation);
+                const corrected = await correctedOperation(tx, currentAuth, operation);
                 baseVersion = corrected.baseVersion;
                 outcome = 'CORRECTED';
                 state = 'ACCEPTED';
@@ -932,8 +1102,8 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     id: operation.id,
                     opId: operation.opId,
                     facilityId: operation.facilityId,
-                    userId: auth.user.id,
-                    deviceId: auth.device.id,
+                    userId: currentAuth.user.id,
+                    deviceId: currentAuth.device.id,
                     status: command.expectedState,
                     baseVersion: command.expectedBaseVersion,
                 },
@@ -947,8 +1117,8 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     where: {
                         id: operation.batchId,
                         facilityId: operation.facilityId,
-                        userId: auth.user.id,
-                        deviceId: auth.device.id,
+                        userId: currentAuth.user.id,
+                        deviceId: currentAuth.device.id,
                         status: 'COMPLETED',
                     },
                     data: { status: 'ACCEPTED', completedAt: null },
@@ -967,15 +1137,15 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             });
             await tx.activityLog.create({
                 data: {
-                    userId: auth.user.id,
-                    userNameSnapshot: auth.user.name,
+                    userId: currentAuth.user.id,
+                    userNameSnapshot: currentAuth.user.name,
                     action: LogAction.UPDATE,
                     entityType: 'MobileSyncOperation',
                     entityId: operation.opId,
                     description: command.action === 'OMIT' ? 'MOBILE_SYNC_OPERATION_OMITTED' : 'MOBILE_SYNC_RECOVERY_COMMAND',
                     eventCode: command.action === 'OMIT' ? 'MOBILE_SYNC_OPERATION_OMITTED' : 'MOBILE_SYNC_RECOVERY_COMMAND',
                     category: 'MOBILE_SYNC_RECOVERY',
-                    companyId: auth.user.companyId,
+                    companyId: currentAuth.user.companyId,
                     facilityId: command.facilityId,
                     outcome,
                     metadata: { idempotencyKey: command.idempotencyKey, requestHash, response },

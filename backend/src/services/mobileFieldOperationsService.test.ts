@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { Department, UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
@@ -8,7 +8,10 @@ import type { MobileAuthorizedFacility } from './mobileFieldAccessService';
 import { type CapabilityMap, emptyCapabilityMap } from './capabilityService';
 import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
 import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
-import { assertMobileDomainMutationAllowed } from './mobileAccountAuthorityService';
+import {
+    assertMobileDomainMutationAllowed,
+    type MobileAccountAuthorityPrincipal,
+} from './mobileAccountAuthorityService';
 
 vi.mock('./mobileAccountAuthorityService', async (importOriginal) => ({
     ...await importOriginal<typeof import('./mobileAccountAuthorityService')>(),
@@ -21,7 +24,37 @@ const FACILITY_ID = '33333333-3333-4333-8333-333333333333';
 const REQUEST_ID = '44444444-4444-4444-8444-444444444444';
 const DATABASE_NOW = new Date('2026-08-12T10:00:00.000Z');
 
-function fullAuthority(databaseNow = DATABASE_NOW) {
+function livePrincipal(
+    role: UserRole = UserRole.TECHNICIAN,
+    overrides: Partial<MobileAccountAuthorityPrincipal> = {},
+): MobileAccountAuthorityPrincipal {
+    return {
+        id: USER_ID,
+        companyId: COMPANY_ID,
+        email: 'crew@example.test',
+        passwordHash: 'hashed-password',
+        name: 'Current crew',
+        role,
+        invitedById: null,
+        rankId: null,
+        status: 'APPROVED',
+        isActive: true,
+        securityVersion: 1,
+        emailVerified: true,
+        deletedAt: null,
+        mobileDeletionRequestedAt: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-08-12T09:59:00.000Z'),
+        rank: null,
+        company: {} as MobileAccountAuthorityPrincipal['company'],
+        ...overrides,
+    };
+}
+
+function fullAuthority(
+    databaseNow = DATABASE_NOW,
+    principal: MobileAccountAuthorityPrincipal | null = livePrincipal(),
+) {
     return {
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
@@ -30,8 +63,8 @@ function fullAuthority(databaseNow = DATABASE_NOW) {
         },
         accountAccessRevision: 'a'.repeat(64),
         databaseNow,
-        graphStatus: 'SCOPED',
-        principal: {} as never,
+        graphStatus: principal ? 'SCOPED' : 'MISSING',
+        principal,
     } as const;
 }
 
@@ -100,12 +133,17 @@ function serviceFixture() {
             findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ id: 'audit-id' }),
         },
+        $queryRaw: vi.fn().mockResolvedValue([{ id: 'device-id' }]),
         $transaction: vi.fn(),
     } as unknown as TenantPrismaClient;
     const transactionDb = { ...db, $transaction: undefined } as unknown as TenantPrismaClient;
     vi.mocked(db.$transaction).mockImplementation(async (work) => work(transactionDb as never) as never);
     const tenantDb = vi.fn(() => db);
-    const resolveFacilityMock = vi.fn(async () => facility);
+    const resolveFacilityMock = vi.fn(async (
+        _db: TenantPrismaClient,
+        _auth: MobileAuthContext,
+        _facilityId: string,
+    ) => facility);
     return {
         db,
         mocks: { mobileSyncOperationFindFirst, mobileSyncOperationUpdateMany, tenantDb, resolveFacilityMock, transactionDb },
@@ -134,6 +172,9 @@ describe('mobile field request boundary', () => {
 
     it('denies viewer writes before any domain query', async () => {
         const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            fullAuthority(DATABASE_NOW, livePrincipal(UserRole.VIEWER)),
+        );
 
         await expect(service.createRequest(mobileAuth(UserRole.VIEWER), {
             protocolVersion: 2,
@@ -147,6 +188,187 @@ describe('mobile field request boundary', () => {
         })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_MUTATION_FORBIDDEN' });
 
         expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('denies a route-authorized admin after the locked principal is downgraded to viewer', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            fullAuthority(DATABASE_NOW, livePrincipal(UserRole.VIEWER)),
+        );
+
+        await expect(service.createRequest(mobileAuth(UserRole.ADMIN), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            requestId: REQUEST_ID,
+            facilityId: FACILITY_ID,
+            title: 'Hydraulic leak',
+            description: 'Leak below pump housing',
+            priority: 'HIGH',
+            assetId: null,
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_MUTATION_FORBIDDEN' });
+
+        expect(db.mobileDevice.findFirst).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('uses the locked technician principal for facility resolution and entity scope instead of stale admin claims', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            fullAuthority(DATABASE_NOW, livePrincipal(UserRole.TECHNICIAN)),
+        );
+        mocks.resolveFacilityMock.mockResolvedValueOnce({
+            ...facility,
+            capabilities: { ...facility.capabilities, 'work-orders.read': true },
+        });
+
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            command: 'DEFER',
+            expectedVersion: 3,
+            reasonCode: 'WAIT_PART',
+            note: 'Seal ordered',
+        } as never)).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_WORK_ORDER_NOT_FOUND' });
+
+        expect(mocks.resolveFacilityMock).toHaveBeenCalledWith(
+            mocks.transactionDb,
+            expect.objectContaining({
+                authzFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+                user: expect.objectContaining({
+                    id: USER_ID,
+                    companyId: COMPANY_ID,
+                    name: 'Current crew',
+                    role: UserRole.TECHNICIAN,
+                }),
+            }),
+            FACILITY_ID,
+        );
+        expect(db.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: REQUEST_ID,
+                facilityId: FACILITY_ID,
+                assignedToId: USER_ID,
+            }),
+        }));
+    });
+
+    it('re-evaluates the locked rank before facility capability resolution', async () => {
+        const { db, service, mocks } = serviceFixture();
+        const staleAuth = mobileAuth(UserRole.ADMIN);
+        staleAuth.user.rank = {
+            id: 'stale-rank', name: 'Stale chief', level: 100, maxManageableLevel: 100,
+            canManagePersonnel: true, permissions: ['*'], canApprove: true,
+            canAssignPermissions: true, canCreateRanks: true,
+            updatedAt: new Date('2026-08-12T09:00:00.000Z'), department: Department.MANAGEMENT,
+        };
+        const currentRank = {
+            id: 'current-rank', name: 'Current rank', level: 10, maxManageableLevel: null,
+            canManagePersonnel: false, permissions: [] as string[], canApprove: false,
+            canAssignPermissions: false, canCreateRanks: false,
+            updatedAt: new Date('2026-08-12T09:59:00.000Z'), department: Department.TECHNICAL,
+        };
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            fullAuthority(DATABASE_NOW, livePrincipal(UserRole.TECHNICIAN, {
+                rankId: currentRank.id,
+                rank: currentRank,
+            })),
+        );
+        mocks.resolveFacilityMock.mockImplementationOnce(async (_db, currentAuth) => {
+            expect(currentAuth.user.rank).toMatchObject({
+                id: currentRank.id,
+                canManagePersonnel: false,
+                canApprove: false,
+            });
+            throw new MobileApiError(403, 'MOBILE_CAPABILITY_FORBIDDEN', 'Live rank no longer permits this facility write');
+        });
+
+        await expect(service.commandWorkOrder(staleAuth, REQUEST_ID, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            command: 'DEFER',
+            expectedVersion: 3,
+            reasonCode: 'WAIT_PART',
+            note: 'Seal ordered',
+        } as never)).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_CAPABILITY_FORBIDDEN' });
+
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['request', (service: ReturnType<typeof createMobileFieldOperationsService>, auth: MobileAuthContext) => service.createRequest(auth, {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        })],
+        ['command', (service: ReturnType<typeof createMobileFieldOperationsService>, auth: MobileAuthContext) => service.commandWorkOrder(auth, REQUEST_ID, {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',
+        } as never)],
+        ['recovery', (service: ReturnType<typeof createMobileFieldOperationsService>, auth: MobileAuthContext) => service.recoverSyncOperation(auth, {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            operationId: '55555555-5555-4555-8555-555555555555', action: 'RETRY',
+            expectedState: 'RETRYABLE', expectedBaseVersion: '3', idempotencyKey: 'revoked-device-0001',
+        })],
+    ] as const)('denies a revoked or replaced device session before %s domain access', async (_name, invoke) => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(db.mobileDevice.findFirst).mockResolvedValueOnce(null);
+
+        await expect(invoke(service, mobileAuth(UserRole.TECHNICIAN)))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
+
+        expect(db.mobileDevice.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'device-id',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                sessionId: 'session-id',
+                isActive: true,
+                revokedAt: null,
+            }),
+        }));
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncOperationFindFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('denies a device revoked between the live read and row lock before facility access', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(db.$queryRaw).mockResolvedValueOnce([]);
+
+        await expect(service.createRequest(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        })).rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
+
+        expect(db.mobileDevice.findFirst).toHaveBeenCalledTimes(1);
+        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['missing', null],
+        ['malformed', { ...livePrincipal(), role: 'ROOT' } as unknown as MobileAccountAuthorityPrincipal],
+    ])('denies a %s locked principal before device, facility or entity access', async (_name, principal) => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(DATABASE_NOW, principal));
+
+        await expect(service.createRequest(mobileAuth(UserRole.ADMIN), {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' });
+
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
         expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
         expect(db.workOrder.findFirst).not.toHaveBeenCalled();
         expect(db.workOrder.create).not.toHaveBeenCalled();
@@ -203,14 +425,16 @@ describe('mobile field request boundary', () => {
         const { db, service, mocks } = serviceFixture();
         vi.mocked(assertMobileDomainMutationAllowed).mockImplementationOnce(async () => {
             order.push('authority');
-            return {
-                accountAccess: mobileAuth(UserRole.REQUESTER).accountAccess,
-                accountAccessRevision: 'a'.repeat(64),
-                databaseNow: DATABASE_NOW,
-                graphStatus: 'SCOPED',
-                principal: {} as never,
-            };
+            return fullAuthority(DATABASE_NOW, livePrincipal(UserRole.REQUESTER));
         });
+        vi.mocked(db.mobileDevice.findFirst).mockImplementationOnce((async () => {
+            order.push('device');
+            return { id: 'device-id' } as never;
+        }) as never);
+        vi.mocked(db.$queryRaw).mockImplementationOnce((async () => {
+            order.push('device-lock');
+            return [{ id: 'device-id' }];
+        }) as never);
         mocks.resolveFacilityMock.mockImplementationOnce(async () => {
             order.push('facility');
             return facility;
@@ -225,7 +449,7 @@ describe('mobile field request boundary', () => {
             title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
         });
 
-        expect(order).toEqual(['authority', 'facility', 'request']);
+        expect(order).toEqual(['authority', 'device', 'device-lock', 'facility', 'request']);
     });
 
     it('preserves facility denial after account authority and before entity access', async () => {
@@ -582,6 +806,10 @@ describe('mobile field request boundary', () => {
             idempotencyKey: 'recovery-denial-0001',
         };
         const { service, db, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed)
+            .mockResolvedValueOnce(fullAuthority(DATABASE_NOW, livePrincipal(UserRole.REQUESTER)))
+            .mockResolvedValueOnce(fullAuthority(DATABASE_NOW, livePrincipal(UserRole.TECHNICIAN)))
+            .mockResolvedValueOnce(fullAuthority(DATABASE_NOW, livePrincipal(UserRole.TECHNICIAN)));
         const stored = {
             id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
             userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
@@ -655,6 +883,7 @@ describe('mobile field request boundary', () => {
             part: { findFirst: vi.fn() },
             workOrderChecklist: { findFirst: vi.fn() },
             inventoryItem: { findFirst: vi.fn() },
+            $queryRaw: vi.fn().mockResolvedValue([{ id: 'device-id' }]),
             $transaction: vi.fn(),
         } as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>> & TenantPrismaClient;
         (db.$transaction as ReturnType<typeof vi.fn>).mockImplementation(async (work: (tx: TenantPrismaClient) => Promise<unknown>) => work(db));
@@ -759,8 +988,9 @@ describe('mobile field request boundary', () => {
             },
             maintenanceRecord: { count: vi.fn().mockResolvedValue(1) },
             company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: {} }) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue(null) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: 'device-id' }) },
             user: { findFirst: vi.fn().mockResolvedValue(null) },
+            $queryRaw: vi.fn().mockResolvedValue([{ id: 'device-id' }]),
             $transaction: vi.fn(),
         } as unknown as TenantPrismaClient;
         vi.mocked(db.$transaction).mockImplementation(async (work) => work(db as never) as never);
