@@ -133,11 +133,11 @@ function challengeStore(): MobileChallengeStore {
     };
 }
 
-function authorityQuery(lockId: string) {
+function authorityQuery(lockId: string, principalSource: () => unknown | Promise<unknown> = () => null) {
     return vi.fn(async (query: unknown) => {
         const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
-        return sql.includes('clock_timestamp()')
-            ? [{ databaseNow: NOW }]
+        return sql.includes('snapshot_clock AS MATERIALIZED')
+            ? [{ databaseNow: NOW, principal: await principalSource() }]
             : [{ id: lockId }];
     });
 }
@@ -161,6 +161,7 @@ function loginHarness(
 ) {
     const enrollment = principal.company.selfServiceEnrollment as { id?: string } | null;
     const authoritativeLockId = enrollment?.id ?? SUBSCRIPTION_ID;
+    let authoritativeTransactionPrincipal = transactionPrincipal;
     const mobileDevice = {
         upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -170,12 +171,12 @@ function loginHarness(
         mobileDevice,
         mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090' }) },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
-        $queryRaw: authorityQuery(authoritativeLockId),
+        $queryRaw: authorityQuery(authoritativeLockId, () => authoritativeTransactionPrincipal),
     };
     const transaction = vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx));
     const db = {
         user: { findFirst: vi.fn().mockResolvedValue(principal) },
-        $queryRaw: authorityQuery(authoritativeLockId),
+        $queryRaw: authorityQuery(authoritativeLockId, () => principal),
         $transaction: transaction,
     };
     const recordLoginAttempt = vi.fn().mockResolvedValue(undefined);
@@ -194,7 +195,19 @@ function loginHarness(
         checkAccountLock,
         recordLoginAttempt,
     });
-    return { service, db, tx, transaction, mobileDevice, recordLoginAttempt, checkAccountLock };
+    return {
+        service,
+        db,
+        tx,
+        transaction,
+        mobileDevice,
+        recordLoginAttempt,
+        checkAccountLock,
+        setTransactionPrincipal(value: LoginPrincipal) {
+            authoritativeTransactionPrincipal = value;
+            tx.user.findFirst.mockResolvedValue(value);
+        },
+    };
 }
 
 async function issueLoginChallenge(service: ReturnType<typeof createMobileAuthService>, principal: { email: string }) {
@@ -226,8 +239,9 @@ describe('mobile auth service hostile boundaries', () => {
 
     function managementService(overrides: Record<string, unknown> = {}) {
         const passwordHash = bcrypt.hashSync('password', 4);
+        const userDelegate = { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) };
         const tx = {
-            user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
+            user: userDelegate,
             mobileDevice: {
                 findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: null, platform: 'IOS' }),
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -239,9 +253,12 @@ describe('mobile auth service hostile boundaries', () => {
                 update: vi.fn().mockResolvedValue({}),
             },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
-            $queryRaw: authorityQuery(USER_ID),
+            $queryRaw: vi.fn(),
             ...overrides,
         };
+        tx.$queryRaw = authorityQuery(USER_ID, () => (
+            tx.user as typeof userDelegate
+        ).findFirst());
         const db = { ...tx, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
         return {
             tx,
@@ -262,7 +279,7 @@ describe('mobile auth service hostile boundaries', () => {
         const tenantDb = {
             user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
             mobileDevice: { findFirst: vi.fn() },
-            $queryRaw: authorityQuery(SUBSCRIPTION_ID),
+            $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => user(passwordHash)),
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
                 user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
                 mobileDevice: {
@@ -271,7 +288,7 @@ describe('mobile auth service hostile boundaries', () => {
                 },
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
-                $queryRaw: authorityQuery(SUBSCRIPTION_ID),
+                $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => user(passwordHash)),
             }),
         };
         const workspaceDiscoveryDb = {
@@ -350,7 +367,7 @@ describe('mobile auth service hostile boundaries', () => {
         const db = {
             user: { findFirst: vi.fn().mockResolvedValue(restricted) },
             mobileDevice,
-            $queryRaw: authorityQuery(SUBSCRIPTION_ID),
+            $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => restricted),
             $transaction: transaction,
         };
         const recordLoginAttempt = vi.fn().mockResolvedValue(undefined);
@@ -399,7 +416,7 @@ describe('mobile auth service hostile boundaries', () => {
         const restricted = accountGraph(passwordHash, 'SUSPENDED');
         const db = {
             user: { findFirst: vi.fn().mockResolvedValue(restricted) },
-            $queryRaw: authorityQuery(SUBSCRIPTION_ID),
+            $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => restricted),
             $transaction: vi.fn(),
         };
         const service = createMobileAuthService({
@@ -442,7 +459,10 @@ describe('mobile auth service hostile boundaries', () => {
         expect(harness.transaction).toHaveBeenCalledOnce();
         expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
         if (state === 'ACTIVE') {
-            const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
+            const lockQuery = harness.tx.$queryRaw.mock.calls
+                .map(([query]) => query as { strings?: string[]; values?: unknown[] })
+                .find((query) => (query.strings?.join(' ') ?? '').includes('FOR UPDATE'));
+            if (!lockQuery) throw new Error('expected an authority lock query');
             const lockSql = lockQuery.strings?.join(' ') ?? '';
             expect(lockSql).toMatch(/FROM "subscriptions" AS subscription[\s\S]*JOIN "companies" AS company[\s\S]*JOIN "users" AS principal_user/);
             expect(lockSql).toContain('FOR UPDATE OF subscription, company, principal_user');
@@ -484,9 +504,12 @@ describe('mobile auth service hostile boundaries', () => {
             },
         };
         const harness = loginHarness(initial, initial);
-        harness.tx.$queryRaw.mockImplementationOnce(async () => {
-            harness.tx.user.findFirst.mockResolvedValue(raced);
-            return [{ id: ENROLLMENT_ID }];
+        const transactionQuery = harness.tx.$queryRaw.getMockImplementation()!;
+        harness.tx.$queryRaw.mockImplementation(async (query: unknown) => {
+            const result = await transactionQuery(query);
+            const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
+            if (sql.includes('FOR UPDATE')) harness.setTransactionPrincipal(raced);
+            return result;
         });
         const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
         const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
@@ -499,8 +522,11 @@ describe('mobile auth service hostile boundaries', () => {
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
             outcome: 'RESTRICTED', accountAccess: { state: 'SUSPENDED', mode: 'BLOCKED' },
         });
-        expect(harness.tx.$queryRaw).toHaveBeenCalledTimes(2);
-        const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
+        expect(harness.tx.$queryRaw).toHaveBeenCalledTimes(3);
+        const lockQuery = harness.tx.$queryRaw.mock.calls
+            .map(([query]) => query as { strings?: string[]; values?: unknown[] })
+            .find((query) => (query.strings?.join(' ') ?? '').includes('FOR UPDATE'));
+        if (!lockQuery) throw new Error('expected an authority lock query');
         const lockSql = lockQuery.strings?.join(' ') ?? '';
         expect(lockSql).toMatch(/FROM "self_service_enrollments" AS enrollment[\s\S]*JOIN "subscriptions" AS subscription[\s\S]*JOIN "companies" AS company[\s\S]*JOIN "users" AS owner_user/);
         expect(lockSql).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user');
@@ -517,7 +543,11 @@ describe('mobile auth service hostile boundaries', () => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
         const principal = accountGraph(passwordHash, 'ACTIVE');
         const harness = loginHarness(principal);
-        harness.tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+        const transactionQuery = harness.tx.$queryRaw.getMockImplementation()!;
+        harness.tx.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
+            return sql.includes('FOR UPDATE') ? [] : transactionQuery(query);
+        });
         const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
         const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
         const challenge = await issueLoginChallenge(harness.service, principal);
@@ -577,7 +607,10 @@ describe('mobile auth service hostile boundaries', () => {
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
             outcome: 'SESSION', accountAccess: { state: 'TRIAL', mode: 'FULL' },
         });
-        const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
+        const lockQuery = harness.tx.$queryRaw.mock.calls
+            .map(([query]) => query as { strings?: string[]; values?: unknown[] })
+            .find((query) => (query.strings?.join(' ') ?? '').includes('FOR UPDATE'));
+        if (!lockQuery) throw new Error('expected an authority lock query');
         const lockSql = lockQuery.strings?.join(' ') ?? '';
         expect(lockSql).toMatch(/JOIN "users" AS owner_user[\s\S]*JOIN "users" AS principal_user/);
         expect(lockSql).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user');

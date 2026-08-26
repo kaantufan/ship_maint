@@ -495,7 +495,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             const tenantTx = tx as unknown as TenantPrismaClient;
             let authority;
             try {
-                authority = await lockMobileAccountAuthority(tenantTx, {
+                authority = await lockMobileAccountAuthority(tx, {
                     companyId: user.companyId,
                     principalId: user.id,
                 });

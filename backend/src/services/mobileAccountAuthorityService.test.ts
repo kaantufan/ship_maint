@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { type TenantPrismaClient } from '../config/tenantPrisma';
 import { MobileApiError } from './mobileApiError';
 import {
     assertMobileDomainMutationAllowed,
+    buildMobileAccountAccessRevisionPreimage,
     lockMobileAccountAuthority,
     readMobileAccountAuthority,
     type MobileAccountAuthorityPrincipal,
@@ -108,25 +110,119 @@ function queryValues(query: unknown): unknown[] {
     return sql.values ?? [];
 }
 
+function snapshotRow(value: unknown, databaseNow: Date): Record<string, unknown> {
+    const principalValue = value && typeof value === 'object'
+        ? value as Partial<MobileAccountAuthorityPrincipal>
+        : null;
+    const company = principalValue?.company;
+    const subscription = company?.subscription;
+    const enrollment = company?.selfServiceEnrollment;
+    const owner = enrollment?.ownerUser;
+    const rank = principalValue?.rank;
+    return {
+        databaseNow,
+        principalId: principalValue?.id ?? null,
+        principalCompanyId: principalValue?.companyId ?? null,
+        principalEmail: principalValue?.email ?? null,
+        principalPasswordHash: principalValue?.passwordHash ?? null,
+        principalName: principalValue?.name ?? null,
+        principalRole: principalValue?.role ?? null,
+        principalInvitedById: principalValue?.invitedById ?? null,
+        principalRankId: principalValue?.rankId ?? null,
+        principalStatus: principalValue?.status ?? null,
+        principalIsActive: principalValue?.isActive ?? null,
+        principalSecurityVersion: principalValue?.securityVersion ?? null,
+        principalEmailVerified: principalValue?.emailVerified ?? null,
+        principalDeletedAt: principalValue?.deletedAt ?? null,
+        principalMobileDeletionRequestedAt: principalValue?.mobileDeletionRequestedAt ?? null,
+        principalCreatedAt: principalValue?.createdAt ?? null,
+        principalUpdatedAt: principalValue?.updatedAt ?? null,
+        rankId: rank?.id ?? null,
+        rankName: rank?.name ?? null,
+        rankLevel: rank?.level ?? null,
+        rankMaxManageableLevel: rank?.maxManageableLevel ?? null,
+        rankCanManagePersonnel: rank?.canManagePersonnel ?? null,
+        rankPermissions: rank?.permissions ?? null,
+        rankCanApprove: rank?.canApprove ?? null,
+        rankCanAssignPermissions: rank?.canAssignPermissions ?? null,
+        rankCanCreateRanks: rank?.canCreateRanks ?? null,
+        rankUpdatedAt: rank?.updatedAt ?? null,
+        rankDepartment: rank?.department ?? null,
+        companyId: company?.id ?? null,
+        companyIsActive: company?.isActive ?? null,
+        companyStatus: company?.status ?? null,
+        companySubscriptionEndDate: company?.subscriptionEndDate ?? null,
+        companyTrialEndsAt: company?.trialEndsAt ?? null,
+        companySuspendedAt: company?.suspendedAt ?? null,
+        companySubscriptionStartDate: company?.subscriptionStartDate ?? null,
+        companySupportEmail: company?.supportEmail ?? null,
+        companySupportUrl: company?.supportUrl ?? null,
+        companyFeatures: company?.features ?? null,
+        companyUpdatedAt: company?.updatedAt ?? null,
+        subscriptionId: subscription?.id ?? null,
+        subscriptionCompanyId: subscription?.companyId ?? null,
+        subscriptionStatus: subscription?.status ?? null,
+        subscriptionSource: subscription?.source ?? null,
+        subscriptionTrialStartedAt: subscription?.trialStartedAt ?? null,
+        subscriptionTrialEndsAt: subscription?.trialEndsAt ?? null,
+        subscriptionReadOnlyEndsAt: subscription?.readOnlyEndsAt ?? null,
+        subscriptionCurrentPeriodEnd: subscription?.currentPeriodEnd ?? null,
+        subscriptionCanceledAt: subscription?.canceledAt ?? null,
+        subscriptionEndedAt: subscription?.endedAt ?? null,
+        subscriptionVersion: subscription?.version ?? null,
+        subscriptionUpdatedAt: subscription?.updatedAt ?? null,
+        enrollmentId: enrollment?.id ?? null,
+        enrollmentCompanyId: enrollment?.companyId ?? null,
+        enrollmentSubscriptionId: enrollment?.subscriptionId ?? null,
+        enrollmentStatus: enrollment?.status ?? null,
+        enrollmentOwnerUserId: enrollment?.ownerUserId ?? null,
+        enrollmentVerifiedAt: enrollment?.verifiedAt ?? null,
+        enrollmentReviewRequestedAt: enrollment?.reviewRequestedAt ?? null,
+        enrollmentReviewedAt: enrollment?.reviewedAt ?? null,
+        enrollmentReviewedByAdminId: enrollment?.reviewedByAdminId ?? null,
+        enrollmentApprovedTrialDays: enrollment?.approvedTrialDays ?? null,
+        enrollmentUpdatedAt: enrollment?.updatedAt ?? null,
+        ownerId: owner?.id ?? null,
+        ownerCompanyId: owner?.companyId ?? null,
+        ownerSecurityVersion: owner?.securityVersion ?? null,
+        ownerUpdatedAt: owner?.updatedAt ?? null,
+    };
+}
+
 function database(
-    rows: Array<ReturnType<typeof principal> | null>,
+    rows: unknown[],
     options: { databaseNow?: Date; lockRows?: Array<Array<{ id: string }>> } = {},
 ) {
-    const findFirst = vi.fn();
-    for (const row of rows) findFirst.mockResolvedValueOnce(row);
-    if (rows.length > 0) findFirst.mockResolvedValue(rows.at(-1));
+    const snapshotRows = [...rows];
+    const fallbackSnapshot = rows.at(-1) ?? null;
     const lockRows = [...(options.lockRows ?? [])];
     const $queryRaw = vi.fn(async (query: unknown) => {
-        if (queryText(query).includes('clock_timestamp()')) {
-            return [{ databaseNow: options.databaseNow ?? DATABASE_NOW }];
+        if (queryText(query).includes('snapshot_clock AS MATERIALIZED')) {
+            const graph = snapshotRows.length > 0 ? snapshotRows.shift() : fallbackSnapshot;
+            return [snapshotRow(graph, options.databaseNow ?? DATABASE_NOW)];
         }
         return lockRows.shift() ?? [{ id: ENROLLMENT_ID }];
     });
-    return { user: { findFirst }, $queryRaw };
+    return { $queryRaw };
 }
 
 describe('mobile account authority', () => {
-    it('reads one explicitly scoped graph, classifies the invited principal and uses database time after the snapshot', async () => {
+    it('reads the graph and database clock from one scoped SQL statement', async () => {
+        const db = database([principal()]);
+
+        await readMobileAccountAuthority(db, {
+            companyId: COMPANY_ID,
+            principalId: PRINCIPAL_ID,
+        });
+
+        expect(db.$queryRaw).toHaveBeenCalledOnce();
+        const sql = queryText(db.$queryRaw.mock.calls[0]?.[0]);
+        expect(sql).toContain('clock_timestamp()');
+        expect(sql).toMatch(/WITH snapshot_clock AS MATERIALIZED[\s\S]*CROSS JOIN "users" AS principal_user[\s\S]*JOIN "companies" AS company/);
+        expect(sql).toContain('principal_user."companyId"');
+    });
+
+    it('reads one explicitly scoped graph, classifies the invited principal and binds database time to that snapshot', async () => {
         const graph = principal();
         const db = database([graph]);
 
@@ -135,22 +231,12 @@ describe('mobile account authority', () => {
             principalId: PRINCIPAL_ID,
         });
 
-        expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-            where: { id: PRINCIPAL_ID, companyId: COMPANY_ID },
-            select: expect.objectContaining({
-                id: true,
-                company: expect.objectContaining({ select: expect.objectContaining({ id: true }) }),
-            }),
-        }));
         expect(authority.principal?.id).toBe(PRINCIPAL_ID);
         expect(authority.accountAccess).toMatchObject({ state: 'TRIAL', mode: 'FULL' });
         expect(authority.databaseNow).toEqual(DATABASE_NOW);
         expect(authority.accountAccessRevision).toMatch(/^[a-f0-9]{64}$/);
         expect(queryText(db.$queryRaw.mock.calls[0]?.[0])).toContain('clock_timestamp()');
-        expect(queryValues(db.$queryRaw.mock.calls[0]?.[0])).toStrictEqual([COMPANY_ID]);
-        expect(db.user.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
-            db.$queryRaw.mock.invocationCallOrder[0]!,
-        );
+        expect(queryValues(db.$queryRaw.mock.calls[0]?.[0])).toStrictEqual([COMPANY_ID, PRINCIPAL_ID]);
     });
 
     it('fails closed without leaking a principal when any company, subscription, enrollment or owner scope is crossed', async () => {
@@ -235,6 +321,128 @@ describe('mobile account authority', () => {
         expect(versionChanged.accountAccessRevision).not.toBe(first.accountAccessRevision);
         expect(boundary.accountAccess).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
         expect(boundary.accountAccessRevision).not.toBe(first.accountAccessRevision);
+    });
+
+    it('covers every classifier-relevant principal semantic without hashing PII or support presentation', async () => {
+        const baselineGraph = principal();
+        const scope = { companyId: COMPANY_ID, principalId: PRINCIPAL_ID };
+        const baseline = await readMobileAccountAuthority(database([baselineGraph]), scope);
+        const stableChanges = [
+            { email: 'pii-sentinel@example.test' },
+            { name: 'PII Sentinel Name' },
+            { passwordHash: 'another-non-empty-secret' },
+        ];
+        for (const change of stableChanges) {
+            const changed = structuredClone(baselineGraph);
+            Object.assign(changed, change);
+            const authority = await readMobileAccountAuthority(database([changed]), scope);
+            expect(authority.accountAccessRevision).toBe(baseline.accountAccessRevision);
+        }
+        const supportChanged = structuredClone(baselineGraph);
+        supportChanged.company.supportEmail = 'pii-support-sentinel@example.test';
+        supportChanged.company.supportUrl = 'https://pii-support-sentinel.example.test/private';
+        const supportAuthority = await readMobileAccountAuthority(database([supportChanged]), scope);
+        expect(supportAuthority.accountAccessRevision).toBe(baseline.accountAccessRevision);
+
+        const relevantChanges = [
+            { role: 'VIEWER' },
+            { invitedById: null },
+            { createdAt: new Date('2026-07-31T23:59:59.000Z') },
+            { passwordHash: '' },
+        ];
+        for (const change of relevantChanges) {
+            const changed = structuredClone(baselineGraph);
+            Object.assign(changed, change);
+            const authority = await readMobileAccountAuthority(database([changed]), scope);
+            expect(authority.accountAccessRevision).not.toBe(baseline.accountAccessRevision);
+        }
+
+        const preimageGraph = structuredClone(baselineGraph);
+        preimageGraph.invitedById = 'private-inviter-id-sentinel';
+        const preimage = buildMobileAccountAccessRevisionPreimage(preimageGraph, baseline.accountAccess);
+        expect(preimage).not.toContain(preimageGraph.email);
+        expect(preimage).not.toContain(preimageGraph.name);
+        expect(preimage).not.toContain(preimageGraph.passwordHash);
+        expect(preimage).not.toContain(preimageGraph.invitedById);
+        expect(preimage).not.toContain(preimageGraph.company.supportEmail!);
+        expect(preimage).not.toContain(preimageGraph.company.supportUrl!);
+    });
+
+    it('changes the canonical revision preimage for every classifier and authority semantic', async () => {
+        const graph = principal();
+        const access = (await readMobileAccountAuthority(database([graph]), {
+            companyId: COMPANY_ID,
+            principalId: PRINCIPAL_ID,
+        })).accountAccess;
+        const baseline = buildMobileAccountAccessRevisionPreimage(graph, access);
+        const changedAt = new Date('2026-08-02T00:00:00.000Z');
+        const mutations: Array<[
+            string,
+            (candidate: MobileAccountAuthorityPrincipal) => void,
+        ]> = [
+            ['principal id', (candidate) => { candidate.id = 'principal-changed'; }],
+            ['principal company scope', (candidate) => { candidate.companyId = 'company-changed'; }],
+            ['principal status', (candidate) => { candidate.status = 'REJECTED'; }],
+            ['principal role', (candidate) => { candidate.role = 'VIEWER'; }],
+            ['principal invited state', (candidate) => { candidate.invitedById = null; }],
+            ['principal password presence', (candidate) => { candidate.passwordHash = ''; }],
+            ['principal email verification', (candidate) => { candidate.emailVerified = false; }],
+            ['principal creation time', (candidate) => { candidate.createdAt = changedAt; }],
+            ['principal active state', (candidate) => { candidate.isActive = false; }],
+            ['principal deletion time', (candidate) => { candidate.deletedAt = changedAt; }],
+            ['principal mobile deletion time', (candidate) => { candidate.mobileDeletionRequestedAt = changedAt; }],
+            ['principal security version', (candidate) => { candidate.securityVersion += 1; }],
+            ['principal update version', (candidate) => { candidate.updatedAt = changedAt; }],
+            ['company id', (candidate) => { candidate.company.id = 'company-changed'; }],
+            ['company active state', (candidate) => { candidate.company.isActive = false; }],
+            ['company status', (candidate) => { candidate.company.status = 'suspended'; }],
+            ['company suspension time', (candidate) => { candidate.company.suspendedAt = changedAt; }],
+            ['company subscription start', (candidate) => { candidate.company.subscriptionStartDate = changedAt; }],
+            ['company subscription end', (candidate) => { candidate.company.subscriptionEndDate = changedAt; }],
+            ['company trial end', (candidate) => { candidate.company.trialEndsAt = changedAt; }],
+            ['company update version', (candidate) => { candidate.company.updatedAt = changedAt; }],
+            ['subscription id', (candidate) => { subscriptionOf(candidate).id = 'subscription-changed'; }],
+            ['subscription company scope', (candidate) => { subscriptionOf(candidate).companyId = 'company-changed'; }],
+            ['subscription status', (candidate) => { subscriptionOf(candidate).status = 'SUSPENDED'; }],
+            ['subscription source', (candidate) => { subscriptionOf(candidate).source = 'ADMIN'; }],
+            ['trial start', (candidate) => { subscriptionOf(candidate).trialStartedAt = changedAt; }],
+            ['trial end', (candidate) => { subscriptionOf(candidate).trialEndsAt = changedAt; }],
+            ['read-only end', (candidate) => { subscriptionOf(candidate).readOnlyEndsAt = changedAt; }],
+            ['current period end', (candidate) => { subscriptionOf(candidate).currentPeriodEnd = changedAt; }],
+            ['canceled time', (candidate) => { subscriptionOf(candidate).canceledAt = changedAt; }],
+            ['ended time', (candidate) => { subscriptionOf(candidate).endedAt = changedAt; }],
+            ['subscription version', (candidate) => { subscriptionOf(candidate).version += 1; }],
+            ['subscription update version', (candidate) => { subscriptionOf(candidate).updatedAt = changedAt; }],
+            ['enrollment id', (candidate) => { enrollmentOf(candidate).id = 'enrollment-changed'; }],
+            ['enrollment company scope', (candidate) => { enrollmentOf(candidate).companyId = 'company-changed'; }],
+            ['enrollment subscription scope', (candidate) => { enrollmentOf(candidate).subscriptionId = 'subscription-changed'; }],
+            ['enrollment owner scope', (candidate) => { enrollmentOf(candidate).ownerUserId = candidate.id; }],
+            ['enrollment status', (candidate) => { enrollmentOf(candidate).status = 'REJECTED'; }],
+            ['enrollment verification', (candidate) => { enrollmentOf(candidate).verifiedAt = changedAt; }],
+            ['enrollment review request', (candidate) => { enrollmentOf(candidate).reviewRequestedAt = changedAt; }],
+            ['enrollment review time', (candidate) => { enrollmentOf(candidate).reviewedAt = changedAt; }],
+            ['enrollment reviewer presence', (candidate) => { enrollmentOf(candidate).reviewedByAdminId = null; }],
+            ['approved trial days', (candidate) => { enrollmentOf(candidate).approvedTrialDays = 29; }],
+            ['enrollment update version', (candidate) => { enrollmentOf(candidate).updatedAt = changedAt; }],
+            ['owner id', (candidate) => { enrollmentOf(candidate).ownerUser.id = 'owner-changed'; }],
+            ['owner company scope', (candidate) => { enrollmentOf(candidate).ownerUser.companyId = 'company-changed'; }],
+            ['owner security version', (candidate) => { enrollmentOf(candidate).ownerUser.securityVersion += 1; }],
+            ['owner update version', (candidate) => { enrollmentOf(candidate).ownerUser.updatedAt = changedAt; }],
+        ];
+
+        for (const [label, mutate] of mutations) {
+            const candidate = structuredClone(graph);
+            mutate(candidate);
+            expect(
+                buildMobileAccountAccessRevisionPreimage(candidate, access),
+                label,
+            ).not.toBe(baseline);
+        }
+
+        const rawIdentityOnly = structuredClone(graph);
+        rawIdentityOnly.invitedById = 'another-private-inviter-id';
+        enrollmentOf(rawIdentityOnly).reviewedByAdminId = 'another-private-reviewer-id';
+        expect(buildMobileAccountAccessRevisionPreimage(rawIdentityOnly, access)).toBe(baseline);
     });
 
     it('locks enrollment, subscription, company, owner and principal in lifecycle order with exact tenant predicates', async () => {
@@ -352,8 +560,7 @@ describe('mobile account authority', () => {
     it('bubbles infrastructure errors instead of misclassifying them as account policy', async () => {
         const outage = new Error('database unavailable');
         const db = {
-            user: { findFirst: vi.fn().mockRejectedValue(outage) },
-            $queryRaw: vi.fn(),
+            $queryRaw: vi.fn().mockRejectedValue(outage),
         };
 
         await expect(assertMobileDomainMutationAllowed(db, {
@@ -379,3 +586,12 @@ describe('mobile account authority', () => {
         });
     });
 });
+
+if (false) {
+    const rootClient = null as unknown as TenantPrismaClient;
+    // @ts-expect-error lock authority accepts transaction clients only
+    void lockMobileAccountAuthority(rootClient, {
+        companyId: COMPANY_ID,
+        principalId: PRINCIPAL_ID,
+    });
+}

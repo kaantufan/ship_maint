@@ -80,13 +80,15 @@ export interface MobileAccountAuthorityScope {
     principalId: string;
 }
 
-/** Only the two operations needed by the authority boundary are admitted. */
-export interface MobileAccountAuthorityDb {
-    user: {
-        findFirst(args: unknown): Promise<unknown>;
-    };
+/** Read authority needs raw SQL only; every statement carries exact tenant scope. */
+export interface MobileAccountAuthorityReadDb {
     $queryRaw(query: Prisma.Sql): Promise<unknown>;
 }
+
+/** Locking is legal only inside an existing transaction callback. */
+export type MobileAccountAuthorityTransactionDb = MobileAccountAuthorityReadDb & {
+    readonly $transaction?: never;
+};
 
 export interface MobileAccountAuthority {
     accountAccess: MobileAccountAccess;
@@ -99,6 +101,11 @@ export interface MobileAccountAuthority {
 type AuthorityGraph = {
     status: MobileAccountAuthority['graphStatus'];
     principal: MobileAccountAuthorityPrincipal | null;
+};
+
+type AuthoritySnapshot = {
+    databaseNow: Date;
+    graph: AuthorityGraph;
 };
 
 type AuthorityTopology =
@@ -130,6 +137,96 @@ function validSecurityVersion(value: unknown): value is number {
 
 function authorityScopeIsValid(scope: MobileAccountAuthorityScope): boolean {
     return nonEmptyString(scope.companyId) && nonEmptyString(scope.principalId);
+}
+
+function nullableDate(value: unknown): Date | null {
+    return value === null || validDate(value) ? value : new Date(Number.NaN);
+}
+
+function principalFromSnapshotRow(row: Record<string, unknown>): unknown {
+    if ('principal' in row) return row.principal;
+    if (row.principalId === null) return null;
+    const rank = row.rankId === null ? null : {
+        id: row.rankId,
+        name: row.rankName,
+        level: row.rankLevel,
+        maxManageableLevel: row.rankMaxManageableLevel,
+        canManagePersonnel: row.rankCanManagePersonnel,
+        permissions: row.rankPermissions,
+        canApprove: row.rankCanApprove,
+        canAssignPermissions: row.rankCanAssignPermissions,
+        canCreateRanks: row.rankCanCreateRanks,
+        updatedAt: row.rankUpdatedAt,
+        department: row.rankDepartment,
+    };
+    const subscription = row.subscriptionId === null ? null : {
+        id: row.subscriptionId,
+        companyId: row.subscriptionCompanyId,
+        status: row.subscriptionStatus,
+        source: row.subscriptionSource,
+        trialStartedAt: nullableDate(row.subscriptionTrialStartedAt),
+        trialEndsAt: nullableDate(row.subscriptionTrialEndsAt),
+        readOnlyEndsAt: nullableDate(row.subscriptionReadOnlyEndsAt),
+        currentPeriodEnd: nullableDate(row.subscriptionCurrentPeriodEnd),
+        canceledAt: nullableDate(row.subscriptionCanceledAt),
+        endedAt: nullableDate(row.subscriptionEndedAt),
+        version: row.subscriptionVersion,
+        updatedAt: row.subscriptionUpdatedAt,
+    };
+    const ownerUser = row.ownerId === null ? null : {
+        id: row.ownerId,
+        companyId: row.ownerCompanyId,
+        securityVersion: row.ownerSecurityVersion,
+        updatedAt: row.ownerUpdatedAt,
+    };
+    const selfServiceEnrollment = row.enrollmentId === null ? null : {
+        id: row.enrollmentId,
+        companyId: row.enrollmentCompanyId,
+        subscriptionId: row.enrollmentSubscriptionId,
+        status: row.enrollmentStatus,
+        ownerUserId: row.enrollmentOwnerUserId,
+        verifiedAt: nullableDate(row.enrollmentVerifiedAt),
+        reviewRequestedAt: nullableDate(row.enrollmentReviewRequestedAt),
+        reviewedAt: nullableDate(row.enrollmentReviewedAt),
+        reviewedByAdminId: row.enrollmentReviewedByAdminId,
+        approvedTrialDays: row.enrollmentApprovedTrialDays,
+        updatedAt: row.enrollmentUpdatedAt,
+        ownerUser,
+    };
+    return {
+        id: row.principalId,
+        companyId: row.principalCompanyId,
+        email: row.principalEmail,
+        passwordHash: row.principalPasswordHash,
+        name: row.principalName,
+        role: row.principalRole,
+        invitedById: row.principalInvitedById,
+        rankId: row.principalRankId,
+        status: row.principalStatus,
+        isActive: row.principalIsActive,
+        securityVersion: row.principalSecurityVersion,
+        emailVerified: row.principalEmailVerified,
+        deletedAt: nullableDate(row.principalDeletedAt),
+        mobileDeletionRequestedAt: nullableDate(row.principalMobileDeletionRequestedAt),
+        createdAt: row.principalCreatedAt,
+        updatedAt: row.principalUpdatedAt,
+        rank,
+        company: {
+            id: row.companyId,
+            isActive: row.companyIsActive,
+            status: row.companyStatus,
+            subscriptionEndDate: nullableDate(row.companySubscriptionEndDate),
+            trialEndsAt: nullableDate(row.companyTrialEndsAt),
+            suspendedAt: nullableDate(row.companySuspendedAt),
+            subscriptionStartDate: nullableDate(row.companySubscriptionStartDate),
+            supportEmail: row.companySupportEmail,
+            supportUrl: row.companySupportUrl,
+            features: row.companyFeatures,
+            updatedAt: row.companyUpdatedAt,
+            subscription,
+            selfServiceEnrollment,
+        },
+    };
 }
 
 function parseGraph(value: unknown, scope: MobileAccountAuthorityScope): AuthorityGraph {
@@ -173,16 +270,119 @@ function parseGraph(value: unknown, scope: MobileAccountAuthorityScope): Authori
     return { status: 'SCOPED', principal: value as unknown as MobileAccountAuthorityPrincipal };
 }
 
-async function readGraph(
-    db: MobileAccountAuthorityDb,
+async function readAuthoritySnapshot(
+    db: MobileAccountAuthorityReadDb,
     scope: MobileAccountAuthorityScope,
-): Promise<AuthorityGraph> {
-    if (!authorityScopeIsValid(scope)) return { status: 'MALFORMED', principal: null };
-    const value = await db.user.findFirst({
-        where: { id: scope.principalId, companyId: scope.companyId },
-        select: MOBILE_ACCOUNT_AUTHORITY_PRINCIPAL_SELECT,
-    });
-    return parseGraph(value, scope);
+): Promise<AuthoritySnapshot> {
+    if (!authorityScopeIsValid(scope)) {
+        throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
+    }
+    const rows = await db.$queryRaw(Prisma.sql`
+        WITH snapshot_clock AS MATERIALIZED (
+            SELECT clock_timestamp() AS "databaseNow"
+        ),
+        authority AS MATERIALIZED (
+            SELECT
+                snapshot_clock."databaseNow" AS "authorityDatabaseNow",
+                principal_user."id" AS "principalId",
+                principal_user."companyId" AS "principalCompanyId",
+                principal_user."email" AS "principalEmail",
+                principal_user."passwordHash" AS "principalPasswordHash",
+                principal_user."name" AS "principalName",
+                principal_user."role" AS "principalRole",
+                principal_user."invitedById" AS "principalInvitedById",
+                principal_user."rankId" AS "principalRankId",
+                principal_user."status" AS "principalStatus",
+                principal_user."isActive" AS "principalIsActive",
+                principal_user."securityVersion" AS "principalSecurityVersion",
+                principal_user."emailVerified" AS "principalEmailVerified",
+                principal_user."deletedAt" AS "principalDeletedAt",
+                principal_user."mobileDeletionRequestedAt" AS "principalMobileDeletionRequestedAt",
+                principal_user."createdAt" AS "principalCreatedAt",
+                principal_user."updatedAt" AS "principalUpdatedAt",
+                rank."id" AS "rankId",
+                rank."name" AS "rankName",
+                rank."level" AS "rankLevel",
+                rank."maxManageableLevel" AS "rankMaxManageableLevel",
+                rank."canManagePersonnel" AS "rankCanManagePersonnel",
+                rank."permissions" AS "rankPermissions",
+                rank."canApprove" AS "rankCanApprove",
+                rank."canAssignPermissions" AS "rankCanAssignPermissions",
+                rank."canCreateRanks" AS "rankCanCreateRanks",
+                rank."updatedAt" AS "rankUpdatedAt",
+                rank."department" AS "rankDepartment",
+                company."id" AS "companyId",
+                company."isActive" AS "companyIsActive",
+                company."status" AS "companyStatus",
+                company."subscriptionEndDate" AS "companySubscriptionEndDate",
+                company."trialEndsAt" AS "companyTrialEndsAt",
+                company."suspendedAt" AS "companySuspendedAt",
+                company."subscriptionStartDate" AS "companySubscriptionStartDate",
+                company."supportEmail" AS "companySupportEmail",
+                company."supportUrl" AS "companySupportUrl",
+                company."features" AS "companyFeatures",
+                company."updatedAt" AS "companyUpdatedAt",
+                subscription."id" AS "subscriptionId",
+                subscription."companyId" AS "subscriptionCompanyId",
+                subscription."status" AS "subscriptionStatus",
+                subscription."source" AS "subscriptionSource",
+                subscription."trialStartedAt" AS "subscriptionTrialStartedAt",
+                subscription."trialEndsAt" AS "subscriptionTrialEndsAt",
+                subscription."readOnlyEndsAt" AS "subscriptionReadOnlyEndsAt",
+                subscription."currentPeriodEnd" AS "subscriptionCurrentPeriodEnd",
+                subscription."canceledAt" AS "subscriptionCanceledAt",
+                subscription."endedAt" AS "subscriptionEndedAt",
+                subscription."version" AS "subscriptionVersion",
+                subscription."updatedAt" AS "subscriptionUpdatedAt",
+                enrollment."id" AS "enrollmentId",
+                enrollment."companyId" AS "enrollmentCompanyId",
+                enrollment."subscriptionId" AS "enrollmentSubscriptionId",
+                enrollment."status" AS "enrollmentStatus",
+                enrollment."ownerUserId" AS "enrollmentOwnerUserId",
+                enrollment."verifiedAt" AS "enrollmentVerifiedAt",
+                enrollment."reviewRequestedAt" AS "enrollmentReviewRequestedAt",
+                enrollment."reviewedAt" AS "enrollmentReviewedAt",
+                enrollment."reviewedByAdminId" AS "enrollmentReviewedByAdminId",
+                enrollment."approvedTrialDays" AS "enrollmentApprovedTrialDays",
+                enrollment."updatedAt" AS "enrollmentUpdatedAt",
+                owner_user."id" AS "ownerId",
+                owner_user."companyId" AS "ownerCompanyId",
+                owner_user."securityVersion" AS "ownerSecurityVersion",
+                owner_user."updatedAt" AS "ownerUpdatedAt"
+            FROM snapshot_clock
+            CROSS JOIN "users" AS principal_user
+            JOIN "companies" AS company
+              ON company."id" = principal_user."companyId"
+            LEFT JOIN "ranks" AS rank
+              ON rank."id" = principal_user."rankId"
+             AND rank."companyId" = principal_user."companyId"
+            LEFT JOIN "subscriptions" AS subscription
+              ON subscription."companyId" = company."id"
+            LEFT JOIN "self_service_enrollments" AS enrollment
+              ON enrollment."companyId" = company."id"
+             AND enrollment."subscriptionId" = subscription."id"
+            LEFT JOIN "users" AS owner_user
+              ON owner_user."id" = enrollment."ownerUserId"
+             AND owner_user."companyId" = enrollment."companyId"
+            WHERE principal_user."companyId" = ${scope.companyId}
+              AND principal_user."id" = ${scope.principalId}
+            LIMIT 1
+        )
+        SELECT snapshot_clock."databaseNow", authority.*
+        FROM snapshot_clock
+        LEFT JOIN authority ON TRUE
+    `) as Array<Record<string, unknown>>;
+    if (!Array.isArray(rows)
+        || rows.length !== 1
+        || !isRecord(rows[0])
+        || !validDate(rows[0].databaseNow)) {
+        throw new Error('Mobile account authority snapshot is unavailable');
+    }
+    const value = principalFromSnapshotRow(rows[0]);
+    return {
+        databaseNow: rows[0].databaseNow,
+        graph: parseGraph(value, scope),
+    };
 }
 
 function topologyFor(graph: AuthorityGraph, scope: MobileAccountAuthorityScope): AuthorityTopology | null {
@@ -219,7 +419,7 @@ function lockResultHasId(value: unknown, expectedId: string): boolean {
         && value[0].id === expectedId;
 }
 
-async function lockTopology(db: MobileAccountAuthorityDb, topology: AuthorityTopology): Promise<boolean> {
+async function lockTopology(db: MobileAccountAuthorityTransactionDb, topology: AuthorityTopology): Promise<boolean> {
     if (topology.kind === 'ENROLLMENT') {
         const rows = await db.$queryRaw(Prisma.sql`
             SELECT enrollment."id"
@@ -264,37 +464,26 @@ async function lockTopology(db: MobileAccountAuthorityDb, topology: AuthorityTop
     return lockResultHasId(rows, topology.subscriptionId);
 }
 
-async function readDatabaseNow(
-    db: MobileAccountAuthorityDb,
-    companyId: string,
-): Promise<Date> {
-    const rows = await db.$queryRaw(Prisma.sql`
-        SELECT clock_timestamp() AS "databaseNow"
-        WHERE ${companyId}::text IS NOT NULL /* companyId-scoped authority clock */
-    `);
-    if (!Array.isArray(rows)
-        || rows.length !== 1
-        || !isRecord(rows[0])
-        || !(rows[0].databaseNow instanceof Date)
-        || !Number.isFinite(rows[0].databaseNow.getTime())) {
-        throw new Error('Mobile account authority database clock is unavailable');
-    }
-    return rows[0].databaseNow;
-}
-
 function revisionDate(value: unknown): string {
     return value instanceof Date && Number.isFinite(value.getTime())
         ? value.toISOString()
         : 'INVALID_DATE';
 }
 
-function revisionSource(graph: AuthorityGraph): Record<string, unknown> {
-    const principal = graph.principal;
+export function buildMobileAccountAccessRevisionPreimage(
+    principal: MobileAccountAuthorityPrincipal | null,
+    accountAccess: MobileAccountAccess,
+    graphStatus: MobileAccountAuthority['graphStatus'] = principal ? 'SCOPED' : 'MISSING',
+    requestedScope: MobileAccountAuthorityScope | null = principal
+        ? { companyId: principal.companyId, principalId: principal.id }
+        : null,
+): string {
     const company = principal?.company;
     const subscription = company?.subscription;
     const enrollment = company?.selfServiceEnrollment;
-    return {
-        graphStatus: graph.status,
+    return JSON.stringify({
+        graphStatus,
+        scope: requestedScope,
         company: company ? {
             id: company.id,
             status: company.status,
@@ -325,10 +514,11 @@ function revisionSource(graph: AuthorityGraph): Record<string, unknown> {
             subscriptionId: enrollment.subscriptionId,
             ownerUserId: enrollment.ownerUserId,
             status: enrollment.status,
+            ownerIsPrincipal: enrollment.ownerUserId === principal?.id,
             verifiedAt: enrollment.verifiedAt ? revisionDate(enrollment.verifiedAt) : null,
             reviewRequestedAt: enrollment.reviewRequestedAt ? revisionDate(enrollment.reviewRequestedAt) : null,
             reviewedAt: enrollment.reviewedAt ? revisionDate(enrollment.reviewedAt) : null,
-            reviewedByAdminId: enrollment.reviewedByAdminId,
+            reviewedByAdminPresent: enrollment.reviewedByAdminId !== null,
             approvedTrialDays: enrollment.approvedTrialDays,
             updatedAt: revisionDate(enrollment.updatedAt),
         } : null,
@@ -342,6 +532,10 @@ function revisionSource(graph: AuthorityGraph): Record<string, unknown> {
             id: principal.id,
             companyId: principal.companyId,
             status: principal.status,
+            role: principal.role,
+            isInvited: principal.invitedById !== null,
+            passwordPresent: typeof principal.passwordHash === 'string' && principal.passwordHash.length > 0,
+            createdAt: revisionDate(principal.createdAt),
             isActive: principal.isActive,
             emailVerified: principal.emailVerified,
             deletedAt: principal.deletedAt ? revisionDate(principal.deletedAt) : null,
@@ -351,10 +545,20 @@ function revisionSource(graph: AuthorityGraph): Record<string, unknown> {
             securityVersion: principal.securityVersion,
             updatedAt: revisionDate(principal.updatedAt),
         } : null,
-    };
+        accountAccess: {
+            state: accountAccess.state,
+            mode: accountAccess.mode,
+            dates: accountAccess.dates,
+            checkoutEnabled: accountAccess.checkoutEnabled,
+        },
+    });
 }
 
-function finalizeAuthority(graph: AuthorityGraph, databaseNow: Date): MobileAccountAuthority {
+function finalizeAuthority(
+    graph: AuthorityGraph,
+    databaseNow: Date,
+    scope: MobileAccountAuthorityScope,
+): MobileAccountAuthority {
     const principal = graph.principal;
     const accountAccess = principal
         ? classifyMobileAccountAccess({
@@ -365,11 +569,9 @@ function finalizeAuthority(graph: AuthorityGraph, databaseNow: Date): MobileAcco
             user: principal,
         })
         : classifyMobileAccountAccess({ now: databaseNow, ...SANITIZED_BLOCKED_INPUT });
-    const accountAccessRevision = crypto.createHash('sha256').update(JSON.stringify({
-        scope: principal ? { companyId: principal.companyId, principalId: principal.id } : null,
-        source: revisionSource(graph),
-        accountAccess,
-    })).digest('hex');
+    const accountAccessRevision = crypto.createHash('sha256').update(
+        buildMobileAccountAccessRevisionPreimage(principal, accountAccess, graph.status, scope),
+    ).digest('hex');
     return {
         accountAccess,
         accountAccessRevision,
@@ -380,33 +582,30 @@ function finalizeAuthority(graph: AuthorityGraph, databaseNow: Date): MobileAcco
 }
 
 export async function readMobileAccountAuthority(
-    db: MobileAccountAuthorityDb,
+    db: MobileAccountAuthorityReadDb,
     scope: MobileAccountAuthorityScope,
 ): Promise<MobileAccountAuthority> {
-    const graph = await readGraph(db, scope);
-    const databaseNow = await readDatabaseNow(db, scope.companyId);
-    return finalizeAuthority(graph, databaseNow);
+    const snapshot = await readAuthoritySnapshot(db, scope);
+    return finalizeAuthority(snapshot.graph, snapshot.databaseNow, scope);
 }
 
 export async function lockMobileAccountAuthority(
-    db: MobileAccountAuthorityDb,
+    db: MobileAccountAuthorityTransactionDb,
     scope: MobileAccountAuthorityScope,
 ): Promise<MobileAccountAuthority> {
-    let graph = await readGraph(db, scope);
+    let snapshot = await readAuthoritySnapshot(db, scope);
     for (let attempt = 0; attempt < 2; attempt += 1) {
-        const topology = topologyFor(graph, scope);
+        const topology = topologyFor(snapshot.graph, scope);
         if (!topology) {
-            const databaseNow = await readDatabaseNow(db, scope.companyId);
-            return finalizeAuthority(graph, databaseNow);
+            return finalizeAuthority(snapshot.graph, snapshot.databaseNow, scope);
         }
         const locked = await lockTopology(db, topology);
-        const reread = await readGraph(db, scope);
-        const rereadTopology = topologyFor(reread, scope);
+        const reread = await readAuthoritySnapshot(db, scope);
+        const rereadTopology = topologyFor(reread.graph, scope);
         if (locked && sameTopology(topology, rereadTopology)) {
-            const databaseNow = await readDatabaseNow(db, scope.companyId);
-            return finalizeAuthority(reread, databaseNow);
+            return finalizeAuthority(reread.graph, reread.databaseNow, scope);
         }
-        graph = reread;
+        snapshot = reread;
     }
     throw new MobileApiError(
         403,
@@ -416,7 +615,7 @@ export async function lockMobileAccountAuthority(
 }
 
 export async function assertMobileDomainMutationAllowed(
-    db: MobileAccountAuthorityDb,
+    db: MobileAccountAuthorityTransactionDb,
     scope: MobileAccountAuthorityScope,
 ): Promise<MobileAccountAuthority> {
     const authority = await lockMobileAccountAuthority(db, scope);
