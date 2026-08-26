@@ -336,6 +336,25 @@ describe('mobile API schema boundary', () => {
     expect(new Headers(init?.headers).get('x-neryth-mobile-protocol-version')).toBe('2');
   });
 
+  it('parses attachment completion through the shared scanner and availability boundary', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000088';
+    const request = { attachmentId, uploadId: 'opaque-upload', parts: [{ partNumber: 1, etag: 'etag-1' }] };
+    const bodies = [
+      { attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true },
+      { attachmentId, state: 'AVAILABLE', scannerStatus: 'PENDING', available: true },
+    ];
+    const fetcher = jest.fn(async () => ({
+      ok: true, status: 200, headers: { get: () => null }, json: async () => bodies.shift(),
+    } as unknown as Response));
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+
+    await expect(client.attachmentComplete(request)).resolves.toEqual({
+      attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+    });
+    await expect(client.attachmentComplete(request)).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
   it('keeps the N-1 wire strict and infers one final empty change page locally', async () => {
     const pages = [{
       protocolVersion: 1, schemaVersion: 1, cursor: null, nextCursor: 'opaque-next',

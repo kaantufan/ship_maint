@@ -7,6 +7,107 @@ const mobileRoot = path.resolve(__dirname, '../..');
 const repositoryRoot = path.resolve(mobileRoot, '..');
 const packageJson = require(path.join(mobileRoot, 'package.json'));
 const lockfile = require(path.join(mobileRoot, 'package-lock.json'));
+const ts = require(path.join(mobileRoot, 'node_modules/typescript'));
+
+function parseSource(absolutePath) {
+  return ts.createSourceFile(
+    absolutePath,
+    fs.readFileSync(absolutePath, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    absolutePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+}
+
+function importedNames(sourceFile, moduleName) {
+  const names = new Set();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)
+      || !ts.isStringLiteral(statement.moduleSpecifier)
+      || statement.moduleSpecifier.text !== moduleName) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) names.add(element.propertyName?.text ?? element.name.text);
+  }
+  return names;
+}
+
+function assertNamedImports(relativePath, expectedNames) {
+  const sourceFile = parseSource(path.join(mobileRoot, relativePath));
+  const names = importedNames(sourceFile, '@neryth/shared/mobile');
+  for (const expectedName of expectedNames) {
+    assert.ok(names.has(expectedName), `${relativePath} must import shared ${expectedName}`);
+  }
+}
+
+function zodObjectPropertySets(sourceFile) {
+  const namespaces = new Set();
+  const objectFactories = new Set();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)
+      || !ts.isStringLiteral(statement.moduleSpecifier)
+      || statement.moduleSpecifier.text !== 'zod') continue;
+    const clause = statement.importClause;
+    if (clause?.name) namespaces.add(clause.name.text);
+    const bindings = clause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) {
+        const imported = element.propertyName?.text ?? element.name.text;
+        if (imported === 'z') namespaces.add(element.name.text);
+        if (imported === 'object' || imported === 'strictObject') objectFactories.add(element.name.text);
+      }
+    }
+  }
+
+  const shapes = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node)) {
+      const expression = node.expression;
+      const namespaceFactory = ts.isPropertyAccessExpression(expression)
+        && ts.isIdentifier(expression.expression)
+        && namespaces.has(expression.expression.text)
+        && (expression.name.text === 'object' || expression.name.text === 'strictObject');
+      const namedFactory = ts.isIdentifier(expression) && objectFactories.has(expression.text);
+      const shape = node.arguments[0];
+      if ((namespaceFactory || namedFactory) && shape && ts.isObjectLiteralExpression(shape)) {
+        const properties = new Set();
+        for (const property of shape.properties) {
+          if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) continue;
+          const name = property.name;
+          if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) properties.add(name.text);
+        }
+        shapes.push(properties);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return shapes;
+}
+
+function assertNoLocalWireShapes(relativePath) {
+  const sourceFile = parseSource(path.join(mobileRoot, relativePath));
+  const forbiddenShapes = [
+    ['accessToken', 'refreshToken', 'tokenType', 'expiresInSeconds'],
+    ['workspaceToken', 'expiresInSeconds', 'next'],
+    ['challenge', 'challengeToken', 'integrityVerification'],
+    ['principal', 'facilities', 'authorizationRevision', 'protocolSupport'],
+    ['lease', 'leaseToken', 'authorizationRevision'],
+    ['uploadId', 'expiresAt', 'parts'],
+    ['descriptor', 'multipartIntent', 'initializationStatus', 'retryable'],
+    ['protocolVersion', 'schemaVersion', 'batchId', 'status', 'operations'],
+    ['attachmentId', 'state', 'scannerStatus', 'available'],
+  ];
+  for (const properties of zodObjectPropertySets(sourceFile)) {
+    for (const forbidden of forbiddenShapes) {
+      assert.ok(
+        !forbidden.every((name) => properties.has(name)),
+        `${relativePath} recreates shared wire fields: ${forbidden.join(', ')}`,
+      );
+    }
+  }
+}
 
 test('clean mobile installs build the gitignored shared runtime without lifecycle recursion', () => {
   assert.match(packageJson.scripts['ensure:shared'], /shared\/node_modules\/zod\/package\.json/);
@@ -49,6 +150,7 @@ test('built shared mobile runtime owns response schemas and operation mapping', 
     'MobileWorkspaceResponseSchema',
     'MobileChallengeResponseSchema',
     'MobileLoginResponseSchema',
+    'MobileTokenResponseSchema',
     'MobileRefreshResponseSchema',
     'MobileMeResponseSchema',
     'MobileBootstrapResponseSchema',
@@ -56,6 +158,7 @@ test('built shared mobile runtime owns response schemas and operation mapping', 
     'MobileDeviceRegistrationResponseSchema',
     'MobileDeviceRevocationResponseSchema',
     'MobileAttachmentInitResponseSchema',
+    'MobileAttachmentCompleteResponseSchema',
     'MobileSyncBatchReceiptResponseSchema',
     'mobileExpectedEntityType',
   ]) {
@@ -65,17 +168,45 @@ test('built shared mobile runtime owns response schemas and operation mapping', 
   assert.equal(sharedMobile.mobileExpectedEntityType('UNKNOWN'), null);
 });
 
-test('production consumers do not recreate shared mobile wire schemas or operation mapping', () => {
-  const sources = [
+test('production consumers import shared wire authorities and do not recreate their Zod shapes', () => {
+  const consumerPaths = [
     'src/api/client.ts',
+    'src/auth/session.ts',
+    'src/evidence/upload.ts',
+    'src/runtime/attachmentTransport.ts',
     'src/runtime/authGateway.ts',
     'src/sync/authorization.ts',
-  ].map((relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8'));
-  const backendProtocol = fs.readFileSync(path.join(repositoryRoot, 'backend/src/services/mobileSyncProtocol.ts'), 'utf8');
+  ];
+  for (const relativePath of consumerPaths) assertNoLocalWireShapes(relativePath);
 
-  for (const source of sources) {
-    assert.doesNotMatch(source, /const\s+(?:WorkspaceResponseSchema|ChallengeResponseSchema|RefreshResponseSchema|LeaseResponseSchema|BootstrapResponseSchema|MultipartIntentSchema|AttachmentInitResponseSchema|BatchReceiptWireSchema)\s*=/);
-    assert.doesNotMatch(source, /const\s+MOBILE_OPERATION_ENTITY_TYPES\s*=/);
-  }
+  assertNamedImports('src/api/client.ts', [
+    'MobileAttachmentCompleteResponseSchema',
+    'MobileAttachmentInitResponseSchema',
+    'MobileBootstrapResponseSchema',
+    'MobileSyncBatchReceiptResponseSchema',
+  ]);
+  assertNamedImports('src/auth/session.ts', ['MobileLoginResponseSchema', 'MobileRefreshResponseSchema']);
+  assertNamedImports('src/evidence/upload.ts', [
+    'MobileAttachmentCompleteResponseSchema',
+    'MobileAttachmentInitResponse',
+    'MobileAttachmentCompleteResponse',
+    'MobileMultipartIntent',
+  ]);
+  assertNamedImports('src/runtime/attachmentTransport.ts', [
+    'MobileAttachmentCompleteResponse',
+    'MobileAttachmentInitResponse',
+    'MobileMultipartIntent',
+  ]);
+  assertNamedImports('src/runtime/authGateway.ts', [
+    'MobileChallengeResponseSchema',
+    'MobileLoginResponseSchema',
+    'MobileRefreshResponseSchema',
+    'MobileWorkspaceResponseSchema',
+  ]);
+  assertNamedImports('src/sync/authorization.ts', ['mobileExpectedEntityType']);
+
+  const backendProtocolPath = path.join(repositoryRoot, 'backend/src/services/mobileSyncProtocol.ts');
+  const backendProtocol = fs.readFileSync(backendProtocolPath, 'utf8');
+  assert.ok(importedNames(parseSource(backendProtocolPath), '@neryth/shared/mobile').has('mobileExpectedEntityType'));
   assert.doesNotMatch(backendProtocol, /const\s+MOBILE_OPERATION_ENTITY_TYPES\s*=/);
 });

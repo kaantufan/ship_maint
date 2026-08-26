@@ -4,6 +4,7 @@ import {
   MobileAssetDetailSchema,
   MobileAssetListResponseSchema,
   MobileAttachmentCompleteRequestSchema,
+  MobileAttachmentCompleteResponseSchema,
   MobileAttachmentDescriptorSchema,
   MobileAttachmentInitRequestSchema,
   MobileAttachmentInitResponseSchema,
@@ -483,10 +484,10 @@ export class MobileApiClient {
 
   async attachmentComplete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal) {
     const parsedRequest = MobileAttachmentCompleteRequestSchema.parse(request);
-    return this.withDeadline(signal, async (deadlineSignal) =>
-      (await this.request(
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
         `/api/v1/mobile/attachments/${encodeURIComponent(parsedRequest.attachmentId)}/complete`,
         { method: 'POST', body: JSON.stringify(parsedRequest) }, deadlineSignal,
-      )).body);
+        MobileAttachmentCompleteResponseSchema,
+      ));
   }
 }

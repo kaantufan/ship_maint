@@ -20,6 +20,42 @@ const evidenceLifecycle = () => ({
 });
 
 describe('mobile token session', () => {
+  it('publishes the shared token subset from a strict full-login response', async () => {
+    let stored = '';
+    const store = {
+      get: jest.fn(async () => stored || null),
+      set: jest.fn(async (_key: string, value: string) => { stored = value; }),
+      remove: jest.fn(),
+    };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin({
+      ...tokens('full-login'),
+      deviceId: '00000000-0000-4000-8000-000000000003',
+      deviceSessionId: '00000000-0000-4000-8000-000000000004',
+      integrityVerification: 'METADATA_ONLY',
+    });
+    expect(session.currentAccessToken()).toBe('access-full-login');
+    expect(stored).toBe('refresh-full-login');
+  });
+
+  it('keeps refresh strict when a login-shaped response appears on the refresh boundary', async () => {
+    const store = {
+      get: jest.fn(async () => 'refresh-old'),
+      set: jest.fn(),
+      remove: jest.fn(),
+    };
+    const session = new MemoryAccessSession(scope, store, async () => ({
+      ...tokens('wrong-boundary'),
+      deviceId: '00000000-0000-4000-8000-000000000003',
+      deviceSessionId: '00000000-0000-4000-8000-000000000004',
+      integrityVerification: 'METADATA_ONLY',
+    }));
+    await session.publishLogin(tokens('old'));
+    await expect(session.refresh()).rejects.toThrow();
+    expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+  });
+
+
   it('keeps access tokens memory-only and stores refresh plus an opaque vault slot under fixed aliases', async () => {
     const secrets = new Map<string, string>();
     const writes: { key: string; value: string; secretClass: string }[] = [];

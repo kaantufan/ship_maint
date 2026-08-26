@@ -1,53 +1,26 @@
 import {
   MobileAttachmentCompleteRequestSchema,
+  MobileAttachmentCompleteResponseSchema,
   MobileAttachmentDescriptorSchema,
+  MobileAttachmentInitResponseSchema,
   MobileAttachmentInitRequestSchema,
   type MobileAttachmentCompleteRequest,
-  type MobileAttachmentDescriptor,
+  type MobileAttachmentCompleteResponse,
+  type MobileAttachmentInitResponse,
   type MobileAttachmentInitRequest,
+  type MobileMultipartIntent,
 } from '@neryth/shared/mobile';
-import { z } from 'zod';
 import type { SqlDatabase } from '@/db/types';
 import type { EvidenceRecord } from './types';
 
-export type EphemeralMultipartIntent = {
-  uploadId: string;
-  expiresAt: string;
-  parts: readonly {
-    partNumber: number;
-    url: string;
-    headers?: Readonly<Record<string, string>> | undefined;
-  }[];
-};
-
 export type AttachmentTransport = {
-  init(request: MobileAttachmentInitRequest, signal?: AbortSignal): Promise<{
-    descriptor: MobileAttachmentDescriptor;
-    multipartIntent: EphemeralMultipartIntent | null;
-    initializationStatus: 'READY' | 'PENDING' | 'TERMINAL';
-    retryable: boolean;
-  }>;
-  uploadPart(intent: EphemeralMultipartIntent['parts'][number], ciphertext: Uint8Array, signal?: AbortSignal): Promise<string>;
-  complete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal): Promise<unknown>;
+  init(request: MobileAttachmentInitRequest, signal?: AbortSignal): Promise<MobileAttachmentInitResponse>;
+  uploadPart(intent: MobileMultipartIntent['parts'][number], ciphertext: Uint8Array, signal?: AbortSignal): Promise<string>;
+  complete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal): Promise<MobileAttachmentCompleteResponse>;
 };
-
-const AttachmentCompletionReceiptSchema = z.object({
-  attachmentId: z.string().uuid(),
-  state: z.enum(['STAGED', 'UPLOADING', 'UPLOADED', 'PENDING_SCAN', 'SCANNING', 'QUARANTINED', 'AVAILABLE', 'REJECTED']),
-  scannerStatus: z.enum(['NOT_RUN', 'CLEAN', 'MALICIOUS', 'PENDING', 'UNAVAILABLE']),
-  available: z.boolean(),
-}).strict().superRefine((receipt, context) => {
-  if (receipt.available !== (receipt.state === 'AVAILABLE')) {
-    context.addIssue({ code: 'custom', path: ['available'], message: 'Availability must match server state' });
-  }
-  if (receipt.state === 'AVAILABLE' && receipt.scannerStatus !== 'CLEAN') {
-    context.addIssue({ code: 'custom', path: ['scannerStatus'], message: 'Available evidence must be scanner-clean' });
-  }
-});
 
 const availableReceiptBrand: unique symbol = Symbol('AvailableAttachmentReceipt');
-export type AttachmentCompletionReceipt = z.infer<typeof AttachmentCompletionReceiptSchema>;
-export type AvailableAttachmentReceipt = AttachmentCompletionReceipt & {
+export type AvailableAttachmentReceipt = MobileAttachmentCompleteResponse & {
   state: 'AVAILABLE';
   available: true;
   readonly [availableReceiptBrand]: true;
@@ -59,15 +32,15 @@ export function parseAttachmentCompletionReceipt(input: {
   scannerStatus: 'CLEAN';
   available: true;
 }): AvailableAttachmentReceipt;
-export function parseAttachmentCompletionReceipt(input: unknown): AttachmentCompletionReceipt | AvailableAttachmentReceipt;
-export function parseAttachmentCompletionReceipt(input: unknown): AttachmentCompletionReceipt | AvailableAttachmentReceipt {
-  const receipt = AttachmentCompletionReceiptSchema.parse(input);
+export function parseAttachmentCompletionReceipt(input: unknown): MobileAttachmentCompleteResponse | AvailableAttachmentReceipt;
+export function parseAttachmentCompletionReceipt(input: unknown): MobileAttachmentCompleteResponse | AvailableAttachmentReceipt {
+  const receipt = MobileAttachmentCompleteResponseSchema.parse(input);
   if (receipt.state !== 'AVAILABLE' || receipt.available !== true) return receipt;
   return Object.defineProperty(receipt, availableReceiptBrand, { value: true }) as AvailableAttachmentReceipt;
 }
 
 export function isAvailableAttachmentReceipt(
-  receipt: AttachmentCompletionReceipt | AvailableAttachmentReceipt,
+  receipt: MobileAttachmentCompleteResponse | AvailableAttachmentReceipt,
 ): receipt is AvailableAttachmentReceipt {
   return receipt.state === 'AVAILABLE' && receipt.available === true
     && (receipt as AvailableAttachmentReceipt)[availableReceiptBrand] === true;
@@ -76,7 +49,7 @@ export function isAvailableAttachmentReceipt(
 export async function persistAttachmentCompletionReceipt(input: {
   database: SqlDatabase;
   evidence: EvidenceRecord;
-  receipt: AttachmentCompletionReceipt | AvailableAttachmentReceipt;
+  receipt: MobileAttachmentCompleteResponse | AvailableAttachmentReceipt;
   now?: () => Date;
 }): Promise<void> {
   const receipt = parseAttachmentCompletionReceipt(input.receipt);
@@ -177,7 +150,7 @@ const DEFAULT_EVIDENCE_UPLOAD_TIMEOUT_MS = 120_000;
 
 export async function uploadSanitizedEvidence(
   input: UploadSanitizedEvidenceInput,
-): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
+): Promise<MobileAttachmentCompleteResponse | AvailableAttachmentReceipt> {
   const timeoutMs = input.totalTimeoutMs ?? DEFAULT_EVIDENCE_UPLOAD_TIMEOUT_MS;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
     throw new Error('ATTACHMENT_UPLOAD_TIMEOUT_INVALID');
@@ -213,7 +186,7 @@ export async function uploadSanitizedEvidence(
 async function uploadSanitizedEvidenceWithinDeadline(
   input: UploadSanitizedEvidenceInput,
   deadlineSignal: AbortSignal,
-): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
+): Promise<MobileAttachmentCompleteResponse | AvailableAttachmentReceipt> {
   const assertRuntimeCurrent = () => {
     if (deadlineSignal.aborted) throw new Error('ATTACHMENT_UPLOAD_ABORTED');
     if (!input.isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
@@ -251,7 +224,9 @@ async function uploadSanitizedEvidenceWithinDeadline(
     }
   } else {
     assertRuntimeCurrent();
-    const initialized = await input.transport.init(request, deadlineSignal);
+    const initialized = MobileAttachmentInitResponseSchema.parse(
+      await input.transport.init(request, deadlineSignal),
+    );
     assertRuntimeCurrent();
     const descriptor = MobileAttachmentDescriptorSchema.parse(initialized.descriptor);
     if (descriptor.companyId !== input.evidence.companyId
@@ -307,7 +282,7 @@ async function uploadSanitizedEvidenceWithinDeadline(
   if (!Number.isInteger(maxStatusPolls) || maxStatusPolls < 1 || maxStatusPolls > 100) {
     throw new Error('ATTACHMENT_POLL_LIMIT_INVALID');
   }
-  let receipt: AttachmentCompletionReceipt | AvailableAttachmentReceipt | null = null;
+  let receipt: MobileAttachmentCompleteResponse | AvailableAttachmentReceipt | null = null;
   for (let attempt = 0; attempt < maxStatusPolls; attempt += 1) {
     if (attempt > 0) {
       assertRuntimeCurrent();

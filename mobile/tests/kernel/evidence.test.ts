@@ -16,6 +16,7 @@ import {
   uploadSanitizedEvidence,
 } from '@/evidence/upload';
 import type { SqlDatabase } from '@/db/types';
+import type { MobileAttachmentCompleteResponse } from '@neryth/shared/mobile';
 
 function jpeg(segment?: { marker: number; body: Uint8Array }): Uint8Array {
   const bytes = [0xff, 0xd8];
@@ -408,7 +409,7 @@ describe('private evidence pipeline', () => {
       fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 100, sha256: 'a'.repeat(64),
       state: 'UPLOADING', createdAt: '2026-08-05T00:00:00.000Z',
     } as const;
-    const receipts = [
+    const receipts: MobileAttachmentCompleteResponse[] = [
       { attachmentId: descriptor.attachmentId, state: 'PENDING_SCAN', scannerStatus: 'PENDING', available: false },
       { attachmentId: descriptor.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true },
     ];
@@ -439,7 +440,7 @@ describe('private evidence pipeline', () => {
           retryable: false,
         }),
         uploadPart: async () => 'etag-1',
-        complete: async () => receipts.shift(),
+        complete: async () => receipts.shift()!,
       },
     });
     expect(database.runs.filter(({ sql }) => sql.includes('attachmentReceipt'))).toHaveLength(2);
@@ -659,7 +660,7 @@ describe('private evidence pipeline', () => {
       retry_at: null,
     };
     const completeStarted = deferred<void>();
-    const completeResult = deferred<unknown>();
+    const completeResult = deferred<MobileAttachmentCompleteResponse>();
     const checkpoint = jest.fn(async () => undefined);
     let current = true;
     const uploading = uploadSanitizedEvidence({

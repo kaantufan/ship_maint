@@ -204,22 +204,20 @@ export const MobileChallengeResponseSchema = z.object({
   integrityVerification: z.literal('METADATA_ONLY'),
 }).strict();
 
-export const MobileLoginResponseSchema = z.object({
+export const MobileTokenResponseSchema = z.object({
   accessToken: z.string().min(1),
   refreshToken: z.string().min(1),
   tokenType: z.literal('Bearer'),
   expiresInSeconds: z.number().int().positive(),
+}).strict();
+
+export const MobileLoginResponseSchema = MobileTokenResponseSchema.extend({
   deviceId: UUIDSchema,
   deviceSessionId: UUIDSchema,
   integrityVerification: z.literal('METADATA_ONLY'),
 }).strict();
 
-export const MobileRefreshResponseSchema = MobileLoginResponseSchema.pick({
-  accessToken: true,
-  refreshToken: true,
-  tokenType: true,
-  expiresInSeconds: true,
-}).strict();
+export const MobileRefreshResponseSchema = MobileTokenResponseSchema;
 
 export const MobileDeviceRegistrationResponseSchema = z.object({
   deviceId: UUIDSchema,
@@ -253,7 +251,7 @@ export const OfflineAuthorizationLeaseSchema = z.object({
 
 export const MobileFacilityEntrySchema = z.object({
   id: UUIDSchema,
-  name: NonEmptyStringSchema,
+  name: z.string().min(1),
   manifest: FacilityCapabilityManifestSchema,
 }).strict();
 
@@ -462,7 +460,7 @@ export const MobileSyncBatchReceiptResponseSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
   batchId: UUIDSchema,
-  status: NonEmptyStringSchema,
+  status: z.string().min(1),
   replayed: z.boolean().optional(),
   operations: z.array(MobileOperationResultSchema),
 }).strict();
@@ -606,6 +604,47 @@ export const MobileAttachmentInitResponseSchema = z.object({
   retryable: z.boolean(),
   retryAfterSeconds: z.number().int().positive().optional(),
 }).strict();
+
+export const MobileAttachmentScannerStatusSchema = z.enum([
+  'NOT_RUN',
+  'CLEAN',
+  'MALICIOUS',
+  'PENDING',
+  'UNAVAILABLE',
+]);
+
+export const MobileAttachmentResponseStateSchema = z.enum([
+  'STAGED',
+  'UPLOADING',
+  'UPLOADED',
+  'PENDING_SCAN',
+  'SCANNING',
+  'QUARANTINED',
+  'AVAILABLE',
+  'REJECTED',
+]);
+
+export const MobileAttachmentCompleteResponseSchema = z.object({
+  attachmentId: UUIDSchema,
+  state: MobileAttachmentResponseStateSchema,
+  scannerStatus: MobileAttachmentScannerStatusSchema,
+  available: z.boolean(),
+}).strict().superRefine((receipt, context) => {
+  if (receipt.available !== (receipt.state === 'AVAILABLE')) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['available'],
+      message: 'Availability must match server state',
+    });
+  }
+  if (receipt.state === 'AVAILABLE' && receipt.scannerStatus !== 'CLEAN') {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['scannerStatus'],
+      message: 'Available evidence must be scanner-clean',
+    });
+  }
+});
 
 export enum MobilePushPlatform {
   APNS = 'APNS',
@@ -1039,6 +1078,7 @@ export type MobilePrincipalSnapshot = z.infer<typeof MobilePrincipalSnapshotSche
 export type FacilityCapabilityManifest = z.infer<typeof FacilityCapabilityManifestSchema>;
 export type MobileWorkspaceResponse = z.infer<typeof MobileWorkspaceResponseSchema>;
 export type MobileChallengeResponse = z.infer<typeof MobileChallengeResponseSchema>;
+export type MobileTokenResponse = z.infer<typeof MobileTokenResponseSchema>;
 export type MobileLoginResponse = z.infer<typeof MobileLoginResponseSchema>;
 export type MobileRefreshResponse = z.infer<typeof MobileRefreshResponseSchema>;
 export type MobileDeviceRegistrationResponse = z.infer<typeof MobileDeviceRegistrationResponseSchema>;
@@ -1061,6 +1101,9 @@ export type MobileAttachmentCompleteRequest = z.infer<typeof MobileAttachmentCom
 export type MobileAttachmentDescriptor = z.infer<typeof MobileAttachmentDescriptorSchema>;
 export type MobileMultipartIntent = z.infer<typeof MobileMultipartIntentSchema>;
 export type MobileAttachmentInitResponse = z.infer<typeof MobileAttachmentInitResponseSchema>;
+export type MobileAttachmentScannerStatus = z.infer<typeof MobileAttachmentScannerStatusSchema>;
+export type MobileAttachmentResponseState = z.infer<typeof MobileAttachmentResponseStateSchema>;
+export type MobileAttachmentCompleteResponse = z.infer<typeof MobileAttachmentCompleteResponseSchema>;
 export type MobileDeletionRequestCreate = z.infer<typeof MobileDeletionRequestCreateSchema>;
 export type MobileDeletionRequestQuery = z.infer<typeof MobileDeletionRequestQuerySchema>;
 export type MobilePushRegistration = z.infer<typeof MobilePushRegistrationSchema>;

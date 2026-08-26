@@ -1,12 +1,21 @@
-import { z } from 'zod';
+import {
+  MobileLoginResponseSchema,
+  MobileRefreshResponseSchema,
+  type MobileRefreshResponse,
+} from '@neryth/shared/mobile';
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
 
-const TokenResponseSchema = z.object({
-  accessToken: z.string().min(1),
-  refreshToken: z.string().min(1),
-  tokenType: z.literal('Bearer'),
-  expiresInSeconds: z.number().int().positive(),
-}).strict();
+function parseLoginTokenResponse(value: unknown): MobileRefreshResponse {
+  const refresh = MobileRefreshResponseSchema.safeParse(value);
+  if (refresh.success) return refresh.data;
+  const login = MobileLoginResponseSchema.parse(value);
+  return MobileRefreshResponseSchema.parse({
+    accessToken: login.accessToken,
+    refreshToken: login.refreshToken,
+    tokenType: login.tokenType,
+    expiresInSeconds: login.expiresInSeconds,
+  });
+}
 
 export type SessionState = 'ANONYMOUS' | 'AUTHENTICATED' | 'SIGN_IN_REQUIRED';
 
@@ -48,7 +57,7 @@ export class MemoryAccessSession {
   }
 
   async publishLogin(tokens: unknown): Promise<void> {
-    const parsed = TokenResponseSchema.parse(tokens);
+    const parsed = parseLoginTokenResponse(tokens);
     const generation = ++this.generation;
     this.accessToken = null;
     const name = await this.tokenSecretName();
@@ -78,7 +87,7 @@ export class MemoryAccessSession {
         if (isExplicitRefreshRejection(cause)) throw cause;
         throw new Error('REFRESH_AMBIGUOUS', { cause });
       }
-      const parsed = TokenResponseSchema.parse(response);
+      const parsed = MobileRefreshResponseSchema.parse(response);
       try {
         if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
         await this.mutateSecret(() => this.secretStore.set(name, parsed.refreshToken, 'REFRESH_TOKEN'));

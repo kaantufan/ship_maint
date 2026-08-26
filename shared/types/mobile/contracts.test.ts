@@ -5,9 +5,11 @@ import {
   FacilityCapabilityManifestSchema,
   MOBILE_MAX_PAYLOAD_BYTES,
   MobileAttachmentDescriptorSchema,
+  MobileAttachmentCompleteResponseSchema,
   MobileAttachmentInitRequestSchema,
   MobileAttachmentInitResponseSchema,
   MobileAttachmentState,
+  MobileAttachmentResponseStateSchema,
   MobileBootstrapResponseSchema,
   MobileChallengeResponseSchema,
   MobileChangePageSchema,
@@ -23,6 +25,7 @@ import {
   MobilePushPlatform,
   MobilePushRegistrationSchema,
   MobileRefreshResponseSchema,
+  MobileTokenResponseSchema,
   MobileSyncBatchReceiptResponseSchema,
   MobileSyncBatchRequestSchema,
   MobileWorkspaceResponseSchema,
@@ -120,6 +123,12 @@ describe('mobile runtime contracts', () => {
       tokenType: login.tokenType,
       expiresInSeconds: login.expiresInSeconds,
     }).success).toBe(true);
+    expect(MobileTokenResponseSchema.safeParse({
+      accessToken: login.accessToken,
+      refreshToken: login.refreshToken,
+      tokenType: login.tokenType,
+      expiresInSeconds: login.expiresInSeconds,
+    }).success).toBe(true);
     expect(MobileLoginResponseSchema.safeParse({ ...login, role: 'ADMIN' }).success).toBe(false);
     expect(MobileDeviceRegistrationResponseSchema.safeParse({ deviceId: IDS.deviceId, status: 'ACTIVE' }).success).toBe(true);
     expect(MobileDeviceRevocationResponseSchema.safeParse({ revoked: true }).success).toBe(true);
@@ -158,6 +167,10 @@ describe('mobile runtime contracts', () => {
     };
     const leaseResponse = { lease, leaseToken: 'signed-lease', authorizationRevision: 'fingerprint' };
     expect(MobileMeResponseSchema.safeParse(me).success).toBe(true);
+    expect(MobileMeResponseSchema.parse({
+      ...me,
+      facilities: [{ ...me.facilities[0], name: ' Vessel A ' }],
+    }).facilities[0]?.name).toBe(' Vessel A ');
     expect(MobileLeaseResponseSchema.safeParse(leaseResponse).success).toBe(true);
     expect(MobileBootstrapResponseSchema.safeParse({ ...me, leases: [leaseResponse] }).success).toBe(true);
     expect(MobileMeResponseSchema.safeParse({ ...me, leases: [] }).success).toBe(false);
@@ -189,9 +202,32 @@ describe('mobile runtime contracts', () => {
         state: MobileOperationState.ACCEPTED, processedAt: TIMESTAMP,
       }],
     }).success).toBe(true);
+    expect(MobileSyncBatchReceiptResponseSchema.parse({
+      protocolVersion: 2, schemaVersion: 1, batchId: IDS.batchId, status: ' ACCEPTED ', operations: [],
+    }).status).toBe(' ACCEPTED ');
     expect(MobileSyncBatchReceiptResponseSchema.safeParse({
       protocolVersion: 2, schemaVersion: 1, batchId: IDS.batchId, status: 'ACCEPTED',
       operations: [{ hostile: true }],
+    }).success).toBe(false);
+  });
+
+  it('exports the exact strict attachment completion response with coherent availability and scanner state', () => {
+    const attachmentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    expect(MobileAttachmentResponseStateSchema.options).toStrictEqual(Object.values(MobileAttachmentState));
+    expect(MobileAttachmentCompleteResponseSchema.safeParse({
+      attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+    }).success).toBe(true);
+    expect(MobileAttachmentCompleteResponseSchema.safeParse({
+      attachmentId, state: 'PENDING_SCAN', scannerStatus: 'UNAVAILABLE', available: false,
+    }).success).toBe(true);
+    expect(MobileAttachmentCompleteResponseSchema.safeParse({
+      attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: false,
+    }).success).toBe(false);
+    expect(MobileAttachmentCompleteResponseSchema.safeParse({
+      attachmentId, state: 'AVAILABLE', scannerStatus: 'PENDING', available: true,
+    }).success).toBe(false);
+    expect(MobileAttachmentCompleteResponseSchema.safeParse({
+      attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true, storageKey: 'server-secret',
     }).success).toBe(false);
   });
 

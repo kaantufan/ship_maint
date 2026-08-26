@@ -24,7 +24,12 @@ describe('bounded attachment transport', () => {
       }),
       attachmentComplete: jest.fn(async (_request, signal?: AbortSignal) => {
         signals.push(signal);
-        return {};
+        return {
+          attachmentId: '00000000-0000-4000-8000-000000000001',
+          state: 'AVAILABLE' as const,
+          scannerStatus: 'CLEAN' as const,
+          available: true,
+        };
       }),
     };
     const transport = new HttpAttachmentTransport(api);

@@ -1,6 +1,12 @@
-import type { MobileAttachmentCompleteRequest, MobileAttachmentInitRequest } from '@neryth/shared/mobile';
+import type {
+  MobileAttachmentCompleteRequest,
+  MobileAttachmentCompleteResponse,
+  MobileAttachmentInitRequest,
+  MobileAttachmentInitResponse,
+  MobileMultipartIntent,
+} from '@neryth/shared/mobile';
 import type { MobileApiClient } from '@/api/client';
-import type { AttachmentTransport, EphemeralMultipartIntent } from '@/evidence/upload';
+import type { AttachmentTransport } from '@/evidence/upload';
 
 const ALLOWED_UPLOAD_HEADERS = new Set([
   'content-type',
@@ -33,12 +39,12 @@ export class HttpAttachmentTransport implements AttachmentTransport {
     }
   }
 
-  init(request: MobileAttachmentInitRequest, signal?: AbortSignal) {
+  init(request: MobileAttachmentInitRequest, signal?: AbortSignal): Promise<MobileAttachmentInitResponse> {
     return this.api.attachmentInit(request, signal);
   }
 
   async uploadPart(
-    intent: EphemeralMultipartIntent['parts'][number],
+    intent: MobileMultipartIntent['parts'][number],
     plaintext: Uint8Array,
     callerSignal?: AbortSignal,
   ): Promise<string> {
@@ -107,7 +113,7 @@ export class HttpAttachmentTransport implements AttachmentTransport {
     }
   }
 
-  complete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal): Promise<unknown> {
+  complete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal): Promise<MobileAttachmentCompleteResponse> {
     return this.api.attachmentComplete(request, signal);
   }
 }
