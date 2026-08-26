@@ -6,14 +6,14 @@ import {
 } from './catalog.ts';
 
 test('commercial catalog freezes the approved public offer order and package mapping', () => {
-  expect(COMMERCIAL_OFFERS.map(({ id }) => id)).toEqual([
+  expect(COMMERCIAL_OFFERS.map(({ id }) => id)).toStrictEqual([
     'evaluation',
     'starter',
     'team',
     'pro',
     'enterprise',
   ]);
-  expect(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).toEqual([
+  expect(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).toStrictEqual([
     'evaluation',
     'basic',
     'team',
@@ -30,7 +30,7 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
   expect(evaluation.durationDays).toBe(30);
   expect(evaluation.cardRequired).toBe(false);
   expect(evaluation.autoRenews).toBe(false);
-  expect(evaluation.entitlements).toEqual({
+  expect(evaluation.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
     protectedStorageMiB: 250,
@@ -47,19 +47,19 @@ test('paid offers disclose fixed limits without public prices or checkout', () =
     && offer.paidCheckoutEnabled === false
     && offer.checkoutUrl === null
   ))).toBe(true);
-  expect(starter.entitlements).toEqual({
+  expect(starter.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
     protectedStorageMiB: 250,
     aiAssistsPerRollingMonth: 100,
   });
-  expect(team.entitlements).toEqual({
+  expect(team.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 6,
     activeFacilities: 2,
     protectedStorageMiB: 1024,
     aiAssistsPerRollingMonth: 500,
   });
-  expect(pro.entitlements).toEqual({
+  expect(pro.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 11,
     activeFacilities: 3,
     protectedStorageMiB: 5120,
