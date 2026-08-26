@@ -245,6 +245,21 @@ function setDirectoryAuthority(directory, publicationUid, publicationGid, mode) 
   }
 }
 
+function prepareAuthorityRoot(authorityRoot, publicationUid, publicationGid) {
+  const trustedParent = path.dirname(authorityRoot);
+  assertDirectory(trustedParent, {
+    expectedUid: publicationUid,
+    allowedModes: [0o700, 0o755],
+  });
+  if (!fs.existsSync(authorityRoot)) fs.mkdirSync(authorityRoot, { mode: 0o755 });
+  assertDirectory(authorityRoot, {
+    expectedUid: publicationUid,
+    allowedModes: [0o700, 0o755],
+  });
+  setDirectoryAuthority(authorityRoot, publicationUid, publicationGid, 0o755);
+  fsyncDirectory(trustedParent);
+}
+
 function copyRuntimeTree(sourceRoot, destinationRoot, authority, finalRoot,
   publicationUid, publicationGid) {
   const binDirectory = path.join(destinationRoot, 'bin');
@@ -322,12 +337,7 @@ function installBundle(options) {
     expectedUid, finalRoot: destination, otool: options.otool,
     probeVersions: options.probeVersions, verifyCodeSignatures: options.verifyCodeSignatures,
   });
-  assertDirectory(authorityRoot, {
-    expectedUid: publicationUid,
-    allowedModes: [0o700, 0o755],
-  });
-  setDirectoryAuthority(authorityRoot, publicationUid, publicationGid, 0o755);
-  fsyncDirectory(path.dirname(authorityRoot));
+  prepareAuthorityRoot(authorityRoot, publicationUid, publicationGid);
   if (fs.existsSync(destination)) {
     const installedBinding = readSingleLinkFile(path.join(destination, AUTHORITY_NAME), {
       expectedMode: 0o444, expectedUid: publicationUid, maxBytes: 512 * 1024,
@@ -380,6 +390,31 @@ function installBundle(options) {
     if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
     fsyncDirectory(parent);
   }
+}
+
+function verifyInstalledBundle(options = {}) {
+  const destination = options.destination || TOOLCHAIN_ROOT;
+  const parent = path.dirname(destination);
+  const authorityRoot = path.dirname(parent);
+  const publicationUid = options.publicationUid ?? 0;
+  const publicationGid = options.publicationGid ?? 0;
+  if (!fs.existsSync(authorityRoot)) return Object.freeze({ installed: false });
+  prepareAuthorityRoot(authorityRoot, publicationUid, publicationGid);
+  if (!fs.existsSync(destination)) return Object.freeze({ installed: false });
+  const installedBinding = readSingleLinkFile(path.join(destination, AUTHORITY_NAME), {
+    expectedMode: 0o444,
+    expectedUid: publicationUid,
+    maxBytes: 512 * 1024,
+  });
+  const authority = parseCanonicalJson(installedBinding.bytes, 'installed recovery tool authority');
+  validateBundle(destination, authority, {
+    expectedUid: publicationUid,
+    finalRoot: destination,
+    otool: options.otool,
+    probeVersions: options.probeVersions,
+    verifyCodeSignatures: options.verifyCodeSignatures,
+  });
+  return Object.freeze({ installed: true, authoritySha256: installedBinding.sha256 });
 }
 
 function parseArguments(arguments_) {
@@ -437,6 +472,26 @@ function main() {
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return;
   }
+  if (command === 'verify-installed') {
+    invariant(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() === 0,
+      'installed recovery toolchain verification requires root on darwin-arm64');
+    const required = ['--expected-sha', '--owner-gid', '--owner-uid', '--source-root'];
+    invariant(Object.keys(args).sort().join(',') === required.sort().join(','),
+      'verify-installed requires the exact production argument set');
+    const ownerUid = Number(args['--owner-uid']);
+    const ownerGid = Number(args['--owner-gid']);
+    invariant(Number.isSafeInteger(ownerUid) && ownerUid > 0
+      && Number.isSafeInteger(ownerGid) && ownerGid > 0,
+    'owner identity is invalid');
+    invariant(process.env.SUDO_UID === String(ownerUid) && process.env.SUDO_GID === String(ownerGid),
+      'sudo caller identity differs from the requested owner');
+    validateSourceCheckout({
+      expectedSha: args['--expected-sha'], gitPath: '/opt/neryth/bin/git',
+      ownerGid, ownerUid, sourceRoot: path.resolve(args['--source-root']),
+    });
+    process.stdout.write(`${JSON.stringify(verifyInstalledBundle())}\n`);
+    return;
+  }
   throw new ToolchainInstallError('unknown recovery toolchain command');
 }
 
@@ -461,4 +516,5 @@ module.exports = Object.freeze({
   validateBundle,
   validateDependencyClosure,
   validateSourceCheckout,
+  verifyInstalledBundle,
 });

@@ -179,6 +179,52 @@ test('publishes once, revalidates idempotently, and rejects a different authorit
   });
 });
 
+test('reuses only a manifest-bound installed authority before any nondeterministic rebuild', () => {
+  withTemporaryDirectory((directory) => {
+    const destination = path.join(directory, 'toolchains', 'v1');
+    const bundle = path.join(directory, 'bundle');
+    fs.mkdirSync(bundle, { mode: 0o700 });
+    makeBundle(bundle, destination);
+    const options = {
+      bundleRoot: bundle, destination, expectedUid: ownerUid,
+      publicationGid: ownerGid, publicationUid: ownerUid,
+      otool: systemOnlyOtool, probeVersions: false, verifyCodeSignatures: false,
+    };
+    const installed = toolchain.installBundle(options);
+    const verified = toolchain.verifyInstalledBundle(options);
+    assert.deepEqual(verified, {
+      installed: true,
+      authoritySha256: installed.authoritySha256,
+    });
+
+    fs.chmodSync(path.join(destination, 'bin/gpg'), 0o755);
+    assert.throws(() => toolchain.verifyInstalledBundle(options), /unexpected mode/);
+  });
+});
+
+test('creates the exact traversable authority root on a clean owner Mac', () => {
+  withTemporaryDirectory((directory) => {
+    const destination = path.join(directory, 'owner-mac-recovery', 'toolchains', 'v1');
+    const bundle = path.join(directory, 'bundle');
+    fs.mkdirSync(bundle, { mode: 0o700 });
+    makeBundle(bundle, destination);
+    const result = toolchain.installBundle({
+      bundleRoot: bundle,
+      destination,
+      expectedUid: ownerUid,
+      publicationGid: ownerGid,
+      publicationUid: ownerUid,
+      otool: systemOnlyOtool,
+      probeVersions: false,
+      verifyCodeSignatures: false,
+    });
+    assert.equal(result.installed, true);
+    assert.equal(fs.statSync(path.join(directory, 'owner-mac-recovery')).mode & 0o777, 0o755);
+    assert.equal(fs.statSync(path.join(directory, 'owner-mac-recovery', 'toolchains')).mode & 0o777,
+      0o755);
+  });
+});
+
 test('re-owns every copied runtime artifact and manifest to the publication authority', () => {
   withTemporaryDirectory((directory) => {
     const destination = path.join(directory, 'toolchains', 'v1');
@@ -262,6 +308,8 @@ test('fails closed when the root publication lock is already held', () => {
 
 test('installer pins every upstream source and avoids mutable package-manager runtimes', () => {
   const source = fs.readFileSync(path.join(__dirname, 'install-owner-mac-recovery-toolchain.sh'), 'utf8');
+  assert.ok(source.includes(' verify-installed '));
+  assert.ok(source.indexOf(' verify-installed ') < source.indexOf('Fetching hash-pinned'));
   const pinned = [
     ['node-v22.13.1-darwin-arm64.tar.gz', '97483ff4361d239a56d038c6335767a56a291e78c10f07446f463f05d9d19b89'],
     ['postgresql-16.15.tar.bz2', 'c1575341fa7bd40f5274ea465b34390f4dc64cdd0770af327005caaeb9f6b7ed'],

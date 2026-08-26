@@ -60,6 +60,56 @@ done
 
 OWNER_UID=$(/usr/bin/id -u)
 OWNER_GID=$(/usr/bin/id -g)
+
+attest_installed_runtime() {
+    local recovery_gnupg_home agent_config expected_agent_config
+    recovery_gnupg_home="${HOME}/Library/Application Support/NerythBackupRecovery/gnupg"
+    [ -d "$recovery_gnupg_home" ] && [ ! -L "$recovery_gnupg_home" ] \
+        && [ "$(/usr/bin/stat -f '%u' "$recovery_gnupg_home")" = "$OWNER_UID" ] \
+        && [ "$(/usr/bin/stat -f '%Lp' "$recovery_gnupg_home")" = 700 ] \
+        || refuse "Dedicated recovery GPG keyring is missing or unsafe."
+    agent_config="${recovery_gnupg_home}/gpg-agent.conf"
+    expected_agent_config="pinentry-program ${FINAL_ROOT}/bin/pinentry-tty"
+    if [ -e "$agent_config" ] || [ -L "$agent_config" ]; then
+        [ -f "$agent_config" ] && [ ! -L "$agent_config" ] \
+            && [ "$(/usr/bin/stat -f '%u' "$agent_config")" = "$OWNER_UID" ] \
+            && [ "$(/usr/bin/stat -f '%Lp' "$agent_config")" = 600 ] \
+            && [ "$(/usr/bin/stat -f '%l' "$agent_config")" = 1 ] \
+            && [ "$(/usr/bin/tr -d '\n' < "$agent_config")" = "$expected_agent_config" ] \
+            || refuse "Existing recovery GPG agent configuration differs or is unsafe."
+    else
+        ( set -C; /usr/bin/printf '%s\n' "$expected_agent_config" > "$agent_config" ) \
+            || refuse "Recovery GPG agent configuration appeared concurrently."
+        /bin/chmod 600 "$agent_config"
+    fi
+
+    "${FINAL_ROOT}/bin/gpgconf" --homedir "$recovery_gnupg_home" --kill gpg-agent \
+        >/dev/null 2>&1 || true
+    "${FINAL_ROOT}/bin/gpg-agent" --homedir "$recovery_gnupg_home" --daemon \
+        >/dev/null 2>&1
+    "${FINAL_ROOT}/bin/node" -e \
+        'const c=require(process.argv[1]);c.verifyTrustedRecoveryTool("node");c.verifyTrustedGpgAgentRuntime();' \
+        "$CONTRACT"
+}
+
+EXISTING_RESULT=$(/usr/bin/sudo "$FIXED_NODE" "$ROOT_HELPER" verify-installed \
+    --expected-sha "$EXPECTED_SHA" --owner-gid "$OWNER_GID" --owner-uid "$OWNER_UID" \
+    --source-root "$SOURCE_ROOT")
+"$FIXED_NODE" -e '
+const value=JSON.parse(process.argv[1]);
+const keys=Object.keys(value).sort().join(",");
+const validAbsent=value.installed===false&&keys==="installed";
+const validPresent=value.installed===true&&keys==="authoritySha256,installed"
+  &&/^[0-9a-f]{64}$/.test(value.authoritySha256);
+if(!validAbsent&&!validPresent)process.exit(1);
+' "$EXISTING_RESULT" || refuse "Installed recovery probe returned an invalid result."
+if [ "$EXISTING_RESULT" != '{"installed":false}' ]; then
+    /usr/bin/printf '%s\n' "$EXISTING_RESULT"
+    attest_installed_runtime
+    echo "✅ Root-owned owner-Mac recovery toolchain reused and runtime-attested."
+    exit 0
+fi
+
 WORK_ROOT=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/neryth-owner-recovery.XXXXXX")
 [[ "$WORK_ROOT" == "${TMPDIR:-/tmp}"/neryth-owner-recovery.* ]] \
     || refuse "Temporary recovery build root is outside the fixed contract."
@@ -252,33 +302,6 @@ echo "🔐 Publishing the exact bundle under the root-owned authority..."
 /usr/bin/sudo "$FIXED_NODE" "$ROOT_HELPER" install \
     --bundle "$BUNDLE_ROOT" --expected-sha "$EXPECTED_SHA" \
     --owner-gid "$OWNER_GID" --owner-uid "$OWNER_UID" --source-root "$SOURCE_ROOT"
-
-RECOVERY_GNUPG_HOME="${HOME}/Library/Application Support/NerythBackupRecovery/gnupg"
-[ -d "$RECOVERY_GNUPG_HOME" ] && [ ! -L "$RECOVERY_GNUPG_HOME" ] \
-    && [ "$(/usr/bin/stat -f '%u' "$RECOVERY_GNUPG_HOME")" = "$OWNER_UID" ] \
-    && [ "$(/usr/bin/stat -f '%Lp' "$RECOVERY_GNUPG_HOME")" = 700 ] \
-    || refuse "Dedicated recovery GPG keyring is missing or unsafe."
-AGENT_CONFIG="${RECOVERY_GNUPG_HOME}/gpg-agent.conf"
-EXPECTED_AGENT_CONFIG="pinentry-program ${FINAL_ROOT}/bin/pinentry-tty"
-if [ -e "$AGENT_CONFIG" ] || [ -L "$AGENT_CONFIG" ]; then
-    [ -f "$AGENT_CONFIG" ] && [ ! -L "$AGENT_CONFIG" ] \
-        && [ "$(/usr/bin/stat -f '%u' "$AGENT_CONFIG")" = "$OWNER_UID" ] \
-        && [ "$(/usr/bin/stat -f '%Lp' "$AGENT_CONFIG")" = 600 ] \
-        && [ "$(/usr/bin/stat -f '%l' "$AGENT_CONFIG")" = 1 ] \
-        && [ "$(/usr/bin/tr -d '\n' < "$AGENT_CONFIG")" = "$EXPECTED_AGENT_CONFIG" ] \
-        || refuse "Existing recovery GPG agent configuration differs or is unsafe."
-else
-    ( set -C; /usr/bin/printf '%s\n' "$EXPECTED_AGENT_CONFIG" > "$AGENT_CONFIG" ) \
-        || refuse "Recovery GPG agent configuration appeared concurrently."
-    /bin/chmod 600 "$AGENT_CONFIG"
-fi
-
-"${FINAL_ROOT}/bin/gpgconf" --homedir "$RECOVERY_GNUPG_HOME" --kill gpg-agent \
-    >/dev/null 2>&1 || true
-"${FINAL_ROOT}/bin/gpg-agent" --homedir "$RECOVERY_GNUPG_HOME" --daemon \
-    >/dev/null 2>&1
-"${FINAL_ROOT}/bin/node" -e \
-    'const c=require(process.argv[1]);c.verifyTrustedRecoveryTool("node");c.verifyTrustedGpgAgentRuntime();' \
-    "$CONTRACT"
+attest_installed_runtime
 
 echo "✅ Root-owned owner-Mac recovery toolchain installed and runtime-attested."
