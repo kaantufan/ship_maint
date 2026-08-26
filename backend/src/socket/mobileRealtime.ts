@@ -21,7 +21,7 @@ const MAX_ROOMS_PER_SOCKET = 10;
 type RealtimeDependencies = {
     authService: Pick<typeof mobileAuthService, 'authenticate' | 'tokenService'>;
     fieldService: {
-        assertRealtimeEnabled(auth: MobileAuthContext): Promise<void>;
+        assertRealtimeEnabled(auth: MobileAuthContext): Promise<MobileAuthContext>;
         authorizeRealtimeSubscription(
             auth: MobileAuthContext,
             subscription: MobileRealtimeSubscription,
@@ -102,6 +102,10 @@ function deviceKey(auth: Pick<MobileAuthContext, 'device' | 'user'>): string {
     return `${auth.user.companyId}\u0000${auth.user.id}\u0000${auth.device.id}`;
 }
 
+function socketIsDisconnected(socket: MobileRealtimeSocket): boolean {
+    return socket.connected === false;
+}
+
 export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies) {
     const now = dependencies.now ?? Date.now;
     const handshakeBudgets = new Map<string, { startedAt: number; count: number }>();
@@ -163,10 +167,27 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         socket: MobileRealtimeSocket,
         state: RealtimeSocketState,
         room: string,
-        auth: StoredMobilePrincipal = state.auth,
     ): Promise<boolean> {
         const subscription = state.rooms.get(room);
         if (!subscription) return false;
+        let auth: StoredMobilePrincipal;
+        try {
+            const current = await dependencies.fieldService.assertRealtimeEnabled(state.auth);
+            if (!sameBoundSession(state.auth, current)) {
+                throw new Error('Mobile realtime live principal binding mismatch');
+            }
+            auth = safePrincipal(current);
+            if (socketStates.get(socket) !== state || socket.connected === false) return false;
+            state.auth = auth;
+            socket.data.mobileAuth = auth;
+        } catch (error) {
+            logger.warn('Mobile realtime principal authorization changed', {
+                socketId: socket.id,
+                code: (error as { code?: string })?.code,
+            });
+            revoke(socket, 'authorization-changed');
+            return false;
+        }
         try {
             const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(auth, subscription);
             if (authorized.room !== room) {
@@ -213,11 +234,14 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
             try {
                 activeAuthorizations += 1;
                 try {
-                    const auth = await dependencies.authService.authenticate(parsed.data.accessToken);
-                    if (!claimsMatchAuthenticatedSession(claims, auth)) {
+                    const authenticated = await dependencies.authService.authenticate(parsed.data.accessToken);
+                    if (!claimsMatchAuthenticatedSession(claims, authenticated)) {
                         throw new Error('Mobile realtime claim binding mismatch');
                     }
-                    await dependencies.fieldService.assertRealtimeEnabled(auth);
+                    const auth = await dependencies.fieldService.assertRealtimeEnabled(authenticated);
+                    if (!sameBoundSession(authenticated, auth)) {
+                        throw new Error('Mobile realtime live principal binding mismatch');
+                    }
                     socket.data.mobileAuth = safePrincipal(auth);
                     next();
                 } finally {
@@ -279,15 +303,21 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                         revoke(socket, 'reauthentication-mismatch');
                         return;
                     }
-                    const refreshedPrincipal = safePrincipal(refreshed);
-                    await dependencies.fieldService.assertRealtimeEnabled(refreshedPrincipal);
+                    const liveRefreshed = await dependencies.fieldService.assertRealtimeEnabled(refreshed);
+                    if (!sameBoundSession(refreshed, liveRefreshed)) {
+                        throw new Error('Mobile realtime live principal binding mismatch');
+                    }
+                    const refreshedPrincipal = safePrincipal(liveRefreshed);
                     // Publish the new authority context as one state transition
                     // before any asynchronous room reauthorization can observe it.
                     auth = refreshedPrincipal;
                     state.auth = refreshedPrincipal;
                     socket.data.mobileAuth = refreshedPrincipal;
                     for (const room of [...state.rooms.keys()]) {
-                        await reauthorizeRoom(socket, state, room, refreshedPrincipal);
+                        await reauthorizeRoom(socket, state, room);
+                        if (socketStates.get(socket) !== state || socket.connected === false) {
+                            throw new Error('Mobile realtime authorization is no longer valid');
+                        }
                     }
                     scheduleExpiry();
                     acknowledge({ ok: true, expiresAt: new Date(auth.claims.exp * 1_000).toISOString() });
@@ -311,8 +341,28 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                     acknowledge(canonicalError('MOBILE_REALTIME_ROOM_LIMIT', 'Realtime room limit reached'));
                     return;
                 }
+                let currentPrincipal: StoredMobilePrincipal;
                 try {
-                    const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(auth, parsed.data);
+                    const current = await dependencies.fieldService.assertRealtimeEnabled(state.auth);
+                    if (!sameBoundSession(state.auth, current)) {
+                        throw new Error('Mobile realtime live principal binding mismatch');
+                    }
+                    currentPrincipal = safePrincipal(current);
+                    if (socketStates.get(socket) !== state || socket.connected === false) return;
+                    auth = currentPrincipal;
+                    state.auth = currentPrincipal;
+                    socket.data.mobileAuth = currentPrincipal;
+                } catch (error) {
+                    logger.warn('Mobile realtime principal authorization changed', {
+                        socketId: socket.id,
+                        code: (error as { code?: string })?.code,
+                    });
+                    acknowledge(canonicalError('MOBILE_REALTIME_UNAUTHORIZED', 'Mobile realtime authorization is no longer valid'));
+                    revoke(socket, 'authorization-changed');
+                    return;
+                }
+                try {
+                    const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(currentPrincipal, parsed.data);
                     await socket.join(authorized.room);
                     state.rooms.set(authorized.room, parsed.data);
                     acknowledge({ ok: true, topic: parsed.data.topic, recordId: parsed.data.recordId ?? null });
@@ -373,11 +423,12 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         let removed = 0;
         const candidates = [...socketStates.entries()].filter(([, state]) => state.rooms.has(room));
         for (const [socket, state] of candidates) {
+            if (socketIsDisconnected(socket)) continue;
             if (!await reauthorizeRoom(socket, state, room)) {
                 removed += 1;
                 continue;
             }
-            if (socketStates.get(socket) !== state || !state.rooms.has(room) || socket.connected === false) continue;
+            if (socketStates.get(socket) !== state || !state.rooms.has(room) || socketIsDisconnected(socket)) continue;
             socket.emit('mobile:event', validated);
             delivered += 1;
         }

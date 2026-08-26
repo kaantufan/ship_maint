@@ -81,7 +81,7 @@ function harness(options: { now?: () => number } = {}) {
         }),
     };
     const fieldService = {
-        assertRealtimeEnabled: vi.fn().mockResolvedValue(undefined),
+        assertRealtimeEnabled: vi.fn().mockImplementation(async (auth: MobileAuthContext) => auth),
         authorizeRealtimeSubscription: vi.fn().mockResolvedValue({ room: 'mobile:company-1:facility-1:work:record-1' }),
     };
     const registry = createMobileRealtimeRegistry({ authService, fieldService, now: options.now });
@@ -589,6 +589,73 @@ describe('mobile realtime namespace', () => {
         expect(h.fieldService.authorizeRealtimeSubscription).toHaveBeenCalledTimes(2);
         expect(candidate.emit).toHaveBeenCalledWith('mobile:event', payload);
         expect(h.namespace.to).not.toHaveBeenCalled();
+    });
+
+    it('installs a fresh read-only authority revision before publish without retaining a token', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        h.fieldService.assertRealtimeEnabled.mockResolvedValueOnce(principal({
+            accessToken: 'must-never-be-stored',
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+            accountAccessRevision: 'c'.repeat(64),
+        }));
+
+        const payload = {
+            protocolVersion: 2 as const,
+            eventId: '77777777-7777-4777-8777-777777777777',
+            eventType: 'RECORD_CHANGED' as const,
+        };
+        await expect(h.registry.publish(
+            'mobile:company-1:facility-1:work:record-1',
+            payload,
+        )).resolves.toEqual({ delivered: 1, removed: 0 });
+
+        expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accessToken: '',
+            accountAccess: { mode: 'READ_ONLY' },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        expect(JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth))
+            .not.toContain('must-never-be-stored');
+        expect(candidate.emit).toHaveBeenCalledWith('mobile:event', payload);
+    });
+
+    it('disconnects without emitting when live authority is blocked, malformed, or unavailable before publish', async () => {
+        for (const failure of [
+            Object.assign(new Error('blocked'), { code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' }),
+            new Error('malformed authority'),
+            new Error('authority unavailable'),
+        ]) {
+            const h = harness();
+            const candidate = socket();
+            await authenticate(h, candidate);
+            await h.handlers.get('connection')!(candidate);
+            await candidate.handlers.get('subscribe')!({
+                facilityId: '33333333-3333-4333-8333-333333333333',
+                topic: 'WORK_ORDER',
+                recordId: '55555555-5555-4555-8555-555555555555',
+            }, vi.fn());
+            h.fieldService.assertRealtimeEnabled.mockRejectedValueOnce(failure);
+
+            await expect(h.registry.publish('mobile:company-1:facility-1:work:record-1', {
+                protocolVersion: 2,
+                eventId: '77777777-7777-4777-8777-777777777777',
+                eventType: 'RECORD_CHANGED',
+            })).resolves.toEqual({ delivered: 0, removed: 1 });
+            expect(candidate.disconnect).toHaveBeenCalledWith(true);
+            expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
+        }
     });
 
     it('bounds reconnect storms before database authentication', async () => {

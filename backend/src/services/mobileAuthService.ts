@@ -662,9 +662,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         };
     }
 
-    async function refresh(refreshToken: string, context: RequestContext) {
+    async function refresh(refreshToken: string, context: RequestContext, requestedContractVersion: 1 | 2) {
         let claims: ReturnType<typeof tokenService.verifyRefreshToken>;
         try { claims = tokenService.verifyRefreshToken(refreshToken, Math.floor(now().getTime() / 1_000)); } catch { throw new MobileApiError(401, 'MOBILE_REFRESH_INVALID', 'Mobile refresh token is invalid or expired'); }
+        const verifiedContractVersion = claims.contractVersion ?? 1;
+        if (verifiedContractVersion !== requestedContractVersion) {
+            throw new MobileApiError(
+                426,
+                'MOBILE_CONTRACT_UNSUPPORTED',
+                'Mobile contract does not match the authenticated session',
+            );
+        }
         const db = dependencies.tenantDb(claims.companyId);
         const outcome = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
@@ -689,7 +697,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 return { error: 'MOBILE_REFRESH_INVALID' as const };
             }
             const user = authority.principal;
-            const contractVersion = claims.contractVersion ?? 1;
+            const contractVersion = verifiedContractVersion;
             const identityEligible = Boolean(
                 authority.graphStatus === 'SCOPED'
                 && user

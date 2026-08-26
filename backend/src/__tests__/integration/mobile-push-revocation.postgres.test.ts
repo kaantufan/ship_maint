@@ -1,12 +1,21 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Prisma, PrismaClient, UserRole } from '@prisma/client';
+import {
+    Prisma,
+    PrismaClient,
+    SubscriptionSource,
+    SubscriptionStatus,
+    UserRole,
+    UserStatus,
+} from '@prisma/client';
 import { MobilePushPlatform } from '@neryth/shared/mobile';
 
 import {
     createMobileAuthService,
     type MobileAuthContext,
 } from '../../services/mobileAuthService';
+import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
+import { buildUserAuthorizationVersion } from '../../utils/userAuthorizationVersion';
 
 // Opt in only with a migrated, disposable loopback PostgreSQL database.
 // This suite never falls back to DATABASE_URL.
@@ -98,44 +107,12 @@ integrationDescribe('mobile push registration and revocation serialization on Po
     let registrationDb: PrismaClient;
     let revocationDb: PrismaClient;
     const companyId = crypto.randomUUID();
+    const subscriptionId = crypto.randomUUID();
     const userId = crypto.randomUUID();
     const deviceId = crypto.randomUUID();
     const sessionId = crypto.randomUUID();
     const suffix = `mobile-push-race-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const auth: MobileAuthContext = {
-        claims: {
-            type: 'mobile_access',
-            clientType: 'MOBILE',
-            companyId,
-            userId,
-            email: `${suffix}@example.test`,
-            role: UserRole.TECHNICIAN,
-            deviceId,
-            deviceSessionId: sessionId,
-            authzVersion: 'integration-authz',
-            authzWireVersion: 1,
-            iat: 0,
-            exp: 1,
-        },
-        accessToken: 'integration-access-token',
-        authzFingerprint: 'integration-authz',
-        contractVersion: 2,
-        accountAccess: {
-            state: 'ACTIVE', mode: 'FULL',
-            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
-            support: { email: null, url: null }, checkoutEnabled: false,
-        },
-        accountAccessRevision: 'b'.repeat(64),
-        device: { id: deviceId, sessionId, userId, companyId, platform: 'IOS' },
-        user: {
-            id: userId,
-            companyId,
-            email: `${suffix}@example.test`,
-            name: 'Push race technician',
-            role: UserRole.TECHNICIAN,
-            rank: null,
-        },
-    };
+    let auth: MobileAuthContext;
 
     beforeAll(async () => {
         assertDisposableDatabase(integrationUrl!);
@@ -143,15 +120,24 @@ integrationDescribe('mobile push registration and revocation serialization on Po
         registrationDb = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
         revocationDb = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
         await setupDb.company.create({ data: { id: companyId, name: 'Mobile push race', subdomain: suffix } });
+        await setupDb.subscription.create({
+            data: {
+                id: subscriptionId,
+                companyId,
+                planCode: 'integration',
+                status: SubscriptionStatus.ACTIVE,
+                source: SubscriptionSource.ADMIN,
+            },
+        });
         await setupDb.user.create({
             data: {
                 id: userId,
                 companyId,
-                email: auth.user.email,
+                email: `${suffix}@example.test`,
                 passwordHash: 'integration-only',
-                name: auth.user.name,
-                role: auth.user.role,
-                status: 'APPROVED',
+                name: 'Push race technician',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.APPROVED,
                 isActive: true,
                 emailVerified: true,
             },
@@ -168,6 +154,50 @@ integrationDescribe('mobile push registration and revocation serialization on Po
                 isActive: true,
             },
         });
+        const authority = await readMobileAccountAuthority(setupDb, {
+            companyId,
+            principalId: userId,
+        });
+        if (authority.graphStatus !== 'SCOPED'
+            || authority.accountAccess.mode !== 'FULL'
+            || !authority.principal) {
+            throw new Error('Disposable push fixture did not produce scoped full account authority');
+        }
+        const authzFingerprint = buildUserAuthorizationVersion(authority.principal);
+        await setupDb.mobileDevice.update({
+            where: { id: deviceId },
+            data: { authzFingerprint },
+        });
+        auth = {
+            claims: {
+                type: 'mobile_access',
+                clientType: 'MOBILE',
+                companyId,
+                userId,
+                email: authority.principal.email,
+                role: authority.principal.role,
+                deviceId,
+                deviceSessionId: sessionId,
+                authzVersion: authzFingerprint,
+                authzWireVersion: 1,
+                iat: 0,
+                exp: 1,
+            },
+            accessToken: 'integration-access-token',
+            authzFingerprint,
+            contractVersion: 2,
+            accountAccess: authority.accountAccess,
+            accountAccessRevision: authority.accountAccessRevision,
+            device: { id: deviceId, sessionId, userId, companyId, platform: 'IOS' },
+            user: {
+                id: userId,
+                companyId,
+                email: authority.principal.email,
+                name: authority.principal.name,
+                role: authority.principal.role,
+                rank: authority.principal.rank,
+            },
+        };
     });
 
     afterAll(async () => {

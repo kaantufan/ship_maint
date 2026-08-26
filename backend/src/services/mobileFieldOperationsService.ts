@@ -22,7 +22,6 @@ import {
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import {
     buildUserAuthorizationVersion,
-    USER_AUTHORIZATION_STATE_SELECT,
     type UserAuthorizationState,
 } from '../utils/userAuthorizationVersion';
 import {
@@ -40,6 +39,7 @@ import { assertCurrentMobileProtocol, computeCanonicalPayloadHash } from './mobi
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import {
     assertMobileDomainMutationAllowed,
+    readMobileAccountAuthority,
     type MobileAccountAuthority,
     type MobileAccountAuthorityTransactionDb,
 } from './mobileAccountAuthorityService';
@@ -323,13 +323,14 @@ function validAuthorityRank(
 }
 
 /**
- * Replace request-time authorization fields with the principal read under the
- * account topology lock. Device identifiers remain those proven by the access
- * token and are revalidated separately before any facility or entity access.
+ * Replace request-time authorization fields with the principal read from the
+ * central account authority. Device identifiers remain those proven by the
+ * access token and are revalidated separately before facility or entity access.
  */
-function bindLockedMobilePrincipal(
+function bindMobilePrincipal(
     auth: MobileAuthContext,
     authority: MobileAccountAuthority,
+    access: 'FULL_ONLY' | 'READ_ONLY_ALLOWED',
 ): MobileAuthContext {
     const principal = authority.principal;
     const roleIsKnown = principal
@@ -342,8 +343,12 @@ function bindLockedMobilePrincipal(
                 && principal.rankId.length > 0
                 && validAuthorityRank(principal.rank, principal.rankId))
         : false;
+    const accountModeAllowed = authority.accountAccess.mode === 'FULL'
+        || (access === 'READ_ONLY_ALLOWED'
+            && auth.contractVersion === 2
+            && authority.accountAccess.mode === 'READ_ONLY');
     if (authority.graphStatus !== 'SCOPED'
-        || authority.accountAccess.mode !== 'FULL'
+        || !accountModeAllowed
         || !principal
         || principal.id !== auth.user.id
         || principal.companyId !== auth.user.companyId
@@ -401,6 +406,7 @@ function bindLockedMobilePrincipal(
         },
         authzFingerprint,
         accountAccess: authority.accountAccess,
+        accountAccessRevision: authority.accountAccessRevision,
         device: {
             ...auth.device,
             userId: principal.id,
@@ -415,6 +421,13 @@ function bindLockedMobilePrincipal(
             rank: currentRank,
         },
     };
+}
+
+function bindLockedMobilePrincipal(
+    auth: MobileAuthContext,
+    authority: MobileAccountAuthority,
+): MobileAuthContext {
+    return bindMobilePrincipal(auth, authority, 'FULL_ONLY');
 }
 
 async function assertCurrentFieldDevice(
@@ -1173,38 +1186,54 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         return { authorized: true, path: `/assets/${input.recordId}` };
     }
 
-    async function assertRealtimeEnabled(auth: MobileAuthContext): Promise<void> {
+    async function assertRealtimeEnabled(auth: MobileAuthContext): Promise<MobileAuthContext> {
         const db = dependencies.tenantDb(auth.user.companyId);
-        const [company, device, user] = await Promise.all([
-            db.company.findFirst({ where: { id: auth.user.companyId }, select: { id: true, features: true } }),
-            db.mobileDevice.findFirst({
-                where: {
-                    id: auth.device.id,
-                    userId: auth.user.id,
-                    sessionId: auth.device.sessionId,
-                    isActive: true,
-                    revokedAt: null,
-                    refreshExpiresAt: { gt: now() },
-                },
-                select: { id: true, authzFingerprint: true },
-            }),
-            db.user.findFirst({ where: { id: auth.user.id }, select: USER_AUTHORIZATION_STATE_SELECT }),
-        ]);
-        const features = company?.features && typeof company.features === 'object' && !Array.isArray(company.features)
-            ? company.features as Record<string, unknown>
+        const authority = await readMobileAccountAuthority(db, {
+            companyId: auth.user.companyId,
+            principalId: auth.user.id,
+        });
+        const currentAuth = bindMobilePrincipal(auth, authority, 'READ_ONLY_ALLOWED');
+        const features = authority.principal?.company.features
+            && typeof authority.principal.company.features === 'object'
+            && !Array.isArray(authority.principal.company.features)
+            ? authority.principal.company.features as Record<string, unknown>
             : {};
-        if (!company || features.mobileAccessDisabled === true || features.mobileRealtimeDisabled === true) {
+        if (features.mobileAccessDisabled === true || features.mobileRealtimeDisabled === true) {
             throw new MobileApiError(503, 'MOBILE_REALTIME_DISABLED', 'Mobile realtime is temporarily disabled');
         }
-        if (!device || !user) throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
-        const currentFingerprint = buildUserAuthorizationVersion(user as unknown as UserAuthorizationState);
-        if (currentFingerprint !== auth.authzFingerprint || device.authzFingerprint !== currentFingerprint) {
+        const device = await db.mobileDevice.findFirst({
+            where: {
+                id: currentAuth.device.id,
+                companyId: currentAuth.user.companyId,
+                userId: currentAuth.user.id,
+                sessionId: currentAuth.device.sessionId,
+                isActive: true,
+                revokedAt: null,
+                refreshExpiresAt: { gt: authority.databaseNow },
+            },
+            select: {
+                id: true,
+                companyId: true,
+                userId: true,
+                sessionId: true,
+                authzFingerprint: true,
+            },
+        });
+        if (!device
+            || device.id !== currentAuth.device.id
+            || device.companyId !== currentAuth.user.companyId
+            || device.userId !== currentAuth.user.id
+            || device.sessionId !== currentAuth.device.sessionId) {
+            throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
+        }
+        if (currentAuth.authzFingerprint !== auth.authzFingerprint
+            || device.authzFingerprint !== currentAuth.authzFingerprint) {
             throw new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again');
         }
+        return currentAuth;
     }
 
     async function authorizeRealtimeSubscription(auth: MobileAuthContext, subscription: MobileRealtimeSubscription) {
-        await assertRealtimeEnabled(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
         await resolveFacility(db, auth, subscription.facilityId);
         if (subscription.topic === 'WORK_ORDER') {

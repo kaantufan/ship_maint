@@ -606,8 +606,16 @@ describe('mobile route contract', () => {
         const refresh = vi.spyOn(mobileAuthService, 'refresh')
             .mockResolvedValueOnce(legacy)
             .mockResolvedValueOnce(current)
-            .mockResolvedValueOnce(current)
-            .mockResolvedValueOnce(legacy);
+            .mockRejectedValueOnce(new MobileApiError(
+                426,
+                'MOBILE_CONTRACT_UNSUPPORTED',
+                'Mobile contract does not match the authenticated session',
+            ))
+            .mockRejectedValueOnce(new MobileApiError(
+                426,
+                'MOBILE_CONTRACT_UNSUPPORTED',
+                'Mobile contract does not match the authenticated session',
+            ));
         const baseUrl = await startMountedMobileRouter();
 
         for (const fixture of [
@@ -639,6 +647,7 @@ describe('mobile route contract', () => {
             }
         }
         expect(refresh).toHaveBeenCalledTimes(4);
+        expect(refresh.mock.calls.map((call) => call[2])).toStrictEqual([1, 2, 1, 2]);
     });
 
     it('rejects authenticated contract downgrade and upgrade requests before protected service work', async () => {

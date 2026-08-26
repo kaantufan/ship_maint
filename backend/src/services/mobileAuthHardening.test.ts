@@ -158,7 +158,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(NOW.getTime() / 1_000));
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 1))
             .rejects.toBeInstanceOf(MobileApiError);
         expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ isActive: false, revokeReason: 'REFRESH_CAS_LOSS' }),
@@ -187,7 +187,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(NOW.getTime() / 1_000));
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        const rotated = await service.refresh(token, { ipAddress: 'x', userAgent: 'test' });
+        const rotated = await service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 1);
 
         expect(rotated.refreshToken).not.toBe(token);
         expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -228,7 +228,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(appNow.getTime() / 1_000) - refreshTtlSeconds + 1);
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 1))
             .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
         expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ refreshExpiresAt: { gt: databaseNow } }),
@@ -268,7 +268,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(databaseNow.getTime() / 1_000));
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 1))
             .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
         expect(updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
             where: expect.objectContaining({ refreshExpiresAt: { gt: databaseNow } }),
@@ -312,7 +312,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(NOW.getTime() / 1_000));
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        const rotated = await service.refresh(token, { ipAddress: 'x', userAgent: 'test' });
+        const rotated = await service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 2);
 
         expect(rotated).toMatchObject({
             accountAccess: { mode: liveAccess },
@@ -351,7 +351,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(NOW.getTime() / 1_000));
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 1))
             .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
         expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ isActive: false, revokeReason: 'ACCOUNT_NOT_ELIGIBLE' }),
@@ -397,7 +397,7 @@ describe('mobile device hardening', () => {
         }, Math.floor(NOW.getTime() / 1_000));
         device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }, 2))
             .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
         expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ isActive: false, revokeReason: 'ACCOUNT_NOT_ELIGIBLE' }),

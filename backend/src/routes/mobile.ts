@@ -300,6 +300,7 @@ router.post('/auth/refresh', mobileRefreshLimiter, route(async (req, res) => {
     const result = await mobileAuthService.refresh(
         requiredString(body, 'refreshToken', 16_384),
         requestContext(req),
+        contractVersion,
     );
     res.json(strictRefreshResponse(result, contractVersion));
 }));

@@ -10,12 +10,14 @@ import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
 import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
 import {
     assertMobileDomainMutationAllowed,
+    readMobileAccountAuthority,
     type MobileAccountAuthorityPrincipal,
 } from './mobileAccountAuthorityService';
 
 vi.mock('./mobileAccountAuthorityService', async (importOriginal) => ({
     ...await importOriginal<typeof import('./mobileAccountAuthorityService')>(),
     assertMobileDomainMutationAllowed: vi.fn(),
+    readMobileAccountAuthority: vi.fn(),
 }));
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
@@ -70,6 +72,7 @@ function fullAuthority(
 
 beforeEach(() => {
     vi.mocked(assertMobileDomainMutationAllowed).mockReset().mockResolvedValue(fullAuthority());
+    vi.mocked(readMobileAccountAuthority).mockReset().mockResolvedValue(fullAuthority());
 });
 
 function mobileAuth(role: UserRole): MobileAuthContext {
@@ -1081,24 +1084,119 @@ describe('mobile field request boundary', () => {
         };
         const fingerprint = buildUserAuthorizationVersion(user);
         const db = {
-            company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: {} }) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: 'device-id', authzFingerprint: fingerprint }) },
-            user: { findFirst: vi.fn().mockResolvedValue(user) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({
+                id: 'device-id', companyId: COMPANY_ID, userId: USER_ID, sessionId: 'session-id', authzFingerprint: fingerprint,
+            }) },
             workOrder: { findFirst: vi.fn().mockResolvedValue(null) },
         } as unknown as TenantPrismaClient;
+        vi.mocked(readMobileAccountAuthority).mockResolvedValue(fullAuthority(
+            timestamp,
+            livePrincipal(
+                UserRole.ADMIN,
+                user as unknown as Partial<MobileAccountAuthorityPrincipal>,
+            ),
+        ));
         const service = createMobileFieldOperationsService({
             tenantDb: () => db,
             resolveFacility: (async () => ({ ...facility, capabilities: { ...capabilities, 'work-orders.read': true } })) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
             now: () => timestamp,
         });
         const auth = { ...mobileAuth(UserRole.ADMIN), authzFingerprint: fingerprint };
-        await expect(service.assertRealtimeEnabled(auth)).resolves.toBeUndefined();
+        await expect(service.assertRealtimeEnabled(auth)).resolves.toMatchObject({
+            accountAccess: { mode: 'FULL' },
+            accountAccessRevision: 'a'.repeat(64),
+            authzFingerprint: fingerprint,
+        });
         await expect(service.authorizeRealtimeSubscription(auth, {
             protocolVersion: 2, schemaVersion: 1, topic: 'INBOX', facilityId: FACILITY_ID,
         } as never)).resolves.toEqual({ room: `mobile:${COMPANY_ID}:${FACILITY_ID}:inbox:${USER_ID}` });
 
-        vi.mocked(db.mobileDevice.findFirst).mockResolvedValueOnce({ id: 'device-id', authzFingerprint: 'stale' } as never);
+        vi.mocked(db.mobileDevice.findFirst).mockResolvedValueOnce({
+            id: 'device-id', companyId: COMPANY_ID, userId: USER_ID, sessionId: 'session-id', authzFingerprint: 'stale',
+        } as never);
         await expect(service.assertRealtimeEnabled(auth)).rejects.toMatchObject({ code: 'MOBILE_AUTHORIZATION_CHANGED' });
+    });
+
+    it('rebinds realtime reads to a scoped live read-only authority revision', async () => {
+        const timestamp = new Date('2026-08-12T10:00:00Z');
+        const currentPrincipal = livePrincipal(UserRole.TECHNICIAN);
+        const fingerprint = buildUserAuthorizationVersion(currentPrincipal as unknown as UserAuthorizationState);
+        vi.mocked(readMobileAccountAuthority).mockResolvedValueOnce({
+            ...fullAuthority(timestamp, currentPrincipal),
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-13T10:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        const db = {
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({
+                id: 'device-id', companyId: COMPANY_ID, userId: USER_ID, sessionId: 'session-id', authzFingerprint: fingerprint,
+            }) },
+            workOrder: { findFirst: vi.fn().mockResolvedValue(null) },
+        } as unknown as TenantPrismaClient;
+        const resolveFacility = vi.fn(async () => ({
+            ...facility,
+            capabilities: { ...capabilities, 'work-orders.read': true },
+        }));
+        const service = createMobileFieldOperationsService({
+            tenantDb: () => db,
+            resolveFacility: resolveFacility as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+        });
+        const stale = {
+            ...mobileAuth(UserRole.TECHNICIAN),
+            authzFingerprint: fingerprint,
+            accountAccessRevision: 'b'.repeat(64),
+        };
+
+        const current = await service.assertRealtimeEnabled(stale);
+        expect(current).toMatchObject({
+            accessToken: 'test-access-token',
+            accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        await expect(service.authorizeRealtimeSubscription(current, {
+            protocolVersion: 2, schemaVersion: 1, topic: 'INBOX', facilityId: FACILITY_ID,
+        } as never)).resolves.toEqual({ room: `mobile:${COMPANY_ID}:${FACILITY_ID}:inbox:${USER_ID}` });
+        expect(resolveFacility).toHaveBeenCalledWith(db, expect.objectContaining({
+            accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY', dates: expect.any(Object), support: expect.any(Object), checkoutEnabled: false },
+            accountAccessRevision: 'c'.repeat(64),
+        }), FACILITY_ID);
+    });
+
+    it('fails realtime closed before device and facility reads for blocked or malformed account authority', async () => {
+        const db = {
+            mobileDevice: { findFirst: vi.fn() },
+        } as unknown as TenantPrismaClient;
+        const resolveFacility = vi.fn();
+        const service = createMobileFieldOperationsService({
+            tenantDb: () => db,
+            resolveFacility: resolveFacility as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+        });
+        const auth = mobileAuth(UserRole.TECHNICIAN);
+
+        vi.mocked(readMobileAccountAuthority).mockResolvedValueOnce({
+            ...fullAuthority(DATABASE_NOW, livePrincipal()),
+            accountAccess: {
+                state: 'SUSPENDED', mode: 'BLOCKED',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        });
+        await expect(service.assertRealtimeEnabled(auth)).rejects.toMatchObject({
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+
+        vi.mocked(readMobileAccountAuthority).mockResolvedValueOnce({
+            ...fullAuthority(DATABASE_NOW, null),
+            graphStatus: 'MALFORMED',
+        });
+        await expect(service.assertRealtimeEnabled(auth)).rejects.toMatchObject({
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(resolveFacility).not.toHaveBeenCalled();
     });
 
     it('fails closed on missing records, malformed QR, stale work versions, oversized projections and non-admin operations', async () => {
@@ -1128,6 +1226,15 @@ describe('mobile field request boundary', () => {
         await expect(service.getWorkOrder(admin, FACILITY_ID, REQUEST_ID)).rejects.toMatchObject({ code: 'MOBILE_WORK_ORDER_NOT_FOUND' });
         await expect(service.getOperationalProjection(mobileAuth(UserRole.TECHNICIAN), { facilityId: FACILITY_ID, limit: 10 }))
             .rejects.toMatchObject({ code: 'MOBILE_OPERATIONAL_VIEW_FORBIDDEN' });
+        vi.mocked(readMobileAccountAuthority).mockResolvedValueOnce(fullAuthority(
+            DATABASE_NOW,
+            livePrincipal(UserRole.ADMIN, {
+                company: {
+                    ...livePrincipal().company,
+                    features: { mobileRealtimeDisabled: true },
+                },
+            }),
+        ));
         await expect(service.assertRealtimeEnabled(admin)).rejects.toMatchObject({ code: 'MOBILE_REALTIME_DISABLED' });
     });
 });

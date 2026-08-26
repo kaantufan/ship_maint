@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import { MobilePushPlatform } from '@neryth/shared/mobile';
@@ -270,12 +271,16 @@ describe('mobile auth service hostile boundaries', () => {
         tx.$queryRaw = authorityQuery(SUBSCRIPTION_ID, () => (
             tx.user as typeof userDelegate
         ).findFirst());
-        const db = { ...tx, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
+        const transaction = vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx));
+        const db = { ...tx, $transaction: transaction };
+        const tenantDb = vi.fn(() => db as never);
         return {
             tx,
+            transaction,
+            tenantDb,
             service: createMobileAuthService({
                 workspaceDiscoveryDb: { company: { findFirst: vi.fn() } },
-                tenantDb: () => db as never,
+                tenantDb,
                 tokenSecret: SECRET,
                 challengeStore: challengeStore(),
                 now: () => NOW,
@@ -882,11 +887,79 @@ describe('mobile auth service hostile boundaries', () => {
             deviceSessionId: activeDevice.sessionId, authzVersion: 'a'.repeat(64), refreshGeneration: 1,
         }, Math.floor(NOW.getTime() / 1_000));
 
-        await expect(service.refresh(token, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toBeInstanceOf(MobileApiError);
+        await expect(service.refresh(token, { ipAddress: '127.0.0.1', userAgent: 'test' }, 1)).rejects.toBeInstanceOf(MobileApiError);
         expect(revoked).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: DEVICE_ID, userId: USER_ID, revokedAt: null }),
             data: expect.objectContaining({ isActive: false, revokeReason: 'REFRESH_REPLAY' }),
         }));
+    });
+
+    it('rejects a verified refresh contract mismatch before tenant I/O and preserves the token for its bound contract', async () => {
+        const principal = user(await bcrypt.hash('password', 4));
+        const { service, tx, transaction, tenantDb } = managementService({
+            user: { findFirst: vi.fn().mockResolvedValue(principal) },
+        });
+        const sessionId = '00000000-0000-4000-8000-000000000005';
+        const authzFingerprint = buildUserAuthorizationVersion(principal);
+        const refreshToken = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            deviceId: DEVICE_ID,
+            deviceSessionId: sessionId,
+            authzVersion: authzFingerprint,
+            refreshGeneration: 1,
+            contractVersion: 2,
+            accountAccess: 'FULL',
+            accountAccessRevision: 'b'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+        const verifyRefreshToken = vi.spyOn(service.tokenService, 'verifyRefreshToken');
+        const issueRefreshToken = vi.spyOn(service.tokenService, 'issueRefreshToken');
+        const issueAccessToken = vi.spyOn(service.tokenService, 'issueAccessToken');
+        tx.mobileDevice.findFirst.mockResolvedValue({
+            id: DEVICE_ID,
+            userId: USER_ID,
+            companyId: COMPANY_ID,
+            sessionId,
+            platform: 'IOS',
+            isActive: true,
+            revokedAt: null,
+            refreshTokenHash: crypto.createHash('sha256').update(refreshToken).digest('hex'),
+            refreshGeneration: 1,
+            authzFingerprint,
+        });
+
+        await expect(service.refresh(
+            refreshToken,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+            1,
+        )).rejects.toMatchObject({
+            statusCode: 426,
+            code: 'MOBILE_CONTRACT_UNSUPPORTED',
+        });
+        expect(verifyRefreshToken).toHaveBeenCalledOnce();
+        expect(tenantDb).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+        expect(tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
+        expect(issueRefreshToken).not.toHaveBeenCalled();
+        expect(issueAccessToken).not.toHaveBeenCalled();
+
+        await expect(service.refresh(
+            refreshToken,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+            2,
+        )).resolves.toMatchObject({
+            accessToken: expect.any(String),
+            refreshToken: expect.any(String),
+            accountAccess: { mode: 'FULL' },
+            accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        expect(verifyRefreshToken).toHaveBeenCalledTimes(2);
+        expect(tenantDb).toHaveBeenCalledOnce();
+        expect(transaction).toHaveBeenCalledOnce();
+        expect(tx.mobileDevice.updateMany).toHaveBeenCalledOnce();
+        expect(tx.activityLog.create).toHaveBeenCalledOnce();
     });
 
     it('rejects malformed public auth inputs and challenge infrastructure failures without an oracle', async () => {

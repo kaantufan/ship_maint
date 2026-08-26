@@ -138,7 +138,11 @@ describe('mobile route behavior coverage', () => {
     );
 
     await invoke('post', '/auth/refresh', { body: { refreshToken: 'refresh' } });
-    expect(mocks.auth.refresh).toHaveBeenCalledWith('refresh', expect.objectContaining({ ipAddress: '203.0.113.7' }));
+    expect(mocks.auth.refresh).toHaveBeenCalledWith(
+      'refresh',
+      expect.objectContaining({ ipAddress: '203.0.113.7' }),
+      1,
+    );
   });
 
   it('covers the authenticated device, snapshot, bootstrap, and lease routes', async () => {
