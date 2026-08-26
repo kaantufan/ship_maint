@@ -1,8 +1,6 @@
 import * as Linking from 'expo-linking';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
-  AccessibilityInfo,
-  findNodeHandle,
   Pressable,
   StyleSheet,
   Text,
@@ -14,6 +12,7 @@ import type { MobileAccountAccess } from '@neryth/shared/mobile';
 import { useAppTheme } from '@/design/theme';
 import { resolveAccountAccessPresentation } from '@/presentation/accountAccess';
 import { safeErrorTranslationKey } from '@/presentation/errorPresentation';
+import { AccountStateFocusHeading } from './AccountStateFocusHeading';
 
 function safeSupportTarget(access: MobileAccountAccess): string | null {
   const rawUrl = access.support.url;
@@ -34,16 +33,10 @@ export function AccountAccessPanel({ access, onSignOut }: {
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
-  const headingRef = useRef<Text>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const resolved = resolveAccountAccessPresentation(access);
   const supportTarget = access ? safeSupportTarget(access) : null;
-
-  useEffect(() => {
-    const node = findNodeHandle(headingRef.current);
-    if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
-  }, [resolved.id]);
 
   const execute = async (action: () => Promise<unknown> | unknown) => {
     setBusy(true);
@@ -63,14 +56,13 @@ export function AccountAccessPanel({ access, onSignOut }: {
       style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.critical }]}
       testID="account-access-panel"
     >
-      <Text
-        accessibilityRole="header"
+      <AccountStateFocusHeading
+        focusKey={resolved.id}
         maxFontSizeMultiplier={tokens.type.maximumScale}
-        ref={headingRef}
         style={[styles.title, { color: palette.text }]}
       >
         {t(resolved.titleKey)}
-      </Text>
+      </AccountStateFocusHeading>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
         {t(resolved.descriptionKey)}
       </Text>

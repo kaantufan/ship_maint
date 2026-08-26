@@ -11,10 +11,7 @@ export function SubscriptionStatusCard({ access }: { access: MobileAccountAccess
 
   return (
     <View
-      accessibilityLabel={t('accountAccess.readOnly.accessibilityLabel')}
-      accessibilityRole="summary"
-      accessibilityValue={{ text: t('accountAccess.readOnly.accessibilityValue') }}
-      accessible
+      accessible={false}
       style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.warning }]}
       testID="read-only-access-banner"
     >

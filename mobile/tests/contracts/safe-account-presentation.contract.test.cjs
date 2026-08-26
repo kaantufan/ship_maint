@@ -51,3 +51,14 @@ test('read-only account mode has explicit presentation and mutation guards', () 
   assert.match(source, /accountAccess\?\.mode/);
   assert.match(source, /readOnly|writeEnabled|canWrite/);
 });
+
+test('account state headings share deterministic native accessibility focus', () => {
+  const heading = read('src/components/AccountStateFocusHeading.tsx');
+  const focus = read('src/presentation/accountStateAccessibility.ts');
+  const panels = `${read('src/components/AccountAccessPanel.tsx')}\n${read('src/components/AccountStateGate.tsx')}`;
+
+  assert.match(heading, /focusAccountStateHeading\(headingRef\.current\)/);
+  assert.match(focus, /findNodeHandle\(target\)/);
+  assert.match(focus, /AccessibilityInfo\.setAccessibilityFocus\(node\)/);
+  assert.equal((panels.match(/<AccountStateFocusHeading/g) ?? []).length, 2);
+});

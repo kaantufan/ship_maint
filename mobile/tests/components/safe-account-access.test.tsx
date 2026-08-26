@@ -17,9 +17,14 @@ const mockRuntime = {
   signIn: jest.fn(async () => undefined),
 };
 let mockSnapshot: MobileRuntimeSnapshot;
+const mockFocusAccountStateHeading = jest.fn();
 
 jest.mock('@/runtime/context', () => ({
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
+}));
+
+jest.mock('@/presentation/accountStateAccessibility', () => ({
+  focusAccountStateHeading: (target: unknown) => mockFocusAccountStateHeading(target),
 }));
 
 const signedOut = (): MobileRuntimeSnapshot => ({
@@ -50,6 +55,8 @@ beforeEach(async () => {
   mockSnapshot = signedOut();
   jest.clearAllMocks();
 });
+
+afterEach(() => jest.restoreAllMocks());
 
 test.each([
   ['EMAIL_UNVERIFIED', 'Verify your email'],
@@ -107,11 +114,34 @@ test('read-only grace announces a safe banner without rendering account enums or
   };
   const view = render(<SubscriptionStatusCard access={access} />);
 
-  expect(view.getByTestId('read-only-access-banner')).toHaveAccessibilityValue({ text: 'Read-only access' });
+  const banner = view.getByTestId('read-only-access-banner');
+  expect(banner.props.accessible).not.toBe(true);
+  expect(banner.props.accessibilityLabel).toBeUndefined();
+  expect(banner.props.accessibilityValue).toBeUndefined();
+  expect(view.getByText('Read-only access')).toHaveProp('accessibilityRole', 'alert');
   expect(view.getByText('Your saved information remains available. Work changes, requests, recovery actions, and notification setup are paused.')).toBeOnTheScreen();
+  expect(view.getByText('You can review cached information, manage privacy choices, request account deletion, or sign out.')).toBeOnTheScreen();
   expect(view.queryByText('READ_ONLY_GRACE')).toBeNull();
   expect(view.queryByText(/checkout|purchase|price/i)).toBeNull();
 });
+
+test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
+  '%s moves screen-reader focus to its reviewed state heading',
+  async (phase) => {
+    mockSnapshot = {
+      ...signedOut(),
+      phase,
+      writeAuthority: 'FROZEN',
+      ...(phase === 'ACCOUNT_ACTION_REQUIRED'
+        ? { accountAccess: blocked('SUSPENDED'), accountAccessRevision: ACCESS_REVISION }
+        : { privacyStatus: { access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z' } }),
+    };
+
+    const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
+    await waitFor(() => expect(mockFocusAccountStateHeading).toHaveBeenCalledWith(expect.anything()));
+    expect(view.getByTestId('account-state-heading')).toBeOnTheScreen();
+  },
+);
 
 test('sign-in failures expose only reviewed copy across text and accessibility props', async () => {
   mockSnapshot = { ...signedOut(), errorCode: 'SECRET_BACKEND_REASON' };
