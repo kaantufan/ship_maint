@@ -1,5 +1,18 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { validateProductionSecretIsolation } from './secretIsolation';
+
+const productionCompose = readFileSync(resolve(__dirname, '../../../docker-compose.prod.yml'), 'utf8');
+
+function productionServiceBlock(serviceName: string): string {
+    const marker = `  ${serviceName}:\n`;
+    const start = productionCompose.indexOf(marker);
+    if (start < 0) throw new Error(`Missing Compose service: ${serviceName}`);
+    const remainder = productionCompose.slice(start + marker.length);
+    const nextService = remainder.search(/^ {2}[A-Za-z0-9_-]+:\s*$/m);
+    return nextService < 0 ? remainder : remainder.slice(0, nextService);
+}
 
 const validProductionSecrets = (): NodeJS.ProcessEnv => ({
     NODE_ENV: 'production',
@@ -18,6 +31,12 @@ const validProductionSecrets = (): NodeJS.ProcessEnv => ({
 });
 
 describe('production credential isolation', () => {
+    it.each(['backend', 'worker'])('forwards the required encryption key to %s', (serviceName) => {
+        expect(productionServiceBlock(serviceName)).toContain(
+            '      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?Set SECRET_ENCRYPTION_KEY in .env}',
+        );
+    });
+
     it('accepts dedicated values for every configured role', () => {
         expect(() => validateProductionSecretIsolation(validProductionSecrets())).not.toThrow();
     });
