@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { type MobileAccountAccess } from '@neryth/shared/mobile';
 import {
+    buildUserAuthorizationVersion,
     COMPANY_AUTHENTICATION_STATE_SELECT,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
@@ -109,8 +110,8 @@ type AuthoritySnapshot = {
 };
 
 type AuthorityTopology =
-    | { kind: 'ENROLLMENT'; companyId: string; principalId: string; subscriptionId: string; enrollmentId: string; ownerId: string }
-    | { kind: 'SUBSCRIPTION'; companyId: string; principalId: string; subscriptionId: string };
+    | { kind: 'ENROLLMENT'; companyId: string; principalId: string; rankId: string | null; subscriptionId: string; enrollmentId: string; ownerId: string }
+    | { kind: 'SUBSCRIPTION'; companyId: string; principalId: string; rankId: string | null; subscriptionId: string };
 
 const SANITIZED_BLOCKED_INPUT = {
     subscription: null,
@@ -267,7 +268,24 @@ function parseGraph(value: unknown, scope: MobileAccountAuthorityScope): Authori
             return { status: 'MALFORMED', principal: null };
         }
     }
-    return { status: 'SCOPED', principal: value as unknown as MobileAccountAuthorityPrincipal };
+    const rank = value.rank;
+    if ((value.rankId === null && rank !== null)
+        || (value.rankId !== null && (
+            !nonEmptyString(value.rankId)
+            || !isRecord(rank)
+            || rank.id !== value.rankId
+            || !validDate(rank.updatedAt)
+        ))) {
+        return { status: 'MALFORMED', principal: null };
+    }
+
+    const principal = value as unknown as MobileAccountAuthorityPrincipal;
+    try {
+        buildUserAuthorizationVersion(principal);
+    } catch {
+        return { status: 'MALFORMED', principal: null };
+    }
+    return { status: 'SCOPED', principal };
 }
 
 async function readAuthoritySnapshot(
@@ -386,15 +404,17 @@ async function readAuthoritySnapshot(
 }
 
 function topologyFor(graph: AuthorityGraph, scope: MobileAccountAuthorityScope): AuthorityTopology | null {
-    const company = graph.principal?.company;
+    const principal = graph.principal;
+    const company = principal?.company;
     const subscription = company?.subscription;
-    if (!company || !subscription) return null;
+    if (!principal || !company || !subscription) return null;
     const enrollment = company.selfServiceEnrollment;
     if (enrollment) {
         return {
             kind: 'ENROLLMENT',
             companyId: scope.companyId,
             principalId: scope.principalId,
+            rankId: principal.rankId,
             subscriptionId: subscription.id,
             enrollmentId: enrollment.id,
             ownerId: enrollment.ownerUserId,
@@ -404,6 +424,7 @@ function topologyFor(graph: AuthorityGraph, scope: MobileAccountAuthorityScope):
         kind: 'SUBSCRIPTION',
         companyId: scope.companyId,
         principalId: scope.principalId,
+        rankId: principal.rankId,
         subscriptionId: subscription.id,
     };
 }
@@ -420,6 +441,7 @@ function lockResultHasId(value: unknown, expectedId: string): boolean {
 }
 
 async function lockTopology(db: MobileAccountAuthorityTransactionDb, topology: AuthorityTopology): Promise<boolean> {
+    let rootLocked: boolean;
     if (topology.kind === 'ENROLLMENT') {
         const rows = await db.$queryRaw(Prisma.sql`
             SELECT enrollment."id"
@@ -441,27 +463,41 @@ async function lockTopology(db: MobileAccountAuthorityTransactionDb, topology: A
               AND principal_user."id" = ${topology.principalId}
             FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user
         `);
-        return lockResultHasId(rows, topology.enrollmentId);
+        rootLocked = lockResultHasId(rows, topology.enrollmentId);
+    } else {
+        const rows = await db.$queryRaw(Prisma.sql`
+            SELECT subscription."id"
+            FROM "subscriptions" AS subscription
+            JOIN "companies" AS company
+              ON company."id" = subscription."companyId"
+            JOIN "users" AS principal_user
+              ON principal_user."companyId" = subscription."companyId"
+            WHERE subscription."id" = ${topology.subscriptionId}
+              AND subscription."companyId" = ${topology.companyId}
+              AND principal_user."id" = ${topology.principalId}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM "self_service_enrollments" AS enrollment
+                  WHERE enrollment."companyId" = subscription."companyId"
+              )
+            FOR UPDATE OF subscription, company, principal_user
+        `);
+        rootLocked = lockResultHasId(rows, topology.subscriptionId);
     }
+    if (!rootLocked || topology.rankId === null) return rootLocked;
 
-    const rows = await db.$queryRaw(Prisma.sql`
-        SELECT subscription."id"
-        FROM "subscriptions" AS subscription
-        JOIN "companies" AS company
-          ON company."id" = subscription."companyId"
+    const rankRows = await db.$queryRaw(Prisma.sql`
+        SELECT rank."id"
+        FROM "ranks" AS rank
         JOIN "users" AS principal_user
-          ON principal_user."companyId" = subscription."companyId"
-        WHERE subscription."id" = ${topology.subscriptionId}
-          AND subscription."companyId" = ${topology.companyId}
+          ON principal_user."rankId" = rank."id"
+         AND principal_user."companyId" = rank."companyId"
+        WHERE rank."id" = ${topology.rankId}
+          AND rank."companyId" = ${topology.companyId}
           AND principal_user."id" = ${topology.principalId}
-          AND NOT EXISTS (
-              SELECT 1
-              FROM "self_service_enrollments" AS enrollment
-              WHERE enrollment."companyId" = subscription."companyId"
-          )
-        FOR UPDATE OF subscription, company, principal_user
+        FOR UPDATE OF rank
     `);
-    return lockResultHasId(rows, topology.subscriptionId);
+    return lockResultHasId(rankRows, topology.rankId);
 }
 
 function revisionDate(value: unknown): string {
@@ -484,6 +520,9 @@ export function buildMobileAccountAccessRevisionPreimage(
     return JSON.stringify({
         graphStatus,
         scope: requestedScope,
+        authorizationFingerprint: principal
+            ? buildUserAuthorizationVersion(principal)
+            : null,
         company: company ? {
             id: company.id,
             status: company.status,

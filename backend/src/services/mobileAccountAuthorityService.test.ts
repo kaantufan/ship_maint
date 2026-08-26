@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { type TenantPrismaClient } from '../config/tenantPrisma';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import { MobileApiError } from './mobileApiError';
+import { toMobileWireAuthzVersion } from './mobileTokenService';
 import {
     assertMobileDomainMutationAllowed,
     buildMobileAccountAccessRevisionPreimage,
@@ -14,6 +16,7 @@ const PRINCIPAL_ID = '00000000-0000-4000-8000-000000000002';
 const OWNER_ID = '00000000-0000-4000-8000-000000000003';
 const SUBSCRIPTION_ID = '00000000-0000-4000-8000-000000000004';
 const ENROLLMENT_ID = '00000000-0000-4000-8000-000000000005';
+const RANK_ID = '00000000-0000-4000-8000-000000000006';
 const DATABASE_NOW = new Date('2026-08-26T12:00:00.000Z');
 const UPDATED_AT = new Date('2026-08-01T00:00:00.000Z');
 const TRIAL_STARTED_AT = new Date('2026-08-01T00:00:00.000Z');
@@ -98,6 +101,30 @@ function enrollmentOf(value: MobileAccountAuthorityPrincipal) {
     const enrollment = value.company.selfServiceEnrollment;
     if (!enrollment) throw new Error('test fixture requires an enrollment');
     return enrollment;
+}
+
+function rankedPrincipal(collisionIndex = 5769): MobileAccountAuthorityPrincipal {
+    const value = principal();
+    value.rankId = RANK_ID;
+    value.rank = {
+        id: RANK_ID,
+        name: 'Engineering Watch',
+        level: 3,
+        maxManageableLevel: 5,
+        canManagePersonnel: true,
+        permissions: ['WORK_ORDER_READ', `COLLISION_${collisionIndex}`],
+        canApprove: false,
+        canAssignPermissions: false,
+        canCreateRanks: false,
+        updatedAt: UPDATED_AT,
+        department: 'TECHNICAL',
+    };
+    return value;
+}
+
+function rankOf(value: MobileAccountAuthorityPrincipal) {
+    if (!value.rank) throw new Error('test fixture requires a rank');
+    return value.rank;
 }
 
 function queryText(query: unknown): string {
@@ -201,6 +228,9 @@ function database(
             const graph = snapshotRows.length > 0 ? snapshotRows.shift() : fallbackSnapshot;
             return [snapshotRow(graph, options.databaseNow ?? DATABASE_NOW)];
         }
+        if (queryText(query).includes('FROM "ranks" AS rank')) {
+            return [{ id: queryValues(query)[0] }];
+        }
         return lockRows.shift() ?? [{ id: ENROLLMENT_ID }];
     });
     return { $queryRaw };
@@ -268,6 +298,20 @@ describe('mobile account authority', () => {
         });
     });
 
+    it('fails closed when the projected rank does not exactly match the principal assignment', async () => {
+        const malformed = rankedPrincipal();
+        rankOf(malformed).id = 'foreign-rank';
+
+        await expect(readMobileAccountAuthority(database([malformed]), {
+            companyId: COMPANY_ID,
+            principalId: PRINCIPAL_ID,
+        })).resolves.toMatchObject({
+            principal: null,
+            graphStatus: 'MALFORMED',
+            accountAccess: { mode: 'BLOCKED' },
+        });
+    });
+
     it('derives time-bound access only from clock_timestamp even when the application clock is hostile', async () => {
         const graph = principal();
         const subscription = subscriptionOf(graph);
@@ -323,14 +367,12 @@ describe('mobile account authority', () => {
         expect(boundary.accountAccessRevision).not.toBe(first.accountAccessRevision);
     });
 
-    it('covers every classifier-relevant principal semantic without hashing PII or support presentation', async () => {
+    it('binds credential authority without materializing PII or support presentation in the revision preimage', async () => {
         const baselineGraph = principal();
         const scope = { companyId: COMPANY_ID, principalId: PRINCIPAL_ID };
         const baseline = await readMobileAccountAuthority(database([baselineGraph]), scope);
         const stableChanges = [
-            { email: 'pii-sentinel@example.test' },
             { name: 'PII Sentinel Name' },
-            { passwordHash: 'another-non-empty-secret' },
         ];
         for (const change of stableChanges) {
             const changed = structuredClone(baselineGraph);
@@ -345,6 +387,8 @@ describe('mobile account authority', () => {
         expect(supportAuthority.accountAccessRevision).toBe(baseline.accountAccessRevision);
 
         const relevantChanges = [
+            { email: 'pii-sentinel@example.test' },
+            { passwordHash: 'another-non-empty-secret' },
             { role: 'VIEWER' },
             { invitedById: null },
             { createdAt: new Date('2026-07-31T23:59:59.000Z') },
@@ -369,7 +413,7 @@ describe('mobile account authority', () => {
     });
 
     it('changes the canonical revision preimage for every classifier and authority semantic', async () => {
-        const graph = principal();
+        const graph = rankedPrincipal();
         const access = (await readMobileAccountAuthority(database([graph]), {
             companyId: COMPANY_ID,
             principalId: PRINCIPAL_ID,
@@ -383,6 +427,7 @@ describe('mobile account authority', () => {
             ['principal id', (candidate) => { candidate.id = 'principal-changed'; }],
             ['principal company scope', (candidate) => { candidate.companyId = 'company-changed'; }],
             ['principal status', (candidate) => { candidate.status = 'REJECTED'; }],
+            ['principal email', (candidate) => { candidate.email = 'changed@example.test'; }],
             ['principal role', (candidate) => { candidate.role = 'VIEWER'; }],
             ['principal invited state', (candidate) => { candidate.invitedById = null; }],
             ['principal password presence', (candidate) => { candidate.passwordHash = ''; }],
@@ -393,6 +438,16 @@ describe('mobile account authority', () => {
             ['principal mobile deletion time', (candidate) => { candidate.mobileDeletionRequestedAt = changedAt; }],
             ['principal security version', (candidate) => { candidate.securityVersion += 1; }],
             ['principal update version', (candidate) => { candidate.updatedAt = changedAt; }],
+            ['rank assignment', (candidate) => { candidate.rankId = 'rank-changed'; }],
+            ['rank id', (candidate) => { rankOf(candidate).id = 'rank-changed'; }],
+            ['rank level', (candidate) => { rankOf(candidate).level += 1; }],
+            ['rank maximum level', (candidate) => { rankOf(candidate).maxManageableLevel = 4; }],
+            ['rank personnel policy', (candidate) => { rankOf(candidate).canManagePersonnel = false; }],
+            ['rank permissions', (candidate) => { rankOf(candidate).permissions = ['WORK_ORDER_READ']; }],
+            ['rank approval policy', (candidate) => { rankOf(candidate).canApprove = true; }],
+            ['rank assignment policy', (candidate) => { rankOf(candidate).canAssignPermissions = true; }],
+            ['rank creation policy', (candidate) => { rankOf(candidate).canCreateRanks = true; }],
+            ['rank update version', (candidate) => { rankOf(candidate).updatedAt = changedAt; }],
             ['company id', (candidate) => { candidate.company.id = 'company-changed'; }],
             ['company active state', (candidate) => { candidate.company.isActive = false; }],
             ['company status', (candidate) => { candidate.company.status = 'suspended'; }],
@@ -440,9 +495,51 @@ describe('mobile account authority', () => {
         }
 
         const rawIdentityOnly = structuredClone(graph);
-        rawIdentityOnly.invitedById = 'another-private-inviter-id';
         enrollmentOf(rawIdentityOnly).reviewedByAdminId = 'another-private-reviewer-id';
         expect(buildMobileAccountAccessRevisionPreimage(rawIdentityOnly, access)).toBe(baseline);
+    });
+
+    it('keeps the full authorization fingerprint in the account revision when two fingerprints collide on the 31-bit wire value', async () => {
+        const firstGraph = rankedPrincipal(5769);
+        const secondGraph = rankedPrincipal(104949);
+        const firstFingerprint = buildUserAuthorizationVersion(firstGraph);
+        const secondFingerprint = buildUserAuthorizationVersion(secondGraph);
+        const scope = { companyId: COMPANY_ID, principalId: PRINCIPAL_ID };
+
+        expect(firstFingerprint).toBe('v2:105198eef5ccd8337d91ed022cc3bf85f94e0d634b649f0b853b3da45cabbb48');
+        expect(secondFingerprint).toBe('v2:905198eeb3fba6b21fe21460e76dbb4f59d0fa9b35e9aa6a28b0d83edf44899b');
+        expect(toMobileWireAuthzVersion(firstFingerprint)).toBe(273783022);
+        expect(toMobileWireAuthzVersion(secondFingerprint)).toBe(273783022);
+
+        const first = await readMobileAccountAuthority(database([firstGraph]), scope);
+        const second = await readMobileAccountAuthority(database([secondGraph]), scope);
+        expect(second.accountAccessRevision).not.toBe(first.accountAccessRevision);
+    });
+
+    it('changes the live account revision for role, security epoch, and every projected rank policy field', async () => {
+        const graph = rankedPrincipal();
+        const scope = { companyId: COMPANY_ID, principalId: PRINCIPAL_ID };
+        const baseline = await readMobileAccountAuthority(database([graph]), scope);
+        const changedAt = new Date('2026-08-02T00:00:00.000Z');
+        const mutations: Array<(candidate: MobileAccountAuthorityPrincipal) => void> = [
+            (candidate) => { candidate.role = 'VIEWER'; },
+            (candidate) => { candidate.securityVersion += 1; },
+            (candidate) => { rankOf(candidate).level += 1; },
+            (candidate) => { rankOf(candidate).maxManageableLevel = 4; },
+            (candidate) => { rankOf(candidate).canManagePersonnel = false; },
+            (candidate) => { rankOf(candidate).permissions = ['WORK_ORDER_READ']; },
+            (candidate) => { rankOf(candidate).canApprove = true; },
+            (candidate) => { rankOf(candidate).canAssignPermissions = true; },
+            (candidate) => { rankOf(candidate).canCreateRanks = true; },
+            (candidate) => { rankOf(candidate).updatedAt = changedAt; },
+        ];
+
+        for (const mutate of mutations) {
+            const candidate = structuredClone(graph);
+            mutate(candidate);
+            const authority = await readMobileAccountAuthority(database([candidate]), scope);
+            expect(authority.accountAccessRevision).not.toBe(baseline.accountAccessRevision);
+        }
     });
 
     it('locks enrollment, subscription, company, owner and principal in lifecycle order with exact tenant predicates', async () => {
@@ -461,6 +558,25 @@ describe('mobile account authority', () => {
         expect(queryValues(lockQuery)).toStrictEqual([
             ENROLLMENT_ID, COMPANY_ID, SUBSCRIPTION_ID, OWNER_ID, PRINCIPAL_ID,
         ]);
+    });
+
+    it('locks the exact assigned rank after the principal topology before accepting its authorization semantics', async () => {
+        const graph = rankedPrincipal();
+        const db = database([graph, structuredClone(graph)]);
+
+        await lockMobileAccountAuthority(db, {
+            companyId: COMPANY_ID,
+            principalId: PRINCIPAL_ID,
+        });
+
+        const lockQueries = db.$queryRaw.mock.calls
+            .map(([query]) => query)
+            .filter((query) => queryText(query).includes('FOR UPDATE'));
+        expect(lockQueries).toHaveLength(2);
+        expect(queryText(lockQueries[0])).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user');
+        expect(queryText(lockQueries[1])).toMatch(/FROM "ranks" AS rank[\s\S]*JOIN "users" AS principal_user/);
+        expect(queryText(lockQueries[1])).toContain('FOR UPDATE OF rank');
+        expect(queryValues(lockQueries[1])).toStrictEqual([RANK_ID, COMPANY_ID, PRINCIPAL_ID]);
     });
 
     it('uses the no-enrollment subscription-company-principal topology and detects none-to-enrollment races', async () => {

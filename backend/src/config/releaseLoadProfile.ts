@@ -81,6 +81,11 @@ function exactString(value: unknown, expression: RegExp, name: string): string {
     return value as string;
 }
 
+function exactPositiveSafeInteger(value: unknown, name: string): number {
+    if (!Number.isSafeInteger(value) || (value as number) < 1) fail(`${name} is invalid`);
+    return value as number;
+}
+
 function timingSafeStringEqual(left: string, right: string): boolean {
     const leftHash = crypto.createHash('sha256').update(left).digest();
     const rightHash = crypto.createHash('sha256').update(right).digest();
@@ -207,6 +212,7 @@ function readOwnedLoadAuthorizationFingerprints(args: {
             const suffix = String(index).padStart(3, '0');
             const userId = exactString(identity.userId, /^[A-Za-z0-9_-]{8,128}$/, 'identity user');
             const facilityId = exactString(identity.facilityId, /^[A-Za-z0-9_-]{8,128}$/, 'identity facility');
+            const securityVersion = exactPositiveSafeInteger(identity.securityVersion, 'identity security version');
             const accessToken = exactString(identity.accessToken, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, 'identity access token');
             if (identity.index !== index || userIds.has(userId)) fail('identity set is not exact and distinct');
             userIds.add(userId);
@@ -233,6 +239,7 @@ function readOwnedLoadAuthorizationFingerprints(args: {
                 || decoded.companyId !== args.companyId
                 || decoded.type !== 'user'
                 || decoded.releaseLoadFacilityId !== facilityId
+                || decoded.securityVersion !== securityVersion
                 || !isCurrentUserAuthorizationVersion(decoded.authzVersion)
                 || expiresAt - issuedAt !== 30 * 60
                 || expiresAt - nowSeconds < 10 * 60
