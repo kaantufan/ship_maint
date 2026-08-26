@@ -52,8 +52,11 @@ const IDS = {
   companyId: '22222222-2222-4222-8222-222222222222',
   principalId: '33333333-3333-4333-8333-333333333333',
   facilityId: '44444444-4444-4444-8444-444444444444',
+  facilityId2: '44444444-4444-4444-8444-444444444445',
   deviceId: '55555555-5555-4555-8555-555555555555',
+  deviceId2: '55555555-5555-4555-8555-555555555556',
   leaseId: '66666666-6666-4666-8666-666666666666',
+  leaseId2: '66666666-6666-4666-8666-666666666667',
   opId: '77777777-7777-4777-8777-777777777777',
 };
 
@@ -61,6 +64,21 @@ const SHA256 = 'a'.repeat(64);
 const ACCOUNT_ACCESS_REVISION = 'b'.repeat(64);
 const TIMESTAMP = '2026-08-04T12:30:45.123Z';
 const CANONICAL_ED25519_SIGNATURE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const AUTHORITY_GRAPH_MISMATCH = 'Mobile authority graph is inconsistent';
+
+function expectAuthorityGraphFailure(
+  result: ReturnType<typeof MobileMeV2ResponseSchema.safeParse>
+    | ReturnType<typeof MobileBootstrapV2ResponseSchema.safeParse>,
+) {
+  expect(result.success).toBe(false);
+  if (result.success) return;
+  expect(result.error.issues).toHaveLength(1);
+  expect(result.error.issues[0]).toMatchObject({
+    code: 'custom',
+    message: AUTHORITY_GRAPH_MISMATCH,
+    path: [],
+  });
+}
 
 describe('mobile wire protocol authority', () => {
   it('exports one immutable current, drain-only minimum, and schema version authority', () => {
@@ -400,6 +418,15 @@ describe('mobile runtime contracts', () => {
       mode: 'READ_ONLY' as const,
       dates: { ...fullAccess.dates, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' },
     };
+    const trialAccess = {
+      ...fullAccess,
+      state: 'TRIAL' as const,
+      dates: {
+        trialStartedAt: '2026-08-01T00:00:00.000Z',
+        trialEndsAt: '2026-08-31T00:00:00.000Z',
+        readOnlyEndsAt: null,
+      },
+    };
     expect(MobileMeResponseSchema.safeParse(me).success).toBe(true);
     expect(MobileMeResponseSchema.parse({
       ...me,
@@ -414,6 +441,20 @@ describe('mobile runtime contracts', () => {
     };
     const meV2 = { ...me, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION };
     const leaseV2 = { ...leaseResponse, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION };
+    const facility2 = {
+      id: IDS.facilityId2,
+      name: 'Vessel B',
+      manifest: { ...manifest, facilityId: IDS.facilityId2 },
+    };
+    const twoFacilityMeV2 = {
+      ...meV2,
+      principal: { ...principal, assignedFacilityIds: [IDS.facilityId2, IDS.facilityId] },
+      facilities: [me.facilities[0], facility2],
+    };
+    const leaseV2ForFacility2 = {
+      ...leaseV2,
+      lease: { ...lease, leaseId: IDS.leaseId2, facilityId: IDS.facilityId2 },
+    };
     expect(MobileRefreshV2ResponseSchema.safeParse({
       ...refresh, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
     }).success).toBe(true);
@@ -428,28 +469,37 @@ describe('mobile runtime contracts', () => {
       accountAccessRevision: ACCOUNT_ACCESS_REVISION,
     }).success).toBe(false);
     expect(MobileMeV2ResponseSchema.safeParse(meV2).success).toBe(true);
+    expect(MobileMeV2ResponseSchema.safeParse(twoFacilityMeV2).success).toBe(true);
     expect(MobileMeV2ResponseSchema.safeParse({ ...me, accountAccess: fullAccess }).success).toBe(false);
     expect(MobileLeaseV2ResponseSchema.safeParse(leaseV2).success).toBe(true);
     expect(MobileLeaseV2ResponseSchema.safeParse({ ...leaseResponse, accountAccess: fullAccess }).success).toBe(false);
     expect(MobileBootstrapV2ResponseSchema.safeParse({ ...meV2, leases: [leaseV2] }).success).toBe(true);
     expect(MobileBootstrapV2ResponseSchema.safeParse({
-      ...meV2,
-      accountAccess: readOnlyAccess,
-      leases: [],
+      ...twoFacilityMeV2,
+      leases: [leaseV2, leaseV2ForFacility2],
     }).success).toBe(true);
     expect(MobileBootstrapV2ResponseSchema.safeParse({
       ...meV2,
       accountAccess: readOnlyAccess,
+      leases: [],
+    }).success).toBe(true);
+    expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      accountAccess: readOnlyAccess,
       leases: [leaseV2],
-    }).success).toBe(false);
-    expect(MobileBootstrapV2ResponseSchema.safeParse({
+    }));
+    expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
       ...meV2,
       leases: [{ ...leaseV2, accountAccessRevision: 'c'.repeat(64) }],
-    }).success).toBe(false);
-    expect(MobileBootstrapV2ResponseSchema.safeParse({
+    }));
+    expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
       ...meV2,
       leases: [{ ...leaseV2, authorizationRevision: 'different-authz' }],
-    }).success).toBe(false);
+    }));
+    expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      leases: [{ ...leaseV2, accountAccess: trialAccess }],
+    }));
     expect(MobileMeV2ResponseSchema.safeParse({ ...meV2, accountAccessRevision: 'B'.repeat(64) }).success).toBe(false);
     expect(MobileMeV2ResponseSchema.safeParse({
       ...meV2,
@@ -459,6 +509,64 @@ describe('mobile runtime contracts', () => {
       ...leaseV2,
       accountAccess: readOnlyAccess,
     }).success).toBe(false);
+
+    for (const incoherentMe of [
+      {
+        ...meV2,
+        principal: { ...principal, assignedFacilityIds: [IDS.facilityId2] },
+        facilities: [{ ...me.facilities[0], id: IDS.facilityId2 }],
+      },
+      {
+        ...meV2,
+        facilities: [{
+          ...me.facilities[0],
+          manifest: { ...manifest, companyId: '22222222-2222-4222-8222-222222222223' },
+        }],
+      },
+      {
+        ...meV2,
+        facilities: [{ ...me.facilities[0], manifest: { ...manifest, authzVersion: 8 } }],
+      },
+      {
+        ...meV2,
+        facilities: [{ ...me.facilities[0], manifest: { ...manifest, protocolVersion: 1 } }],
+      },
+      {
+        ...meV2,
+        facilities: [{ ...me.facilities[0], manifest: { ...manifest, schemaVersion: 2 } }],
+      },
+      {
+        ...meV2,
+        principal: { ...principal, assignedFacilityIds: [IDS.facilityId, IDS.facilityId2] },
+      },
+      { ...meV2, facilities: [me.facilities[0], facility2] },
+      { ...meV2, facilities: [me.facilities[0], me.facilities[0]] },
+    ]) expectAuthorityGraphFailure(MobileMeV2ResponseSchema.safeParse(incoherentMe));
+
+    for (const incoherentLease of [
+      { ...leaseV2, lease: { ...lease, companyId: '22222222-2222-4222-8222-222222222223' } },
+      { ...leaseV2, lease: { ...lease, principalId: '33333333-3333-4333-8333-333333333334' } },
+      { ...leaseV2, lease: { ...lease, authzVersion: 8 } },
+      { ...leaseV2, lease: { ...lease, facilityId: IDS.facilityId2 } },
+      { ...leaseV2, lease: { ...lease, protocolVersion: 1 } },
+      { ...leaseV2, lease: { ...lease, schemaVersion: 2 } },
+    ]) expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      leases: [incoherentLease],
+    }));
+
+    expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
+      ...twoFacilityMeV2,
+      leases: [
+        leaseV2,
+        { ...leaseV2ForFacility2, lease: { ...leaseV2ForFacility2.lease, deviceId: IDS.deviceId2 } },
+      ],
+    }));
+    expectAuthorityGraphFailure(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      facilities: [{ ...me.facilities[0], manifest: { ...manifest, authzVersion: 8 } }],
+      leases: [{ ...leaseV2, lease: { ...lease, authzVersion: 8 } }],
+    }));
 
     for (const legacyAdditive of [
       MobileRefreshResponseSchema.safeParse({ ...refresh, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION }),

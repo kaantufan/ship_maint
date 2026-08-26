@@ -438,7 +438,7 @@ export const MobileMeResponseSchema = z.object({
   }).strict(),
 }).strict();
 
-export const MobileMeV2ResponseSchema = MobileMeResponseSchema.extend({
+const MobileMeV2BaseResponseSchema = MobileMeResponseSchema.extend({
   accountAccess: MobileSessionAccountAccessSchema,
   accountAccessRevision: MobileAccountAccessRevisionSchema,
 }).strict();
@@ -472,39 +472,75 @@ function sameMobileAccountAccess(
     && left.support.url === right.support.url;
 }
 
-export const MobileBootstrapV2ResponseSchema = MobileMeV2ResponseSchema.extend({
-  leases: z.array(MobileLeaseV2ResponseSchema),
-}).strict().superRefine((value, context) => {
-  if (value.accountAccess.mode !== 'FULL' && value.leases.length > 0) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['leases'],
-      message: 'Non-full account access cannot carry offline leases',
-    });
+const MOBILE_AUTHORITY_GRAPH_MISMATCH = 'Mobile authority graph is inconsistent';
+
+function isMobileMeAuthorityGraphCoherent(
+  value: z.infer<typeof MobileMeV2BaseResponseSchema>,
+): boolean {
+  const { principal } = value;
+  const assignedFacilityIds = new Set(principal.assignedFacilityIds);
+  const facilityIds = new Set(value.facilities.map((facility) => facility.id));
+
+  if (assignedFacilityIds.size !== principal.assignedFacilityIds.length
+    || facilityIds.size !== value.facilities.length
+    || facilityIds.size !== assignedFacilityIds.size) {
+    return false;
   }
-  value.leases.forEach((lease, index) => {
-    if (lease.authorizationRevision !== value.authorizationRevision) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['leases', index, 'authorizationRevision'],
-        message: 'Lease authorization revision must match bootstrap authority',
-      });
-    }
-    if (lease.accountAccessRevision !== value.accountAccessRevision) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['leases', index, 'accountAccessRevision'],
-        message: 'Lease account access revision must match bootstrap authority',
-      });
-    }
-    if (!sameMobileAccountAccess(lease.accountAccess, value.accountAccess)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['leases', index, 'accountAccess'],
-        message: 'Lease account access must match bootstrap authority',
-      });
-    }
+
+  for (const facilityId of assignedFacilityIds) {
+    if (!facilityIds.has(facilityId)) return false;
+  }
+
+  return value.facilities.every(({ id, manifest }) => id === manifest.facilityId
+    && manifest.companyId === principal.companyId
+    && manifest.authzVersion === principal.authzVersion
+    && manifest.protocolVersion === principal.protocolVersion
+    && manifest.schemaVersion === principal.schemaVersion);
+}
+
+function addMobileAuthorityGraphIssue(context: z.RefinementCtx): void {
+  context.addIssue({
+    code: z.ZodIssueCode.custom,
+    message: MOBILE_AUTHORITY_GRAPH_MISMATCH,
   });
+}
+
+export const MobileMeV2ResponseSchema = MobileMeV2BaseResponseSchema.superRefine((value, context) => {
+  if (!isMobileMeAuthorityGraphCoherent(value)) addMobileAuthorityGraphIssue(context);
+});
+
+const MobileBootstrapV2BaseResponseSchema = MobileMeV2BaseResponseSchema.extend({
+  leases: z.array(MobileLeaseV2ResponseSchema),
+}).strict();
+
+function isMobileBootstrapAuthorityGraphCoherent(
+  value: z.infer<typeof MobileBootstrapV2BaseResponseSchema>,
+): boolean {
+  if (!isMobileMeAuthorityGraphCoherent(value)
+    || (value.accountAccess.mode !== 'FULL' && value.leases.length > 0)) {
+    return false;
+  }
+
+  const facilityIds = new Set(value.facilities.map((facility) => facility.id));
+  const expectedDeviceId = value.leases[0]?.lease.deviceId;
+
+  return value.leases.every((leaseResponse) => {
+    const { lease } = leaseResponse;
+    return leaseResponse.authorizationRevision === value.authorizationRevision
+      && leaseResponse.accountAccessRevision === value.accountAccessRevision
+      && sameMobileAccountAccess(leaseResponse.accountAccess, value.accountAccess)
+      && lease.companyId === value.principal.companyId
+      && lease.principalId === value.principal.principalId
+      && lease.authzVersion === value.principal.authzVersion
+      && lease.protocolVersion === value.principal.protocolVersion
+      && lease.schemaVersion === value.principal.schemaVersion
+      && facilityIds.has(lease.facilityId)
+      && lease.deviceId === expectedDeviceId;
+  });
+}
+
+export const MobileBootstrapV2ResponseSchema = MobileBootstrapV2BaseResponseSchema.superRefine((value, context) => {
+  if (!isMobileBootstrapAuthorityGraphCoherent(value)) addMobileAuthorityGraphIssue(context);
 });
 
 export enum MobileOperationState {
