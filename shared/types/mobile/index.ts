@@ -268,7 +268,17 @@ export const MobileAccountAccessDatesSchema = z.object({
   trialStartedAt: IsoTimestampSchema.nullable(),
   trialEndsAt: IsoTimestampSchema.nullable(),
   readOnlyEndsAt: IsoTimestampSchema.nullable(),
-}).strict();
+}).strict().superRefine((dates, context) => {
+  if ((dates.trialStartedAt === null) !== (dates.trialEndsAt === null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Trial dates must both be present or both be null' });
+    return;
+  }
+  if (dates.trialStartedAt !== null
+    && dates.trialEndsAt !== null
+    && Date.parse(dates.trialEndsAt) <= Date.parse(dates.trialStartedAt)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trialEndsAt'], message: 'Trial end must be after trial start' });
+  }
+});
 
 const MobileTrialAccountAccessDatesSchema = MobileAccountAccessDatesSchema.superRefine((dates, context) => {
   if (dates.trialStartedAt === null) {

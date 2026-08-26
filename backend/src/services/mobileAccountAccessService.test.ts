@@ -8,6 +8,8 @@ import {
 const NOW = new Date('2026-08-26T12:00:00.000Z');
 const TRIAL_STARTED_AT = new Date('2026-08-01T00:00:00.000Z');
 const TRIAL_ENDS_AT = new Date('2026-08-31T00:00:00.000Z');
+const HISTORICAL_TRIAL_STARTED_AT = new Date('2026-06-01T00:00:00.000Z');
+const HISTORICAL_TRIAL_ENDS_AT = new Date('2026-07-01T00:00:00.000Z');
 
 function input(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccountAccessInput {
     return {
@@ -140,19 +142,32 @@ describe('classifyMobileAccountAccess', () => {
             },
         }],
         ['ACTIVE', {
-            subscription: { ...input().subscription!, source: 'SELF_SERVICE' },
-            company: input().company!,
+            subscription: {
+                ...input().subscription!,
+                source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
+            company: {
+                ...input().company!,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
         }],
         ['ACTIVE_PERIOD_GRACE', {
             subscription: {
                 ...input().subscription!,
                 source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
                 currentPeriodEnd: new Date('2026-08-25T12:00:00.000Z'),
                 readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
             },
             company: {
                 ...input().company!,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
                 subscriptionEndDate: new Date('2026-08-25T12:00:00.000Z'),
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
             },
         }],
         ['TERMINAL_GRACE', {
@@ -160,6 +175,8 @@ describe('classifyMobileAccountAccess', () => {
                 ...input().subscription!,
                 status: 'CANCELED',
                 source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
                 readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
                 canceledAt: NOW,
                 endedAt: NOW,
@@ -169,7 +186,9 @@ describe('classifyMobileAccountAccess', () => {
                 isActive: false,
                 status: 'canceled',
                 suspendedAt: NOW,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
                 subscriptionEndDate: NOW,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
             },
         }],
     ] as const)('requires a non-null approved self-service enrollment for %s', (_label, graph) => {
@@ -180,9 +199,24 @@ describe('classifyMobileAccountAccess', () => {
     });
 
     it('allows approved self-service active access and explicit active-period grace', () => {
+        const verifiedAt = new Date('2026-05-31T12:00:00.000Z');
         const active = input({
-            subscription: { ...input().subscription!, source: 'SELF_SERVICE' },
-            enrollment: approvedEnrollment(),
+            subscription: {
+                ...input().subscription!,
+                source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
+            enrollment: approvedEnrollment({
+                verifiedAt,
+                reviewRequestedAt: verifiedAt,
+                reviewedAt: HISTORICAL_TRIAL_STARTED_AT,
+            }),
+            company: {
+                ...input().company!,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
         });
         expect(classifyMobileAccountAccess(active)).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
 
@@ -196,6 +230,66 @@ describe('classifyMobileAccountAccess', () => {
             },
             company: { ...active.company!, subscriptionEndDate: periodEnd },
         })).toMatchObject({ state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' });
+    });
+
+    it.each([
+        ['TRIAL approved duration', input({
+            subscription: subscription(),
+            enrollment: approvedEnrollment({ approvedTrialDays: 29 }),
+            company: {
+                ...input().company!, status: 'trial',
+                subscriptionStartDate: TRIAL_STARTED_AT,
+                subscriptionEndDate: TRIAL_ENDS_AT,
+                trialEndsAt: TRIAL_ENDS_AT,
+            },
+        })],
+        ['ACTIVE missing trial history', input({
+            subscription: { ...input().subscription!, source: 'SELF_SERVICE' },
+            enrollment: approvedEnrollment(),
+        })],
+        ['ACTIVE grace trial duration', input({
+            subscription: {
+                ...input().subscription!, source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: new Date(HISTORICAL_TRIAL_ENDS_AT.getTime() + 1),
+                currentPeriodEnd: new Date('2026-08-25T12:00:00.000Z'),
+                readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+            },
+            enrollment: approvedEnrollment({
+                verifiedAt: HISTORICAL_TRIAL_STARTED_AT,
+                reviewRequestedAt: HISTORICAL_TRIAL_STARTED_AT,
+                reviewedAt: HISTORICAL_TRIAL_STARTED_AT,
+            }),
+            company: {
+                ...input().company!,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+                subscriptionEndDate: new Date('2026-08-25T12:00:00.000Z'),
+                trialEndsAt: new Date(HISTORICAL_TRIAL_ENDS_AT.getTime() + 1),
+            },
+        })],
+        ['TERMINAL grace approval ordering', input({
+            subscription: {
+                ...input().subscription!, status: 'CANCELED', source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+                readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+                canceledAt: NOW,
+                endedAt: NOW,
+            },
+            enrollment: approvedEnrollment({
+                verifiedAt: HISTORICAL_TRIAL_STARTED_AT,
+                reviewRequestedAt: new Date(HISTORICAL_TRIAL_STARTED_AT.getTime() + 1),
+                reviewedAt: HISTORICAL_TRIAL_STARTED_AT,
+            }),
+            company: {
+                ...input().company!, isActive: false, status: 'canceled', suspendedAt: NOW,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+                subscriptionEndDate: NOW,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
+        })],
+    ] as const)('fails incoherent self-service lifecycle clocks closed: %s', (_label, candidate) => {
+        expect(classifyMobileAccountAccess(candidate)).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
     });
 
     it.each([
@@ -297,18 +391,24 @@ describe('classifyMobileAccountAccess', () => {
 
     it('uses explicit grace only before its exclusive end boundary', () => {
         const trialEndedAt = new Date('2026-08-20T00:00:00.000Z');
+        const trialStartedAt = new Date('2026-07-21T00:00:00.000Z');
         const readOnlyEndsAt = new Date('2026-08-27T12:00:00.000Z');
         const base = input({
             subscription: subscription({
+                trialStartedAt,
                 trialEndsAt: trialEndedAt,
                 currentPeriodEnd: trialEndedAt,
                 readOnlyEndsAt,
             }),
-            enrollment: approvedEnrollment(),
+            enrollment: approvedEnrollment({
+                verifiedAt: trialStartedAt,
+                reviewRequestedAt: trialStartedAt,
+                reviewedAt: trialStartedAt,
+            }),
             company: {
                 ...input().company!,
                 status: 'trial',
-                subscriptionStartDate: TRIAL_STARTED_AT,
+                subscriptionStartDate: trialStartedAt,
                 subscriptionEndDate: trialEndedAt,
                 trialEndsAt: trialEndedAt,
             },
@@ -327,22 +427,28 @@ describe('classifyMobileAccountAccess', () => {
 
     it('preserves explicit read-only grace after trial reconciliation reaches EXPIRED', () => {
         const trialEndedAt = new Date('2026-08-20T00:00:00.000Z');
+        const trialStartedAt = new Date('2026-07-21T00:00:00.000Z');
         const readOnlyEndsAt = new Date('2026-08-27T12:00:00.000Z');
         expect(classifyMobileAccountAccess(input({
             subscription: subscription({
                 status: 'EXPIRED',
+                trialStartedAt,
                 trialEndsAt: trialEndedAt,
                 currentPeriodEnd: trialEndedAt,
                 readOnlyEndsAt,
                 endedAt: NOW,
             }),
-            enrollment: approvedEnrollment(),
+            enrollment: approvedEnrollment({
+                verifiedAt: trialStartedAt,
+                reviewRequestedAt: trialStartedAt,
+                reviewedAt: trialStartedAt,
+            }),
             company: {
                 ...input().company!,
                 isActive: false,
                 status: 'expired',
                 suspendedAt: NOW,
-                subscriptionStartDate: TRIAL_STARTED_AT,
+                subscriptionStartDate: trialStartedAt,
                 subscriptionEndDate: NOW,
                 trialEndsAt: trialEndedAt,
             },

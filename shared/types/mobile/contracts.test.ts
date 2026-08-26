@@ -138,6 +138,44 @@ describe('mobile account access contract', () => {
       dates: { ...dates, readOnlyEndsAt: null },
     }).success).toBe(false);
   });
+
+  it.each([
+    ['ACTIVE', 'FULL'],
+    ['READ_ONLY_GRACE', 'READ_ONLY'],
+    ['SUSPENDED', 'BLOCKED'],
+  ] as const)('enforces global trial-date parity and ordering for %s', (state, mode) => {
+    const base = {
+      state,
+      mode,
+      dates: {
+        trialStartedAt: '2026-08-01T00:00:00.000Z',
+        trialEndsAt: '2026-08-31T00:00:00.000Z',
+        readOnlyEndsAt: state === 'READ_ONLY_GRACE' ? '2026-09-07T00:00:00.000Z' : null,
+      },
+      support,
+      checkoutEnabled: false,
+    };
+    expect(MobileAccountAccessSchema.safeParse({
+      ...base,
+      dates: { ...base.dates, trialStartedAt: null },
+    }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({
+      ...base,
+      dates: { ...base.dates, trialEndsAt: null },
+    }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({
+      ...base,
+      dates: { ...base.dates, trialEndsAt: base.dates.trialStartedAt },
+    }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({
+      ...base,
+      dates: {
+        ...base.dates,
+        trialStartedAt: '2026-09-01T00:00:00.000Z',
+        trialEndsAt: '2026-08-31T00:00:00.000Z',
+      },
+    }).success).toBe(false);
+  });
 });
 
 function operation(overrides: Record<string, unknown> = {}) {

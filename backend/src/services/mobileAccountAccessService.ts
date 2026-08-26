@@ -26,6 +26,7 @@ const ENROLLMENT_STATUSES = [
 ] as const;
 const USER_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
 const USER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'] as const;
+const SELF_SERVICE_TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
 type SubscriptionStatus = typeof SUBSCRIPTION_STATUSES[number];
 type SubscriptionSource = typeof SUBSCRIPTION_SOURCES[number];
@@ -427,9 +428,17 @@ function approvedEnrollmentIsCoherent(
         || !atOrBefore(enrollment.reviewedAt, now)) {
         return false;
     }
-    return subscription.source !== 'SELF_SERVICE'
-        || subscription.trialStartedAt === null
-        || sameInstant(enrollment.reviewedAt, subscription.trialStartedAt);
+    if (subscription.source !== 'SELF_SERVICE') return true;
+    if (subscription.trialStartedAt === null
+        || subscription.trialEndsAt === null
+        || enrollment.approvedTrialDays !== 30
+        || !sameInstant(enrollment.verifiedAt, enrollment.reviewRequestedAt)
+        || enrollment.verifiedAt.getTime() > enrollment.reviewedAt.getTime()
+        || !sameInstant(enrollment.reviewedAt, subscription.trialStartedAt)) {
+        return false;
+    }
+    return subscription.trialEndsAt.getTime() - subscription.trialStartedAt.getTime()
+        === SELF_SERVICE_TRIAL_DURATION_MS;
 }
 
 function trialMirrorIsCoherent(
@@ -545,8 +554,11 @@ export function classifyMobileAccountAccess(input: MobileAccountAccessInput): Mo
     const now = isDate(input.now) ? input.now : null;
     const subscription = parseSubscription(input.subscription);
     const company = parseCompany(input.company);
-    if (!now || !subscription || !company || !subscriptionDatesAreValid(subscription, now)) {
-        return outcome('SUSPENDED', subscription, company);
+    if (!now || !subscription || !company) {
+        return outcome('SUSPENDED', null, company);
+    }
+    if (!subscriptionDatesAreValid(subscription, now)) {
+        return outcome('SUSPENDED', null, company);
     }
 
     const user = parseUser(input.user);
