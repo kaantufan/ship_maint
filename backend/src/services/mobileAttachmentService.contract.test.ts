@@ -1,5 +1,5 @@
 import { UserRole } from '@prisma/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { type MobileAuthContext } from './mobileAuthService';
 import { createMobileAttachmentService } from './mobileAttachmentService';
@@ -58,6 +58,7 @@ describe('mobile attachment service contract', () => {
         const service = createMobileAttachmentService({
             tenantDb: () => database as never,
             secret: 'attachment-secret-at-least-32-characters',
+            mutationAuthorityCheck: vi.fn(async () => ({} as never)),
         });
 
         await expect(service.init(auth(), {

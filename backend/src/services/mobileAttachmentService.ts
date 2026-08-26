@@ -11,6 +11,10 @@ import {
 import { config } from '../config';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import {
+    assertMobileDomainMutationAllowed,
+    type MobileAccountAuthorityTransactionDb,
+} from './mobileAccountAuthorityService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import {
@@ -83,7 +87,7 @@ type MobileAttachmentFacility = { id: string; sector: unknown; slaEnabled: boole
 
 /** The tenant-scoped database surface used by mobile attachment workflows. */
 export interface MobileAttachmentStore {
-    $queryRaw?(query: Prisma.Sql): Promise<unknown>;
+    $queryRaw(query: Prisma.Sql): Promise<unknown>;
     $executeRaw?(query: Prisma.Sql): Promise<number>;
     company?: { findUnique(args: unknown): Promise<unknown> };
     document?: { aggregate(args: unknown): Promise<unknown> };
@@ -190,6 +194,11 @@ function safeEqual(left: string, right: string): boolean {
     const a = Buffer.from(left);
     const b = Buffer.from(right);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isMobileAccountMutationRestriction(error: unknown): boolean {
+    if (!error || typeof error !== 'object' || !('code' in error)) return false;
+    return error.code === 'MOBILE_ACCOUNT_READ_ONLY' || error.code === 'MOBILE_ACCOUNT_ACCESS_RESTRICTED';
 }
 
 function attachmentInitRequestHash(
@@ -317,6 +326,7 @@ export function createMobileAttachmentService(dependencies: {
     providerPipelineTimeoutMs?: number;
     scannerCallTimeoutMs?: number;
     storageQuotaCheck?: typeof lockAndCheckTenantStorageQuota;
+    mutationAuthorityCheck?: typeof assertMobileDomainMutationAllowed;
 }) {
     const now = dependencies.now ?? (() => new Date());
     const maximumFileBytes = dependencies.maximumFileBytes ?? 25 * 1024 * 1024;
@@ -336,6 +346,14 @@ export function createMobileAttachmentService(dependencies: {
     const allowedUploadHosts = new Set((dependencies.allowedUploadHosts ?? [])
         .map((hostname) => hostname.trim().toLowerCase().replace(/\.$/, ''))
         .filter((hostname) => hostname.length > 0 && net.isIP(hostname) === 0 && hostname !== 'localhost' && !hostname.endsWith('.localhost')));
+    const mutationAuthorityCheck = dependencies.mutationAuthorityCheck ?? assertMobileDomainMutationAllowed;
+
+    async function assertLiveMutationAllowed(tx: MobileAttachmentStore, auth: MobileAuthContext): Promise<void> {
+        await mutationAuthorityCheck(tx as MobileAccountAuthorityTransactionDb, {
+            companyId: auth.user.companyId,
+            principalId: auth.user.id,
+        });
+    }
 
     function hasUsableProvider(): boolean {
         return Boolean(dependencies.provider
@@ -352,11 +370,9 @@ export function createMobileAttachmentService(dependencies: {
     }
 
     async function databaseNow(db: MobileAttachmentStore): Promise<Date> {
-        if (typeof db.$queryRaw === 'function') {
-            const rows = await db.$queryRaw(Prisma.sql`SELECT clock_timestamp() AS "currentTime" /* companyId mobile attachment lease clock */`);
-            const currentTime = Array.isArray(rows) ? rows[0]?.currentTime : undefined;
-            if (currentTime instanceof Date && Number.isFinite(currentTime.getTime())) return currentTime;
-        }
+        const rows = await db.$queryRaw(Prisma.sql`SELECT clock_timestamp() AS "currentTime" /* companyId mobile attachment lease clock */`);
+        const currentTime = Array.isArray(rows) ? rows[0]?.currentTime : undefined;
+        if (currentTime instanceof Date && Number.isFinite(currentTime.getTime())) return currentTime;
         return now();
     }
 
@@ -759,11 +775,11 @@ export function createMobileAttachmentService(dependencies: {
             throw new MobileApiError(413, 'MOBILE_ATTACHMENT_TOO_LARGE', 'Attachment exceeds the per-file quota');
         }
         const db = dependencies.tenantDb(auth.user.companyId);
-        if (hasUsableProvider()) await cleanupExpired(auth.user.companyId);
         const requestHash = attachmentInitRequestHash(request, auth.user.companyId, auth.device.id);
 
         const allocation = await db.$transaction(async (rawTx) => {
             const tx = rawTx;
+            await assertLiveMutationAllowed(tx, auth);
             // One lock serializes both the evidence identity and the shared device cap.
             if (typeof tx.$executeRaw === 'function') {
                 await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${auth.user.companyId}:${auth.device.id}:${request.clientEvidenceId}`}, 0)) /* companyId device client evidence */`);
@@ -873,6 +889,7 @@ export function createMobileAttachmentService(dependencies: {
         if (allocation.mismatch) {
             throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Attachment evidence identity was already used with different content');
         }
+        if (hasUsableProvider()) await cleanupExpired(auth.user.companyId);
         let row = allocation.row;
         if (!['STAGED', 'UPLOADING'].includes(row.state) || row.storageDeletedAt) {
             return initStatus(auth, row);
@@ -880,30 +897,36 @@ export function createMobileAttachmentService(dependencies: {
         if (!hasUsableProvider()) return initStatus(auth, row);
         const provider = requireProvider();
 
-        const claimTime = await databaseNow(db);
         const initializationLeaseToken = crypto.randomUUID();
-        const initializationLeaseExpiresAt = new Date(claimTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
-        const claimed = await db.mobileAttachmentUpload.updateMany({
-            where: {
-                id: row.id,
-                companyId: auth.user.companyId,
-                userId: auth.user.id,
-                deviceId: auth.device.id,
-                clientEvidenceId: request.clientEvidenceId,
-                initIdempotencyKey: request.idempotencyKey,
-                initRequestHash: requestHash,
-                state: row.state,
-                providerLifecycle: row.providerLifecycle,
-                storageDeletedAt: null,
-                cleanupLeaseToken: null,
-                completionLeaseToken: null,
-                AND: [{ OR: [
-                    { initializationLeaseExpiresAt: null },
-                    { initializationLeaseExpiresAt: { lte: claimTime } },
-                ] }],
-            },
-            data: { initializationLeaseToken, initializationLeaseExpiresAt },
-        });
+        const providerClaim = await db.$transaction(async (rawTx) => {
+            const tx = rawTx;
+            await assertLiveMutationAllowed(tx, auth);
+            const claimTime = await databaseNow(tx);
+            const initializationLeaseExpiresAt = new Date(claimTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
+            const claimed = await tx.mobileAttachmentUpload.updateMany({
+                where: {
+                    id: row.id,
+                    companyId: auth.user.companyId,
+                    userId: auth.user.id,
+                    deviceId: auth.device.id,
+                    clientEvidenceId: request.clientEvidenceId,
+                    initIdempotencyKey: request.idempotencyKey,
+                    initRequestHash: requestHash,
+                    state: row.state,
+                    providerLifecycle: row.providerLifecycle,
+                    storageDeletedAt: null,
+                    cleanupLeaseToken: null,
+                    completionLeaseToken: null,
+                    AND: [{ OR: [
+                        { initializationLeaseExpiresAt: null },
+                        { initializationLeaseExpiresAt: { lte: claimTime } },
+                    ] }],
+                },
+                data: { initializationLeaseToken, initializationLeaseExpiresAt },
+            });
+            return { claimed, initializationLeaseExpiresAt };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        const { claimed, initializationLeaseExpiresAt } = providerClaim;
         if (claimed.count !== 1) {
             const current = await db.mobileAttachmentUpload.findFirst({
                 where: {
@@ -1210,48 +1233,52 @@ export function createMobileAttachmentService(dependencies: {
             }
         } else {
             try {
-                const allocationPersistTime = await databaseNow(db);
-                const tokenPersisted = await db.mobileAttachmentUpload.updateMany({
-                    where: {
-                        id: row.id,
-                        companyId: auth.user.companyId,
-                        state: 'STAGED',
-                        providerLifecycle: 'ALLOCATING',
-                        initializationLeaseToken,
-                        initializationLeaseExpiresAt: { gt: allocationPersistTime },
-                        AND: [{ OR: [
-                            { clientUploadTokenHash: null },
-                            { clientUploadTokenHash },
-                        ] }],
-                    },
-                    data: { clientUploadTokenHash },
-                });
-                if (tokenPersisted.count !== 1) {
-                    throw new MobileApiError(409, 'MOBILE_ATTACHMENT_INITIALIZATION_CONFLICT', 'Attachment initialization ownership was lost');
-                }
-                const persisted = await db.mobileAttachmentUpload.updateMany({
-                    where: {
-                        id: row.id,
-                        companyId: auth.user.companyId,
-                        state: 'STAGED',
-                        providerLifecycle: 'ALLOCATING',
-                        providerUploadIdCiphertext: null,
-                        initializationLeaseToken,
-                        initializationLeaseExpiresAt: { gt: allocationPersistTime },
-                    },
-                    data: {
-                        providerUploadHash: uploadHash,
-                        providerUploadIdCiphertext: encryptUploadId(dependencies.secret, row.id, initialized.uploadId),
-                        uploadExpiresAt: initialized.expiresAt,
-                        state: 'UPLOADING',
-                        providerLifecycle: 'MULTIPART',
-                        cleanupAction: 'ABORT',
-                        cleanupReason: 'PROVIDER_ALLOCATION_RECOVERY',
-                    },
-                });
-                if (persisted.count !== 1) {
-                    throw new MobileApiError(409, 'MOBILE_ATTACHMENT_INITIALIZATION_CONFLICT', 'Attachment initialization ownership was lost');
-                }
+                await db.$transaction(async (rawTx) => {
+                    const tx = rawTx;
+                    await assertLiveMutationAllowed(tx, auth);
+                    const allocationPersistTime = await databaseNow(tx);
+                    const tokenPersisted = await tx.mobileAttachmentUpload.updateMany({
+                        where: {
+                            id: row.id,
+                            companyId: auth.user.companyId,
+                            state: 'STAGED',
+                            providerLifecycle: 'ALLOCATING',
+                            initializationLeaseToken,
+                            initializationLeaseExpiresAt: { gt: allocationPersistTime },
+                            AND: [{ OR: [
+                                { clientUploadTokenHash: null },
+                                { clientUploadTokenHash },
+                            ] }],
+                        },
+                        data: { clientUploadTokenHash },
+                    });
+                    if (tokenPersisted.count !== 1) {
+                        throw new MobileApiError(409, 'MOBILE_ATTACHMENT_INITIALIZATION_CONFLICT', 'Attachment initialization ownership was lost');
+                    }
+                    const persisted = await tx.mobileAttachmentUpload.updateMany({
+                        where: {
+                            id: row.id,
+                            companyId: auth.user.companyId,
+                            state: 'STAGED',
+                            providerLifecycle: 'ALLOCATING',
+                            providerUploadIdCiphertext: null,
+                            initializationLeaseToken,
+                            initializationLeaseExpiresAt: { gt: allocationPersistTime },
+                        },
+                        data: {
+                            providerUploadHash: uploadHash,
+                            providerUploadIdCiphertext: encryptUploadId(dependencies.secret, row.id, initialized.uploadId),
+                            uploadExpiresAt: initialized.expiresAt,
+                            state: 'UPLOADING',
+                            providerLifecycle: 'MULTIPART',
+                            cleanupAction: 'ABORT',
+                            cleanupReason: 'PROVIDER_ALLOCATION_RECOVERY',
+                        },
+                    });
+                    if (persisted.count !== 1) {
+                        throw new MobileApiError(409, 'MOBILE_ATTACHMENT_INITIALIZATION_CONFLICT', 'Attachment initialization ownership was lost');
+                    }
+                }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
             } catch (error) {
                 await db.mobileAttachmentUpload.updateMany({
                     where: { id: row.id, companyId: auth.user.companyId, initializationLeaseToken },
@@ -1291,6 +1318,7 @@ export function createMobileAttachmentService(dependencies: {
         try {
             row = await db.$transaction(async (rawTx) => {
                 const tx = rawTx;
+                await assertLiveMutationAllowed(tx, auth);
                 const transactionTime = await databaseNow(tx);
                 const facility = await tx.facility.findFirst({
                     where: { id: request.facilityId, isActive: true, deletedAt: null },
@@ -1370,7 +1398,7 @@ export function createMobileAttachmentService(dependencies: {
                 where: { id: row.id, companyId: auth.user.companyId, initializationLeaseToken },
                 data: { initializationLeaseToken: null, initializationLeaseExpiresAt: null },
             });
-            if (allocation.created) {
+            if (allocation.created || isMobileAccountMutationRestriction(error)) {
                 const current = await db.mobileAttachmentUpload.findFirst({ where: { id: row.id, userId: auth.user.id, deviceId: auth.device.id } });
                 if (current) await scheduleAndCleanup(db, current, 'ABORT', 'POST_INITIALIZATION_AUTHORIZATION_FAILED');
             }
@@ -1422,58 +1450,68 @@ export function createMobileAttachmentService(dependencies: {
         const provider = requireProvider();
         const request = parsed.data as MobileAttachmentCompleteRequest;
         const db = dependencies.tenantDb(auth.user.companyId);
-        const staged = await db.mobileAttachmentUpload.findFirst({
-            where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id },
-        });
-        if (!staged) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
-        const clientTokenHash = uploadDigest(dependencies.secret, attachmentId, request.uploadId);
-        const expectedClientTokenHash = staged.clientUploadTokenHash ?? staged.providerUploadHash;
-        if (!expectedClientTokenHash || !safeEqual(expectedClientTokenHash, clientTokenHash)) {
-            throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
-        }
         const requestHash = completionRequestHash(request);
-        if (staged.completionRequestHash && staged.completionRequestHash !== requestHash) {
-            throw new MobileApiError(409, 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH', 'Attachment completion payload does not match the durable attempt');
-        }
-        if (staged.state !== 'UPLOADING') return completionResult(staged);
-        const claimTime = await databaseNow(db);
-        if (staged.uploadExpiresAt <= claimTime) {
-            await scheduleAndCleanup(db, staged, 'ABORT', 'UPLOAD_EXPIRED');
-            throw new MobileApiError(410, 'MOBILE_ATTACHMENT_UPLOAD_EXPIRED', 'Attachment upload expired and was aborted');
-        }
         const completionLeaseToken = crypto.randomUUID();
-        const completionLeaseExpiresAt = new Date(claimTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
-        const claimed = await db.mobileAttachmentUpload.updateMany({
-            where: {
-                id: staged.id,
-                companyId: auth.user.companyId,
-                userId: auth.user.id,
-                deviceId: auth.device.id,
-                state: 'UPLOADING',
-                providerLifecycle: 'MULTIPART',
-                storageDeletedAt: null,
-                uploadExpiresAt: { gt: claimTime },
-                cleanupLeaseToken: null,
-                AND: [
-                    { OR: [{ completionRequestHash: null }, { completionRequestHash: requestHash }] },
-                    { OR: [{ completionLeaseExpiresAt: null }, { completionLeaseExpiresAt: { lte: claimTime } }] },
-                ],
-            },
-            data: {
-                completionLeaseToken,
-                completionLeaseExpiresAt,
-                completionRequestHash: requestHash,
-            },
-        });
-        if (claimed.count !== 1) {
-            const current = await db.mobileAttachmentUpload.findFirst({
+        const completionClaim = await db.$transaction(async (rawTx) => {
+            const tx = rawTx;
+            await assertLiveMutationAllowed(tx, auth);
+            const staged = await tx.mobileAttachmentUpload.findFirst({
                 where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id },
             });
-            if (!current) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
-            if (current.completionRequestHash && current.completionRequestHash !== requestHash) {
+            if (!staged) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+            const clientTokenHash = uploadDigest(dependencies.secret, attachmentId, request.uploadId);
+            const expectedClientTokenHash = staged.clientUploadTokenHash ?? staged.providerUploadHash;
+            if (!expectedClientTokenHash || !safeEqual(expectedClientTokenHash, clientTokenHash)) {
+                throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+            }
+            if (staged.completionRequestHash && staged.completionRequestHash !== requestHash) {
                 throw new MobileApiError(409, 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH', 'Attachment completion payload does not match the durable attempt');
             }
-            return completionResult(current);
+            if (staged.state !== 'UPLOADING') return { staged, status: 'TERMINAL' as const };
+            const claimTime = await databaseNow(tx);
+            if (staged.uploadExpiresAt <= claimTime) return { staged, status: 'EXPIRED' as const };
+            const completionLeaseExpiresAt = new Date(claimTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
+            const claimed = await tx.mobileAttachmentUpload.updateMany({
+                where: {
+                    id: staged.id,
+                    companyId: auth.user.companyId,
+                    userId: auth.user.id,
+                    deviceId: auth.device.id,
+                    state: 'UPLOADING',
+                    providerLifecycle: 'MULTIPART',
+                    storageDeletedAt: null,
+                    uploadExpiresAt: { gt: claimTime },
+                    cleanupLeaseToken: null,
+                    AND: [
+                        { OR: [{ completionRequestHash: null }, { completionRequestHash: requestHash }] },
+                        { OR: [{ completionLeaseExpiresAt: null }, { completionLeaseExpiresAt: { lte: claimTime } }] },
+                    ],
+                },
+                data: {
+                    completionLeaseToken,
+                    completionLeaseExpiresAt,
+                    completionRequestHash: requestHash,
+                },
+            });
+            if (claimed.count !== 1) {
+                const current = await tx.mobileAttachmentUpload.findFirst({
+                    where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id },
+                });
+                if (!current) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+                if (current.completionRequestHash && current.completionRequestHash !== requestHash) {
+                    throw new MobileApiError(409, 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH', 'Attachment completion payload does not match the durable attempt');
+                }
+                return { staged: current, status: 'IN_PROGRESS' as const };
+            }
+            return { staged, status: 'CLAIMED' as const };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        const staged = completionClaim.staged;
+        if (completionClaim.status === 'TERMINAL' || completionClaim.status === 'IN_PROGRESS') {
+            return completionResult(staged);
+        }
+        if (completionClaim.status === 'EXPIRED') {
+            await scheduleAndCleanup(db, staged, 'ABORT', 'UPLOAD_EXPIRED');
+            throw new MobileApiError(410, 'MOBILE_ATTACHMENT_UPLOAD_EXPIRED', 'Attachment upload expired and was aborted');
         }
         let result: MobileAttachmentUpload;
         let providerCompleted = false;
@@ -1507,32 +1545,54 @@ export function createMobileAttachmentService(dependencies: {
                 signal,
             }));
             providerCompleted = true;
-            const finalizedAt = await renewCompletionOwnership();
+            const finalizedAt = await db.$transaction(async (rawTx) => {
+                const tx = rawTx;
+                await assertLiveMutationAllowed(tx, auth);
+                const transactionTime = await databaseNow(tx);
+                const renewedUntil = new Date(transactionTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
+                const renewed = await tx.mobileAttachmentUpload.updateMany({
+                    where: {
+                        id: staged.id,
+                        companyId: auth.user.companyId,
+                        state: 'UPLOADING',
+                        storageDeletedAt: null,
+                        completionLeaseToken,
+                        completionLeaseExpiresAt: { gt: transactionTime },
+                    },
+                    data: { completionLeaseExpiresAt: renewedUntil },
+                });
+                if (renewed.count !== 1) return null;
+                const finalized = await tx.mobileAttachmentUpload.updateMany({
+                    where: {
+                        id: staged.id,
+                        companyId: auth.user.companyId,
+                        state: 'UPLOADING',
+                        storageDeletedAt: null,
+                        completionLeaseToken,
+                        completionLeaseExpiresAt: { gt: transactionTime },
+                    },
+                    data: {
+                        state: 'UPLOADED',
+                        providerLifecycle: 'OBJECT',
+                        finalizedObjectAt: transactionTime,
+                        completedAt: transactionTime,
+                        cleanupAction: 'DELETE',
+                        cleanupReason: 'FINALIZATION_PIPELINE_PENDING',
+                        cleanupAvailableAt: new Date(transactionTime.getTime() + ATTACHMENT_RECOVERY_GRACE_MS),
+                    },
+                });
+                if (finalized.count !== 1) {
+                    throw new MobileApiError(409, 'MOBILE_ATTACHMENT_FINALIZATION_CONFLICT', 'Attachment finalization could not be recorded');
+                }
+                return transactionTime;
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
             if (!finalizedAt) {
-                const current = await db.mobileAttachmentUpload.findFirst({ where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id } });
+                const current = await db.mobileAttachmentUpload.findFirst({
+                    where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id },
+                });
                 return completionResult(current ?? staged);
             }
             providerCompletedAt = finalizedAt;
-            const finalized = await db.mobileAttachmentUpload.updateMany({
-                where: {
-                    id: staged.id,
-                    companyId: auth.user.companyId,
-                    state: 'UPLOADING',
-                    storageDeletedAt: null,
-                    completionLeaseToken,
-                    completionLeaseExpiresAt: { gt: finalizedAt },
-                },
-                data: {
-                    state: 'UPLOADED',
-                    providerLifecycle: 'OBJECT',
-                    finalizedObjectAt: finalizedAt,
-                    completedAt: finalizedAt,
-                    cleanupAction: 'DELETE',
-                    cleanupReason: 'FINALIZATION_PIPELINE_PENDING',
-                    cleanupAvailableAt: new Date(finalizedAt.getTime() + ATTACHMENT_RECOVERY_GRACE_MS),
-                },
-            });
-            if (finalized.count !== 1) throw new MobileApiError(409, 'MOBILE_ATTACHMENT_FINALIZATION_CONFLICT', 'Attachment finalization could not be recorded');
             const stagedMetadataValid = observed.byteSize === Number(staged.byteSize)
                 && observed.sha256 === staged.declaredSha256
                 && observed.detectedMimeType === staged.declaredMimeType
@@ -1564,6 +1624,7 @@ export function createMobileAttachmentService(dependencies: {
             }
             result = await db.$transaction(async (rawTx) => {
                 const tx = rawTx;
+                await assertLiveMutationAllowed(tx, auth);
                 const transactionTime = await databaseNow(tx);
                 const current = await tx.mobileAttachmentUpload.findFirst({
                     where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id, facilityId: staged.facilityId, state: 'UPLOADED' },
@@ -1675,6 +1736,7 @@ export function createMobileAttachmentService(dependencies: {
             });
             if (!current || current.completionLeaseToken !== completionLeaseToken
                 || !current.completionLeaseExpiresAt || current.completionLeaseExpiresAt <= failureTime) {
+                if (isMobileAccountMutationRestriction(error)) throw error;
                 return completionResult(current ?? staged);
             }
             let reconciliation: MobileAttachmentProviderReconciliation | null = providerCompleted ? 'OBJECT' : null;
@@ -1697,7 +1759,10 @@ export function createMobileAttachmentService(dependencies: {
             }
             const mutationTime = await databaseNow(db);
             if (current.completionLeaseToken !== completionLeaseToken
-                || !current.completionLeaseExpiresAt || current.completionLeaseExpiresAt <= mutationTime) return completionResult(current);
+                || !current.completionLeaseExpiresAt || current.completionLeaseExpiresAt <= mutationTime) {
+                if (isMobileAccountMutationRestriction(error)) throw error;
+                return completionResult(current);
+            }
             if (!reconciliation) throw error;
             if (reconciliation === 'ABSENT') {
                 await db.mobileAttachmentUpload.updateMany({
@@ -1775,18 +1840,64 @@ export function createMobileAttachmentService(dependencies: {
     async function cancel(auth: MobileAuthContext, attachmentId: string) {
         requireProvider();
         const db = dependencies.tenantDb(auth.user.companyId);
-        const row = await db.mobileAttachmentUpload.findFirst({
-            where: {
-                id: attachmentId,
-                userId: auth.user.id,
-                deviceId: auth.device.id,
-                storageDeletedAt: null,
-                state: { in: ['STAGED', 'UPLOADING', 'UPLOADED', 'PENDING_SCAN', 'AVAILABLE', 'QUARANTINED', 'REJECTED'] },
-            },
-        });
-        if (!row) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
-        const cleanupAction: MobileAttachmentCleanupAction = row.providerLifecycle === 'OBJECT' ? 'DELETE' : 'ABORT';
-        if (!await scheduleAndCleanup(db, row, cleanupAction, 'USER_CANCELLED')) {
+        const scheduled = await db.$transaction(async (rawTx) => {
+            const tx = rawTx;
+            await assertLiveMutationAllowed(tx, auth);
+            const row = await tx.mobileAttachmentUpload.findFirst({
+                where: {
+                    id: attachmentId,
+                    userId: auth.user.id,
+                    deviceId: auth.device.id,
+                    storageDeletedAt: null,
+                    state: { in: ['STAGED', 'UPLOADING', 'UPLOADED', 'PENDING_SCAN', 'AVAILABLE', 'QUARANTINED', 'REJECTED'] },
+                },
+            });
+            if (!row) throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+            const cleanupAction: MobileAttachmentCleanupAction = row.providerLifecycle === 'OBJECT' ? 'DELETE' : 'ABORT';
+            const scheduledAt = await databaseNow(tx);
+            const leaseToken = crypto.randomUUID();
+            const leaseUntil = new Date(scheduledAt.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
+            const claimed = await tx.mobileAttachmentUpload.updateMany({
+                where: {
+                    id: row.id,
+                    companyId: row.companyId,
+                    state: row.state,
+                    cleanupAction: row.cleanupAction ?? null,
+                    storageDeletedAt: null,
+                    cleanupLeaseToken: row.cleanupLeaseToken ?? null,
+                    cleanupLeaseExpiresAt: row.cleanupLeaseExpiresAt ? { lte: scheduledAt } : null,
+                    completionLeaseToken: row.completionLeaseToken ?? null,
+                    completionLeaseExpiresAt: row.completionLeaseExpiresAt ? { lte: scheduledAt } : null,
+                },
+                data: {
+                    state: 'REJECTED',
+                    cleanupAction,
+                    cleanupReason: 'USER_CANCELLED',
+                    cleanupAvailableAt: scheduledAt,
+                    cleanupLeaseToken: leaseToken,
+                    cleanupLeaseExpiresAt: leaseUntil,
+                    completionLeaseToken: null,
+                    completionLeaseExpiresAt: null,
+                },
+            });
+            return claimed.count === 1
+                ? {
+                    row: {
+                        ...row,
+                        state: 'REJECTED' as const,
+                        cleanupAction,
+                        cleanupReason: 'USER_CANCELLED',
+                        cleanupAvailableAt: scheduledAt,
+                        cleanupLeaseToken: leaseToken,
+                        cleanupLeaseExpiresAt: leaseUntil,
+                        completionLeaseToken: null,
+                        completionLeaseExpiresAt: null,
+                    },
+                    leaseToken,
+                }
+                : null;
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        if (!scheduled || !await cleanupStoredRow(db, scheduled.row, scheduled.leaseToken)) {
             throw new MobileApiError(503, 'MOBILE_ATTACHMENT_CLEANUP_FAILED', 'Attachment storage cleanup failed');
         }
         return { attachmentId, state: 'REJECTED', storageDeleted: true };

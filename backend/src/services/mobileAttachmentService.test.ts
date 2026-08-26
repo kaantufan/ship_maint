@@ -1,6 +1,6 @@
 import { Prisma, UserRole, type MobileAttachmentUpload } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { type MobileAuthContext } from './mobileAuthService';
+import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import {
     createMobileAttachmentService as createMobileAttachmentServiceImpl,
     type MobileAttachmentDataClient,
@@ -15,6 +15,7 @@ type MobileAttachmentServiceDependencies = Parameters<typeof createMobileAttachm
 function createMobileAttachmentService(dependencies: MobileAttachmentServiceDependencies) {
     return createMobileAttachmentServiceImpl({
         ...dependencies,
+        mutationAuthorityCheck: dependencies.mutationAuthorityCheck ?? vi.fn().mockResolvedValue({}),
         storageQuotaCheck: dependencies.storageQuotaCheck ?? vi.fn().mockResolvedValue({
             allowed: true,
             currentBytes: 0n,
@@ -47,6 +48,14 @@ function auth(): MobileAuthContext {
         device: { id: IDS.device, sessionId: IDS.session, userId: IDS.user, companyId: IDS.company, platform: 'IOS' },
         user: { id: IDS.user, companyId: IDS.company, email: 'crew@example.com', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
     };
+}
+
+function accountMutationDenied(code: 'MOBILE_ACCOUNT_READ_ONLY' | 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'): MobileApiError {
+    return new MobileApiError(
+        403,
+        code,
+        code === 'MOBILE_ACCOUNT_READ_ONLY' ? 'Mobile account is read only' : 'Mobile account access is restricted',
+    );
 }
 
 type MutableAttachment = Partial<MobileAttachmentUpload> & Record<string, unknown>;
@@ -122,6 +131,7 @@ function attachmentRow(overrides: MutableAttachment = {}): MobileAttachmentUploa
 
 function database() {
     let attachment: MutableAttachment | null = null;
+    let databaseClock = NOW;
     const db = {
         company: {
             findUnique: vi.fn().mockResolvedValue({
@@ -187,11 +197,12 @@ function database() {
         return callback(db);
     }
     const databaseWithRuntime = Object.assign(db, {
-        $queryRaw: vi.fn().mockResolvedValue([{ currentTime: NOW }]),
+        $queryRaw: vi.fn(async (_query: unknown) => [{ currentTime: databaseClock }]),
         $executeRaw: vi.fn().mockResolvedValue(1),
         $transaction: vi.fn(runTransaction),
     });
     const store: MobileAttachmentStore = {
+        $queryRaw: async (query) => databaseWithRuntime.$queryRaw(query),
         $executeRaw: async (query) => databaseWithRuntime.$executeRaw(query),
         mobileAttachmentUpload: {
             findFirst: async (args) => {
@@ -223,7 +234,12 @@ function database() {
             return outcome.promise;
         },
     };
-    return { db: databaseWithRuntime, client, get attachment() { return attachment!; } };
+    return {
+        db: databaseWithRuntime,
+        client,
+        setDatabaseClock(value: Date) { databaseClock = value; },
+        get attachment() { return attachment!; },
+    };
 }
 
 function provider(): ProviderMock {
@@ -1182,6 +1198,7 @@ describe('mobile private attachment workflow', () => {
             .mockResolvedValueOnce({ count: 0 });
         multipart.abort.mockImplementation(async () => {
             clock = late;
+            state.setDatabaseClock(late);
             return 'ABSENT';
         });
         const service = createMobileAttachmentService({
@@ -1639,9 +1656,12 @@ describe('mobile private attachment workflow', () => {
     it('compensates a provider allocation when post-initialize authorization or persistence fails', async () => {
         const state = database();
         const multipart = provider();
-        state.db.$transaction
-            .mockImplementationOnce(async (callback: (tx: typeof state.db) => Promise<unknown>) => callback(state.db))
-            .mockRejectedValueOnce(new Error('authorization changed before persistence'));
+        let transactionCall = 0;
+        state.db.$transaction.mockImplementation(async (callback: (tx: typeof state.db) => Promise<unknown>) => {
+            transactionCall += 1;
+            if (transactionCall === 4) throw new Error('authorization changed before persistence');
+            return callback(state.db);
+        });
         const service = createMobileAttachmentService({
             tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
@@ -1768,6 +1788,7 @@ describe('mobile private attachment workflow', () => {
         const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
         state.db.mobileAttachmentUpload.findMany.mockResolvedValue([state.attachment]);
         clock = new Date(NOW.getTime() + 901_000);
+        state.setDatabaseClock(clock);
         await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
         expect(multipart.abort).toHaveBeenCalledWith(expect.objectContaining({
             attachmentId: initialized.descriptor.attachmentId,
@@ -1788,5 +1809,213 @@ describe('mobile private attachment workflow', () => {
         await expect(cancelService.cancel(auth(), cancellable.descriptor.attachmentId))
             .resolves.toEqual({ attachmentId: cancellable.descriptor.attachmentId, state: 'REJECTED', storageDeleted: true });
         expect(cancelProvider.abort).toHaveBeenCalledTimes(1);
+    });
+
+    it('denies initialization from live read-only authority before advisory locks, reservations, or provider calls', async () => {
+        const state = database();
+        const multipart = provider();
+        const mutationAuthorityCheck = vi.fn().mockRejectedValue(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(mutationAuthorityCheck).toHaveBeenCalledTimes(1);
+        expect(state.db.$executeRaw).not.toHaveBeenCalled();
+        expect(state.db.mobileAttachmentUpload.count).not.toHaveBeenCalled();
+        expect(state.db.mobileAttachmentUpload.create).not.toHaveBeenCalled();
+        expect(multipart.recoverInitialization).not.toHaveBeenCalled();
+        expect(multipart.initialize).not.toHaveBeenCalled();
+    });
+
+    it('denies initialization from live blocked authority before provider work', async () => {
+        const state = database();
+        const multipart = provider();
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck: vi.fn().mockRejectedValue(accountMutationDenied('MOBILE_ACCOUNT_ACCESS_RESTRICTED')),
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' });
+        expect(multipart.recoverInitialization).not.toHaveBeenCalled();
+        expect(multipart.initialize).not.toHaveBeenCalled();
+    });
+
+    it('aborts a provider allocation when live authority flips before an upload intent can be published', async () => {
+        const state = database();
+        const multipart = provider();
+        const readOnly = accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY');
+        const mutationAuthorityCheck = vi.fn()
+            .mockResolvedValueOnce({})
+            .mockResolvedValueOnce({})
+            .mockRejectedValueOnce(readOnly);
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(mutationAuthorityCheck).toHaveBeenCalledTimes(3);
+        expect(multipart.initialize).toHaveBeenCalledTimes(1);
+        expect(multipart.abort).toHaveBeenCalledTimes(1);
+        expect(state.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
+    });
+
+    it('denies an exact initialization replay after live authority becomes read only', async () => {
+        const state = database();
+        const multipart = provider();
+        const mutationAuthorityCheck = vi.fn().mockResolvedValue({});
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck,
+        });
+        await service.init(auth(), initRequest, { ipAddress: 'x' });
+        mutationAuthorityCheck.mockRejectedValue(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(multipart.initialize).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks live authority before completion provider work and cleans a mid-flight read-only flip', async () => {
+        const state = database();
+        const multipart = provider();
+        const mutationAuthorityCheck = vi.fn().mockResolvedValue({});
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            scanner: { scan: vi.fn().mockResolvedValue('CLEAN') },
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        const completion = {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: uploadToken(initialized),
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        };
+        const callsBeforeCompletion = mutationAuthorityCheck.mock.calls.length;
+        mutationAuthorityCheck.mockRejectedValue(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, completion, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(mutationAuthorityCheck.mock.calls.length).toBe(callsBeforeCompletion + 1);
+        expect(multipart.complete).not.toHaveBeenCalled();
+
+        mutationAuthorityCheck.mockResolvedValueOnce({}).mockRejectedValueOnce(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, completion, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(multipart.complete).toHaveBeenCalledTimes(1);
+        expect(multipart.delete).toHaveBeenCalledTimes(1);
+        expect(state.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
+    });
+
+    it('rechecks live authority after scanning and never publishes AVAILABLE after a read-only flip', async () => {
+        const state = database();
+        const multipart = provider();
+        const scanner = { scan: vi.fn().mockResolvedValue('CLEAN' as const) };
+        const mutationAuthorityCheck = vi.fn().mockResolvedValue({});
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            scanner,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        mutationAuthorityCheck.mockReset();
+        mutationAuthorityCheck
+            .mockResolvedValueOnce({})
+            .mockResolvedValueOnce({})
+            .mockRejectedValueOnce(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: uploadToken(initialized),
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(scanner.scan).toHaveBeenCalledTimes(1);
+        expect(multipart.delete).toHaveBeenCalledTimes(1);
+        expect(state.attachment).toMatchObject({ state: 'REJECTED', storageDeletedAt: NOW });
+    });
+
+    it('denies a terminal completion replay when live authority becomes read only', async () => {
+        const state = database();
+        const multipart = provider();
+        const mutationAuthorityCheck = vi.fn().mockResolvedValue({});
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            scanner: { scan: vi.fn().mockResolvedValue('CLEAN') },
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            mutationAuthorityCheck,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        const completion = {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: uploadToken(initialized),
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        };
+        await service.complete(auth(), initialized.descriptor.attachmentId, completion, { ipAddress: 'x' });
+        expect(multipart.complete).toHaveBeenCalledTimes(1);
+        mutationAuthorityCheck.mockRejectedValue(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, completion, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(multipart.complete).toHaveBeenCalledTimes(1);
+    });
+
+    it('guards interactive cancellation while leaving technical expiry cleanup available', async () => {
+        const state = database();
+        const multipart = provider();
+        const mutationAuthorityCheck = vi.fn().mockResolvedValue({});
+        let clock = NOW;
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => clock,
+            mutationAuthorityCheck,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        mutationAuthorityCheck.mockRejectedValue(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+
+        await expect(service.cancel(auth(), initialized.descriptor.attachmentId))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(multipart.abort).not.toHaveBeenCalled();
+        const authorityCallsAfterCancel = mutationAuthorityCheck.mock.calls.length;
+
+        state.db.mobileAttachmentUpload.findMany.mockResolvedValue([state.attachment]);
+        clock = new Date(NOW.getTime() + 901_000);
+        await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 1 });
+        expect(multipart.abort).toHaveBeenCalledTimes(1);
+        expect(mutationAuthorityCheck).toHaveBeenCalledTimes(authorityCallsAfterCancel);
     });
 });

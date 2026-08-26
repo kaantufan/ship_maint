@@ -252,6 +252,7 @@ function createService(
                 requestedBytes: 128n,
                 maxBytes: 250n * 1024n * 1024n,
             })),
+            mutationAuthorityCheck: vi.fn(async () => ({} as never)),
             ...overrides,
         }),
         provider,
@@ -805,7 +806,9 @@ describe('mobile attachment completion conflicts and cleanup', () => {
         const database = createDatabase();
         const provider = createProvider();
         const initialized = await initializeHappy(database, provider);
-        database.db.$transaction.mockRejectedValueOnce(new Error('finalization transaction failed'));
+        database.db.$transaction
+            .mockImplementationOnce(async (work: (tx: unknown) => Promise<unknown>) => work(database.db))
+            .mockRejectedValueOnce(new Error('finalization transaction failed'));
         await expect(initialized.service.complete(auth(), ids.attachment, {
             attachmentId: ids.attachment,
             uploadId: initialized.result.multipartIntent!.uploadId,
