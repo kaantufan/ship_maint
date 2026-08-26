@@ -1265,6 +1265,7 @@ describe('production mobile runtime cold start', () => {
       expect(drainReady).toHaveBeenCalledTimes(1);
 
       const logout = runtime.logout();
+      expect(runtime.getSnapshot().writeAuthority).toBe('FROZEN');
       await Promise.resolve();
       scheduler.scheduleSyncProgress();
       await jest.advanceTimersByTimeAsync(10_000);

@@ -1496,6 +1496,7 @@ export class ProductionMobileRuntime {
     this.privacyStatusToken = null;
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
+    this.publish({ writeAuthority: 'FROZEN' });
   }
 
   private async settleLogoutFlights(): Promise<void> {
