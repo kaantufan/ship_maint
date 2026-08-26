@@ -14,13 +14,153 @@ const scope = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
 };
-const tokens = (suffix: string) => ({ accessToken: `access-${suffix}`, refreshToken: `refresh-${suffix}`, tokenType: 'Bearer', expiresInSeconds: 900 });
+const tokens = (suffix: string) => ({
+  accessToken: `access-${suffix}`,
+  refreshToken: `refresh-${suffix}`,
+  tokenType: 'Bearer' as const,
+  expiresInSeconds: 900,
+});
+const fullAccess = {
+  state: 'ACTIVE' as const,
+  mode: 'FULL' as const,
+  dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+  support: { email: null, url: null },
+  checkoutEnabled: false as const,
+};
+const readOnlyAccess = {
+  ...fullAccess,
+  state: 'READ_ONLY_GRACE' as const,
+  mode: 'READ_ONLY' as const,
+  dates: { ...fullAccess.dates, readOnlyEndsAt: '2026-08-12T00:00:00.000Z' },
+};
+const blockedAccess = { ...fullAccess, state: 'SUSPENDED' as const, mode: 'BLOCKED' as const };
+const FULL_AUTHORITY_REVISION = 'a'.repeat(64);
+const READ_ONLY_AUTHORITY_REVISION = 'b'.repeat(64);
+const refreshV2 = (
+  suffix: string,
+  accountAccess: typeof fullAccess | typeof readOnlyAccess = fullAccess,
+  accountAccessRevision = FULL_AUTHORITY_REVISION,
+) => ({ ...tokens(suffix), accountAccess, accountAccessRevision });
+const loginV2 = (
+  suffix: string,
+  accountAccess: typeof fullAccess | typeof readOnlyAccess = fullAccess,
+  accountAccessRevision = FULL_AUTHORITY_REVISION,
+) => ({
+  outcome: 'SESSION' as const,
+  ...refreshV2(suffix, accountAccess, accountAccessRevision),
+  deviceId: '00000000-0000-4000-8000-000000000003',
+  deviceSessionId: '00000000-0000-4000-8000-000000000004',
+  integrityVerification: 'METADATA_ONLY' as const,
+});
 const evidenceLifecycle = () => ({
   prepareForCredentialPurge: jest.fn(async () => ({ keyPurged: false, pendingPreserved: true })),
 });
 
 describe('mobile token session', () => {
-  it('publishes the shared token subset from a strict full-login response', async () => {
+  it('publishes a read-only v2 session while keeping account authority memory-only', async () => {
+    const writes: { key: string; value: string }[] = [];
+    const store = {
+      get: jest.fn(),
+      set: jest.fn(async (key: string, value: string) => { writes.push({ key, value }); }),
+      remove: jest.fn(),
+    };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin(loginV2('read-only', readOnlyAccess, READ_ONLY_AUTHORITY_REVISION));
+    expect(session.currentAccessToken()).toBe('access-read-only');
+    expect(session.currentAccountAccess()).toEqual(readOnlyAccess);
+    expect(session.currentAccountAccessRevision()).toBe(READ_ONLY_AUTHORITY_REVISION);
+    expect(writes).toHaveLength(1);
+    expect(JSON.stringify(writes)).not.toContain('READ_ONLY_GRACE');
+    expect(JSON.stringify(writes)).not.toContain(READ_ONLY_AUTHORITY_REVISION);
+  });
+
+  it('never publishes restricted or privacy-only login outcomes as a normal session', async () => {
+    for (const outcome of [
+      { outcome: 'RESTRICTED', accountAccess: blockedAccess, accountAccessRevision: FULL_AUTHORITY_REVISION },
+      {
+        outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy', tokenType: 'Bearer',
+        expiresInSeconds: 900, access: 'PRIVACY_STATUS_ONLY',
+      },
+    ]) {
+      const store = { get: jest.fn(), set: jest.fn(), remove: jest.fn() };
+      const session = new MemoryAccessSession(scope, store, jest.fn());
+      await expect(session.publishLogin(outcome as never)).rejects.toThrow();
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+      expect(session.currentAccessToken()).toBeNull();
+      expect(session.currentAccountAccess()).toBeNull();
+      expect(session.currentAccountAccessRevision()).toBeNull();
+      expect(store.set).not.toHaveBeenCalled();
+    }
+  });
+
+  it('publishes FULL to READ_ONLY to FULL refresh authority atomically to subscribers', async () => {
+    let next = refreshV2('read-only', readOnlyAccess, READ_ONLY_AUTHORITY_REVISION);
+    const writes: string[] = [];
+    const store = {
+      get: jest.fn(async () => 'refresh-current'),
+      set: jest.fn(async (_key: string, value: string) => { writes.push(value); }),
+      remove: jest.fn(),
+    };
+    const session = new MemoryAccessSession(scope, store, async () => next);
+    await session.publishLogin(loginV2('full'));
+    const observed: { mode: string | undefined; revision: string | null; token: string | null }[] = [];
+    const unsubscribe = session.subscribeAuthority(() => observed.push({
+      mode: session.currentAccountAccess()?.mode,
+      revision: session.currentAccountAccessRevision(),
+      token: session.currentAccessToken(),
+    }));
+    await session.refresh();
+    next = refreshV2('full-again');
+    await session.refresh();
+    unsubscribe();
+    expect(observed).toEqual([
+      { mode: 'READ_ONLY', revision: READ_ONLY_AUTHORITY_REVISION, token: 'access-read-only' },
+      { mode: 'FULL', revision: FULL_AUTHORITY_REVISION, token: 'access-full-again' },
+    ]);
+    expect(JSON.stringify(writes)).not.toContain('READ_ONLY_GRACE');
+    expect(JSON.stringify(writes)).not.toContain(READ_ONLY_AUTHORITY_REVISION);
+  });
+
+  it('does not publish new access or authority when rotated refresh persistence fails', async () => {
+    let rejectCommit = false;
+    const store = {
+      get: jest.fn(async () => 'refresh-old'),
+      set: jest.fn(async () => { if (rejectCommit) throw new Error('secure store unavailable'); }),
+      remove: jest.fn(),
+    };
+    const session = new MemoryAccessSession(
+      scope, store, async () => refreshV2('new', readOnlyAccess, READ_ONLY_AUTHORITY_REVISION),
+    );
+    await session.publishLogin(loginV2('old'));
+    const observed: { revision: string | null; token: string | null }[] = [];
+    session.subscribeAuthority(() => observed.push({
+      revision: session.currentAccountAccessRevision(), token: session.currentAccessToken(),
+    }));
+    rejectCommit = true;
+    await expect(session.refresh()).rejects.toThrow('REFRESH_TOKEN_COMMIT_FAILED');
+    expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    expect(session.currentAccessToken()).toBeNull();
+    expect(session.currentAccountAccess()).toBeNull();
+    expect(session.currentAccountAccessRevision()).toBeNull();
+    expect(observed).toEqual([{ revision: null, token: null }]);
+    expect(observed).not.toContainEqual({ revision: READ_ONLY_AUTHORITY_REVISION, token: 'access-new' });
+  });
+
+  it('clears memory authority on require-sign-in and logout', async () => {
+    const store = { get: jest.fn(), set: jest.fn(), remove: jest.fn() };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin(loginV2('require-sign-in'));
+    session.requireSignIn();
+    expect(session.currentAccountAccess()).toBeNull();
+    expect(session.currentAccountAccessRevision()).toBeNull();
+
+    await session.publishLogin(loginV2('logout'));
+    await session.logout();
+    expect(session.currentAccountAccess()).toBeNull();
+    expect(session.currentAccountAccessRevision()).toBeNull();
+  });
+
+  it('publishes tokens and authority from a strict full v2 login response', async () => {
     let stored = '';
     const store = {
       get: jest.fn(async () => stored || null),
@@ -28,12 +168,7 @@ describe('mobile token session', () => {
       remove: jest.fn(),
     };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin({
-      ...tokens('full-login'),
-      deviceId: '00000000-0000-4000-8000-000000000003',
-      deviceSessionId: '00000000-0000-4000-8000-000000000004',
-      integrityVerification: 'METADATA_ONLY',
-    });
+    await session.publishLogin(loginV2('full-login'));
     expect(session.currentAccessToken()).toBe('access-full-login');
     expect(stored).toBe('refresh-full-login');
   });
@@ -44,15 +179,13 @@ describe('mobile token session', () => {
       set: jest.fn(),
       remove: jest.fn(),
     };
-    const session = new MemoryAccessSession(scope, store, async () => ({
-      ...tokens('wrong-boundary'),
-      deviceId: '00000000-0000-4000-8000-000000000003',
-      deviceSessionId: '00000000-0000-4000-8000-000000000004',
-      integrityVerification: 'METADATA_ONLY',
-    }));
-    await session.publishLogin(tokens('old'));
+    const session = new MemoryAccessSession(scope, store, async () => loginV2('wrong-boundary'));
+    await session.publishLogin(loginV2('old'));
     await expect(session.refresh()).rejects.toThrow();
     expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    expect(session.currentAccessToken()).toBeNull();
+    expect(session.currentAccountAccess()).toBeNull();
+    expect(session.currentAccountAccessRevision()).toBeNull();
   });
 
 
@@ -67,8 +200,8 @@ describe('mobile token session', () => {
       },
       remove: jest.fn(),
     };
-    const session = new MemoryAccessSession(null, store as never, async () => tokens('rotated'), ACTIVE_REFRESH_TOKEN_KEY);
-    await session.publishLogin(tokens('initial'));
+    const session = new MemoryAccessSession(null, store as never, async () => refreshV2('rotated'), ACTIVE_REFRESH_TOKEN_KEY);
+    await session.publishLogin(loginV2('initial'));
     await persistActiveVaultSlot(store as never, {
       version: 1,
       slot: '10000000-0000-4000-8000-000000000001',
@@ -118,9 +251,9 @@ describe('mobile token session', () => {
     const store = {
       get: jest.fn(async () => stored), set: jest.fn(async (_key, value) => { stored = value; }), remove: jest.fn(),
     };
-    const refresh = jest.fn(async () => tokens('new'));
+    const refresh = jest.fn(async () => refreshV2('new'));
     const session = new MemoryAccessSession(scope, store, refresh);
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const replacements = await Promise.all(Array.from({ length: 100 }, () => session.accessTokenAfterUnauthorized('access-old')));
     expect(new Set(replacements)).toEqual(new Set(['access-new']));
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -130,10 +263,12 @@ describe('mobile token session', () => {
   it('requires sign-in on response loss and preserves secrets/vault data', async () => {
     const store = { get: jest.fn(async () => 'refresh-old'), set: jest.fn(), remove: jest.fn() };
     const session = new MemoryAccessSession(scope, store, async () => { throw new Error('connection reset after response'); });
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
     expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
     expect(session.currentAccessToken()).toBeNull();
+    expect(session.currentAccountAccess()).toBeNull();
+    expect(session.currentAccountAccessRevision()).toBeNull();
     expect(store.remove).not.toHaveBeenCalled();
   });
 
@@ -144,8 +279,8 @@ describe('mobile token session', () => {
       set: async (_key: string, value: string) => { events.push(`store:${value}`); },
       remove: jest.fn(),
     };
-    const session = new MemoryAccessSession(scope, store, async () => tokens('new'));
-    await session.publishLogin(tokens('old'));
+    const session = new MemoryAccessSession(scope, store, async () => refreshV2('new'));
+    await session.publishLogin(loginV2('old'));
     events.length = 0;
     await session.refresh();
     events.push(`publish:${session.currentAccessToken()}`);
@@ -155,9 +290,9 @@ describe('mobile token session', () => {
   it('keeps a newer login when an older logout finishes late', async () => {
     const store = { get: jest.fn(), set: jest.fn(), remove: jest.fn() };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const oldGeneration = session.captureGeneration();
-    await session.publishLogin(tokens('new'));
+    await session.publishLogin(loginV2('new'));
     await expect(session.logoutIfGeneration(oldGeneration)).resolves.toBe(false);
     expect(session.currentAccessToken()).toBe('access-new');
   });
@@ -170,9 +305,9 @@ describe('mobile token session', () => {
       await refreshWait;
       throw new Error('old refresh failed');
     });
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const staleRefresh = session.refresh();
-    await session.publishLogin(tokens('new'));
+    await session.publishLogin(loginV2('new'));
     releaseRefresh();
     await expect(staleRefresh).rejects.toThrow('REFRESH_AMBIGUOUS');
     expect(session.currentAccessToken()).toBe('access-new');
@@ -195,11 +330,11 @@ describe('mobile token session', () => {
       remove: jest.fn(async () => { stored = ''; }),
     };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const generation = session.captureGeneration();
     const staleLogout = session.logoutIfGeneration(generation);
     await Promise.resolve();
-    await session.publishLogin(tokens('new'));
+    await session.publishLogin(loginV2('new'));
     releaseLogoutName();
     await expect(staleLogout).resolves.toBe(false);
     expect(stored).toBe('refresh-new');
@@ -224,11 +359,11 @@ describe('mobile token session', () => {
       }),
     };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const oldGeneration = session.captureGeneration();
     const staleLogout = session.logoutIfGeneration(oldGeneration);
     await removeStart;
-    const newLogin = session.publishLogin(tokens('new'));
+    const newLogin = session.publishLogin(loginV2('new'));
     releaseRemove();
     await expect(staleLogout).resolves.toBe(false);
     await newLogin;
@@ -253,7 +388,7 @@ describe('mobile token session', () => {
       remove: jest.fn(async () => { removeStarted(); await removeGate; }),
     };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const signingKey = { destroy: jest.fn() };
     const clearQueryScope = jest.fn();
     const lockVault = jest.fn();
@@ -263,7 +398,7 @@ describe('mobile token session', () => {
     });
     const staleLogout = coordinator.logout();
     await removeStart;
-    const newLogin = session.publishLogin(tokens('new'));
+    const newLogin = session.publishLogin(loginV2('new'));
     releaseRemove();
     await expect(staleLogout).resolves.toMatchObject({
       localClosed: false, errorCode: 'SESSION_GENERATION_CHANGED',
@@ -287,7 +422,7 @@ describe('mobile token session', () => {
     };
     const store = { get: jest.fn(), set: jest.fn(), remove: jest.fn() };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const signingKey = { destroy: jest.fn() };
     const lockVault = jest.fn();
     const clearQueryScope = jest.fn();
@@ -318,7 +453,7 @@ describe('mobile token session', () => {
       closeAsync: async () => undefined,
     } as SqlDatabase;
     const session = new MemoryAccessSession(scope, { get: jest.fn(), set: jest.fn(), remove: jest.fn() }, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const lockVault = jest.fn();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
@@ -341,7 +476,7 @@ describe('mobile token session', () => {
       closeAsync: async () => undefined,
     } as SqlDatabase;
     const session = new MemoryAccessSession(scope, { get: jest.fn(), set: jest.fn(), remove: jest.fn() }, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const lockVault = jest.fn();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
@@ -363,7 +498,7 @@ describe('mobile token session', () => {
       closeAsync: async () => undefined,
     } as SqlDatabase;
     const session = new MemoryAccessSession(scope, { get: jest.fn(), set: jest.fn(), remove: jest.fn() }, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const lockVault = jest.fn();
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
@@ -386,7 +521,7 @@ describe('mobile token session', () => {
     } as SqlDatabase;
     const store = { get: jest.fn(), set: jest.fn(), remove: jest.fn() };
     const session = new MemoryAccessSession(scope, store, jest.fn());
-    await session.publishLogin(tokens('old'));
+    await session.publishLogin(loginV2('old'));
     const signingKey = { destroy: jest.fn() };
     const coordinator = new MobileLogoutCoordinator({
       ...scope, database, session, signingKey: signingKey as never, serverLogout: jest.fn(),

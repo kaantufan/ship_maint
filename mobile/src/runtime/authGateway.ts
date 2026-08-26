@@ -1,14 +1,27 @@
 import {
+  MOBILE_CURRENT_CONTRACT_VERSION,
+  MOBILE_CURRENT_PROTOCOL_VERSION,
   CanonicalApiErrorSchema,
+  MobileBootstrapV2ResponseSchema,
   MobileChallengeResponseSchema,
-  MobileLoginResponseSchema,
-  MobileRefreshResponseSchema,
+  MobileLoginV2ResponseSchema,
+  MobileMeV2ResponseSchema,
+  MobileRefreshV2ResponseSchema,
   MobileWorkspaceResponseSchema,
 } from '@neryth/shared/mobile';
-import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
+import {
+  assertCurrentMobileContract,
+  MobileApiError,
+  MobileProtocolError,
+  MobileTransportError,
+} from '@/api/client';
 
-export { MobileLoginResponseSchema } from '@neryth/shared/mobile';
-export type { MobileLoginResponse } from '@neryth/shared/mobile';
+export { MobileLoginResponseSchema, MobileLoginV2ResponseSchema } from '@neryth/shared/mobile';
+export type { MobileLoginResponse, MobileLoginV2Response } from '@neryth/shared/mobile';
+
+function parsePublicProtocolBoundary<T>(schema: { parse(value: unknown): T }, value: unknown): T {
+  try { return schema.parse(value); } catch { throw new MobileProtocolError(); }
+}
 
 export class MobilePublicAuthGateway {
   constructor(
@@ -33,7 +46,8 @@ export class MobilePublicAuthGateway {
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
-          'x-neryth-mobile-protocol-version': '2',
+          'x-neryth-mobile-protocol-version': String(MOBILE_CURRENT_PROTOCOL_VERSION),
+          'x-neryth-mobile-contract-version': String(MOBILE_CURRENT_CONTRACT_VERSION),
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         ...(path.endsWith('/me') ? {} : { body: JSON.stringify(body) }),
@@ -43,6 +57,7 @@ export class MobilePublicAuthGateway {
     } finally {
       clearTimeout(timeout);
     }
+    assertCurrentMobileContract(response);
     let decoded: unknown;
     try { decoded = await response.json(); } catch { throw new MobileProtocolError(); }
     if (!response.ok) {
@@ -79,20 +94,27 @@ export class MobilePublicAuthGateway {
         generatedAt: new Date().toISOString(),
       },
     });
-    const parsed = MobileLoginResponseSchema.safeParse(decoded);
-    if (!parsed.success) throw new MobileApiError(403, 'MOBILE_PRIVACY_OR_LOGIN_UNAVAILABLE', 'Full mobile access was not granted', null);
-    return parsed.data;
+    return parsePublicProtocolBoundary(MobileLoginV2ResponseSchema, decoded);
   }
 
   async refresh(refreshToken: string) {
-    return MobileRefreshResponseSchema.parse(await this.request('/api/v1/mobile/auth/refresh', { refreshToken }));
+    return parsePublicProtocolBoundary(
+      MobileRefreshV2ResponseSchema,
+      await this.request('/api/v1/mobile/auth/refresh', { refreshToken }),
+    );
   }
 
-  me(accessToken: string): Promise<unknown> {
-    return this.request('/api/v1/mobile/me', undefined, accessToken);
+  async me(accessToken: string) {
+    return parsePublicProtocolBoundary(
+      MobileMeV2ResponseSchema,
+      await this.request('/api/v1/mobile/me', undefined, accessToken),
+    );
   }
 
-  bootstrap(accessToken: string): Promise<unknown> {
-    return this.request('/api/v1/mobile/bootstrap', {}, accessToken);
+  async bootstrap(accessToken: string) {
+    return parsePublicProtocolBoundary(
+      MobileBootstrapV2ResponseSchema,
+      await this.request('/api/v1/mobile/bootstrap', {}, accessToken),
+    );
   }
 }

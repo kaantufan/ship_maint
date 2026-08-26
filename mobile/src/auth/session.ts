@@ -1,20 +1,18 @@
 import {
-  MobileLoginResponseSchema,
-  MobileRefreshResponseSchema,
-  type MobileRefreshResponse,
+  MobileLoginV2ResponseSchema,
+  MobileRefreshV2ResponseSchema,
+  type MobileLoginV2Response,
+  type MobileRefreshV2Response,
 } from '@neryth/shared/mobile';
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
 
-function parseLoginTokenResponse(value: unknown): MobileRefreshResponse {
-  const refresh = MobileRefreshResponseSchema.safeParse(value);
-  if (refresh.success) return refresh.data;
-  const login = MobileLoginResponseSchema.parse(value);
-  return MobileRefreshResponseSchema.parse({
-    accessToken: login.accessToken,
-    refreshToken: login.refreshToken,
-    tokenType: login.tokenType,
-    expiresInSeconds: login.expiresInSeconds,
-  });
+type MobileSessionLoginResponse = Extract<MobileLoginV2Response, { outcome: 'SESSION' }>;
+type MobileSessionAccountAccess = MobileSessionLoginResponse['accountAccess'];
+
+function parseLoginSessionResponse(value: unknown): MobileSessionLoginResponse {
+  const parsed = MobileLoginV2ResponseSchema.parse(value);
+  if (parsed.outcome !== 'SESSION') throw new Error('MOBILE_LOGIN_SESSION_REQUIRED');
+  return parsed;
 }
 
 export type SessionState = 'ANONYMOUS' | 'AUTHENTICATED' | 'SIGN_IN_REQUIRED';
@@ -27,6 +25,9 @@ function isExplicitRefreshRejection(error: unknown): error is { status: number; 
 
 export class MemoryAccessSession {
   private accessToken: string | null = null;
+  private accountAccess: MobileSessionAccountAccess | null = null;
+  private accountAccessRevision: string | null = null;
+  private readonly authorityListeners = new Set<() => void>();
   private refreshFlight: Promise<string> | null = null;
   private secretMutation: Promise<void> = Promise.resolve();
   private generation = 0;
@@ -41,8 +42,35 @@ export class MemoryAccessSession {
 
   currentState(): SessionState { return this.state; }
   currentAccessToken(): string | null { return this.accessToken; }
+  currentAccountAccess(): MobileSessionAccountAccess | null { return this.accountAccess; }
+  currentAccountAccessRevision(): string | null { return this.accountAccessRevision; }
   captureGeneration(): number { return this.generation; }
   isGenerationCurrent(generation: number): boolean { return generation === this.generation; }
+  subscribeAuthority(listener: () => void): () => void {
+    this.authorityListeners.add(listener);
+    return () => this.authorityListeners.delete(listener);
+  }
+
+  private notifyAuthority(): void {
+    for (const listener of this.authorityListeners) {
+      try { listener(); } catch { /* A subscriber cannot roll back committed credentials. */ }
+    }
+  }
+
+  private clearAuthority(): void {
+    if (this.accountAccess === null && this.accountAccessRevision === null) return;
+    this.accountAccess = null;
+    this.accountAccessRevision = null;
+    this.notifyAuthority();
+  }
+
+  private publishAuthenticated(response: MobileRefreshV2Response): void {
+    this.accessToken = response.accessToken;
+    this.accountAccess = response.accountAccess;
+    this.accountAccessRevision = response.accountAccessRevision;
+    this.state = 'AUTHENTICATED';
+    this.notifyAuthority();
+  }
 
   private mutateSecret<T>(task: () => Promise<T>): Promise<T> {
     const mutation = this.secretMutation.then(task, task);
@@ -56,10 +84,18 @@ export class MemoryAccessSession {
     return scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
   }
 
-  async publishLogin(tokens: unknown): Promise<void> {
-    const parsed = parseLoginTokenResponse(tokens);
+  async publishLogin(tokens: MobileSessionLoginResponse): Promise<void> {
+    let parsed: MobileSessionLoginResponse;
+    try {
+      parsed = parseLoginSessionResponse(tokens);
+    } catch (cause) {
+      this.requireSignIn();
+      throw new Error('MOBILE_LOGIN_SESSION_INVALID', { cause });
+    }
     const generation = ++this.generation;
     this.accessToken = null;
+    this.state = 'SIGN_IN_REQUIRED';
+    this.clearAuthority();
     const name = await this.tokenSecretName();
     try {
       if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
@@ -69,8 +105,7 @@ export class MemoryAccessSession {
       throw new Error('REFRESH_TOKEN_COMMIT_FAILED', { cause });
     }
     if (generation !== this.generation) return;
-    this.accessToken = parsed.accessToken;
-    this.state = 'AUTHENTICATED';
+    this.publishAuthenticated(parsed);
   }
 
   async refresh(): Promise<string> {
@@ -87,7 +122,7 @@ export class MemoryAccessSession {
         if (isExplicitRefreshRejection(cause)) throw cause;
         throw new Error('REFRESH_AMBIGUOUS', { cause });
       }
-      const parsed = MobileRefreshResponseSchema.parse(response);
+      const parsed = MobileRefreshV2ResponseSchema.parse(response);
       try {
         if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
         await this.mutateSecret(() => this.secretStore.set(name, parsed.refreshToken, 'REFRESH_TOKEN'));
@@ -96,8 +131,7 @@ export class MemoryAccessSession {
         throw new Error('REFRESH_TOKEN_COMMIT_FAILED', { cause });
       }
       if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
-      this.accessToken = parsed.accessToken;
-      this.state = 'AUTHENTICATED';
+      this.publishAuthenticated(parsed);
       return parsed.accessToken;
     })().catch((error) => {
       if (generation === this.generation) this.requireSignIn();
@@ -117,6 +151,7 @@ export class MemoryAccessSession {
     this.generation += 1;
     this.accessToken = null;
     this.state = 'SIGN_IN_REQUIRED';
+    this.clearAuthority();
   }
 
   async logout(): Promise<void> {

@@ -6,12 +6,48 @@ import {
   parseBootstrapResponse,
   parseMobileMeResponse,
 } from '@/api/client';
+import { MobilePublicAuthGateway } from '@/runtime/authGateway';
 
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
   facilityId: '00000000-0000-4000-8000-000000000003',
 };
+
+const ACCOUNT_ACCESS_REVISION = 'a'.repeat(64);
+const fullAccess = {
+  state: 'ACTIVE' as const,
+  mode: 'FULL' as const,
+  dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+  support: { email: null, url: null },
+  checkoutEnabled: false as const,
+};
+const readOnlyAccess = {
+  ...fullAccess,
+  state: 'READ_ONLY_GRACE' as const,
+  mode: 'READ_ONLY' as const,
+  dates: { ...fullAccess.dates, readOnlyEndsAt: '2026-08-12T00:00:00.000Z' },
+};
+const blockedAccess = {
+  ...fullAccess,
+  state: 'SUSPENDED' as const,
+  mode: 'BLOCKED' as const,
+};
+
+function contractHeaders(contractVersion: string | null = '2'): Headers {
+  const headers = new Headers();
+  if (contractVersion !== null) headers.set('x-neryth-mobile-contract-version', contractVersion);
+  return headers;
+}
+
+function mobileResponse(body: unknown, contractVersion: string | null = '2', status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: contractHeaders(contractVersion),
+    json: async () => body,
+  } as unknown as Response;
+}
 
 const v1Batch = {
   protocolVersion: 1, schemaVersion: 1,
@@ -67,8 +103,151 @@ describe('mobile API schema boundary', () => {
     expect(() => new MobileApiClient(origin, session as never)).toThrow('HTTPS origin');
   });
 
-  it('validates shared Zod 3 contracts without composing them into local Zod 4 schemas', () => {
+  it('requires current protocol and contract headers on public auth requests and responses', async () => {
+    const workspace = { workspaceToken: 'workspace', expiresInSeconds: 300, next: 'CHALLENGE' };
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => mobileResponse(workspace));
+    const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+    await expect(gateway.discoverWorkspace('neryth')).resolves.toEqual(workspace);
+    const requestHeaders = new Headers(fetcher.mock.calls[0]?.[1]?.headers);
+    expect(requestHeaders.get('x-neryth-mobile-protocol-version')).toBe('2');
+    expect(requestHeaders.get('x-neryth-mobile-contract-version')).toBe('2');
+
+    for (const responseContract of [null, '1', '02']) {
+      const invalidGateway = new MobilePublicAuthGateway(
+        'https://api.neryth.test',
+        jest.fn(async () => mobileResponse(workspace, responseContract)) as typeof fetch,
+      );
+      await expect(invalidGateway.discoverWorkspace('neryth')).rejects.toBeInstanceOf(MobileProtocolError);
+    }
+  });
+
+  it('parses every public session response through the strict v2 outcome schemas', async () => {
+    const meV2 = { ...value, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION };
+    const responses = [
+      {
+        outcome: 'SESSION', accessToken: 'access-ro', refreshToken: 'refresh-ro', tokenType: 'Bearer',
+        expiresInSeconds: 900, deviceId: ids.facilityId,
+        deviceSessionId: '00000000-0000-4000-8000-000000000004', integrityVerification: 'METADATA_ONLY',
+        accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+      },
+      { outcome: 'RESTRICTED', accountAccess: blockedAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION },
+      {
+        outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy', tokenType: 'Bearer',
+        expiresInSeconds: 900, access: 'PRIVACY_STATUS_ONLY',
+      },
+      {
+        accessToken: 'access-refresh', refreshToken: 'refresh-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+        accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+      },
+      meV2,
+      { ...meV2, leases: [] },
+    ];
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => mobileResponse(responses.shift()));
+    const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+    const credentials = { challengeToken: 'challenge', identifier: 'tech@example.com', password: 'secret' };
+
+    await expect(gateway.login(credentials)).resolves.toMatchObject({ outcome: 'SESSION', accountAccess: readOnlyAccess });
+    await expect(gateway.login(credentials)).resolves.toMatchObject({ outcome: 'RESTRICTED', accountAccess: blockedAccess });
+    await expect(gateway.login(credentials)).resolves.toMatchObject({ outcome: 'PRIVACY_ONLY' });
+    await expect(gateway.refresh('refresh-ro')).resolves.toMatchObject({ accountAccess: readOnlyAccess });
+    await expect(gateway.me('access-ro')).resolves.toEqual(meV2);
+    await expect(gateway.bootstrap('access-ro')).resolves.toEqual({ ...meV2, leases: [] });
+    for (const [, init] of fetcher.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-neryth-mobile-protocol-version')).toBe('2');
+      expect(headers.get('x-neryth-mobile-contract-version')).toBe('2');
+    }
+  });
+
+  it('rejects missing v2 authority fields instead of falling back to legacy session parsers', async () => {
+    const legacyLogin = {
+      accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      deviceId: ids.facilityId, deviceSessionId: '00000000-0000-4000-8000-000000000004',
+      integrityVerification: 'METADATA_ONLY',
+    };
+    const legacyRefresh = {
+      accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+    };
+    const fetcher = jest.fn(async () => mobileResponse(legacyLogin));
+    const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+    await expect(gateway.login({ challengeToken: 'challenge', identifier: 'tech', password: 'secret' }))
+      .rejects.toBeInstanceOf(MobileProtocolError);
+    fetcher.mockImplementationOnce(async () => mobileResponse(legacyRefresh));
+    await expect(gateway.refresh('refresh')).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
+  it('requires contract v2 on authenticated requests and every response boundary', async () => {
+    const receipt = {
+      protocolVersion: 2, schemaVersion: 1,
+      batchId: '00000000-0000-4000-8000-000000000009', status: 'ACCEPTED', operations: [],
+    };
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => mobileResponse(receipt));
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+    await expect(client.pollBatch(receipt.batchId)).resolves.toEqual(receipt);
+    const requestHeaders = new Headers(fetcher.mock.calls[0]?.[1]?.headers);
+    expect(requestHeaders.get('x-neryth-mobile-protocol-version')).toBe('2');
+    expect(requestHeaders.get('x-neryth-mobile-contract-version')).toBe('2');
+
+    for (const responseContract of [null, '1', '02']) {
+      const invalidClient = new MobileApiClient(
+        'https://api.neryth.test',
+        session as never,
+        jest.fn(async () => mobileResponse(receipt, responseContract)) as typeof fetch,
+      );
+      await expect(invalidClient.pollBatch(receipt.batchId)).rejects.toBeInstanceOf(MobileProtocolError);
+    }
+
+    const accessTokenAfterUnauthorized = jest.fn();
+    const invalidUnauthorizedClient = new MobileApiClient(
+      'https://api.neryth.test',
+      { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized } as never,
+      jest.fn(async () => mobileResponse({}, null, 401)) as typeof fetch,
+    );
+    await expect(invalidUnauthorizedClient.pollBatch(receipt.batchId)).rejects.toBeInstanceOf(MobileProtocolError);
+    expect(accessTokenAfterUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('parses me, bootstrap and lease responses only through strict v2 schemas', async () => {
+    const meV2 = { ...value, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION };
+    const lease = {
+      protocolVersion: 2, schemaVersion: 1,
+      leaseId: '00000000-0000-4000-8000-000000000004',
+      deviceId: '00000000-0000-4000-8000-000000000005',
+      companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId,
+      authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z', expiresAt: '2026-08-12T00:00:00.000Z',
+      allowedOperationTypes: ['WORK_ORDER_START'],
+    };
+    const leaseV2 = {
+      lease, leaseToken: 'signed-lease', authorizationRevision: 'fingerprint',
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    };
+    const responses = [meV2, { ...meV2, leases: [leaseV2] }, leaseV2];
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const fetcher = jest.fn(async () => mobileResponse(responses.shift()));
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+    await expect(client.me()).resolves.toEqual(meV2);
+    await expect(client.bootstrap()).resolves.toEqual({ ...meV2, leases: [leaseV2] });
+    await expect(client.refreshLease(ids.facilityId)).resolves.toEqual(leaseV2);
+
+    for (const [invalidBody, invoke] of [
+      [{ ...meV2, accountAccessRevision: undefined }, (invalidClient: MobileApiClient) => invalidClient.me()],
+      [{ ...meV2, accountAccessRevision: undefined, leases: [] }, (invalidClient: MobileApiClient) => invalidClient.bootstrap()],
+      [{ ...leaseV2, accountAccessRevision: undefined }, (invalidClient: MobileApiClient) => invalidClient.refreshLease(ids.facilityId)],
+    ] as const) {
+      const invalidClient = new MobileApiClient(
+        'https://api.neryth.test', session as never,
+        jest.fn(async () => mobileResponse(invalidBody)) as typeof fetch,
+      );
+      await expect(invoke(invalidClient)).rejects.toBeInstanceOf(MobileProtocolError);
+    }
+  });
+
+  it('keeps the strict legacy me parser as a separate compatibility boundary', () => {
     expect(parseMobileMeResponse(value).principal.role).toBe('TECHNICIAN');
+    expect(() => parseMobileMeResponse({
+      ...value, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    })).toThrow(MobileProtocolError);
     expect(() => parseMobileMeResponse({ ...value, principal: { ...value.principal, companyId: 'foreign' } })).toThrow();
     expect(() => parseMobileMeResponse({
       ...value, principal: { ...value.principal, protocolVersion: 999 },
@@ -90,7 +269,7 @@ describe('mobile API schema boundary', () => {
     expect(() => parseMobileMeResponse({ ...value, facilities: [] })).toThrow(MobileProtocolError);
   });
 
-  it('separates bootstrap leases before applying the strict /me boundary', () => {
+  it('keeps the strict legacy bootstrap parser as a separate compatibility boundary', () => {
     const lease = {
       protocolVersion: 2, schemaVersion: 1,
       leaseId: '00000000-0000-4000-8000-000000000004',
@@ -105,11 +284,17 @@ describe('mobile API schema boundary', () => {
     });
     expect(parsed.leases[0]?.lease.deviceId).toBe(lease.deviceId);
     expect(parseMobileMeResponse(value)).not.toHaveProperty('leases');
+    expect(() => parseBootstrapResponse({
+      ...value,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+      leases: [],
+    })).toThrow(MobileProtocolError);
   });
 
   it('classifies a malformed 2xx receipt as a protocol failure rather than transport retry', async () => {
     const response = {
-      ok: true, status: 200, headers: { get: () => null },
+      ok: true, status: 200, headers: contractHeaders(),
       json: async () => ({
         protocolVersion: 2, schemaVersion: 1,
         batchId: '00000000-0000-4000-8000-000000000009',
@@ -126,7 +311,7 @@ describe('mobile API schema boundary', () => {
 
   it('rejects a syntactically valid response from unsupported schema version 999', async () => {
     const response = {
-      ok: true, status: 200, headers: { get: () => null },
+      ok: true, status: 200, headers: contractHeaders(),
       json: async () => ({
         protocolVersion: 2, schemaVersion: 999,
         batchId: '00000000-0000-4000-8000-000000000009', status: 'ACCEPTED', operations: [],
@@ -140,7 +325,7 @@ describe('mobile API schema boundary', () => {
 
   it('rejects a syntactically valid response from unsupported protocol version 999', async () => {
     const response = {
-      ok: true, status: 200, headers: { get: () => null },
+      ok: true, status: 200, headers: contractHeaders(),
       json: async () => ({
         protocolVersion: 999, schemaVersion: 1,
         batchId: '00000000-0000-4000-8000-000000000009', status: 'ACCEPTED', operations: [],
@@ -182,7 +367,7 @@ describe('mobile API schema boundary', () => {
     jest.useFakeTimers();
     try {
       const response = {
-        ok: true, status: 200, headers: { get: () => null }, json: () => new Promise<unknown>(() => undefined),
+        ok: true, status: 200, headers: contractHeaders(), json: () => new Promise<unknown>(() => undefined),
       } as unknown as Response;
       const fetcher = jest.fn(async () => response);
       const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
@@ -199,7 +384,7 @@ describe('mobile API schema boundary', () => {
   it('keeps caller cancellation active while a resolved response body hangs', async () => {
     const caller = new AbortController();
     const response = {
-      ok: true, status: 200, headers: { get: () => null }, json: () => new Promise<unknown>(() => undefined),
+      ok: true, status: 200, headers: contractHeaders(), json: () => new Promise<unknown>(() => undefined),
     } as unknown as Response;
     const fetcher = jest.fn(async () => response);
     const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
@@ -213,7 +398,7 @@ describe('mobile API schema boundary', () => {
     jest.useFakeTimers();
     try {
       const unauthorized = {
-        ok: false, status: 401, headers: { get: () => null }, json: async () => ({}),
+        ok: false, status: 401, headers: contractHeaders(), json: async () => ({}),
       } as unknown as Response;
       const session = {
         currentAccessToken: () => 'expired-access',
@@ -234,9 +419,9 @@ describe('mobile API schema boundary', () => {
 
   it('uses the exact replacement token for its one 401 retry without protocol ambiguity', async () => {
     const responses = [{
-      ok: false, status: 401, headers: { get: () => null }, json: async () => ({}),
+      ok: false, status: 401, headers: contractHeaders(), json: async () => ({}),
     }, {
-      ok: true, status: 200, headers: { get: () => null }, json: async () => ({
+      ok: true, status: 200, headers: contractHeaders(), json: async () => ({
         protocolVersion: 1, schemaVersion: 1, batchId: v1Batch.batchId, status: 'ACCEPTED', operations: [],
       }),
     }] as unknown as Response[];
@@ -250,9 +435,10 @@ describe('mobile API schema boundary', () => {
     expect(fetcher.mock.calls.map(([, init]) => ({
       authorization: new Headers(init?.headers).get('authorization'),
       protocol: new Headers(init?.headers).get('x-neryth-mobile-protocol-version'),
+      contract: new Headers(init?.headers).get('x-neryth-mobile-contract-version'),
     }))).toEqual([
-      { authorization: 'Bearer expired-access', protocol: '1' },
-      { authorization: 'Bearer replacement-access', protocol: '1' },
+      { authorization: 'Bearer expired-access', protocol: '1', contract: '2' },
+      { authorization: 'Bearer replacement-access', protocol: '1', contract: '2' },
     ]);
   });
 
@@ -264,7 +450,7 @@ describe('mobile API schema boundary', () => {
       let resolveBody!: (body: unknown) => void;
       const body = new Promise<unknown>((resolve) => { resolveBody = resolve; });
       const response = {
-        ok: true, status: 200, headers: { get: () => null }, json: () => body,
+        ok: true, status: 200, headers: contractHeaders(), json: () => body,
       } as unknown as Response;
       const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
       const client = new MobileApiClient('https://api.neryth.test', session as never, jest.fn(async () => response));
@@ -283,7 +469,7 @@ describe('mobile API schema boundary', () => {
 
   it('negotiates a protocol-1 batch without conflicting header or response versions', async () => {
     const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
-      ok: true, status: 202, headers: { get: () => null },
+      ok: true, status: 202, headers: contractHeaders(),
       json: async () => ({
         protocolVersion: 1, schemaVersion: 1, batchId: v1Batch.batchId, status: 'ACCEPTED', operations: [],
       }),
@@ -293,6 +479,7 @@ describe('mobile API schema boundary', () => {
     const exactDurableWire = `  ${JSON.stringify(v1Batch)}\n`;
     await expect(client.submitBatchWire(exactDurableWire)).resolves.toMatchObject({ protocolVersion: 1 });
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('x-neryth-mobile-protocol-version')).toBe('1');
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('x-neryth-mobile-contract-version')).toBe('2');
     expect(fetcher.mock.calls[0]?.[1]?.body).toBe(exactDurableWire);
   });
 
@@ -311,7 +498,7 @@ describe('mobile API schema boundary', () => {
     const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
       ok: true,
       status: 200,
-      headers: { get: () => null },
+      headers: contractHeaders(),
       json: async () => ({
         operationId,
         action: 'CORRECT',
@@ -346,7 +533,7 @@ describe('mobile API schema boundary', () => {
       { attachmentId, state: 'AVAILABLE', scannerStatus: 'PENDING', available: true },
     ];
     const fetcher = jest.fn(async () => ({
-      ok: true, status: 200, headers: { get: () => null }, json: async () => bodies.shift(),
+      ok: true, status: 200, headers: contractHeaders(), json: async () => bodies.shift(),
     } as unknown as Response));
     const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
     const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
@@ -370,7 +557,7 @@ describe('mobile API schema boundary', () => {
       protocolVersion: 1, schemaVersion: 1, cursor: 'opaque-next', nextCursor: 'opaque-next', changes: [],
     }];
     const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
-      ok: true, status: 200, headers: { get: () => null }, json: async () => pages.shift(),
+      ok: true, status: 200, headers: contractHeaders(), json: async () => pages.shift(),
     } as unknown as Response));
     const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
     const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch, 15_000, 1);
@@ -381,5 +568,7 @@ describe('mobile API schema boundary', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-neryth-mobile-protocol-version')))
       .toEqual(['1', '1']);
+    expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-neryth-mobile-contract-version')))
+      .toEqual(['2', '2']);
   });
 });

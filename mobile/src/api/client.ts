@@ -1,4 +1,5 @@
 import {
+  MOBILE_CURRENT_CONTRACT_VERSION,
   MOBILE_CURRENT_PROTOCOL_VERSION,
   MOBILE_MINIMUM_PROTOCOL_VERSION,
   MOBILE_SCHEMA_VERSION,
@@ -12,6 +13,7 @@ import {
   MobileAttachmentInitRequestSchema,
   MobileAttachmentInitResponseSchema,
   MobileBootstrapResponseSchema,
+  MobileBootstrapV2ResponseSchema,
   MobileChangePageSchema,
   MobileContextualQrRequestSchema,
   MobileDeepLinkAuthorizationRequestSchema,
@@ -23,7 +25,9 @@ import {
   MobileFieldRequestSchema,
   MobileInboxResponseSchema,
   MobileLeaseResponseSchema,
+  MobileLeaseV2ResponseSchema,
   MobileMeResponseSchema,
+  MobileMeV2ResponseSchema,
   MobileOperationalProjectionSchema,
   MobilePrincipalSnapshotSchema,
   MobilePushRegistrationResponseSchema,
@@ -52,7 +56,7 @@ import type { MemoryAccessSession } from '@/auth/session';
 
 export { MobileMeResponseSchema } from '@neryth/shared/mobile';
 
-export { MOBILE_CURRENT_PROTOCOL_VERSION, MOBILE_MINIMUM_PROTOCOL_VERSION };
+export { MOBILE_CURRENT_CONTRACT_VERSION, MOBILE_CURRENT_PROTOCOL_VERSION, MOBILE_MINIMUM_PROTOCOL_VERSION };
 export const MOBILE_SUPPORTED_SCHEMA_VERSION = MOBILE_SCHEMA_VERSION;
 export const MOBILE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -122,6 +126,31 @@ function parseLeaseResponse(value: unknown, expectedProtocolVersion?: number) {
   });
 }
 
+function parseLeaseV2Response(value: unknown, expectedProtocolVersion: number) {
+  return parseProtocolBoundary(() => {
+    const parsed = MobileLeaseV2ResponseSchema.parse(value);
+    assertSupportedVersion(parsed.lease, expectedProtocolVersion);
+    return parsed;
+  });
+}
+
+function parseMobileMeV2Response(value: unknown, expectedProtocolVersion: number) {
+  return parseProtocolBoundary(() => {
+    const parsed = MobileMeV2ResponseSchema.parse(value);
+    assertSupportedVersion(parsed.principal, expectedProtocolVersion);
+    return parsed;
+  });
+}
+
+function parseBootstrapV2Response(value: unknown, expectedProtocolVersion: number) {
+  return parseProtocolBoundary(() => {
+    const parsed = MobileBootstrapV2ResponseSchema.parse(value);
+    assertSupportedVersion(parsed.principal, expectedProtocolVersion);
+    for (const lease of parsed.leases) assertSupportedVersion(lease.lease, expectedProtocolVersion);
+    return parsed;
+  });
+}
+
 export function parseBootstrapResponse(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
     const parsed = MobileBootstrapResponseSchema.parse(value);
@@ -169,6 +198,12 @@ export class MobileRequestAbortedError extends Error {
   constructor() {
     super('Mobile API request was cancelled');
     this.name = 'MobileRequestAbortedError';
+  }
+}
+
+export function assertCurrentMobileContract(response: Response): void {
+  if (response.headers.get('x-neryth-mobile-contract-version') !== String(MOBILE_CURRENT_CONTRACT_VERSION)) {
+    throw new MobileProtocolError();
   }
 }
 
@@ -241,6 +276,7 @@ export class MobileApiClient {
           'Content-Type': 'application/json',
           ...init.headers,
           'x-neryth-mobile-protocol-version': String(requestProtocolVersion),
+          'x-neryth-mobile-contract-version': String(MOBILE_CURRENT_CONTRACT_VERSION),
           Authorization: `Bearer ${accessToken}`,
         },
       });
@@ -248,6 +284,7 @@ export class MobileApiClient {
       if (signal.aborted) throw signal.reason ?? error;
       throw new MobileTransportError();
     }
+    assertCurrentMobileContract(response);
     if (response.status === 401 && retry) {
       const replacement = await this.session.accessTokenAfterUnauthorized(accessToken);
       if (signal.aborted) throw signal.reason;
@@ -282,20 +319,20 @@ export class MobileApiClient {
 
   async me(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
-      parseMobileMeResponse(
+      parseMobileMeV2Response(
         (await this.request('/api/v1/mobile/me', { method: 'GET' }, deadlineSignal)).body,
         this.protocolVersion,
       ));
   }
   async bootstrap(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
-      parseBootstrapResponse((await this.request(
+      parseBootstrapV2Response((await this.request(
         '/api/v1/mobile/bootstrap', { method: 'POST', body: '{}' }, deadlineSignal,
       )).body, this.protocolVersion));
   }
   async refreshLease(facilityId: string, requestedDays?: number, signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
-      parseLeaseResponse((await this.request('/api/v1/mobile/offline-lease/refresh', {
+      parseLeaseV2Response((await this.request('/api/v1/mobile/offline-lease/refresh', {
         method: 'POST',
         body: JSON.stringify({ facilityId, ...(requestedDays === undefined ? {} : { requestedDays }) }),
       }, deadlineSignal)).body, this.protocolVersion));
