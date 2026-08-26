@@ -628,8 +628,10 @@ describe('mobile token session', () => {
       serverLogout: async () => { throw new Error('offline'); }, lockVault, clearQueryScope,
       evidenceLifecycle: pendingEvidenceLifecycle,
     });
-    await expect(coordinator.logout()).resolves.toEqual({
-      serverRevoked: false, localClosed: true, pendingPreserved: true, errorCode: 'SERVER_LOGOUT_UNCONFIRMED',
+    await expect(coordinator.logout()).resolves.toMatchObject({
+      serverConfirmed: false, serverUnconfirmed: true,
+      localClosed: true, pendingPreserved: true, errorCode: 'SERVER_LOGOUT_UNCONFIRMED',
+      steps: { server: { status: 'REJECTED', errorCode: 'SERVER_LOGOUT_UNCONFIRMED' } },
     });
     expect(session.currentAccessToken()).toBeNull();
     expect(signingKey.destroy).toHaveBeenCalledTimes(1);
@@ -656,7 +658,8 @@ describe('mobile token session', () => {
       serverLogout: jest.fn(), clearQueryScope: async () => { throw new Error('query cache failed'); }, lockVault, evidenceLifecycle: evidenceLifecycle(),
     });
     await expect(coordinator.logout()).resolves.toMatchObject({
-      serverRevoked: true, localClosed: false, pendingPreserved: true, errorCode: 'QUERY_SCOPE_CLEAR_FAILED',
+      serverConfirmed: true, serverUnconfirmed: false,
+      localClosed: false, pendingPreserved: true, errorCode: 'QUERY_SCOPE_CLEAR_FAILED',
     });
     expect(lockVault).toHaveBeenCalledTimes(1);
     expect(session.currentAccessToken()).toBeNull();
@@ -702,8 +705,10 @@ describe('mobile token session', () => {
       evidenceLifecycle: evidenceLifecycle(),
       serverLogoutTimeoutMs: 5,
     });
-    await expect(coordinator.logout()).resolves.toEqual({
-      serverRevoked: false, localClosed: true, pendingPreserved: true, errorCode: 'SERVER_LOGOUT_TIMEOUT',
+    await expect(coordinator.logout()).resolves.toMatchObject({
+      serverConfirmed: false, serverUnconfirmed: true,
+      localClosed: true, pendingPreserved: true, errorCode: 'SERVER_LOGOUT_TIMEOUT',
+      steps: { server: { status: 'TIMED_OUT', errorCode: 'SERVER_LOGOUT_TIMEOUT' } },
     });
     expect(lockVault).toHaveBeenCalledTimes(1);
   });
