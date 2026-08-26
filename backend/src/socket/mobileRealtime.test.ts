@@ -543,6 +543,34 @@ describe('mobile realtime namespace', () => {
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
     });
 
+    it('revokes only once when refresh room reauthorization loses live authority', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        h.fieldService.assertRealtimeEnabled
+            .mockResolvedValueOnce(principal())
+            .mockRejectedValueOnce(new Error('authority unavailable'));
+        const acknowledge = vi.fn();
+
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, acknowledge);
+
+        expect(acknowledge).toHaveBeenCalledOnce();
+        expect(acknowledge).toHaveBeenCalledWith(expect.objectContaining({
+            error: { code: 'MOBILE_REALTIME_UNAUTHORIZED', message: expect.any(String) },
+        }));
+        expect(candidate.emit).toHaveBeenCalledTimes(1);
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'authorization-changed' });
+        expect(candidate.disconnect).toHaveBeenCalledTimes(1);
+        expect(candidate.disconnect).toHaveBeenCalledWith(true);
+        expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
+    });
+
     it('fails closed and removes a stale room before direct record-room publish', async () => {
         const h = harness();
         const candidate = socket();

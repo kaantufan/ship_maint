@@ -323,7 +323,9 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                     acknowledge({ ok: true, expiresAt: new Date(auth.claims.exp * 1_000).toISOString() });
                 } catch {
                     acknowledge(canonicalError('MOBILE_REALTIME_UNAUTHORIZED', 'Mobile realtime authorization is no longer valid'));
-                    revoke(socket, 'authorization-changed');
+                    if (socketStates.get(socket) === state && !socketIsDisconnected(socket)) {
+                        revoke(socket, 'authorization-changed');
+                    }
                 }
             });
 
