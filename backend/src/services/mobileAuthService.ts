@@ -145,11 +145,6 @@ function assertIntegritySignals(value: unknown): asserts value is MobileIntegrit
     ) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
 }
 
-async function padPublicResponse(startedAt: number, minimumMs: number): Promise<void> {
-    const remaining = minimumMs - (Date.now() - startedAt);
-    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
-}
-
 const userAuthenticationSelect = {
     ...USER_AUTHORIZATION_STATE_SELECT,
     name: true,
@@ -165,6 +160,7 @@ const userAuthenticationSelect = {
             features: true,
             subscription: {
                 select: {
+                    id: true,
                     companyId: true,
                     status: true,
                     source: true,
@@ -178,7 +174,9 @@ const userAuthenticationSelect = {
             },
             selfServiceEnrollment: {
                 select: {
+                    id: true,
                     companyId: true,
+                    subscriptionId: true,
                     status: true,
                     ownerUserId: true,
                     verifiedAt: true,
@@ -214,6 +212,8 @@ type MobileAuthDependencies = {
     tokenSecret: string;
     challengeStore?: MobileChallengeStore;
     minimumPublicLatencyMs?: number;
+    monotonicNowMs?: () => number;
+    delay?: (milliseconds: number) => Promise<void>;
     now?: () => Date;
     checkAccountLock: typeof authService.checkAccountLock;
     recordLoginAttempt: typeof authService.recordLoginAttempt;
@@ -224,7 +224,19 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
     const challenges = dependencies.challengeStore ?? mobileChallengeStore;
     const now = dependencies.now ?? (() => new Date());
     const minimumPublicLatencyMs = dependencies.minimumPublicLatencyMs ?? PUBLIC_MIN_LATENCY_MS;
+    const monotonicNowMs = dependencies.monotonicNowMs ?? (() => {
+        const [seconds, nanoseconds] = process.hrtime();
+        return (seconds * 1_000) + (nanoseconds / 1_000_000);
+    });
+    const delay = dependencies.delay ?? ((milliseconds: number) => new Promise<void>((resolve) => {
+        setTimeout(resolve, milliseconds);
+    }));
     const pushEncryptionKey = crypto.createHash('sha256').update(`neryth-mobile-push-token:${dependencies.tokenSecret}`).digest();
+
+    async function padPublicResponse(startedAt: number): Promise<void> {
+        const remaining = minimumPublicLatencyMs - (monotonicNowMs() - startedAt);
+        if (remaining > 0) await delay(remaining);
+    }
 
     function encryptPushToken(value: string): string {
         const iv = crypto.randomBytes(12);
@@ -297,6 +309,76 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         `);
     }
 
+    function assertAuthoritativeGraphLocked(rows: Array<{ id: string }>, expectedId: string): void {
+        if (rows.length !== 1 || rows[0]?.id !== expectedId) {
+            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+        }
+    }
+
+    async function lockMobileLoginGraph(db: MobileDataClient, user: MobileUser): Promise<void> {
+        const company = user.company;
+        if (!company) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+        const enrollment = company.selfServiceEnrollment;
+        const subscription = company.subscription;
+        if (enrollment) {
+            if (!subscription
+                || enrollment.companyId !== company.id
+                || enrollment.subscriptionId !== subscription.id
+                || subscription.companyId !== company.id) {
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
+            const locked = await db.$queryRaw(Prisma.sql`
+                SELECT enrollment."id"
+                FROM "self_service_enrollments" AS enrollment
+                JOIN "subscriptions" AS subscription
+                  ON subscription."id" = enrollment."subscriptionId"
+                 AND subscription."companyId" = enrollment."companyId"
+                JOIN "companies" AS company
+                  ON company."id" = enrollment."companyId"
+                JOIN "users" AS owner_user
+                  ON owner_user."id" = enrollment."ownerUserId"
+                 AND owner_user."companyId" = enrollment."companyId"
+                JOIN "users" AS principal_user
+                  ON principal_user."companyId" = enrollment."companyId"
+                WHERE enrollment."id" = ${enrollment.id}
+                  AND enrollment."companyId" = ${company.id}
+                  AND principal_user."id" = ${user.id}
+                FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user
+            `) as Array<{ id: string }>;
+            assertAuthoritativeGraphLocked(locked, enrollment.id);
+            return;
+        }
+        if (subscription) {
+            if (subscription.companyId !== company.id) {
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
+            const locked = await db.$queryRaw(Prisma.sql`
+                SELECT subscription."id"
+                FROM "subscriptions" AS subscription
+                JOIN "companies" AS company
+                  ON company."id" = subscription."companyId"
+                JOIN "users" AS principal_user
+                  ON principal_user."companyId" = subscription."companyId"
+                WHERE subscription."id" = ${subscription.id}
+                  AND subscription."companyId" = ${company.id}
+                  AND principal_user."id" = ${user.id}
+                FOR UPDATE OF subscription, company, principal_user
+            `) as Array<{ id: string }>;
+            assertAuthoritativeGraphLocked(locked, subscription.id);
+            return;
+        }
+        const locked = await db.$queryRaw(Prisma.sql`
+            SELECT company."id"
+            FROM "companies" AS company
+            JOIN "users" AS principal_user
+              ON principal_user."companyId" = company."id"
+            WHERE company."id" = ${company.id}
+              AND principal_user."id" = ${user.id}
+            FOR UPDATE OF company, principal_user
+        `) as Array<{ id: string }>;
+        assertAuthoritativeGraphLocked(locked, company.id);
+    }
+
     function assertMobileAccessEnabled(user: Pick<MobileUser, 'company'> | null): void {
         if (featureEnabled(user, 'mobileAccessDisabled')) throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled');
     }
@@ -320,10 +402,10 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
     }
 
     async function discoverWorkspace(workspace: string) {
-        const startedAt = Date.now();
+        const startedAt = monotonicNowMs();
         const normalized = workspace.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
         if (normalized.length < 2 || normalized.length > 255 || !/^[a-z0-9.-]+$/.test(normalized)) {
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', 'Workspace is invalid');
         }
         let company: {
@@ -343,12 +425,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         // deliberately evaluated only after credential and integrity proof.
         const eligible = Boolean(company);
         const workspaceToken = tokenService.issueWorkspaceToken(company?.id ?? crypto.randomUUID(), eligible, Math.floor(now().getTime() / 1_000));
-        await padPublicResponse(startedAt, minimumPublicLatencyMs);
+        await padPublicResponse(startedAt);
         return { workspaceToken, expiresInSeconds: 300, next: 'CHALLENGE' as const };
     }
 
     async function issueChallenge(input: { workspaceToken: string; identifier: string; installationId: string; deviceName: string; platform: 'IOS' | 'ANDROID'; osVersion?: string; appVersion?: string; publicKey?: string }) {
-        const startedAt = Date.now();
+        const startedAt = monotonicNowMs();
         assertUuid(input.installationId, 'installationId');
         const identifier = normalizeIdentifier(input.identifier);
         if (identifier.length < 2 || identifier.length > 320 || input.deviceName.length < 1 || input.deviceName.length > 160) throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', 'Mobile challenge request is invalid');
@@ -359,7 +441,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         try {
             workspace = tokenService.verifyWorkspaceToken(input.workspaceToken, Math.floor(now().getTime() / 1_000));
         } catch {
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
         const challenge = crypto.randomBytes(32).toString('base64url');
@@ -386,17 +468,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 osVersion: input.osVersion ?? null, appVersion: input.appVersion ?? null, publicKey: input.publicKey ?? null,
             }, Math.floor(now().getTime() / 1_000));
         } catch (error) {
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             if (!(error instanceof MobileTokenError)) throw error;
             throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', 'Mobile challenge request is invalid');
         }
         try {
             await challenges.store(deviceId, { deviceId, challengeDigest });
         } catch {
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw new MobileApiError(503, 'MOBILE_AUTH_UNAVAILABLE', 'Mobile authentication is unavailable');
         }
-        await padPublicResponse(startedAt, minimumPublicLatencyMs);
+        await padPublicResponse(startedAt);
         return { challenge, challengeToken, expiresInSeconds: 120, integrityVerification: 'METADATA_ONLY' as const };
     }
 
@@ -406,7 +488,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         contractVersion = MOBILE_MINIMUM_CONTRACT_VERSION,
     ): Promise<MobileLoginResponse | MobilePrivacyLoginResponse | MobileLoginV2Response> {
         assertLoginContractVersion(contractVersion);
-        const startedAt = Date.now();
+        const startedAt = monotonicNowMs();
         const identifier = normalizeIdentifier(input.identifier);
         let challenge: ReturnType<typeof tokenService.verifyChallengeToken> | null = null;
         try { challenge = tokenService.verifyChallengeToken(input.challengeToken, Math.floor(now().getTime() / 1_000)); } catch { /* dummy bcrypt below */ }
@@ -417,12 +499,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 lock = await dependencies.checkAccountLock(lockKey, challenge.companyId);
             } catch {
                 await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
-                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                await padPublicResponse(startedAt);
                 throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             }
             if (lock.locked) {
                 await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
-                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                await padPublicResponse(startedAt);
                 throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             }
         }
@@ -430,6 +512,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         if (challenge) {
             try { record = await challenges.consume(challenge.deviceId); } catch {
                 await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
+                await padPublicResponse(startedAt);
                 throw new MobileApiError(503, 'MOBILE_AUTH_UNAVAILABLE', 'Mobile authentication is unavailable');
             }
         }
@@ -446,7 +529,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         try { assertIntegritySignals(input.integritySignals); } catch { integritySignalsValid = false; }
         if (!challenge || !record || !db || !user || !passwordMatches || !integritySignalsValid) {
             if (challenge?.eligible) await recordLoginAttemptSafely(lockKey, context, false, challenge.companyId);
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
         if (user.mobileDeletionRequestedAt) {
@@ -482,11 +565,11 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 return token;
             }).catch(async (error: unknown) => {
                 await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
-                await padPublicResponse(startedAt, minimumPublicLatencyMs);
+                await padPublicResponse(startedAt);
                 throw error;
             });
             await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             const privacyResponse: MobilePrivacyLoginResponse = {
                 privacyStatusToken,
                 tokenType: 'Bearer' as const,
@@ -502,12 +585,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             accountAccess = accountAccessFor(user);
         } catch {
             await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
         if (accountAccess.mode !== 'FULL') {
             await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
                 return { outcome: 'RESTRICTED', accountAccess };
             }
@@ -515,7 +598,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
         try { assertMobileAccessEnabled(user); } catch (error) {
             await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw error;
         }
         const sessionId = crypto.randomUUID();
@@ -523,7 +606,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const nowSeconds = Math.floor(now().getTime() / 1_000);
         const activated = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
-            await lockMobilePrincipal(tenantTx, user.companyId, user.id);
+            await lockMobileLoginGraph(tenantTx, user);
             const transactionUser = await currentUser(tenantTx, user.id);
             if (!transactionUser || !safeEqual(transactionUser.passwordHash, user.passwordHash)) {
                 throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
@@ -562,11 +645,11 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             return { kind: 'SESSION' as const, deviceId: device.id, accessToken, refreshToken, accountAccess: transactionAccountAccess };
         }).catch(async (error: unknown) => {
             await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
-            await padPublicResponse(startedAt, minimumPublicLatencyMs);
+            await padPublicResponse(startedAt);
             throw error;
         });
         await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
-        await padPublicResponse(startedAt, minimumPublicLatencyMs);
+        await padPublicResponse(startedAt);
         if (activated.kind === 'RESTRICTED') {
             if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
                 return { outcome: 'RESTRICTED', accountAccess: activated.accountAccess };

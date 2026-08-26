@@ -7,6 +7,8 @@ import { createMobileAuthService, MobileApiError, type MobileAuthContext, type M
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
 const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
+const SUBSCRIPTION_ID = '00000000-0000-4000-8000-000000000006';
+const ENROLLMENT_ID = '00000000-0000-4000-8000-000000000007';
 const SECRET = 'mobile-auth-test-secret-that-is-long-enough-for-safe-contracts';
 const NOW = new Date('2026-08-12T10:00:00.000Z');
 
@@ -36,6 +38,7 @@ function user(passwordHash: string) {
             subscriptionStartDate: null, subscriptionEndDate: null, trialEndsAt: null,
             supportEmail: 'support@neryth.com', supportUrl: 'https://app.neryth.com/support', features: {},
             subscription: {
+                id: SUBSCRIPTION_ID,
                 companyId: COMPANY_ID,
                 status: 'ACTIVE', source: 'ADMIN', trialStartedAt: null, trialEndsAt: null,
                 readOnlyEndsAt: null, currentPeriodEnd: null, canceledAt: null, endedAt: null,
@@ -51,7 +54,8 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
     const trialStartedAt = new Date(state === 'TRIAL' ? '2026-08-01T00:00:00.000Z' : '2026-07-11T00:00:00.000Z');
     const trialEndsAt = new Date(state === 'TRIAL' ? '2026-08-31T00:00:00.000Z' : '2026-08-10T00:00:00.000Z');
     const approvedEnrollment = {
-        companyId: COMPANY_ID, status: 'APPROVED', ownerUserId: USER_ID, verifiedAt: trialStartedAt,
+        id: ENROLLMENT_ID, companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID,
+        status: 'APPROVED', ownerUserId: USER_ID, verifiedAt: trialStartedAt,
         reviewRequestedAt: trialStartedAt, reviewedAt: trialStartedAt,
         reviewedByAdminId: 'admin-1', approvedTrialDays: 30,
     };
@@ -61,7 +65,7 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
             status: 'trial', subscriptionStartDate: trialStartedAt,
             subscriptionEndDate: trialEndsAt, trialEndsAt,
             subscription: {
-                companyId: COMPANY_ID, status: 'TRIALING', source: 'SELF_SERVICE', trialStartedAt, trialEndsAt,
+                id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'TRIALING', source: 'SELF_SERVICE', trialStartedAt, trialEndsAt,
                 readOnlyEndsAt: state === 'READ_ONLY_GRACE' ? new Date('2026-08-20T00:00:00.000Z') : null,
                 currentPeriodEnd: trialEndsAt, canceledAt: null, endedAt: null,
             },
@@ -78,12 +82,14 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
             isActive: false, status: 'pending', subscriptionStartDate: null,
             subscriptionEndDate: null, trialEndsAt: null,
             subscription: {
+                id: SUBSCRIPTION_ID,
                 companyId: COMPANY_ID,
                 status: state === 'EMAIL_UNVERIFIED' ? 'PENDING_EMAIL_VERIFICATION' : 'PENDING_ADMIN_APPROVAL',
                 source: 'SELF_SERVICE', trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null,
                 currentPeriodEnd: null, canceledAt: null, endedAt: null,
             },
             selfServiceEnrollment: {
+                id: ENROLLMENT_ID, subscriptionId: SUBSCRIPTION_ID,
                 companyId: COMPANY_ID,
                 status: state === 'EMAIL_UNVERIFIED' ? 'PENDING_EMAIL_VERIFICATION' : 'PENDING_ADMIN_APPROVAL',
                 ownerUserId: USER_ID, verifiedAt: verified, reviewRequestedAt: verified,
@@ -118,11 +124,20 @@ type LoginPrincipal = Omit<ReturnType<typeof accountGraph>, 'invitedById' | 'mob
     mobileDeletionRequestedAt: Date | null;
 };
 
+type LoginHarnessOptions = {
+    minimumPublicLatencyMs?: number;
+    monotonicNowMs?: () => number;
+    delay?: (milliseconds: number) => Promise<void>;
+};
+
 function loginHarness(
     principal: LoginPrincipal,
     transactionPrincipal: LoginPrincipal = principal,
     lock = { locked: false },
+    options: LoginHarnessOptions = {},
 ) {
+    const enrollment = principal.company.selfServiceEnrollment as { id?: string } | null;
+    const authoritativeLockId = enrollment?.id ?? SUBSCRIPTION_ID;
     const mobileDevice = {
         upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -132,7 +147,7 @@ function loginHarness(
         mobileDevice,
         mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090' }) },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
-        $queryRaw: vi.fn().mockResolvedValue([{ id: principal.id }]),
+        $queryRaw: vi.fn().mockResolvedValue([{ id: authoritativeLockId }]),
     };
     const transaction = vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx));
     const db = { user: { findFirst: vi.fn().mockResolvedValue(principal) }, $transaction: transaction };
@@ -146,7 +161,9 @@ function loginHarness(
         tokenSecret: SECRET,
         challengeStore: challengeStore(),
         now: () => NOW,
-        minimumPublicLatencyMs: 0,
+        minimumPublicLatencyMs: options.minimumPublicLatencyMs ?? 0,
+        monotonicNowMs: options.monotonicNowMs,
+        delay: options.delay,
         checkAccountLock,
         recordLoginAttempt,
     });
@@ -221,7 +238,7 @@ describe('mobile auth service hostile boundaries', () => {
                 },
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
-                $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
+                $queryRaw: vi.fn().mockResolvedValue([{ id: SUBSCRIPTION_ID }]),
             }),
         };
         const workspaceDiscoveryDb = {
@@ -381,6 +398,13 @@ describe('mobile auth service hostile boundaries', () => {
         });
         expect(harness.transaction).toHaveBeenCalledOnce();
         expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        if (state === 'ACTIVE') {
+            const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
+            const lockSql = lockQuery.strings?.join(' ') ?? '';
+            expect(lockSql).toMatch(/FROM "subscriptions" AS subscription[\s\S]*JOIN "companies" AS company[\s\S]*JOIN "users" AS principal_user/);
+            expect(lockSql).toContain('FOR UPDATE OF subscription, company, principal_user');
+            expect(lockQuery.values).toStrictEqual([SUBSCRIPTION_ID, COMPANY_ID, USER_ID]);
+        }
     });
 
     it('returns v2 privacy-only before classification and never issues a session token', async () => {
@@ -403,11 +427,24 @@ describe('mobile auth service hostile boundaries', () => {
         expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
     });
 
-    it('reclassifies under the principal lock and creates no token or device when lifecycle changes', async () => {
+    it('locks and rereads the authoritative self-service graph before observing a serialized lifecycle change', async () => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
-        const initial = accountGraph(passwordHash, 'ACTIVE');
-        const raced = accountGraph(passwordHash, 'SUSPENDED');
-        const harness = loginHarness(initial, raced);
+        const initial = accountGraph(passwordHash, 'TRIAL');
+        const raced = {
+            ...initial,
+            company: {
+                ...initial.company,
+                subscription: {
+                    ...(initial.company.subscription as Record<string, unknown>),
+                    status: 'SUSPENDED',
+                },
+            },
+        };
+        const harness = loginHarness(initial, initial);
+        harness.tx.$queryRaw.mockImplementationOnce(async () => {
+            harness.tx.user.findFirst.mockResolvedValue(raced);
+            return [{ id: ENROLLMENT_ID }];
+        });
         const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
         const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
         const challenge = await issueLoginChallenge(harness.service, initial);
@@ -421,9 +458,32 @@ describe('mobile auth service hostile boundaries', () => {
         });
         expect(harness.tx.$queryRaw).toHaveBeenCalledOnce();
         const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
-        expect(lockQuery.strings?.join(' ')).toContain('WHERE "companyId" =');
-        expect(lockQuery.strings?.join(' ')).toContain('FOR UPDATE');
-        expect(lockQuery.values).toStrictEqual([COMPANY_ID, USER_ID]);
+        const lockSql = lockQuery.strings?.join(' ') ?? '';
+        expect(lockSql).toMatch(/FROM "self_service_enrollments" AS enrollment[\s\S]*JOIN "subscriptions" AS subscription[\s\S]*JOIN "companies" AS company[\s\S]*JOIN "users" AS owner_user/);
+        expect(lockSql).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user');
+        expect(lockQuery.values).toStrictEqual([ENROLLMENT_ID, COMPANY_ID, USER_ID]);
+        expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
+        expect(issueAccessToken).not.toHaveBeenCalled();
+        expect(issueRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it('aborts without session side effects when the authoritative graph cannot be locked', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const harness = loginHarness(principal);
+        harness.tx.$queryRaw.mockResolvedValueOnce([]);
+        const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
+        const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
+        const challenge = await issueLoginChallenge(harness.service, principal);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject({
+            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+        });
         expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
         expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
         expect(issueAccessToken).not.toHaveBeenCalled();
@@ -472,6 +532,56 @@ describe('mobile auth service hostile boundaries', () => {
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
             outcome: 'SESSION', accountAccess: { state: 'TRIAL', mode: 'FULL' },
         });
+        const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
+        const lockSql = lockQuery.strings?.join(' ') ?? '';
+        expect(lockSql).toMatch(/JOIN "users" AS owner_user[\s\S]*JOIN "users" AS principal_user/);
+        expect(lockSql).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user');
+        expect(lockQuery.values).toStrictEqual([ENROLLMENT_ID, COMPANY_ID, invited.id]);
+    });
+
+    it.each([
+        'unknown-user',
+        'wrong-password',
+        'locked',
+        'invalid-integrity',
+        'restricted',
+        'success',
+    ] as const)('enforces the same deterministic minimum public latency for %s', async (scenario) => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, scenario === 'restricted' ? 'SUSPENDED' : 'ACTIVE');
+        let monotonicMs = 1_000;
+        const delay = vi.fn(async (milliseconds: number) => { monotonicMs += milliseconds; });
+        const harness = loginHarness(
+            principal,
+            principal,
+            { locked: scenario === 'locked' },
+            { minimumPublicLatencyMs: 137, monotonicNowMs: () => monotonicMs, delay },
+        );
+        if (scenario === 'unknown-user') harness.db.user.findFirst.mockResolvedValue(null);
+        const challenge = await issueLoginChallenge(harness.service, principal);
+        delay.mockClear();
+        const loginStartedAt = monotonicMs;
+        const result = harness.service.login({
+            challengeToken: challenge.challengeToken,
+            identifier: principal.email,
+            password: scenario === 'wrong-password' ? 'wrong-password' : 'correct-horse-battery-staple',
+            integritySignals: scenario === 'invalid-integrity'
+                ? { provider: 'UNAVAILABLE', verdict: '', generatedAt: NOW.toISOString() }
+                : { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2);
+
+        if (scenario === 'success') {
+            await expect(result).resolves.toMatchObject({ outcome: 'SESSION' });
+        } else if (scenario === 'restricted') {
+            await expect(result).resolves.toMatchObject({ outcome: 'RESTRICTED' });
+        } else {
+            await expect(result).rejects.toMatchObject({
+                statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
+            });
+        }
+        expect(delay).toHaveBeenCalledOnce();
+        expect(delay).toHaveBeenCalledWith(137);
+        expect(monotonicMs - loginStartedAt).toBe(137);
     });
 
     it('keeps unknown, mismatched, locked-known, and wrong-password failures indistinguishable with bcrypt work', async () => {
