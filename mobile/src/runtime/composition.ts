@@ -438,6 +438,7 @@ export class ProductionMobileRuntime {
   }
 
   private requestSessionRefresh(refreshToken: string): Promise<unknown> {
+    if (this.logoutFenced) return Promise.reject(new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED'));
     if (this.refreshTerminalLatched) return Promise.reject(new Error('REAUTHENTICATION_REQUIRED'));
     if (!this.dependencies.authGateway) return Promise.reject(new Error('MOBILE_API_ORIGIN_REQUIRED'));
     return this.dependencies.authGateway.refresh(refreshToken);

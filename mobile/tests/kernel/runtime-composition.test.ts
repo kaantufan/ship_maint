@@ -2080,6 +2080,63 @@ describe('production mobile runtime cold start', () => {
     expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
   });
 
+  it('does not dispatch refresh when logout begins during the session token read', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    let releaseTokenRead!: () => void;
+    let tokenReadStarted!: () => void;
+    const tokenReadGate = new Promise<void>((resolve) => { releaseTokenRead = resolve; });
+    const tokenReadObserved = new Promise<void>((resolve) => { tokenReadStarted = resolve; });
+    let refreshReads = 0;
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => {
+        if (key === ACTIVE_REFRESH_TOKEN_KEY && ++refreshReads === 2) {
+          tokenReadStarted();
+          await tokenReadGate;
+        }
+        return secrets.get(key) ?? null;
+      },
+      set: async (key, value) => { secrets.set(key, value); },
+      remove: async (key) => { secrets.delete(key); },
+    };
+    let releaseBegin!: () => void;
+    const beginGate = new Promise<void>((resolve) => { releaseBegin = resolve; });
+    const nativeFence = logoutIntentFenceFixture();
+    const committedBegin = nativeFence.begin.getMockImplementation()!;
+    nativeFence.begin.mockImplementationOnce(async () => {
+      await beginGate;
+      return committedBegin();
+    });
+    const refresh = jest.fn(async () => ({
+      accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({ secretStore, refresh }).dependencies,
+      logoutIntentFence: nativeFence,
+    });
+
+    const start = runtime.start();
+    await tokenReadObserved;
+    const logout = runtime.logout();
+    await Promise.resolve();
+    expect(nativeFence.begin).toHaveBeenCalledTimes(1);
+
+    releaseTokenRead();
+    await start;
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+
+    releaseBegin();
+    await logout;
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+  });
+
   it('bounds a hung native fence read and enters recovery without credential access', async () => {
     jest.useFakeTimers();
     try {
