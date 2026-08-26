@@ -139,7 +139,11 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
 
     const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
     await waitFor(() => expect(mockFocusAccountStateHeading).toHaveBeenCalledWith(expect.anything()));
-    expect(view.getByTestId('account-state-heading')).toBeOnTheScreen();
+    expect(mockFocusAccountStateHeading).toHaveBeenCalledTimes(1);
+    expect(view.getByTestId('account-state-heading')).not.toHaveProp('accessibilityLiveRegion');
+    expect(view.getByTestId(phase === 'ACCOUNT_ACTION_REQUIRED' ? 'account-access-panel' : 'privacy-access-panel'))
+      .not.toHaveProp('accessibilityLiveRegion');
+    expect(view.queryAllByRole('alert')).toHaveLength(0);
   },
 );
 

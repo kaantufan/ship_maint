@@ -20,7 +20,6 @@ export function AccountStateFocusHeading({ children, focusKey, maxFontSizeMultip
 
   return (
     <Text
-      accessibilityLiveRegion="assertive"
       accessibilityRole="header"
       maxFontSizeMultiplier={maxFontSizeMultiplier}
       ref={headingRef}

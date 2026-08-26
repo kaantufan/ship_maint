@@ -52,7 +52,6 @@ export function AccountAccessPanel({ access, onSignOut }: {
 
   return (
     <View
-      accessibilityLiveRegion="assertive"
       style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.critical }]}
       testID="account-access-panel"
     >
@@ -66,7 +65,7 @@ export function AccountAccessPanel({ access, onSignOut }: {
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
         {t(resolved.descriptionKey)}
       </Text>
-      <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.guidance, { color: palette.text }]}>
+      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.guidance, { color: palette.text }]}>
         {t(resolved.guidanceKey)}
       </Text>
       {supportTarget ? (

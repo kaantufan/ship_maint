@@ -32,12 +32,12 @@ function PrivacyAccessBoundary({ onExit }: { onExit(): Promise<void> | void }) {
   const [failed, setFailed] = useState(false);
   return (
     <AppScaffold titleKey="accountAccess.shell.title" subtitleKey="accountAccess.shell.description">
-      <View accessibilityLiveRegion="assertive" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="privacy-access-panel">
+      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="privacy-access-panel">
         <AccountStateFocusHeading focusKey="privacyStatus" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
           {t('accountAccess.privacy.title')}
         </AccountStateFocusHeading>
         <Text style={[styles.body, { color: palette.mutedText }]}>{t('accountAccess.privacy.description')}</Text>
-        <Text accessibilityRole="alert" style={[styles.body, { color: palette.text }]}>{t('accountAccess.privacy.guidance')}</Text>
+        <Text style={[styles.body, { color: palette.text }]}>{t('accountAccess.privacy.guidance')}</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ busy, disabled: busy }}

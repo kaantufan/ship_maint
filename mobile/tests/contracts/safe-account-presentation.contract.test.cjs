@@ -55,10 +55,19 @@ test('read-only account mode has explicit presentation and mutation guards', () 
 test('account state headings share deterministic native accessibility focus', () => {
   const heading = read('src/components/AccountStateFocusHeading.tsx');
   const focus = read('src/presentation/accountStateAccessibility.ts');
-  const panels = `${read('src/components/AccountAccessPanel.tsx')}\n${read('src/components/AccountStateGate.tsx')}`;
+  const accountPanel = read('src/components/AccountAccessPanel.tsx');
+  const privacyPanel = read('src/components/AccountStateGate.tsx');
+  const panels = `${accountPanel}\n${privacyPanel}`;
 
   assert.match(heading, /focusAccountStateHeading\(headingRef\.current\)/);
   assert.match(focus, /findNodeHandle\(target\)/);
   assert.match(focus, /AccessibilityInfo\.setAccessibilityFocus\(node\)/);
   assert.equal((panels.match(/<AccountStateFocusHeading/g) ?? []).length, 2);
+  assert.doesNotMatch(heading, /accessibilityLiveRegion/);
+  assert.doesNotMatch(accountPanel, /<View\s+accessibilityLiveRegion="assertive"[\s\S]{0,180}testID="account-access-panel"/);
+  assert.doesNotMatch(privacyPanel, /<View\s+accessibilityLiveRegion="assertive"[\s\S]{0,180}testID="privacy-access-panel"/);
+  assert.doesNotMatch(accountPanel, /accessibilityRole="alert"[^>]*>[\s\S]{0,120}resolved\.guidanceKey/);
+  assert.doesNotMatch(privacyPanel, /accessibilityRole="alert"[^>]*>\{t\('accountAccess\.privacy\.guidance'\)\}/);
+  assert.match(accountPanel, /accessibilityRole="alert"[^>]*testID="account-action-error"/);
+  assert.match(privacyPanel, /\{failed \? <Text accessibilityRole="alert"/);
 });
