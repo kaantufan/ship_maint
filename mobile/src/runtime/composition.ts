@@ -186,6 +186,14 @@ const DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS = 15_000;
 const DEFAULT_LOGOUT_SERVER_TIMEOUT_MS = 3_000;
 const PASSWORD_AUTHENTICATION_FRESH_MS = 5 * 60_000;
 
+type BoundedLogoutOperation<T> =
+  | Readonly<{ settled: true; value: T }>
+  | Readonly<{ settled: false }>;
+
+type LogoutIntentReadOutcome =
+  | Readonly<{ status: 'READ'; receipt: LogoutIntentReceipt | null }>
+  | Readonly<{ status: 'FAILED' }>;
+
 const LOGOUT_PRESENTATION_STEPS: Readonly<Record<MobileLogoutRetryStep, MobileLogoutPresentationStep>> = {
   PENDING_QUEUE: 'PENDING_OPERATIONS',
   EVIDENCE: 'EVIDENCE',
@@ -329,6 +337,12 @@ export class ProductionMobileRuntime {
   private logoutIntentReceipt: LogoutIntentReceipt | null = null;
   private logoutIntentGeneration: number | null = null;
   private logoutIntentAttempt: Promise<boolean> | null = null;
+  private logoutIntentReadAttempt: Promise<LogoutIntentReadOutcome> | null = null;
+  private logoutIntentClearAttempt: Readonly<{
+    generation: number;
+    nonce: string;
+    flight: Promise<boolean>;
+  }> | null = null;
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
@@ -488,14 +502,22 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private boundedLogoutBarrier(attempt: Promise<boolean>): Promise<boolean> {
+  private boundedLogoutOperation<T>(attempt: Promise<T>): Promise<BoundedLogoutOperation<T>> {
     let timeout: ReturnType<typeof setTimeout> | null = null;
-    const deadline = new Promise<false>((resolve) => {
-      timeout = setTimeout(() => resolve(false), this.logoutQuiescenceTimeoutMs);
+    const deadline = new Promise<BoundedLogoutOperation<T>>((resolve) => {
+      timeout = setTimeout(() => resolve({ settled: false }), this.logoutQuiescenceTimeoutMs);
     });
-    return Promise.race([attempt, deadline]).finally(() => {
+    return Promise.race([
+      attempt.then((value): BoundedLogoutOperation<T> => ({ settled: true, value })),
+      deadline,
+    ]).finally(() => {
       if (timeout) clearTimeout(timeout);
     });
+  }
+
+  private async boundedLogoutBarrier(attempt: Promise<boolean>): Promise<boolean> {
+    const outcome = await this.boundedLogoutOperation(attempt);
+    return outcome.settled ? outcome.value : false;
   }
 
   private async ensureLogoutDurableFence(
@@ -587,6 +609,22 @@ export class ProductionMobileRuntime {
       && this.logoutFenced);
   }
 
+  private async readLogoutIntentFence(): Promise<LogoutIntentReadOutcome> {
+    if (!this.logoutIntentReadAttempt) {
+      const operation = Promise.resolve().then(() => this.dependencies.logoutIntentFence.read()).then(
+        (receipt): LogoutIntentReadOutcome => ({ status: 'READ', receipt }),
+        (): LogoutIntentReadOutcome => ({ status: 'FAILED' }),
+      );
+      let tracked!: Promise<LogoutIntentReadOutcome>;
+      tracked = operation.finally(() => {
+        if (this.logoutIntentReadAttempt === tracked) this.logoutIntentReadAttempt = null;
+      });
+      this.logoutIntentReadAttempt = tracked;
+    }
+    const outcome = await this.boundedLogoutOperation(this.logoutIntentReadAttempt);
+    return outcome.settled ? outcome.value : { status: 'FAILED' };
+  }
+
   private enterColdStartLogoutRecovery(receipt: LogoutIntentReceipt | null): void {
     this.logoutFenced = true;
     const generation = ++this.runtimeGeneration;
@@ -594,6 +632,7 @@ export class ProductionMobileRuntime {
     this.biometricVault?.clearBinding();
     this.logoutIntentReceipt = receipt;
     this.logoutIntentGeneration = receipt ? generation : null;
+    this.logoutIntentClearAttempt = null;
     this.logoutOfflineDenyCommitted = false;
     this.logoutRefreshSecretRemoved = false;
     this.offlineDenyLatched = true;
@@ -615,12 +654,26 @@ export class ProductionMobileRuntime {
     if (!receipt || generation === null || generation !== this.runtimeGeneration || !this.logoutFenced) {
       return false;
     }
-    try {
-      await this.dependencies.logoutIntentFence.clear(receipt);
-    } catch {
+    let attempt = this.logoutIntentClearAttempt;
+    if (attempt && (attempt.generation !== generation || attempt.nonce !== receipt.nonce)) return false;
+    if (!attempt) {
+      attempt = {
+        generation,
+        nonce: receipt.nonce,
+        flight: Promise.resolve()
+          .then(() => this.dependencies.logoutIntentFence.clear(receipt))
+          .then(() => true, () => false),
+      };
+      this.logoutIntentClearAttempt = attempt;
+    }
+    const outcome = await this.boundedLogoutOperation(attempt.flight);
+    if (!outcome.settled) return false;
+    if (!outcome.value) {
+      if (this.logoutIntentClearAttempt === attempt) this.logoutIntentClearAttempt = null;
       return false;
     }
     if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
+    if (this.logoutIntentClearAttempt === attempt) this.logoutIntentClearAttempt = null;
     this.logoutIntentReceipt = null;
     this.logoutIntentGeneration = null;
     return true;
@@ -894,16 +947,19 @@ export class ProductionMobileRuntime {
       await this.terminalRefreshFlight;
       return;
     }
-    try {
-      const pendingLogout = await this.dependencies.logoutIntentFence.read();
-      if (pendingLogout) {
-        this.enterColdStartLogoutRecovery(pendingLogout);
-        return;
-      }
-    } catch {
-      // An unreadable or corrupt native fence is ambiguous. Do not inspect
-      // SecureStore until a retry atomically replaces it with a valid intent.
+    const startGeneration = this.runtimeGeneration;
+    const isStartCurrent = () => startGeneration === this.runtimeGeneration && !this.logoutFenced;
+    if (!isStartCurrent()) return;
+    const pendingLogout = await this.readLogoutIntentFence();
+    if (!isStartCurrent()) return;
+    if (pendingLogout.status === 'FAILED') {
+      // An unreadable, corrupt, or timed-out native fence is ambiguous. Do not
+      // inspect SecureStore until retry owns a canonical durable intent.
       this.enterColdStartLogoutRecovery(null);
+      return;
+    }
+    if (pendingLogout.receipt) {
+      this.enterColdStartLogoutRecovery(pendingLogout.receipt);
       return;
     }
     if (!this.dependencies.authGateway) {
@@ -913,14 +969,19 @@ export class ProductionMobileRuntime {
     let slot: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
     try {
       await this.retryPendingVaultClosure();
+      if (!isStartCurrent()) return;
       if (this.refreshTerminalLatched) {
         await this.terminalRefreshFlight;
         return;
       }
       try {
+        if (!isStartCurrent()) return;
         slot = await loadActiveVaultSlot(this.secrets);
+        if (!isStartCurrent()) return;
       } catch (locatorError) {
+        if (!isStartCurrent()) return;
         const refreshSecretExists = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN') !== null;
+        if (!isStartCurrent()) return;
         if (!refreshSecretExists) throw locatorError;
         await this.enterTerminalRefreshState(null);
         return;
@@ -929,7 +990,9 @@ export class ProductionMobileRuntime {
         await this.terminalRefreshFlight;
         return;
       }
+      if (!isStartCurrent()) return;
       const refreshSecretExists = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN') !== null;
+      if (!isStartCurrent()) return;
       if (this.refreshTerminalLatched) {
         await this.terminalRefreshFlight;
         return;
@@ -950,12 +1013,14 @@ export class ProductionMobileRuntime {
         await this.terminalRefreshFlight;
         return;
       }
-      this.session = new AccessSession(
+      if (!isStartCurrent()) return;
+      const session = new AccessSession(
         null,
         this.secrets,
         (refreshToken) => this.requestSessionRefresh(refreshToken),
         ACTIVE_REFRESH_TOKEN_KEY,
       );
+      this.session = session;
       if (!this.snapshot.online) {
         this.publish({
           phase: 'LOCKED_OFFLINE',
@@ -968,9 +1033,12 @@ export class ProductionMobileRuntime {
         });
         return;
       }
-      await this.session.refresh();
-      await this.loadAuthoritativeSession();
-      this.bindAuthoritySession(this.session);
+      if (!isStartCurrent()) return;
+      await session.refresh();
+      if (!isStartCurrent() || this.session !== session) return;
+      await this.loadAuthoritativeSession(startGeneration);
+      if (!isStartCurrent() || this.session !== session) return;
+      this.bindAuthoritySession(session);
       this.publish({
         phase: 'LOCKED',
         online: true,
@@ -980,6 +1048,7 @@ export class ProductionMobileRuntime {
         errorCode: null,
       });
     } catch (error) {
+      if (!isStartCurrent()) return;
       if (isTerminalRefreshFailure(error)
         || (isExplicitAuthorizationRejection(error) && this.session?.currentState() === 'SIGN_IN_REQUIRED')) {
         await this.enterTerminalRefreshState(

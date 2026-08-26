@@ -18,6 +18,7 @@ test('logout intent fence is a real autolinked local Expo module', () => {
 
 test('Android fence uses an atomic synced no-backup file outside SecureStore', () => {
   const source = read('modules/neryth-session-fence/android/src/main/java/com/neryth/sessionfence/NerythSessionFenceModule.kt');
+  const storage = source.slice(source.indexOf('private fun storageDirectory'), source.indexOf('private fun atomicFile'));
 
   assert.match(source, /noBackupFilesDir/);
   assert.match(source, /AtomicFile/);
@@ -25,12 +26,15 @@ test('Android fence uses an atomic synced no-backup file outside SecureStore', (
   assert.match(source, /Os\.fsync\(descriptor\)/);
   assert.match(source, /UUID\.randomUUID\(\)/);
   assert.match(source, /val existing = readIntent\(file\)\s+if \(existing != null\) return existing/);
+  assert.match(storage, /syncDirectory\(parent\)[\s\S]*syncDirectory\(directory\)/);
   assert.doesNotMatch(source, /val existing = try\s*\{/);
   assert.doesNotMatch(source, /SecureStore|KeyStore|SharedPreferences|refresh-token|active-vault-slot/i);
 });
 
 test('iOS fence atomically syncs a no-backup Application Support file outside Keychain', () => {
   const source = read('modules/neryth-session-fence/ios/NerythSessionFenceModule.swift');
+  const storage = source.slice(source.indexOf('private func storageDirectory'), source.indexOf('private func intentURL'));
+  const atomicWrite = source.slice(source.indexOf('private func atomicWriteAndSync'), source.indexOf('private func syncDirectory'));
 
   assert.match(source, /applicationSupportDirectory/);
   assert.match(source, /isExcludedFromBackup = true/);
@@ -39,19 +43,28 @@ test('iOS fence atomically syncs a no-backup Application Support file outside Ke
   assert.match(source, /unlink\(target\.path\)/);
   assert.match(source, /completeUntilFirstUserAuthentication/);
   assert.match(source, /if let existing = try readIntent\(\) \{\s+return existing/);
+  assert.match(storage, /syncDirectory\(applicationSupport\)[\s\S]*syncDirectory\(directory\)/);
+  assert.ok(atomicWrite.indexOf('setAttributes(') < atomicWrite.indexOf('syncFile(temporary)'));
+  assert.ok(atomicWrite.indexOf('syncFile(temporary)') < atomicWrite.indexOf('rename(temporary.path, target.path)'));
   assert.doesNotMatch(source, /try\? readIntent\(\)/);
   assert.doesNotMatch(source, /Keychain|SecItem|SecureStore|refresh-token|active-vault-slot/i);
 });
 
 test('runtime reads the native intent before credential bootstrap and commits it before logout effects', () => {
   const source = read('src/runtime/composition.ts');
+  const readHelper = source.slice(
+    source.indexOf('private async readLogoutIntentFence'),
+    source.indexOf('private enterColdStartLogoutRecovery'),
+  );
   const start = source.indexOf('private async executeStart(): Promise<void>');
   const logout = source.indexOf('private async executeLogout(): Promise<void>');
   assert.ok(start >= 0 && logout > start);
   const startBody = source.slice(start, logout);
-  assert.ok(startBody.indexOf('logoutIntentFence.read()') >= 0);
-  assert.ok(startBody.indexOf('logoutIntentFence.read()') < startBody.indexOf('loadActiveVaultSlot(this.secrets)'));
-  assert.ok(startBody.indexOf('logoutIntentFence.read()') < startBody.indexOf("this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY"));
+  assert.match(readHelper, /logoutIntentFence\.read\(\)/);
+  assert.match(readHelper, /boundedLogoutOperation\(this\.logoutIntentReadAttempt\)/);
+  assert.ok(startBody.indexOf('readLogoutIntentFence()') >= 0);
+  assert.ok(startBody.indexOf('readLogoutIntentFence()') < startBody.indexOf('loadActiveVaultSlot(this.secrets)'));
+  assert.ok(startBody.indexOf('readLogoutIntentFence()') < startBody.indexOf("this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY"));
 
   const logoutBody = source.slice(logout, source.indexOf('private async completeScopedLogout', logout));
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') >= 0);

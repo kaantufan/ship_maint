@@ -40,6 +40,10 @@ public final class NerythSessionFenceModule: Module {
     values.isExcludedFromBackup = true
     var mutableDirectory = directory
     try mutableDirectory.setResourceValues(values)
+    // Commit the new child entry and the no-backup metadata before a marker
+    // write can report success.
+    try syncDirectory(applicationSupport)
+    try syncDirectory(directory)
     return directory
   }
 
@@ -127,8 +131,16 @@ public final class NerythSessionFenceModule: Module {
       [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
       ofItemAtPath: temporary.path
     )
+    try syncFile(temporary)
     guard rename(temporary.path, target.path) == 0 else { throw posixError("SESSION_FENCE_RENAME_FAILED") }
     try syncDirectory(directory)
+  }
+
+  private func syncFile(_ file: URL) throws {
+    let descriptor = open(file.path, O_RDONLY)
+    guard descriptor >= 0 else { throw posixError("SESSION_FENCE_FILE_OPEN_FAILED") }
+    defer { Darwin.close(descriptor) }
+    guard fsync(descriptor) == 0 else { throw posixError("SESSION_FENCE_FILE_SYNC_FAILED") }
   }
 
   private func syncDirectory(_ directory: URL) throws {

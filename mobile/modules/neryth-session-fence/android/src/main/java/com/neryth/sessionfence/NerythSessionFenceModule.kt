@@ -31,11 +31,17 @@ class NerythSessionFenceModule : Module() {
 
   private fun storageDirectory(): File {
     val context = appContext.reactContext ?: throw IllegalStateException("SESSION_FENCE_CONTEXT_UNAVAILABLE")
-    return File(context.noBackupFilesDir, "neryth-session-fence").also { directory ->
+    val parent = context.noBackupFilesDir
+    if (!parent.isDirectory) throw IllegalStateException("SESSION_FENCE_PARENT_DIRECTORY_INVALID")
+    return File(parent, "neryth-session-fence").also { directory ->
       if (!directory.exists() && !directory.mkdirs()) {
         throw IllegalStateException("SESSION_FENCE_DIRECTORY_CREATE_FAILED")
       }
       if (!directory.isDirectory) throw IllegalStateException("SESSION_FENCE_DIRECTORY_INVALID")
+      // Persist both the new child entry and its own metadata before any
+      // successful begin can be observed by JavaScript.
+      syncDirectory(parent)
+      syncDirectory(directory)
     }
   }
 
