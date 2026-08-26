@@ -15,6 +15,7 @@ import {
   MobileSyncBatchRequestSchema,
   MobileSyncBatchStatusRequestSchema,
   MobileSyncChangesRequestSchema,
+  mobileExpectedEntityType,
 } from './index.js';
 
 const IDS = {
@@ -77,6 +78,32 @@ function batch(overrides: Record<string, unknown> = {}) {
 }
 
 describe('mobile Task 4 request contracts', () => {
+  it('exports the authoritative operation entity mapping and fails closed for unknown operations', () => {
+    expect([
+      'WORK_ORDER_START',
+      'WORK_ORDER_PAUSE',
+      'WORK_ORDER_COMPLETION_SUBMIT',
+      'CHECKLIST_ITEM_CAS',
+      'MEASUREMENT_APPEND',
+      'COMMENT_APPEND',
+      'TIME_ENTRY_APPEND',
+      'EVIDENCE_DESCRIPTOR_APPEND',
+      'INVENTORY_CONSUMPTION_APPEND',
+    ].map((operationType) => [operationType, mobileExpectedEntityType(operationType)])).toStrictEqual([
+      ['WORK_ORDER_START', 'WorkOrder'],
+      ['WORK_ORDER_PAUSE', 'WorkOrder'],
+      ['WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder'],
+      ['CHECKLIST_ITEM_CAS', 'WorkOrderChecklist'],
+      ['MEASUREMENT_APPEND', 'Part'],
+      ['COMMENT_APPEND', 'WorkOrder'],
+      ['TIME_ENTRY_APPEND', 'WorkOrder'],
+      ['EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder'],
+      ['INVENTORY_CONSUMPTION_APPEND', 'WorkOrder'],
+    ]);
+    expect(mobileExpectedEntityType('WORK_ORDER_APPROVE')).toBeNull();
+    expect(mobileExpectedEntityType('__proto__')).toBeNull();
+  });
+
   it('accepts only the exact queued operation ingress envelope', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation()).success).toBe(true);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({

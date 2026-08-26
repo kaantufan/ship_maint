@@ -42,3 +42,40 @@ test('shared source and compiler entrypoints required by the build hook are trac
   assert.ok(fs.existsSync(path.join(repositoryRoot, 'shared/types/mobile/index.ts')));
   assert.ok(fs.existsSync(path.join(mobileRoot, 'node_modules/typescript/bin/tsc')));
 });
+
+test('built shared mobile runtime owns response schemas and operation mapping', async () => {
+  const sharedMobile = await import(path.join(repositoryRoot, 'shared/dist/types/mobile/index.js'));
+  for (const exportName of [
+    'MobileWorkspaceResponseSchema',
+    'MobileChallengeResponseSchema',
+    'MobileLoginResponseSchema',
+    'MobileRefreshResponseSchema',
+    'MobileMeResponseSchema',
+    'MobileBootstrapResponseSchema',
+    'MobileLeaseResponseSchema',
+    'MobileDeviceRegistrationResponseSchema',
+    'MobileDeviceRevocationResponseSchema',
+    'MobileAttachmentInitResponseSchema',
+    'MobileSyncBatchReceiptResponseSchema',
+    'mobileExpectedEntityType',
+  ]) {
+    assert.ok(sharedMobile[exportName], `missing shared mobile export ${exportName}`);
+  }
+  assert.equal(sharedMobile.mobileExpectedEntityType('WORK_ORDER_START'), 'WorkOrder');
+  assert.equal(sharedMobile.mobileExpectedEntityType('UNKNOWN'), null);
+});
+
+test('production consumers do not recreate shared mobile wire schemas or operation mapping', () => {
+  const sources = [
+    'src/api/client.ts',
+    'src/runtime/authGateway.ts',
+    'src/sync/authorization.ts',
+  ].map((relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8'));
+  const backendProtocol = fs.readFileSync(path.join(repositoryRoot, 'backend/src/services/mobileSyncProtocol.ts'), 'utf8');
+
+  for (const source of sources) {
+    assert.doesNotMatch(source, /const\s+(?:WorkspaceResponseSchema|ChallengeResponseSchema|RefreshResponseSchema|LeaseResponseSchema|BootstrapResponseSchema|MultipartIntentSchema|AttachmentInitResponseSchema|BatchReceiptWireSchema)\s*=/);
+    assert.doesNotMatch(source, /const\s+MOBILE_OPERATION_ENTITY_TYPES\s*=/);
+  }
+  assert.doesNotMatch(backendProtocol, /const\s+MOBILE_OPERATION_ENTITY_TYPES\s*=/);
+});

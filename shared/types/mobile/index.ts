@@ -8,6 +8,24 @@ export const MOBILE_MAX_SIGNATURE_LENGTH = 512;
 export const MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH = 8_192;
 export const MOBILE_MAX_CURSOR_LENGTH = 4_096;
 
+export const MOBILE_OPERATION_ENTITY_TYPES = Object.freeze({
+  WORK_ORDER_START: 'WorkOrder',
+  WORK_ORDER_PAUSE: 'WorkOrder',
+  WORK_ORDER_COMPLETION_SUBMIT: 'WorkOrder',
+  CHECKLIST_ITEM_CAS: 'WorkOrderChecklist',
+  MEASUREMENT_APPEND: 'Part',
+  COMMENT_APPEND: 'WorkOrder',
+  TIME_ENTRY_APPEND: 'WorkOrder',
+  EVIDENCE_DESCRIPTOR_APPEND: 'WorkOrder',
+  INVENTORY_CONSUMPTION_APPEND: 'WorkOrder',
+} as const);
+
+export function mobileExpectedEntityType(operationType: string): string | null {
+  return Object.prototype.hasOwnProperty.call(MOBILE_OPERATION_ENTITY_TYPES, operationType)
+    ? MOBILE_OPERATION_ENTITY_TYPES[operationType as keyof typeof MOBILE_OPERATION_ENTITY_TYPES]
+    : null;
+}
+
 const UUIDSchema = z.string().uuid();
 const CanonicalUUIDSchema = UUIDSchema.refine((value) => value === value.toLowerCase(), 'Expected a lowercase UUID');
 const SHA256Schema = z.string().regex(/^[a-f0-9]{64}$/, 'Expected a lowercase SHA-256 hash');
@@ -173,6 +191,45 @@ export const FacilityCapabilityManifestSchema = z.object({
   issuedAt: IsoTimestampSchema,
 }).strict();
 
+export const MobileWorkspaceResponseSchema = z.object({
+  workspaceToken: z.string().min(1),
+  expiresInSeconds: z.number().int().positive(),
+  next: z.literal('CHALLENGE'),
+}).strict();
+
+export const MobileChallengeResponseSchema = z.object({
+  challenge: z.string().min(1),
+  challengeToken: z.string().min(1),
+  expiresInSeconds: z.number().int().positive(),
+  integrityVerification: z.literal('METADATA_ONLY'),
+}).strict();
+
+export const MobileLoginResponseSchema = z.object({
+  accessToken: z.string().min(1),
+  refreshToken: z.string().min(1),
+  tokenType: z.literal('Bearer'),
+  expiresInSeconds: z.number().int().positive(),
+  deviceId: UUIDSchema,
+  deviceSessionId: UUIDSchema,
+  integrityVerification: z.literal('METADATA_ONLY'),
+}).strict();
+
+export const MobileRefreshResponseSchema = MobileLoginResponseSchema.pick({
+  accessToken: true,
+  refreshToken: true,
+  tokenType: true,
+  expiresInSeconds: true,
+}).strict();
+
+export const MobileDeviceRegistrationResponseSchema = z.object({
+  deviceId: UUIDSchema,
+  status: z.literal('ACTIVE'),
+}).strict();
+
+export const MobileDeviceRevocationResponseSchema = z.object({
+  revoked: z.literal(true),
+}).strict();
+
 export const OfflineAuthorizationLeaseSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
@@ -193,6 +250,50 @@ export const OfflineAuthorizationLeaseSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['allowedOperationTypes'], message: 'Allowed operation types must be unique' });
   }
 });
+
+export const MobileFacilityEntrySchema = z.object({
+  id: UUIDSchema,
+  name: NonEmptyStringSchema,
+  manifest: FacilityCapabilityManifestSchema,
+}).strict();
+
+export const MobileMeResponseSchema = z.object({
+  principal: MobilePrincipalSnapshotSchema,
+  facilities: z.array(MobileFacilityEntrySchema),
+  authorizationRevision: z.string().min(1),
+  protocolSupport: z.object({
+    current: z.number().int(),
+    minimum: z.number().int(),
+    supported: z.array(z.number().int()),
+  }).strict(),
+  killSwitches: z.object({
+    mobileAccessDisabled: z.boolean(),
+    offlineWritesDisabled: z.boolean(),
+    pushRegistrationDisabled: z.boolean(),
+    pushDeliveryDisabled: z.boolean(),
+    fieldOperationsDisabled: z.boolean(),
+    realtimeDisabled: z.boolean(),
+  }).strict(),
+  deliveryReadiness: z.object({
+    pushProviderVerified: z.boolean(),
+    integrityProviderVerified: z.boolean(),
+  }).strict(),
+  offlineLeasePolicy: z.object({
+    defaultDays: z.number().int().positive(),
+    maximumDays: z.number().int().positive(),
+    requiresCurrentAuthorization: z.boolean(),
+  }).strict(),
+}).strict();
+
+export const MobileLeaseResponseSchema = z.object({
+  lease: OfflineAuthorizationLeaseSchema,
+  leaseToken: z.string().min(1),
+  authorizationRevision: z.string().min(1),
+}).strict();
+
+export const MobileBootstrapResponseSchema = MobileMeResponseSchema.extend({
+  leases: z.array(MobileLeaseResponseSchema),
+}).strict();
 
 export enum MobileOperationState {
   DRAFT = 'DRAFT',
@@ -357,6 +458,15 @@ export const MobileOperationResultSchema = z.object({
   processedAt: IsoTimestampSchema,
 }).strict();
 
+export const MobileSyncBatchReceiptResponseSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  batchId: UUIDSchema,
+  status: NonEmptyStringSchema,
+  replayed: z.boolean().optional(),
+  operations: z.array(MobileOperationResultSchema),
+}).strict();
+
 export const MobileChangeSequenceSchema = z.string().superRefine((value, context) => {
   if (value.length > 19 || !/^[1-9][0-9]*$/.test(value)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a positive decimal sequence' });
@@ -477,6 +587,24 @@ export const MobileAttachmentDescriptorSchema = z.object({
   sha256: SHA256Schema,
   state: z.nativeEnum(MobileAttachmentState),
   createdAt: IsoTimestampSchema,
+}).strict();
+
+export const MobileMultipartIntentSchema = z.object({
+  uploadId: z.string().min(1).max(4_096),
+  expiresAt: z.string().datetime({ offset: true }),
+  parts: z.array(z.object({
+    partNumber: z.number().int().min(1).max(10_000),
+    url: z.string().url().refine((value) => value.startsWith('https://')),
+    headers: z.record(z.string(), z.string()).optional(),
+  }).strict()).min(1).max(10_000),
+}).strict();
+
+export const MobileAttachmentInitResponseSchema = z.object({
+  descriptor: MobileAttachmentDescriptorSchema,
+  multipartIntent: MobileMultipartIntentSchema.nullable(),
+  initializationStatus: z.enum(['READY', 'PENDING', 'TERMINAL']),
+  retryable: z.boolean(),
+  retryAfterSeconds: z.number().int().positive().optional(),
 }).strict();
 
 export enum MobilePushPlatform {
@@ -909,17 +1037,30 @@ export const MobileWorkOrderCommandResponseSchema = z.union([
 
 export type MobilePrincipalSnapshot = z.infer<typeof MobilePrincipalSnapshotSchema>;
 export type FacilityCapabilityManifest = z.infer<typeof FacilityCapabilityManifestSchema>;
+export type MobileWorkspaceResponse = z.infer<typeof MobileWorkspaceResponseSchema>;
+export type MobileChallengeResponse = z.infer<typeof MobileChallengeResponseSchema>;
+export type MobileLoginResponse = z.infer<typeof MobileLoginResponseSchema>;
+export type MobileRefreshResponse = z.infer<typeof MobileRefreshResponseSchema>;
+export type MobileDeviceRegistrationResponse = z.infer<typeof MobileDeviceRegistrationResponseSchema>;
+export type MobileDeviceRevocationResponse = z.infer<typeof MobileDeviceRevocationResponseSchema>;
 export type OfflineAuthorizationLease = z.infer<typeof OfflineAuthorizationLeaseSchema>;
+export type MobileFacilityEntry = z.infer<typeof MobileFacilityEntrySchema>;
+export type MobileMeResponse = z.infer<typeof MobileMeResponseSchema>;
+export type MobileLeaseResponse = z.infer<typeof MobileLeaseResponseSchema>;
+export type MobileBootstrapResponse = z.infer<typeof MobileBootstrapResponseSchema>;
 export type MobileOperationEnvelope = z.infer<typeof MobileOperationEnvelopeSchema>;
 export type MobileSyncBatchRequest = z.infer<typeof MobileSyncBatchRequestSchema>;
 export type MobileSyncBatchStatusRequest = z.infer<typeof MobileSyncBatchStatusRequestSchema>;
 export type MobileSyncChangesRequest = z.infer<typeof MobileSyncChangesRequestSchema>;
 export type MobileOperationResult = z.infer<typeof MobileOperationResultSchema>;
+export type MobileSyncBatchReceiptResponse = z.infer<typeof MobileSyncBatchReceiptResponseSchema>;
 export type MobileChangeEvent = z.infer<typeof MobileChangeEventSchema>;
 export type MobileChangePage = z.infer<typeof MobileChangePageSchema>;
 export type MobileAttachmentInitRequest = z.infer<typeof MobileAttachmentInitRequestSchema>;
 export type MobileAttachmentCompleteRequest = z.infer<typeof MobileAttachmentCompleteRequestSchema>;
 export type MobileAttachmentDescriptor = z.infer<typeof MobileAttachmentDescriptorSchema>;
+export type MobileMultipartIntent = z.infer<typeof MobileMultipartIntentSchema>;
+export type MobileAttachmentInitResponse = z.infer<typeof MobileAttachmentInitResponseSchema>;
 export type MobileDeletionRequestCreate = z.infer<typeof MobileDeletionRequestCreateSchema>;
 export type MobileDeletionRequestQuery = z.infer<typeof MobileDeletionRequestQuerySchema>;
 export type MobilePushRegistration = z.infer<typeof MobilePushRegistrationSchema>;

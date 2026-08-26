@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import {
     canonicalMobileJson,
+    mobileExpectedEntityType,
     mobileOperationSigningBytes as sharedMobileOperationSigningBytes,
     type CanonicalJsonValue,
 } from '@neryth/shared/mobile';
@@ -12,21 +13,7 @@ export const MOBILE_SCHEMA_VERSION = 1;
 export const MOBILE_RETRY_BASE_MS = 2_000;
 export const MOBILE_RETRY_MAX_MS = 5 * 60 * 1_000;
 
-const MOBILE_OPERATION_ENTITY_TYPES: Readonly<Record<string, string>> = Object.freeze({
-    WORK_ORDER_START: 'WorkOrder',
-    WORK_ORDER_PAUSE: 'WorkOrder',
-    WORK_ORDER_COMPLETION_SUBMIT: 'WorkOrder',
-    CHECKLIST_ITEM_CAS: 'WorkOrderChecklist',
-    MEASUREMENT_APPEND: 'Part',
-    COMMENT_APPEND: 'WorkOrder',
-    TIME_ENTRY_APPEND: 'WorkOrder',
-    EVIDENCE_DESCRIPTOR_APPEND: 'WorkOrder',
-    INVENTORY_CONSUMPTION_APPEND: 'WorkOrder',
-});
-
-export function mobileExpectedEntityType(operationType: string): string | null {
-    return MOBILE_OPERATION_ENTITY_TYPES[operationType] ?? null;
-}
+export { mobileExpectedEntityType };
 
 type JsonValue = CanonicalJsonValue;
 

@@ -1,24 +1,13 @@
 import {
   MobilePrincipalSnapshotSchema,
   OfflineAuthorizationLeaseSchema,
+  mobileExpectedEntityType,
   type MobilePrincipalSnapshot,
   type OfflineAuthorizationLease,
 } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
 import type { TrustedClock } from './trustedClock';
 import { TrustedClock as RuntimeTrustedClock } from './trustedClock';
-
-const MOBILE_OPERATION_ENTITY_TYPES: Readonly<Record<string, string>> = Object.freeze({
-  WORK_ORDER_START: 'WorkOrder',
-  WORK_ORDER_PAUSE: 'WorkOrder',
-  WORK_ORDER_COMPLETION_SUBMIT: 'WorkOrder',
-  CHECKLIST_ITEM_CAS: 'WorkOrderChecklist',
-  MEASUREMENT_APPEND: 'Part',
-  COMMENT_APPEND: 'WorkOrder',
-  TIME_ENTRY_APPEND: 'WorkOrder',
-  EVIDENCE_DESCRIPTOR_APPEND: 'WorkOrder',
-  INVENTORY_CONSUMPTION_APPEND: 'WorkOrder',
-});
 
 export type MobileOfflineAuthorizationContext = {
   principal: MobilePrincipalSnapshot;
@@ -235,7 +224,7 @@ export function assertMobileOperationAuthorized(input: {
     || authorization.leaseToken.length < 1) {
     throw new Error('OFFLINE_AUTHORIZATION_SCOPE_MISMATCH');
   }
-  const expectedEntityType = MOBILE_OPERATION_ENTITY_TYPES[input.operationType];
+  const expectedEntityType = mobileExpectedEntityType(input.operationType);
   if (!expectedEntityType || expectedEntityType !== input.entityType) {
     throw new Error('OFFLINE_OPERATION_ENTITY_MISMATCH');
   }

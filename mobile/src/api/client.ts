@@ -6,6 +6,8 @@ import {
   MobileAttachmentCompleteRequestSchema,
   MobileAttachmentDescriptorSchema,
   MobileAttachmentInitRequestSchema,
+  MobileAttachmentInitResponseSchema,
+  MobileBootstrapResponseSchema,
   MobileChangePageSchema,
   MobileContextualQrRequestSchema,
   MobileDeepLinkAuthorizationRequestSchema,
@@ -16,13 +18,15 @@ import {
   MobileFieldRequestListResponseSchema,
   MobileFieldRequestSchema,
   MobileInboxResponseSchema,
-  MobileOperationResultSchema,
+  MobileLeaseResponseSchema,
+  MobileMeResponseSchema,
   MobileOperationalProjectionSchema,
   MobilePrincipalSnapshotSchema,
   MobilePushRegistrationResponseSchema,
   MobilePushRegistrationSchema,
   MobileQrAuthorizationResponseSchema,
   MobileSyncBatchRequestSchema,
+  MobileSyncBatchReceiptResponseSchema,
   MobileSyncRecoveryCommandResponseSchema,
   MobileSyncRecoveryCommandSchema,
   MobileWorkOrderCommandResponseSchema,
@@ -40,77 +44,26 @@ import {
   type MobilePushRegistration,
   type MobileWorkOrderCommand,
 } from '@neryth/shared/mobile';
-import { z } from 'zod';
 import type { MemoryAccessSession } from '@/auth/session';
+
+export { MobileMeResponseSchema } from '@neryth/shared/mobile';
 
 export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
 export const MOBILE_MINIMUM_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION - 1;
 export const MOBILE_SUPPORTED_SCHEMA_VERSION = 1;
 export const MOBILE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
-const FacilityEntrySchema = z.object({
-  id: z.string().uuid(),
-  name: z.string().min(1),
-  manifest: z.unknown(),
-}).strict();
-
-export const MobileMeResponseSchema = z.object({
-  principal: z.unknown(),
-  facilities: z.array(FacilityEntrySchema),
-  authorizationRevision: z.string().min(1),
-  protocolSupport: z.object({
-    current: z.number().int(), minimum: z.number().int(), supported: z.array(z.number().int()),
-  }).strict(),
-  killSwitches: z.object({
-    mobileAccessDisabled: z.boolean(), offlineWritesDisabled: z.boolean(), pushRegistrationDisabled: z.boolean(),
-    pushDeliveryDisabled: z.boolean(), fieldOperationsDisabled: z.boolean(), realtimeDisabled: z.boolean(),
-  }).strict(),
-  deliveryReadiness: z.object({ pushProviderVerified: z.boolean(), integrityProviderVerified: z.boolean() }).strict(),
-  offlineLeasePolicy: z.object({
-    defaultDays: z.number().int().positive(), maximumDays: z.number().int().positive(), requiresCurrentAuthorization: z.boolean(),
-  }).strict(),
-}).strict();
-
-const LeaseResponseSchema = z.object({
-  lease: z.unknown(),
-  leaseToken: z.string().min(1),
-  authorizationRevision: z.string().min(1),
-}).strict();
-
-const BootstrapResponseSchema = MobileMeResponseSchema.extend({ leases: z.array(LeaseResponseSchema) }).strict();
-const MultipartIntentSchema = z.object({
-  uploadId: z.string().min(1).max(4_096),
-  expiresAt: z.string().datetime({ offset: true }),
-  parts: z.array(z.object({
-    partNumber: z.number().int().min(1).max(10_000),
-    url: z.string().url().refine((value) => value.startsWith('https://')),
-    headers: z.record(z.string(), z.string()).optional(),
-  }).strict()).min(1).max(10_000),
-}).strict();
-const AttachmentInitResponseSchema = z.object({
-  descriptor: z.unknown(),
-  multipartIntent: MultipartIntentSchema.nullable(),
-  initializationStatus: z.enum(['READY', 'PENDING', 'TERMINAL']),
-  retryable: z.boolean(),
-  retryAfterSeconds: z.number().int().positive().optional(),
-}).strict();
-const BatchReceiptWireSchema = z.object({
-  protocolVersion: z.number().int(), schemaVersion: z.number().int(), batchId: z.string().uuid(),
-  status: z.string().min(1), replayed: z.boolean().optional(), operations: z.array(z.unknown()),
-}).strict();
-
 function parseBatchReceipt(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
-    const parsed = BatchReceiptWireSchema.parse(value);
+    const parsed = MobileSyncBatchReceiptResponseSchema.parse(value);
     assertSupportedVersion(parsed, expectedProtocolVersion);
-    const operations = parsed.operations.map((operation) => MobileOperationResultSchema.parse(operation));
-    for (const operation of operations) {
+    for (const operation of parsed.operations) {
       assertSupportedVersion(operation, expectedProtocolVersion);
       if (operation.protocolVersion !== parsed.protocolVersion || operation.schemaVersion !== parsed.schemaVersion) {
         throw new Error('MOBILE_PROTOCOL_VERSION_MISMATCH');
       }
     }
-    return { ...parsed, operations };
+    return parsed;
   });
 }
 
@@ -159,7 +112,7 @@ export function parseMobileMeResponse(value: unknown, expectedProtocolVersion?: 
 
 function parseLeaseResponse(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
-    const parsed = LeaseResponseSchema.parse(value);
+    const parsed = MobileLeaseResponseSchema.parse(value);
     const lease = OfflineAuthorizationLeaseSchema.parse(parsed.lease);
     assertSupportedVersion(lease, expectedProtocolVersion);
     return { ...parsed, lease };
@@ -168,7 +121,7 @@ function parseLeaseResponse(value: unknown, expectedProtocolVersion?: number) {
 
 export function parseBootstrapResponse(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
-    const parsed = BootstrapResponseSchema.parse(value);
+    const parsed = MobileBootstrapResponseSchema.parse(value);
     const { leases, ...meWire } = parsed;
     const me = parseMobileMeResponse(meWire, expectedProtocolVersion);
     const negotiatedVersion = expectedProtocolVersion ?? me.principal.protocolVersion;
@@ -518,7 +471,7 @@ export class MobileApiClient {
   async attachmentInit(request: MobileAttachmentInitRequest, signal?: AbortSignal) {
     const parsedRequest = MobileAttachmentInitRequestSchema.parse(request);
     return this.withDeadline(signal, async (deadlineSignal) => {
-      const wire = AttachmentInitResponseSchema.parse((await this.request('/api/v1/mobile/attachments/init', {
+      const wire = MobileAttachmentInitResponseSchema.parse((await this.request('/api/v1/mobile/attachments/init', {
         method: 'POST', body: JSON.stringify(parsedRequest),
       }, deadlineSignal, true, parsedRequest.protocolVersion)).body);
       const descriptor = MobileAttachmentDescriptorSchema.parse(wire.descriptor);

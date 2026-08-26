@@ -257,13 +257,16 @@ describe('offline authorization and durable sync', () => {
     expect(database.runs).toHaveLength(0);
   });
 
-  it('rejects an operation/entity mismatch before any journal write', async () => {
+  it.each([
+    ['mismatched entity', 'WORK_ORDER_START', 'Part'],
+    ['unknown operation', 'WORK_ORDER_APPROVE', 'WorkOrder'],
+  ])('rejects a %s before any journal write', async (_case, operationType, entityType) => {
     const database = new RecordingDatabase();
     await expect(sealQueuedBatch({
       database, signer: { signOperation: () => 'A'.repeat(86) } as never,
       protocolVersion: 2, schemaVersion: 1, ...ids, authzVersion: 7, offlineLeaseToken: 'signed-lease',
       authorization: authorization(),
-      operations: [{ opId: ids.opId, operationType: 'WORK_ORDER_START', entityType: 'Part', entityId: ids.entityId, baseVersion: '1', payload: {}, dependencyIds: [], clientTimestamp: '2026-08-05T00:00:00.000Z' }],
+      operations: [{ opId: ids.opId, operationType, entityType, entityId: ids.entityId, baseVersion: '1', payload: {}, dependencyIds: [], clientTimestamp: '2026-08-05T00:00:00.000Z' }],
     })).rejects.toThrow('OFFLINE_OPERATION_ENTITY_MISMATCH');
     expect(database.runs).toHaveLength(0);
   });

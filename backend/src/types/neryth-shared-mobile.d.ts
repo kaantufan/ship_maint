@@ -11,6 +11,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/signing').mobileOperationSigningBytes;
     export const mobileOperationSigningText:
         typeof import('../../../shared/dist/types/mobile/signing').mobileOperationSigningText;
+    export const mobileExpectedEntityType:
+        typeof import('../../../shared/dist/types/mobile/index').mobileExpectedEntityType;
     export type CanonicalJsonValue =
         import('../../../shared/dist/types/mobile/signing').CanonicalJsonValue;
     export const FacilityCapabilityManifestSchema:

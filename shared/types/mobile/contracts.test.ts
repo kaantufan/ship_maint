@@ -6,15 +6,26 @@ import {
   MOBILE_MAX_PAYLOAD_BYTES,
   MobileAttachmentDescriptorSchema,
   MobileAttachmentInitRequestSchema,
+  MobileAttachmentInitResponseSchema,
   MobileAttachmentState,
+  MobileBootstrapResponseSchema,
+  MobileChallengeResponseSchema,
   MobileChangePageSchema,
+  MobileDeviceRegistrationResponseSchema,
+  MobileDeviceRevocationResponseSchema,
+  MobileLeaseResponseSchema,
+  MobileLoginResponseSchema,
+  MobileMeResponseSchema,
   MobileOperationEnvelopeSchema,
   MobileOperationState,
   MobileOperationResultSchema,
   MobilePrincipalSnapshotSchema,
   MobilePushPlatform,
   MobilePushRegistrationSchema,
+  MobileRefreshResponseSchema,
+  MobileSyncBatchReceiptResponseSchema,
   MobileSyncBatchRequestSchema,
+  MobileWorkspaceResponseSchema,
   OfflineAuthorizationLeaseSchema,
 } from './index.js';
 
@@ -81,6 +92,109 @@ function payloadWithExactUtf8ByteLength(byteLength: number) {
 }
 
 describe('mobile runtime contracts', () => {
+  it('exports strict public-auth and device response boundaries', () => {
+    expect(MobileWorkspaceResponseSchema.safeParse({
+      workspaceToken: 'opaque-workspace-token',
+      expiresInSeconds: 300,
+      next: 'CHALLENGE',
+    }).success).toBe(true);
+    expect(MobileChallengeResponseSchema.safeParse({
+      challenge: 'opaque-challenge',
+      challengeToken: 'opaque-challenge-token',
+      expiresInSeconds: 120,
+      integrityVerification: 'METADATA_ONLY',
+    }).success).toBe(true);
+    const login = {
+      accessToken: 'opaque-access-token',
+      refreshToken: 'opaque-refresh-token',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      deviceId: IDS.deviceId,
+      deviceSessionId: IDS.leaseId,
+      integrityVerification: 'METADATA_ONLY',
+    };
+    expect(MobileLoginResponseSchema.safeParse(login).success).toBe(true);
+    expect(MobileRefreshResponseSchema.safeParse({
+      accessToken: login.accessToken,
+      refreshToken: login.refreshToken,
+      tokenType: login.tokenType,
+      expiresInSeconds: login.expiresInSeconds,
+    }).success).toBe(true);
+    expect(MobileLoginResponseSchema.safeParse({ ...login, role: 'ADMIN' }).success).toBe(false);
+    expect(MobileDeviceRegistrationResponseSchema.safeParse({ deviceId: IDS.deviceId, status: 'ACTIVE' }).success).toBe(true);
+    expect(MobileDeviceRevocationResponseSchema.safeParse({ revoked: true }).success).toBe(true);
+    expect(MobileDeviceRevocationResponseSchema.safeParse({ revoked: false }).success).toBe(false);
+  });
+
+  it('exports strict me, bootstrap, lease, attachment and batch receipt responses', () => {
+    const entityId = '88888888-8888-4888-8888-888888888888';
+    const principal = {
+      protocolVersion: 2, schemaVersion: 1, companyId: IDS.companyId, principalId: IDS.principalId,
+      email: 'tech@neryth.example', displayName: 'Tech One', role: 'TECHNICIAN',
+      assignedFacilityIds: [IDS.facilityId], authzVersion: 7, issuedAt: TIMESTAMP,
+    };
+    const manifest = {
+      protocolVersion: 2, schemaVersion: 1, companyId: IDS.companyId, facilityId: IDS.facilityId,
+      sector: 'MARITIME', capabilities: { WORK_ORDERS_READ: true }, terminology: { asset: 'Equipment' },
+      authzVersion: 7, issuedAt: TIMESTAMP,
+    };
+    const me = {
+      principal,
+      facilities: [{ id: IDS.facilityId, name: 'Vessel A', manifest }],
+      authorizationRevision: 'fingerprint',
+      protocolSupport: { current: 2, minimum: 1, supported: [1, 2] },
+      killSwitches: {
+        mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false,
+        pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false,
+      },
+      deliveryReadiness: { pushProviderVerified: false, integrityProviderVerified: false },
+      offlineLeasePolicy: { defaultDays: 7, maximumDays: 30, requiresCurrentAuthorization: true },
+    };
+    const lease = {
+      protocolVersion: 2, schemaVersion: 1, leaseId: IDS.leaseId, companyId: IDS.companyId,
+      principalId: IDS.principalId, facilityId: IDS.facilityId, deviceId: IDS.deviceId,
+      authzVersion: 7, issuedAt: TIMESTAMP, expiresAt: '2026-08-06T12:30:45.123Z',
+      allowedOperationTypes: ['WORK_ORDER_START'],
+    };
+    const leaseResponse = { lease, leaseToken: 'signed-lease', authorizationRevision: 'fingerprint' };
+    expect(MobileMeResponseSchema.safeParse(me).success).toBe(true);
+    expect(MobileLeaseResponseSchema.safeParse(leaseResponse).success).toBe(true);
+    expect(MobileBootstrapResponseSchema.safeParse({ ...me, leases: [leaseResponse] }).success).toBe(true);
+    expect(MobileMeResponseSchema.safeParse({ ...me, leases: [] }).success).toBe(false);
+
+    const descriptor = {
+      protocolVersion: 2, schemaVersion: 1, attachmentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      companyId: IDS.companyId, facilityId: IDS.facilityId, entityType: 'WorkOrder', entityId,
+      fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 12, sha256: SHA256,
+      state: MobileAttachmentState.STAGED, createdAt: TIMESTAMP,
+    };
+    expect(MobileAttachmentInitResponseSchema.safeParse({
+      descriptor,
+      multipartIntent: {
+        uploadId: 'opaque-upload-id', expiresAt: '2026-08-05T10:30:00.000Z',
+        parts: [{ partNumber: 1, url: 'https://storage.neryth.test/part', headers: { 'content-type': 'image/jpeg' } }],
+      },
+      initializationStatus: 'READY', retryable: false,
+    }).success).toBe(true);
+    expect(MobileAttachmentInitResponseSchema.safeParse({
+      descriptor,
+      multipartIntent: { uploadId: 'opaque', expiresAt: TIMESTAMP, parts: [{ partNumber: 1, url: 'http://storage.test/part' }] },
+      initializationStatus: 'READY', retryable: false,
+    }).success).toBe(false);
+
+    expect(MobileSyncBatchReceiptResponseSchema.safeParse({
+      protocolVersion: 2, schemaVersion: 1, batchId: IDS.batchId, status: 'ACCEPTED', replayed: false,
+      operations: [{
+        protocolVersion: 2, schemaVersion: 1, opId: IDS.opId,
+        state: MobileOperationState.ACCEPTED, processedAt: TIMESTAMP,
+      }],
+    }).success).toBe(true);
+    expect(MobileSyncBatchReceiptResponseSchema.safeParse({
+      protocolVersion: 2, schemaVersion: 1, batchId: IDS.batchId, status: 'ACCEPTED',
+      operations: [{ hostile: true }],
+    }).success).toBe(false);
+  });
+
   it('round-trips all bootstrap, result, attachment, change, and push contracts', () => {
     expect(MobilePrincipalSnapshotSchema.safeParse({
       protocolVersion: 1,

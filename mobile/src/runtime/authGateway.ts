@@ -1,38 +1,14 @@
-import { CanonicalApiErrorSchema } from '@neryth/shared/mobile';
-import { z } from 'zod';
+import {
+  CanonicalApiErrorSchema,
+  MobileChallengeResponseSchema,
+  MobileLoginResponseSchema,
+  MobileRefreshResponseSchema,
+  MobileWorkspaceResponseSchema,
+} from '@neryth/shared/mobile';
 import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
 
-const WorkspaceResponseSchema = z.object({
-  workspaceToken: z.string().min(1),
-  expiresInSeconds: z.number().int().positive(),
-  next: z.literal('CHALLENGE'),
-}).strict();
-
-const ChallengeResponseSchema = z.object({
-  challenge: z.string().min(1),
-  challengeToken: z.string().min(1),
-  expiresInSeconds: z.number().int().positive(),
-  integrityVerification: z.literal('METADATA_ONLY'),
-}).strict();
-
-export const MobileLoginResponseSchema = z.object({
-  accessToken: z.string().min(1),
-  refreshToken: z.string().min(1),
-  tokenType: z.literal('Bearer'),
-  expiresInSeconds: z.number().int().positive(),
-  deviceId: z.string().uuid(),
-  deviceSessionId: z.string().uuid(),
-  integrityVerification: z.literal('METADATA_ONLY'),
-}).strict();
-
-const RefreshResponseSchema = MobileLoginResponseSchema.pick({
-  accessToken: true,
-  refreshToken: true,
-  tokenType: true,
-  expiresInSeconds: true,
-}).strict();
-
-export type MobileLoginResponse = z.infer<typeof MobileLoginResponseSchema>;
+export { MobileLoginResponseSchema } from '@neryth/shared/mobile';
+export type { MobileLoginResponse } from '@neryth/shared/mobile';
 
 export class MobilePublicAuthGateway {
   constructor(
@@ -78,7 +54,7 @@ export class MobilePublicAuthGateway {
   }
 
   async discoverWorkspace(workspace: string) {
-    return WorkspaceResponseSchema.parse(await this.request('/api/v1/mobile/auth/workspace', { workspace }));
+    return MobileWorkspaceResponseSchema.parse(await this.request('/api/v1/mobile/auth/workspace', { workspace }));
   }
 
   async challenge(input: {
@@ -91,7 +67,7 @@ export class MobilePublicAuthGateway {
     appVersion?: string;
     publicKey: string;
   }) {
-    return ChallengeResponseSchema.parse(await this.request('/api/v1/mobile/auth/challenge', input));
+    return MobileChallengeResponseSchema.parse(await this.request('/api/v1/mobile/auth/challenge', input));
   }
 
   async login(input: { challengeToken: string; identifier: string; password: string }) {
@@ -109,7 +85,7 @@ export class MobilePublicAuthGateway {
   }
 
   async refresh(refreshToken: string) {
-    return RefreshResponseSchema.parse(await this.request('/api/v1/mobile/auth/refresh', { refreshToken }));
+    return MobileRefreshResponseSchema.parse(await this.request('/api/v1/mobile/auth/refresh', { refreshToken }));
   }
 
   me(accessToken: string): Promise<unknown> {

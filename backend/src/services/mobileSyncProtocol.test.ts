@@ -14,7 +14,10 @@ import {
     sortMobileOperations,
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
-import { mobileOperationSigningText } from '@neryth/shared/mobile';
+import {
+    mobileExpectedEntityType as sharedMobileExpectedEntityType,
+    mobileOperationSigningText,
+} from '@neryth/shared/mobile';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
@@ -131,6 +134,7 @@ describe('mobile sync protocol primitives', () => {
     });
 
     it('binds every P0 offline operation to exactly one authoritative entity type', () => {
+        expect(mobileExpectedEntityType).toBe(sharedMobileExpectedEntityType);
         expect([
             ['WORK_ORDER_START', 'WorkOrder'],
             ['WORK_ORDER_PAUSE', 'WorkOrder'],
