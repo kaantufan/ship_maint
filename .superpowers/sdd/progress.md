@@ -235,4 +235,5 @@ No production credentials or live endpoints were used as a fallback.
 ## 2026-08-26 Neryth Mobile V2 Integration
 
 - [x] Task MV2-0 complete (`b1cccd6..91e491f`, independent review clean): the shared commercial catalog suite now runs under Vitest while preserving strict deep-equality semantics. Shared 29/29, shared typecheck, mobile contract 69/69, and diff check passed.
-- [ ] Task MV2-1 in progress: freeze the shared account-access/auth contract and remove raw technical authentication errors from user-visible mobile copy.
+- [x] Task MV2-1 complete (`4e8b285..c0a65b9`, independent re-review clean): public auth/session, me/bootstrap/lease, device, attachment init/multipart/complete, batch receipts, and operation/entity mapping now use shared strict wire authority. Shared 33/33, mobile contract 71/71, mobile kernel 261/261, backend attachment/protocol 114/114, shared/mobile/backend typechecks, shared build, mobile lint, and diff check passed.
+- [ ] Task MV2-2 in progress: preserve immutable durable protocol-v1 sync drain while new operations continue to use protocol v2.
