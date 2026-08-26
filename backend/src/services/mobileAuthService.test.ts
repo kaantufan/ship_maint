@@ -136,9 +136,17 @@ function challengeStore(): MobileChallengeStore {
 function authorityQuery(lockId: string, principalSource: () => unknown | Promise<unknown> = () => null) {
     return vi.fn(async (query: unknown) => {
         const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
-        return sql.includes('snapshot_clock AS MATERIALIZED')
-            ? [{ databaseNow: NOW, principal: await principalSource() }]
-            : [{ id: lockId }];
+        const principal = await principalSource();
+        if (sql.includes('snapshot_clock AS MATERIALIZED')) {
+            return [{ databaseNow: NOW, principal }];
+        }
+        if (sql.includes('SELECT enrollment."id"')) {
+            const enrollmentId = (
+                principal as { company?: { selfServiceEnrollment?: { id?: unknown } | null } } | null
+            )?.company?.selfServiceEnrollment?.id;
+            return [{ id: typeof enrollmentId === 'string' ? enrollmentId : lockId }];
+        }
+        return [{ id: lockId }];
     });
 }
 
@@ -256,7 +264,7 @@ describe('mobile auth service hostile boundaries', () => {
             $queryRaw: vi.fn(),
             ...overrides,
         };
-        tx.$queryRaw = authorityQuery(USER_ID, () => (
+        tx.$queryRaw = authorityQuery(SUBSCRIPTION_ID, () => (
             tx.user as typeof userDelegate
         ).findFirst());
         const db = { ...tx, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
@@ -993,6 +1001,7 @@ describe('mobile auth service hostile boundaries', () => {
         const auth = authenticatedContext();
         await expect(service.revokeDevice(auth, DEVICE_ID, { ipAddress: '127.0.0.1', userAgent: 'test' }, 'LOGOUT')).resolves.toEqual({ revoked: true });
         expect(tx.mobilePushToken.updateMany).toHaveBeenCalled();
+        auth.user.name = 'Stale cached name';
 
         await expect(service.registerCurrentDevice(auth, {
             deviceId: DEVICE_ID, deviceName: 'Bridge iPad', osVersion: '18.0', appVersion: '1.0.0',
@@ -1000,6 +1009,12 @@ describe('mobile auth service hostile boundaries', () => {
         expect(tx.mobileDevice.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ deviceName: 'Bridge iPad', osVersion: '18.0' }),
         }));
+        expect(tx.activityLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                eventCode: 'MOBILE_DEVICE_REGISTERED',
+                userNameSnapshot: 'Crew Member',
+            }),
+        });
 
         const registered = await service.registerPushToken(auth, {
             protocolVersion: 2, schemaVersion: 1,
@@ -1009,6 +1024,143 @@ describe('mobile auth service hostile boundaries', () => {
         expect(tx.mobilePushToken.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID, tokenHash: expect.any(String) }),
         }));
+        expect(tx.activityLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                eventCode: 'MOBILE_PUSH_TOKEN_REGISTERED',
+                userNameSnapshot: 'Crew Member',
+            }),
+        });
+    });
+
+    it('denies an exact current-device replay when live account authority became read only', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const readOnlyPrincipal = accountGraph(passwordHash, 'READ_ONLY_GRACE');
+        const userDelegate = { findFirst: vi.fn().mockResolvedValue(readOnlyPrincipal) };
+        const { service, tx } = managementService({ user: userDelegate });
+        const auth = authenticatedContext();
+
+        await expect(service.registerCurrentDevice(auth, {
+            deviceId: DEVICE_ID,
+            deviceName: 'Bridge iPad',
+            osVersion: '18.0',
+            appVersion: '1.0.0',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_READ_ONLY',
+        });
+
+        expect(tx.$queryRaw).toHaveBeenCalled();
+        expect(tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('denies an exact push-token replay when live account authority became read only', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const readOnlyPrincipal = accountGraph(passwordHash, 'READ_ONLY_GRACE');
+        const userDelegate = { findFirst: vi.fn().mockResolvedValue(readOnlyPrincipal) };
+        const { service, tx } = managementService({ user: userDelegate });
+        tx.mobilePushToken.findFirst.mockResolvedValue({
+            id: '00000000-0000-4000-8000-000000000099',
+            deviceId: DEVICE_ID,
+            userId: USER_ID,
+        });
+        const auth = authenticatedContext();
+
+        await expect(service.registerPushToken(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            deviceId: DEVICE_ID,
+            platform: MobilePushPlatform.APNS,
+            token: 'a'.repeat(64),
+            registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_READ_ONLY',
+        });
+
+        expect(tx.$queryRaw).toHaveBeenCalled();
+        expect(tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.update).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('denies device and push writes when live account authority became blocked', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const blockedPrincipal = accountGraph(passwordHash, 'SUSPENDED');
+        const userDelegate = { findFirst: vi.fn().mockResolvedValue(blockedPrincipal) };
+        const { service, tx } = managementService({ user: userDelegate });
+        const auth = authenticatedContext();
+
+        await expect(service.registerCurrentDevice(auth, {
+            deviceId: DEVICE_ID,
+            deviceName: 'Bridge iPad',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+        await expect(service.registerPushToken(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            deviceId: DEVICE_ID,
+            platform: MobilePushPlatform.APNS,
+            token: 'a'.repeat(64),
+            registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+
+        expect(tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.update).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('honors the live mobile-access kill switch before device and push writes', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const activePrincipal = accountGraph(passwordHash, 'ACTIVE');
+        const disabledPrincipal = {
+            ...activePrincipal,
+            company: {
+                ...activePrincipal.company,
+                features: { mobileAccessDisabled: true },
+            },
+        };
+        const userDelegate = { findFirst: vi.fn().mockResolvedValue(disabledPrincipal) };
+        const { service, tx } = managementService({ user: userDelegate });
+        const auth = authenticatedContext();
+
+        await expect(service.registerCurrentDevice(auth, {
+            deviceId: DEVICE_ID,
+            deviceName: 'Bridge iPad',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCESS_DISABLED',
+        });
+        await expect(service.registerPushToken(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            deviceId: DEVICE_ID,
+            platform: MobilePushPlatform.APNS,
+            token: 'a'.repeat(64),
+            registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCESS_DISABLED',
+        });
+
+        expect(tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('fails closed on foreign device management, key rotation, invalid push time and token hash races', async () => {

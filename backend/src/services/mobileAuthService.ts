@@ -35,9 +35,11 @@ import {
 } from './mobileChallengeStore';
 import { MobileApiError } from './mobileApiError';
 import {
+    assertMobileDomainMutationAllowed,
     lockMobileAccountAuthority,
     MOBILE_ACCOUNT_AUTHORITY_PRINCIPAL_SELECT,
     readMobileAccountAuthority,
+    type MobileAccountAuthorityTransactionDb,
     type MobileAccountAuthorityPrincipal,
 } from './mobileAccountAuthorityService';
 
@@ -683,11 +685,20 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(auth.user.companyId);
         const updated = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
+            const authority = await assertMobileDomainMutationAllowed(
+                tenantTx as unknown as MobileAccountAuthorityTransactionDb,
+                { companyId: auth.user.companyId, principalId: auth.user.id },
+            );
+            const currentPrincipal = authority.principal;
+            if (!currentPrincipal) {
+                throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
+            }
+            assertMobileAccessEnabled(currentPrincipal);
             const currentDevice = await tx.mobileDevice.findFirst({
                 where: {
                     id: auth.device.id,
-                    companyId: auth.user.companyId,
-                    userId: auth.user.id,
+                    companyId: currentPrincipal.companyId,
+                    userId: currentPrincipal.id,
                     sessionId: auth.device.sessionId,
                     isActive: true,
                     revokedAt: null,
@@ -699,11 +710,11 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 throw new MobileApiError(409, 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT', 'Device signing key changes require re-enrollment');
             }
             const result = await tx.mobileDevice.updateMany({
-                where: { id: auth.device.id, companyId: auth.user.companyId, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
+                where: { id: auth.device.id, companyId: currentPrincipal.companyId, userId: currentPrincipal.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
                 data: { deviceName: input.deviceName, osVersion: input.osVersion ?? null, appVersion: input.appVersion ?? null, lastSeenAt: now() },
             });
             if (result.count !== 1) return false;
-            await writeAudit(tenantTx, auth.user, LogAction.UPDATE, 'MOBILE_DEVICE_REGISTERED', auth.device.id, context);
+            await writeAudit(tenantTx, currentPrincipal, LogAction.UPDATE, 'MOBILE_DEVICE_REGISTERED', auth.device.id, context);
             return true;
         });
         if (!updated) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
@@ -733,16 +744,23 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         try {
             return await db.$transaction(async (tx) => {
                 const tenantTx = tx as unknown as TenantPrismaClient;
-                const current = await currentUser(tenantTx, auth.user.id);
-                assertEligibleUser(current); assertMobileAccessEnabled(current);
-                if (featureEnabled(current, 'mobilePushRegistrationDisabled')) throw new MobileApiError(403, 'MOBILE_PUSH_DISABLED', 'Mobile push registration is disabled');
+                const authority = await assertMobileDomainMutationAllowed(
+                    tenantTx as unknown as MobileAccountAuthorityTransactionDb,
+                    { companyId: auth.user.companyId, principalId: auth.user.id },
+                );
+                const currentPrincipal = authority.principal;
+                if (!currentPrincipal) {
+                    throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
+                }
+                assertMobileAccessEnabled(currentPrincipal);
+                if (featureEnabled(currentPrincipal, 'mobilePushRegistrationDisabled')) throw new MobileApiError(403, 'MOBILE_PUSH_DISABLED', 'Mobile push registration is disabled');
                 const activeDevice = await tx.mobileDevice.updateMany({
-                    where: { id: auth.device.id, companyId: auth.user.companyId, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
+                    where: { id: auth.device.id, companyId: currentPrincipal.companyId, userId: currentPrincipal.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
                     data: { lastSeenAt: now() },
                 });
                 if (activeDevice.count !== 1) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
                 const owned = await tx.mobileDevice.findFirst({
-                    where: { id: auth.device.id, companyId: auth.user.companyId, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
+                    where: { id: auth.device.id, companyId: currentPrincipal.companyId, userId: currentPrincipal.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
                     select: { id: true, platform: true },
                 });
                 if (!owned) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
@@ -754,12 +772,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 }
                 const tokenHash = digest(registration.token);
                 const conflict = await tx.mobilePushToken.findFirst({ where: { tokenHash }, select: { id: true, deviceId: true, userId: true } });
-                if (conflict && (conflict.deviceId !== auth.device.id || conflict.userId !== auth.user.id)) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
+                if (conflict && (conflict.deviceId !== auth.device.id || conflict.userId !== currentPrincipal.id)) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
                 const existing = await tx.mobilePushToken.findFirst({ where: { deviceId: auth.device.id, platform: registration.platform }, select: { id: true } });
                 const data = { tokenCiphertext: encryptPushToken(registration.token), tokenHash, registeredAt, lastSeenAt: now(), revokedAt: null };
                 if (existing) await tx.mobilePushToken.update({ where: { id: existing.id }, data });
-                else await tx.mobilePushToken.create({ data: { ...data, companyId: auth.user.companyId, userId: auth.user.id, deviceId: auth.device.id, platform: registration.platform } });
-                await writeAudit(tenantTx, auth.user, LogAction.UPDATE, 'MOBILE_PUSH_TOKEN_REGISTERED', auth.device.id, context, { platform: registration.platform });
+                else await tx.mobilePushToken.create({ data: { ...data, companyId: currentPrincipal.companyId, userId: currentPrincipal.id, deviceId: auth.device.id, platform: registration.platform } });
+                await writeAudit(tenantTx, currentPrincipal, LogAction.UPDATE, 'MOBILE_PUSH_TOKEN_REGISTERED', auth.device.id, context, { platform: registration.platform });
                 return { deviceId: auth.device.id, platform: registration.platform, status: 'REGISTERED' as const };
             });
         } catch (error) {

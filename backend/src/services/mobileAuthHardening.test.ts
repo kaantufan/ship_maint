@@ -11,6 +11,7 @@ const USER_ID = '00000000-0000-4000-8000-000000000002';
 const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
 const OTHER_DEVICE_ID = '00000000-0000-4000-8000-000000000004';
 const SESSION_ID = '00000000-0000-4000-8000-000000000005';
+const SUBSCRIPTION_ID = '00000000-0000-4000-8000-000000000006';
 const NOW = new Date('2026-08-12T10:00:00.000Z');
 const SECRET = 'mobile-auth-hardening-test-secret-that-is-long-enough-for-contracts';
 
@@ -51,8 +52,44 @@ function eligibleUser() {
         updatedAt: new Date('2026-08-01T00:00:00.000Z'),
         rank: null,
         name: 'Crew',
-        company: { isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, features: {} },
+        company: {
+            id: COMPANY_ID,
+            isActive: true,
+            status: 'active',
+            suspendedAt: null,
+            subscriptionStartDate: null,
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+            supportEmail: 'support@neryth.com',
+            supportUrl: 'https://app.neryth.com/support',
+            features: {},
+            updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+            subscription: {
+                id: SUBSCRIPTION_ID,
+                companyId: COMPANY_ID,
+                status: 'ACTIVE',
+                source: 'ADMIN',
+                trialStartedAt: null,
+                trialEndsAt: null,
+                readOnlyEndsAt: null,
+                currentPeriodEnd: null,
+                canceledAt: null,
+                endedAt: null,
+                version: 1,
+                updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+            },
+            selfServiceEnrollment: null,
+        },
     };
+}
+
+function accountAuthorityQuery(principal = eligibleUser()) {
+    return vi.fn(async (query: unknown) => {
+        const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
+        return sql.includes('snapshot_clock AS MATERIALIZED')
+            ? [{ databaseNow: NOW, principal }]
+            : [{ id: SUBSCRIPTION_ID }];
+    });
 }
 
 describe('mobile device hardening', () => {
@@ -141,6 +178,7 @@ describe('mobile device hardening', () => {
         const db = {
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
                 user: { findFirst: vi.fn().mockResolvedValue(eligibleUser()) },
+                $queryRaw: accountAuthorityQuery(),
                 mobileDevice: {
                     updateMany: vi.fn().mockResolvedValue({ count: 1 }),
                     findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }),
@@ -165,6 +203,7 @@ describe('mobile device hardening', () => {
         const updateMany = vi.fn();
         const db = {
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                $queryRaw: accountAuthorityQuery(),
                 mobileDevice: {
                     findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: 'enrolled-device-key' }),
                     updateMany,
