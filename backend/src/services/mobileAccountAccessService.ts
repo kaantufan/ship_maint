@@ -38,6 +38,7 @@ type UserRole = typeof USER_ROLES[number];
 const LEGACY_OWNER_ADMIN_CUTOFF = new Date('2026-07-14T00:00:00.000Z');
 
 export interface MobileAccountAccessSubscription {
+    companyId: unknown;
     status: unknown;
     source: unknown;
     trialStartedAt: unknown;
@@ -49,6 +50,7 @@ export interface MobileAccountAccessSubscription {
 }
 
 export interface MobileAccountAccessEnrollment {
+    companyId: unknown;
     status: unknown;
     ownerUserId: unknown;
     verifiedAt: unknown;
@@ -59,6 +61,7 @@ export interface MobileAccountAccessEnrollment {
 }
 
 export interface MobileAccountAccessCompany {
+    id: unknown;
     isActive: unknown;
     status: unknown;
     suspendedAt: unknown;
@@ -71,6 +74,7 @@ export interface MobileAccountAccessCompany {
 
 export interface MobileAccountAccessUser {
     id: unknown;
+    companyId: unknown;
     status: unknown;
     role: unknown;
     invitedById: unknown;
@@ -91,6 +95,7 @@ export interface MobileAccountAccessInput {
 }
 
 interface CanonicalSubscription {
+    companyId: string;
     status: SubscriptionStatus;
     source: SubscriptionSource;
     trialStartedAt: Date | null;
@@ -102,6 +107,7 @@ interface CanonicalSubscription {
 }
 
 interface CanonicalEnrollment {
+    companyId: string;
     status: EnrollmentStatus;
     ownerUserId: string;
     verifiedAt: Date | null;
@@ -112,6 +118,7 @@ interface CanonicalEnrollment {
 }
 
 interface CanonicalCompany {
+    id: string;
     isActive: boolean;
     status: string;
     suspendedAt: Date | null;
@@ -124,6 +131,7 @@ interface CanonicalCompany {
 
 interface CanonicalUser {
     id: string;
+    companyId: string;
     status: UserStatus;
     role: UserRole;
     invitedById: string | null;
@@ -161,6 +169,7 @@ function isOneOf<const T extends readonly string[]>(value: unknown, values: T): 
 
 function parseSubscription(value: unknown): CanonicalSubscription | null {
     if (!isRecord(value)
+        || !isNonEmptyString(value.companyId)
         || !isOneOf(value.status, SUBSCRIPTION_STATUSES)
         || !isOneOf(value.source, SUBSCRIPTION_SOURCES)
         || !isNullableDate(value.trialStartedAt)
@@ -172,6 +181,7 @@ function parseSubscription(value: unknown): CanonicalSubscription | null {
         return null;
     }
     return {
+        companyId: value.companyId,
         status: value.status,
         source: value.source,
         trialStartedAt: value.trialStartedAt,
@@ -185,6 +195,7 @@ function parseSubscription(value: unknown): CanonicalSubscription | null {
 
 function parseEnrollment(value: unknown): CanonicalEnrollment | null {
     if (!isRecord(value)
+        || !isNonEmptyString(value.companyId)
         || !isOneOf(value.status, ENROLLMENT_STATUSES)
         || !isNonEmptyString(value.ownerUserId)
         || !isNullableDate(value.verifiedAt)
@@ -196,6 +207,7 @@ function parseEnrollment(value: unknown): CanonicalEnrollment | null {
         return null;
     }
     return {
+        companyId: value.companyId,
         status: value.status,
         ownerUserId: value.ownerUserId,
         verifiedAt: value.verifiedAt,
@@ -208,6 +220,7 @@ function parseEnrollment(value: unknown): CanonicalEnrollment | null {
 
 function parseCompany(value: unknown): CanonicalCompany | null {
     if (!isRecord(value)
+        || !isNonEmptyString(value.id)
         || typeof value.isActive !== 'boolean'
         || !isNonEmptyString(value.status)
         || !isNullableDate(value.suspendedAt)
@@ -217,6 +230,7 @@ function parseCompany(value: unknown): CanonicalCompany | null {
         return null;
     }
     return {
+        id: value.id,
         isActive: value.isActive,
         status: value.status,
         suspendedAt: value.suspendedAt,
@@ -231,6 +245,7 @@ function parseCompany(value: unknown): CanonicalCompany | null {
 function parseUser(value: unknown): CanonicalUser | null {
     if (!isRecord(value)
         || !isNonEmptyString(value.id)
+        || !isNonEmptyString(value.companyId)
         || !isOneOf(value.status, USER_STATUSES)
         || !isOneOf(value.role, USER_ROLES)
         || !isNullableNonEmptyString(value.invitedById)
@@ -244,6 +259,7 @@ function parseUser(value: unknown): CanonicalUser | null {
     }
     return {
         id: value.id,
+        companyId: value.companyId,
         status: value.status,
         role: value.role,
         invitedById: value.invitedById,
@@ -412,12 +428,10 @@ function isCoherentPendingAdminGraph(
 function approvedEnrollmentIsCoherent(
     subscription: CanonicalSubscription,
     enrollment: CanonicalEnrollment | null,
-    user: CanonicalUser,
     now: Date,
 ): boolean {
     if (!enrollment) return subscription.source !== 'SELF_SERVICE';
     if (enrollment.status !== 'APPROVED'
-        || enrollment.ownerUserId !== user.id
         || !enrollment.verifiedAt
         || !enrollment.reviewRequestedAt
         || !enrollment.reviewedAt
@@ -546,6 +560,17 @@ function graceIsCurrent(subscription: CanonicalSubscription, now: Date): boolean
         && now.getTime() < subscription.readOnlyEndsAt.getTime();
 }
 
+function accessScopeIsCoherent(
+    subscription: CanonicalSubscription,
+    enrollment: CanonicalEnrollment | null,
+    company: CanonicalCompany,
+    user: CanonicalUser,
+): boolean {
+    return subscription.companyId === company.id
+        && user.companyId === company.id
+        && (enrollment === null || enrollment.companyId === company.id);
+}
+
 /**
  * Pure account policy. Subscription owns lifecycle state; company contributes
  * only fail-closed mirrors, suspension markers, and normalized support data.
@@ -565,6 +590,9 @@ export function classifyMobileAccountAccess(input: MobileAccountAccessInput): Mo
     const enrollment = input.enrollment === null ? null : parseEnrollment(input.enrollment);
     if (!user) return outcome('USER_INACTIVE', subscription, company);
     if (input.enrollment !== null && !enrollment) return outcome('SUSPENDED', subscription, company);
+    if (!accessScopeIsCoherent(subscription, enrollment, company, user)) {
+        return outcome('SUSPENDED', subscription, company);
+    }
     if (userHasExplicitHardStop(user) || enrollment?.status === 'REJECTED') {
         return outcome('USER_INACTIVE', subscription, company);
     }
@@ -584,7 +612,7 @@ export function classifyMobileAccountAccess(input: MobileAccountAccessInput): Mo
     }
 
     if (!userIsEligible(user)) return outcome('USER_INACTIVE', subscription, company);
-    if (!approvedEnrollmentIsCoherent(subscription, enrollment, user, now)) {
+    if (!approvedEnrollmentIsCoherent(subscription, enrollment, now)) {
         return outcome('SUSPENDED', subscription, company);
     }
 

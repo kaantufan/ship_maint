@@ -6,6 +6,7 @@ import {
 } from './mobileAccountAccessService';
 
 const NOW = new Date('2026-08-26T12:00:00.000Z');
+const COMPANY_ID = 'company-1';
 const TRIAL_STARTED_AT = new Date('2026-08-01T00:00:00.000Z');
 const TRIAL_ENDS_AT = new Date('2026-08-31T00:00:00.000Z');
 const HISTORICAL_TRIAL_STARTED_AT = new Date('2026-06-01T00:00:00.000Z');
@@ -15,6 +16,7 @@ function input(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccount
     return {
         now: NOW,
         subscription: {
+            companyId: COMPANY_ID,
             status: 'ACTIVE',
             source: 'ADMIN',
             trialStartedAt: null,
@@ -26,6 +28,7 @@ function input(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccount
         },
         enrollment: null,
         company: {
+            id: COMPANY_ID,
             isActive: true,
             status: 'active',
             suspendedAt: null,
@@ -37,6 +40,7 @@ function input(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccount
         },
         user: {
             id: 'user-1',
+            companyId: COMPANY_ID,
             status: 'APPROVED',
             role: 'TECHNICIAN',
             invitedById: null,
@@ -53,6 +57,7 @@ function input(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccount
 
 function subscription(overrides: Record<string, unknown> = {}) {
     return {
+        companyId: COMPANY_ID,
         status: 'TRIALING',
         source: 'SELF_SERVICE',
         trialStartedAt: TRIAL_STARTED_AT,
@@ -67,6 +72,7 @@ function subscription(overrides: Record<string, unknown> = {}) {
 
 function approvedEnrollment(overrides: Record<string, unknown> = {}) {
     return {
+        companyId: COMPANY_ID,
         status: 'APPROVED',
         ownerUserId: 'user-1',
         verifiedAt: TRIAL_STARTED_AT,
@@ -230,6 +236,135 @@ describe('classifyMobileAccountAccess', () => {
             },
             company: { ...active.company!, subscriptionEndDate: periodEnd },
         })).toMatchObject({ state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' });
+    });
+
+    it.each(['TECHNICIAN', 'MANAGER'] as const)(
+        'grants an invited approved %s the company approved self-service lifecycle',
+        (role) => {
+            const tenantOwnerId = 'tenant-owner-1';
+            const invitedUser = {
+                ...input().user!,
+                id: `invited-${role.toLowerCase()}`,
+                role,
+                invitedById: tenantOwnerId,
+            };
+
+            expect(classifyMobileAccountAccess(input({
+                subscription: subscription(),
+                enrollment: approvedEnrollment({ ownerUserId: tenantOwnerId }),
+                company: {
+                    ...input().company!,
+                    status: 'trial',
+                    subscriptionStartDate: TRIAL_STARTED_AT,
+                    subscriptionEndDate: TRIAL_ENDS_AT,
+                    trialEndsAt: TRIAL_ENDS_AT,
+                },
+                user: invitedUser,
+            }))).toMatchObject({ state: 'TRIAL', mode: 'FULL' });
+
+            const verifiedAt = new Date('2026-05-31T12:00:00.000Z');
+            const active = input({
+                subscription: {
+                    ...input().subscription!,
+                    source: 'SELF_SERVICE',
+                    trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                    trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+                },
+                enrollment: approvedEnrollment({
+                    ownerUserId: tenantOwnerId,
+                    verifiedAt,
+                    reviewRequestedAt: verifiedAt,
+                    reviewedAt: HISTORICAL_TRIAL_STARTED_AT,
+                }),
+                company: {
+                    ...input().company!,
+                    subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+                    trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+                },
+                user: invitedUser,
+            });
+            expect(classifyMobileAccountAccess(active)).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
+
+            const periodEnd = new Date('2026-08-25T12:00:00.000Z');
+            expect(classifyMobileAccountAccess({
+                ...active,
+                subscription: {
+                    ...active.subscription!,
+                    currentPeriodEnd: periodEnd,
+                    readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+                },
+                company: { ...active.company!, subscriptionEndDate: periodEnd },
+            })).toMatchObject({ state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' });
+        },
+    );
+
+    it.each([
+        ['PENDING_EMAIL_VERIFICATION', false],
+        ['PENDING_ADMIN_APPROVAL', true],
+    ] as const)('keeps %s self-service access owner-only', (status, emailVerified) => {
+        const timestamp = emailVerified ? TRIAL_STARTED_AT : null;
+        expect(classifyMobileAccountAccess(input({
+            subscription: subscription({
+                status,
+                trialStartedAt: null,
+                trialEndsAt: null,
+                currentPeriodEnd: null,
+            }),
+            enrollment: approvedEnrollment({
+                status,
+                ownerUserId: 'tenant-owner-1',
+                verifiedAt: timestamp,
+                reviewRequestedAt: timestamp,
+                reviewedAt: null,
+                reviewedByAdminId: null,
+                approvedTrialDays: null,
+            }),
+            company: { ...input().company!, isActive: false, status: 'pending' },
+            user: {
+                ...input().user!,
+                id: 'invited-user-1',
+                status: 'PENDING',
+                isActive: false,
+                emailVerified,
+                invitedById: 'tenant-owner-1',
+            },
+        }))).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
+    });
+
+    it.each([
+        ['subscription', input({
+            subscription: { ...input().subscription!, companyId: 'company-2' },
+        })],
+        ['company', input({
+            company: { ...input().company!, id: 'company-2' },
+        })],
+        ['user', input({
+            user: { ...input().user!, companyId: 'company-2' },
+        })],
+        ['enrollment', input({
+            subscription: {
+                ...input().subscription!,
+                source: 'SELF_SERVICE',
+                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
+            enrollment: approvedEnrollment({
+                companyId: 'company-2',
+                verifiedAt: HISTORICAL_TRIAL_STARTED_AT,
+                reviewRequestedAt: HISTORICAL_TRIAL_STARTED_AT,
+                reviewedAt: HISTORICAL_TRIAL_STARTED_AT,
+            }),
+            company: {
+                ...input().company!,
+                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            },
+        })],
+    ] as const)('blocks a cross-company %s scope mismatch', (_scope, candidate) => {
+        expect(classifyMobileAccountAccess(candidate)).toMatchObject({
+            state: 'SUSPENDED',
+            mode: 'BLOCKED',
+        });
     });
 
     it.each([
