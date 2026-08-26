@@ -19,6 +19,7 @@ function input(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccount
             trialEndsAt: null,
             readOnlyEndsAt: null,
             currentPeriodEnd: null,
+            canceledAt: null,
             endedAt: null,
         },
         enrollment: null,
@@ -56,6 +57,7 @@ function subscription(overrides: Record<string, unknown> = {}) {
         trialEndsAt: TRIAL_ENDS_AT,
         readOnlyEndsAt: null,
         currentPeriodEnd: TRIAL_ENDS_AT,
+        canceledAt: null,
         endedAt: null,
         ...overrides,
     };
@@ -127,6 +129,76 @@ describe('classifyMobileAccountAccess', () => {
     });
 
     it.each([
+        ['TRIAL', {
+            subscription: subscription(),
+            company: {
+                ...input().company!,
+                status: 'trial',
+                subscriptionStartDate: TRIAL_STARTED_AT,
+                subscriptionEndDate: TRIAL_ENDS_AT,
+                trialEndsAt: TRIAL_ENDS_AT,
+            },
+        }],
+        ['ACTIVE', {
+            subscription: { ...input().subscription!, source: 'SELF_SERVICE' },
+            company: input().company!,
+        }],
+        ['ACTIVE_PERIOD_GRACE', {
+            subscription: {
+                ...input().subscription!,
+                source: 'SELF_SERVICE',
+                currentPeriodEnd: new Date('2026-08-25T12:00:00.000Z'),
+                readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+            },
+            company: {
+                ...input().company!,
+                subscriptionEndDate: new Date('2026-08-25T12:00:00.000Z'),
+            },
+        }],
+        ['TERMINAL_GRACE', {
+            subscription: {
+                ...input().subscription!,
+                status: 'CANCELED',
+                source: 'SELF_SERVICE',
+                readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+                canceledAt: NOW,
+                endedAt: NOW,
+            },
+            company: {
+                ...input().company!,
+                isActive: false,
+                status: 'canceled',
+                suspendedAt: NOW,
+                subscriptionEndDate: NOW,
+            },
+        }],
+    ] as const)('requires a non-null approved self-service enrollment for %s', (_label, graph) => {
+        expect(classifyMobileAccountAccess(input({
+            ...graph,
+            enrollment: null,
+        }))).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
+    });
+
+    it('allows approved self-service active access and explicit active-period grace', () => {
+        const active = input({
+            subscription: { ...input().subscription!, source: 'SELF_SERVICE' },
+            enrollment: approvedEnrollment(),
+        });
+        expect(classifyMobileAccountAccess(active)).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
+
+        const periodEnd = new Date('2026-08-25T12:00:00.000Z');
+        expect(classifyMobileAccountAccess({
+            ...active,
+            subscription: {
+                ...active.subscription!,
+                currentPeriodEnd: periodEnd,
+                readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+            },
+            company: { ...active.company!, subscriptionEndDate: periodEnd },
+        })).toMatchObject({ state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' });
+    });
+
+    it.each([
         ['PENDING_EMAIL_VERIFICATION', 'PENDING_EMAIL_VERIFICATION', false, 'EMAIL_UNVERIFIED'],
         ['PENDING_ADMIN_APPROVAL', 'PENDING_ADMIN_APPROVAL', true, 'PENDING_ADMIN_APPROVAL'],
     ] as const)('recognizes a coherent %s lifecycle before inactive-user fallback', (
@@ -163,6 +235,64 @@ describe('classifyMobileAccountAccess', () => {
         }));
 
         expect(result).toMatchObject({ state: expectedState, mode: 'BLOCKED' });
+    });
+
+    it.each([
+        ['company suspension marker', {
+            company: { ...input().company!, isActive: false, status: 'pending', suspendedAt: NOW },
+        }],
+        ['company lifecycle dates', {
+            company: {
+                ...input().company!,
+                isActive: false,
+                status: 'pending',
+                subscriptionStartDate: TRIAL_STARTED_AT,
+            },
+        }],
+        ['subscription lifecycle dates', {
+            subscription: subscription({
+                status: 'PENDING_EMAIL_VERIFICATION',
+                trialStartedAt: TRIAL_STARTED_AT,
+                trialEndsAt: TRIAL_ENDS_AT,
+                currentPeriodEnd: null,
+            }),
+        }],
+    ] as const)('fails malformed pending graphs closed: %s', (_label, override) => {
+        const pendingOverride = override as {
+            subscription?: Record<string, unknown>;
+            company?: Record<string, unknown>;
+        };
+        expect(classifyMobileAccountAccess(input({
+            subscription: subscription({
+                status: 'PENDING_EMAIL_VERIFICATION',
+                trialStartedAt: null,
+                trialEndsAt: null,
+                currentPeriodEnd: null,
+                ...pendingOverride.subscription,
+            }),
+            enrollment: {
+                ...approvedEnrollment({
+                    status: 'PENDING_EMAIL_VERIFICATION',
+                    verifiedAt: null,
+                    reviewRequestedAt: null,
+                    reviewedAt: null,
+                    reviewedByAdminId: null,
+                    approvedTrialDays: null,
+                }),
+            },
+            company: {
+                ...input().company!,
+                isActive: false,
+                status: 'pending',
+                ...pendingOverride.company,
+            },
+            user: {
+                ...input().user!,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+            },
+        }))).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
     });
 
     it('uses explicit grace only before its exclusive end boundary', () => {
@@ -219,6 +349,51 @@ describe('classifyMobileAccountAccess', () => {
         }))).toMatchObject({ state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' });
     });
 
+    it.each([
+        ['before', new Date('2026-08-26T11:59:59.999Z'), 'ACTIVE', 'FULL'],
+        ['exact', NOW, 'READ_ONLY_GRACE', 'READ_ONLY'],
+        ['after', new Date('2026-08-26T12:00:00.001Z'), 'READ_ONLY_GRACE', 'READ_ONLY'],
+    ] as const)('separates active mirror equality from the %s period boundary', (
+        _label,
+        now,
+        expectedState,
+        expectedMode,
+    ) => {
+        const periodEnd = new Date('2026-08-26T15:00:00.000+03:00');
+        expect(classifyMobileAccountAccess(input({
+            now,
+            subscription: {
+                ...input().subscription!,
+                currentPeriodEnd: periodEnd,
+                readOnlyEndsAt: new Date('2026-08-27T12:00:00.000Z'),
+            },
+            company: {
+                ...input().company!,
+                subscriptionEndDate: new Date('2026-08-26T12:00:00.000Z'),
+            },
+        }))).toMatchObject({ state: expectedState, mode: expectedMode });
+    });
+
+    it.each([
+        ['ACTIVE_FULL', input({ company: { ...input().company!, suspendedAt: NOW } })],
+        ['PAST_DUE_GRACE', input({
+            subscription: {
+                ...input().subscription!,
+                status: 'PAST_DUE',
+                currentPeriodEnd: new Date('2026-08-25T00:00:00.000Z'),
+                readOnlyEndsAt: new Date('2026-08-27T00:00:00.000Z'),
+            },
+            company: {
+                ...input().company!,
+                status: 'past_due',
+                suspendedAt: NOW,
+                subscriptionEndDate: new Date('2026-08-25T00:00:00.000Z'),
+            },
+        })],
+    ] as const)('treats a company suspension marker as a %s hard stop', (_label, candidate) => {
+        expect(classifyMobileAccountAccess(candidate)).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
+    });
+
     it('treats exact trial end as ended rather than trialing', () => {
         expect(classifyMobileAccountAccess(input({
             now: TRIAL_ENDS_AT,
@@ -245,7 +420,7 @@ describe('classifyMobileAccountAccess', () => {
         }))).toMatchObject({ state: 'USER_INACTIVE', mode: 'BLOCKED' });
     });
 
-    it('preserves only the existing narrow active legacy owner-admin eligibility', () => {
+    it('preserves only verified, uninvited, pre-cutoff legacy owner-admin eligibility', () => {
         const legacy = {
             ...input().user!,
             status: 'PENDING' as const,
@@ -254,8 +429,15 @@ describe('classifyMobileAccountAccess', () => {
             passwordHash: 'legacy-hash',
             emailVerified: true,
             isActive: true,
+            createdAt: new Date('2026-07-13T23:59:59.999Z'),
         };
         expect(classifyMobileAccountAccess(input({ user: legacy }))).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
+        expect(classifyMobileAccountAccess(input({
+            user: { ...legacy, createdAt: new Date('2026-07-14T00:00:00.000Z') },
+        }))).toMatchObject({ state: 'USER_INACTIVE', mode: 'BLOCKED' });
+        expect(classifyMobileAccountAccess(input({
+            user: { ...legacy, emailVerified: false },
+        }))).toMatchObject({ state: 'USER_INACTIVE', mode: 'BLOCKED' });
         expect(classifyMobileAccountAccess(input({
             user: { ...legacy, invitedById: 'inviter-1' },
         }))).toMatchObject({ state: 'USER_INACTIVE', mode: 'BLOCKED' });
@@ -277,6 +459,110 @@ describe('classifyMobileAccountAccess', () => {
     });
 
     it.each([
+        ['expired without endedAt', {
+            subscription: subscription({
+                status: 'EXPIRED',
+                trialEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+                currentPeriodEnd: new Date('2026-08-20T00:00:00.000Z'),
+                endedAt: null,
+            }),
+            company: {
+                ...input().company!, isActive: false, status: 'expired', suspendedAt: NOW,
+                subscriptionEndDate: NOW, trialEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+            },
+        }],
+        ['expired with future trial end', {
+            subscription: subscription({ status: 'EXPIRED', endedAt: NOW }),
+            company: {
+                ...input().company!, isActive: false, status: 'expired', suspendedAt: NOW,
+                subscriptionEndDate: NOW, trialEndsAt: TRIAL_ENDS_AT,
+            },
+        }],
+        ['expired with mismatched company end', {
+            subscription: subscription({
+                status: 'EXPIRED',
+                trialEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+                currentPeriodEnd: new Date('2026-08-20T00:00:00.000Z'),
+                endedAt: NOW,
+            }),
+            company: {
+                ...input().company!, isActive: false, status: 'expired', suspendedAt: NOW,
+                subscriptionEndDate: new Date('2026-08-26T11:59:59.000Z'),
+                trialEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+            },
+        }],
+        ['canceled without matching canceledAt', {
+            subscription: {
+                ...input().subscription!, status: 'CANCELED', canceledAt: null, endedAt: NOW,
+                readOnlyEndsAt: new Date('2026-08-27T00:00:00.000Z'),
+            },
+            company: {
+                ...input().company!, isActive: false, status: 'canceled', suspendedAt: NOW,
+                subscriptionEndDate: NOW,
+            },
+        }],
+        ['past due with terminal marker', {
+            subscription: {
+                ...input().subscription!, status: 'PAST_DUE', endedAt: NOW,
+                currentPeriodEnd: new Date('2026-08-25T00:00:00.000Z'),
+                readOnlyEndsAt: new Date('2026-08-27T00:00:00.000Z'),
+            },
+            company: {
+                ...input().company!, status: 'past_due',
+                subscriptionEndDate: new Date('2026-08-25T00:00:00.000Z'),
+            },
+        }],
+        ['canceled before its trial began', {
+            subscription: subscription({
+                status: 'CANCELED',
+                readOnlyEndsAt: new Date('2026-09-01T00:00:00.000Z'),
+                canceledAt: new Date('2026-07-31T00:00:00.000Z'),
+                endedAt: new Date('2026-07-31T00:00:00.000Z'),
+            }),
+            company: {
+                ...input().company!, isActive: false, status: 'canceled',
+                subscriptionStartDate: TRIAL_STARTED_AT,
+                subscriptionEndDate: new Date('2026-07-31T00:00:00.000Z'),
+                suspendedAt: new Date('2026-07-31T00:00:00.000Z'),
+                trialEndsAt: TRIAL_ENDS_AT,
+            },
+        }],
+        ['expired before its paid period ended', {
+            subscription: {
+                ...input().subscription!, status: 'EXPIRED',
+                currentPeriodEnd: new Date('2026-08-27T00:00:00.000Z'),
+                readOnlyEndsAt: new Date('2026-08-28T00:00:00.000Z'),
+                endedAt: NOW,
+            },
+            company: {
+                ...input().company!, isActive: false, status: 'expired', suspendedAt: NOW,
+                subscriptionEndDate: NOW,
+            },
+        }],
+        ['expired trial with mismatched company start', {
+            subscription: subscription({
+                status: 'EXPIRED',
+                trialEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+                currentPeriodEnd: new Date('2026-08-20T00:00:00.000Z'),
+                endedAt: NOW,
+            }),
+            company: {
+                ...input().company!, isActive: false, status: 'expired', suspendedAt: NOW,
+                subscriptionStartDate: new Date('2026-08-01T00:00:01.000Z'),
+                subscriptionEndDate: NOW,
+                trialEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+            },
+        }],
+    ] as const)('fails malformed terminal graphs closed: %s', (_label, graph) => {
+        const candidate = input(graph);
+        candidate.subscription = { ...candidate.subscription!, source: 'ADMIN' };
+        expect(classifyMobileAccountAccess(candidate)).toMatchObject({
+            state: 'SUSPENDED',
+            mode: 'BLOCKED',
+        });
+    });
+
+    it.each([
         ['PAST_DUE', 'past_due', true, null, 'SUSPENDED', 'BLOCKED'],
         ['PAST_DUE', 'past_due', true, new Date('2026-08-27T00:00:00.000Z'), 'READ_ONLY_GRACE', 'READ_ONLY'],
         ['CANCELED', 'canceled', false, null, 'SUSPENDED', 'BLOCKED'],
@@ -289,19 +575,22 @@ describe('classifyMobileAccountAccess', () => {
         expectedState,
         expectedMode,
     ) => {
+        const periodEnd = new Date('2026-08-25T00:00:00.000Z');
         expect(classifyMobileAccountAccess(input({
             subscription: {
                 ...input().subscription!,
                 status,
+                currentPeriodEnd: status === 'PAST_DUE' ? periodEnd : null,
                 readOnlyEndsAt,
+                canceledAt: status === 'CANCELED' ? NOW : null,
                 endedAt: status === 'CANCELED' ? NOW : null,
             },
             company: {
                 ...input().company!,
                 isActive: companyActive,
                 status: companyStatus,
-                suspendedAt: companyActive ? null : NOW,
-                subscriptionEndDate: companyActive ? null : NOW,
+                suspendedAt: status === 'CANCELED' ? NOW : null,
+                subscriptionEndDate: status === 'PAST_DUE' ? periodEnd : NOW,
             },
         }))).toMatchObject({ state: expectedState, mode: expectedMode });
     });
@@ -373,5 +662,33 @@ describe('classifyMobileAccountAccess', () => {
             support: { email: null, url: null },
         });
         expect(candidate).toEqual(snapshot);
+    });
+
+    it.each([
+        ['null password hash', {
+            user: {
+                ...input().user!,
+                status: 'PENDING',
+                role: 'ADMIN',
+                createdAt: new Date('2026-07-13T00:00:00.000Z'),
+                passwordHash: null,
+            },
+        }, 'USER_INACTIVE'],
+        ['non-string role', { user: { ...input().user!, role: 7 } }, 'USER_INACTIVE'],
+        ['non-string invitedById', { user: { ...input().user!, invitedById: 7 } }, 'USER_INACTIVE'],
+        ['non-boolean company activity', { company: { ...input().company!, isActive: 'true' } }, 'SUSPENDED'],
+        ['null company status', { company: { ...input().company!, status: null } }, 'SUSPENDED'],
+        ['hostile subscription status', {
+            subscription: {
+                ...input().subscription!,
+                status: { toString: () => { throw new Error('must not coerce hostile status'); } },
+            },
+        }, 'SUSPENDED'],
+    ] as const)('blocks hostile scalar input without throwing: %s', (_label, override, expectedState) => {
+        let result: ReturnType<typeof classifyMobileAccountAccess> | undefined;
+        expect(() => {
+            result = classifyMobileAccountAccess(input(override as unknown as Partial<MobileAccountAccessInput>));
+        }).not.toThrow();
+        expect(result).toMatchObject({ state: expectedState, mode: 'BLOCKED' });
     });
 });

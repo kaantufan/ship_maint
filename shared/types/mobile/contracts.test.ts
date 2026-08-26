@@ -93,7 +93,10 @@ describe('mobile account access contract', () => {
     ['SUSPENDED', 'BLOCKED'],
     ['USER_INACTIVE', 'BLOCKED'],
   ] as const)('accepts only coherent %s/%s access outcomes', (state, mode) => {
-    const outcome = { state, mode, dates, support, checkoutEnabled: false };
+    const outcomeDates = state === 'READ_ONLY_GRACE'
+      ? { ...dates, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' }
+      : dates;
+    const outcome = { state, mode, dates: outcomeDates, support, checkoutEnabled: false };
     expect(MobileAccountAccessSchema.safeParse(outcome).success).toBe(true);
     for (const otherMode of MobileAccountAccessModeSchema.options.filter((candidate) => candidate !== mode)) {
       expect(MobileAccountAccessSchema.safeParse({ ...outcome, mode: otherMode }).success).toBe(false);
@@ -114,6 +117,26 @@ describe('mobile account access contract', () => {
     expect(MobileAccountAccessSchema.safeParse({ ...valid, dates: { ...dates, trialEndsAt: '2026-08-31' } }).success).toBe(false);
     expect(MobileAccountAccessSchema.safeParse({ ...valid, checkoutEnabled: true }).success).toBe(false);
     expect(MobileAccountAccessSchema.safeParse({ ...valid, price: '$99' }).success).toBe(false);
+  });
+
+  it('requires the dates implied by trial and read-only states', () => {
+    const trial = {
+      state: 'TRIAL', mode: 'FULL', dates, support, checkoutEnabled: false,
+    };
+    expect(MobileAccountAccessSchema.safeParse({
+      ...trial,
+      dates: { ...dates, trialStartedAt: null },
+    }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({
+      ...trial,
+      dates: { ...dates, trialEndsAt: null },
+    }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({
+      ...trial,
+      state: 'READ_ONLY_GRACE',
+      mode: 'READ_ONLY',
+      dates: { ...dates, readOnlyEndsAt: null },
+    }).success).toBe(false);
   });
 });
 

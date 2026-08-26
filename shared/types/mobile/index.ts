@@ -270,6 +270,21 @@ export const MobileAccountAccessDatesSchema = z.object({
   readOnlyEndsAt: IsoTimestampSchema.nullable(),
 }).strict();
 
+const MobileTrialAccountAccessDatesSchema = MobileAccountAccessDatesSchema.superRefine((dates, context) => {
+  if (dates.trialStartedAt === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trialStartedAt'], message: 'Trial start is required' });
+  }
+  if (dates.trialEndsAt === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trialEndsAt'], message: 'Trial end is required' });
+  }
+});
+
+const MobileGraceAccountAccessDatesSchema = MobileAccountAccessDatesSchema.superRefine((dates, context) => {
+  if (dates.readOnlyEndsAt === null) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['readOnlyEndsAt'], message: 'Read-only end is required' });
+  }
+});
+
 export const MobileAccountSupportSchema = z.object({
   email: NormalizedSupportEmailSchema.nullable(),
   url: NormalizedSupportUrlSchema.nullable(),
@@ -283,8 +298,12 @@ const MobileAccountAccessBaseSchema = z.object({
 
 export const MobileAccountAccessSchema = z.discriminatedUnion('state', [
   MobileAccountAccessBaseSchema.extend({ state: z.literal('ACTIVE'), mode: z.literal('FULL') }).strict(),
-  MobileAccountAccessBaseSchema.extend({ state: z.literal('TRIAL'), mode: z.literal('FULL') }).strict(),
-  MobileAccountAccessBaseSchema.extend({ state: z.literal('READ_ONLY_GRACE'), mode: z.literal('READ_ONLY') }).strict(),
+  MobileAccountAccessBaseSchema.extend({
+    state: z.literal('TRIAL'), mode: z.literal('FULL'), dates: MobileTrialAccountAccessDatesSchema,
+  }).strict(),
+  MobileAccountAccessBaseSchema.extend({
+    state: z.literal('READ_ONLY_GRACE'), mode: z.literal('READ_ONLY'), dates: MobileGraceAccountAccessDatesSchema,
+  }).strict(),
   MobileAccountAccessBaseSchema.extend({ state: z.literal('EMAIL_UNVERIFIED'), mode: z.literal('BLOCKED') }).strict(),
   MobileAccountAccessBaseSchema.extend({ state: z.literal('PENDING_ADMIN_APPROVAL'), mode: z.literal('BLOCKED') }).strict(),
   MobileAccountAccessBaseSchema.extend({ state: z.literal('TRIAL_ENDED'), mode: z.literal('BLOCKED') }).strict(),
