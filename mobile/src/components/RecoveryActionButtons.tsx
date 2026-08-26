@@ -12,6 +12,13 @@ import type { MobileClientSyncRecoveryCommand } from '@/runtime/fieldOperations'
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 
+const RECOVERY_ACTION_PRESENTATION_IDS: Readonly<Record<MobileSyncRecoveryAction, string>> = {
+  CORRECT: 'correct-local',
+  OMIT: 'omit-local',
+  DEFER: 'defer-local',
+  RETRY: 'retry-local',
+};
+
 function nextDay(): string {
   return new Date(Date.now() + 24 * 60 * 60_000).toISOString();
 }
@@ -27,6 +34,7 @@ export function RecoveryActionButtons({ item, onRecovered }: {
   const identities = useRef(new Map<string, { idempotencyKey: string; deferUntil?: string }>());
   const [busy, setBusy] = useState<MobileSyncRecoveryAction | null>(null);
   const [failed, setFailed] = useState(false);
+  const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
 
   const execute = async (action: MobileSyncRecoveryAction) => {
     const fingerprint = [item.recordId, action, item.state, item.baseVersion ?? 'NULL'].join(':');
@@ -63,6 +71,8 @@ export function RecoveryActionButtons({ item, onRecovered }: {
     }
   };
 
+  if (!canWrite) return null;
+
   return (
     <View style={styles.stack}>
       <View style={styles.actions}>
@@ -85,7 +95,7 @@ export function RecoveryActionButtons({ item, onRecovered }: {
                   opacity: disabled ? 0.55 : 1,
                 },
               ]}
-              testID={`recovery-${item.recordId}-${action}`}
+              testID={`recovery-${item.recordId}-${RECOVERY_ACTION_PRESENTATION_IDS[action]}`}
             >
               <Text style={{ color: action === 'OMIT' ? palette.surface : palette.onAction, fontWeight: '800' }}>
                 {t(key)}

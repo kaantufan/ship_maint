@@ -267,7 +267,6 @@
       "workspace": "작업 공간",
       "identifier": "이메일 또는 사용자 이름",
       "password": "비밀번호",
-      "error": "로그인 실패 ({{code}}).",
       "working": "로그인 중",
       "action": "로그인"
     },
@@ -422,6 +421,63 @@
       "ru": "러시아어",
       "zh": "중국어",
       "ar": "아랍어"
+    }
+  },
+  "errors": {
+    "signInFailed": "로그인을 완료할 수 없습니다. 입력 정보를 확인한 후 다시 시도하세요.",
+    "accountActionFailed": "계정 작업을 완료할 수 없습니다. 안전하게 다시 시도하세요."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "계정 접근",
+      "description": "운영 접근을 계속하려면 계정에서 필요한 단계를 완료해야 합니다."
+    },
+    "privacy": {
+      "title": "개인정보 상태 접근",
+      "description": "이 제한 세션은 운영 데이터와 기기의 보안 저장소에서 분리되어 있습니다.",
+      "guidance": "이 세션에서는 운영 화면을 사용할 수 없습니다. 전용 개인정보 상태 흐름이 제공된 후에만 해당 경로를 이용하세요.",
+      "exit": "제한 세션 종료"
+    },
+    "actions": {
+      "contactSupport": "지원팀에 문의",
+      "useAnotherAccount": "다른 계정 사용"
+    },
+    "readOnly": {
+      "accessibilityLabel": "계정 접근 알림",
+      "accessibilityValue": "읽기 전용 접근",
+      "title": "읽기 전용 접근",
+      "description": "저장된 정보는 계속 볼 수 있습니다. 작업 변경, 요청, 복구 작업, 알림 설정은 일시 중지됩니다.",
+      "guidance": "캐시된 정보 확인, 개인정보 선택 관리, 계정 삭제 요청 또는 로그아웃은 계속할 수 있습니다.",
+      "workMutationPaused": "이 작업은 검토할 수 있지만 계정이 읽기 전용인 동안에는 변경할 수 없습니다.",
+      "requestMutationPaused": "기존 요청은 검토할 수 있지만 계정이 읽기 전용인 동안에는 새 요청을 만들 수 없습니다.",
+      "actionsPausedTitle": "변경 일시 중지"
+    },
+    "restrictedGuidance": "운영 데이터나 기기의 보안 저장소는 열리지 않았습니다. 지원팀에 문의하거나 다른 계정을 사용하세요.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "이메일을 인증하세요",
+        "description": "계정으로 전송된 인증 메일을 열어 인증을 완료한 후 다시 로그인하세요."
+      },
+      "approvalPending": {
+        "title": "승인 대기 중",
+        "description": "운영 접근을 시작하려면 관리자가 이 계정을 승인해야 합니다."
+      },
+      "trialAccessEnded": {
+        "title": "평가판 접근 종료",
+        "description": "이 계정은 더 이상 운영 접근 권한이 없습니다. 승인된 다음 단계는 관리자나 지원팀에 문의하세요."
+      },
+      "accountSuspended": {
+        "title": "계정 접근 정지",
+        "description": "이 계정의 운영 접근이 일시 중지되었습니다. 관리자나 지원팀에 검토를 요청하세요."
+      },
+      "userAccessInactive": {
+        "title": "사용자 접근 비활성",
+        "description": "이 사용자는 비활성 상태이며 운영 데이터를 열 수 없습니다. 관리자에게 검토를 요청하세요."
+      },
+      "accessUnavailable": {
+        "title": "계정 접근을 사용할 수 없음",
+        "description": "Neryth가 계정 상태를 안전하게 확인하지 못했습니다. 운영 접근은 잠긴 상태로 유지됩니다."
+      }
     }
   }
 }

@@ -267,7 +267,6 @@
       "workspace": "Espacio de trabajo",
       "identifier": "Correo o usuario",
       "password": "Contraseña",
-      "error": "Error al iniciar sesión ({{code}}).",
       "working": "Iniciando sesión",
       "action": "Iniciar sesión"
     },
@@ -422,6 +421,63 @@
       "ru": "Ruso",
       "zh": "Chino",
       "ar": "Árabe"
+    }
+  },
+  "errors": {
+    "signInFailed": "No se pudo iniciar sesión. Comprueba tus datos e inténtalo de nuevo.",
+    "accountActionFailed": "No se pudo completar la acción de la cuenta. Inténtalo de nuevo de forma segura."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Acceso a la cuenta",
+      "description": "Tu cuenta necesita atención antes de continuar con el acceso operativo."
+    },
+    "privacy": {
+      "title": "Acceso al estado de privacidad",
+      "description": "Esta sesión limitada está aislada de los datos operativos y del almacenamiento seguro del dispositivo.",
+      "guidance": "Las pantallas operativas no están disponibles en esta sesión. Continúa únicamente mediante el flujo específico de privacidad cuando esté disponible.",
+      "exit": "Salir de la sesión limitada"
+    },
+    "actions": {
+      "contactSupport": "Contactar con soporte",
+      "useAnotherAccount": "Usar otra cuenta"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Aviso de acceso a la cuenta",
+      "accessibilityValue": "Acceso de solo lectura",
+      "title": "Acceso de solo lectura",
+      "description": "Tu información guardada sigue disponible. Los cambios de trabajo, solicitudes, acciones de recuperación y la configuración de notificaciones están pausados.",
+      "guidance": "Puedes revisar la información en caché, gestionar la privacidad, solicitar la eliminación de la cuenta o cerrar sesión.",
+      "workMutationPaused": "Este trabajo se puede revisar, pero los cambios están pausados mientras la cuenta sea de solo lectura.",
+      "requestMutationPaused": "Las solicitudes existentes se pueden revisar, pero no se pueden crear nuevas mientras la cuenta sea de solo lectura.",
+      "actionsPausedTitle": "Cambios pausados"
+    },
+    "restrictedGuidance": "No se abrieron datos operativos ni el almacenamiento seguro del dispositivo. Contacta con soporte o usa otra cuenta.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "Verifica tu correo electrónico",
+        "description": "Abre el mensaje de verificación, completa la verificación y vuelve a iniciar sesión."
+      },
+      "approvalPending": {
+        "title": "Aprobación pendiente",
+        "description": "Un administrador debe aprobar esta cuenta antes de habilitar el acceso operativo."
+      },
+      "trialAccessEnded": {
+        "title": "El acceso de prueba terminó",
+        "description": "Esta cuenta ya no tiene acceso operativo. Contacta con tu administrador o con soporte para conocer el siguiente paso aprobado."
+      },
+      "accountSuspended": {
+        "title": "Acceso a la cuenta suspendido",
+        "description": "El acceso operativo de esta cuenta está pausado. Contacta con tu administrador o con soporte para revisarlo."
+      },
+      "userAccessInactive": {
+        "title": "Acceso de usuario inactivo",
+        "description": "Este usuario está inactivo y no puede abrir datos operativos. Contacta con un administrador."
+      },
+      "accessUnavailable": {
+        "title": "Acceso a la cuenta no disponible",
+        "description": "Neryth no pudo confirmar de forma segura el estado de la cuenta. El acceso operativo permanece bloqueado."
+      }
     }
   }
 }

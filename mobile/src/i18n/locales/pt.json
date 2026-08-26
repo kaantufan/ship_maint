@@ -267,7 +267,6 @@
       "workspace": "Espaço de trabalho",
       "identifier": "E-mail ou usuário",
       "password": "Senha",
-      "error": "Falha ao entrar ({{code}}).",
       "working": "Entrando",
       "action": "Entrar"
     },
@@ -422,6 +421,63 @@
       "ru": "Russo",
       "zh": "Chinês",
       "ar": "Árabe"
+    }
+  },
+  "errors": {
+    "signInFailed": "Não foi possível concluir o início de sessão. Verifique os seus dados e tente novamente.",
+    "accountActionFailed": "Não foi possível concluir a ação da conta. Tente novamente com segurança."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Acesso à conta",
+      "description": "A sua conta precisa de atenção antes de continuar o acesso operacional."
+    },
+    "privacy": {
+      "title": "Acesso ao estado de privacidade",
+      "description": "Esta sessão limitada está isolada dos dados operacionais e do armazenamento seguro do dispositivo.",
+      "guidance": "Os ecrãs operacionais não estão disponíveis nesta sessão. Continue apenas pelo fluxo específico de privacidade quando estiver disponível.",
+      "exit": "Sair da sessão limitada"
+    },
+    "actions": {
+      "contactSupport": "Contactar o suporte",
+      "useAnotherAccount": "Usar outra conta"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Aviso de acesso à conta",
+      "accessibilityValue": "Acesso só de leitura",
+      "title": "Acesso só de leitura",
+      "description": "As informações guardadas continuam disponíveis. Alterações de trabalho, pedidos, ações de recuperação e configuração de notificações estão em pausa.",
+      "guidance": "Pode rever dados em cache, gerir escolhas de privacidade, pedir a eliminação da conta ou terminar sessão.",
+      "workMutationPaused": "Este trabalho pode ser revisto, mas as alterações estão pausadas enquanto a conta estiver em modo de leitura.",
+      "requestMutationPaused": "Os pedidos existentes podem ser revistos, mas não podem ser criados novos pedidos enquanto a conta estiver em modo de leitura.",
+      "actionsPausedTitle": "Alterações em pausa"
+    },
+    "restrictedGuidance": "Não foram abertos dados operacionais nem o armazenamento seguro do dispositivo. Contacte o suporte ou use outra conta.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "Verifique o seu e-mail",
+        "description": "Abra a mensagem de verificação, conclua a verificação e inicie sessão novamente."
+      },
+      "approvalPending": {
+        "title": "Aprovação pendente",
+        "description": "Um administrador tem de aprovar esta conta antes do início do acesso operacional."
+      },
+      "trialAccessEnded": {
+        "title": "O acesso de avaliação terminou",
+        "description": "Esta conta deixou de ter acesso operacional. Contacte o administrador ou o suporte para saber qual é o próximo passo aprovado."
+      },
+      "accountSuspended": {
+        "title": "Acesso à conta suspenso",
+        "description": "O acesso operacional desta conta está em pausa. Contacte o administrador ou o suporte para revisão."
+      },
+      "userAccessInactive": {
+        "title": "Acesso do utilizador inativo",
+        "description": "Este utilizador está inativo e não pode abrir dados operacionais. Contacte um administrador."
+      },
+      "accessUnavailable": {
+        "title": "Acesso à conta indisponível",
+        "description": "A Neryth não conseguiu confirmar com segurança o estado da conta. O acesso operacional permanece bloqueado."
+      }
     }
   }
 }

@@ -201,7 +201,7 @@ test('production consumers import shared wire authorities and do not recreate th
     'MobileBootstrapResponseSchema',
     'MobileSyncBatchReceiptResponseSchema',
   ]);
-  assertNamedImports('src/auth/session.ts', ['MobileLoginResponseSchema', 'MobileRefreshResponseSchema']);
+  assertNamedImports('src/auth/session.ts', ['MobileLoginV2ResponseSchema', 'MobileRefreshV2ResponseSchema']);
   assertNamedImports('src/evidence/upload.ts', [
     'MobileAttachmentCompleteResponseSchema',
     'MobileAttachmentInitResponse',
@@ -215,8 +215,8 @@ test('production consumers import shared wire authorities and do not recreate th
   ]);
   assertNamedImports('src/runtime/authGateway.ts', [
     'MobileChallengeResponseSchema',
-    'MobileLoginResponseSchema',
-    'MobileRefreshResponseSchema',
+    'MobileLoginV2ResponseSchema',
+    'MobileRefreshV2ResponseSchema',
     'MobileWorkspaceResponseSchema',
   ]);
   assertNamedImports('src/sync/authorization.ts', ['mobileExpectedEntityType']);

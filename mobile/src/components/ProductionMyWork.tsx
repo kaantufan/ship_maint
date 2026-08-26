@@ -6,6 +6,7 @@ import { useAppTheme } from '@/design/theme';
 import { useMobileRuntime } from '@/runtime/context';
 import { useWorkDetail } from '@/field/queries';
 import { WorkBoard } from './WorkBoard';
+import { SubscriptionStatusCard } from './SubscriptionStatusCard';
 
 export function ProductionMyWork() {
   const { t } = useTranslation();
@@ -16,9 +17,11 @@ export function ProductionMyWork() {
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
   const empty = snapshot.phase === 'READY' && !snapshot.cachedWork && !snapshot.draft;
   const requester = snapshot.principal?.role === 'REQUESTER';
+  const writeEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
   return (
     <>
+      <SubscriptionStatusCard access={snapshot.accountAccess} />
       {requester ? (
         <WorkBoard />
       ) : unavailable ? (
@@ -45,7 +48,6 @@ export function ProductionMyWork() {
           <WorkExecutionRunner
             {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
             cachedWork={snapshot.cachedWork}
-            errorCode={snapshot.errorCode}
             initialDraft={snapshot.draft}
             inventoryItems={detail.query.data?.inventoryItems ?? []}
             onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
@@ -58,6 +60,7 @@ export function ProductionMyWork() {
             }}
             onQueue={(draft) => runtime.queueWork(draft)}
             role={(snapshot.principal?.role ?? 'VIEWER')}
+            writeEnabled={writeEnabled}
           />
         </>
       )}

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { useAppTheme } from '@/design/theme';
+import { safeErrorTranslationKey } from '@/presentation/errorPresentation';
 import { useMobileRuntime } from '@/runtime/context';
 
 const SignInSchema = z.object({
@@ -60,7 +61,7 @@ export function MobileSignIn() {
       ))}
       {snapshot.errorCode ? (
         <Text accessibilityLiveRegion="assertive" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="sign-in-error">
-          {t('runtime.signIn.error', { code: snapshot.errorCode })}
+          {t(safeErrorTranslationKey('signInFailed'))}
         </Text>
       ) : null}
       <Pressable

@@ -276,9 +276,9 @@ test('representative work reaches locally saved state within the interaction bud
   />);
   fireEvent.press(view.getByTestId('assigned-work-card'));
   fireEvent.press(view.getByTestId('start-work'));
-  fireEvent.press(view.getByTestId('checklist-0-YES'));
-  fireEvent.press(view.getByTestId('checklist-1-YES'));
-  fireEvent.press(view.getByTestId('checklist-2-NO'));
+  fireEvent.press(view.getByTestId('checklist-0-affirmative'));
+  fireEvent.press(view.getByTestId('checklist-1-affirmative'));
+  fireEvent.press(view.getByTestId('checklist-2-negative'));
   fireEvent.changeText(view.getByTestId('meter-input'), '901.5');
   fireEvent.press(view.getByTestId('add-evidence'));
   await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
@@ -288,7 +288,7 @@ test('representative work reaches locally saved state within the interaction bud
   await waitFor(() => expect(view.getByTestId('evidence-ready')).toBeOnTheScreen());
   fireEvent.press(view.getByTestId('review-completion'));
   fireEvent.press(view.getByTestId('offline-submit'));
-  await waitFor(() => expect(view.getByTestId('receipt-PENDING_EVIDENCE')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen());
   expect(onQueue).toHaveBeenCalledTimes(1);
   expect(REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET).toBe(12);
   expect(view.queryByPlaceholderText(/required note/i)).toBeNull();
@@ -381,18 +381,15 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(receipt.getByTestId('receipt-ACCEPTED')).toHaveTextContent('Server received');
+  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server received');
   expect(receipt.queryByText('Applied')).toBeNull();
 });
 
-test('sync receipt exposes only a bounded stable error code as a non-copy diagnostic marker', () => {
-  const receipt = render(<SyncCenter errorCode="OFFLINE_AUTHORIZATION_CACHE_MISSING" state="QUARANTINED" />);
-  expect(receipt.getByTestId('sync-error-OFFLINE_AUTHORIZATION_CACHE_MISSING')).toBeOnTheScreen();
-  expect(receipt.queryByText('OFFLINE_AUTHORIZATION_CACHE_MISSING')).toBeNull();
-
-  receipt.rerender(<SyncCenter errorCode="token=secret value" state="QUARANTINED" />);
-  expect(receipt.queryByTestId('sync-error-token=secret value')).toBeNull();
-  expect(JSON.stringify(receipt.toJSON())).not.toContain('token=secret value');
+test('sync receipt uses reviewed presentation IDs and has no diagnostic-code surface', () => {
+  const receipt = render(<SyncCenter state="QUARANTINED" />);
+  expect(receipt.getByTestId('receipt-quarantined-work')).toBeOnTheScreen();
+  expect(JSON.stringify(receipt.toJSON())).not.toContain('QUARANTINED');
+  expect(JSON.stringify(receipt.toJSON())).not.toContain('sync-error-');
 });
 
 test.each(['VIEWER', 'REQUESTER'] as const)('a stale mounted draft exposes no mutation controls after a %s downgrade', (role) => {
@@ -412,6 +409,32 @@ test.each(['VIEWER', 'REQUESTER'] as const)('a stale mounted draft exposes no mu
   expect(view.queryByTestId('pause-resume')).toBeNull();
   expect(view.queryByTestId('meter-input')).toBeNull();
   expect(view.queryByTestId('add-evidence')).toBeNull();
+  expect(view.queryByTestId('offline-submit')).toBeNull();
+  expect(onDraftChange).not.toHaveBeenCalled();
+  expect(onQueue).not.toHaveBeenCalled();
+});
+
+test('read-only authority preserves cached work details but exposes no mutation control', () => {
+  const onDraftChange = jest.fn();
+  const onQueue = jest.fn();
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={startForTest()}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={onDraftChange}
+    onProtectPhoto={async () => evidence}
+    onQueue={onQueue}
+    role="TECHNICIAN"
+    writeEnabled={false}
+  />);
+
+  expect(view.getByTestId('work-read-only-detail')).toBeOnTheScreen();
+  expect(view.getByText('Assigned work')).toBeOnTheScreen();
+  expect(view.getByText(/changes are paused while the account is read-only/i)).toBeOnTheScreen();
+  expect(view.queryByTestId('pause-resume')).toBeNull();
+  expect(view.queryByTestId('add-evidence')).toBeNull();
+  expect(view.queryByTestId('review-completion')).toBeNull();
   expect(view.queryByTestId('offline-submit')).toBeNull();
   expect(onDraftChange).not.toHaveBeenCalled();
   expect(onQueue).not.toHaveBeenCalled();

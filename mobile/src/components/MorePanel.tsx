@@ -39,13 +39,14 @@ export function MorePanel() {
   const inbox = useInbox();
   const attention = inbox.query.data?.items.find((item) => item.kind === 'SYNC_ATTENTION');
   const syncState = snapshot.draft?.status ?? attention?.state;
+  const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
 
   return (
     <View style={styles.stack}>
-      {syncState ? <SyncCenter attention={attention} errorCode={snapshot.errorCode} state={syncState} /> : (
+      {syncState ? <SyncCenter attention={attention} state={syncState} /> : (
         <FieldRecordCard detail={t('field.more.noPendingDescription')} status={t('states.saved.label')} testID="sync-center-empty" title={t('workExecution.sync.title')} />
       )}
-      <Action label={t('field.more.syncNow')} disabled={!snapshot.online} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
+      <Action label={t('field.more.syncNow')} disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
       <FieldRecordCard detail={t('field.more.facilityDescription')} testID="facility-switcher" title={t('field.more.facilityTitle')}>
         <View accessibilityRole="radiogroup" style={styles.wrap}>
           {facilities.map((facility) => (
@@ -79,7 +80,7 @@ export function MorePanel() {
       <FieldRecordCard detail={t('field.more.deliveryDescription', { push: t(`field.delivery.${push}`), realtime: t(`field.delivery.${realtime}`) })} status={deliveryError ? t('states.needsAction.label') : undefined} testID="delivery-settings" title={t('field.more.deliveryTitle')}>
         <Action
           label={t(push === 'ready' ? 'field.more.pushEnabled' : 'field.more.enablePush')}
-          disabled={push === 'connecting' || push === 'ready' || !snapshot.online}
+          disabled={push === 'connecting' || push === 'ready' || !snapshot.online || !canWrite}
           onError={() => setActionError(true)}
           onPress={() => enableDirectPush(runtime, t('field.more.notificationChannel'))}
           testID="enable-push"

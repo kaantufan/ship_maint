@@ -1,0 +1,53 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const mobileRoot = path.resolve(__dirname, '../..');
+const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8');
+
+test('account-action and privacy-only outcomes cannot enter the authenticated tab or vault shell', () => {
+  const root = read('src/app/_layout.tsx');
+  const tabs = read('src/app/(tabs)/_layout.tsx');
+  const signIn = read('src/app/sign-in.tsx');
+
+  assert.match(root, /<AccountStateGate>[\s\S]*<DeliveryBridge\s*\/>[\s\S]*<Stack[\s\S]*<\/AccountStateGate>/);
+  assert.match(tabs, /ACCOUNT_ACTION_REQUIRED/);
+  assert.match(tabs, /PRIVACY_STATUS_ONLY/);
+  assert.match(tabs, /<Redirect href="\/sign-in"\s*\/>/);
+  assert.match(signIn, /ACCOUNT_ACTION_REQUIRED|PRIVACY_STATUS_ONLY/);
+});
+
+test('owned UI surfaces never interpolate or encode raw runtime errors and server enums', () => {
+  const files = [
+    'src/components/MobileSignIn.tsx',
+    'src/components/ProductionMyWork.tsx',
+    'src/components/WorkExecutionRunner.tsx',
+    'src/components/RecoveryActionButtons.tsx',
+    'src/components/MorePanel.tsx',
+    'src/components/SyncCenter.tsx',
+    'src/components/AccountAccessPanel.tsx',
+    'src/components/AccountStateGate.tsx',
+  ];
+  const source = files.map(read).join('\n');
+
+  assert.doesNotMatch(source, /\{\s*code:\s*snapshot\.errorCode\s*\}/);
+  assert.doesNotMatch(source, /testID=\{`[^`]*\$\{(?:diagnosticCode|errorCode|state|action)\}/);
+  assert.doesNotMatch(source, /SAFE_DIAGNOSTIC_CODE|diagnosticMarker|sync-error-/);
+  assert.doesNotMatch(source, /console\.(?:log|warn|error)[\s\S]{0,120}(?:errorCode|accountAccess\.state)/);
+});
+
+test('read-only account mode has explicit presentation and mutation guards', () => {
+  const source = [
+    'src/components/ProductionMyWork.tsx',
+    'src/components/WorkExecutionRunner.tsx',
+    'src/components/RequestComposer.tsx',
+    'src/components/WorkBoard.tsx',
+    'src/components/RecoveryActionButtons.tsx',
+    'src/components/MorePanel.tsx',
+  ].map(read).join('\n');
+
+  assert.match(source, /writeAuthority/);
+  assert.match(source, /accountAccess\?\.mode/);
+  assert.match(source, /readOnly|writeEnabled|canWrite/);
+});

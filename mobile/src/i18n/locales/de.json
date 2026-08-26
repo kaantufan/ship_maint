@@ -267,7 +267,6 @@
       "workspace": "Arbeitsbereich",
       "identifier": "E-Mail oder Benutzername",
       "password": "Passwort",
-      "error": "Anmeldung fehlgeschlagen ({{code}}).",
       "working": "Anmeldung läuft",
       "action": "Anmelden"
     },
@@ -422,6 +421,63 @@
       "ru": "Russisch",
       "zh": "Chinesisch",
       "ar": "Arabisch"
+    }
+  },
+  "errors": {
+    "signInFailed": "Die Anmeldung konnte nicht abgeschlossen werden. Prüfen Sie Ihre Angaben und versuchen Sie es erneut.",
+    "accountActionFailed": "Die Kontoaktion konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Kontozugriff",
+      "description": "Ihr Konto erfordert Aufmerksamkeit, bevor der betriebliche Zugriff fortgesetzt werden kann."
+    },
+    "privacy": {
+      "title": "Zugriff auf Datenschutzstatus",
+      "description": "Diese eingeschränkte Sitzung ist von Betriebsdaten und sicherem Gerätespeicher getrennt.",
+      "guidance": "Betriebsbildschirme sind in dieser Sitzung nicht verfügbar. Fahren Sie nur über den speziellen Datenschutzstatus fort, sobald dieser verfügbar ist.",
+      "exit": "Eingeschränkte Sitzung beenden"
+    },
+    "actions": {
+      "contactSupport": "Support kontaktieren",
+      "useAnotherAccount": "Anderes Konto verwenden"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Hinweis zum Kontozugriff",
+      "accessibilityValue": "Schreibgeschützter Zugriff",
+      "title": "Schreibgeschützter Zugriff",
+      "description": "Ihre gespeicherten Informationen bleiben verfügbar. Arbeitsänderungen, Anfragen, Wiederherstellungsaktionen und die Benachrichtigungseinrichtung sind pausiert.",
+      "guidance": "Sie können zwischengespeicherte Informationen prüfen, Datenschutzeinstellungen verwalten, die Kontolöschung beantragen oder sich abmelden.",
+      "workMutationPaused": "Diese Arbeit kann geprüft werden, Änderungen sind jedoch pausiert, solange das Konto schreibgeschützt ist.",
+      "requestMutationPaused": "Vorhandene Anfragen können geprüft werden, neue Anfragen sind jedoch pausiert, solange das Konto schreibgeschützt ist.",
+      "actionsPausedTitle": "Änderungen pausiert"
+    },
+    "restrictedGuidance": "Es wurden keine Betriebsdaten und kein sicherer Gerätespeicher geöffnet. Kontaktieren Sie den Support oder verwenden Sie ein anderes Konto.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "E-Mail bestätigen",
+        "description": "Öffnen Sie die Bestätigungsnachricht, schließen Sie die Bestätigung ab und melden Sie sich erneut an."
+      },
+      "approvalPending": {
+        "title": "Genehmigung ausstehend",
+        "description": "Ein Administrator muss dieses Konto genehmigen, bevor der betriebliche Zugriff beginnen kann."
+      },
+      "trialAccessEnded": {
+        "title": "Testzugriff beendet",
+        "description": "Dieses Konto hat keinen betrieblichen Zugriff mehr. Wenden Sie sich für den nächsten freigegebenen Schritt an Administrator oder Support."
+      },
+      "accountSuspended": {
+        "title": "Kontozugriff gesperrt",
+        "description": "Der betriebliche Zugriff für dieses Konto ist pausiert. Wenden Sie sich zur Prüfung an Administrator oder Support."
+      },
+      "userAccessInactive": {
+        "title": "Benutzerzugriff inaktiv",
+        "description": "Dieser Benutzer ist inaktiv und kann keine Betriebsdaten öffnen. Wenden Sie sich zur Prüfung an einen Administrator."
+      },
+      "accessUnavailable": {
+        "title": "Kontozugriff nicht verfügbar",
+        "description": "Neryth konnte den Kontostatus nicht sicher bestätigen. Der betriebliche Zugriff bleibt gesperrt."
+      }
     }
   }
 }

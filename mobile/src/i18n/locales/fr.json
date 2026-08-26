@@ -267,7 +267,6 @@
       "workspace": "Espace de travail",
       "identifier": "E-mail ou nom d’utilisateur",
       "password": "Mot de passe",
-      "error": "Échec de connexion ({{code}}).",
       "working": "Connexion en cours",
       "action": "Se connecter"
     },
@@ -422,6 +421,63 @@
       "ru": "Russe",
       "zh": "Chinois",
       "ar": "Arabe"
+    }
+  },
+  "errors": {
+    "signInFailed": "La connexion n’a pas pu aboutir. Vérifiez vos informations et réessayez.",
+    "accountActionFailed": "L’action sur le compte n’a pas pu aboutir. Réessayez en toute sécurité."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Accès au compte",
+      "description": "Votre compte nécessite une action avant de poursuivre l’accès opérationnel."
+    },
+    "privacy": {
+      "title": "Accès au statut de confidentialité",
+      "description": "Cette session limitée est isolée des données opérationnelles et du stockage sécurisé de l’appareil.",
+      "guidance": "Les écrans opérationnels sont indisponibles dans cette session. Utilisez uniquement le parcours dédié à la confidentialité lorsqu’il sera disponible.",
+      "exit": "Quitter la session limitée"
+    },
+    "actions": {
+      "contactSupport": "Contacter l’assistance",
+      "useAnotherAccount": "Utiliser un autre compte"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Avis d’accès au compte",
+      "accessibilityValue": "Accès en lecture seule",
+      "title": "Accès en lecture seule",
+      "description": "Vos informations enregistrées restent disponibles. Les modifications de travail, demandes, actions de récupération et la configuration des notifications sont suspendues.",
+      "guidance": "Vous pouvez consulter les données en cache, gérer vos choix de confidentialité, demander la suppression du compte ou vous déconnecter.",
+      "workMutationPaused": "Ce travail reste consultable, mais les modifications sont suspendues tant que le compte est en lecture seule.",
+      "requestMutationPaused": "Les demandes existantes restent consultables, mais les nouvelles demandes sont suspendues tant que le compte est en lecture seule.",
+      "actionsPausedTitle": "Modifications suspendues"
+    },
+    "restrictedGuidance": "Aucune donnée opérationnelle ni stockage sécurisé de l’appareil n’a été ouvert. Contactez l’assistance ou utilisez un autre compte.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "Vérifiez votre adresse e-mail",
+        "description": "Ouvrez le message de vérification, terminez la vérification, puis reconnectez-vous."
+      },
+      "approvalPending": {
+        "title": "Approbation en attente",
+        "description": "Un administrateur doit approuver ce compte avant l’ouverture de l’accès opérationnel."
+      },
+      "trialAccessEnded": {
+        "title": "L’accès d’essai est terminé",
+        "description": "Ce compte n’a plus d’accès opérationnel. Contactez votre administrateur ou l’assistance pour connaître la prochaine étape approuvée."
+      },
+      "accountSuspended": {
+        "title": "Accès au compte suspendu",
+        "description": "L’accès opérationnel de ce compte est suspendu. Contactez votre administrateur ou l’assistance pour examen."
+      },
+      "userAccessInactive": {
+        "title": "Accès utilisateur inactif",
+        "description": "Cet utilisateur est inactif et ne peut pas ouvrir les données opérationnelles. Contactez un administrateur."
+      },
+      "accessUnavailable": {
+        "title": "Accès au compte indisponible",
+        "description": "Neryth n’a pas pu confirmer l’état du compte en toute sécurité. L’accès opérationnel reste verrouillé."
+      }
     }
   }
 }

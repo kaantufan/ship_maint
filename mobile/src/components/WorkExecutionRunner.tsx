@@ -16,6 +16,11 @@ import type { CameraCapturedPicture } from 'expo-camera';
 
 export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 12;
 
+const CHECKLIST_ANSWER_PRESENTATION_IDS = {
+  YES: 'affirmative',
+  NO: 'negative',
+} as const;
+
 export function WorkExecutionRunner({
   cachedWork,
   initialDraft = null,
@@ -27,7 +32,7 @@ export function WorkExecutionRunner({
   onQueue,
   inventoryItems = [],
   captureOverride,
-  errorCode,
+  writeEnabled = true,
 }: {
   cachedWork: CachedAssignedWork | null;
   initialDraft?: WorkExecutionDraft | null;
@@ -38,7 +43,7 @@ export function WorkExecutionRunner({
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
   captureOverride?(): CameraCapturedPicture | null;
-  errorCode?: string | null;
+  writeEnabled?: boolean;
   inventoryItems?: readonly {
     id: string;
     name: string;
@@ -114,6 +119,10 @@ export function WorkExecutionRunner({
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
         {denied ? (
           <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
+        ) : !writeEnabled ? (
+          <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]} testID="work-read-only">
+            {t('accountAccess.readOnly.workMutationPaused')}
+          </Text>
         ) : (
           <PrimaryAction label={t('workExecution.actions.start')} onPress={begin} testID="start-work" />
         )}
@@ -129,8 +138,19 @@ export function WorkExecutionRunner({
       </View>
     );
   }
+  if (!writeEnabled) {
+    return (
+      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-read-only-detail">
+        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
+        <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]}>
+          {t('accountAccess.readOnly.workMutationPaused')}
+        </Text>
+      </View>
+    );
+  }
   if (draft.status !== 'LOCAL_DRAFT') {
-    return <SyncCenter {...(errorCode !== undefined ? { errorCode } : {})} state={draft.status} />;
+    return <SyncCenter state={draft.status} />;
   }
   const meter = draft.meter;
   if (cameraOpen) {
@@ -220,7 +240,7 @@ export function WorkExecutionRunner({
                     minHeight: tokens.size.minimumTouchTarget,
                     minWidth: tokens.size.minimumTouchTarget,
                   }]}
-                  testID={`checklist-${index}-${answer}`}
+                  testID={`checklist-${index}-${CHECKLIST_ANSWER_PRESENTATION_IDS[answer]}`}
                 >
                   <Text style={{ color: item.answer === answer ? palette.onAction : palette.text, fontWeight: '800' }}>{t(`workExecution.checklist.${answer}`)}</Text>
                 </Pressable>

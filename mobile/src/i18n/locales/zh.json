@@ -267,7 +267,6 @@
       "workspace": "工作区",
       "identifier": "邮箱或用户名",
       "password": "密码",
-      "error": "登录失败（{{code}}）。",
       "working": "正在登录",
       "action": "登录"
     },
@@ -422,6 +421,63 @@
       "ru": "俄语",
       "zh": "中文",
       "ar": "阿拉伯语"
+    }
+  },
+  "errors": {
+    "signInFailed": "无法完成登录。请检查输入信息后重试。",
+    "accountActionFailed": "无法完成账户操作。请安全地重试。"
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "账户访问",
+      "description": "继续访问作业功能之前，需要先处理账户事项。"
+    },
+    "privacy": {
+      "title": "隐私状态访问",
+      "description": "此受限会话与作业数据和设备安全存储相隔离。",
+      "guidance": "此会话无法使用作业界面。专用隐私状态流程可用后，请仅通过该流程继续。",
+      "exit": "退出受限会话"
+    },
+    "actions": {
+      "contactSupport": "联系支持",
+      "useAnotherAccount": "使用其他账户"
+    },
+    "readOnly": {
+      "accessibilityLabel": "账户访问通知",
+      "accessibilityValue": "只读访问",
+      "title": "只读访问",
+      "description": "已保存的信息仍可查看。工作变更、请求、恢复操作和通知设置已暂停。",
+      "guidance": "你仍可查看缓存信息、管理隐私选项、申请删除账户或退出登录。",
+      "workMutationPaused": "仍可查看此工作，但账户处于只读状态时无法进行更改。",
+      "requestMutationPaused": "仍可查看现有请求，但账户处于只读状态时无法创建新请求。",
+      "actionsPausedTitle": "更改已暂停"
+    },
+    "restrictedGuidance": "未打开任何作业数据或设备安全存储。请联系支持或使用其他账户。",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "验证你的电子邮件",
+        "description": "打开账户收到的验证邮件，完成验证后重新登录。"
+      },
+      "approvalPending": {
+        "title": "正在等待批准",
+        "description": "管理员必须先批准此账户，才能开始访问作业功能。"
+      },
+      "trialAccessEnded": {
+        "title": "试用访问已结束",
+        "description": "此账户已无法访问作业功能。请联系管理员或支持人员了解下一项已批准步骤。"
+      },
+      "accountSuspended": {
+        "title": "账户访问已暂停",
+        "description": "此账户的作业访问已暂停。请联系管理员或支持人员进行审核。"
+      },
+      "userAccessInactive": {
+        "title": "用户访问未启用",
+        "description": "此用户未启用，无法打开作业数据。请联系管理员审核。"
+      },
+      "accessUnavailable": {
+        "title": "账户访问不可用",
+        "description": "Neryth 无法安全确认账户状态。作业访问将保持锁定。"
+      }
     }
   }
 }

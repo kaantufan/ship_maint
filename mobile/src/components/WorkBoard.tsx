@@ -29,7 +29,7 @@ function QueryState({ online, pending, error, empty, retry }: {
 function WorkDetail({ workOrderId }: { workOrderId: string }) {
   const { t } = useTranslation();
   const { palette } = useAppTheme();
-  const { runtime } = useMobileRuntime();
+  const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const detail = useWorkDetail(workOrderId);
   const context = runtime.field.context();
@@ -43,7 +43,8 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
   const work = detail.query.data.workOrder;
   const reviewAllowed = canReviewWork(context) && work.approval?.status === 'PENDING';
   const approvalUnavailable = reviewAllowed && !MOBILE_APPROVAL_COMMANDS_AVAILABLE;
-  const mutateAllowed = canMutateWork(context);
+  const writeEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
+  const mutateAllowed = writeEnabled && canMutateWork(context);
   return (
     <FieldRecordCard detail={work.description} status={t(workStatusTranslationKey(work.status))} testID="work-detail-card" title={work.title}>
       <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.priorityValue', { priority: t(`field.priority.${work.priority}`) })}</Text>

@@ -267,7 +267,6 @@
       "workspace": "Çalışma alanı",
       "identifier": "E-posta veya kullanıcı adı",
       "password": "Parola",
-      "error": "Giriş başarısız ({{code}}).",
       "working": "Giriş yapılıyor",
       "action": "Giriş yap"
     },
@@ -422,6 +421,63 @@
       "ru": "Rusça",
       "zh": "Çince",
       "ar": "Arapça"
+    }
+  },
+  "errors": {
+    "signInFailed": "Oturum açılamadı. Bilgilerini kontrol edip yeniden dene.",
+    "accountActionFailed": "Hesap işlemi tamamlanamadı. Güvenli biçimde yeniden dene."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Hesap erişimi",
+      "description": "Operasyonel erişime devam edebilmek için hesabında bir adımı tamamlaman gerekiyor."
+    },
+    "privacy": {
+      "title": "Gizlilik durumu erişimi",
+      "description": "Bu sınırlı oturum operasyonel verilerden ve cihazdaki güvenli depolamadan yalıtılmıştır.",
+      "guidance": "Bu oturumda operasyon ekranları kullanılamaz. Yalnızca özel gizlilik durumu akışı hazır olduğunda o akış üzerinden devam et.",
+      "exit": "Sınırlı oturumdan çık"
+    },
+    "actions": {
+      "contactSupport": "Destekle iletişime geç",
+      "useAnotherAccount": "Başka hesap kullan"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Hesap erişimi bildirimi",
+      "accessibilityValue": "Salt okunur erişim",
+      "title": "Salt okunur erişim",
+      "description": "Kayıtlı bilgilerin görüntülenebilir. İş değişiklikleri, talepler, kurtarma işlemleri ve bildirim kurulumu duraklatıldı.",
+      "guidance": "Önbellekteki bilgileri inceleyebilir, gizlilik tercihlerini yönetebilir, hesap silme talebi oluşturabilir veya çıkış yapabilirsin.",
+      "workMutationPaused": "Bu işi inceleyebilirsin; ancak hesap salt okunur durumdayken değişiklikler duraklatılır.",
+      "requestMutationPaused": "Mevcut talepleri inceleyebilirsin; ancak hesap salt okunur durumdayken yeni talep oluşturulamaz.",
+      "actionsPausedTitle": "Değişiklikler duraklatıldı"
+    },
+    "restrictedGuidance": "Operasyonel veri veya cihazdaki güvenli depolama açılmadı. Beklenen hesap adımına ulaşamıyorsan destekle iletişime geç ya da başka bir hesap kullan.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "E-posta adresini doğrula",
+        "description": "Hesabına gönderilen doğrulama iletisini aç, doğrulamayı tamamla ve ardından yeniden oturum aç."
+      },
+      "approvalPending": {
+        "title": "Onay bekleniyor",
+        "description": "Operasyonel erişim başlamadan önce bir yöneticinin bu hesabı onaylaması gerekiyor."
+      },
+      "trialAccessEnded": {
+        "title": "Deneme erişimi sona erdi",
+        "description": "Bu hesabın operasyonel erişimi artık yok. Onaylı sonraki adım için yöneticinle veya destekle iletişime geç."
+      },
+      "accountSuspended": {
+        "title": "Hesap erişimi askıya alındı",
+        "description": "Bu hesabın operasyonel erişimi duraklatıldı. İnceleme için yöneticinle veya destekle iletişime geç."
+      },
+      "userAccessInactive": {
+        "title": "Kullanıcı erişimi etkin değil",
+        "description": "Bu kullanıcı etkin değil ve operasyonel verileri açamaz. İnceleme için bir yöneticiyle iletişime geç."
+      },
+      "accessUnavailable": {
+        "title": "Hesap erişimi kullanılamıyor",
+        "description": "Neryth hesap durumunu güvenli biçimde doğrulayamadı. Operasyonel erişim kilitli kalacak."
+      }
     }
   }
 }

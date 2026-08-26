@@ -129,7 +129,18 @@ test.each([
 });
 
 test('request retries reuse one idempotency ID and mint a new one only after confirmed success', async () => {
-  mockSnapshot = { ...signedOut(), phase: 'READY', online: true };
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    accountAccess: {
+      state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+  };
   mockRuntime.field.createRequest
     .mockRejectedValueOnce(new Error('ambiguous transport'))
     .mockResolvedValueOnce({ id: 'server-request-1' })

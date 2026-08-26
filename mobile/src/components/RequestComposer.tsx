@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { useAppTheme } from '@/design/theme';
 import { useMobileRuntime } from '@/runtime/context';
+import { FoundationPanel } from './FoundationPanel';
 
 const RequestFormSchema = z.object({
   title: z.string().trim().min(1).max(160),
@@ -47,7 +48,18 @@ export function RequestComposer() {
       await queryClient.invalidateQueries({ queryKey: ['mobile-field', 'requests'] });
     },
   });
+  const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const disabled = !snapshot.online || mutation.isPending;
+
+  if (!canWrite) {
+    return (
+      <FoundationPanel
+        descriptionKey="accountAccess.readOnly.requestMutationPaused"
+        titleKey="accountAccess.readOnly.actionsPausedTitle"
+        testID="request-read-only"
+      />
+    );
+  }
 
   return (
     <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="request-composer">

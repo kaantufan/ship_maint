@@ -8,6 +8,7 @@ import '@/i18n';
 import { useAppTheme } from '@/design/theme';
 import { MobileRuntimeProvider } from '@/runtime/context';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
+import { AccountStateGate } from '@/components/AccountStateGate';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({
@@ -24,12 +25,14 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <MobileRuntimeProvider>
-          <DeliveryBridge />
           <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="sign-in" />
-            <Stack.Screen name="(tabs)" />
-          </Stack>
+          <AccountStateGate>
+            <DeliveryBridge />
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="sign-in" />
+              <Stack.Screen name="(tabs)" />
+            </Stack>
+          </AccountStateGate>
         </MobileRuntimeProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

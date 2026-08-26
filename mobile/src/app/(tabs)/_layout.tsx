@@ -12,7 +12,9 @@ export default function TabLayout() {
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
 
-  if (!isDevelopmentPreviewEnabled(__DEV__) && ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase)) {
+  const isolatedAccess = snapshot.phase === 'ACCOUNT_ACTION_REQUIRED' || snapshot.phase === 'PRIVACY_STATUS_ONLY';
+  const signInRequired = ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase);
+  if (isolatedAccess || (!isDevelopmentPreviewEnabled(__DEV__) && signInRequired)) {
     return <Redirect href="/sign-in" />;
   }
 

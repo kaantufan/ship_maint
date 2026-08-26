@@ -6,6 +6,7 @@ import AssetsRoute from '@/app/(tabs)/assets';
 import { AppScaffold } from '@/components/AppScaffold';
 import { InboxBoard } from '@/components/InboxBoard';
 import { MorePanel } from '@/components/MorePanel';
+import { RequestComposer } from '@/components/RequestComposer';
 import { RuntimeScaffold } from '@/components/RuntimeScaffold';
 import { StateGallery } from '@/components/StateGallery';
 import { WorkspacePreviewForm } from '@/components/WorkspacePreviewForm';
@@ -120,6 +121,25 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FULL',
     privacyStatus: null,
+  };
+}
+
+function setReadOnlyAccess() {
+  mockFieldContext = {
+    ...mockFieldContext,
+    accountAccessMode: 'READ_ONLY',
+    accountAccessRevision: 'b'.repeat(64),
+    writeAuthority: 'FROZEN',
+  };
+  mockSnapshot = {
+    ...mockSnapshot,
+    accountAccess: {
+      state: 'READ_ONLY_GRACE', mode: 'READ_ONLY', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'b'.repeat(64),
+    writeAuthority: 'FROZEN',
   };
 }
 
@@ -241,6 +261,36 @@ test('More shows authoritative low-storage guidance and contains rejected action
   expect(view.getByTestId('more-action-error')).not.toHaveTextContent('hostile native detail');
 });
 
+test('read-only access keeps review and self-service available while every owned mutation control is fenced', async () => {
+  setReadOnlyAccess();
+  mockAssetTransport.inbox.mockResolvedValueOnce({ items: [{
+    kind: 'SYNC_ATTENTION',
+    recordId: '00000000-0000-4000-8000-000000000012',
+    entityType: 'WorkOrder',
+    entityId: '00000000-0000-4000-8000-000000000013',
+    state: 'CONFLICT',
+    baseVersion: '7',
+    errorCode: 'SECRET_INTERNAL_SYNC_CODE',
+    updatedAt: null,
+    allowedActions: ['CORRECT', 'OMIT'],
+  }] } as never);
+
+  const request = renderWithQuery(<RequestComposer />);
+  expect(request.getByTestId('request-read-only')).toBeOnTheScreen();
+  expect(request.queryByTestId('request-submit')).toBeNull();
+  expect(request.queryByTestId('request-title')).toBeNull();
+  request.unmount();
+
+  const more = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(more.getByTestId('receipt-review-conflict')).toBeOnTheScreen());
+  expect(more.getByTestId('sync-now')).toBeDisabled();
+  expect(more.getByTestId('enable-push')).toBeDisabled();
+  expect(more.queryByTestId('recovery-00000000-0000-4000-8000-000000000012-correct-local')).toBeNull();
+  expect(more.getByTestId('arm-deletion')).toBeEnabled();
+  expect(more.getByTestId('sign-out')).toBeEnabled();
+  expect(JSON.stringify(more.toJSON())).not.toContain('SECRET_INTERNAL_SYNC_CODE');
+});
+
 test('Inbox hides raw sync errors and localizes recovery actions and states', async () => {
   mockAssetTransport.inbox.mockResolvedValueOnce({ items: [{
     kind: 'SYNC_ATTENTION',
@@ -264,7 +314,7 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
   expect(card).not.toHaveTextContent('OMIT');
   expect(card).not.toHaveTextContent('CONFLICT');
   await act(async () => {
-    fireEvent.press(view.getByTestId('recovery-00000000-0000-4000-8000-000000000012-CORRECT'));
+    fireEvent.press(view.getByTestId('recovery-00000000-0000-4000-8000-000000000012-correct-local'));
   });
   await waitFor(() => expect(mockAssetTransport.recoverSyncOperation).toHaveBeenCalledWith(expect.objectContaining({
     facilityId,
@@ -293,7 +343,7 @@ test('Inbox reuses the exact defer payload and idempotency key after ambiguous t
     .mockRejectedValueOnce(new Error('ambiguous transport loss'))
     .mockResolvedValueOnce({ operationId, outcome: 'DEFERRED' });
   const view = renderWithQuery(<InboxBoard />);
-  const action = await waitFor(() => view.getByTestId(`recovery-${operationId}-DEFER`));
+  const action = await waitFor(() => view.getByTestId(`recovery-${operationId}-defer-local`));
 
   await act(async () => { fireEvent.press(action); });
   await waitFor(() => expect(view.getByTestId(`recovery-${operationId}-error`)).toBeOnTheScreen());

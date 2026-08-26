@@ -267,7 +267,6 @@
       "workspace": "Workspace",
       "identifier": "Email or username",
       "password": "Password",
-      "error": "Sign-in failed ({{code}}).",
       "working": "Signing in",
       "action": "Sign in"
     },
@@ -422,6 +421,63 @@
       "ru": "Russian",
       "zh": "Chinese",
       "ar": "Arabic"
+    }
+  },
+  "errors": {
+    "signInFailed": "Sign-in could not be completed. Check your details and try again.",
+    "accountActionFailed": "The account action could not be completed. Try again safely."
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Account access",
+      "description": "Your account needs attention before operational access can continue."
+    },
+    "privacy": {
+      "title": "Privacy status access",
+      "description": "This limited session is isolated from operational data and device storage.",
+      "guidance": "Operational screens are unavailable in this session. Continue only through the dedicated privacy status flow when it is available.",
+      "exit": "Exit limited session"
+    },
+    "actions": {
+      "contactSupport": "Contact support",
+      "useAnotherAccount": "Use another account"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Account access notice",
+      "accessibilityValue": "Read-only access",
+      "title": "Read-only access",
+      "description": "Your saved information remains available. Work changes, requests, recovery actions, and notification setup are paused.",
+      "guidance": "You can review cached information, manage privacy choices, request account deletion, or sign out.",
+      "workMutationPaused": "This work remains available to review, but changes are paused while the account is read-only.",
+      "requestMutationPaused": "Existing requests remain available to review, but new requests are paused while the account is read-only.",
+      "actionsPausedTitle": "Changes paused"
+    },
+    "restrictedGuidance": "No operational data or secure device storage was opened. Contact support if the expected account step is unavailable, or use another account.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "Verify your email",
+        "description": "Open the verification message sent to your account, complete the verification, then sign in again."
+      },
+      "approvalPending": {
+        "title": "Approval is pending",
+        "description": "An administrator must approve this account before operational access can begin."
+      },
+      "trialAccessEnded": {
+        "title": "Trial access ended",
+        "description": "This account no longer has operational access. Contact your administrator or support for the next approved step."
+      },
+      "accountSuspended": {
+        "title": "Account access suspended",
+        "description": "Operational access is paused for this account. Contact your administrator or support for review."
+      },
+      "userAccessInactive": {
+        "title": "User access inactive",
+        "description": "This user is inactive and cannot open operational data. Contact an administrator for review."
+      },
+      "accessUnavailable": {
+        "title": "Account access unavailable",
+        "description": "Neryth could not safely confirm the account state. Operational access remains locked."
+      }
     }
   }
 }
