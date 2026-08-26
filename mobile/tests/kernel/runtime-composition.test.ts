@@ -1,4 +1,4 @@
-import { MobileApiError, MobileTransportError } from '@/api/client';
+import { MobileApiClient, MobileApiError, MobileTransportError } from '@/api/client';
 import type { CameraCapturedPicture } from 'expo-camera';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
@@ -124,6 +124,16 @@ function dependencies(input: {
       deviceName: 'Test iPhone',
     },
   };
+}
+
+function mobileResponse(body: unknown, status = 200): Response {
+  const headers = new Headers({ 'x-neryth-mobile-contract-version': '2' });
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers,
+    json: async () => body,
+  } as unknown as Response;
 }
 
 async function settleAuthorityFlights(runtime: ProductionMobileRuntime): Promise<void> {
@@ -1097,6 +1107,119 @@ describe('production mobile runtime cold start', () => {
     });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain(ids.principalId);
     resumeOnline.mockRestore();
+    consoleError.mockRestore();
+  });
+
+  it.each([
+    { label: 'unchanged FULL', accountAccess: fullAccess, revision: ACCOUNT_REVISION_R1, writeAuthority: 'UNKNOWN' },
+    { label: 'READ_ONLY', accountAccess: readOnlyAccess, revision: ACCOUNT_REVISION_R2, writeAuthority: 'FROZEN' },
+  ])('recovers a retriable locked state when a same-session 401 refresh publishes $label during final hydration', async ({
+    accountAccess, revision, writeAuthority,
+  }) => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-initial'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const database = new RuntimeEvidenceDatabase();
+    const lockFirst = jest.fn(async () => undefined);
+    const lockSecond = jest.fn(async () => undefined);
+    const openVault = jest.fn()
+      .mockResolvedValueOnce({
+        database,
+        databaseName: 'neryth-refresh-first.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: lockFirst,
+      })
+      .mockResolvedValueOnce({
+        database,
+        databaseName: 'neryth-refresh-second.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: lockSecond,
+      });
+    const refreshedMe = { ...me, accountAccess, accountAccessRevision: revision };
+    const refreshedBootstrap = {
+      ...bootstrap,
+      accountAccess,
+      accountAccessRevision: revision,
+      leases: accountAccess.mode === 'FULL'
+        ? bootstrap.leases.map((entry) => ({ ...entry, accountAccessRevision: revision }))
+        : [],
+    };
+    let meRequests = 0;
+    const fetcher = jest.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(request)).pathname;
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (path === '/api/v1/mobile/me') {
+        meRequests += 1;
+        if (meRequests === 2 && authorization === 'Bearer access-initial') return mobileResponse({}, 401);
+        return mobileResponse(authorization === 'Bearer access-refreshed' ? refreshedMe : me);
+      }
+      if (path === '/api/v1/mobile/bootstrap') {
+        return mobileResponse(authorization === 'Bearer access-refreshed' ? refreshedBootstrap : bootstrap);
+      }
+      if (path === '/api/v1/mobile/field/my-work') {
+        return mobileResponse({ protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: null, changes: [] });
+      }
+      throw new Error(`UNEXPECTED_MOBILE_PATH:${path}`);
+    });
+    let refreshCalls = 0;
+    let authorityGate: ReturnType<RuntimeEvidenceDatabase['deferNextTransaction']> | null = null;
+    const refresh = jest.fn(async () => {
+      refreshCalls += 1;
+      if (refreshCalls === 1) {
+        return {
+          accessToken: 'access-initial', refreshToken: 'refresh-initial', tokenType: 'Bearer', expiresInSeconds: 900,
+          accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+        };
+      }
+      authorityGate = database.deferNextTransaction();
+      return {
+        accessToken: 'access-refreshed', refreshToken: 'refresh-refreshed', tokenType: 'Bearer', expiresInSeconds: 900,
+        accountAccess, accountAccessRevision: revision,
+      };
+    });
+    const runtime = new ProductionMobileRuntime({
+      authGateway: { refresh } as never,
+      secretStore: dependencies({ secrets }).dependencies.secretStore,
+      openVault,
+      createApi: (session) => new MobileApiClient('https://api.neryth.test', session, fetcher as typeof fetch),
+      platform: 'IOS',
+      deviceName: 'Test iPhone',
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runtime.start();
+    const observedPhases: string[] = [];
+    const unsubscribe = runtime.subscribe(() => { observedPhases.push(runtime.getSnapshot().phase); });
+
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(authorityGate).not.toBeNull();
+    await authorityGate!.started;
+    expect(lockFirst).toHaveBeenCalledTimes(1);
+    expect((runtime as unknown as { vault: unknown }).vault).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      accountAccess,
+      accountAccessRevision: revision,
+      writeAuthority,
+      errorCode: 'MOBILE_VAULT_UNLOCK_FAILED',
+    });
+    expect(observedPhases).not.toContain('READY');
+
+    const secondUnlock = runtime.unlock();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(openVault).toHaveBeenCalledTimes(1);
+    authorityGate!.release();
+    await expect(secondUnlock).resolves.toMatchObject({ databaseName: 'neryth-refresh-second.db' });
+    expect(lockSecond).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'READY', accountAccess, accountAccessRevision: revision,
+      writeAuthority: 'FROZEN',
+    });
+    unsubscribe();
     consoleError.mockRestore();
   });
 

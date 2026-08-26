@@ -834,6 +834,7 @@ export class ProductionMobileRuntime {
     }
     const lockedPhase = this.snapshot.phase;
     const unlockGeneration = this.runtimeGeneration;
+    const unlockSession = this.session;
     this.publish({ phase: 'UNLOCKING', errorCode: null });
     try {
       return await this.unlockActiveVault();
@@ -841,6 +842,18 @@ export class ProductionMobileRuntime {
       const code = vaultUnlockErrorCode(error);
       if (unlockGeneration === this.runtimeGeneration && !this.logoutFenced) {
         this.publish({ phase: lockedPhase, errorCode: code });
+      } else if (!this.logoutFenced && unlockSession && this.session === unlockSession
+        && unlockSession.currentState() === 'AUTHENTICATED' && !this.vault) {
+        const accountAccess = unlockSession.currentAccountAccess();
+        const accountAccessRevision = unlockSession.currentAccountAccessRevision();
+        this.publish({
+          phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+          cachedWork: null,
+          draft: null,
+          ...(accountAccess && accountAccessRevision ? { accountAccess, accountAccessRevision } : {}),
+          writeAuthority: accountAccess?.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
+          errorCode: code,
+        });
       }
       // This intentionally logs only a bounded classification. Native and
       // SQLCipher errors may contain key material or full PRAGMA statements.
@@ -864,6 +877,9 @@ export class ProductionMobileRuntime {
     };
     try {
       await this.retryPendingVaultClosure();
+      if (!await this.quiesceAuthorityFlights()) {
+        throw new Error('MOBILE_UNLOCK_AUTHORITY_QUIESCENCE_TIMEOUT');
+      }
       await assertUnlockCurrent();
       let slot = await loadActiveVaultSlot(this.secrets);
       await assertUnlockCurrent();
@@ -1698,6 +1714,22 @@ export class ProductionMobileRuntime {
       if (flights.length === 0) return;
       await Promise.allSettled(flights);
     }
+  }
+
+  private async settleAuthorityFlights(): Promise<void> {
+    while (this.authorityFlights.size > 0) {
+      await Promise.allSettled([...this.authorityFlights]);
+    }
+  }
+
+  private async quiesceAuthorityFlights(): Promise<boolean> {
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const deadline = new Promise<false>((resolve) => {
+      timeout = setTimeout(() => resolve(false), this.logoutQuiescenceTimeoutMs);
+    });
+    const settled = await Promise.race([this.settleAuthorityFlights().then(() => true as const), deadline]);
+    if (timeout) clearTimeout(timeout);
+    return settled;
   }
 
   private async quiesceLogoutFlights(): Promise<boolean> {
