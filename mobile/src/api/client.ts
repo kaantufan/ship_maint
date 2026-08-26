@@ -20,6 +20,7 @@ import {
   MobileDeepLinkAuthorizationResponseSchema,
   MobileDeletionRequestCreateResponseSchema,
   MobileDeletionRequestCreateSchema,
+  MobileDeletionRequestCurrentResponseSchema,
   MobileFieldRequestCreateSchema,
   MobileFieldRequestListResponseSchema,
   MobileFieldRequestSchema,
@@ -506,6 +507,44 @@ export class MobileApiClient {
     return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/privacy/deletion-requests', {
         method: 'POST', body: JSON.stringify(request),
       }, deadlineSignal, MobileDeletionRequestCreateResponseSchema, false, request.protocolVersion));
+  }
+
+  async currentDeletionRequest(privacyStatusToken: string, signal?: AbortSignal) {
+    if (!privacyStatusToken
+      || privacyStatusToken.length > 16_384
+      || privacyStatusToken.trim() !== privacyStatusToken
+      || /\s/.test(privacyStatusToken)) {
+      throw new MobileApiError(
+        401,
+        'MOBILE_TOKEN_INVALID',
+        'Mobile status credential is invalid or expired',
+        null,
+      );
+    }
+    return this.withDeadline(signal, async (deadlineSignal) => {
+      let body: unknown;
+      try {
+        ({ body } = await this.request(
+          '/api/v1/mobile/privacy/deletion-requests/current',
+          { method: 'GET' },
+          deadlineSignal,
+          false,
+          MOBILE_CURRENT_PROTOCOL_VERSION,
+          privacyStatusToken,
+        ));
+      } catch (error) {
+        if (error instanceof MobileApiError) {
+          throw new MobileApiError(
+            error.status,
+            error.code,
+            'Mobile status request could not be completed',
+            error.retryAfter,
+          );
+        }
+        throw error;
+      }
+      return parseProtocolBoundary(() => MobileDeletionRequestCurrentResponseSchema.parse(body));
+    });
   }
 
   async attachmentInit(request: MobileAttachmentInitRequest, signal?: AbortSignal) {

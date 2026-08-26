@@ -616,6 +616,98 @@ describe('mobile API schema boundary', () => {
     await expect(client.attachmentComplete(request)).rejects.toBeInstanceOf(MobileProtocolError);
   });
 
+  it('fetches privacy deletion status with only the call-scoped privacy credential', async () => {
+    const privacyToken = 'privacy-secret-never-persisted';
+    const status = {
+      deletionRequest: {
+        deletionRequestId: '00000000-0000-4000-8000-000000000088',
+        status: 'PROCESSING',
+        requestedAt: '2026-08-26T09:00:00.000Z',
+        pseudonymizationComplete: false,
+        legalAuditReferencesPreserved: true,
+      },
+    };
+    const session = {
+      currentAccessToken: jest.fn(() => null),
+      accessTokenAfterUnauthorized: jest.fn(),
+    };
+    let capturedUrl: RequestInfo | URL | undefined;
+    let capturedInit: RequestInit | undefined;
+    const fetcher = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return mobileResponse(status);
+    });
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch, 15_000, 1);
+
+    await expect(client.currentDeletionRequest(privacyToken)).resolves.toEqual(status);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(capturedUrl).toBe('https://api.neryth.test/api/v1/mobile/privacy/deletion-requests/current');
+    const headers = new Headers(capturedInit?.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${privacyToken}`);
+    expect(headers.get('x-neryth-mobile-protocol-version')).toBe('2');
+    expect(headers.get('x-neryth-mobile-contract-version')).toBe('2');
+    expect(capturedInit?.body).toBeUndefined();
+    expect(session.currentAccessToken).not.toHaveBeenCalled();
+    expect(session.accessTokenAfterUnauthorized).not.toHaveBeenCalled();
+    expect(JSON.stringify(client)).not.toContain(privacyToken);
+  });
+
+  it('fails privacy status responses closed on wrong contract, malformed status or invalid credentials', async () => {
+    const privacyToken = 'privacy-secret-never-leaked';
+    const session = { currentAccessToken: jest.fn(), accessTokenAfterUnauthorized: jest.fn() };
+    const validStatus = {
+      deletionRequest: {
+        deletionRequestId: '00000000-0000-4000-8000-000000000088',
+        status: 'PROCESSING',
+        requestedAt: '2026-08-26T09:00:00.000Z',
+        pseudonymizationComplete: false,
+        legalAuditReferencesPreserved: true,
+      },
+    };
+    const responses = [
+      mobileResponse(validStatus, '1'),
+      mobileResponse({ deletionRequest: { ...validStatus.deletionRequest, status: 'UNKNOWN_PROVIDER_STATE' } }),
+      mobileResponse({ error: { code: 'MOBILE_TOKEN_INVALID', message: 'Mobile token is invalid or expired' } }, '2', 401),
+      mobileResponse({ error: { code: 'MOBILE_TOKEN_INVALID', message: `Rejected ${privacyToken}` } }, '2', 401),
+    ];
+    const client = new MobileApiClient(
+      'https://api.neryth.test', session as never,
+      jest.fn(async () => responses.shift()!) as typeof fetch,
+    );
+
+    await expect(client.currentDeletionRequest(privacyToken)).rejects.toBeInstanceOf(MobileProtocolError);
+    await expect(client.currentDeletionRequest(privacyToken)).rejects.toBeInstanceOf(MobileProtocolError);
+    const rejection = await client.currentDeletionRequest(privacyToken).catch((error: unknown) => error);
+    expect(rejection).toBeInstanceOf(Error);
+    expect(JSON.stringify(rejection)).not.toContain(privacyToken);
+    const hostileRejection = await client.currentDeletionRequest(privacyToken).catch((error: unknown) => error);
+    expect(String(hostileRejection)).not.toContain(privacyToken);
+    expect(session.currentAccessToken).not.toHaveBeenCalled();
+    expect(session.accessTokenAfterUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('keeps the privacy status deadline active while response JSON hangs', async () => {
+    jest.useFakeTimers();
+    try {
+      const response = {
+        ok: true, status: 200, headers: contractHeaders(), json: () => new Promise<unknown>(() => undefined),
+      } as unknown as Response;
+      const client = new MobileApiClient(
+        'https://api.neryth.test',
+        { currentAccessToken: jest.fn(), accessTokenAfterUnauthorized: jest.fn() } as never,
+        jest.fn(async () => response),
+        5_000,
+      );
+      const request = client.currentDeletionRequest('privacy-secret');
+      const rejection = expect(request).rejects.toBeInstanceOf(MobileTransportError);
+      await jest.advanceTimersByTimeAsync(5_000);
+      await rejection;
+    } finally {
+      jest.useRealTimers();
+    }
+  }, 1_000);
+
   it('keeps the N-1 wire strict and infers one final empty change page locally', async () => {
     const pages = [{
       protocolVersion: 1, schemaVersion: 1, cursor: null, nextCursor: 'opaque-next',

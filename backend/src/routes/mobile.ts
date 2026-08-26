@@ -6,6 +6,7 @@ import {
     MobileAttachmentCompleteRequestSchema,
     MobileAttachmentInitRequestSchema,
     MobileDeletionRequestCreateSchema,
+    MobileDeletionRequestCurrentResponseSchema,
     MobileDeletionRequestQuerySchema,
     MobileAssetSearchQuerySchema,
     MobileContextualQrRequestSchema,
@@ -177,6 +178,19 @@ function contractSessionMismatch(): MobileApiError {
         'MOBILE_CONTRACT_UNSUPPORTED',
         'Mobile contract does not match the authenticated session',
     );
+}
+
+function invalidMobileStatusCredential(): MobileApiError {
+    return new MobileApiError(
+        401,
+        'MOBILE_TOKEN_INVALID',
+        'Mobile status credential is invalid or expired',
+    );
+}
+
+function isOpaqueMobileCredentialCandidate(token: string): boolean {
+    const parts = token.split('.');
+    return parts.length === 6 && parts[0] === 'v1' && parts[5] === 'm';
 }
 
 export function requireMatchingMobileContract(req: Request, res: Response, next: NextFunction): void {
@@ -546,13 +560,29 @@ router.get('/privacy/deletion-requests/current', route(async (req, res) => {
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request query is invalid');
     const token = getMobileBearerToken(req);
     if (!token) throw new MobileApiError(401, 'MOBILE_TOKEN_REQUIRED', 'Mobile access token is required');
-    try {
-        const auth = await mobileAuthService.authenticate(token);
-        res.json({ deletionRequest: await mobileDeletionService.current(auth) });
-    } catch (error) {
-        if (!(error instanceof MobileApiError) || error.statusCode >= 500) throw error;
-        res.json({ deletionRequest: await mobileDeletionService.currentWithPrivacyToken(token) });
+
+    let deletionRequest: unknown;
+    if (isOpaqueMobileCredentialCandidate(token)) {
+        try {
+            mobileAuthService.tokenService.verifyPrivacyStatusToken(token);
+        } catch {
+            throw invalidMobileStatusCredential();
+        }
+        deletionRequest = await mobileDeletionService.currentWithPrivacyToken(token);
+    } else {
+        let auth;
+        try {
+            auth = await mobileAuthService.authenticate(token);
+        } catch (error) {
+            if (!(error instanceof MobileApiError) || error.statusCode >= 500) throw error;
+            throw invalidMobileStatusCredential();
+        }
+        if (auth.contractVersion !== requestedMobileContractVersion(req)) {
+            throw contractSessionMismatch();
+        }
+        deletionRequest = await mobileDeletionService.current(auth);
     }
+    res.json(MobileDeletionRequestCurrentResponseSchema.parse({ deletionRequest }));
 }));
 
 export default router;

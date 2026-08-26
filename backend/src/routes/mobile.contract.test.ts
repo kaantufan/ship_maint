@@ -280,6 +280,156 @@ describe('mobile route contract', () => {
         expect(routeSource).toContain("router.post('/auth/refresh', mobileRefreshLimiter");
     });
 
+    it('cryptographically separates privacy credentials from normal access credentials without auth fallback', async () => {
+        const normalAuth = mobileAuth('FULL', 2);
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(normalAuth);
+        const verifyPrivacyStatusToken = vi.spyOn(mobileAuthService.tokenService, 'verifyPrivacyStatusToken');
+        const current = vi.spyOn(mobileDeletionService, 'current').mockResolvedValue(null);
+        const currentWithPrivacyToken = vi.spyOn(mobileDeletionService, 'currentWithPrivacyToken').mockResolvedValue({
+            deletionRequestId: '77777777-7777-4777-8777-777777777777',
+            status: 'PROCESSING',
+            requestedAt: '2026-08-26T09:00:00.000Z',
+            pseudonymizationComplete: false,
+            legalAuditReferencesPreserved: true,
+        });
+        const forbiddenWrites = [
+            vi.spyOn(mobileAuthService, 'registerCurrentDevice'),
+            vi.spyOn(mobileAuthService, 'revokeDevice'),
+            vi.spyOn(mobileDeletionService, 'create'),
+            vi.spyOn(mobileSyncService, 'acceptBatch'),
+            vi.spyOn(mobileAttachmentService, 'init'),
+            vi.spyOn(mobileFieldOperationsService, 'createRequest'),
+        ];
+        const baseUrl = await startMountedMobileRouter();
+        const privacyToken = mobileAuthService.tokenService.issuePrivacyStatusToken({
+            companyId: 'company-1', userId: 'user-1',
+            deletionRequestId: '77777777-7777-4777-8777-777777777777',
+        });
+
+        const normalResult = await fetch(`${baseUrl}/privacy/deletion-requests/current`, {
+            headers: authenticatedHeaders(2),
+        });
+        expect(normalResult.status).toBe(200);
+        expect(await normalResult.json()).toEqual({ deletionRequest: null });
+        expect(normalResult.headers.get('x-neryth-mobile-contract-version')).toBe('2');
+        expect(authenticate).toHaveBeenCalledOnce();
+        expect(current).toHaveBeenCalledWith(normalAuth);
+        expect(currentWithPrivacyToken).not.toHaveBeenCalled();
+
+        authenticate.mockClear();
+        const privacyResult = await fetch(`${baseUrl}/privacy/deletion-requests/current`, {
+            headers: {
+                ...authenticatedHeaders(2),
+                authorization: `Bearer ${privacyToken}`,
+            },
+        });
+        expect(privacyResult.status).toBe(200);
+        expect(await privacyResult.json()).toMatchObject({ deletionRequest: { status: 'PROCESSING' } });
+        expect(verifyPrivacyStatusToken).toHaveBeenCalledWith(privacyToken);
+        expect(currentWithPrivacyToken).toHaveBeenCalledWith(privacyToken);
+        expect(authenticate).not.toHaveBeenCalled();
+        expect(current).toHaveBeenCalledTimes(1);
+        for (const forbiddenWrite of forbiddenWrites) expect(forbiddenWrite).not.toHaveBeenCalled();
+    });
+
+    it('preserves the bound protocol-v1 privacy status drain without opening normal auth', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate');
+        const currentWithPrivacyToken = vi.spyOn(mobileDeletionService, 'currentWithPrivacyToken').mockResolvedValue({
+            deletionRequestId: '77777777-7777-4777-8777-777777777777',
+            status: 'PSEUDONYMIZATION_PENDING',
+            requestedAt: '2026-08-26T09:00:00.000Z',
+            pseudonymizationComplete: false,
+            legalAuditReferencesPreserved: true,
+        });
+        const privacyToken = mobileAuthService.tokenService.issuePrivacyStatusToken({
+            companyId: 'company-1', userId: 'user-1',
+            deletionRequestId: '77777777-7777-4777-8777-777777777777',
+        });
+        const baseUrl = await startMountedMobileRouter();
+
+        const result = await fetch(`${baseUrl}/privacy/deletion-requests/current`, {
+            headers: {
+                ...authenticatedHeaders(1, 1),
+                authorization: `Bearer ${privacyToken}`,
+            },
+        });
+        expect(result.status).toBe(200);
+        expect(result.headers.get('x-neryth-mobile-contract-version')).toBe('1');
+        expect(await result.json()).toMatchObject({
+            deletionRequest: { status: 'PSEUDONYMIZATION_PENDING' },
+        });
+        expect(authenticate).not.toHaveBeenCalled();
+        expect(currentWithPrivacyToken).toHaveBeenCalledWith(privacyToken);
+    });
+
+    it('fails invalid and expired privacy credentials closed without exposing or cascading them', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate');
+        const current = vi.spyOn(mobileDeletionService, 'current');
+        const currentWithPrivacyToken = vi.spyOn(mobileDeletionService, 'currentWithPrivacyToken');
+        const baseUrl = await startMountedMobileRouter();
+        const nowSeconds = Math.floor(Date.now() / 1_000);
+        const expiredToken = mobileAuthService.tokenService.issuePrivacyStatusToken({
+            companyId: 'company-1', userId: 'user-1',
+            deletionRequestId: '77777777-7777-4777-8777-777777777777',
+        }, nowSeconds - 901);
+        const invalidParts = expiredToken.split('.');
+        invalidParts[4] = `${invalidParts[4]!.slice(0, -1)}x`;
+        const invalidToken = invalidParts.join('.');
+
+        for (const token of [expiredToken, invalidToken]) {
+            const result = await fetch(`${baseUrl}/privacy/deletion-requests/current`, {
+                headers: {
+                    ...authenticatedHeaders(2),
+                    authorization: `Bearer ${token}`,
+                },
+            });
+            expect(result.status).toBe(401);
+            const wire = JSON.stringify(await result.json());
+            expect(wire).toContain('MOBILE_TOKEN_INVALID');
+            expect(wire).not.toContain(token);
+        }
+        expect(authenticate).not.toHaveBeenCalled();
+        expect(current).not.toHaveBeenCalled();
+        expect(currentWithPrivacyToken).not.toHaveBeenCalled();
+    });
+
+    it('rejects a normal access credential when its signed contract does not match the requested contract', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth('FULL', 2));
+        const current = vi.spyOn(mobileDeletionService, 'current');
+        const currentWithPrivacyToken = vi.spyOn(mobileDeletionService, 'currentWithPrivacyToken');
+        const baseUrl = await startMountedMobileRouter();
+
+        const result = await fetch(`${baseUrl}/privacy/deletion-requests/current`, {
+            headers: authenticatedHeaders(2, 1),
+        });
+        expect(result.status).toBe(426);
+        expect(await result.json()).toMatchObject({ error: { code: 'MOBILE_CONTRACT_UNSUPPORTED' } });
+        expect(authenticate).toHaveBeenCalledOnce();
+        expect(current).not.toHaveBeenCalled();
+        expect(currentWithPrivacyToken).not.toHaveBeenCalled();
+    });
+
+    it('rejects malformed deletion status service responses at the route boundary', async () => {
+        vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth());
+        vi.spyOn(mobileDeletionService, 'current').mockResolvedValue({
+            deletionRequestId: '77777777-7777-4777-8777-777777777777',
+            status: 'PROCESSING',
+            requestedAt: '2026-08-26T09:00:00.000Z',
+            pseudonymizationComplete: false,
+            legalAuditReferencesPreserved: true,
+            providerReceipt: 'must-not-cross-boundary',
+        } as never);
+        const baseUrl = await startMountedMobileRouter();
+
+        const result = await fetch(`${baseUrl}/privacy/deletion-requests/current`, {
+            headers: authenticatedHeaders(2),
+        });
+        expect(result.status).toBe(500);
+        expect(await result.json()).toEqual({
+            error: { code: 'MOBILE_INTERNAL_ERROR', message: 'Mobile request could not be completed' },
+        });
+    });
+
     it('loads and executes the real @neryth/shared/mobile runtime schema from the file dependency', () => {
         const registration = {
             protocolVersion: 1,

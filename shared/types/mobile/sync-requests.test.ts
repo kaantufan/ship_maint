@@ -9,6 +9,7 @@ import {
   MobileAttachmentState,
   MobileChangeEventSchema,
   MobileDeletionRequestCreateSchema,
+  MobileDeletionRequestCurrentResponseSchema,
   MobileDeletionRequestQuerySchema,
   MobileOperationEnvelopeSchema,
   MobileOperationState,
@@ -274,6 +275,30 @@ describe('mobile Task 4 request contracts', () => {
     }).success).toBe(false);
     expect(MobileDeletionRequestQuerySchema.safeParse({}).success).toBe(true);
     expect(MobileDeletionRequestQuerySchema.safeParse({ principalId: IDS.principalId }).success).toBe(false);
+  });
+
+  it('accepts only authoritative deletion lifecycle states on the current-status boundary', () => {
+    const base = {
+      deletionRequestId: IDS.opId,
+      requestedAt: TIMESTAMP,
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true as const,
+    };
+    for (const status of ['PSEUDONYMIZATION_PENDING', 'PROCESSING', 'COMPLETED', 'REJECTED']) {
+      expect(MobileDeletionRequestCurrentResponseSchema.safeParse({
+        deletionRequest: {
+          ...base,
+          status,
+          pseudonymizationComplete: status === 'COMPLETED',
+        },
+      }).success).toBe(true);
+    }
+    expect(MobileDeletionRequestCurrentResponseSchema.safeParse({
+      deletionRequest: { ...base, status: 'ADMIN_OVERRIDE_COMPLETE' },
+    }).success).toBe(false);
+    expect(MobileDeletionRequestCurrentResponseSchema.safeParse({
+      deletionRequest: { ...base, status: 'PROCESSING', rawProviderReceipt: 'secret' },
+    }).success).toBe(false);
   });
 
   it('exposes honest attachment states', () => {

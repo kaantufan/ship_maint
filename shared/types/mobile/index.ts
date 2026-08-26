@@ -1293,21 +1293,44 @@ export const MobilePushRegistrationResponseSchema = z.object({
   status: z.literal('REGISTERED'),
 }).strict();
 
-export const MobileDeletionRequestStatusSchema = z.object({
+export const MobileDeletionRequestStatusValueSchema = z.enum([
+  'PSEUDONYMIZATION_PENDING',
+  'PROCESSING',
+  'COMPLETED',
+  'REJECTED',
+]);
+
+const MobileDeletionRequestStatusObjectSchema = z.object({
   deletionRequestId: UUIDSchema,
-  status: NonEmptyStringSchema.max(64),
+  status: MobileDeletionRequestStatusValueSchema,
   requestedAt: IsoTimestampSchema,
   pseudonymizationComplete: z.boolean(),
   legalAuditReferencesPreserved: z.literal(true),
 }).strict();
 
-export const MobileDeletionRequestCreateResponseSchema = MobileDeletionRequestStatusSchema.extend({
+function addDeletionCompletionTruthIssue(
+  value: { status: z.infer<typeof MobileDeletionRequestStatusValueSchema>; pseudonymizationComplete: boolean },
+  context: z.RefinementCtx,
+): void {
+  if (value.pseudonymizationComplete !== (value.status === 'COMPLETED')) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['pseudonymizationComplete'],
+      message: 'Deletion completion flag does not match the authoritative status',
+    });
+  }
+}
+
+export const MobileDeletionRequestStatusSchema = MobileDeletionRequestStatusObjectSchema
+  .superRefine(addDeletionCompletionTruthIssue);
+
+export const MobileDeletionRequestCreateResponseSchema = MobileDeletionRequestStatusObjectSchema.extend({
   replayed: z.boolean(),
   privacyStatusToken: NonEmptyStringSchema.max(16_384).optional(),
   tokenType: z.literal('Bearer').optional(),
   expiresInSeconds: z.number().int().positive().optional(),
   access: z.literal('PRIVACY_STATUS_ONLY').optional(),
-}).strict();
+}).strict().superRefine(addDeletionCompletionTruthIssue);
 
 export const MobileDeletionRequestCurrentResponseSchema = z.object({
   deletionRequest: MobileDeletionRequestStatusSchema.nullable(),
@@ -1390,7 +1413,9 @@ export type MobileQrAuthorizationResponse = z.infer<typeof MobileQrAuthorization
 export type MobileDeepLinkAuthorizationResponse = z.infer<typeof MobileDeepLinkAuthorizationResponseSchema>;
 export type MobilePushRegistrationResponse = z.infer<typeof MobilePushRegistrationResponseSchema>;
 export type MobileDeletionRequestStatus = z.infer<typeof MobileDeletionRequestStatusSchema>;
+export type MobileDeletionRequestStatusValue = z.infer<typeof MobileDeletionRequestStatusValueSchema>;
 export type MobileDeletionRequestCreateResponse = z.infer<typeof MobileDeletionRequestCreateResponseSchema>;
+export type MobileDeletionRequestCurrentResponse = z.infer<typeof MobileDeletionRequestCurrentResponseSchema>;
 export type MobileWorkOrderCommandResponse = z.infer<typeof MobileWorkOrderCommandResponseSchema>;
 
 export type CanonicalApiError = z.infer<typeof CanonicalApiErrorSchema>;
