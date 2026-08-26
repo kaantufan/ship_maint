@@ -560,15 +560,29 @@ function graceIsCurrent(subscription: CanonicalSubscription, now: Date): boolean
         && now.getTime() < subscription.readOnlyEndsAt.getTime();
 }
 
-function accessScopeIsCoherent(
-    subscription: CanonicalSubscription,
-    enrollment: CanonicalEnrollment | null,
-    company: CanonicalCompany,
-    user: CanonicalUser,
+function readScopeId(value: unknown, field: string): string | null {
+    try {
+        if (!isRecord(value)) return null;
+        const candidate = value[field];
+        return isNonEmptyString(candidate) ? candidate : null;
+    } catch {
+        return null;
+    }
+}
+
+function inputScopeIsCoherent(
+    input: MobileAccountAccessInput,
 ): boolean {
-    return subscription.companyId === company.id
-        && user.companyId === company.id
-        && (enrollment === null || enrollment.companyId === company.id);
+    const companyId = readScopeId(input.company, 'id');
+    const subscriptionCompanyId = readScopeId(input.subscription, 'companyId');
+    const userCompanyId = readScopeId(input.user, 'companyId');
+    const enrollmentCompanyId = input.enrollment === null
+        ? companyId
+        : readScopeId(input.enrollment, 'companyId');
+    return companyId !== null
+        && subscriptionCompanyId === companyId
+        && userCompanyId === companyId
+        && enrollmentCompanyId === companyId;
 }
 
 /**
@@ -576,6 +590,10 @@ function accessScopeIsCoherent(
  * only fail-closed mirrors, suspension markers, and normalized support data.
  */
 export function classifyMobileAccountAccess(input: MobileAccountAccessInput): MobileAccountAccess {
+    if (!inputScopeIsCoherent(input)) {
+        return outcome('SUSPENDED', null, null);
+    }
+
     const now = isDate(input.now) ? input.now : null;
     const subscription = parseSubscription(input.subscription);
     const company = parseCompany(input.company);
@@ -590,9 +608,6 @@ export function classifyMobileAccountAccess(input: MobileAccountAccessInput): Mo
     const enrollment = input.enrollment === null ? null : parseEnrollment(input.enrollment);
     if (!user) return outcome('USER_INACTIVE', subscription, company);
     if (input.enrollment !== null && !enrollment) return outcome('SUSPENDED', subscription, company);
-    if (!accessScopeIsCoherent(subscription, enrollment, company, user)) {
-        return outcome('SUSPENDED', subscription, company);
-    }
     if (userHasExplicitHardStop(user) || enrollment?.status === 'REJECTED') {
         return outcome('USER_INACTIVE', subscription, company);
     }

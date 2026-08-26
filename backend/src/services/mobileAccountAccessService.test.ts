@@ -84,6 +84,43 @@ function approvedEnrollment(overrides: Record<string, unknown> = {}) {
     };
 }
 
+const SCOPE_SOURCES = ['company', 'subscription', 'enrollment', 'user'] as const;
+type ScopeSource = typeof SCOPE_SOURCES[number];
+
+function scopedPresentationInput(): MobileAccountAccessInput {
+    const readOnlyEndsAt = new Date('2026-08-27T12:00:00.000Z');
+    return input({
+        subscription: {
+            ...input().subscription!,
+            trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
+            trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+            readOnlyEndsAt,
+        },
+        company: {
+            ...input().company!,
+            subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
+            trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
+        },
+    });
+}
+
+function withScopeId(scope: ScopeSource, value: unknown): MobileAccountAccessInput {
+    const candidate = scopedPresentationInput();
+    if (scope === 'company') candidate.company = { ...candidate.company!, id: value };
+    if (scope === 'subscription') candidate.subscription = { ...candidate.subscription!, companyId: value };
+    if (scope === 'enrollment') candidate.enrollment = approvedEnrollment({ companyId: value });
+    if (scope === 'user') candidate.user = { ...candidate.user!, companyId: value };
+    return candidate;
+}
+
+const SANITIZED_SCOPE_BLOCK = {
+    state: 'SUSPENDED',
+    mode: 'BLOCKED',
+    dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+    support: { email: null, url: null },
+    checkoutEnabled: false,
+} as const;
+
 describe('classifyMobileAccountAccess', () => {
     it('returns a strict full-access active outcome with normalized support and no checkout', () => {
         const result = classifyMobileAccountAccess(input());
@@ -331,40 +368,21 @@ describe('classifyMobileAccountAccess', () => {
         }))).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
     });
 
-    it.each([
-        ['subscription', input({
-            subscription: { ...input().subscription!, companyId: 'company-2' },
-        })],
-        ['company', input({
-            company: { ...input().company!, id: 'company-2' },
-        })],
-        ['user', input({
-            user: { ...input().user!, companyId: 'company-2' },
-        })],
-        ['enrollment', input({
-            subscription: {
-                ...input().subscription!,
-                source: 'SELF_SERVICE',
-                trialStartedAt: HISTORICAL_TRIAL_STARTED_AT,
-                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
-            },
-            enrollment: approvedEnrollment({
-                companyId: 'company-2',
-                verifiedAt: HISTORICAL_TRIAL_STARTED_AT,
-                reviewRequestedAt: HISTORICAL_TRIAL_STARTED_AT,
-                reviewedAt: HISTORICAL_TRIAL_STARTED_AT,
-            }),
-            company: {
-                ...input().company!,
-                subscriptionStartDate: HISTORICAL_TRIAL_STARTED_AT,
-                trialEndsAt: HISTORICAL_TRIAL_ENDS_AT,
-            },
-        })],
-    ] as const)('blocks a cross-company %s scope mismatch', (_scope, candidate) => {
-        expect(classifyMobileAccountAccess(candidate)).toMatchObject({
-            state: 'SUSPENDED',
-            mode: 'BLOCKED',
-        });
+    it.each(SCOPE_SOURCES)('sanitizes a cross-company %s scope mismatch', (scope) => {
+        expect(classifyMobileAccountAccess(withScopeId(scope, 'company-2'))).toEqual(SANITIZED_SCOPE_BLOCK);
+    });
+
+    it.each(SCOPE_SOURCES)('sanitizes missing, non-string, and hostile %s scope IDs', (scope) => {
+        const hostileId = {
+            toString: () => { throw new Error('must not coerce hostile scope ID'); },
+        };
+        for (const invalidId of [undefined, 7, hostileId]) {
+            let result: ReturnType<typeof classifyMobileAccountAccess> | undefined;
+            expect(() => {
+                result = classifyMobileAccountAccess(withScopeId(scope, invalidId));
+            }).not.toThrow();
+            expect(result).toEqual(SANITIZED_SCOPE_BLOCK);
+        }
     });
 
     it.each([
