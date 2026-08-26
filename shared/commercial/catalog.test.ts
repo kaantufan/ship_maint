@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { expect, test } from 'vitest';
 
 import {
   COMMERCIAL_OFFERS,
@@ -7,88 +6,87 @@ import {
 } from './catalog.ts';
 
 test('commercial catalog freezes the approved public offer order and package mapping', () => {
-  assert.deepEqual(COMMERCIAL_OFFERS.map(({ id }) => id), [
+  expect(COMMERCIAL_OFFERS.map(({ id }) => id)).toEqual([
     'evaluation',
     'starter',
     'team',
     'pro',
     'enterprise',
   ]);
-  assert.deepEqual(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode), [
+  expect(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).toEqual([
     'evaluation',
     'basic',
     'team',
     'pro',
     'enterprise',
   ]);
-  assert.equal(new Set(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).size, 5);
-  assert.ok(Object.isFrozen(COMMERCIAL_OFFERS));
-  assert.ok(COMMERCIAL_OFFERS.every(Object.isFrozen));
+  expect(new Set(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).size).toBe(5);
+  expect(Object.isFrozen(COMMERCIAL_OFFERS)).toBe(true);
+  expect(COMMERCIAL_OFFERS.every(Object.isFrozen)).toBe(true);
 });
 
 test('evaluation is a bounded 30-day no-card offer rather than a permanent free plan', () => {
   const evaluation = COMMERCIAL_OFFERS[0];
-  assert.equal(evaluation.durationDays, 30);
-  assert.equal(evaluation.cardRequired, false);
-  assert.equal(evaluation.autoRenews, false);
-  assert.deepEqual(evaluation.entitlements, {
+  expect(evaluation.durationDays).toBe(30);
+  expect(evaluation.cardRequired).toBe(false);
+  expect(evaluation.autoRenews).toBe(false);
+  expect(evaluation.entitlements).toEqual({
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
     protectedStorageMiB: 250,
     aiAssistsPerRollingMonth: 25,
   });
-  assert.doesNotMatch(JSON.stringify(evaluation), /free.forever|lifetime|unlimited/i);
+  expect(JSON.stringify(evaluation)).not.toMatch(/free.forever|lifetime|unlimited/i);
 });
 
 test('paid offers disclose fixed limits without public prices or checkout', () => {
   const [, starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
-  assert.ok(COMMERCIAL_OFFERS.slice(1).every((offer) => (
+  expect(COMMERCIAL_OFFERS.slice(1).every((offer) => (
     offer.price === null
     && offer.pricingAvailability === 'announced_later'
     && offer.paidCheckoutEnabled === false
     && offer.checkoutUrl === null
-  )));
-  assert.deepEqual(starter.entitlements, {
+  ))).toBe(true);
+  expect(starter.entitlements).toEqual({
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
     protectedStorageMiB: 250,
     aiAssistsPerRollingMonth: 100,
   });
-  assert.deepEqual(team.entitlements, {
+  expect(team.entitlements).toEqual({
     operationalUsersPerActiveFacility: 6,
     activeFacilities: 2,
     protectedStorageMiB: 1024,
     aiAssistsPerRollingMonth: 500,
   });
-  assert.deepEqual(pro.entitlements, {
+  expect(pro.entitlements).toEqual({
     operationalUsersPerActiveFacility: 11,
     activeFacilities: 3,
     protectedStorageMiB: 5120,
     aiAssistsPerRollingMonth: 1500,
   });
-  assert.equal(starter.extraUsers.maximum, 2);
-  assert.equal(team.extraUsers.maximum, 4);
-  assert.equal(pro.extraUsers.maximum, 4);
-  assert.equal(enterprise.salesAssisted, true);
-  assert.equal(enterprise.publicName, 'Enterprise');
-  assert.equal(enterprise.price, null);
+  expect(starter.extraUsers.maximum).toBe(2);
+  expect(team.extraUsers.maximum).toBe(4);
+  expect(pro.extraUsers.maximum).toBe(4);
+  expect(enterprise.salesAssisted).toBe(true);
+  expect(enterprise.publicName).toBe('Enterprise');
+  expect(enterprise.price).toBe(null);
 });
 
 test('paid checkout is globally fail-closed and no offer contains a checkout URL', () => {
-  assert.equal(PAID_CHECKOUT_ENABLED, false);
-  assert.ok(COMMERCIAL_OFFERS.every((offer) => offer.checkoutUrl === null));
-  assert.ok(COMMERCIAL_OFFERS.every((offer) => offer.paidCheckoutEnabled === false));
+  expect(PAID_CHECKOUT_ENABLED).toBe(false);
+  expect(COMMERCIAL_OFFERS.every((offer) => offer.checkoutUrl === null)).toBe(true);
+  expect(COMMERCIAL_OFFERS.every((offer) => offer.paidCheckoutEnabled === false)).toBe(true);
 });
 
 test('public limits and claims stay bounded', () => {
   for (const offer of COMMERCIAL_OFFERS) {
     const serialized = JSON.stringify(offer);
-    assert.doesNotMatch(serialized, /unlimited|class.approv|24\/7|guaranteed|free.forever|lifetime/i);
-    assert.ok(offer.publicClaims.every((claim) => claim.length <= 180));
-    assert.ok(offer.publicClaims.length > 0);
+    expect(serialized).not.toMatch(/unlimited|class.approv|24\/7|guaranteed|free.forever|lifetime/i);
+    expect(offer.publicClaims.every((claim) => claim.length <= 180)).toBe(true);
+    expect(offer.publicClaims.length > 0).toBe(true);
   }
-  assert.doesNotMatch(
+  expect(
     JSON.stringify(COMMERCIAL_OFFERS.map(({ publicClaims }) => publicClaims)),
-    /test hypotheses|willingness-to-pay|internal|experiment|USD|EUR/i,
-  );
+  ).not.toMatch(/test hypotheses|willingness-to-pay|internal|experiment|USD|EUR/i);
 });
