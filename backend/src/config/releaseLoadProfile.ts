@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import jwt, { JwtPayload } from 'jsonwebtoken';
+import { isCurrentUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 export const RELEASE_LOAD_PROFILE_NAME = 'release-100vu';
 export const RELEASE_LOAD_IDENTITY_COUNT = 100;
@@ -232,8 +233,7 @@ function readOwnedLoadAuthorizationFingerprints(args: {
                 || decoded.companyId !== args.companyId
                 || decoded.type !== 'user'
                 || decoded.releaseLoadFacilityId !== facilityId
-                || typeof decoded.authzVersion !== 'string'
-                || !/^[0-9a-f]{64}$/.test(decoded.authzVersion)
+                || !isCurrentUserAuthorizationVersion(decoded.authzVersion)
                 || expiresAt - issuedAt !== 30 * 60
                 || expiresAt - nowSeconds < 10 * 60
             ) fail('identity access token claims are invalid');

@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const HEX_40 = /^[0-9a-f]{40}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
+const CURRENT_AUTHORIZATION_VERSION = /^v2:[0-9a-f]{64}$/;
 const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const FAULT_PROXY_ARM64_BASE_DIGEST = 'sha256:9090fa64b73b14ab658d907e7916afcb1633e4bdd5134f9b1be4a21a6c56f0b8';
 const CLOUDFLARE_ACCOUNT_ID = /^[0-9a-f]{32}$/;
@@ -511,15 +512,22 @@ function deterministicFixtureId(runId, role) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function deterministicFixtureAuthorization(runId, fixtures, hostname) {
+function isCurrentAuthorizationVersion(value) {
+  return typeof value === 'string' && CURRENT_AUTHORIZATION_VERSION.test(value);
+}
+
+function deterministicFixtureAuthorization(runId, fixtures, hostname, securityVersion = 1) {
   invariant(typeof runId === 'string' && RUN_ID.test(runId), 'authorization run ID is invalid');
   invariant(typeof hostname === 'string' && isStagingOnlyName(hostname),
     'authorization hostname must be staging-only');
+  invariant(Number.isSafeInteger(securityVersion) && securityVersion >= 1,
+    'authorization security version is invalid');
   const compact = runId.slice(0, 16);
   const createdAt = `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}T${compact.slice(9, 11)}:${compact.slice(11, 13)}:${compact.slice(13, 15)}.000Z`;
   const email = `gate-admin+${sha256(Buffer.from(runId)).slice(0, 16)}@${hostname}`;
   const passwordHash = '$2b$12$NerythStagingFixtureOnly00000000000000000000000000000000';
   const canonical = JSON.stringify({
+    fingerprintVersion: 2, securityVersion,
     id: fixtures.adminUserId, companyId: fixtures.companyId, email, passwordHash,
     role: 'ADMIN', invitedById: null, rankId: null, status: 'APPROVED', isActive: true,
     emailVerified: true, deletedAt: null, mobileDeletionRequestedAt: null,
@@ -527,8 +535,8 @@ function deterministicFixtureAuthorization(runId, fixtures, hostname) {
   });
   return Object.freeze({
     email, passwordHash, role: 'ADMIN', status: 'APPROVED', isActive: true,
-    securityVersion: 1, emailVerified: true, createdAt, updatedAt: createdAt,
-    authzVersion: sha256(Buffer.from(canonical, 'utf8')),
+    securityVersion, emailVerified: true, createdAt, updatedAt: createdAt,
+    authzVersion: `v2:${sha256(Buffer.from(canonical, 'utf8'))}`,
   });
 }
 
@@ -864,7 +872,8 @@ function validateCredentialSecret(value, { definition, inputKey, targetSha256, r
     ]) && /^[0-9a-f-]{36}$/.test(payload.userId)
       && isCanonicalEmailAddress(payload.email) && payload.role === 'ADMIN'
       && /^[0-9a-f-]{36}$/.test(payload.companyId) && payload.type === 'user'
-      && HEX_64.test(payload.authzVersion) && payload.securityVersion === 1
+      && isCurrentAuthorizationVersion(payload.authzVersion)
+      && Number.isSafeInteger(payload.securityVersion) && payload.securityVersion >= 1
       && HEX_64.test(payload.jti)
       && Number.isSafeInteger(payload.iat) && Number.isSafeInteger(payload.exp)
       && payload.exp - payload.iat === 900,

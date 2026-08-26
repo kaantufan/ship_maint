@@ -118,6 +118,15 @@ function accountRestriction(authority: MobileAccountAuthority): AccountRestricti
             message: 'Mobile account access is restricted',
         };
     }
+    const features = featureRecord(principal.company.features);
+    if (features.mobileAccessDisabled === true
+        || features.mobileOfflineWritesDisabled === true
+        || features.mobileFieldOperationsDisabled === true) {
+        return {
+            code: 'MOBILE_AUTHORIZATION_STALE',
+            message: 'Mobile field operations are disabled',
+        };
+    }
     return null;
 }
 
@@ -828,7 +837,9 @@ async function lockCurrentProcessorAuthorization(
     }
 
     const features = featureRecord(principal.company.features);
-    if (features.mobileAccessDisabled === true || features.mobileOfflineWritesDisabled === true) {
+    if (features.mobileAccessDisabled === true
+        || features.mobileOfflineWritesDisabled === true
+        || features.mobileFieldOperationsDisabled === true) {
         return staleAuthorization('Offline writes were disabled after batch acceptance');
     }
     const allowed = new Set(mobileAllowedOperationTypes(
@@ -907,13 +918,28 @@ export function createMobileSyncProcessor(dependencies: {
                     );
                     return { state: 'QUARANTINED' as const, operationId };
                 }
-                await lockCurrentProcessorAuthorization(
-                    tenantTransaction,
-                    durableOperation,
-                    principal,
-                    authzFingerprint,
-                    authority.databaseNow,
-                );
+                try {
+                    await lockCurrentProcessorAuthorization(
+                        tenantTransaction,
+                        durableOperation,
+                        principal,
+                        authzFingerprint,
+                        authority.databaseNow,
+                    );
+                } catch (error) {
+                    if (!(error instanceof MobileOperationOutcomeError)
+                        || error.state !== 'QUARANTINED'
+                        || error.code !== 'MOBILE_AUTHORIZATION_STALE') {
+                        throw error;
+                    }
+                    await quarantineAccountRestrictedBatch(
+                        tenantTransaction,
+                        durableOperation.batch,
+                        { code: error.code, message: error.message },
+                        authority.databaseNow,
+                    );
+                    return { state: 'QUARANTINED' as const, operationId };
+                }
                 if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
                     throw new MobileOperationOutcomeError(
                         'REJECTED',

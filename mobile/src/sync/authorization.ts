@@ -106,7 +106,6 @@ async function persistAuthorizationGraph(
     }
   }
   const facilities = JSON.stringify(principal.assignedFacilityIds);
-  let versionDowngradeDetected = false;
   let leaseMonotonicQuarantineDetected = false;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     const previous = await transaction.getFirstAsync<{
@@ -119,22 +118,15 @@ async function persistAuthorizationGraph(
       principal.companyId, principal.principalId,
     );
     const now = new Date().toISOString();
-    if (previous && principal.authzVersion < previous.authz_version) {
-      await quarantineWritableAuthorityInTransaction({
-        database: transaction,
-        companyId: principal.companyId,
-        principalId: principal.principalId,
-        reason: 'AUTHORIZATION_VERSION_DOWNGRADE',
-        now,
-      });
-      versionDowngradeDetected = true;
-      return;
-    }
+    const authorizationVersionChanged = previous !== null
+      && previous.authz_version !== principal.authzVersion;
     const authorityRevisionChanged = previous !== null
       && previous.account_access_revision !== accountAccessRevision;
     const quarantineReason = accountAccess.mode !== 'FULL'
       ? 'ACCOUNT_ACCESS_NOT_FULL'
-      : authorityRevisionChanged ? 'ACCOUNT_ACCESS_REVISION_CHANGED' : null;
+      : authorizationVersionChanged
+        ? 'AUTHORIZATION_VERSION_CHANGED'
+        : authorityRevisionChanged ? 'ACCOUNT_ACCESS_REVISION_CHANGED' : null;
     if (quarantineReason) {
       await quarantineWritableAuthorityInTransaction({
         database: transaction,
@@ -227,7 +219,6 @@ async function persistAuthorizationGraph(
       now, principal.companyId, principal.principalId, facilities, principal.role,
     );
   });
-  if (versionDowngradeDetected) throw new Error('AUTHORIZATION_VERSION_DOWNGRADE');
   if (leaseMonotonicQuarantineDetected) throw new Error('OFFLINE_LEASE_MONOTONIC_QUARANTINE');
 }
 

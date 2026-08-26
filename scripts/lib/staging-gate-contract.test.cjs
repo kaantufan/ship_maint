@@ -64,6 +64,59 @@ function signedWorkloadJwt(input, { runId, fixtures, authorization }) {
   return `${header}.${payload}.${signature}`;
 }
 
+test('fixture authorization emits only current v2 fingerprints and binds the security epoch', () => {
+  const runId = '20260814T010203Z-contract';
+  const fixtures = {
+    companyId: contract.deterministicFixtureId(runId, 'company'),
+    adminUserId: contract.deterministicFixtureId(runId, 'admin'),
+  };
+  const hostname = 'neryth-staging-authz.neryth.com';
+  const initial = contract.deterministicFixtureAuthorization(runId, fixtures, hostname, 1);
+  const bumped = contract.deterministicFixtureAuthorization(runId, fixtures, hostname, 2);
+
+  assert.match(initial.authzVersion, /^v2:[0-9a-f]{64}$/);
+  assert.match(bumped.authzVersion, /^v2:[0-9a-f]{64}$/);
+  assert.notEqual(initial.authzVersion, bumped.authzVersion);
+  assert.equal(initial.securityVersion, 1);
+  assert.equal(bumped.securityVersion, 2);
+});
+
+test('staging workload JWT validation rejects a legacy raw authorization fingerprint', () => {
+  const runId = '20260814T010203Z-contract';
+  const fixtures = {
+    companyId: contract.deterministicFixtureId(runId, 'company'),
+    adminUserId: contract.deterministicFixtureId(runId, 'admin'),
+  };
+  const authorization = contract.deterministicFixtureAuthorization(
+    runId,
+    fixtures,
+    'neryth-staging-authz.neryth.com',
+    1,
+  );
+  const definition = contract.GATE_DEFINITIONS.find((candidate) => (
+    candidate.inputKeys.includes('workloadAuthorizationCredential')
+  ));
+  assert.ok(definition);
+  const targetSha256 = 'a'.repeat(64);
+  const validation = (authzVersion) => contract.validateCredentialSecret(
+    credentialSecret({
+      gate: definition.slug,
+      input: 'workloadAuthorizationCredential',
+      targetSha256,
+      runId,
+      token: signedWorkloadJwt('workloadAuthorizationCredential', {
+        runId,
+        fixtures,
+        authorization: { ...authorization, authzVersion },
+      }),
+    }),
+    { definition, inputKey: 'workloadAuthorizationCredential', targetSha256, runId },
+  );
+
+  assert.doesNotThrow(() => validation(authorization.authzVersion));
+  assert.throws(() => validation(authorization.authzVersion.slice('v2:'.length)), /JWT claims are invalid/);
+});
+
 function externalProviders() {
   const cloudflareAccountId = '1'.repeat(32);
   const webhookPublicKey = 'staging-sendgrid-p256-public-key';

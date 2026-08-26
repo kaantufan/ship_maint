@@ -146,20 +146,28 @@ describe('offline authorization and durable sync', () => {
     expect(() => assertOfflineAuthorized({ principal: { ...principal, role: 'VIEWER' }, lease, clock: good, facilityId: ids.facilityId, operationType: 'WORK_ORDER_START' })).toThrow('OFFLINE_WRITE_FORBIDDEN');
   });
 
-  it('durably quarantines local work and queued operations before rejecting an authz downgrade', async () => {
+  it.each([
+    ['legacy-to-v2 lower numeric projection', 2_000_000_000, 7],
+    ['v2 authorization change with a higher numeric projection', 6, 7],
+  ])('treats %s as an exact revision change without hash ordering', async (_case, previousVersion, nextVersion) => {
     const database = new AtomicRecordingDatabase();
-    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? { authz_version: 8 } : null;
+    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? {
+      authz_version: previousVersion,
+      account_access_mode: 'FULL',
+      account_access_revision: FULL_ACCESS_REVISION,
+    } : null;
     await expect(persistAuthorization({
       database,
-      principal: { ...principal, authzVersion: 7 },
+      principal: { ...principal, authzVersion: nextVersion },
       accountAccess: fullAccess,
       accountAccessRevision: FULL_ACCESS_REVISION,
       leases: [],
       receivedMonotonicMs: 100,
-    })).rejects.toThrow('AUTHORIZATION_VERSION_DOWNGRADE');
+    })).resolves.toBeUndefined();
+    expect(database.runs.some(({ params }) => params.includes('AUTHORIZATION_VERSION_CHANGED'))).toBe(true);
     expect(database.runs.some(({ sql }) => sql.includes("operation_status SET state='QUARANTINED'"))).toBe(true);
     expect(database.runs.some(({ sql }) => sql.includes("work_item SET sync_state='FROZEN'"))).toBe(true);
-    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO authorization_snapshot'))).toBe(false);
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO authorization_snapshot'))).toBe(true);
   });
 
   it('retains an unexpired same-authority lease across bootstrap rotation', async () => {
@@ -216,7 +224,7 @@ describe('offline authorization and durable sync', () => {
     expect(database.runs).toHaveLength(0);
   });
 
-  it('quarantines every retained write surface on a FULL authority revision change', async () => {
+  it('uses the full account revision to quarantine a numeric authzVersion collision', async () => {
     const database = new AtomicRecordingDatabase();
     database.first = (sql) => sql.includes('FROM authorization_snapshot') ? {
       authz_version: principal.authzVersion,
@@ -235,6 +243,7 @@ describe('offline authorization and durable sync', () => {
 
     const sql = database.runs.map((entry) => entry.sql).join('\n');
     expect(database.runs.some(({ params }) => params.includes('ACCOUNT_ACCESS_REVISION_CHANGED'))).toBe(true);
+    expect(database.runs.some(({ params }) => params.includes('AUTHORIZATION_VERSION_CHANGED'))).toBe(false);
     expect(sql).toContain('UPDATE offline_lease SET quarantined_at=');
     expect(sql).toContain("operation_status SET state='QUARANTINED'");
     expect(sql).toContain("sync_batch_runtime SET state='QUARANTINED'");
