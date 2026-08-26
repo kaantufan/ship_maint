@@ -493,6 +493,24 @@
       "title": "Acesso ao estado de privacidade",
       "description": "Esta sessão limitada está isolada dos dados operacionais e do armazenamento seguro do dispositivo.",
       "guidance": "Os ecrãs operacionais não estão disponíveis nesta sessão. Continue apenas pelo fluxo específico de privacidade quando estiver disponível.",
+      "expiresAt": "O acesso limitado expira em {{expiresAt}}.",
+      "retry": "Tentar novamente",
+      "status": {
+        "loadingTitle": "A verificar o estado do pedido de eliminação",
+        "loadingBody": "Estamos a verificar o pedido atual de forma segura. Os dados operacionais continuam indisponíveis.",
+        "noneTitle": "Nenhum pedido de eliminação ativo",
+        "noneBody": "Não foi encontrado um pedido de eliminação atual para esta sessão limitada.",
+        "receivedTitle": "Pedido de eliminação recebido",
+        "receivedBody": "O pedido está em fila para pseudonimização. As referências legais de auditoria necessárias permanecem preservadas.",
+        "processingTitle": "Pedido de eliminação em curso",
+        "processingBody": "A pseudonimização está em curso. As referências legais de auditoria necessárias permanecem preservadas.",
+        "completedTitle": "Pseudonimização concluída",
+        "completedBody": "Os dados identificativos da conta foram pseudonimizados. As referências legais de auditoria necessárias permanecem preservadas.",
+        "rejectedTitle": "O pedido de eliminação requer atenção",
+        "rejectedBody": "O pedido não foi concluído. Saia desta sessão limitada para utilizar o processo de recuperação disponível.",
+        "unavailableTitle": "Estado temporariamente indisponível",
+        "unavailableBody": "Não foi possível carregar o estado do pedido. Tente novamente; os dados operacionais continuam indisponíveis."
+      },
       "exit": "Sair da sessão limitada"
     },
     "actions": {

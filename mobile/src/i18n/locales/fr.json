@@ -493,6 +493,24 @@
       "title": "Accès au statut de confidentialité",
       "description": "Cette session limitée est isolée des données opérationnelles et du stockage sécurisé de l’appareil.",
       "guidance": "Les écrans opérationnels sont indisponibles dans cette session. Utilisez uniquement le parcours dédié à la confidentialité lorsqu’il sera disponible.",
+      "expiresAt": "L’accès limité expire le {{expiresAt}}.",
+      "retry": "Réessayer",
+      "status": {
+        "loadingTitle": "Vérification du statut de la demande de suppression",
+        "loadingBody": "Nous vérifions la demande actuelle de manière sécurisée. Les données opérationnelles restent indisponibles.",
+        "noneTitle": "Aucune demande de suppression active",
+        "noneBody": "Aucune demande de suppression actuelle n’a été trouvée pour cette session limitée.",
+        "receivedTitle": "Demande de suppression reçue",
+        "receivedBody": "Votre demande est en attente de pseudonymisation. Les références d’audit légal requises restent conservées.",
+        "processingTitle": "Demande de suppression en cours",
+        "processingBody": "La pseudonymisation est en cours. Les références d’audit légal requises restent conservées.",
+        "completedTitle": "Pseudonymisation terminée",
+        "completedBody": "Les données d’identification de votre compte ont été pseudonymisées. Les références d’audit légal requises restent conservées.",
+        "rejectedTitle": "La demande de suppression nécessite votre attention",
+        "rejectedBody": "La demande n’a pas abouti. Quittez cette session limitée pour utiliser le parcours de récupération disponible.",
+        "unavailableTitle": "Statut temporairement indisponible",
+        "unavailableBody": "Le statut de la demande n’a pas pu être chargé. Réessayez ; les données opérationnelles restent indisponibles."
+      },
       "exit": "Quitter la session limitée"
     },
     "actions": {

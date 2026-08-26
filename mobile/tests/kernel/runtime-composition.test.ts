@@ -326,6 +326,7 @@ function dependencies(input: {
   refresh?: () => Promise<unknown>;
   secretStore?: RuntimeTestSecretStore;
   logoutIntentFence?: RuntimeTestLogoutIntentFence;
+  privacyStatusGateway?: Pick<MobileApiClient, 'currentDeletionRequest'>;
 }) {
   const secrets = input.secrets ?? new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
   const writes: { key: string; value: string }[] = [];
@@ -344,6 +345,9 @@ function dependencies(input: {
       authGateway: { refresh } as never,
       secretStore,
       logoutIntentFence: input.logoutIntentFence ?? logoutIntentFenceFixture(),
+      privacyStatusGateway: input.privacyStatusGateway ?? {
+        currentDeletionRequest: jest.fn(async () => ({ deletionRequest: null })),
+      },
       openVault: jest.fn(),
       createApi: () => ({
         me: async () => me,
@@ -761,8 +765,260 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
     expect(fixture.writes.some(({ key }) => key === ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('privacy-secret-token');
-    expect(runtime.getPrivacyStatusAccessToken()).toBe(response.outcome === 'PRIVACY_ONLY' ? 'privacy-secret-token' : null);
+    expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken)
+      .toBe(response.outcome === 'PRIVACY_ONLY' ? 'privacy-secret-token' : null);
+    expect('getPrivacyStatusAccessToken' in runtime).toBe(false);
     adopt.mockRestore();
+  });
+
+  it('loads the typed deletion status immediately with a memory-only privacy credential', async () => {
+    const token = 'privacy-secret-never-persisted';
+    const currentDeletionRequest = jest.fn(async () => ({
+      deletionRequest: {
+        deletionRequestId: '00000000-0000-4000-8000-000000000088',
+        status: 'PROCESSING' as const,
+        requestedAt: '2026-08-26T09:00:00.000Z',
+        pseudonymizationComplete: false,
+        legalAuditReferencesPreserved: true as const,
+      },
+    }));
+    const fixture = dependencies({
+      secrets: new Map(),
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: token, tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+        me: jest.fn(),
+        bootstrap: jest.fn(),
+      } as never,
+      wallNow: () => Date.parse('2026-08-26T12:00:00.000Z'),
+    });
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+
+    expect(currentDeletionRequest).toHaveBeenCalledWith(token, expect.any(AbortSignal));
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: {
+        access: 'PRIVACY_STATUS_ONLY',
+        expiresAt: '2026-08-26T12:05:00.000Z',
+        requestState: 'READY',
+        deletionRequestStatus: 'PROCESSING',
+      },
+      errorCode: null,
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain(token);
+    expect(fixture.writes.some(({ value }) => value.includes(token))).toBe(false);
+  });
+
+  it('keeps transport failure retryable and coalesces concurrent privacy status retries', async () => {
+    const token = 'privacy-retry-secret';
+    let release!: (value: { deletionRequest: null }) => void;
+    const currentDeletionRequest = jest.fn()
+      .mockRejectedValueOnce(new MobileTransportError())
+      .mockImplementationOnce(() => new Promise<{ deletionRequest: null }>((resolve) => { release = resolve; }));
+    const fixture = dependencies({
+      secrets: new Map(),
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: token, tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+      } as never,
+    });
+    await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: { requestState: 'RETRYABLE_ERROR', deletionRequestStatus: null },
+      errorCode: 'MOBILE_PRIVACY_STATUS_RETRY_REQUIRED',
+    });
+
+    const first = runtime.refreshPrivacyStatus();
+    const second = runtime.refreshPrivacyStatus();
+    expect(second).toBe(first);
+    expect(currentDeletionRequest).toHaveBeenCalledTimes(2);
+    release({ deletionRequest: null });
+    await first;
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: { requestState: 'READY', deletionRequestStatus: null },
+      errorCode: null,
+    });
+  });
+
+  it('expires privacy access without dispatching or cascading into normal authentication', async () => {
+    let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
+    const currentDeletionRequest = jest.fn(async () => ({ deletionRequest: null }));
+    const meCall = jest.fn();
+    const bootstrapCall = jest.fn();
+    const fixture = dependencies({
+      secrets: new Map(),
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-expiring-secret', tokenType: 'Bearer' as const,
+          expiresInSeconds: 1, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+        me: meCall,
+        bootstrap: bootstrapCall,
+      } as never,
+      wallNow: () => wallNow,
+    });
+    await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+    wallNow += 1_001;
+
+    await runtime.refreshPrivacyStatus();
+
+    expect(currentDeletionRequest).toHaveBeenCalledTimes(1);
+    expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', privacyStatus: null,
+      errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+    });
+    expect(meCall).not.toHaveBeenCalled();
+    expect(bootstrapCall).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['wall rollback', 999, 1_000],
+    ['monotonic rollback', 1_000, 999],
+    ['monotonic expiry', 1_000, 301_000],
+  ] as const)('expires privacy access after a %s without status dispatch', async (_case, wallNow, monotonicNow) => {
+    const currentDeletionRequest = jest.fn(async () => ({ deletionRequest: null }));
+    const fixture = dependencies({ privacyStatusGateway: { currentDeletionRequest } });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      wallNow: () => wallNow,
+      monotonicNow: () => monotonicNow,
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(),
+        phase: 'PRIVACY_STATUS_ONLY',
+        writeAuthority: 'FROZEN',
+        privacyStatus: {
+          access: 'PRIVACY_STATUS_ONLY',
+          expiresAt: '1970-01-01T00:05:01.000Z',
+          requestState: 'READY',
+          deletionRequestStatus: null,
+        },
+      },
+      privacyStatusToken: 'privacy-clock-secret',
+      privacyStatusDeadline: {
+        issuedAtWall: 1_000,
+        expiresAtWall: 301_000,
+        issuedAtMonotonic: 1_000,
+        expiresAtMonotonic: 301_000,
+      },
+    });
+
+    await runtime.refreshPrivacyStatus();
+
+    expect(currentDeletionRequest).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      privacyStatus: null,
+      errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+    });
+  });
+
+  it('cancels and fences a stale privacy request across logout', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let release!: (value: { deletionRequest: null }) => void;
+    let markRequestStarted!: () => void;
+    const requestStarted = new Promise<void>((resolve) => { markRequestStarted = resolve; });
+    const currentDeletionRequest = jest.fn((_token: string, signal?: AbortSignal) => {
+      capturedSignal = signal;
+      markRequestStarted();
+      return new Promise<{ deletionRequest: null }>((resolve) => { release = resolve; });
+    });
+    const fixture = dependencies({
+      secrets: new Map(),
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-stale-secret', tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+      } as never,
+    });
+
+    const signingIn = runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+    await requestStarted;
+    expect(capturedSignal).toBeDefined();
+    let signInSettled = false;
+    void signingIn.then(() => { signInSettled = true; });
+    const loggingOut = runtime.logout();
+    expect(capturedSignal?.aborted).toBe(true);
+    await loggingOut;
+    expect(signInSettled).toBe(false);
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+    release({ deletionRequest: null });
+    await signingIn;
+
+    expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+  });
+
+  it.each([401, 403])('clears rejected privacy credentials on HTTP %s without normal auth retry', async (status) => {
+    const token = 'privacy-rejected-secret';
+    const currentDeletionRequest = jest.fn(async () => {
+      throw new MobileApiError(status, 'MOBILE_TOKEN_INVALID', `private ${token}`, null);
+    });
+    const meCall = jest.fn();
+    const bootstrapCall = jest.fn();
+    const fixture = dependencies({
+      secrets: new Map(),
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: token, tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+        me: meCall,
+        bootstrap: bootstrapCall,
+      } as never,
+    });
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+
+    expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', privacyStatus: null,
+      errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain(token);
+    expect(meCall).not.toHaveBeenCalled();
+    expect(bootstrapCall).not.toHaveBeenCalled();
   });
 
   it.each([

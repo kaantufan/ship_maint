@@ -1,4 +1,8 @@
-import type { MobileAccountAccess, MobileBootstrapV2Response } from '@neryth/shared/mobile';
+import type {
+  MobileAccountAccess,
+  MobileBootstrapV2Response,
+  MobileDeletionRequestStatusValue,
+} from '@neryth/shared/mobile';
 import type { BiometricVaultState } from '@/security/biometricVault';
 
 export type ReturnTypeOfBootstrap = MobileBootstrapV2Response;
@@ -30,6 +34,8 @@ export const MOBILE_LOGOUT_BLOCKING_PHASES = [
 export type MobilePrivacyStatusSession = {
   access: 'PRIVACY_STATUS_ONLY';
   expiresAt: string;
+  requestState: 'LOADING' | 'READY' | 'RETRYABLE_ERROR';
+  deletionRequestStatus: MobileDeletionRequestStatusValue | null;
 };
 
 export type MobileRuntimeAccountAuthority = {

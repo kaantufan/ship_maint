@@ -493,6 +493,24 @@
       "title": "Gizlilik durumu erişimi",
       "description": "Bu sınırlı oturum operasyonel verilerden ve cihazdaki güvenli depolamadan yalıtılmıştır.",
       "guidance": "Bu oturumda operasyon ekranları kullanılamaz. Yalnızca özel gizlilik durumu akışı hazır olduğunda o akış üzerinden devam et.",
+      "expiresAt": "Sınırlı erişimin süresi {{expiresAt}} tarihinde dolar.",
+      "retry": "Yeniden dene",
+      "status": {
+        "loadingTitle": "Silme isteği durumu kontrol ediliyor",
+        "loadingBody": "Mevcut silme isteği güvenli biçimde kontrol ediliyor. Operasyonel veriler kullanılamaz durumda kalır.",
+        "noneTitle": "Etkin silme isteği yok",
+        "noneBody": "Bu sınırlı oturum için güncel bir silme isteği bulunamadı.",
+        "receivedTitle": "Silme isteği alındı",
+        "receivedBody": "İsteğin takma adlandırma için sıraya alındı. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
+        "processingTitle": "Silme isteği işleniyor",
+        "processingBody": "Takma adlandırma işlemi devam ediyor. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
+        "completedTitle": "Takma adlandırma tamamlandı",
+        "completedBody": "Hesabındaki kimliğini belirleyen veriler takma adlandırıldı. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
+        "rejectedTitle": "Silme isteği için işlem gerekiyor",
+        "rejectedBody": "İstek tamamlanamadı. Kullanılabilir hesap kurtarma yoluna geçmek için bu sınırlı oturumdan çık.",
+        "unavailableTitle": "Durum geçici olarak kullanılamıyor",
+        "unavailableBody": "İstek durumu yüklenemedi. Yeniden dene; operasyonel veriler kullanılamaz durumda kalır."
+      },
       "exit": "Sınırlı oturumdan çık"
     },
     "actions": {

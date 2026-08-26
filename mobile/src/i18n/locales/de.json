@@ -493,6 +493,24 @@
       "title": "Zugriff auf Datenschutzstatus",
       "description": "Diese eingeschränkte Sitzung ist von Betriebsdaten und sicherem Gerätespeicher getrennt.",
       "guidance": "Betriebsbildschirme sind in dieser Sitzung nicht verfügbar. Fahren Sie nur über den speziellen Datenschutzstatus fort, sobald dieser verfügbar ist.",
+      "expiresAt": "Der eingeschränkte Zugriff endet am {{expiresAt}}.",
+      "retry": "Erneut versuchen",
+      "status": {
+        "loadingTitle": "Status des Löschantrags wird geprüft",
+        "loadingBody": "Der aktuelle Löschantrag wird sicher geprüft. Betriebsdaten bleiben nicht verfügbar.",
+        "noneTitle": "Kein aktiver Löschantrag",
+        "noneBody": "Für diese eingeschränkte Sitzung wurde kein aktueller Löschantrag gefunden.",
+        "receivedTitle": "Löschantrag eingegangen",
+        "receivedBody": "Ihr Antrag wartet auf die Pseudonymisierung. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
+        "processingTitle": "Löschantrag wird bearbeitet",
+        "processingBody": "Die Pseudonymisierung läuft. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
+        "completedTitle": "Pseudonymisierung abgeschlossen",
+        "completedBody": "Ihre identifizierenden Kontodaten wurden pseudonymisiert. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
+        "rejectedTitle": "Löschantrag erfordert Aufmerksamkeit",
+        "rejectedBody": "Der Antrag wurde nicht abgeschlossen. Beenden Sie diese eingeschränkte Sitzung, um den verfügbaren Wiederherstellungsweg zu nutzen.",
+        "unavailableTitle": "Status vorübergehend nicht verfügbar",
+        "unavailableBody": "Der Antragsstatus konnte nicht geladen werden. Versuchen Sie es erneut; Betriebsdaten bleiben nicht verfügbar."
+      },
       "exit": "Eingeschränkte Sitzung beenden"
     },
     "actions": {

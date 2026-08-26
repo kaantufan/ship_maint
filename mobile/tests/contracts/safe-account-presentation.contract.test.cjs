@@ -28,6 +28,7 @@ test('owned UI surfaces never interpolate or encode raw runtime errors and serve
     'src/components/SyncCenter.tsx',
     'src/components/AccountAccessPanel.tsx',
     'src/components/AccountStateGate.tsx',
+    'src/components/PrivacyStatusCard.tsx',
   ];
   const source = files.map(read).join('\n');
 
@@ -56,7 +57,8 @@ test('account state headings share deterministic native accessibility focus', ()
   const heading = read('src/components/AccountStateFocusHeading.tsx');
   const focus = read('src/presentation/accountStateAccessibility.ts');
   const accountPanel = read('src/components/AccountAccessPanel.tsx');
-  const privacyPanel = read('src/components/AccountStateGate.tsx');
+  const privacyBoundary = read('src/components/AccountStateGate.tsx');
+  const privacyPanel = read('src/components/PrivacyStatusCard.tsx');
   const panels = `${accountPanel}\n${privacyPanel}`;
 
   assert.match(heading, /focusAccountStateHeading\(headingRef\.current\)/);
@@ -69,5 +71,8 @@ test('account state headings share deterministic native accessibility focus', ()
   assert.doesNotMatch(accountPanel, /accessibilityRole="alert"[^>]*>[\s\S]{0,120}resolved\.guidanceKey/);
   assert.doesNotMatch(privacyPanel, /accessibilityRole="alert"[^>]*>\{t\('accountAccess\.privacy\.guidance'\)\}/);
   assert.match(accountPanel, /accessibilityRole="alert"[^>]*testID="account-action-error"/);
-  assert.match(privacyPanel, /\{failed \? <Text accessibilityRole="alert"/);
+  assert.match(privacyBoundary, /<PrivacyStatusCard/);
+  assert.match(privacyPanel, /accessibilityRole="alert"[^>]*testID="privacy-status-error"/);
+  assert.match(privacyPanel, /minHeight: tokens\.size\.minimumTouchTarget/);
+  assert.doesNotMatch(privacyPanel, /\{(?:status|deletionRequestStatus|errorCode)\}/);
 });

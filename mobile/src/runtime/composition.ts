@@ -143,6 +143,7 @@ export type MobileRuntimeDependencies = {
   authGateway: MobilePublicAuthGateway | null;
   secretStore?: SecureSecretStore;
   logoutIntentFence: LogoutIntentFence;
+  privacyStatusGateway?: Pick<MobileApiClient, 'currentDeletionRequest'>;
   openVault(input: {
     slot: string;
     expectedScope?: { companyId: string; principalId: string };
@@ -333,6 +334,14 @@ export class ProductionMobileRuntime {
   private readonly authorityFlights = new Set<Promise<void>>();
   private runtimeGeneration = 0;
   private privacyStatusToken: string | null = null;
+  private privacyStatusDeadline: Readonly<{
+    issuedAtWall: number;
+    expiresAtWall: number;
+    issuedAtMonotonic: number;
+    expiresAtMonotonic: number;
+  }> | null = null;
+  private privacyStatusFlight: Promise<void> | null = null;
+  private privacyStatusAbortController: AbortController | null = null;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
   private bootstrap: ReturnTypeOfBootstrap | null = null;
@@ -409,7 +418,6 @@ export class ProductionMobileRuntime {
   }
 
   getSnapshot = (): MobileRuntimeSnapshot => this.snapshot;
-  getPrivacyStatusAccessToken = (): string | null => this.privacyStatusToken;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -496,6 +504,7 @@ export class ProductionMobileRuntime {
 
   private fenceWriteRuntime(): number {
     const generation = ++this.runtimeGeneration;
+    this.clearPrivacyStatusCredentials();
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
     this.authorization = null;
@@ -504,6 +513,117 @@ export class ProductionMobileRuntime {
     this.signer = null;
     this.publish({ writeAuthority: 'VERIFYING' });
     return generation;
+  }
+
+  private clearPrivacyStatusCredentials(): void {
+    const controller = this.privacyStatusAbortController;
+    this.privacyStatusAbortController = null;
+    this.privacyStatusFlight = null;
+    this.privacyStatusToken = null;
+    this.privacyStatusDeadline = null;
+    controller?.abort();
+  }
+
+  private isPrivacyStatusExpired(deadline: NonNullable<ProductionMobileRuntime['privacyStatusDeadline']>): boolean {
+    const wallNow = this.wallNow();
+    const monotonicNow = this.monotonicNow();
+    return !Number.isFinite(wallNow)
+      || !Number.isFinite(monotonicNow)
+      || wallNow < deadline.issuedAtWall
+      || monotonicNow < deadline.issuedAtMonotonic
+      || wallNow >= deadline.expiresAtWall
+      || monotonicNow >= deadline.expiresAtMonotonic;
+  }
+
+  private expirePrivacyStatusSession(): void {
+    const online = this.snapshot.online;
+    this.fenceWriteRuntime();
+    this.publish({
+      ...INITIAL_SNAPSHOT,
+      phase: 'REAUTHENTICATION_REQUIRED',
+      online,
+      writeAuthority: 'FROZEN',
+      errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+    });
+  }
+
+  refreshPrivacyStatus(): Promise<void> {
+    if (this.privacyStatusFlight) return this.privacyStatusFlight;
+    const token = this.privacyStatusToken;
+    const deadline = this.privacyStatusDeadline;
+    const statusSession = this.snapshot.privacyStatus;
+    if (this.snapshot.phase !== 'PRIVACY_STATUS_ONLY' || !token || !deadline || !statusSession) {
+      return Promise.reject(new Error('MOBILE_PRIVACY_STATUS_UNAVAILABLE'));
+    }
+    if (this.isPrivacyStatusExpired(deadline)) {
+      this.expirePrivacyStatusSession();
+      return Promise.resolve();
+    }
+    const generation = this.runtimeGeneration;
+    const controller = new AbortController();
+    this.privacyStatusAbortController = controller;
+    this.publish({
+      privacyStatus: { ...statusSession, requestState: 'LOADING' },
+      errorCode: null,
+    });
+    const operation = this.loadPrivacyStatus({
+      controller,
+      deadline,
+      generation,
+      statusSession,
+      token,
+    });
+    let flight!: Promise<void>;
+    flight = operation.finally(() => {
+      if (this.privacyStatusFlight === flight) this.privacyStatusFlight = null;
+      if (this.privacyStatusAbortController === controller) this.privacyStatusAbortController = null;
+    });
+    this.privacyStatusFlight = flight;
+    return flight;
+  }
+
+  private async loadPrivacyStatus(input: {
+    controller: AbortController;
+    deadline: NonNullable<ProductionMobileRuntime['privacyStatusDeadline']>;
+    generation: number;
+    statusSession: MobilePrivacyStatusSession;
+    token: string;
+  }): Promise<void> {
+    const isCurrent = () => input.generation === this.runtimeGeneration
+      && this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
+      && this.privacyStatusToken === input.token;
+    try {
+      const gateway = this.dependencies.privacyStatusGateway;
+      if (!gateway) throw new MobileTransportError();
+      const response = await gateway.currentDeletionRequest(input.token, input.controller.signal);
+      if (!isCurrent()) return;
+      if (this.isPrivacyStatusExpired(input.deadline)) {
+        this.expirePrivacyStatusSession();
+        return;
+      }
+      this.publish({
+        privacyStatus: {
+          ...input.statusSession,
+          requestState: 'READY',
+          deletionRequestStatus: response.deletionRequest?.status ?? null,
+        },
+        errorCode: null,
+      });
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (error instanceof MobileApiError && (error.status === 401 || error.status === 403)) {
+        this.expirePrivacyStatusSession();
+        return;
+      }
+      this.publish({
+        privacyStatus: {
+          ...input.statusSession,
+          requestState: 'RETRYABLE_ERROR',
+          deletionRequestStatus: null,
+        },
+        errorCode: 'MOBILE_PRIVACY_STATUS_RETRY_REQUIRED',
+      });
+    }
   }
 
   private async persistOfflineDeny(
@@ -1175,7 +1295,22 @@ export class ProductionMobileRuntime {
       if (login.outcome === 'PRIVACY_ONLY') {
         nonSessionCleanupStarted = true;
         await this.clearRuntimeForNonSessionOutcome('PRIVACY_ONLY');
+        const durationMs = login.expiresInSeconds * 1_000;
+        const issuedAtWall = this.wallNow();
+        const issuedAtMonotonic = this.monotonicNow();
+        const expiresAtWall = issuedAtWall + durationMs;
+        const expiresAtMonotonic = issuedAtMonotonic + durationMs;
+        if (!Number.isSafeInteger(durationMs) || !Number.isFinite(expiresAtWall)
+          || !Number.isFinite(expiresAtMonotonic) || expiresAtWall > 8.64e15) {
+          throw new Error('MOBILE_PRIVACY_STATUS_EXPIRY_INVALID');
+        }
         this.privacyStatusToken = login.privacyStatusToken;
+        this.privacyStatusDeadline = {
+          issuedAtWall,
+          expiresAtWall,
+          issuedAtMonotonic,
+          expiresAtMonotonic,
+        };
         this.publish({
           ...INITIAL_SNAPSHOT,
           phase: 'PRIVACY_STATUS_ONLY',
@@ -1183,10 +1318,13 @@ export class ProductionMobileRuntime {
           writeAuthority: 'FROZEN',
           privacyStatus: {
             access: login.access,
-            expiresAt: new Date(this.wallNow() + login.expiresInSeconds * 1_000).toISOString(),
+            expiresAt: new Date(expiresAtWall).toISOString(),
+            requestState: 'LOADING',
+            deletionRequestStatus: null,
           },
           errorCode: null,
         });
+        await this.refreshPrivacyStatus();
         return;
       }
       const me = await this.dependencies.authGateway.me(login.accessToken);
@@ -2463,6 +2601,7 @@ export class ProductionMobileRuntime {
   private beginLogoutFence(): void {
     this.logoutFenced = true;
     this.runtimeGeneration += 1;
+    this.clearPrivacyStatusCredentials();
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
     this.logoutOfflineDenyCommitted = false;
@@ -2471,7 +2610,6 @@ export class ProductionMobileRuntime {
     this.logoutIntentGeneration = null;
     this.logoutIntentAttempt = null;
     this.unbindAuthoritySession();
-    this.privacyStatusToken = null;
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
     this.publish({
@@ -3045,13 +3183,26 @@ export function createProductionMobileRuntime(input: {
   captureCameraFixture?: MobileRuntimeDependencies['captureCameraFixture'];
 }): ProductionMobileRuntime {
   let gateway: MobilePublicAuthGateway | null = null;
+  let privacyStatusApi: MobileApiClient | null = null;
   if (input.apiOrigin) {
-    try { gateway = new MobilePublicAuthGateway(input.apiOrigin, input.fetcher); } catch { gateway = null; }
+    try {
+      gateway = new MobilePublicAuthGateway(input.apiOrigin, input.fetcher);
+      privacyStatusApi = new MobileApiClient(input.apiOrigin, {
+        currentAccessToken: () => null,
+        accessTokenAfterUnauthorized: async () => {
+          throw new Error('MOBILE_PRIVACY_STATUS_AUTH_RETRY_FORBIDDEN');
+        },
+      } as unknown as MemoryAccessSession, input.fetcher);
+    } catch {
+      gateway = null;
+      privacyStatusApi = null;
+    }
   }
   const biometricVault = new BiometricVaultController(input.secretStore ?? expoSecureSecretStore);
   return new ProductionMobileRuntime({
     authGateway: gateway,
     logoutIntentFence: nativeLogoutIntentFence,
+    ...(privacyStatusApi ? { privacyStatusGateway: privacyStatusApi } : {}),
     openVault: (vaultInput) => input.openVault({ ...vaultInput, secretStore: biometricVault }),
     biometricVault,
     createApi: (session) => new MobileApiClient(input.apiOrigin!, session, input.fetcher),

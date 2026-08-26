@@ -493,6 +493,24 @@
       "title": "隐私状态访问",
       "description": "此受限会话与作业数据和设备安全存储相隔离。",
       "guidance": "此会话无法使用作业界面。专用隐私状态流程可用后，请仅通过该流程继续。",
+      "expiresAt": "受限访问将于 {{expiresAt}} 到期。",
+      "retry": "重试",
+      "status": {
+        "loadingTitle": "正在检查删除请求状态",
+        "loadingBody": "正在安全检查当前删除请求。作业数据仍不可用。",
+        "noneTitle": "没有有效的删除请求",
+        "noneBody": "此受限会话没有对应的当前删除请求。",
+        "receivedTitle": "已收到删除请求",
+        "receivedBody": "请求已排队等待假名化处理。依法必须保留的审计引用仍会保留。",
+        "processingTitle": "正在处理删除请求",
+        "processingBody": "正在进行假名化处理。依法必须保留的审计引用仍会保留。",
+        "completedTitle": "假名化已完成",
+        "completedBody": "用于识别账户身份的数据已完成假名化。依法必须保留的审计引用仍会保留。",
+        "rejectedTitle": "删除请求需要处理",
+        "rejectedBody": "请求未能完成。请退出此受限会话，以使用可用的账户恢复流程。",
+        "unavailableTitle": "状态暂时不可用",
+        "unavailableBody": "无法加载请求状态。请重试；作业数据仍不可用。"
+      },
       "exit": "退出受限会话"
     },
     "actions": {

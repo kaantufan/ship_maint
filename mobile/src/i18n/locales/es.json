@@ -493,6 +493,24 @@
       "title": "Acceso al estado de privacidad",
       "description": "Esta sesión limitada está aislada de los datos operativos y del almacenamiento seguro del dispositivo.",
       "guidance": "Las pantallas operativas no están disponibles en esta sesión. Continúa únicamente mediante el flujo específico de privacidad cuando esté disponible.",
+      "expiresAt": "El acceso limitado caduca el {{expiresAt}}.",
+      "retry": "Volver a intentar",
+      "status": {
+        "loadingTitle": "Comprobando el estado de la solicitud de eliminación",
+        "loadingBody": "Estamos comprobando de forma segura la solicitud actual. Los datos operativos siguen sin estar disponibles.",
+        "noneTitle": "No hay una solicitud de eliminación activa",
+        "noneBody": "No se encontró una solicitud de eliminación actual para esta sesión limitada.",
+        "receivedTitle": "Solicitud de eliminación recibida",
+        "receivedBody": "Tu solicitud está en cola para la seudonimización. Se conservan las referencias legales de auditoría necesarias.",
+        "processingTitle": "Solicitud de eliminación en curso",
+        "processingBody": "La seudonimización está en curso. Se conservan las referencias legales de auditoría necesarias.",
+        "completedTitle": "Seudonimización completada",
+        "completedBody": "Los datos identificativos de tu cuenta se han seudonimizado. Se conservan las referencias legales de auditoría necesarias.",
+        "rejectedTitle": "La solicitud de eliminación requiere atención",
+        "rejectedBody": "La solicitud no se completó. Sal de esta sesión limitada para utilizar la vía de recuperación disponible.",
+        "unavailableTitle": "Estado no disponible temporalmente",
+        "unavailableBody": "No se pudo cargar el estado de la solicitud. Inténtalo de nuevo; los datos operativos siguen sin estar disponibles."
+      },
       "exit": "Salir de la sesión limitada"
     },
     "actions": {

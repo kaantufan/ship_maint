@@ -1,5 +1,6 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { MobileAccountAccess } from '@neryth/shared/mobile';
+import { StyleSheet } from 'react-native';
 
 import { AccountAccessPanel } from '@/components/AccountAccessPanel';
 import { AccountStateGate } from '@/components/AccountStateGate';
@@ -14,6 +15,7 @@ const dates = { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null };
 const support = { email: null, url: null };
 const mockRuntime = {
   logout: jest.fn(async () => undefined),
+  refreshPrivacyStatus: jest.fn(async () => undefined),
   signIn: jest.fn(async () => undefined),
 };
 let mockSnapshot: MobileRuntimeSnapshot;
@@ -96,7 +98,10 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
       writeAuthority: 'FROZEN',
       ...(phase === 'ACCOUNT_ACTION_REQUIRED'
         ? { accountAccess: blocked('SUSPENDED'), accountAccessRevision: ACCESS_REVISION }
-        : { privacyStatus: { access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z' } }),
+        : { privacyStatus: {
+          access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z',
+          requestState: 'READY', deletionRequestStatus: null,
+        } }),
     };
     const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
 
@@ -105,6 +110,68 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
       .toBeOnTheScreen();
   },
 );
+
+test.each([
+  [null, 'No active deletion request'],
+  ['PSEUDONYMIZATION_PENDING', 'Deletion request received'],
+  ['PROCESSING', 'Deletion request in progress'],
+  ['COMPLETED', 'Pseudonymization completed'],
+  ['REJECTED', 'Deletion request needs attention'],
+] as const)('renders reviewed privacy status copy without exposing %s', (status, title) => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'PRIVACY_STATUS_ONLY',
+    writeAuthority: 'FROZEN',
+    privacyStatus: {
+      access: 'PRIVACY_STATUS_ONLY',
+      expiresAt: '2026-08-27T00:00:00.000Z',
+      requestState: 'READY',
+      deletionRequestStatus: status,
+    },
+  };
+
+  const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
+
+  expect(view.getByText(title)).toBeOnTheScreen();
+  expect(view.queryByText('SECRET_TAB_SHELL')).toBeNull();
+  if (status !== null) expect(view.queryByText(status)).toBeNull();
+  expect(JSON.stringify(view.toJSON())).not.toContain('privacy-secret');
+  if (status === 'COMPLETED') {
+    expect(view.getByText(/identifying account data has been pseudonymized/i)).toBeOnTheScreen();
+  } else {
+    expect(view.queryByText(/identifying account data has been pseudonymized/i)).toBeNull();
+  }
+});
+
+test('privacy status transport failure exposes accessible retry and exit without duplicate announcements', async () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'PRIVACY_STATUS_ONLY',
+    writeAuthority: 'FROZEN',
+    errorCode: 'PRIVATE_NATIVE_DIAGNOSTIC',
+    privacyStatus: {
+      access: 'PRIVACY_STATUS_ONLY',
+      expiresAt: '2026-08-27T00:00:00.000Z',
+      requestState: 'RETRYABLE_ERROR',
+      deletionRequestStatus: null,
+    },
+  };
+  const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
+
+  expect(view.getByText('Status temporarily unavailable')).toHaveProp('accessibilityRole', 'alert');
+  expect(view.getByTestId('privacy-retry-action')).toBeEnabled();
+  expect(view.getByTestId('privacy-exit-action')).toBeEnabled();
+  expect(StyleSheet.flatten(view.getByTestId('privacy-retry-action').props.style).minHeight).toBeGreaterThanOrEqual(48);
+  expect(StyleSheet.flatten(view.getByTestId('privacy-exit-action').props.style).minHeight).toBeGreaterThanOrEqual(48);
+  expect(view.getByTestId('privacy-access-panel')).not.toHaveProp('accessibilityLiveRegion');
+  expect(view.getByTestId('account-state-heading')).not.toHaveProp('accessibilityLiveRegion');
+  expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_NATIVE_DIAGNOSTIC');
+
+  fireEvent.press(view.getByTestId('privacy-retry-action'));
+  await waitFor(() => expect(mockRuntime.refreshPrivacyStatus).toHaveBeenCalledTimes(1));
+  fireEvent.press(view.getByTestId('privacy-exit-action'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
+});
 
 test('read-only grace announces a safe banner without rendering account enums or commercial CTAs', () => {
   const access: MobileAccountAccess = {
@@ -136,7 +203,10 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
       writeAuthority: 'FROZEN',
       ...(phase === 'ACCOUNT_ACTION_REQUIRED'
         ? { accountAccess: blocked('SUSPENDED'), accountAccessRevision: ACCESS_REVISION }
-        : { privacyStatus: { access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z' } }),
+        : { privacyStatus: {
+          access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z',
+          requestState: 'READY', deletionRequestStatus: null,
+        } }),
     };
 
     const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);

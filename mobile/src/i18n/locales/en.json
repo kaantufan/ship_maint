@@ -493,6 +493,24 @@
       "title": "Privacy status access",
       "description": "This limited session is isolated from operational data and device storage.",
       "guidance": "Operational screens are unavailable in this session. Continue only through the dedicated privacy status flow when it is available.",
+      "expiresAt": "Limited access expires {{expiresAt}}.",
+      "retry": "Try again",
+      "status": {
+        "loadingTitle": "Checking deletion request status",
+        "loadingBody": "We are securely checking the current deletion request. Operational data remains unavailable.",
+        "noneTitle": "No active deletion request",
+        "noneBody": "No current deletion request was returned for this limited session.",
+        "receivedTitle": "Deletion request received",
+        "receivedBody": "Your request is queued for pseudonymization. Required legal audit references remain preserved.",
+        "processingTitle": "Deletion request in progress",
+        "processingBody": "Pseudonymization is in progress. Required legal audit references remain preserved.",
+        "completedTitle": "Pseudonymization completed",
+        "completedBody": "Your identifying account data has been pseudonymized. Required legal audit references remain preserved.",
+        "rejectedTitle": "Deletion request needs attention",
+        "rejectedBody": "The request did not complete. Exit this limited session to use the available account recovery path.",
+        "unavailableTitle": "Status temporarily unavailable",
+        "unavailableBody": "The request status could not be loaded. Try again; operational data remains unavailable."
+      },
       "exit": "Exit limited session"
     },
     "actions": {
