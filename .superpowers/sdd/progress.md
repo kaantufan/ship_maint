@@ -231,3 +231,8 @@ No production credentials or live endpoints were used as a fallback.
 - [ ] Real native P0 acceptance remains fail-closed. Clean run `d808589204da57433a77ed135b05e646` on source `4172c1a22b930ca9ce69b8991b2288e374c44ad8` failed while Xcode 26.1.1/Swift 6.2.1 compiled ExpoModulesJSI; SDK 57 requires Xcode 26.4+. Its standalone `FAILED` receipt is valid, all cleanup classes are zero, and no simulator/container/DB/run-root/generated-iOS residue remains.
 - [ ] On a compatible toolchain, first pin the normal re-encode path's exact sanitized JPEG hash in a diagnostic commit, then run a completely new clean source cut through all three Maestro stages and exact PostgreSQL convergence. Simulator success will still not prove physical biometrics, airplane mode, signed store artifacts, production provider/infra or 25k capacity.
 - [x] Fail-closed report: `.superpowers/sdd/mobile-task-8b-report.md`.
+
+## 2026-08-26 Neryth Mobile V2 Integration
+
+- [x] Task MV2-0 complete (`b1cccd6..91e491f`, independent review clean): the shared commercial catalog suite now runs under Vitest while preserving strict deep-equality semantics. Shared 29/29, shared typecheck, mobile contract 69/69, and diff check passed.
+- [ ] Task MV2-1 in progress: freeze the shared account-access/auth contract and remove raw technical authentication errors from user-visible mobile copy.
