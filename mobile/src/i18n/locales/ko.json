@@ -144,6 +144,9 @@
       "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다.",
       "biometricInvalidatedTitle": "생체 인증 잠금 해제에 확인이 필요합니다",
       "biometricInvalidatedBody": "오프라인 작업은 계속 보호됩니다. 비밀번호로 다시 로그인하여 액세스를 복원하거나 생체 인증을 다시 설정하세요.",
+      "biometricRetryTitle": "생체 인증 잠금 해제가 완료되지 않았습니다",
+      "biometricRetryBody": "오프라인 작업은 잠긴 상태로 유지됩니다. 생체 인증을 다시 시도하거나 온라인 상태에서 비밀번호로 로그인하세요.",
+      "retry": "생체 인증 다시 시도",
       "passwordFallback": "비밀번호로 로그인"
     },
     "biometric": {

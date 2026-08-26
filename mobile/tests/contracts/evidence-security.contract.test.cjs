@@ -73,3 +73,11 @@ test('contains no evidence secret, URL or plaintext logging', () => {
     .join('\n');
   assert.doesNotMatch(sources, /console\.|logger\.|SecureStore.*console|plaintext.*console/i);
 });
+
+test('uses one deterministic focus announcement for biometric recovery states', () => {
+  const source = read('src/components/SecureUnlockGate.tsx');
+  assert.match(source, /AccountStateFocusHeading focusKey=\{effectiveState\}/);
+  assert.doesNotMatch(source, /accessibilityLiveRegion="polite"/);
+  assert.match(source, /BIOMETRIC_RETRY/);
+  assert.match(source, /secure-unlock-password-fallback/);
+});

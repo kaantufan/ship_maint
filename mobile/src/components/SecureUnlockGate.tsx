@@ -11,7 +11,17 @@ export type UnlockState =
   | 'UNLOCKED'
   | 'REVOKED'
   | 'KEY_UNAVAILABLE'
+  | 'BIOMETRIC_RETRY'
   | 'BIOMETRIC_INVALIDATED';
+
+function isTransientBiometricError(error: unknown): boolean {
+  return error instanceof Error && [
+    'BIOMETRIC_CANCELLED',
+    'BIOMETRIC_TIMEOUT',
+    'BIOMETRIC_LOCKED_OUT',
+    'BIOMETRIC_AUTHENTICATION_FAILED',
+  ].includes(error.message);
+}
 
 export function SecureUnlockGate({
   children,
@@ -95,7 +105,7 @@ export function SecureUnlockGate({
   }, [closeSession, initialState]);
 
   const unlockVault = async () => {
-    if (effectiveState !== 'LOCKED') return;
+    if (effectiveState !== 'LOCKED' && effectiveState !== 'BIOMETRIC_RETRY') return;
     const attemptGeneration = unlockGeneration.current;
     setGate({ observedInitialState: initialState, state: 'UNLOCKING' });
     try {
@@ -126,28 +136,35 @@ export function SecureUnlockGate({
       }
       session.current = opened;
       setGate({ observedInitialState: initialState, state: 'UNLOCKED' });
-    } catch {
+    } catch (error) {
       if (mounted.current && !unlockGuard.cancelled) {
-        setGate({ observedInitialState: initialState, state: 'KEY_UNAVAILABLE' });
+        setGate({
+          observedInitialState: initialState,
+          state: isTransientBiometricError(error) ? 'BIOMETRIC_RETRY' : 'KEY_UNAVAILABLE',
+        });
       }
     }
   };
   if (effectiveState === 'UNLOCKED') return <>{children}</>;
   const biometricInvalidated = effectiveState === 'BIOMETRIC_INVALIDATED';
+  const biometricRetry = effectiveState === 'BIOMETRIC_RETRY';
   const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE' || biometricInvalidated;
   const titleKey = biometricInvalidated
     ? 'workExecution.unlock.biometricInvalidatedTitle'
+    : biometricRetry
+      ? 'workExecution.unlock.biometricRetryTitle'
     : unavailable
       ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedTitle' : 'keyUnavailableTitle'}`
       : 'workExecution.unlock.title';
   const bodyKey = biometricInvalidated
     ? 'workExecution.unlock.biometricInvalidatedBody'
+    : biometricRetry
+      ? 'workExecution.unlock.biometricRetryBody'
     : unavailable
       ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedBody' : 'keyUnavailableBody'}`
       : 'workExecution.unlock.body';
   return (
     <View
-      accessibilityLiveRegion="polite"
       accessibilityRole="summary"
       style={[styles.card, { backgroundColor: palette.surface, borderColor: unavailable ? palette.critical : palette.border }]}
       testID="secure-unlock-gate"
@@ -158,21 +175,7 @@ export function SecureUnlockGate({
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
         {t(bodyKey)}
       </Text>
-      {biometricInvalidated && onPasswordFallback ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => { void Promise.resolve().then(onPasswordFallback).catch(() => undefined); }}
-          style={({ pressed }) => [styles.action, {
-            backgroundColor: pressed ? palette.focus : palette.action,
-            minHeight: tokens.size.minimumTouchTarget,
-          }]}
-          testID="secure-unlock-password-fallback"
-        >
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-            {t('workExecution.unlock.passwordFallback')}
-          </Text>
-        </Pressable>
-      ) : !unavailable ? (
+      {!unavailable ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}
@@ -185,7 +188,24 @@ export function SecureUnlockGate({
           testID="secure-unlock-action"
         >
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-            {t(effectiveState === 'UNLOCKING' ? 'workExecution.unlock.unlocking' : 'workExecution.unlock.action')}
+            {t(effectiveState === 'UNLOCKING'
+              ? 'workExecution.unlock.unlocking'
+              : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action')}
+          </Text>
+        </Pressable>
+      ) : null}
+      {(biometricInvalidated || biometricRetry) && onPasswordFallback ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => { void Promise.resolve().then(onPasswordFallback).catch(() => undefined); }}
+          style={({ pressed }) => [styles.action, {
+            backgroundColor: pressed ? palette.focus : palette.action,
+            minHeight: tokens.size.minimumTouchTarget,
+          }]}
+          testID="secure-unlock-password-fallback"
+        >
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
+            {t('workExecution.unlock.passwordFallback')}
           </Text>
         </Pressable>
       ) : null}

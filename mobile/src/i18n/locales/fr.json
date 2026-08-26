@@ -144,6 +144,9 @@
       "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine.",
       "biometricInvalidatedTitle": "Le déverrouillage biométrique nécessite votre attention",
       "biometricInvalidatedBody": "Votre travail hors ligne reste protégé. Reconnectez-vous avec votre mot de passe pour rétablir l’accès ou reconfigurer la biométrie.",
+      "biometricRetryTitle": "Le déverrouillage biométrique n’a pas abouti",
+      "biometricRetryBody": "Votre travail hors ligne reste verrouillé. Réessayez la biométrie ou connectez-vous avec votre mot de passe lorsque vous êtes en ligne.",
+      "retry": "Réessayer la biométrie",
       "passwordFallback": "Se connecter avec le mot de passe"
     },
     "biometric": {

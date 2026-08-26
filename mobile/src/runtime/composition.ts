@@ -49,6 +49,7 @@ import { expoSecureSecretStore, scopedSecretName } from '@/security/secureStore'
 import {
   BiometricVaultController,
   type BiometricPromptCopy,
+  type BiometricVaultState,
 } from '@/security/biometricVault';
 import {
   nativeLogoutIntentFence,
@@ -234,7 +235,30 @@ function vaultUnlockErrorCode(error: unknown): string {
     'MOBILE_VAULT_UNLOCK_FORBIDDEN',
     'BIOMETRIC_KEY_INVALIDATED',
     'BIOMETRIC_PROMPT_REQUIRED',
+    'BIOMETRIC_CANCELLED',
+    'BIOMETRIC_TIMEOUT',
+    'BIOMETRIC_LOCKED_OUT',
+    'BIOMETRIC_AUTHENTICATION_FAILED',
   ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
+}
+
+function biometricSettingsErrorCode(error: unknown): string {
+  const code = errorCode(error);
+  return [
+    'BIOMETRIC_MODULE_UNAVAILABLE',
+    'BIOMETRIC_ONLINE_READY_REQUIRED',
+    'BIOMETRIC_PASSWORD_REAUTH_REQUIRED',
+    'BIOMETRIC_HARDWARE_UNAVAILABLE',
+    'BIOMETRIC_NOT_ENROLLED',
+    'BIOMETRIC_CANCELLED',
+    'BIOMETRIC_TIMEOUT',
+    'BIOMETRIC_LOCKED_OUT',
+    'BIOMETRIC_AUTHENTICATION_FAILED',
+    'BIOMETRIC_KEY_INVALIDATED',
+    'BIOMETRIC_ENABLE_CONTEXT_STALE',
+    'BIOMETRIC_DISABLE_CONTEXT_STALE',
+    'BIOMETRIC_SETTINGS_BUSY',
+  ].includes(code) ? code : 'BIOMETRIC_SETTINGS_FAILED';
 }
 
 function isRetryableEvidenceUploadError(error: unknown): boolean {
@@ -347,11 +371,13 @@ export class ProductionMobileRuntime {
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
   private startFlight: Promise<void> | null = null;
+  private biometricSettingsFlight: Promise<void> | null = null;
   private passwordSessionMayClearOfflineDeny = false;
   private passwordAuthentication: {
     companyId: string;
     principalId: string;
     authenticatedAt: number;
+    authenticatedAtMonotonic: number;
   } | null = null;
   private authorityBootstrapRefreshRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
@@ -395,11 +421,15 @@ export class ProductionMobileRuntime {
 
   private passwordFallbackAllowed(scope: { companyId: string; principalId: string } | undefined): boolean {
     const authentication = this.passwordAuthentication;
+    const wallNow = this.wallNow();
+    const monotonicNow = this.monotonicNow();
     return Boolean(scope && authentication && this.snapshot.online
       && authentication.companyId === scope.companyId
       && authentication.principalId === scope.principalId
-      && this.wallNow() >= authentication.authenticatedAt
-      && this.wallNow() - authentication.authenticatedAt <= PASSWORD_AUTHENTICATION_FRESH_MS);
+      && wallNow >= authentication.authenticatedAt
+      && wallNow - authentication.authenticatedAt <= PASSWORD_AUTHENTICATION_FRESH_MS
+      && monotonicNow >= authentication.authenticatedAtMonotonic
+      && monotonicNow - authentication.authenticatedAtMonotonic <= PASSWORD_AUTHENTICATION_FRESH_MS);
   }
 
   private async bindBiometricSlot(input: {
@@ -1225,6 +1255,7 @@ export class ProductionMobileRuntime {
         companyId: bootstrap.principal.companyId,
         principalId: bootstrap.principal.principalId,
         authenticatedAt: this.wallNow(),
+        authenticatedAtMonotonic: this.monotonicNow(),
       };
       const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
         ?? bootstrap.facilities[0]
@@ -1409,6 +1440,7 @@ export class ProductionMobileRuntime {
     const generation = this.runtimeGeneration;
     const session = this.session;
     let openedVault: PrincipalVaultSession | null = null;
+    let openedVaultCommitted = false;
     let selectedSlot: string | null = null;
     const assertUnlockCurrent = async (): Promise<void> => {
       if (generation === this.runtimeGeneration && !this.logoutFenced && session === this.session && this.vault === null) return;
@@ -1550,34 +1582,41 @@ export class ProductionMobileRuntime {
         this.passwordSessionMayClearOfflineDeny = false;
       }
       this.vault = vault;
-      openedVault = null;
+      openedVaultCommitted = true;
       this.bootstrap = resolvedBootstrap;
       if (resolvedBootstrap) this.publishIdentity(resolvedBootstrap);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        this.vault = null;
-        try { await vault.lock(); } catch { this.pendingVaultLock = vault; }
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       await this.configureUnlockedRuntime(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        if (this.vault === vault) this.vault = null;
-        try { await vault.lock(); } catch { this.pendingVaultLock = vault; }
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       if (this.snapshot.online) await this.resumeOnline();
       else await this.hydrateWork(false);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        if (this.vault === vault) {
-          this.vault = null;
-          try { await vault.lock(); } catch { this.pendingVaultLock = vault; }
-        }
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       this.biometricVault?.clearPasswordFallback();
+      openedVault = null;
       return vault;
     } catch (error) {
       if (openedVault) {
-        try { await openedVault.lock(); } catch { this.pendingVaultLock = openedVault; }
+        const failedVault = openedVault;
+        openedVault = null;
+        const ownsFailedVault = !openedVaultCommitted || this.vault === failedVault;
+        if (this.vault === failedVault) {
+          this.vault = null;
+          this.authorization = null;
+          this.syncEngine = null;
+          this.stopSyncProgress();
+          this.signer?.destroy();
+          this.signer = null;
+        }
+        this.biometricVault?.clearBinding();
+        if (ownsFailedVault) {
+          try { await failedVault.lock(); } catch { this.pendingVaultLock = failedVault; }
+        }
       }
       throw error;
     }
@@ -1613,6 +1652,7 @@ export class ProductionMobileRuntime {
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
     const active = this.vault;
     if (!active) {
+      this.biometricVault?.clearBinding();
       if (expectedSession) await expectedSession.lock();
       return;
     }
@@ -1629,8 +1669,8 @@ export class ProductionMobileRuntime {
       writeAuthority: this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
       errorCode: null,
     });
-    await active.lock();
     this.biometricVault?.clearBinding();
+    await active.lock();
   }
 
   private async configureUnlockedRuntime(expectedGeneration = this.runtimeGeneration): Promise<void> {
@@ -1743,57 +1783,101 @@ export class ProductionMobileRuntime {
     this.publish({ writeAuthority: 'FULL', errorCode: null });
   }
 
-  async enableBiometrics(copy: BiometricPromptCopy): Promise<void> {
-    const context = this.assertBiometricSettingsContext();
-    try {
-      await this.biometricVault!.bindPrincipal({
-        slot: context.vault.vaultId,
-        companyId: context.vault.scope.companyId,
-        principalId: context.vault.scope.principalId,
-        passwordFallbackAllowed: true,
-        prompt: copy,
-      });
-      await this.biometricVault!.migrateLegacyAliases();
-      await this.biometricVault!.enable(copy, context.isCurrent);
-      this.biometricVault!.clearPasswordFallback();
-      this.publish({ biometricState: 'ENABLED', errorCode: null });
-    } catch (error) {
-      await this.refreshBiometricState();
-      this.publish({ errorCode: errorCode(error) });
-      throw error;
-    }
+  enableBiometrics(copy: BiometricPromptCopy): Promise<void> {
+    return this.startBiometricSettings(async () => {
+      const context = this.assertBiometricSettingsContext();
+      try {
+        await this.biometricVault!.bindPrincipal({
+          slot: context.vault.vaultId,
+          companyId: context.vault.scope.companyId,
+          principalId: context.vault.scope.principalId,
+          passwordFallbackAllowed: true,
+          prompt: copy,
+        });
+        await this.biometricVault!.migrateLegacyAliases();
+        await this.biometricVault!.enable(copy, context.isCurrent);
+        if (!context.isCurrent()) {
+          try {
+            await this.biometricVault!.bindPrincipal({
+              slot: context.vault.vaultId,
+              companyId: context.vault.scope.companyId,
+              principalId: context.vault.scope.principalId,
+              passwordFallbackAllowed: true,
+              prompt: copy,
+            });
+            await this.biometricVault!.disable(() => true);
+          } catch { /* A later unlock remains fail-closed if compensation cannot finish. */ }
+          throw new Error('BIOMETRIC_ENABLE_CONTEXT_STALE');
+        }
+        this.publish({ biometricState: 'ENABLED', errorCode: null });
+      } catch (error) {
+        if (context.isCurrent()) {
+          let state: BiometricVaultState | null = null;
+          try { state = await this.biometricVault!.currentState(); } catch { /* Keep prior safe state. */ }
+          this.publish({
+            ...(state ? { biometricState: state } : {}),
+            errorCode: biometricSettingsErrorCode(error),
+          });
+        }
+        throw error;
+      } finally {
+        this.biometricVault!.clearPasswordFallback();
+      }
+    });
+  }
+
+  private startBiometricSettings(operation: () => Promise<void>): Promise<void> {
+    if (this.biometricSettingsFlight) return Promise.reject(new Error('BIOMETRIC_SETTINGS_BUSY'));
+    let tracked!: Promise<void>;
+    tracked = Promise.resolve().then(operation).finally(() => {
+      if (this.biometricSettingsFlight === tracked) this.biometricSettingsFlight = null;
+      if (!this.foreground) this.biometricVault?.clearBinding();
+    });
+    this.biometricSettingsFlight = tracked;
+    return tracked;
   }
 
   canConfigureBiometrics(): boolean {
-    return Boolean(this.biometricVault && this.snapshot.phase === 'READY' && this.snapshot.online && this.foreground
+    return Boolean(this.biometricVault && !this.biometricSettingsFlight
+      && this.snapshot.phase === 'READY' && this.snapshot.online && this.foreground
       && this.vault && this.bootstrap && this.session?.currentState() === 'AUTHENTICATED'
       && this.passwordFallbackAllowed(this.vault.scope));
   }
 
-  async disableBiometrics(): Promise<void> {
-    const context = this.assertBiometricSettingsContext();
-    try {
-      await this.biometricVault!.bindPrincipal({
-        slot: context.vault.vaultId,
-        companyId: context.vault.scope.companyId,
-        principalId: context.vault.scope.principalId,
-        passwordFallbackAllowed: true,
-      });
-      await this.biometricVault!.disable(context.isCurrent);
-      this.biometricVault!.clearPasswordFallback();
-      this.publish({ biometricState: 'OFF', errorCode: null });
-    } catch (error) {
-      await this.refreshBiometricState();
-      this.publish({ errorCode: errorCode(error) });
-      throw error;
-    }
+  disableBiometrics(): Promise<void> {
+    return this.startBiometricSettings(async () => {
+      const context = this.assertBiometricSettingsContext();
+      try {
+        await this.biometricVault!.bindPrincipal({
+          slot: context.vault.vaultId,
+          companyId: context.vault.scope.companyId,
+          principalId: context.vault.scope.principalId,
+          passwordFallbackAllowed: true,
+        });
+        await this.biometricVault!.disable(context.isCurrent);
+        if (!context.isCurrent()) throw new Error('BIOMETRIC_DISABLE_CONTEXT_STALE');
+        this.publish({ biometricState: 'OFF', errorCode: null });
+      } catch (error) {
+        if (context.isCurrent()) {
+          let state: BiometricVaultState | null = null;
+          try { state = await this.biometricVault!.currentState(); } catch { /* Keep prior safe state. */ }
+          this.publish({
+            ...(state ? { biometricState: state } : {}),
+            errorCode: biometricSettingsErrorCode(error),
+          });
+        }
+        throw error;
+      } finally {
+        this.biometricVault!.clearPasswordFallback();
+      }
+    });
   }
 
   requestBiometricPasswordFallback(): void {
-    if (this.snapshot.biometricState !== 'INVALIDATED') return;
+    if (this.snapshot.biometricState === 'OFF') return;
     this.fenceWriteRuntime();
     this.passwordAuthentication = null;
-    this.biometricVault?.clearPasswordFallback();
+    this.biometricVault?.clearBinding();
     this.publish({
       phase: 'REAUTHENTICATION_REQUIRED',
       writeAuthority: 'FROZEN',
@@ -1840,6 +1924,7 @@ export class ProductionMobileRuntime {
     this.foreground = foreground;
     if (!foreground) {
       this.stopSyncProgress();
+      if (!this.biometricSettingsFlight) this.biometricVault?.clearBinding();
       return;
     }
     if (this.snapshot.online && this.vault && !this.refreshTerminalLatched) {
@@ -2404,6 +2489,7 @@ export class ProductionMobileRuntime {
       flights.push(...this.authorityFlights);
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
       if (this.onlineFlight) flights.push(this.onlineFlight);
+      if (this.biometricSettingsFlight) flights.push(this.biometricSettingsFlight);
       if (flights.length === 0) return;
       await Promise.allSettled(flights);
     }

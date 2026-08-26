@@ -144,6 +144,9 @@
       "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。",
       "biometricInvalidatedTitle": "生体認証によるロック解除の確認が必要です",
       "biometricInvalidatedBody": "オフライン作業は引き続き保護されています。パスワードで再度サインインして、アクセスを復元するか生体認証を再設定してください。",
+      "biometricRetryTitle": "生体認証によるロック解除が完了しませんでした",
+      "biometricRetryBody": "オフライン作業はロックされたままです。生体認証を再試行するか、オンライン時にパスワードでサインインしてください。",
+      "retry": "生体認証を再試行",
       "passwordFallback": "パスワードでサインイン"
     },
     "biometric": {

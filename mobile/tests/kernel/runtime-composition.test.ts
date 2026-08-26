@@ -52,12 +52,14 @@ describe('production biometric settings authority', () => {
       currentState: jest.fn(async () => 'OFF' as const),
       get: jest.fn(), set: jest.fn(), remove: jest.fn(),
     };
-    const now = Date.parse('2026-08-26T12:00:00.000Z');
+    let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
+    let monotonicNow = 1_000_000;
     const runtime = new ProductionMobileRuntime({
       ...dependencies({}).dependencies,
       biometricVault: biometricVault as never,
       secretStore: biometricVault as never,
-      wallNow: () => now,
+      wallNow: () => wallNow,
+      monotonicNow: () => monotonicNow,
     });
     const vault = {
       database: new RuntimeEvidenceDatabase(),
@@ -74,10 +76,16 @@ describe('production biometric settings authority', () => {
       passwordAuthentication: {
         companyId: ids.companyId,
         principalId: ids.principalId,
-        authenticatedAt: now - passwordAgeMs,
+        authenticatedAt: wallNow - passwordAgeMs,
+        authenticatedAtMonotonic: monotonicNow - passwordAgeMs,
       },
     });
-    return { biometricVault, runtime };
+    return {
+      biometricVault,
+      runtime,
+      setMonotonicNow: (value: number) => { monotonicNow = value; },
+      setWallNow: (value: number) => { wallNow = value; },
+    };
   }
 
   it('enables biometrics only from READY online with a fresh password-backed scope', async () => {
@@ -106,6 +114,73 @@ describe('production biometric settings authority', () => {
     expect(biometricVault.enable).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['rollback', 999_999],
+    ['forward jump', 1_000_000 + 5 * 60_000 + 1],
+  ] as const)('expires password fallback authority after a monotonic %s', async (_boundary, clock) => {
+    const { biometricVault, runtime, setMonotonicNow } = biometricRuntime();
+    setMonotonicNow(clock);
+
+    expect(runtime.canConfigureBiometrics()).toBe(false);
+    await expect(runtime.enableBiometrics(prompt)).rejects.toThrow('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
+    expect(biometricVault.enable).not.toHaveBeenCalled();
+  });
+
+  it('expires password fallback authority after a wall-clock rollback even when monotonic time is fresh', () => {
+    const { runtime, setWallNow } = biometricRuntime();
+    setWallNow(Date.parse('2026-08-26T11:59:59.999Z'));
+
+    expect(runtime.canConfigureBiometrics()).toBe(false);
+  });
+
+  it('serializes settings mutations and compensates an ENABLED commit after lifecycle context becomes stale', async () => {
+    const { biometricVault, runtime } = biometricRuntime();
+    let release!: () => void;
+    biometricVault.enable.mockImplementation(async () => new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined);
+    }));
+    biometricVault.currentState.mockResolvedValue('OFF');
+
+    const enabling = runtime.enableBiometrics(prompt);
+    await Promise.resolve();
+    await expect(runtime.disableBiometrics()).rejects.toThrow('BIOMETRIC_SETTINGS_BUSY');
+    runtime.setForeground(false);
+    release();
+
+    await expect(enabling).rejects.toThrow('BIOMETRIC_ENABLE_CONTEXT_STALE');
+    expect(biometricVault.disable).toHaveBeenCalledWith(expect.any(Function));
+    expect(runtime.getSnapshot().biometricState).toBe('OFF');
+  });
+
+  it('keeps biometric settings in logout quiescence until the mutation settles', async () => {
+    const { biometricVault, runtime } = biometricRuntime();
+    let release!: () => void;
+    biometricVault.enable.mockImplementation(async () => new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined);
+    }));
+    const enabling = runtime.enableBiometrics(prompt);
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    expect(release).toBeDefined();
+
+    let quiesced = false;
+    const settling = (runtime as unknown as { settleLogoutFlights(): Promise<void> })
+      .settleLogoutFlights().then(() => { quiesced = true; });
+    await Promise.resolve();
+    expect(quiesced).toBe(false);
+    release();
+    await enabling;
+    await settling;
+    expect(quiesced).toBe(true);
+  });
+
+  it('publishes only a bounded biometric settings error code for unknown native failures', async () => {
+    const { biometricVault, runtime } = biometricRuntime();
+    biometricVault.enable.mockRejectedValue(new Error('vendor secret diagnostic'));
+
+    await expect(runtime.enableBiometrics(prompt)).rejects.toThrow('vendor secret diagnostic');
+    expect(runtime.getSnapshot().errorCode).toBe('BIOMETRIC_SETTINGS_FAILED');
+  });
+
   it('moves invalidated unlock to explicit password reauthentication without deleting the vault', () => {
     const { biometricVault, runtime } = biometricRuntime();
     const generationBefore = (runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
@@ -122,6 +197,22 @@ describe('production biometric settings authority', () => {
     });
     expect(biometricVault.remove).not.toHaveBeenCalled();
     expect((runtime as unknown as { runtimeGeneration: number }).runtimeGeneration).toBe(generationBefore + 1);
+  });
+
+  it('offers explicit online password reauthentication after a transient ENABLED unlock failure', () => {
+    const { biometricVault, runtime } = biometricRuntime();
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, { biometricState: 'ENABLED' }),
+    });
+
+    runtime.requestBiometricPasswordFallback();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      biometricState: 'ENABLED',
+      errorCode: 'BIOMETRIC_PASSWORD_REAUTH_REQUIRED',
+    });
+    expect(biometricVault.remove).not.toHaveBeenCalled();
   });
 });
 
@@ -2619,6 +2710,45 @@ describe('production mobile runtime cold start', () => {
       'SQLCIPHER_UNAVAILABLE',
     );
     expect(JSON.stringify(consoleError.mock.calls)).not.toContain('native details');
+    consoleError.mockRestore();
+  });
+
+  it('detaches an opened vault and retains a pending lock when signing setup fails', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    const lockFailure = new Error('private close failure');
+    const lock = jest.fn(async () => { throw lockFailure; });
+    const openedVault = {
+      database,
+      databaseName: 'neryth-test.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    };
+    const fixture = dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]) });
+    fixture.dependencies.openVault.mockResolvedValue(openedVault);
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate')
+      .mockRejectedValue(new Error('BIOMETRIC_AUTHENTICATION_FAILED'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      monotonicNow: () => 0,
+      wallNow: () => Date.parse(me.principal.issuedAt),
+    });
+    await runtime.start();
+
+    await expect(runtime.unlock()).rejects.toThrow('BIOMETRIC_AUTHENTICATION_FAILED');
+
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect((runtime as unknown as { vault: unknown }).vault).toBeNull();
+    expect((runtime as unknown as { signer: unknown }).signer).toBeNull();
+    expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBe(openedVault);
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', errorCode: 'BIOMETRIC_AUTHENTICATION_FAILED' });
+    signerLoad.mockRestore();
     consoleError.mockRestore();
   });
 

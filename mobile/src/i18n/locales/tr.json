@@ -144,6 +144,9 @@
       "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli.",
       "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
       "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
+      "biometricRetryTitle": "Biyometrik kilit açılamadı",
+      "biometricRetryBody": "Çevrimdışı çalışmaların kilitli ve koruma altında. Biyometriyi yeniden dene veya çevrimiçiyken parolanla giriş yap.",
+      "retry": "Biyometriyi yeniden dene",
       "passwordFallback": "Parolayla giriş yap"
     },
     "biometric": {

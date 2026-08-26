@@ -144,6 +144,9 @@
       "keyUnavailableBody": "La evidencia protegida requiere recuperación o cuarentena.",
       "biometricInvalidatedTitle": "El desbloqueo biométrico requiere atención",
       "biometricInvalidatedBody": "Tu trabajo sin conexión sigue protegido. Inicia sesión de nuevo con tu contraseña para recuperar el acceso o configurar la biometría otra vez.",
+      "biometricRetryTitle": "El desbloqueo biométrico no se completó",
+      "biometricRetryBody": "Tu trabajo sin conexión sigue bloqueado. Prueba la biometría de nuevo o inicia sesión con tu contraseña cuando estés conectado.",
+      "retry": "Probar la biometría de nuevo",
       "passwordFallback": "Iniciar sesión con contraseña"
     },
     "biometric": {

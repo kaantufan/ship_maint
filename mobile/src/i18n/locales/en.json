@@ -144,6 +144,9 @@
       "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required.",
       "biometricInvalidatedTitle": "Biometric unlock needs attention",
       "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
+      "biometricRetryTitle": "Biometric unlock was not completed",
+      "biometricRetryBody": "Your offline work remains locked. Try biometrics again or sign in with your password while online.",
+      "retry": "Try biometrics again",
       "passwordFallback": "Sign in with password"
     },
     "biometric": {

@@ -144,6 +144,9 @@
       "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne.",
       "biometricInvalidatedTitle": "Biometrische Entsperrung erfordert Aufmerksamkeit",
       "biometricInvalidatedBody": "Ihre Offline-Arbeit bleibt geschützt. Melden Sie sich erneut mit Ihrem Passwort an, um den Zugriff wiederherzustellen oder Biometrie neu einzurichten.",
+      "biometricRetryTitle": "Biometrische Entsperrung wurde nicht abgeschlossen",
+      "biometricRetryBody": "Ihre Offline-Arbeit bleibt gesperrt. Versuchen Sie die Biometrie erneut oder melden Sie sich online mit Ihrem Passwort an.",
+      "retry": "Biometrie erneut versuchen",
       "passwordFallback": "Mit Passwort anmelden"
     },
     "biometric": {

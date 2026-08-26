@@ -144,6 +144,9 @@
       "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena.",
       "biometricInvalidatedTitle": "O desbloqueio biométrico precisa de atenção",
       "biometricInvalidatedBody": "O trabalho offline continua protegido. Entre novamente com a senha para restaurar o acesso ou configurar a biometria outra vez.",
+      "biometricRetryTitle": "O desbloqueio biométrico não foi concluído",
+      "biometricRetryBody": "O trabalho offline continua bloqueado. Tente a biometria novamente ou entre com a senha quando estiver online.",
+      "retry": "Tentar biometria novamente",
       "passwordFallback": "Entrar com a senha"
     },
     "biometric": {

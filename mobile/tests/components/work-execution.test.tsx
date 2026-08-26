@@ -79,6 +79,37 @@ test('biometric invalidation keeps the vault closed and offers an explicit passw
   expect(unlock).not.toHaveBeenCalled();
 });
 
+test('transient biometric failure keeps retry and password re-login actions accessible', async () => {
+  const passwordFallback = jest.fn();
+  const session: PrincipalVaultSession = {
+    database: {} as never,
+    databaseName: 'vault.db',
+    vaultId: 'vault',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  };
+  const unlock = jest.fn()
+    .mockRejectedValueOnce(new Error('BIOMETRIC_TIMEOUT'))
+    .mockResolvedValueOnce(session);
+  const view = render(
+    <SecureUnlockGate onPasswordFallback={passwordFallback} unlock={unlock}>
+      <Text>Secret work</Text>
+    </SecureUnlockGate>,
+  );
+
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Biometric unlock was not completed')).toBeOnTheScreen());
+  expect(view.getByTestId('secure-unlock-gate').props.accessibilityLiveRegion).toBeUndefined();
+  expect(view.getByTestId('account-state-heading')).toHaveProp('accessibilityRole', 'header');
+  expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
+  expect(view.getByTestId('secure-unlock-password-fallback')).toBeEnabled();
+  expect(view.queryByText('Secret work')).toBeNull();
+
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+  expect(unlock).toHaveBeenCalledTimes(2);
+});
+
 test('secure unlock gate closes the vault once on background and stays gated after foreground', async () => {
   let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
   const remove = jest.fn();

@@ -144,6 +144,9 @@
       "keyUnavailableBody": "受保护证据需要恢复或隔离。",
       "biometricInvalidatedTitle": "生物识别解锁需要处理",
       "biometricInvalidatedBody": "离线工作仍受保护。请使用密码重新登录以恢复访问，或重新设置生物识别。",
+      "biometricRetryTitle": "生物识别解锁未完成",
+      "biometricRetryBody": "离线工作仍处于锁定状态。请重试生物识别，或在联网时使用密码登录。",
+      "retry": "重试生物识别",
       "passwordFallback": "使用密码登录"
     },
     "biometric": {
