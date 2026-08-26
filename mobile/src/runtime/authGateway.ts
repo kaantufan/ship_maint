@@ -14,11 +14,15 @@ import {
   assertCurrentMobileContract,
   MobileApiError,
   MobileProtocolError,
+  MobileRequestAbortedError,
   MobileTransportError,
 } from '@/api/client';
 
 export { MobileLoginResponseSchema, MobileLoginV2ResponseSchema } from '@neryth/shared/mobile';
 export type { MobileLoginResponse, MobileLoginV2Response } from '@neryth/shared/mobile';
+
+export const MOBILE_PUBLIC_AUTH_DEFAULT_TIMEOUT_MS = 15_000;
+export const MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS = 60_000;
 
 function parsePublicProtocolBoundary<T>(schema: { parse(value: unknown): T }, value: unknown): T {
   try { return schema.parse(value); } catch { throw new MobileProtocolError(); }
@@ -36,22 +40,57 @@ export class MobilePublicAuthGateway {
   constructor(
     private readonly baseUrl: string,
     private readonly fetcher: typeof fetch = fetch,
-    private readonly timeoutMs = 15_000,
+    private readonly timeoutMs = MOBILE_PUBLIC_AUTH_DEFAULT_TIMEOUT_MS,
   ) {
     const url = new URL(baseUrl);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
       || url.pathname !== '/') throw new TypeError('Mobile API origin must be an HTTPS origin');
     this.baseUrl = url.origin;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS) {
+      throw new TypeError('Mobile public auth timeout is invalid');
+    }
   }
 
-  private async request(path: string, body: unknown, accessToken?: string): Promise<unknown> {
+  private async withDeadline<T>(
+    callerSignal: AbortSignal | undefined,
+    task: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    if (callerSignal?.aborted) throw new MobileRequestAbortedError();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    let boundaryError: MobileRequestAbortedError | MobileTransportError | null = null;
+    let rejectBoundary!: (reason: Error) => void;
+    const cancellationBoundary = new Promise<never>((_resolve, reject) => { rejectBoundary = reject; });
+    const failBoundary = (error: MobileRequestAbortedError | MobileTransportError) => {
+      if (boundaryError) return;
+      boundaryError = error;
+      controller.abort(error);
+      rejectBoundary(error);
+    };
+    const abortFromCaller = () => failBoundary(new MobileRequestAbortedError());
+    callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+    const timeout = setTimeout(() => failBoundary(new MobileTransportError()), this.timeoutMs);
+    try {
+      return await Promise.race([task(controller.signal), cancellationBoundary]);
+    } catch (error) {
+      if (boundaryError) throw boundaryError;
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      callerSignal?.removeEventListener('abort', abortFromCaller);
+    }
+  }
+
+  private async requestWithinDeadline(
+    path: string,
+    body: unknown,
+    accessToken: string | undefined,
+    signal: AbortSignal,
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await this.fetcher(`${this.baseUrl}${path}`, {
         method: path.endsWith('/me') ? 'GET' : 'POST',
-        signal: controller.signal,
+        signal,
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
@@ -62,13 +101,17 @@ export class MobilePublicAuthGateway {
         ...(path.endsWith('/me') ? {} : { body: JSON.stringify(body) }),
       });
     } catch {
+      if (signal.aborted) throw signal.reason ?? new MobileTransportError();
       throw new MobileTransportError();
-    } finally {
-      clearTimeout(timeout);
     }
     assertCurrentMobileContract(response);
     let decoded: unknown;
-    try { decoded = await response.json(); } catch { throw new MobileProtocolError(); }
+    try {
+      decoded = await response.json();
+    } catch {
+      if (signal.aborted) throw signal.reason ?? new MobileTransportError();
+      throw new MobileProtocolError();
+    }
     if (!response.ok) {
       const parsed = CanonicalApiErrorSchema.safeParse(decoded);
       if (!parsed.success) throw new MobileProtocolError();
@@ -77,8 +120,22 @@ export class MobilePublicAuthGateway {
     return decoded;
   }
 
-  async discoverWorkspace(workspace: string) {
-    return MobileWorkspaceResponseSchema.parse(await this.request('/api/v1/mobile/auth/workspace', { workspace }));
+  private request(
+    path: string,
+    body: unknown,
+    accessToken?: string,
+    callerSignal?: AbortSignal,
+  ): Promise<unknown> {
+    return this.withDeadline(callerSignal, (signal) => (
+      this.requestWithinDeadline(path, body, accessToken, signal)
+    ));
+  }
+
+  async discoverWorkspace(workspace: string, signal?: AbortSignal) {
+    return parsePublicProtocolBoundary(
+      MobileWorkspaceResponseSchema,
+      await this.request('/api/v1/mobile/auth/workspace', { workspace }, undefined, signal),
+    );
   }
 
   async challenge(input: {
@@ -90,11 +147,17 @@ export class MobilePublicAuthGateway {
     osVersion?: string;
     appVersion?: string;
     publicKey: string;
-  }) {
-    return MobileChallengeResponseSchema.parse(await this.request('/api/v1/mobile/auth/challenge', input));
+  }, signal?: AbortSignal) {
+    return parsePublicProtocolBoundary(
+      MobileChallengeResponseSchema,
+      await this.request('/api/v1/mobile/auth/challenge', input, undefined, signal),
+    );
   }
 
-  async login(input: { challengeToken: string; identifier: string; password: string }) {
+  async login(
+    input: { challengeToken: string; identifier: string; password: string },
+    signal?: AbortSignal,
+  ) {
     const decoded = await this.request('/api/v1/mobile/auth/login', {
       ...input,
       integritySignals: {
@@ -102,21 +165,21 @@ export class MobilePublicAuthGateway {
         verdict: 'NATIVE_ATTESTATION_NOT_COMMISSIONED',
         generatedAt: new Date().toISOString(),
       },
-    });
+    }, undefined, signal);
     return parsePublicProtocolBoundary(MobileLoginV2ResponseSchema, decoded);
   }
 
-  async refresh(refreshToken: string) {
+  async refresh(refreshToken: string, signal?: AbortSignal) {
     return parsePublicProtocolBoundary(
       MobileRefreshV2ResponseSchema,
-      await this.request('/api/v1/mobile/auth/refresh', { refreshToken }),
+      await this.request('/api/v1/mobile/auth/refresh', { refreshToken }, undefined, signal),
     );
   }
 
-  async me(accessToken: string) {
+  async me(accessToken: string, signal?: AbortSignal) {
     const parsed = parsePublicProtocolBoundary(
       MobileMeV2ResponseSchema,
-      await this.request('/api/v1/mobile/me', undefined, accessToken),
+      await this.request('/api/v1/mobile/me', undefined, accessToken, signal),
     );
     assertCurrentPublicProtocolScope([
       parsed.principal,
@@ -125,10 +188,10 @@ export class MobilePublicAuthGateway {
     return parsed;
   }
 
-  async bootstrap(accessToken: string) {
+  async bootstrap(accessToken: string, signal?: AbortSignal) {
     const parsed = parsePublicProtocolBoundary(
       MobileBootstrapV2ResponseSchema,
-      await this.request('/api/v1/mobile/bootstrap', {}, accessToken),
+      await this.request('/api/v1/mobile/bootstrap', {}, accessToken, signal),
     );
     assertCurrentPublicProtocolScope([
       parsed.principal,

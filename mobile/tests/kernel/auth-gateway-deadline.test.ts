@@ -1,0 +1,315 @@
+import {
+  MobileProtocolError,
+  MobileRequestAbortedError,
+  MobileTransportError,
+} from '@/api/client';
+import {
+  MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS,
+  MobilePublicAuthGateway,
+} from '@/runtime/authGateway';
+
+type PublicAuthInvocation = {
+  name: string;
+  invoke: (gateway: MobilePublicAuthGateway, signal?: AbortSignal) => Promise<unknown>;
+};
+
+const publicAuthInvocations: PublicAuthInvocation[] = [
+  {
+    name: 'workspace',
+    invoke: (gateway, signal) => gateway.discoverWorkspace('neryth', signal),
+  },
+  {
+    name: 'challenge',
+    invoke: (gateway, signal) => gateway.challenge({
+      workspaceToken: 'workspace-token',
+      identifier: 'tech@example.com',
+      installationId: 'installation-id',
+      deviceName: 'Bridge iPhone',
+      platform: 'IOS',
+      publicKey: 'public-key',
+    }, signal),
+  },
+  {
+    name: 'login',
+    invoke: (gateway, signal) => gateway.login({
+      challengeToken: 'challenge-token',
+      identifier: 'tech@example.com',
+      password: 'secret-never-log',
+    }, signal),
+  },
+  {
+    name: 'refresh',
+    invoke: (gateway, signal) => gateway.refresh('refresh-secret-never-log', signal),
+  },
+  {
+    name: 'me',
+    invoke: (gateway, signal) => gateway.me('access-secret-never-log', signal),
+  },
+  {
+    name: 'bootstrap',
+    invoke: (gateway, signal) => gateway.bootstrap('access-secret-never-log', signal),
+  },
+];
+
+function contractHeaders(): Headers {
+  return new Headers({ 'x-neryth-mobile-contract-version': '2' });
+}
+
+function observeRejection(promise: Promise<unknown>): { read: () => unknown } {
+  let rejection: unknown;
+  void promise.catch((error: unknown) => { rejection = error; });
+  return { read: () => rejection };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+}
+
+describe.each(publicAuthInvocations)('public auth $name operation deadline', ({ invoke }) => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('bounds a fetch implementation that never settles', async () => {
+    const fetcher = jest.fn((_url: RequestInfo | URL, _init?: RequestInit) => (
+      new Promise<Response>(() => undefined)
+    ));
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      fetcher as typeof fetch,
+      5_000,
+    );
+
+    const observed = observeRejection(invoke(gateway));
+    await jest.advanceTimersByTimeAsync(5_000);
+    await flushMicrotasks();
+
+    expect(observed.read()).toBeInstanceOf(MobileTransportError);
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the deadline active while a successful response body hangs', async () => {
+    const response = {
+      ok: true,
+      status: 200,
+      headers: contractHeaders(),
+      json: () => new Promise<unknown>(() => undefined),
+    } as unknown as Response;
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => response) as typeof fetch,
+      5_000,
+    );
+
+    const observed = observeRejection(invoke(gateway));
+    await jest.advanceTimersByTimeAsync(5_000);
+    await flushMicrotasks();
+
+    expect(observed.read()).toBeInstanceOf(MobileTransportError);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the deadline active while a non-2xx response body hangs', async () => {
+    const response = {
+      ok: false,
+      status: 503,
+      headers: contractHeaders(),
+      json: () => new Promise<unknown>(() => undefined),
+    } as unknown as Response;
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => response) as typeof fetch,
+      5_000,
+    );
+
+    const observed = observeRejection(invoke(gateway));
+    await jest.advanceTimersByTimeAsync(5_000);
+    await flushMicrotasks();
+
+    expect(observed.read()).toBeInstanceOf(MobileTransportError);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('preserves caller cancellation as a safe non-transport failure', async () => {
+    const caller = new AbortController();
+    const fetcher = jest.fn((_url: RequestInfo | URL, _init?: RequestInit) => (
+      new Promise<Response>(() => undefined)
+    ));
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      fetcher as typeof fetch,
+      5_000,
+    );
+
+    const observed = observeRejection(invoke(gateway, caller.signal));
+    caller.abort(new Error('hostile-caller-reason'));
+    await flushMicrotasks();
+
+    expect(observed.read()).toBeInstanceOf(MobileRequestAbortedError);
+    expect(String(observed.read())).not.toContain('hostile-caller-reason');
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('public auth deadline lifecycle', () => {
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -1,
+    0,
+    MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS + 1,
+  ])('rejects invalid timeout %p before transport', (timeoutMs) => {
+    const fetcher = jest.fn();
+    expect(() => new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      fetcher as typeof fetch,
+      timeoutMs,
+    )).toThrow(TypeError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('keeps the timer and caller listener through body consumption, then cleans both', async () => {
+    jest.useFakeTimers();
+    const caller = new AbortController();
+    const removeListener = jest.spyOn(caller.signal, 'removeEventListener');
+    try {
+      let resolveBody!: (value: unknown) => void;
+      const body = new Promise<unknown>((resolve) => { resolveBody = resolve; });
+      const response = {
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json: () => body,
+      } as unknown as Response;
+      const gateway = new MobilePublicAuthGateway(
+        'https://api.neryth.test',
+        jest.fn(async () => response) as typeof fetch,
+        5_000,
+      );
+
+      const request = gateway.discoverWorkspace('neryth', caller.signal);
+      await flushMicrotasks();
+      expect(jest.getTimerCount()).toBe(1);
+
+      resolveBody({ workspaceToken: 'workspace', expiresInSeconds: 300, next: 'CHALLENGE' });
+      await expect(request).resolves.toMatchObject({ next: 'CHALLENGE' });
+      expect(jest.getTimerCount()).toBe(0);
+      expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    } finally {
+      removeListener.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('contains late body failures after the timeout boundary settles', async () => {
+    jest.useFakeTimers();
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      let rejectBody!: (error: Error) => void;
+      const body = new Promise<unknown>((_resolve, reject) => { rejectBody = reject; });
+      const response = {
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json: () => body,
+      } as unknown as Response;
+      const gateway = new MobilePublicAuthGateway(
+        'https://api.neryth.test',
+        jest.fn(async () => response) as typeof fetch,
+        5_000,
+      );
+      const settlements: string[] = [];
+      const request = gateway.discoverWorkspace('neryth').then(
+        () => settlements.push('fulfilled'),
+        (error: unknown) => {
+          settlements.push(error instanceof MobileTransportError ? 'transport' : 'other');
+        },
+      );
+
+      await jest.advanceTimersByTimeAsync(5_000);
+      await request;
+      rejectBody(new Error('late-secret-body-failure'));
+      await flushMicrotasks();
+
+      expect(settlements).toEqual(['transport']);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.removeListener('unhandledRejection', unhandled);
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not publish a late successful body after the timeout boundary settles', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveBody!: (value: unknown) => void;
+      const body = new Promise<unknown>((resolve) => { resolveBody = resolve; });
+      const response = {
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json: () => body,
+      } as unknown as Response;
+      const gateway = new MobilePublicAuthGateway(
+        'https://api.neryth.test',
+        jest.fn(async () => response) as typeof fetch,
+        5_000,
+      );
+      const settlements: string[] = [];
+      const request = gateway.discoverWorkspace('neryth').then(
+        () => settlements.push('fulfilled'),
+        (error: unknown) => {
+          settlements.push(error instanceof MobileTransportError ? 'transport' : 'other');
+        },
+      );
+
+      await jest.advanceTimersByTimeAsync(5_000);
+      await request;
+      resolveBody({ workspaceToken: 'late-workspace', expiresInSeconds: 300, next: 'CHALLENGE' });
+      await flushMicrotasks();
+
+      expect(settlements).toEqual(['transport']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('sanitizes fetch and body implementation failures', async () => {
+    const fetchFailure = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => { throw new Error('refresh-secret-never-log'); }) as typeof fetch,
+    );
+    const fetchError = await fetchFailure.discoverWorkspace('neryth').catch((error: unknown) => error);
+    expect(fetchError).toBeInstanceOf(MobileTransportError);
+    expect(String(fetchError)).not.toContain('refresh-secret-never-log');
+
+    const bodyFailure = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json: async () => { throw new Error('access-secret-never-log'); },
+      } as unknown as Response)) as typeof fetch,
+    );
+    const bodyError = await bodyFailure.discoverWorkspace('neryth').catch((error: unknown) => error);
+    expect(bodyError).toBeInstanceOf(MobileProtocolError);
+    expect(String(bodyError)).not.toContain('access-secret-never-log');
+
+    const schemaFailure = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: contractHeaders(),
+        json: async () => ({ workspaceToken: 'raw-secret-never-log' }),
+      } as unknown as Response)) as typeof fetch,
+    );
+    const schemaError = await schemaFailure.discoverWorkspace('neryth').catch((error: unknown) => error);
+    expect(schemaError).toBeInstanceOf(MobileProtocolError);
+    expect(String(schemaError)).not.toContain('raw-secret-never-log');
+  });
+});
