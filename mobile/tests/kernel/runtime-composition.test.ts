@@ -860,7 +860,7 @@ describe('production mobile runtime cold start', () => {
     });
   });
 
-  it('expires privacy access without dispatching or cascading into normal authentication', async () => {
+  it('expires privacy access into the routable signed-out phase without normal authentication cascade', async () => {
     let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
     const currentDeletionRequest = jest.fn(async () => ({ deletionRequest: null }));
     const meCall = jest.fn();
@@ -891,7 +891,7 @@ describe('production mobile runtime cold start', () => {
     expect(currentDeletionRequest).toHaveBeenCalledTimes(1);
     expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED', privacyStatus: null,
+      phase: 'SIGNED_OUT', privacyStatus: null,
       errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
     });
     expect(meCall).not.toHaveBeenCalled();
@@ -935,7 +935,7 @@ describe('production mobile runtime cold start', () => {
 
     expect(currentDeletionRequest).not.toHaveBeenCalled();
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED',
+      phase: 'SIGNED_OUT',
       privacyStatus: null,
       errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
     });
@@ -984,7 +984,7 @@ describe('production mobile runtime cold start', () => {
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
   });
 
-  it.each([401, 403])('clears rejected privacy credentials on HTTP %s without normal auth retry', async (status) => {
+  it.each([401, 403])('clears rejected privacy credentials on HTTP %s into routable signed-out access', async (status) => {
     const token = 'privacy-rejected-secret';
     const currentDeletionRequest = jest.fn(async () => {
       throw new MobileApiError(status, 'MOBILE_TOKEN_INVALID', `private ${token}`, null);
@@ -1013,7 +1013,7 @@ describe('production mobile runtime cold start', () => {
 
     expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED', privacyStatus: null,
+      phase: 'SIGNED_OUT', privacyStatus: null,
       errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
     });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain(token);

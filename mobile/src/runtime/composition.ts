@@ -540,7 +540,7 @@ export class ProductionMobileRuntime {
     this.fenceWriteRuntime();
     this.publish({
       ...INITIAL_SNAPSHOT,
-      phase: 'REAUTHENTICATION_REQUIRED',
+      phase: 'SIGNED_OUT',
       online,
       writeAuthority: 'FROZEN',
       errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
