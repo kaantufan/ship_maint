@@ -11,6 +11,16 @@ import {
 const SECRET = 'test-secret-that-is-long-enough-for-mobile-token-tests';
 
 describe('mobile token service', () => {
+    const sessionClaims = {
+        companyId: '00000000-0000-4000-8000-000000000001',
+        userId: '00000000-0000-4000-8000-000000000002',
+        email: 'crew@example.com',
+        role: 'TECHNICIAN' as const,
+        deviceId: '00000000-0000-4000-8000-000000000003',
+        deviceSessionId: '00000000-0000-4000-8000-000000000004',
+        authzVersion: 'a'.repeat(64),
+    };
+
     it('keeps workspace eligibility opaque while preserving a signed short-lived round trip', () => {
         const service = createMobileTokenService(SECRET);
         const valid = service.issueWorkspaceToken('00000000-0000-4000-8000-000000000001', true, 1_000);
@@ -49,6 +59,78 @@ describe('mobile token service', () => {
             authzVersion: fingerprint,
             authzWireVersion: version,
         });
+    });
+
+    it('keeps legacy session claims exact and requires all contract-v2 lifecycle claims together', () => {
+        const service = createMobileTokenService(SECRET);
+        const revision = 'b'.repeat(64);
+        const legacy = service.issueAccessToken(sessionClaims, 1_000);
+        expect(service.verifyAccessToken(legacy, 1_001)).not.toHaveProperty('contractVersion');
+        expect(service.verifyAccessToken(legacy, 1_001)).not.toHaveProperty('accountAccess');
+        expect(service.verifyAccessToken(legacy, 1_001)).not.toHaveProperty('accountAccessRevision');
+
+        for (const accountAccess of ['FULL', 'READ_ONLY'] as const) {
+            const access = service.issueAccessToken({
+                ...sessionClaims,
+                contractVersion: 2,
+                accountAccess,
+                accountAccessRevision: revision,
+            }, 1_000);
+            const refresh = service.issueRefreshToken({
+                companyId: sessionClaims.companyId,
+                userId: sessionClaims.userId,
+                deviceId: sessionClaims.deviceId,
+                deviceSessionId: sessionClaims.deviceSessionId,
+                authzVersion: sessionClaims.authzVersion,
+                refreshGeneration: 1,
+                contractVersion: 2,
+                accountAccess,
+                accountAccessRevision: revision,
+            }, 1_000);
+            expect(service.verifyAccessToken(access, 1_001)).toMatchObject({ contractVersion: 2, accountAccess, accountAccessRevision: revision });
+            expect(service.verifyRefreshToken(refresh, 1_001)).toMatchObject({ contractVersion: 2, accountAccess, accountAccessRevision: revision });
+        }
+    });
+
+    it.each([
+        { contractVersion: 2 },
+        { accountAccess: 'FULL' },
+        { accountAccessRevision: 'b'.repeat(64) },
+        { contractVersion: 2, accountAccess: 'BLOCKED', accountAccessRevision: 'b'.repeat(64) },
+        { contractVersion: 2, accountAccess: 'FULL', accountAccessRevision: 'not-a-revision' },
+        { contractVersion: 1, accountAccess: 'FULL', accountAccessRevision: 'b'.repeat(64) },
+    ])('rejects partial or malformed additive access and refresh claims: %j', (additive) => {
+        const accessToken = jwt.sign({
+            ...sessionClaims,
+            ...additive,
+            type: 'mobile_access',
+            clientType: 'MOBILE',
+            authzWireVersion: toMobileWireAuthzVersion(sessionClaims.authzVersion),
+            iat: 1_000,
+            exp: 1_900,
+        }, SECRET, {
+            algorithm: 'HS256', issuer: 'neryth-api', audience: 'neryth-mobile',
+            jwtid: '00000000-0000-4000-8000-000000000099',
+        });
+        const refreshToken = jwt.sign({
+            companyId: sessionClaims.companyId,
+            userId: sessionClaims.userId,
+            deviceId: sessionClaims.deviceId,
+            deviceSessionId: sessionClaims.deviceSessionId,
+            authzVersion: sessionClaims.authzVersion,
+            refreshGeneration: 1,
+            ...additive,
+            type: 'mobile_refresh',
+            clientType: 'MOBILE',
+            iat: 1_000,
+            exp: 1_900,
+        }, SECRET, {
+            algorithm: 'HS256', issuer: 'neryth-api', audience: 'neryth-mobile',
+            jwtid: '00000000-0000-4000-8000-000000000098',
+        });
+        const service = createMobileTokenService(SECRET);
+        expect(() => service.verifyAccessToken(accessToken, 1_001)).toThrow();
+        expect(() => service.verifyRefreshToken(refreshToken, 1_001)).toThrow();
     });
 
     it('binds refresh and offline lease tokens to device, session and full authorization fingerprint', () => {

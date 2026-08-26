@@ -23,6 +23,8 @@ function auth(): MobileAuthContext {
         } satisfies MobileAccessClaims,
         accessToken: 'access',
         authzFingerprint: 'a'.repeat(64),
+        contractVersion: 1,
+        accountAccessRevision: 'b'.repeat(64),
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
@@ -83,7 +85,26 @@ function eligibleUser() {
     };
 }
 
-function accountAuthorityQuery(principal = eligibleUser()) {
+function readOnlyUser() {
+    const principal = eligibleUser();
+    const periodEnd = new Date('2026-08-11T00:00:00.000Z');
+    return {
+        ...principal,
+        company: {
+            ...principal.company,
+            status: 'past_due',
+            subscriptionEndDate: periodEnd,
+            subscription: {
+                ...principal.company.subscription,
+                status: 'PAST_DUE',
+                currentPeriodEnd: periodEnd,
+                readOnlyEndsAt: new Date('2026-08-20T00:00:00.000Z'),
+            },
+        },
+    };
+}
+
+function accountAuthorityQuery(principal: unknown = eligibleUser()) {
     return vi.fn(async (query: unknown) => {
         const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
         return sql.includes('snapshot_clock AS MATERIALIZED')
@@ -128,6 +149,7 @@ describe('mobile device hardening', () => {
                 mobilePushToken: { updateMany: vi.fn() },
                 activityLog: { create: vi.fn() },
                 user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                $queryRaw: accountAuthorityQuery(currentUser),
             }),
         };
         const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
@@ -156,6 +178,7 @@ describe('mobile device hardening', () => {
                 mobileDevice: { findFirst: vi.fn().mockResolvedValue(device), updateMany },
                 mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn().mockResolvedValue({}) },
                 user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                $queryRaw: accountAuthorityQuery(currentUser),
             }),
         };
         const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
@@ -170,6 +193,127 @@ describe('mobile device hardening', () => {
         expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ companyId: COMPANY_ID, userId: USER_ID, refreshGeneration: 1 }),
             data: expect.objectContaining({ refreshGeneration: 2, previousRefreshTokenHash: device.refreshTokenHash }),
+        }));
+    });
+
+    it.each([
+        ['FULL', 'READ_ONLY', readOnlyUser],
+        ['READ_ONLY', 'FULL', eligibleUser],
+    ] as const)('rotates a v2 refresh across a live %s to %s lifecycle transition', async (claimedAccess, liveAccess, liveUserFactory) => {
+        const currentUser = liveUserFactory();
+        const authzVersion = buildUserAuthorizationVersion(currentUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '', refreshGeneration: 1, authzFingerprint: authzVersion, isActive: true, revokedAt: null,
+        };
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const findFirst = vi.fn().mockResolvedValue(device);
+        const queryRaw = accountAuthorityQuery(currentUser);
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst, updateMany },
+                mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn().mockResolvedValue({}) },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                $queryRaw: queryRaw,
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID, deviceSessionId: SESSION_ID,
+            authzVersion, refreshGeneration: 1, contractVersion: 2,
+            accountAccess: claimedAccess, accountAccessRevision: 'c'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        const rotated = await service.refresh(token, { ipAddress: 'x', userAgent: 'test' });
+
+        expect(rotated).toMatchObject({
+            accountAccess: { mode: liveAccess },
+            accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        if (!('accountAccessRevision' in rotated)) throw new Error('expected a contract-v2 refresh response');
+        const nextClaims = service.tokenService.verifyRefreshToken(rotated.refreshToken, Math.floor(NOW.getTime() / 1_000));
+        expect(nextClaims).toMatchObject({
+            contractVersion: 2,
+            accountAccess: liveAccess,
+            accountAccessRevision: rotated.accountAccessRevision,
+        });
+        expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(findFirst.mock.invocationCallOrder[0]);
+    });
+
+    it('revokes a legacy refresh instead of upgrading it into a read-only session', async () => {
+        const currentUser = readOnlyUser();
+        const authzVersion = buildUserAuthorizationVersion(currentUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '', refreshGeneration: 1, authzFingerprint: authzVersion, isActive: true, revokedAt: null,
+        };
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst: vi.fn().mockResolvedValue(device), updateMany },
+                mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn().mockResolvedValue({}) },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                $queryRaw: accountAuthorityQuery(currentUser),
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID,
+            deviceSessionId: SESSION_ID, authzVersion, refreshGeneration: 1,
+        }, Math.floor(NOW.getTime() / 1_000));
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ isActive: false, revokeReason: 'ACCOUNT_NOT_ELIGIBLE' }),
+        }));
+    });
+
+    it.each(['BLOCKED', 'MALFORMED'] as const)('revokes a v2 refresh when live account authority is %s', async (scenario) => {
+        const baseUser = eligibleUser();
+        const livePrincipal = scenario === 'BLOCKED'
+            ? {
+                ...baseUser,
+                company: {
+                    ...baseUser.company,
+                    subscription: { ...baseUser.company.subscription, status: 'SUSPENDED' },
+                },
+            }
+            : {
+                ...baseUser,
+                company: {
+                    ...baseUser.company,
+                    subscription: { ...baseUser.company.subscription, companyId: 'foreign-company' },
+                },
+            };
+        const authzVersion = buildUserAuthorizationVersion(baseUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '', refreshGeneration: 1, authzFingerprint: authzVersion, isActive: true, revokedAt: null,
+        };
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst: vi.fn().mockResolvedValue(device), updateMany },
+                mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn().mockResolvedValue({}) },
+                user: { findFirst: vi.fn().mockResolvedValue(livePrincipal) },
+                $queryRaw: accountAuthorityQuery(livePrincipal),
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID, deviceSessionId: SESSION_ID,
+            authzVersion, refreshGeneration: 1, contractVersion: 2,
+            accountAccess: 'FULL', accountAccessRevision: 'c'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ isActive: false, revokeReason: 'ACCOUNT_NOT_ELIGIBLE' }),
         }));
     });
 

@@ -19,7 +19,6 @@ import { authService } from './authService';
 import {
     buildUserAuthorizationVersion,
     COMPANY_AUTHENTICATION_STATE_SELECT,
-    isCompanyAuthenticationEligible,
     isUserAuthenticationEligible,
 } from '../utils/userAuthorizationVersion';
 import {
@@ -85,7 +84,9 @@ export type MobileAuthContext = {
     claims: MobileAccessClaims;
     accessToken: string;
     authzFingerprint: string;
+    contractVersion: 1 | 2;
     accountAccess: MobileAccountAccess;
+    accountAccessRevision: string;
     device: { id: string; sessionId: string; userId: string; companyId: string; platform: string };
     user: { id: string; companyId: string; email: string; name: string; role: UserRole; rank: MobileRank };
 };
@@ -240,12 +241,13 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
     }
 
-    function assertEligibleUser(
+    function assertIdentityEligible(
         user: MobileUser | null,
         allowDeletionPending = false,
-        authoritativeNow = now(),
     ): asserts user is MobileUser {
-        if (!user || !isUserAuthenticationEligible(user, { allowMobileDeletionPending: allowDeletionPending }) || !user.company || !isCompanyAuthenticationEligible(user.company, authoritativeNow)) {
+        if (!user
+            || !user.company
+            || !isUserAuthenticationEligible(user, { allowMobileDeletionPending: allowDeletionPending })) {
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
     }
@@ -462,14 +464,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 : privacyResponse;
         }
         let accountAccess: MobileAccountAccess;
+        let accountAccessRevision: string;
         try {
             const authority = await readMobileAccountAuthority(db, {
                 companyId: user.companyId,
                 principalId: user.id,
             });
             accountAccess = authority.accountAccess;
-            if (accountAccess.mode === 'FULL'
-                && (!authority.principal || !safeEqual(authority.principal.passwordHash, user.passwordHash))) {
+            accountAccessRevision = authority.accountAccessRevision;
+            if (authority.graphStatus !== 'SCOPED'
+                || !authority.principal
+                || !safeEqual(authority.principal.passwordHash, user.passwordHash)) {
                 throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             }
         } catch (error) {
@@ -477,12 +482,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             await padPublicResponse(startedAt);
             throw error;
         }
-        if (accountAccess.mode !== 'FULL') {
+        if (accountAccess.mode === 'BLOCKED') {
             await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
             await padPublicResponse(startedAt);
             if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
-                return { outcome: 'RESTRICTED', accountAccess };
+                return { outcome: 'RESTRICTED', accountAccess, accountAccessRevision };
             }
+            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+        }
+        if (accountAccess.mode === 'READ_ONLY' && contractVersion !== MOBILE_CURRENT_CONTRACT_VERSION) {
+            await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
+            await padPublicResponse(startedAt);
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
         try { assertMobileAccessEnabled(user); } catch (error) {
@@ -492,7 +502,6 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
         const sessionId = crypto.randomUUID();
         const refreshGeneration = 1;
-        const nowSeconds = Math.floor(now().getTime() / 1_000);
         const activated = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
             let authority;
@@ -509,41 +518,74 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 throw error;
             }
             const transactionUser = authority.principal;
-            if (!transactionUser || !safeEqual(transactionUser.passwordHash, user.passwordHash)) {
+            if (authority.graphStatus !== 'SCOPED'
+                || !transactionUser
+                || !safeEqual(transactionUser.passwordHash, user.passwordHash)) {
                 throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             }
             const transactionAccountAccess = authority.accountAccess;
-            if (transactionAccountAccess.mode !== 'FULL') {
-                return { kind: 'RESTRICTED' as const, accountAccess: transactionAccountAccess };
+            const transactionAccountAccessRevision = authority.accountAccessRevision;
+            if (transactionAccountAccess.mode === 'BLOCKED') {
+                return {
+                    kind: 'RESTRICTED' as const,
+                    accountAccess: transactionAccountAccess,
+                    accountAccessRevision: transactionAccountAccessRevision,
+                };
             }
+            if (transactionAccountAccess.mode === 'READ_ONLY'
+                && contractVersion !== MOBILE_CURRENT_CONTRACT_VERSION) {
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
+            assertIdentityEligible(transactionUser);
             assertMobileAccessEnabled(transactionUser);
             const authzFingerprint = buildUserAuthorizationVersion(transactionUser);
+            const transactionNow = authority.databaseNow;
+            const transactionNowSeconds = Math.floor(transactionNow.getTime() / 1_000);
             const device = await tx.mobileDevice.upsert({
                 where: { companyId_userId_installationId: { companyId: transactionUser.companyId, userId: transactionUser.id, installationId: challenge!.installationId } },
                 create: {
                     id: challenge!.deviceId, companyId: transactionUser.companyId, userId: transactionUser.id, installationId: challenge!.installationId,
                     deviceName: challenge!.deviceName, platform: challenge!.platform, osVersion: challenge!.osVersion, appVersion: challenge!.appVersion,
                     publicKey: challenge!.publicKey, sessionId, refreshTokenHash: null, previousRefreshTokenHash: null, refreshGeneration,
-                    refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS), authzFingerprint, integritySignals: input.integritySignals as Prisma.InputJsonValue,
-                    integrityVerified: false, riskLevel: 'UNVERIFIED_METADATA', isActive: true, revokedAt: null, revokeReason: null, lastSeenAt: now(),
+                    refreshExpiresAt: new Date(transactionNow.getTime() + REFRESH_TTL_MS), authzFingerprint, integritySignals: input.integritySignals as Prisma.InputJsonValue,
+                    integrityVerified: false, riskLevel: 'UNVERIFIED_METADATA', isActive: true, revokedAt: null, revokeReason: null, lastSeenAt: transactionNow,
                 },
                 update: {
                     deviceName: challenge!.deviceName, platform: challenge!.platform, osVersion: challenge!.osVersion, appVersion: challenge!.appVersion,
                     publicKey: challenge!.publicKey, sessionId, refreshTokenHash: null, previousRefreshTokenHash: null, refreshGeneration,
-                    refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS), authzFingerprint, integritySignals: input.integritySignals as Prisma.InputJsonValue,
-                    integrityVerified: false, riskLevel: 'UNVERIFIED_METADATA', isActive: true, revokedAt: null, revokeReason: null, lastSeenAt: now(),
+                    refreshExpiresAt: new Date(transactionNow.getTime() + REFRESH_TTL_MS), authzFingerprint, integritySignals: input.integritySignals as Prisma.InputJsonValue,
+                    integrityVerified: false, riskLevel: 'UNVERIFIED_METADATA', isActive: true, revokedAt: null, revokeReason: null, lastSeenAt: transactionNow,
                 },
                 select: { id: true },
             });
-            const accessToken = tokenService.issueAccessToken({ companyId: transactionUser.companyId, userId: transactionUser.id, email: transactionUser.email, role: transactionUser.role, deviceId: device.id, deviceSessionId: sessionId, authzVersion: authzFingerprint }, nowSeconds);
-            const refreshToken = tokenService.issueRefreshToken({ companyId: transactionUser.companyId, userId: transactionUser.id, deviceId: device.id, deviceSessionId: sessionId, authzVersion: authzFingerprint, refreshGeneration }, nowSeconds);
+            const sessionContractClaims = contractVersion === MOBILE_CURRENT_CONTRACT_VERSION
+                ? {
+                    contractVersion: 2 as const,
+                    accountAccess: transactionAccountAccess.mode,
+                    accountAccessRevision: transactionAccountAccessRevision,
+                }
+                : {};
+            const accessToken = tokenService.issueAccessToken({
+                companyId: transactionUser.companyId, userId: transactionUser.id, email: transactionUser.email,
+                role: transactionUser.role, deviceId: device.id, deviceSessionId: sessionId,
+                authzVersion: authzFingerprint, ...sessionContractClaims,
+            }, transactionNowSeconds);
+            const refreshToken = tokenService.issueRefreshToken({
+                companyId: transactionUser.companyId, userId: transactionUser.id, deviceId: device.id,
+                deviceSessionId: sessionId, authzVersion: authzFingerprint, refreshGeneration,
+                ...sessionContractClaims,
+            }, transactionNowSeconds);
             const stored = await tx.mobileDevice.updateMany({
                 where: { id: device.id, companyId: transactionUser.companyId, userId: transactionUser.id, sessionId, isActive: true, revokedAt: null },
                 data: { refreshTokenHash: digest(refreshToken) },
             });
             if (stored.count !== 1) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             await writeAudit(tenantTx, transactionUser, LogAction.LOGIN, 'MOBILE_LOGIN', device.id, context, { integrityVerification: 'METADATA_ONLY' });
-            return { kind: 'SESSION' as const, deviceId: device.id, accessToken, refreshToken, accountAccess: transactionAccountAccess };
+            return {
+                kind: 'SESSION' as const, deviceId: device.id, accessToken, refreshToken,
+                accountAccess: transactionAccountAccess,
+                accountAccessRevision: transactionAccountAccessRevision,
+            };
         }).catch(async (error: unknown) => {
             await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
             await padPublicResponse(startedAt);
@@ -553,7 +595,11 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         await padPublicResponse(startedAt);
         if (activated.kind === 'RESTRICTED') {
             if (contractVersion === MOBILE_CURRENT_CONTRACT_VERSION) {
-                return { outcome: 'RESTRICTED', accountAccess: activated.accountAccess };
+                return {
+                    outcome: 'RESTRICTED',
+                    accountAccess: activated.accountAccess,
+                    accountAccessRevision: activated.accountAccessRevision,
+                };
             }
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
@@ -567,7 +613,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             integrityVerification: 'METADATA_ONLY',
         };
         return contractVersion === MOBILE_CURRENT_CONTRACT_VERSION
-            ? { outcome: 'SESSION', accountAccess: activated.accountAccess, ...sessionResponse }
+            ? {
+                outcome: 'SESSION',
+                accountAccess: activated.accountAccess,
+                accountAccessRevision: activated.accountAccessRevision,
+                ...sessionResponse,
+            }
             : sessionResponse;
     }
 
@@ -586,20 +637,29 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
         }
         const user = authority.principal;
-        assertEligibleUser(user, false, authority.databaseNow);
-        if (authority.accountAccess.mode !== 'FULL') {
+        const contractVersion = claims.contractVersion ?? 1;
+        if (authority.accountAccess.mode === 'BLOCKED') {
             throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
         }
+        if (authority.accountAccess.mode === 'READ_ONLY' && contractVersion !== 2) {
+            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+        }
+        assertIdentityEligible(user);
         const accountAccess = authority.accountAccess;
         assertMobileAccessEnabled(user);
         const authzFingerprint = buildUserAuthorizationVersion(user);
         if (!safeEqual(claims.authzVersion, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again');
         const device = await db.mobileDevice.findFirst({
-            where: { id: claims.deviceId, companyId: claims.companyId, userId: claims.userId, sessionId: claims.deviceSessionId, isActive: true, revokedAt: null, refreshExpiresAt: { gt: now() } },
+            where: { id: claims.deviceId, companyId: claims.companyId, userId: claims.userId, sessionId: claims.deviceSessionId, isActive: true, revokedAt: null, refreshExpiresAt: { gt: authority.databaseNow } },
             select: { id: true, sessionId: true, userId: true, companyId: true, platform: true, authzFingerprint: true },
         });
         if (!device?.sessionId || !device.authzFingerprint || !safeEqual(device.authzFingerprint, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
-        return { claims, accessToken, authzFingerprint, accountAccess, device: { id: device.id, sessionId: device.sessionId, userId: device.userId, companyId: device.companyId, platform: device.platform }, user: { id: user.id, companyId: user.companyId, email: user.email, name: user.name, role: user.role, rank: user.rank } };
+        return {
+            claims, accessToken, authzFingerprint, contractVersion,
+            accountAccess, accountAccessRevision: authority.accountAccessRevision,
+            device: { id: device.id, sessionId: device.sessionId, userId: device.userId, companyId: device.companyId, platform: device.platform },
+            user: { id: user.id, companyId: user.companyId, email: user.email, name: user.name, role: user.role, rank: user.rank },
+        };
     }
 
     async function refresh(refreshToken: string, context: RequestContext) {
@@ -608,14 +668,31 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(claims.companyId);
         const outcome = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
+            const authority = await lockMobileAccountAuthority(tx, {
+                companyId: claims.companyId,
+                principalId: claims.userId,
+            });
             const device = await tx.mobileDevice.findFirst({ where: { id: claims.deviceId, companyId: claims.companyId, userId: claims.userId, sessionId: claims.deviceSessionId, isActive: true, revokedAt: null } });
             const presentedHash = digest(refreshToken);
             if (!device || !device.refreshTokenHash || !safeEqual(device.refreshTokenHash, presentedHash) || device.refreshGeneration !== claims.refreshGeneration) {
                 if (device) await revokeRefreshSecurityState(tenantTx, claims, device.id, 'REFRESH_REPLAY', context);
                 return { error: 'MOBILE_REFRESH_INVALID' as const };
             }
-            const user = await currentUser(tenantTx, claims.userId);
-            try { assertEligibleUser(user); } catch { await revokeRefreshSecurityState(tenantTx, claims, device.id, 'ACCOUNT_NOT_ELIGIBLE', context); return { error: 'MOBILE_REFRESH_INVALID' as const }; }
+            const user = authority.principal;
+            const contractVersion = claims.contractVersion ?? 1;
+            const identityEligible = Boolean(
+                authority.graphStatus === 'SCOPED'
+                && user
+                && user.company
+                && isUserAuthenticationEligible(user),
+            );
+            const lifecycleEligible = authority.accountAccess.mode !== 'BLOCKED'
+                && (contractVersion === 2 || authority.accountAccess.mode === 'FULL');
+            if (!user || !identityEligible || !lifecycleEligible) {
+                await revokeRefreshSecurityState(tenantTx, claims, device.id, 'ACCOUNT_NOT_ELIGIBLE', context);
+                return { error: 'MOBILE_REFRESH_INVALID' as const };
+            }
+            const sessionAccountAccess = authority.accountAccess.mode === 'FULL' ? 'FULL' as const : 'READ_ONLY' as const;
             if (featureEnabled(user, 'mobileAccessDisabled')) return { error: 'MOBILE_ACCESS_DISABLED' as const };
             const authzFingerprint = buildUserAuthorizationVersion(user);
             if (!safeEqual(claims.authzVersion, authzFingerprint) || !safeEqual(device.authzFingerprint ?? '', authzFingerprint)) {
@@ -623,7 +700,15 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 return { error: 'MOBILE_AUTHORIZATION_CHANGED' as const };
             }
             const nextGeneration = claims.refreshGeneration + 1;
-            const nowSeconds = Math.floor(now().getTime() / 1_000);
+            const transactionNow = authority.databaseNow;
+            const nowSeconds = Math.floor(transactionNow.getTime() / 1_000);
+            const sessionContractClaims = contractVersion === 2
+                ? {
+                    contractVersion: 2 as const,
+                    accountAccess: sessionAccountAccess,
+                    accountAccessRevision: authority.accountAccessRevision,
+                }
+                : {};
             // Do not spread verified JWT claims back into a new payload: they
             // include registered `aud`/`iss` fields, which conflict with the
             // signing options and can turn a valid refresh into a 500.
@@ -634,15 +719,27 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 deviceSessionId: claims.deviceSessionId,
                 authzVersion: authzFingerprint,
                 refreshGeneration: nextGeneration,
+                ...sessionContractClaims,
             }, nowSeconds);
-            const accessToken = tokenService.issueAccessToken({ companyId: user.companyId, userId: user.id, email: user.email, role: user.role, deviceId: device.id, deviceSessionId: claims.deviceSessionId, authzVersion: authzFingerprint }, nowSeconds);
+            const accessToken = tokenService.issueAccessToken({
+                companyId: user.companyId, userId: user.id, email: user.email, role: user.role,
+                deviceId: device.id, deviceSessionId: claims.deviceSessionId,
+                authzVersion: authzFingerprint, ...sessionContractClaims,
+            }, nowSeconds);
             const rotated = await tx.mobileDevice.updateMany({
                 where: { id: device.id, companyId: claims.companyId, userId: user.id, refreshTokenHash: presentedHash, refreshGeneration: claims.refreshGeneration, isActive: true, revokedAt: null },
-                data: { previousRefreshTokenHash: presentedHash, refreshTokenHash: digest(nextRefreshToken), refreshGeneration: nextGeneration, refreshExpiresAt: new Date(now().getTime() + REFRESH_TTL_MS), lastSeenAt: now() },
+                data: { previousRefreshTokenHash: presentedHash, refreshTokenHash: digest(nextRefreshToken), refreshGeneration: nextGeneration, refreshExpiresAt: new Date(transactionNow.getTime() + REFRESH_TTL_MS), lastSeenAt: transactionNow },
             });
             if (rotated.count !== 1) { await revokeRefreshSecurityState(tenantTx, claims, device.id, 'REFRESH_CAS_LOSS', context); return { error: 'MOBILE_REFRESH_INVALID' as const }; }
             await writeAudit(tenantTx, user, LogAction.UPDATE, 'MOBILE_REFRESH_ROTATED', device.id, context, { refreshGeneration: nextGeneration });
-            return { accessToken, refreshToken: nextRefreshToken, tokenType: 'Bearer' as const, expiresInSeconds: 900 };
+            const tokenResponse = { accessToken, refreshToken: nextRefreshToken, tokenType: 'Bearer' as const, expiresInSeconds: 900 };
+            return contractVersion === 2
+                ? {
+                    ...tokenResponse,
+                    accountAccess: authority.accountAccess,
+                    accountAccessRevision: authority.accountAccessRevision,
+                }
+                : tokenResponse;
         });
         if ('error' in outcome) {
             if (outcome.error === 'MOBILE_ACCESS_DISABLED') throw new MobileApiError(403, outcome.error, 'Mobile access is disabled');

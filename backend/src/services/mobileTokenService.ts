@@ -15,6 +15,21 @@ const MOBILE_WORKSPACE_TOKEN_MAX_LENGTH = 4_096;
 const MOBILE_PUBLIC_KEY_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
 type TenantRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
+type MobileSessionAccountAccess = 'FULL' | 'READ_ONLY';
+
+type LegacyMobileSessionClaims = {
+    contractVersion?: undefined;
+    accountAccess?: undefined;
+    accountAccessRevision?: undefined;
+};
+
+type V2MobileSessionClaims = {
+    contractVersion: 2;
+    accountAccess: MobileSessionAccountAccess;
+    accountAccessRevision: string;
+};
+
+type MobileSessionClaims = LegacyMobileSessionClaims | V2MobileSessionClaims;
 
 type OpaqueEnvelope = {
     type: 'mobile_workspace' | 'mobile_challenge' | 'mobile_privacy_status';
@@ -24,7 +39,7 @@ type OpaqueEnvelope = {
     [key: string]: unknown;
 };
 
-export type MobileAccessClaims = {
+type MobileAccessClaimsBase = {
     type: 'mobile_access';
     clientType: 'MOBILE';
     companyId: string;
@@ -40,7 +55,9 @@ export type MobileAccessClaims = {
     exp: number;
 };
 
-export type MobileRefreshClaims = {
+export type MobileAccessClaims = MobileAccessClaimsBase & MobileSessionClaims;
+
+type MobileRefreshClaimsBase = {
     type: 'mobile_refresh';
     clientType: 'MOBILE';
     companyId: string;
@@ -52,6 +69,13 @@ export type MobileRefreshClaims = {
     iat: number;
     exp: number;
 };
+
+export type MobileRefreshClaims = MobileRefreshClaimsBase & MobileSessionClaims;
+
+type MobileAccessTokenInput = Omit<MobileAccessClaimsBase, 'type' | 'clientType' | 'authzWireVersion' | 'iat' | 'exp'>
+    & MobileSessionClaims;
+type MobileRefreshTokenInput = Omit<MobileRefreshClaimsBase, 'type' | 'clientType' | 'iat' | 'exp'>
+    & MobileSessionClaims;
 
 export type MobileLeaseClaims = {
     type: 'mobile_offline_lease';
@@ -164,6 +188,22 @@ function assertFingerprint(value: unknown): asserts value is string {
     if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) {
         throw new MobileTokenError('Invalid authorization fingerprint');
     }
+}
+
+function assertMobileSessionClaims(
+    value: Record<string, unknown>,
+): asserts value is Record<string, unknown> & MobileSessionClaims {
+    const hasContractVersion = value.contractVersion !== undefined;
+    const hasAccountAccess = value.accountAccess !== undefined;
+    const hasAccountAccessRevision = value.accountAccessRevision !== undefined;
+    if (!hasContractVersion && !hasAccountAccess && !hasAccountAccessRevision) return;
+    if (
+        value.contractVersion !== 2
+        || (value.accountAccess !== 'FULL' && value.accountAccess !== 'READ_ONLY')
+    ) {
+        throw new MobileTokenError('Invalid mobile session contract claims');
+    }
+    assertFingerprint(value.accountAccessRevision);
 }
 
 export function createMobileTokenService(secret: string) {
@@ -329,9 +369,10 @@ export function createMobileTokenService(secret: string) {
             return payload;
         },
         issueAccessToken(
-            claims: Omit<MobileAccessClaims, 'type' | 'clientType' | 'authzWireVersion' | 'iat' | 'exp'>,
+            claims: MobileAccessTokenInput,
             nowSeconds = Math.floor(Date.now() / 1_000),
         ): string {
+            assertMobileSessionClaims(claims);
             return signJwt({
                 ...claims,
                 type: 'mobile_access',
@@ -349,17 +390,20 @@ export function createMobileTokenService(secret: string) {
             ) {
                 throw new MobileTokenError();
             }
+            assertMobileSessionClaims(claims);
             return claims;
         },
         issueRefreshToken(
-            claims: Omit<MobileRefreshClaims, 'type' | 'clientType' | 'iat' | 'exp'>,
+            claims: MobileRefreshTokenInput,
             nowSeconds = Math.floor(Date.now() / 1_000),
         ): string {
+            assertMobileSessionClaims(claims);
             return signJwt({ ...claims, type: 'mobile_refresh', clientType: 'MOBILE' }, nowSeconds, REFRESH_TTL_SECONDS);
         },
         verifyRefreshToken(token: string, nowSeconds = Math.floor(Date.now() / 1_000)): MobileRefreshClaims {
             const claims = verifyJwt<MobileRefreshClaims>(token, 'mobile_refresh', nowSeconds);
             if (!Number.isInteger(claims.refreshGeneration) || claims.refreshGeneration < 1) throw new MobileTokenError();
+            assertMobileSessionClaims(claims);
             return claims;
         },
         issueLeaseToken(

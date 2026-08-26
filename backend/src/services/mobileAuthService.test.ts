@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import { MobilePushPlatform } from '@neryth/shared/mobile';
 import { createMobileAuthService, MobileApiError, type MobileAuthContext, type MobileChallengeStore } from './mobileAuthService';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
@@ -235,6 +236,8 @@ describe('mobile auth service hostile boundaries', () => {
             claims: {} as MobileAuthContext['claims'],
             accessToken: 'access',
             authzFingerprint: 'a'.repeat(64),
+            contractVersion: 1,
+            accountAccessRevision: 'b'.repeat(64),
             accountAccess: {
                 state: 'ACTIVE', mode: 'FULL',
                 dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
@@ -365,7 +368,7 @@ describe('mobile auth service hostile boundaries', () => {
     });
 
     it.each([
-        'READ_ONLY_GRACE', 'EMAIL_UNVERIFIED', 'PENDING_ADMIN_APPROVAL',
+        'EMAIL_UNVERIFIED', 'PENDING_ADMIN_APPROVAL',
         'TRIAL_ENDED', 'SUSPENDED', 'USER_INACTIVE',
     ] as const)('discloses %s only after correct proof in contract v2 and creates no session', async (state) => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
@@ -410,6 +413,7 @@ describe('mobile auth service hostile boundaries', () => {
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toStrictEqual({
             outcome: 'RESTRICTED',
             accountAccess: expect.objectContaining({ state }),
+            accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
         });
         expect(transaction).not.toHaveBeenCalled();
         expect(mobileDevice.upsert).not.toHaveBeenCalled();
@@ -419,9 +423,9 @@ describe('mobile auth service hostile boundaries', () => {
         expect(recordLoginAttempt).toHaveBeenCalledWith(expect.any(String), '127.0.0.1', true, COMPANY_ID, 'test');
     });
 
-    it('keeps a proven restricted account generic for legacy contract clients', async () => {
+    it.each(['READ_ONLY_GRACE', 'SUSPENDED'] as const)('keeps a proven %s account generic for legacy contract clients', async (state) => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
-        const restricted = accountGraph(passwordHash, 'SUSPENDED');
+        const restricted = accountGraph(passwordHash, state);
         const db = {
             user: { findFirst: vi.fn().mockResolvedValue(restricted) },
             $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => restricted),
@@ -462,6 +466,7 @@ describe('mobile auth service hostile boundaries', () => {
 
         expect(result).toMatchObject({
             outcome: 'SESSION', accountAccess: { state, mode: 'FULL' },
+            accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
             accessToken: expect.any(String), refreshToken: expect.any(String), deviceId: DEVICE_ID,
         });
         expect(harness.transaction).toHaveBeenCalledOnce();
@@ -476,6 +481,44 @@ describe('mobile auth service hostile boundaries', () => {
             expect(lockSql).toContain('FOR UPDATE OF subscription, company, principal_user');
             expect(lockQuery.values).toStrictEqual([SUBSCRIPTION_ID, COMPANY_ID, USER_ID]);
         }
+    });
+
+    it('creates a contract-v2 read-only session with lifecycle-bound access and refresh claims', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'READ_ONLY_GRACE');
+        const harness = loginHarness(principal);
+        const challenge = await issueLoginChallenge(harness.service, principal);
+
+        const result = await harness.service.login({
+            challengeToken: challenge.challengeToken,
+            identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2);
+
+        expect(result).toMatchObject({
+            outcome: 'SESSION',
+            accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' },
+            accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+            accessToken: expect.any(String), refreshToken: expect.any(String), deviceId: DEVICE_ID,
+        });
+        if (!('accessToken' in result)
+            || !('refreshToken' in result)
+            || !('accountAccessRevision' in result)) throw new Error('expected contract-v2 session tokens');
+        const access = harness.service.tokenService.verifyAccessToken(result.accessToken, Math.floor(NOW.getTime() / 1_000));
+        const refresh = harness.service.tokenService.verifyRefreshToken(result.refreshToken, Math.floor(NOW.getTime() / 1_000));
+        expect(access).toMatchObject({
+            contractVersion: 2,
+            accountAccess: 'READ_ONLY',
+            accountAccessRevision: result.accountAccessRevision,
+        });
+        expect(refresh).toMatchObject({
+            contractVersion: 2,
+            accountAccess: 'READ_ONLY',
+            accountAccessRevision: result.accountAccessRevision,
+        });
+        expect(harness.transaction).toHaveBeenCalledOnce();
+        expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
     });
 
     it('returns v2 privacy-only before classification and never issues a session token', async () => {
@@ -529,6 +572,7 @@ describe('mobile auth service hostile boundaries', () => {
             integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
             outcome: 'RESTRICTED', accountAccess: { state: 'SUSPENDED', mode: 'BLOCKED' },
+            accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
         });
         expect(harness.tx.$queryRaw).toHaveBeenCalledTimes(3);
         const lockQuery = harness.tx.$queryRaw.mock.calls
@@ -826,6 +870,7 @@ describe('mobile auth service hostile boundaries', () => {
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
                 user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
+                $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => user(passwordHash)),
             }),
         };
         const service = createMobileAuthService({
@@ -970,31 +1015,57 @@ describe('mobile auth service hostile boundaries', () => {
         await expect(ineligible.authenticate(validButIneligible)).rejects.toMatchObject({ code: 'MOBILE_AUTH_FAILED' });
     });
 
-    it.each([
-        ['READ_ONLY_GRACE', 401, 'MOBILE_AUTH_FAILED'],
-        ['SUSPENDED', 403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'],
-    ] as const)(
-        'does not activate existing access tokens for %s accounts before restricted-session rollout',
-        async (state, statusCode, code) => {
+    it('accepts contract-v2 read-only access from live authority while legacy remains full-only', async () => {
             const passwordHash = await bcrypt.hash('password', 4);
-            const principal = accountGraph(passwordHash, state);
-            const service = managementService({ user: { findFirst: vi.fn().mockResolvedValue(principal) } }).service;
-            const token = service.tokenService.issueAccessToken({
-                companyId: COMPANY_ID,
+            const principal = accountGraph(passwordHash, 'READ_ONLY_GRACE');
+            const { service, tx } = managementService({ user: { findFirst: vi.fn().mockResolvedValue(principal) } });
+            const authzFingerprint = buildUserAuthorizationVersion(principal);
+            tx.mobileDevice.findFirst.mockResolvedValue({
+                id: DEVICE_ID,
+                sessionId: '00000000-0000-4000-8000-000000000005',
                 userId: USER_ID,
-                email: principal.email,
-                role: principal.role,
-                deviceId: DEVICE_ID,
-                deviceSessionId: '00000000-0000-4000-8000-000000000005',
-                authzVersion: 'a'.repeat(64),
+                companyId: COMPANY_ID,
+                platform: 'IOS',
+                authzFingerprint,
+            });
+            const legacy = service.tokenService.issueAccessToken({
+                companyId: COMPANY_ID, userId: USER_ID, email: principal.email, role: principal.role,
+                deviceId: DEVICE_ID, deviceSessionId: '00000000-0000-4000-8000-000000000005',
+                authzVersion: authzFingerprint,
+            }, Math.floor(NOW.getTime() / 1_000));
+            const revision = 'c'.repeat(64);
+            const v2 = service.tokenService.issueAccessToken({
+                companyId: COMPANY_ID, userId: USER_ID, email: principal.email, role: principal.role,
+                deviceId: DEVICE_ID, deviceSessionId: '00000000-0000-4000-8000-000000000005',
+                authzVersion: authzFingerprint, contractVersion: 2, accountAccess: 'FULL', accountAccessRevision: revision,
             }, Math.floor(NOW.getTime() / 1_000));
 
-            await expect(service.authenticate(token)).rejects.toMatchObject({
-                statusCode,
-                code,
+            await expect(service.authenticate(legacy)).rejects.toMatchObject({
+                statusCode: 401,
+                code: 'MOBILE_AUTH_FAILED',
             });
-        },
-    );
+            await expect(service.authenticate(v2)).resolves.toMatchObject({
+                contractVersion: 2,
+                accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' },
+                accountAccessRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+            });
+    });
+
+    it('rejects contract-v2 access when live authority is blocked', async () => {
+        const passwordHash = await bcrypt.hash('password', 4);
+        const principal = accountGraph(passwordHash, 'SUSPENDED');
+        const service = managementService({ user: { findFirst: vi.fn().mockResolvedValue(principal) } }).service;
+        const token = service.tokenService.issueAccessToken({
+            companyId: COMPANY_ID, userId: USER_ID, email: principal.email, role: principal.role,
+            deviceId: DEVICE_ID, deviceSessionId: '00000000-0000-4000-8000-000000000005',
+            authzVersion: 'a'.repeat(64), contractVersion: 2, accountAccess: 'READ_ONLY',
+            accountAccessRevision: 'c'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+        await expect(service.authenticate(token)).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+    });
 
     it('revokes, updates and pushes only the authenticated current device', async () => {
         const { service, tx } = managementService();
