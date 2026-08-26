@@ -221,7 +221,9 @@ export class MobileSyncEngine {
     const { attempt, retryAt } = this.scheduleLocalRecovery(durable.batch.batchId);
     try {
       await this.database.runAsync(
-        `UPDATE sync_batch_runtime SET state='ACCEPTED',attempt_count=?,retry_at=?,last_error_code='MOBILE_RECEIPT_PERSIST_RETRY',updated_at=? WHERE batch_id=?`,
+        `UPDATE sync_batch_runtime SET state='ACCEPTED',attempt_count=?,retry_at=?,
+          last_error_code='MOBILE_RECEIPT_PERSIST_RETRY',updated_at=?
+         WHERE batch_id=? AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
         Math.max(durable.attemptCount + 1, attempt), new Date(retryAt).toISOString(),
         new Date(this.now()).toISOString(), durable.batch.batchId,
       );
@@ -305,7 +307,8 @@ export class MobileSyncEngine {
     const retryAt = retryable ? new Date(this.now() + delay).toISOString() : null;
     await this.database.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.runAsync(
-        `UPDATE sync_batch_runtime SET state=?,attempt_count=?,retry_at=?,last_error_code=?,updated_at=? WHERE batch_id=?`,
+        `UPDATE sync_batch_runtime SET state=?,attempt_count=?,retry_at=?,last_error_code=?,updated_at=?
+         WHERE batch_id=? AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
         state, attempt, retryAt, code, now, durable.batch.batchId,
       );
       await transaction.runAsync(

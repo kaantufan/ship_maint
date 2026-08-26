@@ -302,6 +302,23 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        ON offline_lease(company_id,principal_id,facility_id,device_id,account_access_revision,expires_at)`,
     ],
   },
+  {
+    id: 8,
+    statements: [
+      `CREATE TRIGGER IF NOT EXISTS offline_lease_monotonic_quarantine_guard
+       BEFORE UPDATE ON offline_lease
+       WHEN OLD.quarantined_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'offline lease authority quarantined'); END`,
+      `CREATE TRIGGER IF NOT EXISTS operation_status_monotonic_quarantine_guard
+       BEFORE UPDATE OF state ON operation_status
+       WHEN OLD.state='QUARANTINED' AND NEW.state<>'QUARANTINED'
+       BEGIN SELECT RAISE(ABORT, 'operation authority quarantined'); END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_batch_runtime_monotonic_quarantine_guard
+       BEFORE UPDATE OF state ON sync_batch_runtime
+       WHEN OLD.state IN ('QUARANTINED','FROZEN') AND NEW.state<>OLD.state
+       BEGIN SELECT RAISE(ABORT, 'sync batch authority quarantined'); END`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

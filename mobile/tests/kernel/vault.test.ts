@@ -512,7 +512,7 @@ describe('SQLCipher vault', () => {
   });
 
   it('adds account authority columns and fail-closed legacy quarantine in migration 7', () => {
-    const migration = VAULT_MIGRATIONS.at(-1);
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 7);
     expect(migration?.id).toBe(7);
     const sql = migration?.statements.join('\n') ?? '';
     expect(sql).toContain('authorization_snapshot ADD COLUMN account_access_mode');
@@ -533,6 +533,18 @@ describe('SQLCipher vault', () => {
     expect(sql).not.toContain('BEFORE UPDATE OF');
     expect(sql).toContain("sync_state IN ('FROZEN','QUARANTINED')");
     expect(sql).not.toContain('DELETE FROM');
+  });
+
+  it('makes lease, operation and batch authority quarantine monotonic in migration 8', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 8);
+    expect(migration?.id).toBe(8);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('offline_lease_monotonic_quarantine_guard');
+    expect(sql).toContain('WHEN OLD.quarantined_at IS NOT NULL');
+    expect(sql).toContain('operation_status_monotonic_quarantine_guard');
+    expect(sql).toContain("OLD.state='QUARANTINED'");
+    expect(sql).toContain('sync_batch_runtime_monotonic_quarantine_guard');
+    expect(sql).toContain("OLD.state IN ('QUARANTINED','FROZEN')");
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

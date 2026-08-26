@@ -361,6 +361,7 @@ describe('offline authorization and durable sync', () => {
           expires_at: lease.expiresAt,
           lease_token: 'sealed-batch-lease',
           account_access_revision: FULL_ACCESS_REVISION,
+          quarantined_at: null,
           allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
         };
       }

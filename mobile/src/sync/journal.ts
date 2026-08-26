@@ -307,6 +307,7 @@ export async function applyReceiptsAtomically(input: {
   const integrityFailure = received.size !== parsed.length || received.size !== expected.size
     || [...received].some((opId) => !expected.has(opId));
   let receiptConflict = false;
+  let authorityQuarantinePreserved = false;
   let finalBatchState: 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL' = 'ACCEPTED';
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     if (integrityFailure) {
@@ -351,12 +352,28 @@ export async function applyReceiptsAtomically(input: {
         );
       }
       await input.checkpoint?.(`receipt-${result.opId}-before-commit`);
-      await transaction.runAsync(
-        `UPDATE operation_status SET state=?,retry_at=NULL,last_error_code=?,updated_at=? WHERE op_id=?`,
+      const statusTransition = await transaction.runAsync(
+        `UPDATE operation_status SET state=?,retry_at=NULL,last_error_code=?,updated_at=?
+         WHERE op_id=? AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
         result.state, result.error?.code ?? null, new Date().toISOString(), result.opId,
       );
+      if (statusTransition.changes !== 1) {
+        const current = await transaction.getFirstAsync<{ state: string }>(
+          'SELECT state FROM operation_status WHERE op_id=?', result.opId,
+        );
+        if (current?.state === 'QUARANTINED') {
+          authorityQuarantinePreserved = true;
+        } else {
+          receiptConflict = true;
+          await transaction.runAsync(
+            `UPDATE sync_batch_runtime SET state='QUARANTINED',retry_at=NULL,
+              last_error_code='RECEIPT_STATUS_TRANSITION_REJECTED',updated_at=? WHERE batch_id=?`,
+            new Date().toISOString(), input.batchId,
+          );
+        }
+      }
     }
-    if (!receiptConflict) {
+    if (!receiptConflict && !authorityQuarantinePreserved) {
       const statuses = await transaction.getAllAsync<{ state: string }>(
         `SELECT s.state FROM operation_status s JOIN operation_envelope e ON e.op_id=s.op_id WHERE e.batch_id=?`,
         input.batchId,
@@ -372,14 +389,28 @@ export async function applyReceiptsAtomically(input: {
         finalBatchState = terminal
           ? 'TERMINAL'
           : statuses.some(({ state }) => state === 'RETRYABLE') ? 'RETRYABLE' : 'ACCEPTED';
-        await transaction.runAsync(
-          `UPDATE sync_batch_runtime SET state=?,retry_at=?,last_error_code=NULL,updated_at=? WHERE batch_id=?`,
+        const batchTransition = await transaction.runAsync(
+          `UPDATE sync_batch_runtime SET state=?,retry_at=?,last_error_code=NULL,updated_at=?
+           WHERE batch_id=? AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
           finalBatchState,
           terminal ? null : new Date(Date.now() + 2_000).toISOString(),
           new Date().toISOString(),
           input.batchId,
         );
-        if (terminal) {
+        let alreadyTerminal = false;
+        if (batchTransition.changes !== 1) {
+          const current = await transaction.getFirstAsync<{ state: string }>(
+            'SELECT state FROM sync_batch_runtime WHERE batch_id=?', input.batchId,
+          );
+          if (current?.state === 'QUARANTINED' || current?.state === 'FROZEN') {
+            authorityQuarantinePreserved = true;
+          } else if (current?.state === 'TERMINAL' && terminal) {
+            alreadyTerminal = true;
+          } else {
+            receiptConflict = true;
+          }
+        }
+        if (terminal && !authorityQuarantinePreserved && (batchTransition.changes === 1 || alreadyTerminal)) {
           await transaction.runAsync(
             `INSERT OR IGNORE INTO sync_change_convergence(batch_id,state,attempt_count,updated_at)
              VALUES (?,'PENDING',0,?)`,
@@ -390,6 +421,7 @@ export async function applyReceiptsAtomically(input: {
     }
   });
   if (integrityFailure) throw new Error('RECEIPT_INTEGRITY_MISMATCH');
+  if (authorityQuarantinePreserved) throw new Error('RECEIPT_AUTHORITY_QUARANTINED');
   if (receiptConflict) throw new Error('RECEIPT_CONFLICT');
   const committedBatchState = finalBatchState as 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL';
   return { terminal: committedBatchState === 'TERMINAL', state: committedBatchState };

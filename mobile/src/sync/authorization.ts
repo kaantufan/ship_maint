@@ -107,6 +107,7 @@ async function persistAuthorizationGraph(
   }
   const facilities = JSON.stringify(principal.assignedFacilityIds);
   let versionDowngradeDetected = false;
+  let leaseMonotonicQuarantineDetected = false;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     const previous = await transaction.getFirstAsync<{
       authz_version: number;
@@ -182,18 +183,33 @@ async function persistAuthorizationGraph(
     }
     if (accountAccess.mode === 'FULL') {
       for (const entry of leases) {
-        await transaction.runAsync(
+        const persisted = await transaction.runAsync(
           `INSERT INTO offline_lease(lease_id,company_id,principal_id,facility_id,device_id,authz_version,
             issued_at,expires_at,lease_token,allowed_operations_json,quarantined_at,account_access_revision)
            VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?)
            ON CONFLICT(lease_id) DO UPDATE SET lease_token=excluded.lease_token,
             allowed_operations_json=excluded.allowed_operations_json,expires_at=excluded.expires_at,
-            account_access_revision=excluded.account_access_revision,quarantined_at=NULL`,
+            account_access_revision=excluded.account_access_revision
+           WHERE offline_lease.quarantined_at IS NULL
+             AND offline_lease.company_id=excluded.company_id
+             AND offline_lease.principal_id=excluded.principal_id
+             AND offline_lease.facility_id=excluded.facility_id
+             AND offline_lease.device_id=excluded.device_id
+             AND offline_lease.authz_version=excluded.authz_version
+             AND offline_lease.account_access_revision=excluded.account_access_revision`,
           entry.lease.leaseId, entry.lease.companyId, entry.lease.principalId, entry.lease.facilityId,
           entry.lease.deviceId, entry.lease.authzVersion, entry.lease.issuedAt, entry.lease.expiresAt,
           entry.leaseToken, JSON.stringify(entry.lease.allowedOperationTypes), accountAccessRevision,
         );
+        if (persisted.changes !== 1) leaseMonotonicQuarantineDetected = true;
       }
+    }
+    if (leaseMonotonicQuarantineDetected && bootstrapCache) {
+      await transaction.runAsync(
+        `UPDATE runtime_bootstrap_cache SET quarantined_at=?,quarantine_reason='OFFLINE_LEASE_MONOTONIC_QUARANTINE'
+         WHERE company_id=? AND principal_id=?`,
+        now, principal.companyId, principal.principalId,
+      );
     }
     await transaction.runAsync(
       `UPDATE operation_status SET state='QUARANTINED',last_error_code='AUTHORIZATION_REVOKED',updated_at=?
@@ -212,6 +228,7 @@ async function persistAuthorizationGraph(
     );
   });
   if (versionDowngradeDetected) throw new Error('AUTHORIZATION_VERSION_DOWNGRADE');
+  if (leaseMonotonicQuarantineDetected) throw new Error('OFFLINE_LEASE_MONOTONIC_QUARANTINE');
 }
 
 export async function persistAuthorization(input: PersistAuthorizationInput): Promise<void> {
@@ -258,19 +275,20 @@ export async function loadOfflineAuthorizationContext(input: {
     expires_at: string;
     lease_token: string;
     account_access_revision: string | null;
+    quarantined_at: string | null;
     allowed_operations_json: string;
   }>(
     `SELECT lease_id,company_id,principal_id,facility_id,device_id,authz_version,issued_at,expires_at,
-       lease_token,account_access_revision,allowed_operations_json FROM offline_lease
+       lease_token,account_access_revision,quarantined_at,allowed_operations_json FROM offline_lease
      WHERE company_id=? AND principal_id=? AND facility_id=? AND device_id=?${leaseTokenPredicate}
-       AND quarantined_at IS NULL ORDER BY expires_at DESC LIMIT 1`,
+     ORDER BY (quarantined_at IS NULL) DESC,expires_at DESC LIMIT 1`,
     input.companyId, input.principalId, input.facilityId, input.deviceId,
     ...(input.leaseToken === undefined ? [] : [input.leaseToken]),
   );
   if (!snapshot || !leaseRow) throw new Error('OFFLINE_AUTHORIZATION_CACHE_MISSING');
   const revision = MobileAccountAccessRevisionSchema.safeParse(snapshot.account_access_revision);
   if (snapshot.account_access_mode !== 'FULL' || !revision.success
-    || leaseRow.account_access_revision !== revision.data) {
+    || leaseRow.quarantined_at !== null || leaseRow.account_access_revision !== revision.data) {
     throw new Error('OFFLINE_AUTHORIZATION_STALE');
   }
   let principal: MobilePrincipalSnapshot;
