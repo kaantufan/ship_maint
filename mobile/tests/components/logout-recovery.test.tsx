@@ -57,6 +57,24 @@ test('SIGNING_OUT blocks descendants and moves focus without exposing an early r
   expect(mockFocusAccountStateHeading).toHaveBeenCalledTimes(1);
 });
 
+test('a durable fence failure stays in SIGNING_OUT but exposes a bounded retry action', () => {
+  mockSnapshot = {
+    ...snapshot('SIGNING_OUT'),
+    logout: {
+      state: 'LOCAL_RECOVERY_REQUIRED',
+      pendingSteps: ['SESSION'],
+      pendingPreserved: false,
+      serverStatus: null,
+    },
+  };
+  const view = render(<LogoutRecoveryGate><>{'SECRET_TAB_SHELL'}</></LogoutRecoveryGate>);
+
+  expect(view.queryByText('SECRET_TAB_SHELL')).toBeNull();
+  expect(view.getByText('Sign-out needs attention')).toBeOnTheScreen();
+  expect(view.getByText('Remove device session')).toBeOnTheScreen();
+  expect(view.getByTestId('logout-recovery-action')).toBeOnTheScreen();
+});
+
 test('local recovery renders only reviewed steps and a single 48pt retry action', async () => {
   let resolveRetry!: () => void;
   mockRuntime.retryLogoutRecovery.mockReturnValueOnce(
@@ -94,9 +112,22 @@ test('local recovery renders only reviewed steps and a single 48pt retry action'
   await waitFor(() => expect(view.getByText('Retry secure sign-out')).toBeOnTheScreen());
 });
 
-test.each(['REJECTED', 'TIMED_OUT'] as const)(
+test.each([
+  [
+    'REJECTED',
+    'Server rejected sign-out confirmation',
+    'This device is signed out. Reconnect and retry the server revocation. Contact support if it is rejected again.',
+    'Retry server revocation',
+  ],
+  [
+    'TIMED_OUT',
+    'Server sign-out timed out',
+    'This device is signed out. Check your connection, then retry the server confirmation.',
+    'Retry after checking connection',
+  ],
+] as const)(
   'server-only %s recovery stays isolated with distinct safe presentation state',
-  (serverStatus) => {
+  (serverStatus, title, description, action) => {
     mockSnapshot = {
       ...snapshot('SERVER_REVOKE_UNCONFIRMED'),
       errorCode: `RAW_${serverStatus}_DETAIL`,
@@ -110,8 +141,12 @@ test.each(['REJECTED', 'TIMED_OUT'] as const)(
     const view = render(<LogoutRecoveryGate><>{'SECRET_TAB_SHELL'}</></LogoutRecoveryGate>);
 
     expect(view.queryByText('SECRET_TAB_SHELL')).toBeNull();
-    expect(view.getByText('Server sign-out unconfirmed')).toBeOnTheScreen();
+    expect(view.getByText(title)).toBeOnTheScreen();
+    expect(view.getByText(description)).toBeOnTheScreen();
+    expect(view.getByText(action)).toBeOnTheScreen();
     expect(view.getByText('Confirm server sign-out')).toBeOnTheScreen();
+    expect(view.getByTestId('logout-recovery-gate').props.accessibilityLiveRegion).toBeUndefined();
+    expect(mockFocusAccountStateHeading).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(view.toJSON())).not.toContain(`RAW_${serverStatus}_DETAIL`);
   },
 );

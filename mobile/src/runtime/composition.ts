@@ -299,11 +299,16 @@ export class ProductionMobileRuntime {
   private logoutFlight: Promise<void> | null = null;
   private logoutRecoveryFlight: Promise<void> | null = null;
   private logoutRecoveryHandle: MobileLogoutRecoveryHandle | null = null;
+  private pendingDurableLogoutContinuation: (() => Promise<void>) | null = null;
   private pendingLogoutClosure: (() => Promise<void>) | null = null;
   private readonly sparseLogoutSteps = new Map<MobileLogoutRetryStep, () => Promise<void>>();
   private sparsePreservationRequired = false;
   private sparsePendingPreserved: boolean | null = null;
   private sparseServerStatus: MobileLogoutPresentation['serverStatus'] = null;
+  private logoutOfflineDenyCommitted = false;
+  private logoutOfflineDenyAttempt: Promise<boolean> | null = null;
+  private logoutRefreshSecretRemoved = false;
+  private logoutRefreshSecretAttempt: Promise<boolean> | null = null;
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
@@ -416,6 +421,103 @@ export class ProductionMobileRuntime {
       try { await clearActiveVaultSlot(this.secrets); } catch { /* In-memory latch remains authoritative. */ }
       throw new Error('MOBILE_OFFLINE_DENY_COMMIT_FAILED', { cause });
     }
+  }
+
+  private boundedLogoutBarrier(attempt: Promise<boolean>): Promise<boolean> {
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const deadline = new Promise<false>((resolve) => {
+      timeout = setTimeout(() => resolve(false), this.logoutQuiescenceTimeoutMs);
+    });
+    return Promise.race([attempt, deadline]).finally(() => {
+      if (timeout) clearTimeout(timeout);
+    });
+  }
+
+  private async ensureLogoutDurableFence(
+    vaultAtIntent: PrincipalVaultSession | null = null,
+  ): Promise<boolean> {
+    this.offlineDenyLatched = true;
+    this.passwordSessionMayClearOfflineDeny = false;
+    const fallbackLocator: ActiveVaultSlot | null = vaultAtIntent ? {
+      version: 2,
+      slot: vaultAtIntent.vaultId,
+      slots: [vaultAtIntent.vaultId],
+      offlineDeny: null,
+    } : null;
+
+    if (!this.logoutOfflineDenyCommitted && !this.logoutOfflineDenyAttempt) {
+      const operation = (async () => {
+        let locator = fallbackLocator;
+        try { locator = await loadActiveVaultSlot(this.secrets) ?? fallbackLocator; } catch { /* Use the captured vault fallback. */ }
+        try {
+          await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED', locator);
+          this.logoutOfflineDenyCommitted = true;
+          return true;
+        } catch {
+          try {
+            if (await loadActiveVaultSlot(this.secrets) === null) {
+              this.logoutOfflineDenyCommitted = true;
+              return true;
+            }
+          } catch { /* The locator fallback could not be confirmed. */ }
+          return false;
+        }
+      })();
+      let tracked!: Promise<boolean>;
+      tracked = operation.finally(() => {
+        if (this.logoutOfflineDenyAttempt === tracked) this.logoutOfflineDenyAttempt = null;
+      });
+      this.logoutOfflineDenyAttempt = tracked;
+    }
+    if (!this.logoutRefreshSecretRemoved && !this.logoutRefreshSecretAttempt) {
+      const operation = (async () => {
+        try {
+          await removeActiveRefreshTokenAndConfirm(this.secrets);
+          this.logoutRefreshSecretRemoved = true;
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      let tracked!: Promise<boolean>;
+      tracked = operation.finally(() => {
+        if (this.logoutRefreshSecretAttempt === tracked) this.logoutRefreshSecretAttempt = null;
+      });
+      this.logoutRefreshSecretAttempt = tracked;
+    }
+
+    await Promise.all([
+      this.logoutOfflineDenyCommitted
+        ? Promise.resolve(true)
+        : this.boundedLogoutBarrier(this.logoutOfflineDenyAttempt ?? Promise.resolve(false)),
+      this.logoutRefreshSecretRemoved
+        ? Promise.resolve(true)
+        : this.boundedLogoutBarrier(this.logoutRefreshSecretAttempt ?? Promise.resolve(false)),
+    ]);
+    return this.logoutOfflineDenyCommitted && this.logoutRefreshSecretRemoved;
+  }
+
+  private async publishLogoutRecovery(
+    patch: Partial<MobileRuntimeSnapshot>,
+    vaultAtIntent: PrincipalVaultSession | null = null,
+  ): Promise<boolean> {
+    if (!await this.ensureLogoutDurableFence(vaultAtIntent)) {
+      this.publishLogoutDurableFenceRecovery();
+      return false;
+    }
+    this.publish(patch);
+    return true;
+  }
+
+  private publishLogoutDurableFenceRecovery(): void {
+    this.publish({
+      ...INITIAL_SNAPSHOT,
+      phase: 'SIGNING_OUT',
+      online: this.snapshot.online,
+      writeAuthority: 'FROZEN',
+      logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], false),
+      errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+    });
   }
 
   private enterTerminalRefreshState(
@@ -1946,6 +2048,9 @@ export class ProductionMobileRuntime {
   private beginLogoutFence(): void {
     this.logoutFenced = true;
     this.runtimeGeneration += 1;
+    this.logoutOfflineDenyCommitted = false;
+    this.logoutRefreshSecretRemoved = false;
+    const vaultAtIntent = this.vault;
     this.unbindAuthoritySession();
     this.privacyStatusToken = null;
     this.stopSyncProgress();
@@ -1957,6 +2062,7 @@ export class ProductionMobileRuntime {
       writeAuthority: 'FROZEN',
       logout: logoutPresentation('IN_PROGRESS', [], null),
     });
+    void this.ensureLogoutDurableFence(vaultAtIntent);
   }
 
   private async settleLogoutFlights(): Promise<void> {
@@ -2069,23 +2175,21 @@ export class ProductionMobileRuntime {
         && bootstrapAtIntent && signerAtIntent && apiAtIntent
         ? ['PENDING_QUEUE', 'EVIDENCE', 'SESSION_SECRET', 'SIGNING_KEY', 'QUERY_SCOPE', 'VAULT', 'SERVER']
         : [
-          ...(vaultAtIntent && bootstrapAtIntent
-            ? ['PENDING_QUEUE' as const, 'EVIDENCE' as const]
-            : []),
+          ...(vaultAtIntent ? ['PENDING_QUEUE' as const, 'EVIDENCE' as const] : []),
           ...(sessionAtIntent ? ['SESSION_SECRET' as const] : []),
           ...(signerAtIntent ? ['SIGNING_KEY' as const] : []),
           'QUERY_SCOPE',
           ...(vaultAtIntent ? ['VAULT' as const] : []),
           ...(apiAtIntent ? ['SERVER' as const] : []),
         ];
-      this.publish({
+      await this.publishLogoutRecovery({
         ...INITIAL_SNAPSHOT,
         phase: 'LOGOUT_RECOVERY_REQUIRED',
         online: onlineAtClosure,
         writeAuthority: 'FROZEN',
         logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', pendingSteps, null),
         errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
-      });
+      }, vaultAtIntent);
       return;
     }
     this.pendingLogoutClosure = null;
@@ -2093,11 +2197,11 @@ export class ProductionMobileRuntime {
       await completeClosure();
     } catch {
       this.pendingLogoutClosure = completeClosure;
-      this.publish({
+      await this.publishLogoutRecovery({
         phase: 'LOGOUT_RECOVERY_REQUIRED',
         logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
         errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
-      });
+      }, vaultAtIntent);
     }
   }
 
@@ -2111,10 +2215,15 @@ export class ProductionMobileRuntime {
     vault: PrincipalVaultSession;
   }): Promise<void> {
     const principal = input.bootstrap.principal;
+    const scope = input.vault.scope;
+    if (principal.companyId !== scope.companyId || principal.principalId !== scope.principalId) {
+      await this.completeSparseLogout(input);
+      return;
+    }
     let initialServerLogoutFlight = input.serverLogoutFlight;
     const coordinator = new MobileLogoutCoordinator({
-      companyId: principal.companyId,
-      principalId: principal.principalId,
+      companyId: scope.companyId,
+      principalId: scope.principalId,
       database: input.vault.database,
       session: input.session,
       signingKey: input.signer,
@@ -2135,7 +2244,7 @@ export class ProductionMobileRuntime {
         prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
           database: input.vault.database,
           keys: this.evidenceKeys,
-          scope: principal,
+          scope,
           reason: 'LOGOUT',
           isGenerationCurrent,
         }),
@@ -2154,21 +2263,31 @@ export class ProductionMobileRuntime {
     vault: PrincipalVaultSession | null;
   }): Promise<void> {
     if (this.sparseLogoutSteps.size === 0) {
-      if (input.vault && input.bootstrap) {
-        const principal = input.bootstrap.principal;
+      if (input.vault) {
+        const scope = input.vault.scope;
+        const bootstrapCoherent = !input.bootstrap
+          || (input.bootstrap.principal.companyId === scope.companyId
+            && input.bootstrap.principal.principalId === scope.principalId);
+        const assertScopeCoherent = () => {
+          if (!bootstrapCoherent) throw new Error('MOBILE_LOGOUT_SCOPE_MISMATCH');
+        };
         this.sparsePreservationRequired = true;
         this.sparsePendingPreserved = false;
-        this.sparseLogoutSteps.set('PENDING_QUEUE', () => freezePendingOperationsForLogout({
-          database: input.vault!.database,
-          companyId: principal.companyId,
-          principalId: principal.principalId,
-          isGenerationCurrent: () => this.logoutFenced,
-        }));
+        this.sparseLogoutSteps.set('PENDING_QUEUE', () => {
+          assertScopeCoherent();
+          return freezePendingOperationsForLogout({
+            database: input.vault!.database,
+            companyId: scope.companyId,
+            principalId: scope.principalId,
+            isGenerationCurrent: () => this.logoutFenced,
+          });
+        });
         this.sparseLogoutSteps.set('EVIDENCE', async () => {
+          assertScopeCoherent();
           const result = await prepareEvidenceCredentialPurge({
             database: input.vault!.database,
             keys: this.evidenceKeys,
-            scope: principal,
+            scope,
             reason: 'LOGOUT',
             isGenerationCurrent: () => this.logoutFenced,
           });
@@ -2176,7 +2295,7 @@ export class ProductionMobileRuntime {
         });
       }
       this.sparseLogoutSteps.set('SESSION_SECRET', () => input.session?.logout()
-        ?? this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY));
+        ?? removeActiveRefreshTokenAndConfirm(this.secrets));
       if (input.signer) this.sparseLogoutSteps.set('SIGNING_KEY', async () => input.signer!.destroy());
       this.sparseLogoutSteps.set('QUERY_SCOPE', () => Promise.resolve(input.queryScopeCleaner()));
       if (input.vault) this.sparseLogoutSteps.set('VAULT', () => input.vault!.lock());
@@ -2249,11 +2368,19 @@ export class ProductionMobileRuntime {
 
   private async retrySparseLogoutSteps(): Promise<void> {
     for (const [step, task] of [...this.sparseLogoutSteps]) {
+      if (step === 'VAULT' && (this.sparseLogoutSteps.has('PENDING_QUEUE')
+        || this.sparseLogoutSteps.has('EVIDENCE'))) continue;
       try {
         await task();
         this.sparseLogoutSteps.delete(step);
       } catch { /* The exact failed step remains owned for retry. */ }
     }
+    if (!await this.ensureLogoutDurableFence()) {
+      this.pendingDurableLogoutContinuation = () => this.retrySparseLogoutSteps();
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
+    this.pendingDurableLogoutContinuation = null;
     const pending = [...this.sparseLogoutSteps.keys()];
     if (this.sparsePreservationRequired) {
       this.sparsePendingPreserved = !this.sparseLogoutSteps.has('PENDING_QUEUE')
@@ -2261,8 +2388,7 @@ export class ProductionMobileRuntime {
     }
     const localPending = pending.filter((step) => step !== 'SERVER');
     if (localPending.length > 0) {
-      try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory fence remains. */ }
-      this.publish({
+      await this.publishLogoutRecovery({
         ...INITIAL_SNAPSHOT,
         phase: 'LOGOUT_RECOVERY_REQUIRED',
         online: this.snapshot.online,
@@ -2278,7 +2404,7 @@ export class ProductionMobileRuntime {
       return;
     }
     if (pending.includes('SERVER')) {
-      this.publish({
+      await this.publishLogoutRecovery({
         ...INITIAL_SNAPSHOT,
         phase: 'SERVER_REVOKE_UNCONFIRMED',
         online: this.snapshot.online,
@@ -2298,9 +2424,14 @@ export class ProductionMobileRuntime {
 
   private async applyLogoutResult(result: MobileLogoutResult): Promise<void> {
     this.logoutRecoveryHandle = result.recovery;
+    if (!await this.ensureLogoutDurableFence()) {
+      this.pendingDurableLogoutContinuation = () => this.applyLogoutResult(result);
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
+    this.pendingDurableLogoutContinuation = null;
     if (!result.localClosed) {
-      try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory fence remains. */ }
-      this.publish({
+      await this.publishLogoutRecovery({
         ...INITIAL_SNAPSHOT,
         phase: 'LOGOUT_RECOVERY_REQUIRED',
         online: this.snapshot.online,
@@ -2316,7 +2447,7 @@ export class ProductionMobileRuntime {
       return;
     }
     if (result.serverUnconfirmed) {
-      this.publish({
+      await this.publishLogoutRecovery({
         ...INITIAL_SNAPSHOT,
         phase: 'SERVER_REVOKE_UNCONFIRMED',
         online: this.snapshot.online,
@@ -2336,6 +2467,7 @@ export class ProductionMobileRuntime {
 
   private finishLocalLogout(): void {
     this.logoutRecoveryHandle = null;
+    this.pendingDurableLogoutContinuation = null;
     this.pendingLogoutClosure = null;
     this.sparseLogoutSteps.clear();
     this.sparsePreservationRequired = false;
@@ -2362,7 +2494,9 @@ export class ProductionMobileRuntime {
   }
 
   private async executeLogoutRecovery(): Promise<void> {
-    if (this.snapshot.phase !== 'LOGOUT_RECOVERY_REQUIRED'
+    const durableFenceRetry = this.snapshot.phase === 'SIGNING_OUT'
+      && this.snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED';
+    if (!durableFenceRetry && this.snapshot.phase !== 'LOGOUT_RECOVERY_REQUIRED'
       && this.snapshot.phase !== 'SERVER_REVOKE_UNCONFIRMED') return;
     const recoveryPresentation = this.snapshot.logout;
     this.publish({
@@ -2374,9 +2508,19 @@ export class ProductionMobileRuntime {
       ),
       errorCode: null,
     });
+    if (!await this.ensureLogoutDurableFence()) {
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
+    if (this.pendingDurableLogoutContinuation) {
+      const continuation = this.pendingDurableLogoutContinuation;
+      this.pendingDurableLogoutContinuation = null;
+      await continuation();
+      return;
+    }
     if (this.pendingLogoutClosure) {
       if (!await this.quiesceLogoutFlights()) {
-        this.publish({
+        await this.publishLogoutRecovery({
           phase: 'LOGOUT_RECOVERY_REQUIRED',
           logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
           errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
@@ -2389,7 +2533,7 @@ export class ProductionMobileRuntime {
         await closure();
       } catch {
         this.pendingLogoutClosure = closure;
-        this.publish({
+        await this.publishLogoutRecovery({
           phase: 'LOGOUT_RECOVERY_REQUIRED',
           logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
           errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
@@ -2401,7 +2545,7 @@ export class ProductionMobileRuntime {
       try {
         await this.applyLogoutResult(await this.logoutRecoveryHandle.retry());
       } catch {
-        this.publish({
+        await this.publishLogoutRecovery({
           phase: recoveryPresentation?.state === 'SERVER_UNCONFIRMED'
             ? 'SERVER_REVOKE_UNCONFIRMED'
             : 'LOGOUT_RECOVERY_REQUIRED',
@@ -2417,7 +2561,7 @@ export class ProductionMobileRuntime {
       return;
     }
     const serverRecovery = recoveryPresentation?.state === 'SERVER_UNCONFIRMED';
-    this.publish({
+    await this.publishLogoutRecovery({
       phase: serverRecovery ? 'SERVER_REVOKE_UNCONFIRMED' : 'LOGOUT_RECOVERY_REQUIRED',
       logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
       errorCode: serverRecovery

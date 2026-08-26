@@ -107,13 +107,20 @@ const bootstrap = {
   }],
 };
 
+type RuntimeTestSecretStore = {
+  get(key: string, ...metadata: unknown[]): Promise<string | null>;
+  set(key: string, value: string, ...metadata: unknown[]): Promise<void>;
+  remove(key: string): Promise<void>;
+};
+
 function dependencies(input: {
   secrets?: Map<string, string>;
   refresh?: () => Promise<unknown>;
+  secretStore?: RuntimeTestSecretStore;
 }) {
   const secrets = input.secrets ?? new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
   const writes: { key: string; value: string }[] = [];
-  const secretStore = {
+  const secretStore = input.secretStore ?? {
     get: async (key: string) => secrets.get(key) ?? null,
     set: async (key: string, value: string) => { writes.push({ key, value }); secrets.set(key, value); },
     remove: async (key: string) => { secrets.delete(key); },
@@ -1418,6 +1425,7 @@ describe('production mobile runtime cold start', () => {
     });
     const denied = await loadActiveVaultSlot(fixture.dependencies.secretStore);
     expect(denied).toMatchObject({ slot: null, slots: [slot], offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' } });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
     const relaunched = new ProductionMobileRuntime(fixture.dependencies);
     await relaunched.start();
     expect(relaunched.getSnapshot()).toMatchObject({
@@ -1578,7 +1586,13 @@ describe('production mobile runtime cold start', () => {
   });
 
   it('retries a settled scoped server rejection with one new non-overlapping revoke', async () => {
-    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
     const { serverLogout } = armScopedLogoutRuntime(runtime);
     serverLogout
       .mockRejectedValueOnce(new Error('SERVER_REJECTED_PRIVATE_DETAIL'))
@@ -1590,11 +1604,257 @@ describe('production mobile runtime cold start', () => {
       logout: { serverStatus: 'REJECTED', pendingSteps: ['SERVER'] },
     });
     expect(serverLogout).toHaveBeenCalledTimes(1);
+    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+      slot: null,
+      offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' },
+    });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    const relaunched = new ProductionMobileRuntime(fixture.dependencies);
+    await relaunched.start();
+    expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
 
     await runtime.retryLogoutRecovery();
     expect(serverLogout).toHaveBeenCalledTimes(2);
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('SERVER_REJECTED_PRIVATE_DETAIL');
+  });
+
+  it('withholds recovery publication until the offline-deny readback barrier commits', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    let releaseMarker!: () => void;
+    let markerStarted!: () => void;
+    const markerStartedPromise = new Promise<void>((resolve) => { markerStarted = resolve; });
+    const markerRelease = new Promise<void>((resolve) => { releaseMarker = resolve; });
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => secrets.get(key) ?? null,
+      set: async (key, value) => {
+        if (key === locatorKey && value.includes('AUTHORITY_PERSISTENCE_FAILED')) {
+          markerStarted();
+          await markerRelease;
+        }
+        secrets.set(key, value);
+      },
+      remove: async (key) => { secrets.delete(key); },
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({ secretStore }).dependencies);
+    const { serverLogout } = armScopedLogoutRuntime(runtime);
+    serverLogout.mockRejectedValue(new Error('SERVER_REJECTED_PRIVATE_DETAIL'));
+
+    const logout = runtime.logout();
+    await markerStartedPromise;
+
+    expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    releaseMarker();
+    await logout;
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SERVER_REVOKE_UNCONFIRMED',
+      logout: { serverStatus: 'REJECTED' },
+    });
+  });
+
+  it('uses confirmed locator removal as the independent fallback when marker persistence fails', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => secrets.get(key) ?? null,
+      set: async (key, value) => {
+        if (key === locatorKey && value.includes('AUTHORITY_PERSISTENCE_FAILED')) {
+          throw new Error('PRIVATE_MARKER_WRITE_FAILURE');
+        }
+        secrets.set(key, value);
+      },
+      remove: async (key) => { secrets.delete(key); },
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'should-not-run', refreshToken: 'should-not-run', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const fixture = dependencies({ secretStore, refresh });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    const { serverLogout } = armScopedLogoutRuntime(runtime);
+    serverLogout.mockRejectedValue(new Error('PRIVATE_SERVER_REJECTION'));
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot().phase).toBe('SERVER_REVOKE_UNCONFIRMED');
+    expect(await loadActiveVaultSlot(secretStore)).toBeNull();
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    const relaunched = new ProductionMobileRuntime(fixture.dependencies);
+    await relaunched.start();
+    expect(relaunched.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(refresh).not.toHaveBeenCalled();
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_MARKER_WRITE_FAILURE');
+  });
+
+  it('keeps relaunch denied by the marker while refresh removal remains retry-owned', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    let failRefreshRemoval = true;
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => secrets.get(key) ?? null,
+      set: async (key, value) => { secrets.set(key, value); },
+      remove: async (key) => {
+        if (failRefreshRemoval && key === ACTIVE_REFRESH_TOKEN_KEY) {
+          throw new Error('PRIVATE_REFRESH_REMOVE_FAILURE');
+        }
+        secrets.delete(key);
+      },
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'should-not-run', refreshToken: 'should-not-run', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const fixture = dependencies({ secretStore, refresh });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNING_OUT',
+      logout: { pendingSteps: ['SESSION'] },
+    });
+    expect(await loadActiveVaultSlot(secretStore)).toMatchObject({
+      slot: null,
+      offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' },
+    });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(true);
+    const relaunched = new ProductionMobileRuntime(fixture.dependencies);
+    await relaunched.start();
+    expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+    expect(refresh).not.toHaveBeenCalled();
+
+    failRefreshRemoval = false;
+    await runtime.retryLogoutRecovery();
+
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_REFRESH_REMOVE_FAILURE');
+  });
+
+  it('keeps failed durable barriers retry-owned instead of deadlocking in SIGNING_OUT', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    let failBarriers = true;
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => secrets.get(key) ?? null,
+      set: async (key, value) => {
+        if (failBarriers && key === locatorKey) throw new Error('PRIVATE_MARKER_FAILURE');
+        secrets.set(key, value);
+      },
+      remove: async (key) => {
+        if (failBarriers && (key === locatorKey || key === ACTIVE_REFRESH_TOKEN_KEY)) {
+          throw new Error('PRIVATE_REMOVE_FAILURE');
+        }
+        secrets.delete(key);
+      },
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({ secretStore }).dependencies);
+    armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNING_OUT',
+      logout: { pendingSteps: ['SESSION'] },
+    });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(true);
+    failBarriers = false;
+
+    await runtime.retryLogoutRecovery();
+
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(await loadActiveVaultSlot(secretStore)).toMatchObject({ slot: null });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toMatch(/PRIVATE_MARKER_FAILURE|PRIVATE_REMOVE_FAILURE/);
+  });
+
+  it('bounds hung durable barriers and keeps an explicit retry surface', async () => {
+    jest.useFakeTimers();
+    try {
+      const locatorKey = 'neryth.active-vault-slot.v1';
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      ]);
+      const never = new Promise<void>(() => undefined);
+      const secretStore: RuntimeTestSecretStore = {
+        get: async (key) => secrets.get(key) ?? null,
+        set: async (key, value) => {
+          if (key === locatorKey && value.includes('AUTHORITY_PERSISTENCE_FAILED')) await never;
+          secrets.set(key, value);
+        },
+        remove: async (key) => {
+          if (key === ACTIVE_REFRESH_TOKEN_KEY) await never;
+          secrets.delete(key);
+        },
+      };
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({ secretStore }).dependencies,
+        logoutQuiescenceTimeoutMs: 1_000,
+      });
+      armScopedLogoutRuntime(runtime);
+
+      const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await logout;
+
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNING_OUT',
+        logout: { pendingSteps: ['SESSION'] },
+      });
+      const retry = runtime.retryLogoutRecovery();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await retry;
+      expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('resets durable barrier ownership for each later logout generation', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-one'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+
+    armScopedLogoutRuntime(runtime);
+    await runtime.logout();
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+
+    secrets.set(ACTIVE_REFRESH_TOKEN_KEY, 'refresh-two');
+    secrets.set(locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null }));
+    armScopedLogoutRuntime(runtime);
+    await runtime.logout();
+
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(fixture.writes.filter(({ key, value }) => key === locatorKey
+      && value.includes('AUTHORITY_PERSISTENCE_FAILED'))).toHaveLength(2);
   });
 
   it.each([
@@ -1634,11 +1894,11 @@ describe('production mobile runtime cold start', () => {
       expect(runtime.getSnapshot()).toMatchObject({
         phase: 'LOGOUT_RECOVERY_REQUIRED',
         logout: {
-          pendingSteps: [presentationStep],
+          pendingSteps: [presentationStep, 'VAULT'],
           pendingPreserved: false,
         },
       });
-      expect(lock).toHaveBeenCalledTimes(1);
+      expect(lock).not.toHaveBeenCalled();
       expect(removeSession).toHaveBeenCalledTimes(1);
       expect(serverLogout).toHaveBeenCalledTimes(1);
 
@@ -1650,6 +1910,102 @@ describe('production mobile runtime cold start', () => {
       expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_TRANSACTION_FAILURE');
     },
   );
+
+  it('freezes real OFFLINE_NO_CACHE rows from vault scope before an invalidating vault lock', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const runTransaction = database.withExclusiveTransactionAsync.bind(database);
+    const getFirst = database.getFirstAsync.bind(database);
+    let transactionCalls = 0;
+    let databaseClosed = false;
+    database.withExclusiveTransactionAsync = async (task) => {
+      if (databaseClosed) throw new Error('DATABASE_ALREADY_LOCKED');
+      transactionCalls += 1;
+      if (transactionCalls === 1) throw new Error('QUEUE_FREEZE_RETRY_REQUIRED');
+      await runTransaction(task);
+    };
+    database.getFirstAsync = async <T,>(sql: string) => {
+      if (databaseClosed) throw new Error('DATABASE_ALREADY_LOCKED');
+      if (sql.includes('FROM evidence_metadata')) return { count: 1 } as T;
+      return getFirst<T>(sql);
+    };
+    const lock = jest.fn(async () => { databaseClosed = true; });
+    const fixture = dependencies({ secrets: new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]) });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(),
+        phase: 'OFFLINE_NO_CACHE',
+        online: false,
+        writeAuthority: 'FROZEN',
+      },
+      vault: {
+        database,
+        databaseName: 'neryth-offline-no-cache.db',
+        vaultId: '10000000-0000-4000-8000-000000000001',
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock,
+      },
+      bootstrap: null,
+      session: null,
+      api: null,
+      signer: null,
+    });
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      logout: { pendingSteps: ['PENDING_OPERATIONS', 'VAULT'], pendingPreserved: false },
+    });
+    expect(lock).not.toHaveBeenCalled();
+    expect(databaseClosed).toBe(false);
+    expect(database.runs.some(({ sql, params }) => sql.includes('UPDATE evidence_metadata')
+      && params.includes(ids.companyId) && params.includes(ids.principalId))).toBe(true);
+
+    await runtime.retryLogoutRecovery();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(databaseClosed).toBe(true);
+    expect(database.runs.some(({ sql, params }) => sql.includes('UPDATE sync_batch_runtime')
+      && params.includes(ids.companyId) && params.includes(ids.principalId))).toBe(true);
+  });
+
+  it('fails closed without touching the database when bootstrap and vault scopes disagree', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const lock = jest.fn(async () => undefined);
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, { principal: me.principal }),
+      vault: {
+        database,
+        databaseName: 'neryth-scope-mismatch.db',
+        vaultId: '10000000-0000-4000-8000-000000000001',
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock,
+      },
+      bootstrap: {
+        ...bootstrap,
+        principal: { ...bootstrap.principal, principalId: '00000000-0000-4000-8000-000000000099' },
+      },
+      session: { logout: jest.fn(async () => undefined) },
+      api: { logout: jest.fn(async () => undefined) },
+      signer: { destroy: jest.fn() },
+    });
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      logout: {
+        pendingSteps: ['PENDING_OPERATIONS', 'EVIDENCE', 'VAULT'],
+        pendingPreserved: false,
+      },
+    });
+    expect(database.runs).toHaveLength(0);
+    expect(lock).not.toHaveBeenCalled();
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('MOBILE_LOGOUT_SCOPE_MISMATCH');
+  });
 
   it('bounds a sparse server timeout and observes the same revoke flight without overlap', async () => {
     jest.useFakeTimers();
@@ -2824,8 +3180,14 @@ describe('production mobile runtime cold start', () => {
         return result;
       });
       const nextProgressAt = jest.fn().mockResolvedValue(Date.now() + 2_000);
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      ]);
+      const fixture = dependencies({ secrets });
       runtime = new ProductionMobileRuntime({
-        ...dependencies({}).dependencies,
+        ...fixture.dependencies,
         logoutQuiescenceTimeoutMs: 1_000,
       });
       const lock = jest.fn(async () => { vaultClosed = true; });
@@ -2848,7 +3210,7 @@ describe('production mobile runtime cold start', () => {
       Object.assign(runtime as unknown as Record<string, unknown>, {
         snapshot: readySnapshot(runtime, { principal: me.principal }),
         vault: {
-          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          database, databaseName: 'neryth-test.db', vaultId: slot,
           scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
         },
         bootstrap,
@@ -2875,6 +3237,14 @@ describe('production mobile runtime cold start', () => {
         phase: 'LOGOUT_RECOVERY_REQUIRED',
         logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
       });
+      expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+        slot: null,
+        offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' },
+      });
+      expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+      const relaunched = new ProductionMobileRuntime(fixture.dependencies);
+      await relaunched.start();
+      expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
 
       resolveDrain([]);
       await Promise.resolve();

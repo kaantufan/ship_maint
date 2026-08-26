@@ -30,8 +30,21 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
     || snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED';
   if (!blocked) return children;
 
-  const signingOut = snapshot.phase === 'SIGNING_OUT';
+  const durableFenceRetry = snapshot.phase === 'SIGNING_OUT'
+    && snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED';
+  const signingOut = snapshot.phase === 'SIGNING_OUT' && !durableFenceRetry;
   const serverOnly = snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED';
+  const serverTimedOut = serverOnly && snapshot.logout?.serverStatus === 'TIMED_OUT';
+  const serverRejected = serverOnly && snapshot.logout?.serverStatus === 'REJECTED';
+  const serverTitleKey = serverTimedOut
+    ? 'logoutRecovery.serverTimedOutTitle'
+    : serverRejected ? 'logoutRecovery.serverRejectedTitle' : 'logoutRecovery.serverTitle';
+  const serverDescriptionKey = serverTimedOut
+    ? 'logoutRecovery.serverTimedOutDescription'
+    : serverRejected ? 'logoutRecovery.serverRejectedDescription' : 'logoutRecovery.serverDescription';
+  const retryKey = serverTimedOut
+    ? 'logoutRecovery.serverTimedOutAction'
+    : serverRejected ? 'logoutRecovery.serverRejectedAction' : 'logoutRecovery.retry';
   const retry = () => {
     if (busy || signingOut) return;
     setBusy(true);
@@ -44,7 +57,6 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
   return (
     <AppScaffold titleKey="logoutRecovery.shellTitle" subtitleKey="logoutRecovery.shellDescription">
       <View
-        accessibilityLiveRegion="polite"
         accessibilityRole="summary"
         style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.warning }]}
         testID="logout-recovery-gate"
@@ -56,12 +68,12 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
         >
           {t(signingOut
             ? 'logoutRecovery.signingOutTitle'
-            : serverOnly ? 'logoutRecovery.serverTitle' : 'logoutRecovery.localTitle')}
+            : serverOnly ? serverTitleKey : 'logoutRecovery.localTitle')}
         </AccountStateFocusHeading>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
           {t(signingOut
             ? 'logoutRecovery.signingOutDescription'
-            : serverOnly ? 'logoutRecovery.serverDescription' : 'logoutRecovery.localDescription')}
+            : serverOnly ? serverDescriptionKey : 'logoutRecovery.localDescription')}
         </Text>
         {!signingOut && snapshot.logout?.pendingSteps.length ? (
           <View accessibilityRole="list" style={styles.steps} testID="logout-recovery-steps">
@@ -91,7 +103,7 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
             testID="logout-recovery-action"
           >
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.onAction }]}>
-              {t(busy ? 'logoutRecovery.retrying' : 'logoutRecovery.retry')}
+              {t(busy ? 'logoutRecovery.retrying' : retryKey)}
             </Text>
           </Pressable>
         ) : null}

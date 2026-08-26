@@ -228,6 +228,7 @@ class LogoutRecovery implements MobileLogoutRecoveryHandle {
     for (const step of LOCAL_STEP_ORDER) {
       const task = state.retryTasks.get(step);
       if (!task) continue;
+      if (step === 'VAULT' && state.hasPendingDatabasePreservation()) continue;
       if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
         return state.result(this, 'SESSION_GENERATION_CHANGED');
       }
@@ -297,6 +298,15 @@ class LogoutExecutionState {
   fail(step: LocalStepName, errorCode: MobileLogoutErrorCode, retry?: LocalRetryTask): void {
     this.receipts[LOCAL_RECEIPT_KEYS[step]] = FAILED_STEP(errorCode);
     if (retry) this.retryTasks.set(step, retry);
+  }
+
+  defer(step: LocalStepName, retry: LocalRetryTask): void {
+    this.receipts[LOCAL_RECEIPT_KEYS[step]] = SKIPPED_STEP();
+    this.retryTasks.set(step, retry);
+  }
+
+  hasPendingDatabasePreservation(): boolean {
+    return this.retryTasks.has('PENDING_QUEUE') || this.retryTasks.has('EVIDENCE');
   }
 
   errorFor(step: LocalStepName): MobileLogoutErrorCode {
@@ -514,12 +524,19 @@ export class MobileLogoutCoordinator {
       return this.sessionChanged(state, recovery, serverOutcome);
     }
 
-    await this.runAsyncStep(
-      state,
-      'VAULT',
-      'VAULT_LOCK_FAILED',
-      this.dependencies.lockVault,
-    );
+    if (state.hasPendingDatabasePreservation()) {
+      state.defer(
+        'VAULT',
+        () => this.runGuardedCleanup(state, this.dependencies.lockVault, true),
+      );
+    } else {
+      await this.runAsyncStep(
+        state,
+        'VAULT',
+        'VAULT_LOCK_FAILED',
+        this.dependencies.lockVault,
+      );
+    }
     if (!this.dependencies.session.isGenerationCurrent(state.expectedGeneration)) {
       return this.sessionChanged(state, recovery, serverOutcome);
     }

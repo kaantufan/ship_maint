@@ -205,6 +205,26 @@ describe('mobile logout closure receipt and recovery', () => {
     expect(harness.calls.evidence).toBe(2);
   });
 
+  it.each([
+    ['pending queue', 'failQueue'],
+    ['evidence preservation', 'failEvidence'],
+  ] as const)('keeps the vault open while %s still needs the database', async (_label, option) => {
+    let shouldFail = true;
+    const harness = await createHarness({ [option]: () => shouldFail });
+
+    const initial = await harness.coordinator.logout();
+
+    expect(initial.localClosed).toBe(false);
+    expect(initial.recovery?.pendingSteps()).toContain('VAULT');
+    expect(harness.calls.vault).toBe(0);
+    shouldFail = false;
+
+    const recovered = await initial.recovery?.retry();
+
+    expect(recovered?.localClosed).toBe(true);
+    expect(harness.calls.vault).toBe(1);
+  });
+
   it('separates confirmed, rejected and timed-out server closure from local closure', async () => {
     const confirmed = await (await createHarness()).coordinator.logout();
     const rejected = await (await createHarness({

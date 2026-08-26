@@ -26,6 +26,12 @@ test('the recovery surface has deterministic focus, a token-backed 48pt action, 
   assert.match(gate, /focusKey=\{snapshot\.phase\}/);
   assert.match(gate, /minHeight:\s*tokens\.size\.minimumTouchTarget/);
   assert.match(gate, /accessibilityState=\{\{ busy, disabled: busy \}\}/);
+  assert.equal((gate.match(/<AccountStateFocusHeading/g) ?? []).length, 1);
+  assert.doesNotMatch(gate, /<View\s+[\s\S]*?accessibilityLiveRegion=["']polite["'][\s\S]*?testID=["']logout-recovery-gate["']/);
+  assert.match(gate, /snapshot\.logout\?\.serverStatus === 'TIMED_OUT'/);
+  assert.match(gate, /snapshot\.logout\?\.serverStatus === 'REJECTED'/);
+  assert.match(gate, /logoutRecovery\.serverTimedOutAction/);
+  assert.match(gate, /logoutRecovery\.serverRejectedAction/);
   assert.doesNotMatch(gate, /snapshot\.errorCode|result\.errorCode|console\./);
   for (const phase of ['SIGNING_OUT', 'LOGOUT_RECOVERY_REQUIRED', 'SERVER_REVOKE_UNCONFIRMED']) {
     assert.match(types, new RegExp(`'${phase}'`));
@@ -40,6 +46,7 @@ test('logout snapshots expose only bounded presentation data and keep recovery o
   assert.match(types, /serverStatus:\s*'CONFIRMED'\s*\|\s*'REJECTED'\s*\|\s*'TIMED_OUT'\s*\|\s*null/);
   assert.doesNotMatch(types, /MobileLogoutRecoveryHandle|refreshToken|accessToken/);
   assert.match(runtime, /private logoutRecoveryHandle:/);
+  assert.match(runtime, /publishLogoutDurableFenceRecovery[\s\S]*phase:\s*'SIGNING_OUT'/);
   assert.match(runtime, /completeSparseLogout[\s\S]*freezePendingOperationsForLogout/);
   assert.match(runtime, /completeSparseLogout[\s\S]*prepareEvidenceCredentialPurge/);
   assert.doesNotMatch(runtime, /logout:\s*(?:result|result\.recovery|this\.logoutRecoveryHandle)/);
