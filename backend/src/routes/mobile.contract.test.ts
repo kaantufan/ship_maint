@@ -58,7 +58,10 @@ function accountAccess(mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL') {
     };
 }
 
-function mobileAuth(mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL'): MobileAuthContext {
+function mobileAuth(
+    mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL',
+    contractVersion: 1 | 2 = 2,
+): MobileAuthContext {
     return {
         claims: {
             type: 'mobile_access', clientType: 'MOBILE', companyId: 'company-1', userId: 'user-1',
@@ -67,7 +70,9 @@ function mobileAuth(mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL'): MobileAuth
         },
         accessToken: 'access-token',
         authzFingerprint: 'a'.repeat(64),
+        contractVersion,
         accountAccess: accountAccess(mode),
+        accountAccessRevision: 'b'.repeat(64),
         device: { id: 'device-1', sessionId: 'session-1', userId: 'user-1', companyId: 'company-1', platform: 'IOS' },
         user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
     };
@@ -175,11 +180,15 @@ async function startMountedMobileRouter(): Promise<string> {
     return `http://127.0.0.1:${address.port}/api/v1/mobile`;
 }
 
-function authenticatedHeaders(protocolVersion: 1 | 2): Record<string, string> {
+function authenticatedHeaders(
+    protocolVersion: 1 | 2,
+    contractVersion: 1 | 2 = protocolVersion,
+): Record<string, string> {
     return {
         authorization: 'Bearer mobile-access-token',
         'content-type': 'application/json',
         'x-neryth-mobile-protocol-version': String(protocolVersion),
+        'x-neryth-mobile-contract-version': String(contractVersion),
     };
 }
 
@@ -292,18 +301,34 @@ describe('mobile route contract', () => {
     });
 
     it('passes a validated N-1 protocol header through every negotiated mobile response boundary', async () => {
-        const auth = mobileAuth();
+        const auth = mobileAuth('FULL', 1);
         const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.getSnapshot>>);
         const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.bootstrap>>);
         const issueLease = vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.issueLease>>);
         const changes = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as Awaited<ReturnType<typeof mobileSyncService.getChanges>>);
 
-        await getHandler('get', '/me')({ headers: { 'x-neryth-mobile-protocol-version': '1' }, mobileAuth: auth }, response());
+        await getHandler('get', '/me')({
+            headers: {
+                'x-neryth-mobile-protocol-version': '1',
+                'x-neryth-mobile-contract-version': '1',
+            },
+            rawHeaders: ['x-neryth-mobile-contract-version', '1'],
+            mobileAuth: auth,
+        }, response());
         await getHandler('post', '/bootstrap')({
-            headers: { 'x-neryth-mobile-protocol-version': '1' }, body: {}, mobileAuth: auth,
+            headers: {
+                'x-neryth-mobile-protocol-version': '1',
+                'x-neryth-mobile-contract-version': '1',
+            },
+            rawHeaders: ['x-neryth-mobile-contract-version', '1'],
+            body: {}, mobileAuth: auth,
         }, response());
         await getHandler('post', '/offline-lease/refresh')({
-            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            headers: {
+                'x-neryth-mobile-protocol-version': '1',
+                'x-neryth-mobile-contract-version': '1',
+            },
+            rawHeaders: ['x-neryth-mobile-contract-version', '1'],
             body: { facilityId: '00000000-0000-4000-8000-000000000005' },
             mobileAuth: auth,
         }, response());
@@ -316,13 +341,14 @@ describe('mobile route contract', () => {
             mobileAuth: auth,
         }, response());
 
-        expect(snapshot).toHaveBeenCalledWith(auth, 1);
-        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1);
+        expect(snapshot).toHaveBeenCalledWith(auth, 1, 1);
+        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1, 1);
         expect(issueLease).toHaveBeenCalledWith(
             auth,
             '00000000-0000-4000-8000-000000000005',
             undefined,
             expect.any(Object),
+            1,
             1,
         );
         expect(changes).toHaveBeenCalledWith(
@@ -457,6 +483,7 @@ describe('mobile route contract', () => {
     });
 
     it('returns strict legacy and v2 login bodies and redacts unexpected failures over the mounted router', async () => {
+        const accountAccessRevision = 'b'.repeat(64);
         const accountAccess = {
             state: 'ACTIVE' as const, mode: 'FULL' as const,
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
@@ -474,10 +501,11 @@ describe('mobile route contract', () => {
         const login = vi.spyOn(mobileAuthService, 'login')
             .mockResolvedValueOnce(session)
             .mockResolvedValueOnce(privacy)
-            .mockResolvedValueOnce({ outcome: 'SESSION', accountAccess, ...session })
+            .mockResolvedValueOnce({ outcome: 'SESSION', accountAccess, accountAccessRevision, ...session })
             .mockResolvedValueOnce({
                 outcome: 'RESTRICTED',
                 accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' },
+                accountAccessRevision,
             })
             .mockResolvedValueOnce({ outcome: 'PRIVACY_ONLY', ...privacy })
             .mockRejectedValueOnce(new Error('database contains tenant-secret'));
@@ -489,8 +517,15 @@ describe('mobile route contract', () => {
         const cases = [
             { contract: undefined, expected: session },
             { contract: '1', expected: privacy },
-            { contract: '2', expected: { outcome: 'SESSION', accountAccess, ...session } },
-            { contract: '2', expected: { outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' } } },
+            { contract: '2', expected: { outcome: 'SESSION', accountAccess, accountAccessRevision, ...session } },
+            {
+                contract: '2',
+                expected: {
+                    outcome: 'RESTRICTED',
+                    accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' },
+                    accountAccessRevision,
+                },
+            },
             { contract: '2', expected: { outcome: 'PRIVACY_ONLY', ...privacy } },
         ];
         for (const [index, fixture] of cases.entries()) {
@@ -556,8 +591,86 @@ describe('mobile route contract', () => {
         expect(login).toHaveBeenCalledTimes(3);
     });
 
+    it('returns strict refresh contracts and rejects refresh-token/header contract confusion with 426', async () => {
+        const fullAccess = accountAccess('FULL');
+        const legacy = {
+            accessToken: 'legacy-access', refreshToken: 'legacy-refresh',
+            tokenType: 'Bearer' as const, expiresInSeconds: 900,
+        };
+        const current = {
+            accessToken: 'current-access', refreshToken: 'current-refresh',
+            tokenType: 'Bearer' as const, expiresInSeconds: 900,
+            accountAccess: fullAccess,
+            accountAccessRevision: 'b'.repeat(64),
+        };
+        const refresh = vi.spyOn(mobileAuthService, 'refresh')
+            .mockResolvedValueOnce(legacy)
+            .mockResolvedValueOnce(current)
+            .mockResolvedValueOnce(current)
+            .mockResolvedValueOnce(legacy);
+        const baseUrl = await startMountedMobileRouter();
+
+        for (const fixture of [
+            { contract: '1', expectedStatus: 200, expectedBody: legacy },
+            { contract: '2', expectedStatus: 200, expectedBody: current },
+            { contract: '1', expectedStatus: 426, expectedBody: null },
+            { contract: '2', expectedStatus: 426, expectedBody: null },
+        ]) {
+            const result = await fetch(`${baseUrl}/auth/refresh`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-neryth-mobile-protocol-version': '2',
+                    'x-neryth-mobile-contract-version': fixture.contract,
+                    'x-forwarded-for': `198.51.100.${refresh.mock.calls.length + 1}`,
+                },
+                body: JSON.stringify({ refreshToken: 'r'.repeat(64) }),
+            });
+            expect(result.status).toBe(fixture.expectedStatus);
+            if (fixture.expectedBody) {
+                expect(await result.json()).toStrictEqual(fixture.expectedBody);
+            } else {
+                expect(await result.json()).toEqual({
+                    error: {
+                        code: 'MOBILE_CONTRACT_UNSUPPORTED',
+                        message: 'Mobile contract does not match the authenticated session',
+                    },
+                });
+            }
+        }
+        expect(refresh).toHaveBeenCalledTimes(4);
+    });
+
+    it('rejects authenticated contract downgrade and upgrade requests before protected service work', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate')
+            .mockResolvedValueOnce(mobileAuth('FULL', 2))
+            .mockResolvedValueOnce(mobileAuth('FULL', 1));
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as never);
+        const listRequests = vi.spyOn(mobileFieldOperationsService, 'listRequests').mockResolvedValue({} as never);
+        const baseUrl = await startMountedMobileRouter();
+
+        for (const [contract, path] of [
+            ['1', '/me'],
+            ['2', '/field/requests?facilityId=44444444-4444-4444-8444-444444444444'],
+        ]) {
+            const result = await fetch(`${baseUrl}${path}`, {
+                method: 'GET', headers: authenticatedHeaders(2, Number(contract) as 1 | 2),
+            });
+            expect(result.status).toBe(426);
+            expect(await result.json()).toEqual({
+                error: {
+                    code: 'MOBILE_CONTRACT_UNSUPPORTED',
+                    message: 'Mobile contract does not match the authenticated session',
+                },
+            });
+        }
+        expect(authenticate).toHaveBeenCalledTimes(2);
+        expect(snapshot).not.toHaveBeenCalled();
+        expect(listRequests).not.toHaveBeenCalled();
+    });
+
     it('uses real Express middleware to allow only the protocol-v1 drain and safety allowlist', async () => {
-        const auth = mobileAuth();
+        const auth = mobileAuth('FULL', 1);
         const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
         const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never);
         const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({} as never);
@@ -586,7 +699,7 @@ describe('mobile route contract', () => {
         expect(getBatch).toHaveBeenCalledOnce();
         expect(getChanges).toHaveBeenCalledOnce();
         expect(authorizeQr).toHaveBeenCalledOnce();
-        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1);
+        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1, 1);
         expect(revokeDevice).toHaveBeenCalledTimes(2);
         expect(authenticate).toHaveBeenCalledTimes(7);
     });
@@ -818,7 +931,7 @@ describe('mobile route contract', () => {
         for (const readSpy of readSpies) expect(readSpy).toHaveBeenCalledOnce();
     });
 
-    it('lets a protocol-v1 drain batch reach the read-only guard without weakening current-only precedence', async () => {
+    it('rejects a v2 read-only session before it can downgrade into the protocol-v1 drain', async () => {
         const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth('READ_ONLY'));
         const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never);
         const registerDevice = vi.spyOn(mobileAuthService, 'registerCurrentDevice').mockResolvedValue({} as never);
@@ -828,11 +941,11 @@ describe('mobile route contract', () => {
         const drainResult = await fetch(`${baseUrl}/sync/batches`, {
             method: 'POST', headers, body: JSON.stringify(syncBatchRequest(1)),
         });
-        expect(drainResult.status).toBe(403);
+        expect(drainResult.status).toBe(426);
         await expect(drainResult.json()).resolves.toEqual({
             error: {
-                code: 'MOBILE_ACCOUNT_READ_ONLY',
-                message: 'Mobile account is read-only; changes are unavailable',
+                code: 'MOBILE_CONTRACT_UNSUPPORTED',
+                message: 'Mobile contract does not match the authenticated session',
             },
         });
         expect(authenticate).toHaveBeenCalledOnce();

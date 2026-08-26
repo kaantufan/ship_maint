@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/database';
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import { type MobileAuthContext } from '../../services/mobileAuthService';
+import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
 import { createMobileSyncProcessor } from '../../services/mobileSyncProcessor';
 import { createMobileSyncService } from '../../services/mobileSyncService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from '../../services/mobileSyncProtocol';
@@ -187,15 +188,22 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
                 isActive: true,
             },
         });
+        const accountAuthority = await readMobileAccountAuthority(
+            getTenantPrisma(environment.companyId),
+            { companyId: environment.companyId, principalId: userId },
+        );
+        if (accountAuthority.graphStatus !== 'SCOPED'
+            || !accountAuthority.principal
+            || !/^[a-f0-9]{64}$/.test(accountAuthority.accountAccessRevision)) {
+            throw new Error('Disposable hostile mobile account authority is not scoped');
+        }
         auth = {
             claims: {} as never,
             accessToken: 'disposable-hostile-access-token',
             authzFingerprint,
-            accountAccess: {
-                state: 'ACTIVE', mode: 'FULL',
-                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
-                support: { email: null, url: null }, checkoutEnabled: false,
-            },
+            contractVersion: 2,
+            accountAccess: accountAuthority.accountAccess,
+            accountAccessRevision: accountAuthority.accountAccessRevision,
             device: { id: deviceId, sessionId, userId, companyId: environment.companyId, platform: 'IOS' },
             user: {
                 id: userId,
@@ -215,6 +223,7 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             deviceSessionId: sessionId,
             leaseId: id('valid-lease'),
             authzVersion: authzFingerprint,
+            accountAccessRevision: accountAuthority.accountAccessRevision,
             protocolVersion: 2,
             expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
         }, Math.floor(NOW.getTime() / 1_000));
@@ -338,6 +347,7 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             deviceSessionId: auth.device.sessionId,
             leaseId: id('expired-lease'),
             authzVersion: auth.authzFingerprint,
+            accountAccessRevision: auth.accountAccessRevision,
             protocolVersion: 2,
             expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) - 1,
         }, Math.floor(NOW.getTime() / 1_000) - 3_600);

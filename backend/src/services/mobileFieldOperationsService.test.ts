@@ -77,11 +77,13 @@ function mobileAuth(role: UserRole): MobileAuthContext {
         claims: {} as MobileAuthContext['claims'],
         accessToken: 'test-access-token',
         authzFingerprint: 'test-authz-version',
+        contractVersion: 2,
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
             support: { email: null, url: null }, checkoutEnabled: false,
         },
+        accountAccessRevision: 'a'.repeat(64),
         device: { id: 'device-id', sessionId: 'session-id', userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
         user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.test', name: 'Crew', role, rank: null },
     };

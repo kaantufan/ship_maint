@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/database';
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import { type MobileAuthContext } from '../../services/mobileAuthService';
+import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
 import { createMobileSyncProcessor } from '../../services/mobileSyncProcessor';
 import { createMobileSyncService } from '../../services/mobileSyncService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from '../../services/mobileSyncProtocol';
@@ -378,15 +379,22 @@ integrationDescribe('mobile sync authoritative conflicts on real disposable Post
                 isActive: true,
             },
         });
+        const accountAuthority = await readMobileAccountAuthority(
+            getTenantPrisma(environment.companyId),
+            { companyId: environment.companyId, principalId: userId },
+        );
+        if (accountAuthority.graphStatus !== 'SCOPED'
+            || !accountAuthority.principal
+            || !/^[a-f0-9]{64}$/.test(accountAuthority.accountAccessRevision)) {
+            throw new Error('Disposable conflict mobile account authority is not scoped');
+        }
         auth = {
             claims: {} as never,
             accessToken: 'disposable-conflict-access-token',
             authzFingerprint,
-            accountAccess: {
-                state: 'ACTIVE', mode: 'FULL',
-                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
-                support: { email: null, url: null }, checkoutEnabled: false,
-            },
+            contractVersion: 2,
+            accountAccess: accountAuthority.accountAccess,
+            accountAccessRevision: accountAuthority.accountAccessRevision,
             device: { id: deviceId, sessionId, userId, companyId: environment.companyId, platform: 'IOS' },
             user: {
                 id: userId,
@@ -406,6 +414,7 @@ integrationDescribe('mobile sync authoritative conflicts on real disposable Post
             deviceSessionId: sessionId,
             leaseId: id('lease'),
             authzVersion: authzFingerprint,
+            accountAccessRevision: accountAuthority.accountAccessRevision,
             protocolVersion: 2,
             expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
         }, Math.floor(NOW.getTime() / 1_000));

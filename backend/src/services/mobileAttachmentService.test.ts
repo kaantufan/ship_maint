@@ -40,11 +40,13 @@ function auth(): MobileAuthContext {
         claims: {} as never,
         accessToken: 'access',
         authzFingerprint: 'a'.repeat(64),
+        contractVersion: 2,
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
             support: { email: null, url: null }, checkoutEnabled: false,
         },
+        accountAccessRevision: 'b'.repeat(64),
         device: { id: IDS.device, sessionId: IDS.session, userId: IDS.user, companyId: IDS.company, platform: 'IOS' },
         user: { id: IDS.user, companyId: IDS.company, email: 'crew@example.com', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
     };

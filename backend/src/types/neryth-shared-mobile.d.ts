@@ -45,12 +45,20 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobilePrivacyLoginResponseSchema;
     export const MobileLoginV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileLoginV2ResponseSchema;
+    export const MobileRefreshResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRefreshResponseSchema;
     export const MobileRefreshV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileRefreshV2ResponseSchema;
+    export const MobileMeResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileMeResponseSchema;
     export const MobileMeV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileMeV2ResponseSchema;
+    export const MobileLeaseResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileLeaseResponseSchema;
     export const MobileLeaseV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileLeaseV2ResponseSchema;
+    export const MobileBootstrapResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileBootstrapResponseSchema;
     export const MobileBootstrapV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileBootstrapV2ResponseSchema;
     export const MobileAccountSupportSchema:

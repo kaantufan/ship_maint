@@ -58,11 +58,19 @@ export interface MobileRealtimeSocket {
 }
 
 function safePrincipal(auth: MobileAuthContext): StoredMobilePrincipal {
+    if ((auth.contractVersion !== 1 && auth.contractVersion !== 2)
+        || !/^[a-f0-9]{64}$/.test(auth.accountAccessRevision)
+        || auth.accountAccess.mode === 'BLOCKED'
+        || (auth.contractVersion === 1 && auth.accountAccess.mode !== 'FULL')) {
+        throw new Error('Mobile realtime account context is not eligible');
+    }
     return {
         claims: auth.claims,
         accessToken: '',
         authzFingerprint: auth.authzFingerprint,
+        contractVersion: auth.contractVersion,
         accountAccess: auth.accountAccess,
+        accountAccessRevision: auth.accountAccessRevision,
         device: { ...auth.device },
         user: { ...auth.user },
     };
@@ -72,7 +80,8 @@ function sameBoundSession(left: MobileAuthContext, right: MobileAuthContext): bo
     return left.user.companyId === right.user.companyId
         && left.user.id === right.user.id
         && left.device.id === right.device.id
-        && left.device.sessionId === right.device.sessionId;
+        && left.device.sessionId === right.device.sessionId
+        && left.contractVersion === right.contractVersion;
 }
 
 function claimsMatchAuthenticatedSession(
@@ -265,19 +274,21 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                 }
                 try {
                     const refreshed = await dependencies.authService.authenticate(parsed.data.accessToken);
-                    await dependencies.fieldService.assertRealtimeEnabled(refreshed);
                     if (!sameBoundSession(auth, refreshed)) {
                         acknowledge(canonicalError('MOBILE_REALTIME_REAUTH_MISMATCH', 'Realtime reauthentication does not match this device session'));
                         revoke(socket, 'reauthentication-mismatch');
                         return;
                     }
                     const refreshedPrincipal = safePrincipal(refreshed);
+                    await dependencies.fieldService.assertRealtimeEnabled(refreshedPrincipal);
+                    // Publish the new authority context as one state transition
+                    // before any asynchronous room reauthorization can observe it.
+                    auth = refreshedPrincipal;
+                    state.auth = refreshedPrincipal;
+                    socket.data.mobileAuth = refreshedPrincipal;
                     for (const room of [...state.rooms.keys()]) {
                         await reauthorizeRoom(socket, state, room, refreshedPrincipal);
                     }
-                    auth = refreshedPrincipal;
-                    state.auth = refreshedPrincipal;
-                    socket.data.mobileAuth = auth;
                     scheduleExpiry();
                     acknowledge({ ok: true, expiresAt: new Date(auth.claims.exp * 1_000).toISOString() });
                 } catch {

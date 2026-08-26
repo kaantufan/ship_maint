@@ -16,12 +16,14 @@ import { createMobileTokenService } from '../services/mobileTokenService';
 function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContext {
     const value: MobileAuthContext = {
         accessToken: 'mobile-access-token',
-        authzFingerprint: 'authz-v1',
+        authzFingerprint: 'a'.repeat(64),
+        contractVersion: 2,
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
             support: { email: null, url: null }, checkoutEnabled: false,
         },
+        accountAccessRevision: 'b'.repeat(64),
         claims: {
             type: 'mobile_access',
             clientType: 'MOBILE',
@@ -31,7 +33,7 @@ function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContex
             role: UserRole.TECHNICIAN,
             deviceId: 'device-1',
             deviceSessionId: 'session-1',
-            authzVersion: 'authz-v1',
+            authzVersion: 'a'.repeat(64),
             authzWireVersion: 1,
             iat: 0,
             exp: Math.floor(Date.now() / 1_000) + 900,
@@ -235,11 +237,12 @@ describe('mobile realtime namespace', () => {
         expect(await authenticate(h, candidate)).toHaveBeenCalledWith();
         expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
             accessToken: '',
+            contractVersion: 2,
             accountAccess: { state: 'ACTIVE', mode: 'FULL' },
+            accountAccessRevision: 'b'.repeat(64),
         });
         const handshakeStored = JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth);
         expect(handshakeStored).not.toContain('mobile-access-token');
-        expect(handshakeStored).not.toContain('a'.repeat(64));
 
         await h.handlers.get('connection')!(candidate);
         const refreshed = principal({
@@ -250,6 +253,7 @@ describe('mobile realtime namespace', () => {
                 dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
                 support: { email: null, url: null }, checkoutEnabled: false,
             },
+            accountAccessRevision: 'c'.repeat(64),
         });
         h.authService.authenticate.mockResolvedValueOnce(refreshed);
         const ack = vi.fn();
@@ -262,13 +266,109 @@ describe('mobile realtime namespace', () => {
         });
         expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
             accessToken: '',
+            contractVersion: 2,
             accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' },
+            accountAccessRevision: 'c'.repeat(64),
         });
         const stored = JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth);
         expect(stored).not.toContain('mobile-access-token');
         expect(stored).not.toContain('rotated-mobile-access-token');
-        expect(stored).not.toContain('a'.repeat(64));
         expect(candidate.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('publishes the refreshed read-only principal atomically before room reauthorization', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        const refreshed = principal({
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        h.authService.authenticate.mockResolvedValueOnce(refreshed);
+        h.fieldService.authorizeRealtimeSubscription.mockImplementationOnce(async (authorization) => {
+            expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+                accessToken: '',
+                contractVersion: 2,
+                accountAccess: { mode: 'READ_ONLY' },
+                accountAccessRevision: 'c'.repeat(64),
+            });
+            expect(authorization).toMatchObject({
+                accessToken: '',
+                accountAccess: { mode: 'READ_ONLY' },
+                accountAccessRevision: 'c'.repeat(64),
+            });
+            return { room: 'mobile:company-1:facility-1:work:record-1' };
+        });
+
+        const ack = vi.fn();
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, ack);
+
+        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+        expect(candidate.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('allows read-only read subscriptions but disconnects blocked contexts at handshake and refresh', async () => {
+        const readOnlyHarness = harness();
+        const readOnlySocket = socket();
+        readOnlyHarness.authService.authenticate.mockResolvedValueOnce(principal({
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        }));
+        expect(await authenticate(readOnlyHarness, readOnlySocket)).toHaveBeenCalledWith();
+        await readOnlyHarness.handlers.get('connection')!(readOnlySocket);
+        await readOnlySocket.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333', topic: 'INBOX',
+        }, vi.fn());
+        expect(readOnlyHarness.fieldService.authorizeRealtimeSubscription).toHaveBeenCalledWith(
+            expect.objectContaining({ accountAccess: expect.objectContaining({ mode: 'READ_ONLY' }) }),
+            expect.any(Object),
+        );
+
+        const blockedHarness = harness();
+        blockedHarness.authService.authenticate.mockResolvedValueOnce(principal({
+            accountAccess: {
+                state: 'SUSPENDED', mode: 'BLOCKED',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        }));
+        expect(await authenticate(blockedHarness, socket())).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'MOBILE_REALTIME_UNAUTHORIZED' }),
+        );
+
+        const refreshHarness = harness();
+        const refreshSocket = socket();
+        await authenticate(refreshHarness, refreshSocket);
+        await refreshHarness.handlers.get('connection')!(refreshSocket);
+        refreshHarness.authService.authenticate.mockResolvedValueOnce(principal({
+            accountAccess: {
+                state: 'SUSPENDED', mode: 'BLOCKED',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        }));
+        const refreshAck = vi.fn();
+        await refreshSocket.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, refreshAck);
+        expect(refreshAck).toHaveBeenCalledWith(expect.objectContaining({
+            error: { code: 'MOBILE_REALTIME_UNAUTHORIZED', message: expect.any(String) },
+        }));
+        expect(refreshSocket.disconnect).toHaveBeenCalledWith(true);
+        expect((refreshSocket.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accountAccess: { mode: 'FULL' },
+        });
     });
 
     it('returns canonical validation errors for malformed refresh and subscriptions', async () => {

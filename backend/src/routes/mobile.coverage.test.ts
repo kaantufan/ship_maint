@@ -149,7 +149,9 @@ describe('mobile route behavior coverage', () => {
     await invoke('put', '/devices/:deviceId/push-token', { params: { deviceId: 'device-1' }, body: {} });
     await invoke('post', '/bootstrap', { body: {}, headers: { 'x-neryth-mobile-protocol-version': '2' } });
     await invoke('post', '/offline-lease/refresh', { body: { facilityId: FACILITY_ID, requestedDays: 3 }, headers: { 'x-neryth-mobile-protocol-version': '2' } });
-    expect(mocks.authorization.issueLease).toHaveBeenCalledWith(expect.anything(), FACILITY_ID, 3, expect.anything(), 2);
+    expect(mocks.authorization.issueLease).toHaveBeenCalledWith(
+      expect.anything(), FACILITY_ID, 3, expect.anything(), 2, 1,
+    );
   });
 
   it('delegates every field route with a bounded facility and UUID context', async () => {

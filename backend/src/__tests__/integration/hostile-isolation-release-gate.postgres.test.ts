@@ -11,6 +11,7 @@ import { requireRole } from '../../middleware/requireRole';
 import workOrdersRouter from '../../routes/workOrders';
 import { searchVectors } from '../../services/ai/ragPipeline';
 import type { MobileAuthContext } from '../../services/mobileAuthService';
+import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
 import { createMobileSyncService } from '../../services/mobileSyncService';
 import {
     computeCanonicalPayloadHash,
@@ -354,15 +355,22 @@ if (!integrationConfigured) {
         it('rejects forged mobile principal and signature data and returns one durable replay receipt through the real sync service', async () => {
             const technician = user(0, UserRole.TECHNICIAN);
             const tokenService = createMobileTokenService('task-36-mobile-token-secret-that-is-long-enough');
+            const accountAuthority = await readMobileAccountAuthority(
+                getTenantPrisma(companyIds[0]),
+                { companyId: companyIds[0], principalId: technician.id },
+            );
+            if (accountAuthority.graphStatus !== 'SCOPED'
+                || !accountAuthority.principal
+                || !/^[a-f0-9]{64}$/.test(accountAuthority.accountAccessRevision)) {
+                throw new Error('Hostile release-gate mobile account authority is not scoped');
+            }
             const auth: MobileAuthContext = {
                 claims: {} as never,
                 accessToken: 'bounded-test-access-token',
                 authzFingerprint: fingerprint,
-                accountAccess: {
-                    state: 'ACTIVE', mode: 'FULL',
-                    dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
-                    support: { email: null, url: null }, checkoutEnabled: false,
-                },
+                contractVersion: 2,
+                accountAccess: accountAuthority.accountAccess,
+                accountAccessRevision: accountAuthority.accountAccessRevision,
                 device: { id: deviceId, sessionId, userId: technician.id, companyId: companyIds[0], platform: 'IOS' },
                 user: { ...technician, rank: null },
             };
@@ -425,6 +433,7 @@ if (!integrationConfigured) {
                         deviceSessionId: sessionId,
                         leaseId: crypto.randomUUID(),
                         authzVersion: fingerprint,
+                        accountAccessRevision: accountAuthority.accountAccessRevision,
                         protocolVersion: 2,
                         expiresAtSeconds: Math.floor(now.getTime() / 1_000) + 3_600,
                     }, Math.floor(now.getTime() / 1_000)),

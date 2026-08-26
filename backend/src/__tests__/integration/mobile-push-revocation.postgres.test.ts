@@ -119,11 +119,13 @@ integrationDescribe('mobile push registration and revocation serialization on Po
         },
         accessToken: 'integration-access-token',
         authzFingerprint: 'integration-authz',
+        contractVersion: 2,
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
             support: { email: null, url: null }, checkoutEnabled: false,
         },
+        accountAccessRevision: 'b'.repeat(64),
         device: { id: deviceId, sessionId, userId, companyId, platform: 'IOS' },
         user: {
             id: userId,

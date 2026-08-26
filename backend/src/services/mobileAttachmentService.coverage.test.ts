@@ -30,11 +30,13 @@ function auth(role: UserRole = UserRole.ADMIN): MobileAuthContext {
         claims: {} as never,
         accessToken: 'access-token',
         authzFingerprint: 'a'.repeat(64),
+        contractVersion: 2,
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
             support: { email: null, url: null }, checkoutEnabled: false,
         },
+        accountAccessRevision: 'b'.repeat(64),
         device: {
             id: ids.device,
             sessionId: ids.session,

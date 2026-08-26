@@ -2,8 +2,15 @@ import crypto from 'crypto';
 import { LogAction, Prisma, Sector, UserRole } from '@prisma/client';
 import {
     FacilityCapabilityManifestSchema,
+    MobileBootstrapResponseSchema,
+    MobileBootstrapV2ResponseSchema,
+    MobileLeaseResponseSchema,
+    MobileLeaseV2ResponseSchema,
+    MobileMeResponseSchema,
+    MobileMeV2ResponseSchema,
     MobilePrincipalSnapshotSchema,
     OfflineAuthorizationLeaseSchema,
+    type MobileAccountAccess,
 } from '@neryth/shared/mobile';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { getFacilityCapabilities, CAPABILITY_KEYS, type CapabilityActor, type CapabilityMap } from './capabilityService';
@@ -73,6 +80,27 @@ function safeEqual(left: string, right: string): boolean {
     return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 }
 
+function sameAccountAccess(left: MobileAccountAccess, right: MobileAccountAccess): boolean {
+    return left.state === right.state
+        && left.mode === right.mode
+        && left.checkoutEnabled === right.checkoutEnabled
+        && left.dates.trialStartedAt === right.dates.trialStartedAt
+        && left.dates.trialEndsAt === right.dates.trialEndsAt
+        && left.dates.readOnlyEndsAt === right.dates.readOnlyEndsAt
+        && left.support.email === right.support.email
+        && left.support.url === right.support.url;
+}
+
+function assertMatchingMobileContract(auth: MobileAuthContext, contractVersion: 1 | 2): void {
+    if (auth.contractVersion !== contractVersion) {
+        throw new MobileApiError(
+            426,
+            'MOBILE_CONTRACT_UNSUPPORTED',
+            'Mobile contract does not match the authenticated session',
+        );
+    }
+}
+
 function validDate(value: unknown): value is Date {
     return value instanceof Date && Number.isFinite(value.getTime());
 }
@@ -131,6 +159,15 @@ function bindLiveLeasePrincipal(
     }
     if (!safeEqual(auth.authzFingerprint, authzFingerprint)
         || !safeEqual(auth.claims.authzVersion, authzFingerprint)) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_AUTHORIZATION_CHANGED',
+            'Authorization changed; sign in again',
+        );
+    }
+    if (auth.contractVersion === 2
+        && (!safeEqual(auth.accountAccessRevision, authority.accountAccessRevision)
+            || !sameAccountAccess(auth.accountAccess, authority.accountAccess))) {
         throw new MobileApiError(
             401,
             'MOBILE_AUTHORIZATION_CHANGED',
@@ -285,9 +322,14 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         return { db, principal, facilitySnapshots, features, leaseDays: configuredLeaseDays(features) };
     }
 
-    async function getSnapshot(auth: MobileAuthContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
+    async function getSnapshot(
+        auth: MobileAuthContext,
+        protocolVersion = MOBILE_PROTOCOL_VERSION,
+        contractVersion: 1 | 2 = auth.contractVersion,
+    ) {
+        assertMatchingMobileContract(auth, contractVersion);
         const state = await resolveState(auth, protocolVersion);
-        return {
+        const snapshot = {
             principal: state.principal,
             facilities: state.facilitySnapshots.map(({ id, name, manifest }) => ({ id, name, manifest })),
             authorizationRevision: auth.authzFingerprint,
@@ -303,6 +345,14 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
             deliveryReadiness: { pushProviderVerified: false, integrityProviderVerified: false },
             offlineLeasePolicy: { defaultDays: state.leaseDays, maximumDays: MOBILE_MAX_OFFLINE_LEASE_DAYS, requiresCurrentAuthorization: true },
         };
+        if (contractVersion === 2) {
+            return MobileMeV2ResponseSchema.parse({
+                ...snapshot,
+                accountAccess: auth.accountAccess,
+                accountAccessRevision: auth.accountAccessRevision,
+            });
+        }
+        return MobileMeResponseSchema.parse(snapshot);
     }
 
     async function issueLeaseInTransaction(
@@ -313,6 +363,7 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         requestedDays: number | undefined,
         context: RequestContext,
         protocolVersion: number,
+        contractVersion: 1 | 2,
     ) {
         const live = bindLiveLeasePrincipal(auth, authority);
         if (live.features.mobileAccessDisabled === true) {
@@ -378,10 +429,26 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
                 facilityId, requestId: context.requestId, ipAddress: context.ipAddress, outcome: 'SUCCESS', metadata: { days, protocolVersion },
             },
         });
-        return { lease, leaseToken, authorizationRevision: live.authzFingerprint };
+        const response = { lease, leaseToken, authorizationRevision: live.authzFingerprint };
+        if (contractVersion === 2) {
+            return MobileLeaseV2ResponseSchema.parse({
+                ...response,
+                accountAccess: authority.accountAccess,
+                accountAccessRevision: authority.accountAccessRevision,
+            });
+        }
+        return MobileLeaseResponseSchema.parse(response);
     }
 
-    async function issueLease(auth: MobileAuthContext, facilityId: string, requestedDays: number | undefined, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
+    async function issueLease(
+        auth: MobileAuthContext,
+        facilityId: string,
+        requestedDays: number | undefined,
+        context: RequestContext,
+        protocolVersion = MOBILE_PROTOCOL_VERSION,
+        contractVersion: 1 | 2 = auth.contractVersion,
+    ) {
+        assertMatchingMobileContract(auth, contractVersion);
         assertCurrentMobileProtocol(protocolVersion);
         const db = dependencies.tenantDb(auth.user.companyId);
         return db.$transaction(async (transaction) => {
@@ -390,26 +457,59 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
                 tx as unknown as MobileAccountAuthorityTransactionDb,
                 { companyId: auth.user.companyId, principalId: auth.user.id },
             );
-            return issueLeaseInTransaction(tx, auth, authority, facilityId, requestedDays, context, protocolVersion);
+            return issueLeaseInTransaction(
+                tx,
+                auth,
+                authority,
+                facilityId,
+                requestedDays,
+                context,
+                protocolVersion,
+                contractVersion,
+            );
         });
     }
 
-    async function bootstrap(auth: MobileAuthContext, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
-        const snapshot = await getSnapshot(auth, protocolVersion);
+    async function bootstrap(
+        auth: MobileAuthContext,
+        context: RequestContext,
+        protocolVersion = MOBILE_PROTOCOL_VERSION,
+        contractVersion: 1 | 2 = auth.contractVersion,
+    ) {
+        assertMatchingMobileContract(auth, contractVersion);
+        const snapshot = await getSnapshot(auth, protocolVersion, contractVersion);
         const leases = [];
         if (mobileProtocolPolicy(protocolVersion) === 'CURRENT'
             && !snapshot.killSwitches.offlineWritesDisabled
+            && (contractVersion === 1 || auth.accountAccess.mode === 'FULL')
             && auth.user.role !== UserRole.VIEWER) {
             for (const facility of snapshot.facilities) {
-                try { leases.push(await issueLease(auth, facility.id, undefined, context, protocolVersion)); }
+                try {
+                    leases.push(await issueLease(
+                        auth,
+                        facility.id,
+                        undefined,
+                        context,
+                        protocolVersion,
+                        contractVersion,
+                    ));
+                }
                 catch (error) {
                     if (!(error instanceof MobileApiError)
                         || !['MOBILE_OFFLINE_WRITE_FORBIDDEN', 'MOBILE_ACCOUNT_READ_ONLY'].includes(error.code)) throw error;
-                    if (error.code === 'MOBILE_ACCOUNT_READ_ONLY') return { ...snapshot, leases: [] };
+                    if (error.code === 'MOBILE_ACCOUNT_READ_ONLY') {
+                        throw new MobileApiError(
+                            401,
+                            'MOBILE_AUTHORIZATION_CHANGED',
+                            'Authorization changed; sign in again',
+                        );
+                    }
                 }
             }
         }
-        return { ...snapshot, leases };
+        return contractVersion === 2
+            ? MobileBootstrapV2ResponseSchema.parse({ ...snapshot, leases })
+            : MobileBootstrapResponseSchema.parse({ ...snapshot, leases });
     }
 
     return { getSnapshot, issueLease, bootstrap };
