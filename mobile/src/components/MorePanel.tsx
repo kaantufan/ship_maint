@@ -37,6 +37,8 @@ export function MorePanel() {
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricError, setBiometricError] = useState(false);
   const facilities = runtime.availableFacilities();
+  const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
+    || snapshot.facilitySelection.status === 'VERIFYING';
   const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
   const inbox = useInbox();
   const attention = inbox.query.data?.items.find((item) => item.kind === 'SYNC_ATTENTION');
@@ -75,9 +77,10 @@ export function MorePanel() {
               key={facility.id}
               label={`${facility.name} · ${t(sectorTranslationKey(facility.manifest.sector))}`}
               selected={facility.id === snapshot.activeFacility?.id}
+              disabled={facilityBusy}
               onError={() => setActionError(true)}
               onPress={async () => {
-                await runtime.setActiveFacility(facility.id);
+                await runtime.switchFacility(facility.id);
                 await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
               }}
             />
@@ -164,13 +167,13 @@ export function MorePanel() {
   );
 }
 
-function Choice({ label, selected, onPress, onError }: {
-  label: string; selected: boolean; onPress(): void | Promise<unknown>; onError?(): void;
+function Choice({ label, selected, onPress, onError, disabled = false }: {
+  label: string; selected: boolean; onPress(): void | Promise<unknown>; onError?(): void; disabled?: boolean;
 }) {
   const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={() => {
+  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
-  }} style={[styles.choice, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border, minHeight: tokens.size.minimumTouchTarget }]}><Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} style={[styles.choice, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]}><Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 function Action({ label, onPress, onError, testID, disabled = false, tone = 'action' }: {

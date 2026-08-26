@@ -25,6 +25,7 @@ let context: MobileFieldContext;
 let mockSnapshot: MobileRuntimeSnapshot;
 let resolveFacilityA!: (value: any) => void;
 let facilityARequest: Promise<any>;
+let registeredQueryScopeCleaner: (() => Promise<void> | void) | null = null;
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({}),
@@ -76,7 +77,10 @@ const field = new MobileFieldOperationsRuntime({
 const mockRuntime = {
   field,
   getSnapshot: () => mockSnapshot,
-  registerQueryScopeCleaner: jest.fn(() => jest.fn()),
+  registerQueryScopeCleaner: jest.fn((cleaner: () => Promise<void> | void) => {
+    registeredQueryScopeCleaner = cleaner;
+    return () => { if (registeredQueryScopeCleaner === cleaner) registeredQueryScopeCleaner = null; };
+  }),
   resumeOnline: jest.fn(async () => undefined),
   deliveryAccessToken: jest.fn(async () => 'access-token'),
 };
@@ -138,6 +142,9 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
       issuedAt: '2026-08-09T12:00:00.000Z',
     },
     activeFacility: { id: facilityId, name: facilityName, manifest },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
     cachedWork: null,
     draft: null,
     lastSuccessfulSync: null,
@@ -182,6 +189,7 @@ beforeEach(() => {
   mockRouter.replace.mockClear();
   transport.searchAssets.mockClear();
   facilityARequest = new Promise((resolve) => { resolveFacilityA = resolve; });
+  registeredQueryScopeCleaner = null;
   scoped('A');
 });
 
@@ -245,6 +253,23 @@ test('purges field data on facility, authz, principal, and revoked-access transi
     };
   });
 
+  resolveFacilityA({ assets: [] });
+  view.unmount();
+  client.clear();
+});
+
+test('the runtime facility switch cleaner cancels late queries before removing their cache', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+  const cancel = jest.spyOn(client, 'cancelQueries');
+  const remove = jest.spyOn(client, 'removeQueries');
+  const { view } = renderRuntime(client);
+  await waitFor(() => expect(registeredQueryScopeCleaner).not.toBeNull());
+
+  await registeredQueryScopeCleaner!();
+
+  expect(cancel).toHaveBeenCalledWith({ queryKey: ['mobile-field'] });
+  expect(remove).toHaveBeenCalledWith({ queryKey: ['mobile-field'] });
+  expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(remove.mock.invocationCallOrder[0]!);
   resolveFacilityA({ assets: [] });
   view.unmount();
   client.clear();

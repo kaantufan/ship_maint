@@ -47,6 +47,13 @@
     "saveState": "Estado do registro",
     "heading": "Contexto operacional"
   },
+  "facilitySelection": {
+    "title": "Selecionar instalação",
+    "description": "Escolha a instalação onde está trabalhando. O Neryth verificará seu acesso atual antes de abrir os dados operacionais.",
+    "confirm": "Usar instalação selecionada",
+    "confirming": "Verificando instalação…",
+    "failed": "Não foi possível abrir esta instalação com segurança. A visualização anterior permanece inalterada; verifique seu acesso e tente novamente."
+  },
   "screens": {
     "myWorkTitle": "Meu trabalho",
     "myWorkSubtitle": "Trabalho atribuído pronto para o campo",

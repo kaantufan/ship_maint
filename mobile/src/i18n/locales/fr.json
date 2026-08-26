@@ -47,6 +47,13 @@
     "saveState": "État de l’enregistrement",
     "heading": "Contexte opérationnel"
   },
+  "facilitySelection": {
+    "title": "Sélectionner un site",
+    "description": "Choisissez le site sur lequel vous travaillez. Neryth vérifiera votre accès actuel avant d’ouvrir ses données opérationnelles.",
+    "confirm": "Utiliser le site sélectionné",
+    "confirming": "Vérification du site…",
+    "failed": "Ce site n’a pas pu être ouvert de manière sûre. Votre vue précédente reste inchangée ; vérifiez votre accès et réessayez."
+  },
   "screens": {
     "myWorkTitle": "Mon travail",
     "myWorkSubtitle": "Travail attribué, prêt pour le terrain",

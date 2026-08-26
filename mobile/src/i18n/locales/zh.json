@@ -47,6 +47,13 @@
     "saveState": "记录状态",
     "heading": "操作上下文"
   },
+  "facilitySelection": {
+    "title": "选择设施",
+    "description": "请选择您正在工作的设施。Neryth 会在打开运营数据前验证您当前的访问权限。",
+    "confirm": "使用所选设施",
+    "confirming": "正在验证设施…",
+    "failed": "无法安全打开此设施。您之前的视图保持不变；请检查访问权限后重试。"
+  },
   "screens": {
     "myWorkTitle": "我的工作",
     "myWorkSubtitle": "已分配且可现场执行的工作",

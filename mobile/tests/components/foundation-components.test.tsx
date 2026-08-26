@@ -41,7 +41,9 @@ const mockRuntime = {
   logout: jest.fn(async () => undefined),
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
-  setActiveFacility: jest.fn(async () => undefined),
+  switchFacility: jest.fn(async (selectedFacilityId: string) => ({
+    outcome: 'SWITCHED', previousFacilityId: facilityId, facilityId: selectedFacilityId, revision: 2,
+  })),
   enableBiometrics: jest.fn(async () => undefined),
   disableBiometrics: jest.fn(async () => undefined),
   canConfigureBiometrics: jest.fn(() => true),
@@ -112,6 +114,9 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
       issuedAt: '2026-08-05T09:00:00.000Z',
     },
     activeFacility: { id: facilityId, name: 'Vessel A', manifest },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
     cachedWork: null,
     draft: null,
     lastSuccessfulSync: null,
@@ -169,7 +174,9 @@ beforeEach(async () => {
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
-  mockRuntime.setActiveFacility.mockReset().mockResolvedValue(undefined);
+  mockRuntime.switchFacility.mockReset().mockResolvedValue({
+    outcome: 'UNCHANGED', previousFacilityId: facilityId, facilityId, revision: 1,
+  });
   mockRuntime.enableBiometrics.mockReset().mockResolvedValue(undefined);
   mockRuntime.disableBiometrics.mockReset().mockResolvedValue(undefined);
   mockRouter.push.mockClear();
@@ -253,6 +260,31 @@ test('runtime and facility settings show localized sectors and honest device rec
   expect(more.getByText('Vessel A · Maritime')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText('Offline recovery limits')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText(/cannot be recovered/)).toBeOnTheScreen();
+});
+
+test('More routes facility choices through the atomic switch receipt and fences double taps', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { gcTime: Infinity, retry: false }, mutations: { gcTime: Infinity, retry: false } },
+  });
+  const panel = () => <QueryClientProvider client={client}><MorePanel /></QueryClientProvider>;
+  const view = render(panel());
+  await act(async () => {
+    fireEvent.press(view.getByText('Vessel A · Maritime'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await waitFor(() => expect(mockRuntime.switchFacility).toHaveBeenCalledWith(facilityId));
+
+  mockSnapshot = {
+    ...mockSnapshot,
+    facilitySelection: {
+      status: 'SWITCHING', selectedFacilityId: facilityId, pendingFacilityId: facilityId, revision: 1,
+    },
+    writeAuthority: 'VERIFYING',
+  };
+  view.rerender(panel());
+  expect(view.getByRole('radio', { name: 'Vessel A · Maritime' })).toBeDisabled();
+  view.unmount();
+  client.clear();
 });
 
 test('More keeps biometrics opt-in and sends only localized prompt copy after an explicit action', async () => {

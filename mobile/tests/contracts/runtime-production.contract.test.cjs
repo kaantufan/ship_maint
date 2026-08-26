@@ -30,6 +30,25 @@ test('the encrypted vault boundary wraps the complete authenticated tab shell', 
   assert.doesNotMatch(production, /<SecureUnlockGate/);
 });
 
+test('facility authority is explicit, durable, CAS-bound, and query cleanup is ordered', () => {
+  const layout = read('src/app/(tabs)/_layout.tsx');
+  const runtime = read('src/runtime/composition.ts');
+  const selection = read('src/runtime/facilitySelection.ts');
+  const migrations = read('src/db/migrations.ts');
+  const delivery = read('src/delivery/DeliveryBridge.tsx');
+  assert.match(layout, /<FacilitySelectionGate>[\s\S]*<Tabs[\s\S]*<\/FacilitySelectionGate>/);
+  assert.match(runtime, /switchFacility\(facilityId: string\): Promise<FacilitySwitchReceipt>/);
+  assert.match(runtime, /MOBILE_FACILITY_SWITCH_BUSY/);
+  assert.match(runtime, /FACILITY_SELECTION_REQUIRED/);
+  assert.doesNotMatch(runtime, /bootstrap\.facilities\[0\]/);
+  assert.doesNotMatch(runtime, /setActiveFacility/);
+  assert.match(selection, /withExclusiveTransactionAsync/);
+  assert.match(selection, /WHERE company_id=\? AND principal_id=\? AND revision=\?/);
+  assert.doesNotMatch(selection, /DELETE\s+FROM/i);
+  assert.match(migrations, /id: 9[\s\S]*CREATE TABLE IF NOT EXISTS facility_selection/);
+  assert.match(delivery, /await queryClient\.cancelQueries\([\s\S]*queryClient\.removeQueries/);
+});
+
 test('development preview requires both a development build and an explicit environment opt-in', () => {
   const context = read('src/runtime/context.tsx');
   assert.match(context, /return development && value === '1'/);

@@ -31,12 +31,15 @@ export function DeliveryBridge() {
     : null;
   const unsafeQueryPhase = [
     'STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'LOCKED', 'LOCKED_OFFLINE',
-    'UNLOCKING', 'OFFLINE_NO_CACHE', 'ACCESS_DISABLED', 'STALE_AUTHORIZATION', 'ERROR',
+    'UNLOCKING', 'OFFLINE_NO_CACHE', 'FACILITY_SELECTION_REQUIRED', 'ACCESS_DISABLED',
+    'STALE_AUTHORIZATION', 'ERROR',
   ]
     .includes(snapshot.phase);
+  const facilitySelectionReady = snapshot.facilitySelection.status === 'SELECTED';
   const deliveryContext = runtime.field.context();
   const pushRegistrationEnabled = snapshot.online
     && snapshot.phase === 'READY'
+    && facilitySelectionReady
     && Boolean(deliveryContext.principal)
     && Boolean(deliveryContext.facility)
     && Boolean(deliveryContext.deviceId)
@@ -45,8 +48,10 @@ export function DeliveryBridge() {
     && deliveryContext.killSwitches?.pushRegistrationDisabled === false
     && deliveryContext.killSwitches?.pushDeliveryDisabled === false;
 
-  useLayoutEffect(() => runtime.registerQueryScopeCleaner(() => {
+  useLayoutEffect(() => runtime.registerQueryScopeCleaner(async () => {
+    await queryClient.cancelQueries({ queryKey: ['mobile-field'] });
     queryClient.removeQueries({ queryKey: ['mobile-field'] });
+    useDeliveryStore.getState().reset();
   }), [queryClient, runtime]);
 
   useLayoutEffect(() => {
@@ -63,6 +68,7 @@ export function DeliveryBridge() {
     const context = runtime.field.context();
     return current.online
       && current.phase === 'READY'
+      && current.facilitySelection.status === 'SELECTED'
       && Boolean(context.principal)
       && Boolean(context.facility)
       && context.killSwitches?.mobileAccessDisabled !== true
@@ -82,6 +88,7 @@ export function DeliveryBridge() {
   }, [hasAuthoritativeNavigationScope, router, runtime]);
 
   const onPayload = useCallback(async (payload: MobilePushPayload) => {
+    if (runtime.getSnapshot().facilitySelection.status !== 'SELECTED') return;
     const current = runtime.field.context();
     if (current.killSwitches?.mobileAccessDisabled !== false
       || current.killSwitches?.fieldOperationsDisabled !== false) {
@@ -183,6 +190,7 @@ export function DeliveryBridge() {
     const context = runtime.field.context();
     const enabled = snapshot.online
       && snapshot.phase === 'READY'
+      && facilitySelectionReady
       && context.killSwitches?.realtimeDisabled === false
       && context.killSwitches?.fieldOperationsDisabled === false
       && Boolean(process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN);
@@ -213,7 +221,7 @@ export function DeliveryBridge() {
       if (realtime.current === client) realtime.current = null;
       client.stop();
     };
-  }, [onRealtimePayload, runtime, snapshot.activeFacility?.id, snapshot.online, snapshot.phase, snapshot.principal?.authzVersion]);
+  }, [facilitySelectionReady, onRealtimePayload, runtime, snapshot.activeFacility?.id, snapshot.online, snapshot.phase, snapshot.principal?.authzVersion]);
 
   return null;
 }

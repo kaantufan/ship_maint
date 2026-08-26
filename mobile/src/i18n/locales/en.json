@@ -47,6 +47,13 @@
     "saveState": "Record status",
     "heading": "Operational context"
   },
+  "facilitySelection": {
+    "title": "Select a facility",
+    "description": "Choose the facility you are working in. Neryth will verify your current access before opening its operational data.",
+    "confirm": "Use selected facility",
+    "confirming": "Verifying facility…",
+    "failed": "This facility could not be opened safely. Your previous view remains unchanged; review your access and try again."
+  },
   "screens": {
     "myWorkTitle": "My Work",
     "myWorkSubtitle": "Assigned work, ready for the field",

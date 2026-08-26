@@ -571,6 +571,18 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain("OLD.state IN ('QUARANTINED','FROZEN')");
   });
 
+  it('appends authz-scoped revision-CAS facility selection as migration 9', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 9);
+    expect(migration?.id).toBe(9);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS facility_selection');
+    expect(sql).toContain('PRIMARY KEY (company_id, principal_id)');
+    expect(sql).toContain('authz_version INTEGER NOT NULL');
+    expect(sql).toContain('revision INTEGER NOT NULL');
+    expect(sql).not.toMatch(/DELETE\s+FROM/i);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
   it('blocks a downgrade when a future migration journal exists', async () => {
     const database = new FakeDatabase();
     database.getFirstAsync = jest.fn(async (sql: string) =>

@@ -319,6 +319,22 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        BEGIN SELECT RAISE(ABORT, 'sync batch authority quarantined'); END`,
     ],
   },
+  {
+    id: 9,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS facility_selection (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id)
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS facility_selection_authority_idx
+       ON facility_selection(company_id, principal_id, authz_version, facility_id, revision)`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

@@ -47,6 +47,13 @@
     "saveState": "Kayıt durumu",
     "heading": "Operasyon bağlamı"
   },
+  "facilitySelection": {
+    "title": "Tesis seçin",
+    "description": "Çalıştığınız tesisi seçin. Neryth, operasyonel verileri açmadan önce güncel erişiminizi doğrular.",
+    "confirm": "Seçilen tesisi kullan",
+    "confirming": "Tesis doğrulanıyor…",
+    "failed": "Bu tesis güvenli biçimde açılamadı. Önceki görünümünüz değişmedi; erişiminizi kontrol edip yeniden deneyin."
+  },
   "screens": {
     "myWorkTitle": "İşlerim",
     "myWorkSubtitle": "Sahaya hazır atanmış işler",

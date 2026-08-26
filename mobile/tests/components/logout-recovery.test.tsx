@@ -24,6 +24,9 @@ const snapshot = (phase: MobileRuntimeSnapshot['phase']): MobileRuntimeSnapshot 
   online: true,
   principal: null,
   activeFacility: null,
+  facilitySelection: {
+    status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+  },
   cachedWork: null,
   draft: null,
   lastSuccessfulSync: null,

@@ -9,6 +9,33 @@ export type ReturnTypeOfBootstrap = MobileBootstrapV2Response;
 
 export type MobileWriteAuthority = 'UNKNOWN' | 'VERIFYING' | 'FULL' | 'FROZEN';
 
+export type FacilitySelectionState =
+  | Readonly<{
+    status: 'UNAVAILABLE' | 'REQUIRED';
+    selectedFacilityId: null;
+    pendingFacilityId: null;
+    revision: number | null;
+  }>
+  | Readonly<{
+    status: 'SELECTED';
+    selectedFacilityId: string;
+    pendingFacilityId: null;
+    revision: number;
+  }>
+  | Readonly<{
+    status: 'SWITCHING' | 'VERIFYING';
+    selectedFacilityId: string | null;
+    pendingFacilityId: string;
+    revision: number | null;
+  }>;
+
+export type FacilitySwitchReceipt = Readonly<{
+  outcome: 'SWITCHED' | 'UNCHANGED';
+  previousFacilityId: string | null;
+  facilityId: string;
+  revision: number;
+}>;
+
 export type MobileLogoutPresentationStep =
   | 'PENDING_OPERATIONS'
   | 'EVIDENCE'

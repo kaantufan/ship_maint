@@ -379,8 +379,21 @@ async function settleAuthorityFlights(runtime: ProductionMobileRuntime): Promise
 
 class RuntimeEvidenceDatabase implements SqlDatabase {
   authorizationFixture = false;
+  authorizationPrincipal = me.principal;
   authorizationRevision = ACCOUNT_REVISION_R1;
+  authorizationMode = 'FULL';
   leaseFixture = bootstrap.leases[0]!.lease;
+  leaseFixtures = new Map<string, typeof bootstrap.leases[0]['lease']>();
+  unavailableLeaseFacilities = new Set<string>();
+  facilitySelection: {
+    company_id: string;
+    principal_id: string;
+    authz_version: number;
+    facility_id: string;
+    revision: number;
+    updated_at: string;
+  } | null = null;
+  facilitySelectionFail = false;
   workPayload: string | null = null;
   workSyncState: string | null = null;
   workQuarantineReason: string | null = null;
@@ -432,6 +445,39 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       await deferred.release;
     }
     this.runs.push({ sql, params });
+    if (sql.includes('INSERT INTO authorization_snapshot')) {
+      this.authorizationFixture = true;
+      this.authorizationPrincipal = JSON.parse(params[4]);
+      this.authorizationRevision = params[8];
+      this.authorizationMode = params[7];
+    }
+    if (this.facilitySelectionFail && sql.includes('facility_selection')) {
+      throw new Error('SIMULATED_FACILITY_SELECTION_CAS_FAILURE');
+    }
+    if (sql.includes('INSERT INTO facility_selection')) {
+      if (this.facilitySelection) return { changes: 0, lastInsertRowId: 0 };
+      this.facilitySelection = {
+        company_id: params[0], principal_id: params[1], authz_version: params[2],
+        facility_id: params[3], revision: params[4], updated_at: params[5],
+      };
+      return { changes: 1, lastInsertRowId: 0 };
+    }
+    if (sql.includes('UPDATE facility_selection')) {
+      const [authzVersion, selectedFacilityId, revision, updatedAt, companyId, principalId, expectedRevision] = params;
+      if (!this.facilitySelection || this.facilitySelection.company_id !== companyId
+        || this.facilitySelection.principal_id !== principalId
+        || this.facilitySelection.revision !== expectedRevision) {
+        return { changes: 0, lastInsertRowId: 0 };
+      }
+      this.facilitySelection = {
+        ...this.facilitySelection,
+        authz_version: authzVersion,
+        facility_id: selectedFacilityId,
+        revision,
+        updated_at: updatedAt,
+      };
+      return { changes: 1, lastInsertRowId: 0 };
+    }
     if (sql.includes('INSERT INTO work_item')) {
       this.workSyncState = params[6];
       this.workQuarantineReason = params[7];
@@ -454,19 +500,23 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }
     return { changes: 1, lastInsertRowId: 0 };
   }
-  async getFirstAsync<T>(sql: string) {
+  async getFirstAsync<T>(sql: string, ...params: any[]) {
+    if (sql.includes('FROM facility_selection')) return this.facilitySelection as T | null;
     if (sql.includes('FROM runtime_bootstrap_cache')) return this.bootstrapCacheFixture as T | null;
     if (this.authorizationFixture && sql.includes('FROM authorization_snapshot')) {
       return {
-        snapshot_json: JSON.stringify(me.principal),
-        trusted_issued_at: me.principal.issuedAt,
+        authz_version: this.authorizationPrincipal.authzVersion,
+        snapshot_json: JSON.stringify(this.authorizationPrincipal),
+        trusted_issued_at: this.authorizationPrincipal.issuedAt,
         received_monotonic_ms: 0,
-        account_access_mode: 'FULL',
+        account_access_mode: this.authorizationMode,
         account_access_revision: this.authorizationRevision,
       } as T;
     }
     if (this.authorizationFixture && sql.includes('FROM offline_lease')) {
-      const lease = this.leaseFixture;
+      if (this.unavailableLeaseFacilities.has(params[2])) return null;
+      const requestedFacilityId = params.find((value) => this.leaseFixtures.has(value));
+      const lease = requestedFacilityId ? this.leaseFixtures.get(requestedFacilityId)! : this.leaseFixture;
       return {
         lease_id: lease.leaseId,
         company_id: lease.companyId,
@@ -508,6 +558,10 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       await deferred.release;
     }
     const snapshot = {
+      authorizationFixture: this.authorizationFixture,
+      authorizationPrincipal: { ...this.authorizationPrincipal },
+      authorizationRevision: this.authorizationRevision,
+      authorizationMode: this.authorizationMode,
       workPayload: this.workPayload,
       workSyncState: this.workSyncState,
       workQuarantineReason: this.workQuarantineReason,
@@ -515,6 +569,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       evidenceRetryState: this.evidenceRetryState,
       workStageState: this.workStageState,
       bootstrapCacheFixture: this.bootstrapCacheFixture && { ...this.bootstrapCacheFixture },
+      facilitySelection: this.facilitySelection && { ...this.facilitySelection },
     };
     try {
       await task(this);
@@ -697,6 +752,100 @@ function armEvidenceRuntime(
     signer: { destroy: jest.fn() },
   });
   return vault;
+}
+
+const facilityBId = '00000000-0000-4000-8000-000000000006';
+const facilityBLeaseId = '00000000-0000-4000-8000-000000000007';
+const facilityB = {
+  id: facilityBId,
+  name: 'Hangar B',
+  manifest: {
+    ...me.facilities[0]!.manifest,
+    facilityId: facilityBId,
+    sector: 'AVIATION' as const,
+    terminology: { asset: 'Aircraft component' },
+  },
+};
+const facilityBLease = {
+  ...bootstrap.leases[0]!.lease,
+  leaseId: facilityBLeaseId,
+  facilityId: facilityBId,
+};
+const multiFacilityBootstrap = {
+  ...bootstrap,
+  principal: {
+    ...bootstrap.principal,
+    assignedFacilityIds: [ids.facilityId, facilityBId],
+  },
+  facilities: [bootstrap.facilities[0]!, facilityB],
+  leases: [
+    bootstrap.leases[0]!,
+    {
+      ...bootstrap.leases[0]!,
+      lease: facilityBLease,
+    },
+  ],
+};
+
+function armFacilitySwitchRuntime(input: {
+  database?: RuntimeEvidenceDatabase;
+  queryCleaner?: () => Promise<void>;
+} = {}) {
+  const database = input.database ?? new RuntimeEvidenceDatabase();
+  database.authorizationFixture = true;
+  database.authorizationPrincipal = multiFacilityBootstrap.principal;
+  database.leaseFixtures.set(ids.facilityId, bootstrap.leases[0]!.lease);
+  database.leaseFixtures.set(facilityBId, facilityBLease);
+  database.facilitySelection = {
+    company_id: ids.companyId,
+    principal_id: ids.principalId,
+    authz_version: 7,
+    facility_id: ids.facilityId,
+    revision: 1,
+    updated_at: '2026-08-27T09:00:00.000Z',
+  };
+  const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+  const vault = {
+    database,
+    databaseName: 'neryth-facility-switch.db',
+    vaultId: '10000000-0000-4000-8000-000000000001',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  };
+  const session = {
+    currentState: () => 'AUTHENTICATED',
+    currentAccessToken: () => 'access-token',
+    currentAccountAccess: () => fullAccess,
+    currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+  };
+  const signer = { destroy: jest.fn() };
+  Object.assign(runtime as unknown as Record<string, unknown>, {
+    snapshot: readySnapshot(runtime, {
+      principal: multiFacilityBootstrap.principal,
+      activeFacility: bootstrap.facilities[0],
+      facilitySelection: {
+        status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 1,
+      },
+    }),
+    vault,
+    bootstrap: multiFacilityBootstrap,
+    session,
+    api: {},
+    loginDeviceId: ids.deviceId,
+    authorization: {
+      principal: multiFacilityBootstrap.principal,
+      lease: bootstrap.leases[0]!.lease,
+      leaseToken: 'signed-lease',
+      deviceId: ids.deviceId,
+      clock: { permits: () => true },
+      killSwitches: bootstrap.killSwitches,
+    },
+    signer,
+    syncEngine: { drainReady: jest.fn() },
+  });
+  const queryCleaner = jest.fn(input.queryCleaner ?? (async () => undefined));
+  runtime.registerQueryScopeCleaner(queryCleaner);
+  return { database, queryCleaner, runtime, session, signer, vault };
 }
 
 describe('production mobile runtime cold start', () => {
@@ -1643,7 +1792,8 @@ describe('production mobile runtime cold start', () => {
     await Promise.all([firstStart, concurrentStart]);
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'LOCKED', online: true, principal: { companyId: ids.companyId, principalId: ids.principalId },
-      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      activeFacility: null,
+      facilitySelection: { status: 'UNAVAILABLE', selectedFacilityId: null },
     });
     expect(fixture.writes).toEqual([{ key: ACTIVE_REFRESH_TOKEN_KEY, value: 'refresh-rotated' }]);
     expect(JSON.stringify(fixture.writes)).not.toContain('access-rotated');
@@ -1843,6 +1993,13 @@ describe('production mobile runtime cold start', () => {
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
     ]);
     const fixture = dependencies({ secrets });
+    const provisionedSigner = await DeviceSigningKey.loadOrCreate({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      secretStore: fixture.dependencies.secretStore,
+      allowCreate: true,
+    });
+    provisionedSigner.destroy();
     const lock = jest.fn(async () => undefined);
     fixture.dependencies.openVault.mockResolvedValue({
       database: new RuntimeEvidenceDatabase(),
@@ -1947,6 +2104,13 @@ describe('production mobile runtime cold start', () => {
     let authorityGate: ReturnType<RuntimeEvidenceDatabase['deferNextTransaction']> | null = null;
     const runtimeDependencies = dependencies({ secrets }).dependencies;
     const secretStore = runtimeDependencies.secretStore;
+    const provisionedSigner = await DeviceSigningKey.loadOrCreate({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      secretStore,
+      allowCreate: true,
+    });
+    provisionedSigner.destroy();
     const refresh = jest.fn(async () => {
       refreshCalls += 1;
       if (refreshCalls === 1) {
@@ -2016,7 +2180,7 @@ describe('production mobile runtime cold start', () => {
     expect(lockSecond).not.toHaveBeenCalled();
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'READY', accountAccess, accountAccessRevision: revision,
-      writeAuthority: 'FROZEN',
+      writeAuthority: accountAccess.mode === 'FULL' ? 'FULL' : 'FROZEN',
     });
     unsubscribe();
     consoleError.mockRestore();
@@ -3542,14 +3706,7 @@ describe('production mobile runtime cold start', () => {
       allowCreate: true,
     });
     provisionedSigner.destroy();
-    const database: SqlDatabase = {
-      execAsync: async () => undefined,
-      runAsync: async () => ({ changes: 1, lastInsertRowId: 0 }),
-      getFirstAsync: async () => null,
-      getAllAsync: async () => [],
-      withExclusiveTransactionAsync: async (task) => task(database),
-      closeAsync: async () => undefined,
-    };
+    const database = new RuntimeEvidenceDatabase();
     fixture.dependencies.openVault.mockImplementation(async ({ slot }: { slot: string }) => {
       if (slot === slotB) throw new VaultError('VAULT_SCOPE_MISMATCH', 'Different principal');
       return {
@@ -4659,5 +4816,158 @@ describe('production mobile runtime cold start', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('does not silently choose the first facility when current authority assigns more than one', async () => {
+    const armed = armFacilitySwitchRuntime();
+    armed.database.facilitySelection = null;
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+      }),
+    });
+
+    await expect((armed.runtime as unknown as {
+      resolveActiveFacility(): Promise<boolean>;
+    }).resolveActiveFacility()).resolves.toBe(false);
+
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'FACILITY_SELECTION_REQUIRED',
+      activeFacility: null,
+      writeAuthority: 'FROZEN',
+      facilitySelection: { status: 'REQUIRED', selectedFacilityId: null },
+    });
+    expect(armed.database.facilitySelection).toBeNull();
+  });
+
+  it('single-flights the same facility target, rejects a different target as busy, and publishes B atomically', async () => {
+    let releaseCleaner!: () => void;
+    let cleanerStarted!: () => void;
+    const cleanerStartedPromise = new Promise<void>((resolve) => { cleanerStarted = resolve; });
+    const cleanerRelease = new Promise<void>((resolve) => { releaseCleaner = resolve; });
+    const armed = armFacilitySwitchRuntime({
+      queryCleaner: async () => { cleanerStarted(); await cleanerRelease; },
+    });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+
+    const first = armed.runtime.switchFacility(facilityBId);
+    const same = armed.runtime.switchFacility(facilityBId);
+    expect(same).toBe(first);
+    await expect(armed.runtime.switchFacility(ids.facilityId)).rejects.toThrow('MOBILE_FACILITY_SWITCH_BUSY');
+    await cleanerStartedPromise;
+
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      activeFacility: { id: ids.facilityId },
+      facilitySelection: { status: 'VERIFYING', pendingFacilityId: facilityBId },
+      writeAuthority: 'VERIFYING',
+    });
+    expect(armed.database.runs.some(({ sql }) => sql.includes('UPDATE facility_selection'))).toBe(false);
+
+    releaseCleaner();
+    await expect(first).resolves.toEqual({
+      outcome: 'SWITCHED', previousFacilityId: ids.facilityId, facilityId: facilityBId, revision: 2,
+    });
+    expect(armed.queryCleaner).toHaveBeenCalledTimes(1);
+    expect(armed.database.facilitySelection).toMatchObject({ facility_id: facilityBId, revision: 2 });
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'READY',
+      activeFacility: { id: facilityBId, name: 'Hangar B' },
+      facilitySelection: { status: 'SELECTED', selectedFacilityId: facilityBId, revision: 2 },
+      writeAuthority: 'FULL',
+    });
+    expect(observed.some((snapshot) => snapshot.activeFacility?.id === facilityBId
+      && snapshot.facilitySelection.status !== 'SELECTED')).toBe(false);
+  });
+
+  it.each(['target authorization', 'query cleanup', 'selection CAS'] as const)(
+    'restores the prior facility runtime after a %s failure',
+    async (failure) => {
+      const database = new RuntimeEvidenceDatabase();
+      const armed = armFacilitySwitchRuntime({
+        database,
+        ...(failure === 'query cleanup'
+          ? { queryCleaner: async () => { throw new Error('SIMULATED_QUERY_CLEANUP_FAILURE'); } }
+          : {}),
+      });
+      const draft = pendingEvidenceDraft();
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...armed.runtime.getSnapshot(), cachedWork: draft, draft },
+      });
+      if (failure === 'target authorization') database.unavailableLeaseFacilities.add(facilityBId);
+      if (failure === 'selection CAS') database.facilitySelectionFail = true;
+
+      await expect(armed.runtime.switchFacility(facilityBId)).rejects.toThrow();
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        activeFacility: { id: ids.facilityId },
+        facilitySelection: { status: 'SELECTED', selectedFacilityId: ids.facilityId, revision: 1 },
+        cachedWork: { facilityId: ids.facilityId },
+        draft: { facilityId: ids.facilityId },
+        writeAuthority: 'FULL',
+      });
+      expect(database.facilitySelection).toMatchObject({ facility_id: ids.facilityId, revision: 1 });
+    },
+  );
+
+  it('never restores the old view over a newer revoke while target verification is in flight', async () => {
+    let releaseCleaner!: () => void;
+    let cleanerStarted!: () => void;
+    const cleanerStartedPromise = new Promise<void>((resolve) => { cleanerStarted = resolve; });
+    const cleanerRelease = new Promise<void>((resolve) => { releaseCleaner = resolve; });
+    const armed = armFacilitySwitchRuntime({
+      queryCleaner: async () => { cleanerStarted(); await cleanerRelease; },
+    });
+    const switching = armed.runtime.switchFacility(facilityBId);
+    await cleanerStartedPromise;
+    (armed.runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap: {
+        ...multiFacilityBootstrap,
+        principal: { ...multiFacilityBootstrap.principal, assignedFacilityIds: [ids.facilityId], authzVersion: 8 },
+      },
+    });
+    (armed.runtime as unknown as { publish(value: unknown): void }).publish({
+      phase: 'STALE_AUTHORIZATION', activeFacility: null, cachedWork: null, draft: null,
+      writeAuthority: 'FROZEN', errorCode: 'MOBILE_AUTHORIZATION_CHANGED',
+    });
+    releaseCleaner();
+
+    await expect(switching).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION', activeFacility: null, writeAuthority: 'FROZEN',
+    });
+    expect(armed.database.facilitySelection).toMatchObject({ facility_id: ids.facilityId, revision: 1 });
+  });
+
+  it('does not publish or restore stale state when authority changes during the selection transaction', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const transaction = database.deferNextTransaction();
+    const armed = armFacilitySwitchRuntime({ database });
+    const switching = armed.runtime.switchFacility(facilityBId);
+    await transaction.started;
+    (armed.runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap: {
+        ...multiFacilityBootstrap,
+        principal: { ...multiFacilityBootstrap.principal, assignedFacilityIds: [ids.facilityId], authzVersion: 8 },
+      },
+    });
+    (armed.runtime as unknown as { publish(value: unknown): void }).publish({
+      phase: 'STALE_AUTHORIZATION', activeFacility: null, cachedWork: null, draft: null,
+      writeAuthority: 'FROZEN', errorCode: 'MOBILE_AUTHORIZATION_CHANGED',
+    });
+    transaction.release();
+
+    await expect(switching).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(armed.runtime.getSnapshot()).toMatchObject({ phase: 'STALE_AUTHORIZATION', activeFacility: null });
+    expect(database.facilitySelection).toMatchObject({
+      authz_version: 7, facility_id: facilityBId, revision: 2,
+    });
   });
 });

@@ -95,12 +95,19 @@ import {
   type OfflineDenyReason,
 } from './sessionLocator';
 import type {
+  FacilitySelectionState,
+  FacilitySwitchReceipt,
   MobilePrivacyStatusSession,
   MobileLogoutPresentation,
   MobileLogoutPresentationStep,
   MobileRuntimeAccountAuthority,
   ReturnTypeOfBootstrap,
 } from './types';
+import {
+  commitFacilitySelection,
+  readFacilitySelection,
+  resolveFacilitySelection,
+} from './facilitySelection';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from './fieldOperations';
 
 export type MobileRuntimePhase =
@@ -116,6 +123,7 @@ export type MobileRuntimePhase =
   | 'READY'
   | 'OFFLINE_READY'
   | 'OFFLINE_NO_CACHE'
+  | 'FACILITY_SELECTION_REQUIRED'
   | 'ASSIGNED_WORK_UNAVAILABLE'
   | 'ACCESS_DISABLED'
   | 'ACCOUNT_ACTION_REQUIRED'
@@ -129,6 +137,7 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   online: boolean;
   principal: MobilePrincipalSnapshot | null;
   activeFacility: { id: string; name: string; manifest?: FacilityCapabilityManifest } | null;
+  facilitySelection: FacilitySelectionState;
   cachedWork: CachedAssignedWork | null;
   draft: WorkExecutionDraft | null;
   lastSuccessfulSync: string | null;
@@ -169,6 +178,9 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   online: true,
   principal: null,
   activeFacility: null,
+  facilitySelection: {
+    status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+  },
   cachedWork: null,
   draft: null,
   lastSuccessfulSync: null,
@@ -399,6 +411,10 @@ export class ProductionMobileRuntime {
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private loginDeviceId: string | null = null;
   private queryScopeCleaner: () => Promise<void> | void = () => undefined;
+  private facilitySwitchFlight: Readonly<{
+    facilityId: string;
+    flight: Promise<FacilitySwitchReceipt>;
+  }> | null = null;
   readonly field: MobileFieldOperationsRuntime;
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
@@ -1078,6 +1094,8 @@ export class ProductionMobileRuntime {
       });
       return;
     }
+    if (!await this.resolveActiveFacility(generation)) return;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     await this.configureUnlockedRuntime(generation);
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     await this.hydrateWork(this.snapshot.online);
@@ -1468,14 +1486,14 @@ export class ProductionMobileRuntime {
         authenticatedAt: this.wallNow(),
         authenticatedAtMonotonic: this.monotonicNow(),
       };
-      const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
-        ?? bootstrap.facilities[0]
-        ?? null;
       this.publish({
         phase: 'LOCKED',
         online: true,
         principal: bootstrap.principal,
-        activeFacility: facility ? { id: facility.id, name: facility.name, manifest: facility.manifest } : null,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
         cachedWork: null,
         draft: null,
         lastSuccessfulSync: null,
@@ -1544,9 +1562,13 @@ export class ProductionMobileRuntime {
   }
 
   private publishIdentity(bootstrap: ReturnTypeOfBootstrap): void {
-    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
-      ?? bootstrap.facilities[0]
-      ?? null;
+    const selectedFacilityId = this.snapshot.facilitySelection.status === 'SELECTED'
+      ? this.snapshot.facilitySelection.selectedFacilityId
+      : null;
+    const facility = selectedFacilityId
+      ? bootstrap.facilities.find((entry) => entry.id === selectedFacilityId
+        && bootstrap.principal.assignedFacilityIds.includes(entry.id)) ?? null
+      : null;
     this.publish({
       principal: bootstrap.principal,
       activeFacility: facility ? { id: facility.id, name: facility.name, manifest: facility.manifest } : null,
@@ -1570,19 +1592,266 @@ export class ProductionMobileRuntime {
     };
   }
 
-  async setActiveFacility(facilityId: string): Promise<void> {
+  private async resolveActiveFacility(expectedGeneration = this.runtimeGeneration): Promise<boolean> {
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    if (!vault || !bootstrap || !this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+    const principal = bootstrap.principal;
+    const resolution = await resolveFacilitySelection({
+      database: vault.database,
+      companyId: principal.companyId,
+      principalId: principal.principalId,
+      authzVersion: principal.authzVersion,
+      assignedFacilityIds: principal.assignedFacilityIds,
+      availableFacilityIds: bootstrap.facilities.map(({ id }) => id),
+      now: () => new Date(this.wallNow()).toISOString(),
+    });
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+    if (resolution.status === 'UNAVAILABLE') {
+      this.authorization = null;
+      this.syncEngine = null;
+      this.signer?.destroy();
+      this.signer = null;
+      this.publish({
+        phase: 'STALE_AUTHORIZATION',
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+        cachedWork: null,
+        draft: null,
+        writeAuthority: 'FROZEN',
+        errorCode: 'MOBILE_NO_FACILITY_ACCESS',
+      });
+      return false;
+    }
+    if (resolution.status === 'REQUIRED') {
+      this.authorization = null;
+      this.syncEngine = null;
+      this.signer?.destroy();
+      this.signer = null;
+      this.publish({
+        phase: 'FACILITY_SELECTION_REQUIRED',
+        activeFacility: null,
+        facilitySelection: {
+          status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null,
+          revision: resolution.revision,
+        },
+        cachedWork: null,
+        draft: null,
+        writeAuthority: 'FROZEN',
+        errorCode: null,
+      });
+      return false;
+    }
+    const facility = bootstrap.facilities.find((entry) => entry.id === resolution.facilityId
+      && principal.assignedFacilityIds.includes(entry.id));
+    if (!facility) throw new Error('MOBILE_FACILITY_SELECTION_AUTHORITY_STALE');
+    this.publish({
+      activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest },
+      facilitySelection: {
+        status: 'SELECTED', selectedFacilityId: facility.id, pendingFacilityId: null,
+        revision: resolution.revision,
+      },
+    });
+    return true;
+  }
+
+  switchFacility(facilityId: string): Promise<FacilitySwitchReceipt> {
+    const activeFlight = this.facilitySwitchFlight;
+    if (activeFlight) {
+      if (activeFlight.facilityId === facilityId) return activeFlight.flight;
+      return Promise.reject(new Error('MOBILE_FACILITY_SWITCH_BUSY'));
+    }
+    const selected = this.snapshot.facilitySelection;
+    if (selected.status === 'SELECTED' && selected.selectedFacilityId === facilityId) {
+      return Promise.resolve(Object.freeze({
+        outcome: 'UNCHANGED',
+        previousFacilityId: facilityId,
+        facilityId,
+        revision: selected.revision,
+      }));
+    }
+    const operation = this.executeFacilitySwitch(facilityId);
+    let tracked!: Promise<FacilitySwitchReceipt>;
+    tracked = operation.finally(() => {
+      if (this.facilitySwitchFlight?.flight === tracked) this.facilitySwitchFlight = null;
+    });
+    this.facilitySwitchFlight = Object.freeze({ facilityId, flight: tracked });
+    return tracked;
+  }
+
+  private async executeFacilitySwitch(facilityId: string): Promise<FacilitySwitchReceipt> {
     if (this.logoutFenced || !this.bootstrap || !this.vault) throw new Error('MOBILE_VAULT_LOCKED');
-    const facility = this.bootstrap.facilities.find((entry) => entry.id === facilityId);
-    if (!facility || !this.bootstrap.principal.assignedFacilityIds.includes(facility.id)) {
+    const bootstrap = this.bootstrap;
+    const vault = this.vault;
+    const session = this.session;
+    const principal = bootstrap.principal;
+    const facility = bootstrap.facilities.find((entry) => entry.id === facilityId);
+    if (!facility || !principal.assignedFacilityIds.includes(facility.id)) {
       throw new Error('MOBILE_FACILITY_NOT_AUTHORIZED');
     }
-    this.publish({ activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest }, cachedWork: null, draft: null });
+    const previousSnapshot = this.snapshot;
+    const previousAuthorization = this.authorization;
+    const previousSigner = this.signer;
+    const clearQueryScope = this.queryScopeCleaner;
+    const previousFacilityId = previousSnapshot.activeFacility?.id ?? null;
     this.stopSyncProgress();
-    const generation = this.fenceWriteRuntime();
-    await this.configureUnlockedRuntime(generation);
-    if (!this.isRuntimeGenerationCurrent(generation)) return;
-    await this.hydrateWork(this.snapshot.online);
-    this.scheduleSyncProgress();
+    this.clearEvidenceRetryTimers();
+    const generation = ++this.runtimeGeneration;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.publish({
+      facilitySelection: {
+        status: 'SWITCHING', selectedFacilityId: previousFacilityId, pendingFacilityId: facility.id,
+        revision: previousSnapshot.facilitySelection.revision,
+      },
+      writeAuthority: 'VERIFYING',
+      errorCode: null,
+    });
+    let stagedSigner: DeviceSigningKey | null = previousSigner;
+    let ownsStagedSigner = false;
+    try {
+      const deviceId = this.loginDeviceId ?? bootstrap.leases[0]?.lease.deviceId ?? null;
+      let stagedAuthorization: MobileOfflineAuthorizationContext | null = null;
+      if (bootstrap.accountAccess.mode === 'FULL') {
+        if (!deviceId) throw new Error('MOBILE_FACILITY_TARGET_AUTHORIZATION_UNAVAILABLE');
+        try {
+          stagedAuthorization = await loadOfflineAuthorizationContext({
+            database: vault.database,
+            companyId: principal.companyId,
+            principalId: principal.principalId,
+            facilityId: facility.id,
+            deviceId,
+            killSwitches: bootstrap.killSwitches,
+            monotonicNow: this.monotonicNow,
+            wallNow: this.wallNow,
+          });
+        } catch {
+          throw new Error('MOBILE_FACILITY_TARGET_AUTHORIZATION_UNAVAILABLE');
+        }
+        if (!stagedSigner) {
+          stagedSigner = await DeviceSigningKey.loadOrCreate({
+            companyId: principal.companyId,
+            principalId: principal.principalId,
+            secretStore: this.secrets,
+            allowCreate: false,
+          });
+          ownsStagedSigner = true;
+        }
+      }
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      const stagedView = await this.loadFacilityView(vault, bootstrap, facility.id, this.snapshot.online);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      const persisted = await readFacilitySelection({
+        database: vault.database,
+        companyId: principal.companyId,
+        principalId: principal.principalId,
+        authzVersion: principal.authzVersion,
+      });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      this.publish({
+        facilitySelection: {
+          status: 'VERIFYING', selectedFacilityId: previousFacilityId, pendingFacilityId: facility.id,
+          revision: persisted?.revision ?? null,
+        },
+      });
+      await clearQueryScope();
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      const committed = await commitFacilitySelection({
+        database: vault.database,
+        companyId: principal.companyId,
+        principalId: principal.principalId,
+        authzVersion: principal.authzVersion,
+        facilityId: facility.id,
+        assignedFacilityIds: principal.assignedFacilityIds,
+        expectedRevision: persisted?.revision ?? null,
+        now: () => new Date(this.wallNow()).toISOString(),
+      });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+
+      this.authorization = stagedAuthorization;
+      this.signer = stagedSigner;
+      this.syncEngine = bootstrap.accountAccess.mode === 'FULL' && stagedAuthorization
+        ? this.createSyncEngine(generation, vault, session)
+        : null;
+      ownsStagedSigner = false;
+      this.publish({
+        activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: facility.id, pendingFacilityId: null,
+          revision: committed.revision,
+        },
+        cachedWork: stagedView.cachedWork,
+        draft: stagedView.draft,
+        phase: stagedView.phase,
+        writeAuthority: bootstrap.accountAccess.mode === 'FULL' ? 'FULL' : 'FROZEN',
+        errorCode: stagedView.errorCode,
+      });
+      if (bootstrap.accountAccess.mode === 'FULL') this.scheduleSyncProgress();
+      return Object.freeze({
+        outcome: 'SWITCHED', previousFacilityId, facilityId: facility.id, revision: committed.revision,
+      });
+    } catch (error) {
+      if (ownsStagedSigner) stagedSigner?.destroy();
+      if (this.isRuntimeGenerationCurrent(generation, vault, session) && this.bootstrap === bootstrap) {
+        this.authorization = previousAuthorization;
+        this.signer = previousSigner;
+        this.syncEngine = previousAuthorization && previousSigner
+          ? this.createSyncEngine(generation, vault, session)
+          : null;
+        this.publish(previousSnapshot);
+        if (previousSnapshot.writeAuthority === 'FULL') this.scheduleSyncProgress();
+      }
+      throw error;
+    }
+  }
+
+  private createSyncEngine(
+    expectedGeneration: number,
+    vault: PrincipalVaultSession,
+    session: MemoryAccessSession | null,
+  ): MobileSyncEngine | null {
+    if (!this.api) return null;
+    return new MobileSyncEngine(
+      vault.database,
+      this.api,
+      async (batch) => {
+        const currentBootstrap = this.bootstrap;
+        const currentVault = this.vault;
+        if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+          || !currentBootstrap || !currentVault
+          || batch.companyId !== currentBootstrap.principal.companyId
+          || batch.principalId !== currentBootstrap.principal.principalId
+          || batch.authzVersion !== currentBootstrap.principal.authzVersion
+          || !currentBootstrap.principal.assignedFacilityIds.includes(batch.facilityId)) {
+          throw new Error('OFFLINE_AUTHORIZATION_SCOPE_MISMATCH');
+        }
+        return loadOfflineAuthorizationContext({
+          database: currentVault.database,
+          companyId: batch.companyId,
+          principalId: batch.principalId,
+          facilityId: batch.facilityId,
+          deviceId: batch.deviceId,
+          leaseToken: batch.offlineLeaseToken,
+          killSwitches: currentBootstrap.killSwitches,
+          monotonicNow: this.monotonicNow,
+          wallNow: this.wallNow,
+        });
+      },
+      this.wallNow,
+    );
   }
 
   availableFacilities(): readonly { id: string; name: string; manifest: FacilityCapabilityManifest }[] {
@@ -1800,6 +2069,15 @@ export class ProductionMobileRuntime {
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
+      const facilitySelected = await this.resolveActiveFacility(generation);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      if (!facilitySelected) {
+        this.biometricVault?.clearPasswordFallback();
+        openedVault = null;
+        return vault;
+      }
       await this.configureUnlockedRuntime(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
@@ -1917,8 +2195,16 @@ export class ProductionMobileRuntime {
       this.publish({ writeAuthority: 'FROZEN', errorCode: 'MOBILE_ACCOUNT_AUTHORITY_MISMATCH' });
       return;
     }
-    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
-      ?? bootstrap.facilities[0];
+    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id
+      && principal.assignedFacilityIds.includes(entry.id));
+    if (!facility) {
+      this.authorization = null;
+      this.syncEngine = null;
+      this.signer?.destroy();
+      this.signer = null;
+      this.publish({ writeAuthority: 'FROZEN' });
+      return;
+    }
     const deviceId = this.loginDeviceId ?? bootstrap.leases[0]?.lease.deviceId;
     if (facility && deviceId) {
       try {
@@ -1954,34 +2240,7 @@ export class ProductionMobileRuntime {
     this.signer?.destroy();
     this.signer = loadedSigner;
     if (this.api && this.authorization) {
-      this.syncEngine = new MobileSyncEngine(
-        vault.database,
-        this.api,
-        async (batch) => {
-          const currentBootstrap = this.bootstrap;
-          const currentVault = this.vault;
-          if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
-            || !currentBootstrap || !currentVault
-            || batch.companyId !== currentBootstrap.principal.companyId
-            || batch.principalId !== currentBootstrap.principal.principalId
-            || batch.authzVersion !== currentBootstrap.principal.authzVersion
-            || !currentBootstrap.principal.assignedFacilityIds.includes(batch.facilityId)) {
-            throw new Error('OFFLINE_AUTHORIZATION_SCOPE_MISMATCH');
-          }
-          return loadOfflineAuthorizationContext({
-            database: currentVault.database,
-            companyId: batch.companyId,
-            principalId: batch.principalId,
-            facilityId: batch.facilityId,
-            deviceId: batch.deviceId,
-            leaseToken: batch.offlineLeaseToken,
-            killSwitches: currentBootstrap.killSwitches,
-            monotonicNow: this.monotonicNow,
-            wallNow: this.wallNow,
-          });
-        },
-        this.wallNow,
-      );
+      this.syncEngine = this.createSyncEngine(expectedGeneration, vault, session);
       if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
         this.syncEngine = null;
         this.signer?.destroy();
@@ -2160,6 +2419,7 @@ export class ProductionMobileRuntime {
 
   resumeOnline(): Promise<void> {
     if (this.logoutFenced || this.refreshTerminalLatched) return Promise.resolve();
+    if (this.facilitySwitchFlight) return this.facilitySwitchFlight.flight.then(() => undefined);
     if (this.onlineFlight) return this.onlineFlight;
     this.onlineFlight = this.executeOnline().finally(() => { this.onlineFlight = null; });
     return this.onlineFlight;
@@ -2182,6 +2442,8 @@ export class ProductionMobileRuntime {
         bootstrap: this.bootstrap,
         receivedMonotonicMs: this.monotonicNow(),
       });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (!await this.resolveActiveFacility(generation)) return;
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       await this.configureUnlockedRuntime(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
@@ -2276,19 +2538,44 @@ export class ProductionMobileRuntime {
     const bootstrap = this.bootstrap;
     const session = this.session;
     const generation = this.runtimeGeneration;
-    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
-      ?? bootstrap.facilities[0];
+    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id
+      && bootstrap.principal.assignedFacilityIds.includes(entry.id));
     if (!facility) {
-      this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_NO_FACILITY_ACCESS' });
+      const selectionRequired = bootstrap.facilities.length > 0;
+      this.publish({
+        phase: selectionRequired ? 'FACILITY_SELECTION_REQUIRED' : 'STALE_AUTHORIZATION',
+        activeFacility: null,
+        facilitySelection: {
+          status: selectionRequired ? 'REQUIRED' : 'UNAVAILABLE',
+          selectedFacilityId: null,
+          pendingFacilityId: null,
+          revision: this.snapshot.facilitySelection.revision,
+        },
+        cachedWork: null,
+        draft: null,
+        writeAuthority: 'FROZEN',
+        errorCode: selectionRequired ? null : 'MOBILE_NO_FACILITY_ACCESS',
+      });
       return;
     }
+    const view = await this.loadFacilityView(vault, bootstrap, facility.id, online, projectionUnavailable);
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    this.publish(view);
+  }
+
+  private async loadFacilityView(
+    vault: PrincipalVaultSession,
+    bootstrap: ReturnTypeOfBootstrap,
+    facilityId: string,
+    online: boolean,
+    projectionUnavailable = false,
+  ): Promise<Pick<MobileRuntimeSnapshot, 'cachedWork' | 'draft' | 'phase' | 'errorCode'>> {
     const work = await loadCachedAssignedWork({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
       principalId: bootstrap.principal.principalId,
-      facilityId: facility.id,
+      facilityId,
     });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     const cachedWork = work[0] ?? null;
     const draft = cachedWork ? await restoreWorkDraft({
       database: vault.database,
@@ -2297,8 +2584,7 @@ export class ProductionMobileRuntime {
       facilityId: cachedWork.facilityId,
       localId: cachedWork.localId,
     }) : null;
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-    this.publish({
+    return {
       cachedWork,
       draft: draft && 'status' in draft ? draft : null,
       phase: cachedWork
@@ -2309,7 +2595,7 @@ export class ProductionMobileRuntime {
       errorCode: cachedWork || (online && !projectionUnavailable)
         ? null
         : online ? 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' : 'OFFLINE_NO_CACHE',
-    });
+    };
   }
 
   private assertWorkMutationAuthorized(scope: {
