@@ -1,7 +1,8 @@
 import { UserRole } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import * as inventoryService from './inventoryService';
+import * as accountAuthorityService from './mobileAccountAuthorityService';
 import {
     applyMobileOperation,
     createMobileSyncProcessor,
@@ -17,6 +18,11 @@ const actor = { id: USER_ID, companyId: COMPANY_ID, name: 'Crew', role: UserRole
 vi.mock('./inventoryService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./inventoryService')>();
     return { ...actual, applyLinkedStockDelta: vi.fn() };
+});
+
+vi.mock('./mobileAccountAuthorityService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./mobileAccountAuthorityService')>();
+    return { ...actual, lockMobileAccountAuthority: vi.fn() };
 });
 
 function operation(operationType: string, payload: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
@@ -106,6 +112,56 @@ function authorizationUser(role: UserRole = UserRole.ADMIN) {
     };
 }
 
+function accountAuthority(
+    mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL',
+    role: UserRole = UserRole.ADMIN,
+) {
+    const user = authorizationUser(role);
+    return {
+        accountAccess: {
+            state: mode === 'FULL' ? 'ACTIVE' : mode === 'READ_ONLY' ? 'READ_ONLY_GRACE' : 'SUSPENDED',
+            mode,
+            dates: {},
+            support: {},
+            checkoutEnabled: false,
+        },
+        accountAccessRevision: 'f'.repeat(64),
+        databaseNow: new Date('2026-08-12T10:00:00.000Z'),
+        graphStatus: 'SCOPED',
+        principal: {
+            ...user,
+            company: {
+                id: COMPANY_ID,
+                isActive: true,
+                status: 'active',
+                subscriptionEndDate: null,
+                trialEndsAt: null,
+                suspendedAt: null,
+                subscriptionStartDate: new Date('2026-01-01T00:00:00.000Z'),
+                supportEmail: null,
+                supportUrl: null,
+                features: {},
+                updatedAt: new Date('2026-08-12T09:00:00.000Z'),
+                subscription: {
+                    id: 'subscription-id',
+                    companyId: COMPANY_ID,
+                    status: 'ACTIVE',
+                    source: 'ADMIN',
+                    trialStartedAt: null,
+                    trialEndsAt: null,
+                    readOnlyEndsAt: null,
+                    currentPeriodEnd: null,
+                    canceledAt: null,
+                    endedAt: null,
+                    version: 1,
+                    updatedAt: new Date('2026-08-12T09:00:00.000Z'),
+                },
+                selfServiceEnrollment: null,
+            },
+        },
+    };
+}
+
 function processorDatabase(options: { operationOverrides?: Record<string, unknown>; transactionError?: unknown; outstanding?: number } = {}) {
     const user = authorizationUser();
     const fingerprint = buildUserAuthorizationVersion(user);
@@ -116,7 +172,19 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
         availableAt: new Date('2026-08-12T09:00:00.000Z'),
         attemptCount: 1,
         batchOrder: 0,
-        batch: { deviceSessionId: 'session-id', authzFingerprint: fingerprint },
+        batch: {
+            id: 'batch-id',
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            deviceId: 'device-id',
+            deviceSessionId: 'session-id',
+            facilityId: FACILITY_ID,
+            protocolVersion: 2,
+            schemaVersion: 1,
+            authzFingerprint: fingerprint,
+            leaseId: '00000000-0000-4000-8000-000000000099',
+            status: 'ACCEPTED',
+        },
         ...options.operationOverrides,
     }) as ReturnType<typeof operation> & { attemptCount: number };
     const domain = domainDb({ status: 'OPEN' });
@@ -132,7 +200,14 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
             count: vi.fn().mockResolvedValue(options.outstanding ?? 0),
         },
         mobileSyncBatch: {
-            findFirst: vi.fn().mockResolvedValue({ id: 'batch-id', status: 'ACCEPTED' }),
+            findFirst: vi.fn().mockResolvedValue({
+                id: 'batch-id',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                deviceId: 'device-id',
+                facilityId: FACILITY_ID,
+                status: 'ACCEPTED',
+            }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         user: { findFirst: vi.fn().mockResolvedValue(user) },
@@ -152,7 +227,14 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
         activityLog: { create: vi.fn().mockResolvedValue({}) },
         mobileChangeEvent: { create: vi.fn().mockResolvedValue({}) },
         $executeRaw: vi.fn().mockResolvedValue(undefined),
-        $queryRaw: vi.fn().mockResolvedValue([{ id: ENTITY_ID, assignedToId: USER_ID, createdById: 'requester-id' }]),
+        $queryRaw: vi.fn(async (query: { strings?: readonly string[] }) => {
+            const sql = query.strings?.join(' ') ?? '';
+            if (sql.includes('FROM "mobile_devices"')) return [{ id: 'device-id' }];
+            if (sql.includes('FROM "facilities"')) return [{ id: FACILITY_ID }];
+            if (sql.includes('FROM "facility_assignments"')) return [{ id: 'assigned' }];
+            if (sql.includes("set_config('neryth.mobile_operation_id'")) return [{}];
+            return [{ id: ENTITY_ID, assignedToId: USER_ID, createdById: 'requester-id' }];
+        }),
         $transaction: vi.fn(),
     };
     db.$transaction.mockImplementation(async (work: unknown) => {
@@ -164,6 +246,11 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
 }
 
 describe('mobile durable-sync processor', () => {
+    beforeEach(() => {
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockReset();
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockResolvedValue(accountAuthority() as never);
+    });
+
     it('builds unambiguous advisory-lock keys across tenant, facility and entity boundaries', () => {
         const first = mobileEntitySerializationKey(operation('COMMENT_APPEND', { content: 'x' }, {
             companyId: 'tenant|a', facilityId: 'facility', entityId: 'entity|one\u0000tail',
@@ -287,8 +374,21 @@ describe('mobile durable-sync processor', () => {
     });
 
     it('quarantines a claimed operation when the facility is no longer active before any domain mutation', async () => {
+        const fingerprint = buildUserAuthorizationVersion(authorizationUser());
         const stale = operation('COMMENT_APPEND', { content: 'x' }, {
-            batch: { deviceSessionId: 'session-id', authzFingerprint: 'a'.repeat(64) },
+            batch: {
+                id: 'batch-id',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                deviceId: 'device-id',
+                deviceSessionId: 'session-id',
+                facilityId: FACILITY_ID,
+                protocolVersion: 2,
+                schemaVersion: 1,
+                authzFingerprint: fingerprint,
+                leaseId: '00000000-0000-4000-8000-000000000099',
+                status: 'ACCEPTED',
+            },
             deviceId: 'device-id',
         });
         const updateMany = vi.fn().mockResolvedValue({ count: 1 });
@@ -313,6 +413,12 @@ describe('mobile durable-sync processor', () => {
             activityLog: { create: vi.fn().mockResolvedValue({}) },
             workOrder: { findFirst: vi.fn() },
             $executeRaw: vi.fn().mockResolvedValue(undefined),
+            $queryRaw: vi.fn(async (query: { strings?: readonly string[] }) => {
+                const sql = query.strings?.join(' ') ?? '';
+                if (sql.includes('FROM "mobile_devices"')) return [{ id: 'device-id' }];
+                if (sql.includes('FROM "facilities"')) return [];
+                return [{ id: ENTITY_ID, assignedToId: USER_ID, createdById: 'requester-id' }];
+            }),
             $transaction: async (work: unknown) => {
                 if (typeof work !== 'function') throw new TypeError('transaction callback required');
                 return (work as (transaction: typeof db) => Promise<unknown>)(db);
@@ -324,9 +430,10 @@ describe('mobile durable-sync processor', () => {
             state: 'QUARANTINED',
             operationId: stale.id,
         });
-        expect(db.facility.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ id: FACILITY_ID, companyId: COMPANY_ID, isActive: true, deletedAt: null }),
+        expect(db.$queryRaw).toHaveBeenCalledWith(expect.objectContaining({
+            strings: expect.arrayContaining([expect.stringContaining('FROM "facilities"')]),
         }));
+        expect(db.facility.findFirst).not.toHaveBeenCalled();
         expect(db.workOrder.findFirst).not.toHaveBeenCalled();
         expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'QUARANTINED', errorCode: 'MOBILE_AUTHORIZATION_STALE' }),
@@ -351,10 +458,91 @@ describe('mobile durable-sync processor', () => {
         await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
             state: 'APPLIED', opId: state.stored.opId,
         });
-        expect(state.db.$queryRaw).toHaveBeenCalledOnce();
+        expect(state.db.$queryRaw).toHaveBeenCalledTimes(3);
         expect(state.db.mobileChangeEvent.create).toHaveBeenCalledTimes(3);
         expect(state.db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'APPLIED', serverVersion: expect.any(String) }),
+        }));
+    });
+
+    it('atomically quarantines every nonterminal operation and completes the batch when grace expires before an exact retry', async () => {
+        const state = processorDatabase({
+            operationOverrides: {
+                status: 'RETRYABLE',
+                availableAt: new Date('2026-08-12T09:59:00.000Z'),
+            },
+        });
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockResolvedValueOnce(
+            accountAuthority('READ_ONLY') as never,
+        );
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:30.000Z'),
+        });
+
+        await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
+            state: 'QUARANTINED', operationId: 'receipt-id',
+        });
+        expect(accountAuthorityService.lockMobileAccountAuthority).toHaveBeenCalledWith(
+            state.db,
+            { companyId: COMPANY_ID, principalId: USER_ID },
+        );
+        expect(state.db.mobileSyncOperation.updateMany).toHaveBeenCalledWith({
+            where: {
+                batchId: 'batch-id',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                deviceId: 'device-id',
+                facilityId: FACILITY_ID,
+                status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] },
+            },
+            data: {
+                status: 'QUARANTINED',
+                processedAt: new Date('2026-08-12T10:00:00.000Z'),
+                lockedAt: null,
+                lockToken: null,
+                retryAfterSeconds: null,
+                errorCode: 'MOBILE_ACCOUNT_READ_ONLY',
+                errorMessage: 'Mobile account is read only',
+            },
+        });
+        expect(state.db.mobileSyncBatch.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: 'batch-id',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                deviceId: 'device-id',
+                facilityId: FACILITY_ID,
+                status: { in: ['ACCEPTED', 'PROCESSING'] },
+            },
+            data: { status: 'COMPLETED', completedAt: new Date('2026-08-12T10:00:00.000Z') },
+        });
+        expect(state.db.$executeRaw).not.toHaveBeenCalled();
+        expect(state.db.$queryRaw).not.toHaveBeenCalled();
+        expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(state.db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed to a technical retry when central account authority is unavailable', async () => {
+        const state = processorDatabase();
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockRejectedValueOnce(
+            new Error('authority database unavailable'),
+        );
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+            random: () => 0,
+        });
+
+        await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
+            state: 'RETRYABLE', operationId: 'receipt-id',
+        });
+        expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(state.db.activityLog.create).not.toHaveBeenCalled();
+        expect(state.db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'RETRYABLE', errorCode: 'MOBILE_OPERATION_RETRYABLE' }),
         }));
     });
 
@@ -373,8 +561,10 @@ describe('mobile durable-sync processor', () => {
         await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
             state: 'APPLIED', opId: state.stored.opId,
         });
-        expect(state.db.$queryRaw).toHaveBeenCalledTimes(2);
-        const contextQuery = state.db.$queryRaw.mock.calls[1]?.[0] as { strings?: readonly string[]; values?: readonly unknown[] };
+        expect(state.db.$queryRaw).toHaveBeenCalledTimes(4);
+        const contextQuery = state.db.$queryRaw.mock.calls
+            .map((call) => call[0] as { strings?: readonly string[]; values?: readonly unknown[] })
+            .find((query) => query.strings?.join(' ').includes("set_config('neryth.mobile_operation_id'"))!;
         expect(contextQuery.strings?.join(' ')).toContain("set_config('neryth.mobile_operation_id'");
         expect(contextQuery.values).toContain('receipt-id');
         expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
@@ -409,5 +599,43 @@ describe('mobile durable-sync processor', () => {
         missing.db.mobileSyncBatch.findFirst.mockResolvedValue(null);
         const missingProcessor = createMobileSyncProcessor({ tenantDb: () => missing.db as never });
         await expect(missingProcessor.processBatch(COMPANY_ID, 'missing')).resolves.toEqual({ processed: 0, missing: true });
+    });
+
+    it('quarantines and finalizes a restricted batch before waking future domain retries', async () => {
+        const state = processorDatabase({ outstanding: 1 });
+        state.db.mobileSyncOperation.findMany.mockResolvedValueOnce([{
+            ...state.stored,
+            status: 'RETRYABLE',
+            availableAt: new Date('2026-08-13T10:00:00.000Z'),
+        }]);
+        vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockResolvedValueOnce(
+            accountAuthority('BLOCKED') as never,
+        );
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await expect(processor.processBatch(COMPANY_ID, 'batch-id')).resolves.toEqual({
+            processed: 0, outstanding: 0, restricted: true,
+        });
+        expect(state.db.mobileSyncOperation.findMany).not.toHaveBeenCalled();
+        expect(state.db.mobileSyncOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                batchId: 'batch-id',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                deviceId: 'device-id',
+                facilityId: FACILITY_ID,
+                status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] },
+            }),
+            data: expect.objectContaining({
+                status: 'QUARANTINED',
+                errorCode: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+            }),
+        }));
+        expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(state.db.activityLog.create).not.toHaveBeenCalled();
     });
 });

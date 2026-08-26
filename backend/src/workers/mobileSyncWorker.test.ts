@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
     createMobileAttachmentCleanupDependency,
     createMobileBatchRecoveryWhere,
+    createMobileCompanyDiscoveryWhere,
     createMobileSyncRecoveryRuntime,
     createRotatingCompanyDiscovery,
 } from './mobileSyncWorker';
@@ -140,6 +141,19 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
                         none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
                     },
                 },
+                {
+                    status: 'PROCESSING',
+                    operations: { some: { status: 'RETRYABLE' } },
+                },
+            ],
+        });
+    });
+
+    it('keeps tenants with unfinished mobile work discoverable after account access is restricted', () => {
+        expect(createMobileCompanyDiscoveryWhere()).toEqual({
+            OR: [
+                { isActive: true },
+                { mobileSyncBatches: { some: { status: { in: ['ACCEPTED', 'PROCESSING'] } } } },
             ],
         });
     });

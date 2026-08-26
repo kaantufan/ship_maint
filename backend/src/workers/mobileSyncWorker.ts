@@ -36,6 +36,12 @@ export function createMobileBatchRecoveryWhere(currentTime: Date): Prisma.Mobile
                     none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
                 },
             },
+            {
+                // A future retry still needs an account-policy preflight so a
+                // newly restricted account is quarantined without domain work.
+                status: 'PROCESSING',
+                operations: { some: { status: 'RETRYABLE' } },
+            },
         ],
     };
 }
@@ -174,9 +180,18 @@ export function createRotatingCompanyDiscovery(
     };
 }
 
-const discoverActiveMobileCompanies = createRotatingCompanyDiscovery((cursor, limit) => prisma.company.findMany({
+export function createMobileCompanyDiscoveryWhere(): Prisma.CompanyWhereInput {
+    return {
+        OR: [
+            { isActive: true },
+            { mobileSyncBatches: { some: { status: { in: ['ACCEPTED', 'PROCESSING'] } } } },
+        ],
+    };
+}
+
+const discoverRecoverableMobileCompanies = createRotatingCompanyDiscovery((cursor, limit) => prisma.company.findMany({
     where: {
-        isActive: true,
+        ...createMobileCompanyDiscoveryWhere(),
         ...(cursor ? { id: { gt: cursor } } : {}),
     },
     select: { id: true },
@@ -185,7 +200,7 @@ const discoverActiveMobileCompanies = createRotatingCompanyDiscovery((cursor, li
 }));
 
 const mobileSyncRecoveryRuntime = createMobileSyncRecoveryRuntime({
-    discoverCompanyIds: discoverActiveMobileCompanies,
+    discoverCompanyIds: discoverRecoverableMobileCompanies,
     reclaim: reclaimStaleMobileOperations,
     poll: pollDurableMobileBatches,
     cleanupAttachments: createMobileAttachmentCleanupDependency(mobileAttachmentService),
