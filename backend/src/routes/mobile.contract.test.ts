@@ -766,6 +766,19 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileFieldOperationsService, 'authorizeDeepLink').mockResolvedValue({} as never),
             vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
         ];
+        const readSpies = [
+            vi.spyOn(mobileFieldOperationsService, 'listRequests').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'getRequest').mockResolvedValue({} as never),
+            vi.spyOn(mobileSyncService, 'getMyWork').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'searchAssets').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'getAsset').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'getWorkOrder').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'getInbox').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'getOperationalProjection').mockResolvedValue({} as never),
+            vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({} as never),
+            vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'current').mockResolvedValue(null),
+        ];
         const baseUrl = await startMountedMobileRouter();
         const fixture = protocolMutationFixtures(2);
         const headers = authenticatedHeaders(2);
@@ -777,18 +790,63 @@ describe('mobile route contract', () => {
             ['POST', '/field/qr/authorize', fixture.qr],
             ['POST', '/deep-links/authorize', fixture.deepLink],
             ['POST', '/privacy/deletion-requests', fixture.deletion],
+            ['GET', `/field/requests?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/requests/${fixture.recordId}?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/my-work?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/assets?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/assets/${fixture.recordId}?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/work-orders/${fixture.recordId}?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/inbox?facilityId=${fixture.facilityId}`],
+            ['GET', `/field/operations?facilityId=${fixture.facilityId}`],
+            ['GET', '/sync/batches/11111111-1111-4111-8111-111111111111'],
+            ['GET', '/sync/changes'],
+            ['GET', '/privacy/deletion-requests/current'],
         ];
 
         for (const [method, routePath, body] of cases) {
             const result = await fetch(`${baseUrl}${routePath}`, {
                 method,
-                headers,
+                headers: routePath === '/sync/changes'
+                    ? { ...headers, 'x-neryth-facility-id': fixture.facilityId }
+                    : headers,
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
             expect(result.status, `${method} ${routePath}`).toBeLessThan(300);
         }
         expect(serviceSpies[0]).toHaveBeenCalledTimes(2);
         for (const serviceSpy of serviceSpies.slice(1)) expect(serviceSpy).toHaveBeenCalledOnce();
+        for (const readSpy of readSpies) expect(readSpy).toHaveBeenCalledOnce();
+    });
+
+    it('lets a protocol-v1 drain batch reach the read-only guard without weakening current-only precedence', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth('READ_ONLY'));
+        const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never);
+        const registerDevice = vi.spyOn(mobileAuthService, 'registerCurrentDevice').mockResolvedValue({} as never);
+        const baseUrl = await startMountedMobileRouter();
+        const headers = authenticatedHeaders(1);
+
+        const drainResult = await fetch(`${baseUrl}/sync/batches`, {
+            method: 'POST', headers, body: JSON.stringify(syncBatchRequest(1)),
+        });
+        expect(drainResult.status).toBe(403);
+        await expect(drainResult.json()).resolves.toEqual({
+            error: {
+                code: 'MOBILE_ACCOUNT_READ_ONLY',
+                message: 'Mobile account is read-only; changes are unavailable',
+            },
+        });
+        expect(authenticate).toHaveBeenCalledOnce();
+        expect(acceptBatch).not.toHaveBeenCalled();
+
+        const currentOnlyResult = await fetch(`${baseUrl}/devices`, {
+            method: 'POST', headers, body: '{}',
+        });
+        expect(currentOnlyResult.status).toBe(426);
+        await expect(currentOnlyResult.json()).resolves.toMatchObject({
+            error: { code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' },
+        });
+        expect(authenticate).toHaveBeenCalledOnce();
+        expect(registerDevice).not.toHaveBeenCalled();
     });
 
     it('binds every protocol-bearing request body to its header before service work over real HTTP', async () => {

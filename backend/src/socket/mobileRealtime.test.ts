@@ -228,6 +228,49 @@ describe('mobile realtime namespace', () => {
         expect(candidate.disconnect).not.toHaveBeenCalled();
     });
 
+    it('preserves account access at handshake and replaces it on refresh without retaining either token', async () => {
+        const h = harness();
+        const candidate = socket();
+
+        expect(await authenticate(h, candidate)).toHaveBeenCalledWith();
+        expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accessToken: '',
+            accountAccess: { state: 'ACTIVE', mode: 'FULL' },
+        });
+        const handshakeStored = JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth);
+        expect(handshakeStored).not.toContain('mobile-access-token');
+        expect(handshakeStored).not.toContain('a'.repeat(64));
+
+        await h.handlers.get('connection')!(candidate);
+        const refreshed = principal({
+            accessToken: 'rotated-mobile-access-token',
+            claims: { ...principal().claims, exp: Math.floor(Date.now() / 1_000) + 1_800 },
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        });
+        h.authService.authenticate.mockResolvedValueOnce(refreshed);
+        const ack = vi.fn();
+
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, ack);
+
+        expect(ack).toHaveBeenCalledWith({
+            ok: true,
+            expiresAt: new Date(refreshed.claims.exp * 1_000).toISOString(),
+        });
+        expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accessToken: '',
+            accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' },
+        });
+        const stored = JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth);
+        expect(stored).not.toContain('mobile-access-token');
+        expect(stored).not.toContain('rotated-mobile-access-token');
+        expect(stored).not.toContain('a'.repeat(64));
+        expect(candidate.disconnect).not.toHaveBeenCalled();
+    });
+
     it('returns canonical validation errors for malformed refresh and subscriptions', async () => {
         const h = harness();
         const candidate = socket();
