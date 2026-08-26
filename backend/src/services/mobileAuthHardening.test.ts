@@ -104,11 +104,11 @@ function readOnlyUser() {
     };
 }
 
-function accountAuthorityQuery(principal: unknown = eligibleUser()) {
+function accountAuthorityQuery(principal: unknown = eligibleUser(), databaseNow = NOW) {
     return vi.fn(async (query: unknown) => {
         const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
         return sql.includes('snapshot_clock AS MATERIALIZED')
-            ? [{ databaseNow: NOW, principal }]
+            ? [{ databaseNow, principal }]
             : [{ id: SUBSCRIPTION_ID }];
     });
 }
@@ -194,6 +194,93 @@ describe('mobile device hardening', () => {
             where: expect.objectContaining({ companyId: COMPANY_ID, userId: USER_ID, refreshGeneration: 1 }),
             data: expect.objectContaining({ refreshGeneration: 2, previousRefreshTokenHash: device.refreshTokenHash }),
         }));
+    });
+
+    it('rejects device refresh state already expired by the authoritative DB clock even while the JWT remains valid', async () => {
+        const appNow = new Date('2026-08-12T10:00:00.000Z');
+        const databaseNow = new Date('2026-08-12T10:00:02.000Z');
+        const currentUser = eligibleUser();
+        const authzVersion = buildUserAuthorizationVersion(currentUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '', refreshGeneration: 1, authzFingerprint: authzVersion,
+            refreshExpiresAt: new Date(databaseNow.getTime() - 1_000), isActive: true, revokedAt: null,
+        };
+        const findFirst = vi.fn(async (args: { where?: { refreshExpiresAt?: { gt?: Date } } }) => {
+            const cutoff = args.where?.refreshExpiresAt?.gt;
+            return cutoff && device.refreshExpiresAt > cutoff ? device : cutoff ? null : device;
+        });
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const activityCreate = vi.fn().mockResolvedValue({});
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst, updateMany },
+                mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: activityCreate },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                $queryRaw: accountAuthorityQuery(currentUser, databaseNow),
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => appNow });
+        const refreshTtlSeconds = 30 * 24 * 60 * 60;
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID,
+            deviceSessionId: SESSION_ID, authzVersion, refreshGeneration: 1,
+        }, Math.floor(appNow.getTime() / 1_000) - refreshTtlSeconds + 1);
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
+        expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ refreshExpiresAt: { gt: databaseNow } }),
+        }));
+        expect(updateMany).not.toHaveBeenCalled();
+        expect(activityCreate).not.toHaveBeenCalled();
+    });
+
+    it('fails the rotation CAS when device refresh state expires after lookup and records only the revocation audit', async () => {
+        const databaseNow = new Date('2026-08-12T10:00:00.000Z');
+        const currentUser = eligibleUser();
+        const authzVersion = buildUserAuthorizationVersion(currentUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '', refreshGeneration: 1, authzFingerprint: authzVersion,
+            refreshExpiresAt: new Date(databaseNow.getTime() + 1_000), isActive: true, revokedAt: null,
+        };
+        const updateMany = vi.fn(async (args: { where?: { refreshExpiresAt?: { gt?: Date } }; data?: { refreshGeneration?: number } }) => {
+            if (args.data?.refreshGeneration === 2) {
+                return args.where?.refreshExpiresAt?.gt ? { count: 0 } : { count: 1 };
+            }
+            return { count: 1 };
+        });
+        const activityCreate = vi.fn().mockResolvedValue({});
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst: vi.fn().mockResolvedValue(device), updateMany },
+                mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: activityCreate },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+                $queryRaw: accountAuthorityQuery(currentUser, databaseNow),
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => databaseNow });
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID,
+            deviceSessionId: SESSION_ID, authzVersion, refreshGeneration: 1,
+        }, Math.floor(databaseNow.getTime() / 1_000));
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_REFRESH_INVALID' });
+        expect(updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            where: expect.objectContaining({ refreshExpiresAt: { gt: databaseNow } }),
+            data: expect.objectContaining({ refreshGeneration: 2 }),
+        }));
+        expect(updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            data: expect.objectContaining({ isActive: false, revokeReason: 'REFRESH_CAS_LOSS' }),
+        }));
+        expect(activityCreate).toHaveBeenCalledTimes(1);
+        expect(activityCreate).not.toHaveBeenCalledWith({
+            data: expect.objectContaining({ eventCode: 'MOBILE_REFRESH_ROTATED' }),
+        });
     });
 
     it.each([

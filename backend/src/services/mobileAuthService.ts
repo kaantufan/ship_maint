@@ -672,7 +672,17 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 companyId: claims.companyId,
                 principalId: claims.userId,
             });
-            const device = await tx.mobileDevice.findFirst({ where: { id: claims.deviceId, companyId: claims.companyId, userId: claims.userId, sessionId: claims.deviceSessionId, isActive: true, revokedAt: null } });
+            const device = await tx.mobileDevice.findFirst({
+                where: {
+                    id: claims.deviceId,
+                    companyId: claims.companyId,
+                    userId: claims.userId,
+                    sessionId: claims.deviceSessionId,
+                    isActive: true,
+                    revokedAt: null,
+                    refreshExpiresAt: { gt: authority.databaseNow },
+                },
+            });
             const presentedHash = digest(refreshToken);
             if (!device || !device.refreshTokenHash || !safeEqual(device.refreshTokenHash, presentedHash) || device.refreshGeneration !== claims.refreshGeneration) {
                 if (device) await revokeRefreshSecurityState(tenantTx, claims, device.id, 'REFRESH_REPLAY', context);
@@ -727,7 +737,16 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 authzVersion: authzFingerprint, ...sessionContractClaims,
             }, nowSeconds);
             const rotated = await tx.mobileDevice.updateMany({
-                where: { id: device.id, companyId: claims.companyId, userId: user.id, refreshTokenHash: presentedHash, refreshGeneration: claims.refreshGeneration, isActive: true, revokedAt: null },
+                where: {
+                    id: device.id,
+                    companyId: claims.companyId,
+                    userId: user.id,
+                    refreshTokenHash: presentedHash,
+                    refreshGeneration: claims.refreshGeneration,
+                    isActive: true,
+                    revokedAt: null,
+                    refreshExpiresAt: { gt: authority.databaseNow },
+                },
                 data: { previousRefreshTokenHash: presentedHash, refreshTokenHash: digest(nextRefreshToken), refreshGeneration: nextGeneration, refreshExpiresAt: new Date(transactionNow.getTime() + REFRESH_TTL_MS), lastSeenAt: transactionNow },
             });
             if (rotated.count !== 1) { await revokeRefreshSecurityState(tenantTx, claims, device.id, 'REFRESH_CAS_LOSS', context); return { error: 'MOBILE_REFRESH_INVALID' as const }; }
