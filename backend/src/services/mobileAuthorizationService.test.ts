@@ -1,24 +1,102 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sector, UserRole } from '@prisma/client';
 import { createMobileAuthorizationService } from './mobileAuthorizationService';
-import type { MobileAuthContext } from './mobileAuthService';
+import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import type { MobileAccessClaims } from './mobileTokenService';
+import {
+    assertMobileDomainMutationAllowed,
+    type MobileAccountAuthorityPrincipal,
+} from './mobileAccountAuthorityService';
+import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
+
+vi.mock('./mobileAccountAuthorityService', async (importOriginal) => ({
+    ...await importOriginal<typeof import('./mobileAccountAuthorityService')>(),
+    assertMobileDomainMutationAllowed: vi.fn(),
+}));
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
 const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
 const SESSION_ID = '00000000-0000-4000-8000-000000000004';
 const FACILITY_ID = '00000000-0000-4000-8000-000000000005';
+const ASSIGNMENT_ID = '00000000-0000-4000-8000-000000000006';
 const NOW = new Date('2026-08-12T10:00:00.000Z');
+const DATABASE_NOW = new Date('2026-08-12T11:00:00.000Z');
 
-function auth(role: UserRole): MobileAuthContext {
+beforeEach(() => {
+    vi.mocked(assertMobileDomainMutationAllowed).mockReset().mockImplementation(async () => (
+        fullAuthority(livePrincipal(UserRole.TECHNICIAN))
+    ));
+});
+
+function livePrincipal(
+    role: UserRole,
+    features: Record<string, unknown> = {},
+    overrides: Partial<MobileAccountAuthorityPrincipal> = {},
+): MobileAccountAuthorityPrincipal {
+    return {
+        id: USER_ID,
+        companyId: COMPANY_ID,
+        email: 'current-crew@example.com',
+        passwordHash: 'hashed-password',
+        name: 'Current Crew',
+        role,
+        invitedById: null,
+        rankId: null,
+        status: 'APPROVED',
+        isActive: true,
+        securityVersion: 1,
+        emailVerified: true,
+        deletedAt: null,
+        mobileDeletionRequestedAt: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-08-12T10:59:00.000Z'),
+        rank: null,
+        company: {
+            id: COMPANY_ID,
+            isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+            suspendedAt: null,
+            subscriptionStartDate: new Date('2026-01-01T00:00:00.000Z'),
+            supportEmail: null,
+            supportUrl: null,
+            features: features as MobileAccountAuthorityPrincipal['company']['features'],
+            updatedAt: new Date('2026-08-12T10:59:00.000Z'),
+            subscription: {} as MobileAccountAuthorityPrincipal['company']['subscription'],
+            selfServiceEnrollment: null,
+        },
+        ...overrides,
+    };
+}
+
+function fullAuthority(
+    principal: MobileAccountAuthorityPrincipal,
+    databaseNow = DATABASE_NOW,
+) {
+    return {
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
+        accountAccessRevision: 'b'.repeat(64),
+        databaseNow,
+        graphStatus: 'SCOPED',
+        principal,
+    } as const;
+}
+
+function auth(role: UserRole, principal = livePrincipal(role)): MobileAuthContext {
+    const authzFingerprint = buildUserAuthorizationVersion(principal as unknown as UserAuthorizationState);
     return {
         claims: {
             type: 'mobile_access', clientType: 'MOBILE', companyId: COMPANY_ID, userId: USER_ID, email: 'crew@example.com', role,
-            deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion: 'a'.repeat(64), authzWireVersion: 1, iat: 0, exp: 1,
+            deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion: authzFingerprint, authzWireVersion: 1, iat: 0, exp: 1,
         } satisfies MobileAccessClaims,
         accessToken: 'access',
-        authzFingerprint: 'a'.repeat(64),
+        authzFingerprint,
         accountAccess: {
             state: 'ACTIVE', mode: 'FULL',
             dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
@@ -29,16 +107,62 @@ function auth(role: UserRole): MobileAuthContext {
     };
 }
 
-function database() {
-    return {
+function database(options: { assignment?: boolean; device?: boolean; facility?: boolean } = {}) {
+    const transactionDb = {
         company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: {} }) },
         facilityAssignment: { findMany: vi.fn().mockResolvedValue([{ facilityId: FACILITY_ID }]) },
-        facility: { findMany: vi.fn().mockResolvedValue([{ id: FACILITY_ID, name: 'Vessel One', sector: Sector.MARITIME, slaEnabled: true }]) },
+        facility: {
+            findMany: vi.fn().mockResolvedValue([{ id: FACILITY_ID, name: 'Vessel One', sector: Sector.MARITIME, slaEnabled: true }]),
+            findFirst: vi.fn().mockResolvedValue(options.facility === false
+                ? null
+                : { id: FACILITY_ID, name: 'Vessel One', sector: Sector.MARITIME, slaEnabled: true }),
+        },
+        mobileDevice: {
+            findFirst: vi.fn().mockResolvedValue(options.device === false ? null : { id: DEVICE_ID }),
+        },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
+        $queryRaw: vi.fn(async (query: { strings?: readonly string[] }) => {
+            const sql = query.strings?.join(' ') ?? '';
+            if (sql.includes('mobile_devices')) return options.device === false ? [] : [{ id: DEVICE_ID }];
+            if (sql.includes('facility_assignments')) return options.assignment === false ? [] : [{ id: ASSIGNMENT_ID }];
+            if (sql.includes('facilities')) return options.facility === false ? [] : [{ id: FACILITY_ID }];
+            return [];
+        }),
+    };
+    return {
+        ...transactionDb,
+        $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => work(transactionDb)),
+        transactionDb,
     };
 }
 
 describe('mobile authorization service hostile scope boundaries', () => {
+    it('checks live account authority before any offline lease state and rejects read-only accounts', async () => {
+        const db = database();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'),
+        );
+
+        const service = createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW });
+
+        await expect(service.issueLease(
+            auth(UserRole.TECHNICIAN),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledWith(db.transactionDb, {
+            companyId: COMPANY_ID,
+            principalId: USER_ID,
+        });
+        expect(vi.mocked(assertMobileDomainMutationAllowed).mock.invocationCallOrder[0])
+            .toBeLessThan(db.mobileDevice.findFirst.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER);
+        expect(db.company.findFirst).not.toHaveBeenCalled();
+        expect(db.facilityAssignment.findMany).not.toHaveBeenCalled();
+        expect(db.facility.findMany).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
     it('uses the tenant database and active assigned facilities only, never a client-supplied facility list', async () => {
         const db = database();
         const tenantDb = vi.fn(() => db as never);
@@ -55,9 +179,12 @@ describe('mobile authorization service hostile scope boundaries', () => {
     });
 
     it('rejects an inaccessible facility, denied viewer offline writes, and policy-exceeding durations', async () => {
-        const service = createMobileAuthorizationService({ tenantDb: () => database() as never, now: () => NOW });
+        const db = database();
+        const service = createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW });
         await expect(service.issueLease(auth(UserRole.TECHNICIAN), '00000000-0000-4000-8000-000000000099', undefined, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+        const viewer = livePrincipal(UserRole.VIEWER);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(viewer));
         await expect(service.issueLease(auth(UserRole.VIEWER), FACILITY_ID, undefined, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_WRITE_FORBIDDEN' });
         await expect(service.issueLease(auth(UserRole.TECHNICIAN), FACILITY_ID, 8, { ipAddress: 'x' }))
@@ -77,8 +204,10 @@ describe('mobile authorization service hostile scope boundaries', () => {
 
         const disabled = database();
         disabled.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { mobileOfflineWritesDisabled: true } });
+        const disabledPrincipal = livePrincipal(UserRole.TECHNICIAN, { mobileOfflineWritesDisabled: true });
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(disabledPrincipal));
         await expect(createMobileAuthorizationService({ tenantDb: () => disabled as never }).issueLease(
-            auth(UserRole.TECHNICIAN), FACILITY_ID, 1, { ipAddress: '127.0.0.1' },
+            auth(UserRole.TECHNICIAN, disabledPrincipal), FACILITY_ID, 1, { ipAddress: '127.0.0.1' },
         )).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_DISABLED' });
     });
 
@@ -129,19 +258,159 @@ describe('mobile authorization service hostile scope boundaries', () => {
     it('issues a bounded offline lease, records its audit and bootstraps every eligible facility', async () => {
         const db = database();
         db.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { mobile: { offlineLeaseDays: 3 } } });
+        const principal = livePrincipal(UserRole.TECHNICIAN, { mobile: { offlineLeaseDays: 3 } });
+        vi.mocked(assertMobileDomainMutationAllowed).mockImplementation(async () => fullAuthority(principal));
         const service = createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW });
-        const lease = await service.issueLease(auth(UserRole.TECHNICIAN), FACILITY_ID, 2, {
+        const lease = await service.issueLease(auth(UserRole.TECHNICIAN, principal), FACILITY_ID, 2, {
             ipAddress: '127.0.0.1', requestId: 'request-1',
         });
-        expect(lease.lease).toMatchObject({ facilityId: FACILITY_ID, allowedOperationTypes: expect.any(Array) });
+        const authzFingerprint = buildUserAuthorizationVersion(principal as unknown as UserAuthorizationState);
+        expect(lease.lease).toMatchObject({
+            facilityId: FACILITY_ID,
+            issuedAt: DATABASE_NOW.toISOString(),
+            expiresAt: new Date(DATABASE_NOW.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+            allowedOperationTypes: expect.any(Array),
+        });
         expect(lease.leaseToken).toEqual(expect.any(String));
+        expect(lease.authorizationRevision).toBe(authzFingerprint);
+        expect(db.mobileDevice.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: DEVICE_ID,
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                sessionId: SESSION_ID,
+                isActive: true,
+                revokedAt: null,
+                refreshExpiresAt: { gt: DATABASE_NOW },
+                authzFingerprint,
+            }),
+        }));
         expect(db.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ facilityId: FACILITY_ID, requestId: 'request-1', metadata: { days: 2, protocolVersion: 2 } }),
+            data: expect.objectContaining({
+                userId: USER_ID,
+                userNameSnapshot: 'Current Crew',
+                facilityId: FACILITY_ID,
+                requestId: 'request-1',
+                metadata: { days: 2, protocolVersion: 2 },
+            }),
         }));
 
-        const bootstrap = await service.bootstrap(auth(UserRole.TECHNICIAN), { ipAddress: '127.0.0.1' });
+        const bootstrap = await service.bootstrap(auth(UserRole.TECHNICIAN, principal), { ipAddress: '127.0.0.1' });
         expect(bootstrap.leases).toHaveLength(1);
         expect(bootstrap.offlineLeasePolicy.defaultDays).toBe(3);
+    });
+
+    it('uses the locked principal role instead of stale request role and never issues a viewer lease', async () => {
+        const db = database();
+        const liveViewer = livePrincipal(UserRole.VIEWER);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(liveViewer));
+        const staleAdminAuth = auth(UserRole.ADMIN, liveViewer);
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            staleAdminAuth,
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_WRITE_FORBIDDEN' });
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a stale authorization fingerprint before device, facility, or audit state is touched', async () => {
+        const db = database();
+        const requestPrincipal = livePrincipal(UserRole.TECHNICIAN);
+        const changedPrincipal = livePrincipal(UserRole.TECHNICIAN, {}, {
+            updatedAt: new Date('2026-08-12T10:59:30.000Z'),
+        });
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(changedPrincipal));
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.TECHNICIAN, requestPrincipal),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_AUTHORIZATION_CHANGED' });
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(db.facility.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed on a revoked or expired device before facility resolution', async () => {
+        const db = database({ device: false });
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.TECHNICIAN),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(db.facility.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('locks a current facility assignment for non-admins and does not substitute another facility', async () => {
+        const db = database({ assignment: false });
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.TECHNICIAN),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+        expect(db.facility.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+        expect(db.$queryRaw.mock.calls.some(([query]) => (
+            (query as { strings?: readonly string[] }).strings?.join(' ').includes('facility_assignments')
+        ))).toBe(true);
+    });
+
+    it('allows tenant admins to lock an active tenant facility without an assignment row', async () => {
+        const db = database({ assignment: false });
+        const principal = livePrincipal(UserRole.ADMIN);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(principal));
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.ADMIN, principal),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).resolves.toMatchObject({ lease: { facilityId: FACILITY_ID } });
+        expect(db.$queryRaw.mock.calls.some(([query]) => (
+            (query as { strings?: readonly string[] }).strings?.join(' ').includes('facility_assignments')
+        ))).toBe(false);
+    });
+
+    it.each([
+        ['mobileAccessDisabled', 'MOBILE_ACCESS_DISABLED', 403],
+        ['mobileOfflineWritesDisabled', 'MOBILE_OFFLINE_DISABLED', 403],
+        ['mobileFieldOperationsDisabled', 'MOBILE_FIELD_OPERATIONS_DISABLED', 503],
+    ] as const)('enforces live %s before device and lease writes', async (feature, code, statusCode) => {
+        const db = database();
+        const principal = livePrincipal(UserRole.TECHNICIAN, { [feature]: true });
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(principal));
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.TECHNICIAN, principal),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode, code });
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps bootstrap reads available but returns no lease when live authority becomes read only', async () => {
+        const db = database();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'),
+        );
+
+        const bootstrap = await createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW })
+            .bootstrap(auth(UserRole.TECHNICIAN), { ipAddress: '127.0.0.1' });
+
+        expect(bootstrap.principal.assignedFacilityIds).toEqual([FACILITY_ID]);
+        expect(bootstrap.leases).toEqual([]);
+        expect(db.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('keeps protocol-v1 bootstrap readable without issuing a new lease and rejects direct v1 lease creation', async () => {
@@ -161,6 +430,8 @@ describe('mobile authorization service hostile scope boundaries', () => {
     it('returns no leases for viewers and tolerates requester facilities that cannot write offline', async () => {
         const service = createMobileAuthorizationService({ tenantDb: () => database() as never, now: () => NOW });
         await expect(service.bootstrap(auth(UserRole.VIEWER), { ipAddress: 'x' })).resolves.toMatchObject({ leases: [] });
-        await expect(service.bootstrap(auth(UserRole.REQUESTER), { ipAddress: 'x' })).resolves.toMatchObject({ leases: [] });
+        const requester = livePrincipal(UserRole.REQUESTER);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(fullAuthority(requester));
+        await expect(service.bootstrap(auth(UserRole.REQUESTER, requester), { ipAddress: 'x' })).resolves.toMatchObject({ leases: [] });
     });
 });

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { LogAction, Sector, UserRole } from '@prisma/client';
+import { LogAction, Prisma, Sector, UserRole } from '@prisma/client';
 import {
     FacilityCapabilityManifestSchema,
     MobilePrincipalSnapshotSchema,
@@ -11,6 +11,13 @@ import { getAccessibleFacilityIds } from './facilityScopeService';
 import { getSectorTerminology } from '../config/sectorPresets';
 import { MobileApiError, type MobileAuthContext, mobileAuthService } from './mobileAuthService';
 import { toMobileWireAuthzVersion } from './mobileTokenService';
+import {
+    assertMobileDomainMutationAllowed,
+    type MobileAccountAuthority,
+    type MobileAccountAuthorityPrincipal,
+    type MobileAccountAuthorityTransactionDb,
+} from './mobileAccountAuthorityService';
+import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_MINIMUM_PROTOCOL_VERSION,
@@ -58,6 +65,157 @@ function configuredLeaseDays(features: Record<string, unknown>): number {
     const candidate = mobile.offlineLeaseDays ?? features.mobileOfflineLeaseDays;
     if (typeof candidate !== 'number' || !Number.isInteger(candidate)) return MOBILE_DEFAULT_OFFLINE_LEASE_DAYS;
     return Math.min(MOBILE_MAX_OFFLINE_LEASE_DAYS, Math.max(1, candidate));
+}
+
+function safeEqual(left: string, right: string): boolean {
+    const leftBuffer = Buffer.from(left);
+    const rightBuffer = Buffer.from(right);
+    return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function denyRestrictedAuthority(): never {
+    throw new MobileApiError(
+        403,
+        'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        'Mobile account access is restricted',
+    );
+}
+
+function bindLiveLeasePrincipal(
+    auth: MobileAuthContext,
+    authority: MobileAccountAuthority,
+): {
+    principal: MobileAccountAuthorityPrincipal;
+    authzFingerprint: string;
+    actor: CapabilityActor;
+    features: Record<string, unknown>;
+} {
+    const principal = authority.principal;
+    if (authority.graphStatus !== 'SCOPED'
+        || authority.accountAccess.mode !== 'FULL'
+        || !principal
+        || principal.id !== auth.user.id
+        || principal.companyId !== auth.user.companyId
+        || principal.company?.id !== auth.user.companyId
+        || !(Object.values(UserRole) as string[]).includes(principal.role)
+        || !(authority.databaseNow instanceof Date)
+        || !Number.isFinite(authority.databaseNow.getTime())) {
+        return denyRestrictedAuthority();
+    }
+
+    let authzFingerprint: string;
+    try {
+        authzFingerprint = buildUserAuthorizationVersion(principal as unknown as UserAuthorizationState);
+    } catch {
+        return denyRestrictedAuthority();
+    }
+    if (!safeEqual(auth.authzFingerprint, authzFingerprint)
+        || !safeEqual(auth.claims.authzVersion, authzFingerprint)) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_AUTHORIZATION_CHANGED',
+            'Authorization changed; sign in again',
+        );
+    }
+
+    return {
+        principal,
+        authzFingerprint,
+        actor: { role: principal.role, rank: principal.rank },
+        features: featureRecord(principal.company.features),
+    };
+}
+
+async function lockCurrentLeaseDevice(
+    tx: TenantPrismaClient,
+    auth: MobileAuthContext,
+    principal: MobileAccountAuthorityPrincipal,
+    authzFingerprint: string,
+    databaseNow: Date,
+): Promise<void> {
+    const device = await tx.mobileDevice.findFirst({
+        where: {
+            id: auth.device.id,
+            companyId: principal.companyId,
+            userId: principal.id,
+            sessionId: auth.device.sessionId,
+            isActive: true,
+            revokedAt: null,
+            refreshExpiresAt: { gt: databaseNow },
+            authzFingerprint,
+        },
+        select: { id: true },
+    });
+    if (!device) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_DEVICE_NOT_AUTHORIZED',
+            'Mobile device session is not authorized',
+        );
+    }
+
+    const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id"
+        FROM "mobile_devices"
+        WHERE "id" = ${auth.device.id}
+          AND "companyId" = ${principal.companyId}
+          AND "userId" = ${principal.id}
+          AND "sessionId" = ${auth.device.sessionId}
+          AND "isActive" = TRUE
+          AND "revokedAt" IS NULL
+          AND "refreshExpiresAt" > ${databaseNow}
+          AND "authzFingerprint" = ${authzFingerprint}
+        FOR UPDATE
+    `);
+    if (!Array.isArray(locked) || locked.length !== 1 || locked[0]?.id !== device.id) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_DEVICE_NOT_AUTHORIZED',
+            'Mobile device session is not authorized',
+        );
+    }
+}
+
+async function lockCurrentLeaseFacility(
+    tx: TenantPrismaClient,
+    principal: MobileAccountAuthorityPrincipal,
+    facilityId: string,
+): Promise<FacilitySnapshot> {
+    if (principal.role !== UserRole.ADMIN && principal.role !== UserRole.SUPER_ADMIN) {
+        const assignments = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "facility_assignments"
+            WHERE "companyId" = ${principal.companyId}
+              AND "userId" = ${principal.id}
+              AND "facilityId" = ${facilityId}
+            FOR SHARE
+        `);
+        if (!Array.isArray(assignments) || assignments.length !== 1 || typeof assignments[0]?.id !== 'string') {
+            throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+        }
+    }
+
+    const lockedFacilities = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id"
+        FROM "facilities"
+        WHERE "id" = ${facilityId}
+          AND "companyId" = ${principal.companyId}
+          AND "isActive" = TRUE
+          AND "deletedAt" IS NULL
+        FOR SHARE
+    `);
+    if (!Array.isArray(lockedFacilities)
+        || lockedFacilities.length !== 1
+        || lockedFacilities[0]?.id !== facilityId) {
+        throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+    }
+
+    const facility = await tx.facility.findFirst({
+        where: { id: facilityId, isActive: true, deletedAt: null },
+        select: { id: true, name: true, sector: true, slaEnabled: true },
+    });
+    if (!facility) throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+    return facility;
 }
 
 export function mobileAllowedOperationTypes(role: UserRole, capabilities: CapabilityMap): string[] {
@@ -127,36 +285,72 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         };
     }
 
-    async function issueLease(auth: MobileAuthContext, facilityId: string, requestedDays: number | undefined, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
-        assertCurrentMobileProtocol(protocolVersion);
-        const state = await resolveState(auth, protocolVersion);
-        if (state.features.mobileOfflineWritesDisabled === true) throw new MobileApiError(403, 'MOBILE_OFFLINE_DISABLED', 'Offline authorization is disabled');
-        const facility = state.facilitySnapshots.find((entry) => entry.id === facilityId);
-        if (!facility) throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
-        const allowedOperationTypes = mobileAllowedOperationTypes(auth.user.role, facility.capabilities);
+    async function issueLeaseInTransaction(
+        tx: TenantPrismaClient,
+        auth: MobileAuthContext,
+        authority: MobileAccountAuthority,
+        facilityId: string,
+        requestedDays: number | undefined,
+        context: RequestContext,
+        protocolVersion: number,
+    ) {
+        const live = bindLiveLeasePrincipal(auth, authority);
+        if (live.features.mobileAccessDisabled === true) {
+            throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled');
+        }
+        if (live.features.mobileOfflineWritesDisabled === true) {
+            throw new MobileApiError(403, 'MOBILE_OFFLINE_DISABLED', 'Offline authorization is disabled');
+        }
+        if (live.features.mobileFieldOperationsDisabled === true) {
+            throw new MobileApiError(503, 'MOBILE_FIELD_OPERATIONS_DISABLED', 'Mobile field operations are temporarily disabled');
+        }
+        await lockCurrentLeaseDevice(
+            tx,
+            auth,
+            live.principal,
+            live.authzFingerprint,
+            authority.databaseNow,
+        );
+        const facility = await lockCurrentLeaseFacility(tx, live.principal, facilityId);
+        const capabilities = mobileFieldCapabilities(getFacilityCapabilities(live.actor, facility));
+        const allowedOperationTypes = mobileAllowedOperationTypes(live.principal.role, capabilities);
         if (allowedOperationTypes.length === 0) throw new MobileApiError(403, 'MOBILE_OFFLINE_WRITE_FORBIDDEN', 'This role cannot perform offline writes');
-        const days = requestedDays ?? state.leaseDays;
-        if (!Number.isInteger(days) || days < 1 || days > state.leaseDays || days > MOBILE_MAX_OFFLINE_LEASE_DAYS) throw new MobileApiError(400, 'MOBILE_LEASE_DURATION_INVALID', 'Requested lease duration exceeds tenant policy');
-        const issuedAt = now();
+        const leaseDays = configuredLeaseDays(live.features);
+        const days = requestedDays ?? leaseDays;
+        if (!Number.isInteger(days) || days < 1 || days > leaseDays || days > MOBILE_MAX_OFFLINE_LEASE_DAYS) throw new MobileApiError(400, 'MOBILE_LEASE_DURATION_INVALID', 'Requested lease duration exceeds tenant policy');
+        const issuedAt = authority.databaseNow;
         const expiresAt = new Date(issuedAt.getTime() + days * 24 * 60 * 60 * 1000);
         const leaseId = crypto.randomUUID();
         const lease = OfflineAuthorizationLeaseSchema.parse({
-            protocolVersion, schemaVersion: MOBILE_SCHEMA_VERSION, leaseId, companyId: auth.user.companyId,
-            principalId: auth.user.id, facilityId, deviceId: auth.device.id, authzVersion: toMobileWireAuthzVersion(auth.authzFingerprint),
+            protocolVersion, schemaVersion: MOBILE_SCHEMA_VERSION, leaseId, companyId: live.principal.companyId,
+            principalId: live.principal.id, facilityId, deviceId: auth.device.id, authzVersion: toMobileWireAuthzVersion(live.authzFingerprint),
             issuedAt: issuedAt.toISOString(), expiresAt: expiresAt.toISOString(), allowedOperationTypes,
         });
         const leaseToken = mobileAuthService.tokenService.issueLeaseToken({
-            companyId: auth.user.companyId, userId: auth.user.id, facilityId, deviceId: auth.device.id, deviceSessionId: auth.device.sessionId,
-            leaseId, authzVersion: auth.authzFingerprint, protocolVersion, expiresAtSeconds: Math.floor(expiresAt.getTime() / 1_000),
+            companyId: live.principal.companyId, userId: live.principal.id, facilityId, deviceId: auth.device.id, deviceSessionId: auth.device.sessionId,
+            leaseId, authzVersion: live.authzFingerprint, protocolVersion, expiresAtSeconds: Math.floor(expiresAt.getTime() / 1_000),
         }, Math.floor(issuedAt.getTime() / 1_000));
-        await state.db.activityLog.create({
+        await tx.activityLog.create({
             data: {
-                userId: auth.user.id, userNameSnapshot: auth.user.name, action: LogAction.CREATE, entityType: 'MobileOfflineLease', entityId: leaseId,
-                description: 'MOBILE_OFFLINE_LEASE_ISSUED', eventCode: 'MOBILE_OFFLINE_LEASE_ISSUED', category: 'USER_SESSION', companyId: auth.user.companyId,
+                userId: live.principal.id, userNameSnapshot: live.principal.name, action: LogAction.CREATE, entityType: 'MobileOfflineLease', entityId: leaseId,
+                description: 'MOBILE_OFFLINE_LEASE_ISSUED', eventCode: 'MOBILE_OFFLINE_LEASE_ISSUED', category: 'USER_SESSION', companyId: live.principal.companyId,
                 facilityId, requestId: context.requestId, ipAddress: context.ipAddress, outcome: 'SUCCESS', metadata: { days, protocolVersion },
             },
         });
-        return { lease, leaseToken, authorizationRevision: auth.authzFingerprint };
+        return { lease, leaseToken, authorizationRevision: live.authzFingerprint };
+    }
+
+    async function issueLease(auth: MobileAuthContext, facilityId: string, requestedDays: number | undefined, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
+        assertCurrentMobileProtocol(protocolVersion);
+        const db = dependencies.tenantDb(auth.user.companyId);
+        return db.$transaction(async (transaction) => {
+            const tx = transaction as unknown as TenantPrismaClient;
+            const authority = await assertMobileDomainMutationAllowed(
+                tx as unknown as MobileAccountAuthorityTransactionDb,
+                { companyId: auth.user.companyId, principalId: auth.user.id },
+            );
+            return issueLeaseInTransaction(tx, auth, authority, facilityId, requestedDays, context, protocolVersion);
+        });
     }
 
     async function bootstrap(auth: MobileAuthContext, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
@@ -167,7 +361,11 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
             && auth.user.role !== UserRole.VIEWER) {
             for (const facility of snapshot.facilities) {
                 try { leases.push(await issueLease(auth, facility.id, undefined, context, protocolVersion)); }
-                catch (error) { if (!(error instanceof MobileApiError) || error.code !== 'MOBILE_OFFLINE_WRITE_FORBIDDEN') throw error; }
+                catch (error) {
+                    if (!(error instanceof MobileApiError)
+                        || !['MOBILE_OFFLINE_WRITE_FORBIDDEN', 'MOBILE_ACCOUNT_READ_ONLY'].includes(error.code)) throw error;
+                    if (error.code === 'MOBILE_ACCOUNT_READ_ONLY') return { ...snapshot, leases: [] };
+                }
             }
         }
         return { ...snapshot, leases };
