@@ -316,7 +316,7 @@ verify_backup_manifest() {
     local set_id="${4:-}"
     local database_ciphertext="${5:-}"
     local uploads_ciphertext="${6:-}"
-    local normalized_fingerprint status_file expected_manifest valid_signature_count manifest_version manifest_release_sha
+    local normalized_fingerprint status_file status_directory expected_manifest valid_signature_count manifest_version manifest_release_sha
 
     if [ "$#" -ne 6 ] || ! backup_manifest_validate_set_id "$set_id"; then
         echo "verify_backup_manifest requires signed provenance and an exact safe backup set." >&2
@@ -335,7 +335,15 @@ verify_backup_manifest() {
         return 1
     }
 
-    status_file=$(mktemp "${TMPDIR:-/tmp}/neryth-manifest-status.XXXXXX") || return
+    status_directory=$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || {
+        echo "Backup manifest temporary directory is unavailable." >&2
+        return 1
+    }
+    if [ -L "$status_directory" ] || [ ! -d "$status_directory" ]; then
+        echo "Backup manifest temporary directory must resolve to a real directory." >&2
+        return 1
+    fi
+    status_file=$(mktemp "${status_directory}/neryth-manifest-status.XXXXXX") || return
     expected_manifest="${status_file}.expected.json"
     if ! gpg --batch --status-fd 1 --verify "$signature_path" "$manifest_path" \
         > "$status_file" 2>/dev/null; then
