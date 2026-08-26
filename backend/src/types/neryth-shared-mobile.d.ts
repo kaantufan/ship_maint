@@ -33,6 +33,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessStateSchema;
     export const MobileAccountAccessModeSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessModeSchema;
+    export const MobileAccountAccessRevisionSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessRevisionSchema;
     export const MobileAccountAccessDatesSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessDatesSchema;
     export const MobileAccountAccessSchema:
@@ -43,6 +45,14 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobilePrivacyLoginResponseSchema;
     export const MobileLoginV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileLoginV2ResponseSchema;
+    export const MobileRefreshV2ResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRefreshV2ResponseSchema;
+    export const MobileMeV2ResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileMeV2ResponseSchema;
+    export const MobileLeaseV2ResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileLeaseV2ResponseSchema;
+    export const MobileBootstrapV2ResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileBootstrapV2ResponseSchema;
     export const MobileAccountSupportSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAccountSupportSchema;
     export const OfflineAuthorizationLeaseSchema:
@@ -103,6 +113,14 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobilePrivacyLoginResponse;
     export type MobileLoginV2Response =
         import('../../../shared/dist/types/mobile/index').MobileLoginV2Response;
+    export type MobileRefreshV2Response =
+        import('../../../shared/dist/types/mobile/index').MobileRefreshV2Response;
+    export type MobileMeV2Response =
+        import('../../../shared/dist/types/mobile/index').MobileMeV2Response;
+    export type MobileLeaseV2Response =
+        import('../../../shared/dist/types/mobile/index').MobileLeaseV2Response;
+    export type MobileBootstrapV2Response =
+        import('../../../shared/dist/types/mobile/index').MobileBootstrapV2Response;
     export type MobileAccountAccessState =
         import('../../../shared/dist/types/mobile/index').MobileAccountAccessState;
     export type MobileAccountAccessMode =

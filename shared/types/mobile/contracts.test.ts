@@ -16,18 +16,22 @@ import {
   MobileAttachmentState,
   MobileAttachmentResponseStateSchema,
   MobileAccountAccessModeSchema,
+  MobileAccountAccessRevisionSchema,
   MobileAccountAccessSchema,
   MobileAccountAccessStateSchema,
   MobileBootstrapResponseSchema,
+  MobileBootstrapV2ResponseSchema,
   MobileChallengeResponseSchema,
   MobileChangePageSchema,
   MobileDeviceRegistrationResponseSchema,
   MobileDeviceRevocationResponseSchema,
   MobileLeaseResponseSchema,
+  MobileLeaseV2ResponseSchema,
   MobileLoginResponseSchema,
   MobileLoginV2ResponseSchema,
   MobilePrivacyLoginResponseSchema,
   MobileMeResponseSchema,
+  MobileMeV2ResponseSchema,
   MobileOperationEnvelopeSchema,
   MobileOperationState,
   MobileOperationResultSchema,
@@ -35,6 +39,7 @@ import {
   MobilePushPlatform,
   MobilePushRegistrationSchema,
   MobileRefreshResponseSchema,
+  MobileRefreshV2ResponseSchema,
   MobileTokenResponseSchema,
   MobileSyncBatchReceiptResponseSchema,
   MobileSyncBatchRequestSchema,
@@ -53,6 +58,7 @@ const IDS = {
 };
 
 const SHA256 = 'a'.repeat(64);
+const ACCOUNT_ACCESS_REVISION = 'b'.repeat(64);
 const TIMESTAMP = '2026-08-04T12:30:45.123Z';
 const CANONICAL_ED25519_SIGNATURE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
@@ -84,6 +90,13 @@ describe('mobile login contract negotiation', () => {
       dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
       support: { email: null, url: null }, checkoutEnabled: false as const,
     };
+    const readOnlyAccess = {
+      ...accountAccess,
+      state: 'READ_ONLY_GRACE' as const,
+      mode: 'READ_ONLY' as const,
+      dates: { ...accountAccess.dates, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' },
+    };
+    const blockedAccess = { ...accountAccess, state: 'SUSPENDED' as const, mode: 'BLOCKED' as const };
     const privacy = {
       privacyStatusToken: 'privacy', tokenType: 'Bearer' as const,
       expiresInSeconds: 900, access: 'PRIVACY_STATUS_ONLY' as const,
@@ -91,18 +104,45 @@ describe('mobile login contract negotiation', () => {
 
     expect(MobileLoginResponseSchema.safeParse(session).success).toBe(true);
     expect(MobileLoginResponseSchema.safeParse({ ...session, outcome: 'SESSION' }).success).toBe(false);
+    expect(MobileLoginResponseSchema.safeParse({ ...session, accountAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION }).success).toBe(false);
     expect(MobilePrivacyLoginResponseSchema.safeParse(privacy).success).toBe(true);
-    expect(MobileLoginV2ResponseSchema.safeParse({ outcome: 'SESSION', accountAccess, ...session }).success).toBe(true);
+    expect(MobilePrivacyLoginResponseSchema.safeParse({
+      ...privacy, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(false);
     expect(MobileLoginV2ResponseSchema.safeParse({
-      outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' },
+      outcome: 'SESSION', accountAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION, ...session,
+    }).success).toBe(true);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'SESSION', accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION, ...session,
+    }).success).toBe(true);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'RESTRICTED', accountAccess: blockedAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
     }).success).toBe(true);
     expect(MobileLoginV2ResponseSchema.safeParse({ outcome: 'PRIVACY_ONLY', ...privacy }).success).toBe(true);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'SESSION', accountAccess, ...session,
+    }).success).toBe(false);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'SESSION', accountAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION.toUpperCase(), ...session,
+    }).success).toBe(false);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'SESSION', accountAccess, accountAccessRevision: 'b'.repeat(63), ...session,
+    }).success).toBe(false);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'RESTRICTED', accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(false);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'RESTRICTED', accountAccess: blockedAccess,
+    }).success).toBe(false);
+    expect(MobileLoginV2ResponseSchema.safeParse({
+      outcome: 'PRIVACY_ONLY', ...privacy, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(false);
 
     for (const leaked of [
-      { outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' }, company: {} },
-      { outcome: 'RESTRICTED', accountAccess: { ...accountAccess, state: 'SUSPENDED', mode: 'BLOCKED' }, reason: 'billing' },
+      { outcome: 'RESTRICTED', accountAccess: blockedAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION, company: {} },
+      { outcome: 'RESTRICTED', accountAccess: blockedAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION, reason: 'billing' },
       { outcome: 'PRIVACY_ONLY', ...privacy, accountAccess },
-      { outcome: 'SESSION', accountAccess, ...session, provider: 'PADDLE' },
+      { outcome: 'SESSION', accountAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION, ...session, provider: 'PADDLE' },
     ]) expect(MobileLoginV2ResponseSchema.safeParse(leaked).success).toBe(false);
   });
 });
@@ -127,6 +167,11 @@ describe('mobile account access contract', () => {
       'USER_INACTIVE',
     ]);
     expect(MobileAccountAccessModeSchema.options).toStrictEqual(['FULL', 'READ_ONLY', 'BLOCKED']);
+    expect(MobileAccountAccessRevisionSchema.safeParse(ACCOUNT_ACCESS_REVISION).success).toBe(true);
+    expect(MobileAccountAccessRevisionSchema.safeParse(ACCOUNT_ACCESS_REVISION.toUpperCase()).success).toBe(false);
+    expect(MobileAccountAccessRevisionSchema.safeParse('b'.repeat(63)).success).toBe(false);
+    expect(MobileAccountAccessRevisionSchema.safeParse(`${ACCOUNT_ACCESS_REVISION}b`).success).toBe(false);
+    expect(MobileAccountAccessRevisionSchema.safeParse(`${ACCOUNT_ACCESS_REVISION}\n`).success).toBe(false);
   });
 
   it.each([
@@ -344,6 +389,17 @@ describe('mobile runtime contracts', () => {
       allowedOperationTypes: ['WORK_ORDER_START'],
     };
     const leaseResponse = { lease, leaseToken: 'signed-lease', authorizationRevision: 'fingerprint' };
+    const fullAccess = {
+      state: 'ACTIVE' as const, mode: 'FULL' as const,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null }, checkoutEnabled: false as const,
+    };
+    const readOnlyAccess = {
+      ...fullAccess,
+      state: 'READ_ONLY_GRACE' as const,
+      mode: 'READ_ONLY' as const,
+      dates: { ...fullAccess.dates, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' },
+    };
     expect(MobileMeResponseSchema.safeParse(me).success).toBe(true);
     expect(MobileMeResponseSchema.parse({
       ...me,
@@ -352,6 +408,64 @@ describe('mobile runtime contracts', () => {
     expect(MobileLeaseResponseSchema.safeParse(leaseResponse).success).toBe(true);
     expect(MobileBootstrapResponseSchema.safeParse({ ...me, leases: [leaseResponse] }).success).toBe(true);
     expect(MobileMeResponseSchema.safeParse({ ...me, leases: [] }).success).toBe(false);
+
+    const refresh = {
+      accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer' as const, expiresInSeconds: 900,
+    };
+    const meV2 = { ...me, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION };
+    const leaseV2 = { ...leaseResponse, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION };
+    expect(MobileRefreshV2ResponseSchema.safeParse({
+      ...refresh, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(true);
+    expect(MobileRefreshV2ResponseSchema.safeParse({
+      ...refresh, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(true);
+    expect(MobileRefreshV2ResponseSchema.safeParse({
+      ...refresh, accountAccess: fullAccess,
+    }).success).toBe(false);
+    expect(MobileRefreshV2ResponseSchema.safeParse({
+      ...refresh, accountAccess: { ...fullAccess, state: 'SUSPENDED', mode: 'BLOCKED' },
+      accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(false);
+    expect(MobileMeV2ResponseSchema.safeParse(meV2).success).toBe(true);
+    expect(MobileMeV2ResponseSchema.safeParse({ ...me, accountAccess: fullAccess }).success).toBe(false);
+    expect(MobileLeaseV2ResponseSchema.safeParse(leaseV2).success).toBe(true);
+    expect(MobileLeaseV2ResponseSchema.safeParse({ ...leaseResponse, accountAccess: fullAccess }).success).toBe(false);
+    expect(MobileBootstrapV2ResponseSchema.safeParse({ ...meV2, leases: [leaseV2] }).success).toBe(true);
+    expect(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      accountAccess: readOnlyAccess,
+      leases: [],
+    }).success).toBe(true);
+    expect(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      accountAccess: readOnlyAccess,
+      leases: [leaseV2],
+    }).success).toBe(false);
+    expect(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      leases: [{ ...leaseV2, accountAccessRevision: 'c'.repeat(64) }],
+    }).success).toBe(false);
+    expect(MobileBootstrapV2ResponseSchema.safeParse({
+      ...meV2,
+      leases: [{ ...leaseV2, authorizationRevision: 'different-authz' }],
+    }).success).toBe(false);
+    expect(MobileMeV2ResponseSchema.safeParse({ ...meV2, accountAccessRevision: 'B'.repeat(64) }).success).toBe(false);
+    expect(MobileMeV2ResponseSchema.safeParse({
+      ...meV2,
+      accountAccessRevisionCopy: ACCOUNT_ACCESS_REVISION,
+    }).success).toBe(false);
+    expect(MobileLeaseV2ResponseSchema.safeParse({
+      ...leaseV2,
+      accountAccess: readOnlyAccess,
+    }).success).toBe(false);
+
+    for (const legacyAdditive of [
+      MobileRefreshResponseSchema.safeParse({ ...refresh, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_ACCESS_REVISION }),
+      MobileMeResponseSchema.safeParse(meV2),
+      MobileLeaseResponseSchema.safeParse(leaseV2),
+      MobileBootstrapResponseSchema.safeParse({ ...meV2, leases: [] }),
+    ]) expect(legacyAdditive.success).toBe(false);
 
     const descriptor = {
       protocolVersion: 2, schemaVersion: 1, attachmentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',

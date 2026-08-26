@@ -253,6 +253,8 @@ export const MobileAccountAccessStateSchema = z.enum([
 
 export const MobileAccountAccessModeSchema = z.enum(['FULL', 'READ_ONLY', 'BLOCKED']);
 
+export const MobileAccountAccessRevisionSchema = z.string().length(64).regex(/^[a-f0-9]{64}$/);
+
 const NormalizedSupportEmailSchema = z.string().email().refine(
   (value) => value === value.trim().toLowerCase(),
   'Expected a normalized support email',
@@ -330,23 +332,37 @@ export const MobileAccountAccessSchema = z.discriminatedUnion('state', [
   MobileAccountAccessBaseSchema.extend({ state: z.literal('USER_INACTIVE'), mode: z.literal('BLOCKED') }).strict(),
 ]);
 
+type MobileAccountAccessValue = z.infer<typeof MobileAccountAccessSchema>;
+type MobileSessionAccountAccess = Extract<MobileAccountAccessValue, { mode: 'FULL' | 'READ_ONLY' }>;
+type MobileFullAccountAccess = Extract<MobileAccountAccessValue, { mode: 'FULL' }>;
+type MobileBlockedAccountAccess = Extract<MobileAccountAccessValue, { mode: 'BLOCKED' }>;
+
+const MobileSessionAccountAccessSchema = MobileAccountAccessSchema.refine(
+  (value): value is MobileSessionAccountAccess => value.mode !== 'BLOCKED',
+  { path: ['mode'], message: 'A session requires full or read-only account access' },
+);
+
+const MobileFullAccountAccessSchema = MobileAccountAccessSchema.refine(
+  (value): value is MobileFullAccountAccess => value.mode === 'FULL',
+  { path: ['mode'], message: 'An offline lease requires full account access' },
+);
+
+const MobileBlockedAccountAccessSchema = MobileAccountAccessSchema.refine(
+  (value): value is MobileBlockedAccountAccess => value.mode === 'BLOCKED',
+  { path: ['mode'], message: 'Restricted login requires blocked account access' },
+);
+
 const MobileLoginV2SessionResponseSchema = MobileLoginResponseSchema.extend({
   outcome: z.literal('SESSION'),
-  accountAccess: MobileAccountAccessSchema,
-}).strict().superRefine((value, context) => {
-  if (value.accountAccess.mode !== 'FULL') {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['accountAccess', 'mode'], message: 'A session requires full account access' });
-  }
-});
+  accountAccess: MobileSessionAccountAccessSchema,
+  accountAccessRevision: MobileAccountAccessRevisionSchema,
+}).strict();
 
 const MobileLoginV2RestrictedResponseSchema = z.object({
   outcome: z.literal('RESTRICTED'),
-  accountAccess: MobileAccountAccessSchema,
-}).strict().superRefine((value, context) => {
-  if (value.accountAccess.mode === 'FULL') {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['accountAccess', 'mode'], message: 'Restricted login cannot carry full account access' });
-  }
-});
+  accountAccess: MobileBlockedAccountAccessSchema,
+  accountAccessRevision: MobileAccountAccessRevisionSchema,
+}).strict();
 
 const MobileLoginV2PrivacyResponseSchema = MobilePrivacyLoginResponseSchema.extend({
   outcome: z.literal('PRIVACY_ONLY'),
@@ -357,6 +373,11 @@ export const MobileLoginV2ResponseSchema = z.union([
   MobileLoginV2RestrictedResponseSchema,
   MobileLoginV2PrivacyResponseSchema,
 ]);
+
+export const MobileRefreshV2ResponseSchema = MobileRefreshResponseSchema.extend({
+  accountAccess: MobileSessionAccountAccessSchema,
+  accountAccessRevision: MobileAccountAccessRevisionSchema,
+}).strict();
 
 export type MobileAccountAccessState = z.infer<typeof MobileAccountAccessStateSchema>;
 export type MobileAccountAccessMode = z.infer<typeof MobileAccountAccessModeSchema>;
@@ -417,15 +438,74 @@ export const MobileMeResponseSchema = z.object({
   }).strict(),
 }).strict();
 
+export const MobileMeV2ResponseSchema = MobileMeResponseSchema.extend({
+  accountAccess: MobileSessionAccountAccessSchema,
+  accountAccessRevision: MobileAccountAccessRevisionSchema,
+}).strict();
+
 export const MobileLeaseResponseSchema = z.object({
   lease: OfflineAuthorizationLeaseSchema,
   leaseToken: z.string().min(1),
   authorizationRevision: z.string().min(1),
 }).strict();
 
+export const MobileLeaseV2ResponseSchema = MobileLeaseResponseSchema.extend({
+  accountAccess: MobileFullAccountAccessSchema,
+  accountAccessRevision: MobileAccountAccessRevisionSchema,
+}).strict();
+
 export const MobileBootstrapResponseSchema = MobileMeResponseSchema.extend({
   leases: z.array(MobileLeaseResponseSchema),
 }).strict();
+
+function sameMobileAccountAccess(
+  left: z.infer<typeof MobileAccountAccessSchema>,
+  right: z.infer<typeof MobileAccountAccessSchema>,
+): boolean {
+  return left.state === right.state
+    && left.mode === right.mode
+    && left.checkoutEnabled === right.checkoutEnabled
+    && left.dates.trialStartedAt === right.dates.trialStartedAt
+    && left.dates.trialEndsAt === right.dates.trialEndsAt
+    && left.dates.readOnlyEndsAt === right.dates.readOnlyEndsAt
+    && left.support.email === right.support.email
+    && left.support.url === right.support.url;
+}
+
+export const MobileBootstrapV2ResponseSchema = MobileMeV2ResponseSchema.extend({
+  leases: z.array(MobileLeaseV2ResponseSchema),
+}).strict().superRefine((value, context) => {
+  if (value.accountAccess.mode !== 'FULL' && value.leases.length > 0) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['leases'],
+      message: 'Non-full account access cannot carry offline leases',
+    });
+  }
+  value.leases.forEach((lease, index) => {
+    if (lease.authorizationRevision !== value.authorizationRevision) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['leases', index, 'authorizationRevision'],
+        message: 'Lease authorization revision must match bootstrap authority',
+      });
+    }
+    if (lease.accountAccessRevision !== value.accountAccessRevision) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['leases', index, 'accountAccessRevision'],
+        message: 'Lease account access revision must match bootstrap authority',
+      });
+    }
+    if (!sameMobileAccountAccess(lease.accountAccess, value.accountAccess)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['leases', index, 'accountAccess'],
+        message: 'Lease account access must match bootstrap authority',
+      });
+    }
+  });
+});
 
 export enum MobileOperationState {
   DRAFT = 'DRAFT',
@@ -1217,13 +1297,17 @@ export type MobileLoginResponse = z.infer<typeof MobileLoginResponseSchema>;
 export type MobilePrivacyLoginResponse = z.infer<typeof MobilePrivacyLoginResponseSchema>;
 export type MobileLoginV2Response = z.infer<typeof MobileLoginV2ResponseSchema>;
 export type MobileRefreshResponse = z.infer<typeof MobileRefreshResponseSchema>;
+export type MobileRefreshV2Response = z.infer<typeof MobileRefreshV2ResponseSchema>;
 export type MobileDeviceRegistrationResponse = z.infer<typeof MobileDeviceRegistrationResponseSchema>;
 export type MobileDeviceRevocationResponse = z.infer<typeof MobileDeviceRevocationResponseSchema>;
 export type OfflineAuthorizationLease = z.infer<typeof OfflineAuthorizationLeaseSchema>;
 export type MobileFacilityEntry = z.infer<typeof MobileFacilityEntrySchema>;
 export type MobileMeResponse = z.infer<typeof MobileMeResponseSchema>;
+export type MobileMeV2Response = z.infer<typeof MobileMeV2ResponseSchema>;
 export type MobileLeaseResponse = z.infer<typeof MobileLeaseResponseSchema>;
+export type MobileLeaseV2Response = z.infer<typeof MobileLeaseV2ResponseSchema>;
 export type MobileBootstrapResponse = z.infer<typeof MobileBootstrapResponseSchema>;
+export type MobileBootstrapV2Response = z.infer<typeof MobileBootstrapV2ResponseSchema>;
 export type MobileOperationEnvelope = z.infer<typeof MobileOperationEnvelopeSchema>;
 export type MobileSyncBatchRequest = z.infer<typeof MobileSyncBatchRequestSchema>;
 export type MobileSyncBatchStatusRequest = z.infer<typeof MobileSyncBatchStatusRequestSchema>;
