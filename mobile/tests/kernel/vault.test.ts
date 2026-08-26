@@ -1,4 +1,4 @@
-import { migrateVault } from '@/db/migrations';
+import { migrateVault, VAULT_MIGRATIONS } from '@/db/migrations';
 import { expoSqlDatabaseOpener, openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
 import type { SqlDatabase } from '@/db/types';
 import { openDatabaseAsync } from 'expo-sqlite';
@@ -509,6 +509,30 @@ describe('SQLCipher vault', () => {
     expect(database.journal.get(1)?.state).toBe('STARTED');
     await migrateVault(database);
     expect([...database.journal.values()].every((row) => row.state === 'APPLIED')).toBe(true);
+  });
+
+  it('adds account authority columns and fail-closed legacy quarantine in migration 7', () => {
+    const migration = VAULT_MIGRATIONS.at(-1);
+    expect(migration?.id).toBe(7);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('authorization_snapshot ADD COLUMN account_access_mode');
+    expect(sql).toContain('authorization_snapshot ADD COLUMN account_access_revision');
+    expect(sql).toContain('runtime_bootstrap_cache ADD COLUMN account_access_mode');
+    expect(sql).toContain('runtime_bootstrap_cache ADD COLUMN account_access_revision');
+    expect(sql).toContain('offline_lease ADD COLUMN account_access_revision');
+    expect(sql).toContain('evidence_upload_attempt ADD COLUMN quarantined_at');
+    expect(sql).toContain('evidence_upload_attempt ADD COLUMN quarantine_reason');
+    expect(sql).toContain("operation_status SET state='QUARANTINED'");
+    expect(sql).toContain("work_item SET sync_state='FROZEN'");
+    expect(sql).toContain("sync_state<>'CACHED'");
+    expect(sql).toContain("evidence_metadata SET sync_state='FROZEN'");
+    expect(sql).toContain("work_submission_stage SET state='QUARANTINED'");
+    expect(sql).toContain('evidence_upload_attempt_quarantine_update_guard');
+    expect(sql).toContain('evidence_upload_attempt_quarantine_insert_guard');
+    expect(sql).toContain('BEFORE UPDATE ON evidence_upload_attempt');
+    expect(sql).not.toContain('BEFORE UPDATE OF');
+    expect(sql).toContain("sync_state IN ('FROZEN','QUARANTINED')");
+    expect(sql).not.toContain('DELETE FROM');
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

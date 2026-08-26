@@ -1,18 +1,23 @@
-import type { MobilePrincipalSnapshot } from '@neryth/shared/mobile';
-import type { ReturnTypeOfBootstrap } from './types';
-import { parseBootstrapResponse } from '@/api/client';
+import {
+  MobileBootstrapV2ResponseSchema,
+  type MobileBootstrapV2Response,
+  type MobilePrincipalSnapshot,
+} from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
-import { persistAuthorization } from '@/sync/authorization';
+import {
+  persistAuthorizationWithBootstrapCache,
+  quarantineWritableAuthorityInTransaction,
+} from '@/sync/authorization';
 
 export type CachedBootstrap = {
-  bootstrap: ReturnTypeOfBootstrap;
+  bootstrap: MobileBootstrapV2Response;
   receivedMonotonicMs: number;
   cachedAt: string;
 };
 
 export function assertMeBootstrapCoherent(
   me: { principal: MobilePrincipalSnapshot },
-  bootstrap: ReturnTypeOfBootstrap,
+  bootstrap: MobileBootstrapV2Response,
 ): void {
   if (me.principal.companyId !== bootstrap.principal.companyId
     || me.principal.principalId !== bootstrap.principal.principalId
@@ -26,27 +31,21 @@ export function assertMeBootstrapCoherent(
 
 export async function persistBootstrapCache(input: {
   database: SqlDatabase;
-  bootstrap: ReturnTypeOfBootstrap;
+  bootstrap: MobileBootstrapV2Response;
   receivedMonotonicMs: number;
 }): Promise<void> {
-  const { principal } = input.bootstrap;
-  await persistAuthorization({
+  const bootstrap = MobileBootstrapV2ResponseSchema.parse(input.bootstrap);
+  const { principal } = bootstrap;
+  const cachedAt = new Date().toISOString();
+  await persistAuthorizationWithBootstrapCache({
     database: input.database,
     principal,
-    leases: input.bootstrap.leases,
+    accountAccess: bootstrap.accountAccess,
+    accountAccessRevision: bootstrap.accountAccessRevision,
+    leases: bootstrap.leases,
     receivedMonotonicMs: input.receivedMonotonicMs,
+    bootstrapCache: { bootstrapJson: JSON.stringify(bootstrap), cachedAt },
   });
-  const cachedAt = new Date().toISOString();
-  await input.database.runAsync(
-    `INSERT INTO runtime_bootstrap_cache(company_id,principal_id,authz_version,bootstrap_json,
-      received_monotonic_ms,cached_at,quarantined_at,quarantine_reason)
-     VALUES (?,?,?,?,?,?,NULL,NULL)
-     ON CONFLICT(company_id,principal_id) DO UPDATE SET authz_version=excluded.authz_version,
-      bootstrap_json=excluded.bootstrap_json,received_monotonic_ms=excluded.received_monotonic_ms,
-      cached_at=excluded.cached_at,quarantined_at=NULL,quarantine_reason=NULL`,
-    principal.companyId, principal.principalId, principal.authzVersion,
-    JSON.stringify(input.bootstrap), Math.floor(input.receivedMonotonicMs), cachedAt,
-  );
 }
 
 export async function loadBootstrapCache(input: {
@@ -60,19 +59,27 @@ export async function loadBootstrapCache(input: {
     received_monotonic_ms: number;
     cached_at: string;
     quarantined_at: string | null;
+    account_access_mode: string;
+    account_access_revision: string | null;
   }>(
-    `SELECT bootstrap_json,received_monotonic_ms,cached_at,quarantined_at
+    `SELECT bootstrap_json,received_monotonic_ms,cached_at,quarantined_at,
+       account_access_mode,account_access_revision
      FROM runtime_bootstrap_cache WHERE company_id=? AND principal_id=?`,
     input.companyId, input.principalId,
   );
   if (!row || row.quarantined_at) return null;
-  let bootstrap: ReturnTypeOfBootstrap;
-  try { bootstrap = parseBootstrapResponse(JSON.parse(row.bootstrap_json)); } catch {
+  let bootstrap: MobileBootstrapV2Response;
+  try { bootstrap = MobileBootstrapV2ResponseSchema.parse(JSON.parse(row.bootstrap_json)); } catch {
     await quarantineBootstrapCache(input.database, input.companyId, input.principalId, 'BOOTSTRAP_CACHE_INVALID');
     return null;
   }
   if (bootstrap.principal.companyId !== input.companyId || bootstrap.principal.principalId !== input.principalId) {
     await quarantineBootstrapCache(input.database, input.companyId, input.principalId, 'BOOTSTRAP_CACHE_SCOPE_MISMATCH');
+    return null;
+  }
+  if (row.account_access_mode !== bootstrap.accountAccess.mode
+    || row.account_access_revision !== bootstrap.accountAccessRevision) {
+    await quarantineBootstrapCache(input.database, input.companyId, input.principalId, 'BOOTSTRAP_CACHE_AUTHORITY_MISMATCH');
     return null;
   }
   const now = (input.wallNow ?? Date.now)();
@@ -97,16 +104,8 @@ export async function quarantineBootstrapCache(
        WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL`,
       now, reason, companyId, principalId,
     );
-    await transaction.runAsync(
-      `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason=?,updated_at=?
-       WHERE company_id=? AND principal_id=? AND tombstone=0`,
-      reason, now, companyId, principalId,
-    );
-    await transaction.runAsync(
-      `UPDATE operation_status SET state='QUARANTINED',last_error_code=?,updated_at=?
-       WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
-         SELECT op_id FROM operation_envelope WHERE company_id=? AND principal_id=?)`,
-      reason, now, companyId, principalId,
-    );
+    await quarantineWritableAuthorityInTransaction({
+      database: transaction, companyId, principalId, reason, now,
+    });
   });
 }

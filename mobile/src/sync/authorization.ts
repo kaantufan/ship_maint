@@ -1,7 +1,12 @@
 import {
+  MobileAccountAccessRevisionSchema,
+  MobileAccountAccessSchema,
+  MobileLeaseV2ResponseSchema,
   MobilePrincipalSnapshotSchema,
   OfflineAuthorizationLeaseSchema,
   mobileExpectedEntityType,
+  type MobileAccountAccess,
+  type MobileLeaseV2Response,
   type MobilePrincipalSnapshot,
   type OfflineAuthorizationLease,
 } from '@neryth/shared/mobile';
@@ -18,92 +23,205 @@ export type MobileOfflineAuthorizationContext = {
   killSwitches: { mobileAccessDisabled: boolean; offlineWritesDisabled: boolean };
 };
 
-export async function persistAuthorization(input: {
+type PersistAuthorizationInput = {
   database: SqlDatabase;
   principal: MobilePrincipalSnapshot;
-  leases: readonly { lease: OfflineAuthorizationLease; leaseToken: string }[];
+  accountAccess: MobileAccountAccess;
+  accountAccessRevision: string;
+  leases: readonly MobileLeaseV2Response[];
   receivedMonotonicMs: number;
+};
+
+type BootstrapCacheWrite = { bootstrapJson: string; cachedAt: string };
+
+export async function quarantineWritableAuthorityInTransaction(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  reason: string;
+  now: string;
 }): Promise<void> {
+  const { database, companyId, principalId, reason, now } = input;
+  await database.runAsync(
+    `UPDATE offline_lease SET quarantined_at=?
+     WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL`,
+    now, companyId, principalId,
+  );
+  await database.runAsync(
+    `UPDATE operation_status SET state='QUARANTINED',last_error_code=?,updated_at=?
+     WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
+       SELECT op_id FROM operation_envelope WHERE company_id=? AND principal_id=?)`,
+    reason, now, companyId, principalId,
+  );
+  await database.runAsync(
+    `UPDATE sync_batch_runtime SET state='QUARANTINED',last_error_code=?,updated_at=?
+     WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND batch_id IN (
+       SELECT batch_id FROM sync_batch WHERE company_id=? AND principal_id=?)`,
+    reason, now, companyId, principalId,
+  );
+  await database.runAsync(
+    `UPDATE work_item SET sync_state='FROZEN',quarantine_reason=?,updated_at=?
+     WHERE company_id=? AND principal_id=? AND tombstone=0 AND sync_state<>'CACHED'
+       AND sync_state NOT IN ('FROZEN','QUARANTINED','APPLIED','REJECTED','CONFLICT')`,
+    reason, now, companyId, principalId,
+  );
+  await database.runAsync(
+    `UPDATE work_submission_stage SET state='QUARANTINED',updated_at=?
+     WHERE company_id=? AND principal_id=? AND state IN ('QUEUED','SEALED')`,
+    now, companyId, principalId,
+  );
+  await database.runAsync(
+    `UPDATE evidence_metadata SET sync_state='FROZEN',updated_at=?
+     WHERE company_id=? AND principal_id=? AND tombstone=0
+       AND sync_state NOT IN ('REMOTE_AVAILABLE','REJECTED','QUARANTINED','FROZEN','DELETED')`,
+    now, companyId, principalId,
+  );
+  await database.runAsync(
+    `UPDATE evidence_upload_attempt SET quarantined_at=?,quarantine_reason=?
+     WHERE company_id=? AND principal_id=? AND state<>'COMPLETE' AND quarantined_at IS NULL`,
+    now, reason, companyId, principalId,
+  );
+}
+
+async function persistAuthorizationGraph(
+  input: PersistAuthorizationInput,
+  bootstrapCache?: BootstrapCacheWrite,
+): Promise<void> {
   const principal = MobilePrincipalSnapshotSchema.parse(input.principal);
-  const leases = input.leases.map((entry) => ({ ...entry, lease: OfflineAuthorizationLeaseSchema.parse(entry.lease) }));
+  const accountAccess = MobileAccountAccessSchema.parse(input.accountAccess);
+  const accountAccessRevision = MobileAccountAccessRevisionSchema.parse(input.accountAccessRevision);
+  const leases = input.leases.map((entry) => MobileLeaseV2ResponseSchema.parse(entry));
+  if (!Number.isFinite(input.receivedMonotonicMs) || input.receivedMonotonicMs < 0) {
+    throw new Error('AUTHORIZATION_MONOTONIC_TIME_INVALID');
+  }
+  if (accountAccess.mode !== 'FULL' && leases.length > 0) throw new Error('LEASE_ACCOUNT_ACCESS_MISMATCH');
+  for (const entry of leases) {
+    if (entry.accountAccessRevision !== accountAccessRevision
+      || JSON.stringify(entry.accountAccess) !== JSON.stringify(accountAccess)
+      || entry.lease.companyId !== principal.companyId
+      || entry.lease.principalId !== principal.principalId
+      || entry.lease.authzVersion !== principal.authzVersion
+      || !principal.assignedFacilityIds.includes(entry.lease.facilityId)) {
+      throw new Error('LEASE_SCOPE_MISMATCH');
+    }
+  }
   const facilities = JSON.stringify(principal.assignedFacilityIds);
   let versionDowngradeDetected = false;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
-    const previous = await transaction.getFirstAsync<{ authz_version: number }>(
-      `SELECT authz_version FROM authorization_snapshot WHERE company_id=? AND principal_id=?`,
+    const previous = await transaction.getFirstAsync<{
+      authz_version: number;
+      account_access_mode: string;
+      account_access_revision: string | null;
+    }>(
+      `SELECT authz_version,account_access_mode,account_access_revision FROM authorization_snapshot
+       WHERE company_id=? AND principal_id=?`,
       principal.companyId, principal.principalId,
     );
+    const now = new Date().toISOString();
     if (previous && principal.authzVersion < previous.authz_version) {
-      const now = new Date().toISOString();
-      await transaction.runAsync(
-        `UPDATE operation_status SET state='QUARANTINED',last_error_code='AUTHORIZATION_VERSION_DOWNGRADE',updated_at=?
-         WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
-           SELECT op_id FROM operation_envelope WHERE company_id=? AND principal_id=?)`,
-        now, principal.companyId, principal.principalId,
-      );
-      await transaction.runAsync(
-        `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason='AUTHORIZATION_VERSION_DOWNGRADE',updated_at=?
-         WHERE company_id=? AND principal_id=? AND tombstone=0`,
-        now, principal.companyId, principal.principalId,
-      );
+      await quarantineWritableAuthorityInTransaction({
+        database: transaction,
+        companyId: principal.companyId,
+        principalId: principal.principalId,
+        reason: 'AUTHORIZATION_VERSION_DOWNGRADE',
+        now,
+      });
       versionDowngradeDetected = true;
       return;
     }
-    await transaction.runAsync(
-      `INSERT INTO authorization_snapshot(company_id, principal_id, authz_version, role, snapshot_json, trusted_issued_at, received_monotonic_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(company_id, principal_id) DO UPDATE SET
-         authz_version=excluded.authz_version, role=excluded.role, snapshot_json=excluded.snapshot_json,
-         trusted_issued_at=excluded.trusted_issued_at, received_monotonic_ms=excluded.received_monotonic_ms`,
-      principal.companyId, principal.principalId, principal.authzVersion, principal.role,
-      JSON.stringify(principal), principal.issuedAt, Math.floor(input.receivedMonotonicMs),
-    );
-    await transaction.runAsync(
-      `UPDATE offline_lease SET quarantined_at=?
-       WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL
-         AND (authz_version<>?
-           OR facility_id NOT IN (SELECT value FROM json_each(?))
-           OR expires_at<=?)`,
-      new Date().toISOString(), principal.companyId, principal.principalId,
-      principal.authzVersion, facilities, principal.issuedAt,
-    );
-    for (const entry of leases) {
-      if (entry.lease.companyId !== principal.companyId || entry.lease.principalId !== principal.principalId
-        || entry.lease.authzVersion !== principal.authzVersion
-        || !principal.assignedFacilityIds.includes(entry.lease.facilityId)) {
-        throw new Error('LEASE_SCOPE_MISMATCH');
-      }
-      await transaction.runAsync(
-        `INSERT INTO offline_lease(lease_id, company_id, principal_id, facility_id, device_id, authz_version,
-          issued_at, expires_at, lease_token, allowed_operations_json, quarantined_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-         ON CONFLICT(lease_id) DO UPDATE SET lease_token=excluded.lease_token,
-          allowed_operations_json=excluded.allowed_operations_json, expires_at=excluded.expires_at,
-          quarantined_at=NULL`,
-        entry.lease.leaseId, entry.lease.companyId, entry.lease.principalId, entry.lease.facilityId,
-        entry.lease.deviceId, entry.lease.authzVersion, entry.lease.issuedAt, entry.lease.expiresAt,
-        entry.leaseToken, JSON.stringify(entry.lease.allowedOperationTypes),
-      );
+    const authorityRevisionChanged = previous !== null
+      && previous.account_access_revision !== accountAccessRevision;
+    const quarantineReason = accountAccess.mode !== 'FULL'
+      ? 'ACCOUNT_ACCESS_NOT_FULL'
+      : authorityRevisionChanged ? 'ACCOUNT_ACCESS_REVISION_CHANGED' : null;
+    if (quarantineReason) {
+      await quarantineWritableAuthorityInTransaction({
+        database: transaction,
+        companyId: principal.companyId,
+        principalId: principal.principalId,
+        reason: quarantineReason,
+        now,
+      });
     }
     await transaction.runAsync(
-      `UPDATE operation_status SET state='QUARANTINED', last_error_code='AUTHORIZATION_REVOKED', updated_at=?
+      `INSERT INTO authorization_snapshot(company_id,principal_id,authz_version,role,snapshot_json,
+        trusted_issued_at,received_monotonic_ms,account_access_mode,account_access_revision)
+       VALUES (?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(company_id,principal_id) DO UPDATE SET
+         authz_version=excluded.authz_version,role=excluded.role,snapshot_json=excluded.snapshot_json,
+         trusted_issued_at=excluded.trusted_issued_at,received_monotonic_ms=excluded.received_monotonic_ms,
+         account_access_mode=excluded.account_access_mode,account_access_revision=excluded.account_access_revision`,
+      principal.companyId, principal.principalId, principal.authzVersion, principal.role,
+      JSON.stringify(principal), principal.issuedAt, Math.floor(input.receivedMonotonicMs),
+      accountAccess.mode, accountAccessRevision,
+    );
+    if (bootstrapCache) {
+      await transaction.runAsync(
+        `INSERT INTO runtime_bootstrap_cache(company_id,principal_id,authz_version,bootstrap_json,
+          received_monotonic_ms,cached_at,quarantined_at,quarantine_reason,
+          account_access_mode,account_access_revision)
+         VALUES (?,?,?,?,?,?,NULL,NULL,?,?)
+         ON CONFLICT(company_id,principal_id) DO UPDATE SET authz_version=excluded.authz_version,
+          bootstrap_json=excluded.bootstrap_json,received_monotonic_ms=excluded.received_monotonic_ms,
+          cached_at=excluded.cached_at,quarantined_at=NULL,quarantine_reason=NULL,
+          account_access_mode=excluded.account_access_mode,
+          account_access_revision=excluded.account_access_revision`,
+        principal.companyId, principal.principalId, principal.authzVersion, bootstrapCache.bootstrapJson,
+        Math.floor(input.receivedMonotonicMs), bootstrapCache.cachedAt, accountAccess.mode, accountAccessRevision,
+      );
+    }
+    if (!quarantineReason) {
+      await transaction.runAsync(
+        `UPDATE offline_lease SET quarantined_at=?
+         WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL
+           AND (account_access_revision IS NULL OR account_access_revision<>? OR authz_version<>?
+             OR facility_id NOT IN (SELECT value FROM json_each(?)) OR expires_at<=?)`,
+        now, principal.companyId, principal.principalId, accountAccessRevision,
+        principal.authzVersion, facilities, principal.issuedAt,
+      );
+    }
+    if (accountAccess.mode === 'FULL') {
+      for (const entry of leases) {
+        await transaction.runAsync(
+          `INSERT INTO offline_lease(lease_id,company_id,principal_id,facility_id,device_id,authz_version,
+            issued_at,expires_at,lease_token,allowed_operations_json,quarantined_at,account_access_revision)
+           VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?)
+           ON CONFLICT(lease_id) DO UPDATE SET lease_token=excluded.lease_token,
+            allowed_operations_json=excluded.allowed_operations_json,expires_at=excluded.expires_at,
+            account_access_revision=excluded.account_access_revision,quarantined_at=NULL`,
+          entry.lease.leaseId, entry.lease.companyId, entry.lease.principalId, entry.lease.facilityId,
+          entry.lease.deviceId, entry.lease.authzVersion, entry.lease.issuedAt, entry.lease.expiresAt,
+          entry.leaseToken, JSON.stringify(entry.lease.allowedOperationTypes), accountAccessRevision,
+        );
+      }
+    }
+    await transaction.runAsync(
+      `UPDATE operation_status SET state='QUARANTINED',last_error_code='AUTHORIZATION_REVOKED',updated_at=?
        WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
-         SELECT op_id FROM operation_envelope
-         WHERE company_id=? AND principal_id=?
+         SELECT op_id FROM operation_envelope WHERE company_id=? AND principal_id=?
            AND (authz_version<>? OR facility_id NOT IN (SELECT value FROM json_each(?))
-             OR ? NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN'))
-       )`,
-      new Date().toISOString(), principal.companyId, principal.principalId, principal.authzVersion, facilities, principal.role,
+             OR ? NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN')))`,
+      now, principal.companyId, principal.principalId, principal.authzVersion, facilities, principal.role,
     );
     await transaction.runAsync(
-      `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason='AUTHORIZATION_REVOKED',updated_at=?
-       WHERE company_id=? AND principal_id=? AND tombstone=0
+      `UPDATE work_item SET sync_state='FROZEN',quarantine_reason='AUTHORIZATION_REVOKED',updated_at=?
+       WHERE company_id=? AND principal_id=? AND tombstone=0 AND sync_state<>'CACHED'
          AND (facility_id NOT IN (SELECT value FROM json_each(?))
            OR ? NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN'))`,
-      new Date().toISOString(), principal.companyId, principal.principalId, facilities, principal.role,
+      now, principal.companyId, principal.principalId, facilities, principal.role,
     );
   });
   if (versionDowngradeDetected) throw new Error('AUTHORIZATION_VERSION_DOWNGRADE');
+}
+
+export async function persistAuthorization(input: PersistAuthorizationInput): Promise<void> {
+  return persistAuthorizationGraph(input);
+}
+
+export async function persistAuthorizationWithBootstrapCache(
+  input: PersistAuthorizationInput & { bootstrapCache: BootstrapCacheWrite },
+): Promise<void> {
+  return persistAuthorizationGraph(input, input.bootstrapCache);
 }
 
 export async function loadOfflineAuthorizationContext(input: {
@@ -121,9 +239,11 @@ export async function loadOfflineAuthorizationContext(input: {
     snapshot_json: string;
     trusted_issued_at: string;
     received_monotonic_ms: number;
+    account_access_mode: string;
+    account_access_revision: string | null;
   }>(
-    `SELECT snapshot_json,trusted_issued_at,received_monotonic_ms FROM authorization_snapshot
-     WHERE company_id=? AND principal_id=?`,
+    `SELECT snapshot_json,trusted_issued_at,received_monotonic_ms,account_access_mode,
+       account_access_revision FROM authorization_snapshot WHERE company_id=? AND principal_id=?`,
     input.companyId, input.principalId,
   );
   const leaseTokenPredicate = input.leaseToken === undefined ? '' : ' AND lease_token=?';
@@ -137,16 +257,22 @@ export async function loadOfflineAuthorizationContext(input: {
     issued_at: string;
     expires_at: string;
     lease_token: string;
+    account_access_revision: string | null;
     allowed_operations_json: string;
   }>(
     `SELECT lease_id,company_id,principal_id,facility_id,device_id,authz_version,issued_at,expires_at,
-       lease_token,allowed_operations_json FROM offline_lease
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND device_id=?${leaseTokenPredicate} AND quarantined_at IS NULL
-     ORDER BY expires_at DESC LIMIT 1`,
+       lease_token,account_access_revision,allowed_operations_json FROM offline_lease
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND device_id=?${leaseTokenPredicate}
+       AND quarantined_at IS NULL ORDER BY expires_at DESC LIMIT 1`,
     input.companyId, input.principalId, input.facilityId, input.deviceId,
     ...(input.leaseToken === undefined ? [] : [input.leaseToken]),
   );
   if (!snapshot || !leaseRow) throw new Error('OFFLINE_AUTHORIZATION_CACHE_MISSING');
+  const revision = MobileAccountAccessRevisionSchema.safeParse(snapshot.account_access_revision);
+  if (snapshot.account_access_mode !== 'FULL' || !revision.success
+    || leaseRow.account_access_revision !== revision.data) {
+    throw new Error('OFFLINE_AUTHORIZATION_STALE');
+  }
   let principal: MobilePrincipalSnapshot;
   let lease: OfflineAuthorizationLease;
   try {

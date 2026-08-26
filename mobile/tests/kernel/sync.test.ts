@@ -80,12 +80,37 @@ const principal = {
   email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN' as const,
   assignedFacilityIds: [ids.facilityId], authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z',
 };
+const FULL_ACCESS_REVISION = 'a'.repeat(64);
+const NEXT_ACCESS_REVISION = 'b'.repeat(64);
+const fullAccess = {
+  state: 'ACTIVE' as const,
+  mode: 'FULL' as const,
+  dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+  support: { email: null, url: null },
+  checkoutEnabled: false as const,
+};
+const readOnlyAccess = {
+  ...fullAccess,
+  state: 'READ_ONLY_GRACE' as const,
+  mode: 'READ_ONLY' as const,
+  dates: { ...fullAccess.dates, readOnlyEndsAt: '2026-08-12T00:00:00.000Z' },
+};
 const lease = {
   protocolVersion: 2, schemaVersion: 1, leaseId: ids.opId, companyId: ids.companyId,
   principalId: ids.principalId, facilityId: ids.facilityId, deviceId: ids.deviceId,
   authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z', expiresAt: '2026-08-12T00:00:00.000Z',
   allowedOperationTypes: ['WORK_ORDER_START'],
 };
+const leaseV2 = (
+  value = lease,
+  accountAccessRevision = FULL_ACCESS_REVISION,
+) => ({
+  lease: value,
+  leaseToken: 'signed-lease',
+  authorizationRevision: 'fingerprint',
+  accountAccess: fullAccess,
+  accountAccessRevision,
+});
 const trustedClock = new TrustedClock(
   Date.parse('2026-08-05T00:00:00Z'), 100, () => 200,
   () => Date.parse('2026-08-05T00:00:00.100Z'),
@@ -127,21 +152,32 @@ describe('offline authorization and durable sync', () => {
     await expect(persistAuthorization({
       database,
       principal: { ...principal, authzVersion: 7 },
+      accountAccess: fullAccess,
+      accountAccessRevision: FULL_ACCESS_REVISION,
       leases: [],
       receivedMonotonicMs: 100,
     })).rejects.toThrow('AUTHORIZATION_VERSION_DOWNGRADE');
     expect(database.runs.some(({ sql }) => sql.includes("operation_status SET state='QUARANTINED'"))).toBe(true);
-    expect(database.runs.some(({ sql }) => sql.includes("work_item SET sync_state='QUARANTINED'"))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes("work_item SET sync_state='FROZEN'"))).toBe(true);
     expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO authorization_snapshot'))).toBe(false);
   });
 
   it('retains an unexpired same-authority lease across bootstrap rotation', async () => {
     const database = new AtomicRecordingDatabase();
-    database.first = () => null;
+    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? {
+      authz_version: principal.authzVersion,
+      account_access_mode: 'FULL',
+      account_access_revision: FULL_ACCESS_REVISION,
+    } : null;
     await persistAuthorization({
       database,
       principal,
-      leases: [{ lease: { ...lease, leaseId: '00000000-0000-4000-8000-000000000009' }, leaseToken: 'rotated-lease' }],
+      accountAccess: fullAccess,
+      accountAccessRevision: FULL_ACCESS_REVISION,
+      leases: [{
+        ...leaseV2({ ...lease, leaseId: '00000000-0000-4000-8000-000000000009' }),
+        leaseToken: 'rotated-lease',
+      }],
       receivedMonotonicMs: 100,
     });
     const quarantine = database.runs.find(({ sql }) => sql.includes('UPDATE offline_lease SET quarantined_at='));
@@ -152,9 +188,151 @@ describe('offline authorization and durable sync', () => {
       principal.companyId,
       principal.principalId,
       principal.authzVersion,
+      FULL_ACCESS_REVISION,
       JSON.stringify(principal.assignedFacilityIds),
       principal.issuedAt,
     ]));
+  });
+
+  it.each([
+    ['uppercase top-level revision', 'A'.repeat(64), FULL_ACCESS_REVISION, fullAccess],
+    ['lease revision mismatch', FULL_ACCESS_REVISION, NEXT_ACCESS_REVISION, fullAccess],
+    ['lease under READ_ONLY authority', FULL_ACCESS_REVISION, FULL_ACCESS_REVISION, readOnlyAccess],
+  ])('rejects %s before opening an authority transaction', async (
+    _case,
+    snapshotRevision,
+    leaseRevision,
+    accountAccess,
+  ) => {
+    const database = new AtomicRecordingDatabase();
+    await expect(persistAuthorization({
+      database,
+      principal,
+      accountAccess,
+      accountAccessRevision: snapshotRevision,
+      leases: [leaseV2(lease, leaseRevision)],
+      receivedMonotonicMs: 100,
+    })).rejects.toThrow();
+    expect(database.runs).toHaveLength(0);
+  });
+
+  it('quarantines every retained write surface on a FULL authority revision change', async () => {
+    const database = new AtomicRecordingDatabase();
+    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? {
+      authz_version: principal.authzVersion,
+      account_access_mode: 'FULL',
+      account_access_revision: FULL_ACCESS_REVISION,
+    } : null;
+
+    await persistAuthorization({
+      database,
+      principal,
+      accountAccess: fullAccess,
+      accountAccessRevision: NEXT_ACCESS_REVISION,
+      leases: [leaseV2(lease, NEXT_ACCESS_REVISION)],
+      receivedMonotonicMs: 100,
+    });
+
+    const sql = database.runs.map((entry) => entry.sql).join('\n');
+    expect(database.runs.some(({ params }) => params.includes('ACCOUNT_ACCESS_REVISION_CHANGED'))).toBe(true);
+    expect(sql).toContain('UPDATE offline_lease SET quarantined_at=');
+    expect(sql).toContain("operation_status SET state='QUARANTINED'");
+    expect(sql).toContain("sync_batch_runtime SET state='QUARANTINED'");
+    expect(sql).toContain("work_item SET sync_state='FROZEN'");
+    expect(sql).toContain("work_submission_stage SET state='QUARANTINED'");
+    expect(sql).toContain("evidence_metadata SET sync_state='FROZEN'");
+    expect(sql).toContain('evidence_upload_attempt SET quarantined_at=');
+    expect(sql).toContain('account_access_revision');
+    expect(sql).not.toContain('DELETE FROM');
+  });
+
+  it('quarantines writes for READ_ONLY while preserving cached read projections', async () => {
+    const database = new AtomicRecordingDatabase();
+    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? {
+      authz_version: principal.authzVersion,
+      account_access_mode: 'FULL',
+      account_access_revision: FULL_ACCESS_REVISION,
+    } : null;
+
+    await persistAuthorization({
+      database,
+      principal,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: FULL_ACCESS_REVISION,
+      leases: [],
+      receivedMonotonicMs: 100,
+    });
+
+    const workFreeze = database.runs.find(({ sql }) => sql.includes("work_item SET sync_state='FROZEN'"));
+    expect(workFreeze?.sql).toContain("sync_state<>'CACHED'");
+    expect(database.runs.some(({ params }) => params.includes('ACCOUNT_ACCESS_NOT_FULL'))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes('DELETE FROM work_item'))).toBe(false);
+  });
+
+  it('never auto-unfreezes durable work when FULL authority returns', async () => {
+    const database = new AtomicRecordingDatabase();
+    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? {
+      authz_version: principal.authzVersion,
+      account_access_mode: 'READ_ONLY',
+      account_access_revision: FULL_ACCESS_REVISION,
+    } : null;
+
+    await persistAuthorization({
+      database,
+      principal,
+      accountAccess: fullAccess,
+      accountAccessRevision: FULL_ACCESS_REVISION,
+      leases: [leaseV2()],
+      receivedMonotonicMs: 100,
+    });
+
+    const sql = database.runs.map((entry) => entry.sql).join('\n');
+    expect(sql).not.toMatch(/SET sync_state='(?:LOCAL_DRAFT|PENDING_EVIDENCE|QUEUED|RETRYABLE)'/);
+    expect(sql).not.toMatch(/work_submission_stage SET state='(?:QUEUED|SEALED)'/);
+    expect(sql).not.toMatch(/evidence_upload_attempt SET quarantined_at=NULL/);
+  });
+
+  it.each([
+    ['non-full snapshot mode', FULL_ACCESS_REVISION, FULL_ACCESS_REVISION, 'READ_ONLY'],
+    ['unknown snapshot revision', null, FULL_ACCESS_REVISION, 'FULL'],
+    ['uppercase snapshot revision', 'A'.repeat(64), FULL_ACCESS_REVISION, 'FULL'],
+    ['lease revision mismatch', FULL_ACCESS_REVISION, NEXT_ACCESS_REVISION, 'FULL'],
+  ])('fails stale for %s', async (_case, snapshotRevision, leaseRevision, snapshotMode) => {
+    const database = new RecordingDatabase();
+    database.first = (sql) => {
+      if (sql.includes('FROM authorization_snapshot')) return {
+        snapshot_json: JSON.stringify(principal),
+        trusted_issued_at: principal.issuedAt,
+        received_monotonic_ms: 100,
+        account_access_mode: snapshotMode,
+        account_access_revision: snapshotRevision,
+      };
+      if (sql.includes('FROM offline_lease')) return {
+        lease_id: lease.leaseId,
+        company_id: lease.companyId,
+        principal_id: lease.principalId,
+        facility_id: lease.facilityId,
+        device_id: lease.deviceId,
+        authz_version: lease.authzVersion,
+        issued_at: lease.issuedAt,
+        expires_at: lease.expiresAt,
+        lease_token: 'signed-lease',
+        account_access_revision: leaseRevision,
+        allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
+      };
+      return null;
+    };
+
+    await expect(loadOfflineAuthorizationContext({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      deviceId: ids.deviceId,
+      killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false },
+      monotonicNow: () => 200,
+      wallNow: () => Date.parse('2026-08-05T00:00:00.100Z'),
+    })).rejects.toThrow('OFFLINE_AUTHORIZATION_STALE');
   });
 
   it('loads the exact still-valid lease token carried by a sealed batch after rotation', async () => {
@@ -165,6 +343,8 @@ describe('offline authorization and durable sync', () => {
           snapshot_json: JSON.stringify(principal),
           trusted_issued_at: principal.issuedAt,
           received_monotonic_ms: 100,
+          account_access_mode: 'FULL',
+          account_access_revision: FULL_ACCESS_REVISION,
         };
       }
       if (sql.includes('FROM offline_lease')) {
@@ -180,6 +360,7 @@ describe('offline authorization and durable sync', () => {
           issued_at: lease.issuedAt,
           expires_at: lease.expiresAt,
           lease_token: 'sealed-batch-lease',
+          account_access_revision: FULL_ACCESS_REVISION,
           allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
         };
       }
@@ -204,12 +385,14 @@ describe('offline authorization and durable sync', () => {
     await persistAuthorization({
       database,
       principal: { ...principal, role, authzVersion: 8 },
+      accountAccess: fullAccess,
+      accountAccessRevision: NEXT_ACCESS_REVISION,
       leases: [],
       receivedMonotonicMs: 100,
     });
     const operationUpdate = database.runs.find(({ sql }) => sql.includes("operation_status SET state='QUARANTINED'")
       && sql.includes("NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN')"));
-    const workUpdate = database.runs.find(({ sql }) => sql.includes("work_item SET sync_state='QUARANTINED'")
+    const workUpdate = database.runs.find(({ sql }) => sql.includes("work_item SET sync_state='FROZEN'")
       && sql.includes("NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN')"));
     expect(operationUpdate?.params).toContain(role);
     expect(workUpdate?.params).toContain(role);

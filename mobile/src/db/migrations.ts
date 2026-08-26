@@ -257,6 +257,51 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        ON work_submission_stage(company_id,principal_id,facility_id,batch_id) WHERE batch_id IS NOT NULL`,
     ],
   },
+  {
+    id: 7,
+    statements: [
+      `ALTER TABLE authorization_snapshot ADD COLUMN account_access_mode TEXT NOT NULL DEFAULT 'BLOCKED'
+       CHECK (account_access_mode IN ('FULL','READ_ONLY','BLOCKED'))`,
+      'ALTER TABLE authorization_snapshot ADD COLUMN account_access_revision TEXT',
+      `ALTER TABLE runtime_bootstrap_cache ADD COLUMN account_access_mode TEXT NOT NULL DEFAULT 'BLOCKED'
+       CHECK (account_access_mode IN ('FULL','READ_ONLY','BLOCKED'))`,
+      'ALTER TABLE runtime_bootstrap_cache ADD COLUMN account_access_revision TEXT',
+      'ALTER TABLE offline_lease ADD COLUMN account_access_revision TEXT',
+      'ALTER TABLE evidence_upload_attempt ADD COLUMN quarantined_at TEXT',
+      'ALTER TABLE evidence_upload_attempt ADD COLUMN quarantine_reason TEXT',
+      `UPDATE offline_lease SET quarantined_at=COALESCE(quarantined_at,CURRENT_TIMESTAMP)
+       WHERE account_access_revision IS NULL`,
+      `UPDATE operation_status SET state='QUARANTINED',last_error_code='ACCOUNT_AUTHORITY_MIGRATION_REQUIRED',
+         updated_at=CURRENT_TIMESTAMP WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED')`,
+      `UPDATE sync_batch_runtime SET state='QUARANTINED',last_error_code='ACCOUNT_AUTHORITY_MIGRATION_REQUIRED',
+         updated_at=CURRENT_TIMESTAMP WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED')`,
+      `UPDATE work_item SET sync_state='FROZEN',quarantine_reason='ACCOUNT_AUTHORITY_MIGRATION_REQUIRED',
+         updated_at=CURRENT_TIMESTAMP WHERE tombstone=0 AND sync_state<>'CACHED'
+         AND sync_state NOT IN ('FROZEN','QUARANTINED','APPLIED','REJECTED','CONFLICT')`,
+      `UPDATE work_submission_stage SET state='QUARANTINED',updated_at=CURRENT_TIMESTAMP
+       WHERE state IN ('QUEUED','SEALED')`,
+      `UPDATE evidence_metadata SET sync_state='FROZEN',updated_at=CURRENT_TIMESTAMP
+       WHERE tombstone=0 AND sync_state NOT IN ('REMOTE_AVAILABLE','REJECTED','QUARANTINED','FROZEN','DELETED')`,
+      `UPDATE evidence_upload_attempt SET quarantined_at=CURRENT_TIMESTAMP,
+         quarantine_reason='ACCOUNT_AUTHORITY_MIGRATION_REQUIRED'
+       WHERE state<>'COMPLETE' AND quarantined_at IS NULL`,
+      `CREATE TRIGGER IF NOT EXISTS evidence_upload_attempt_quarantine_update_guard
+       BEFORE UPDATE ON evidence_upload_attempt
+       WHEN OLD.quarantined_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'evidence upload authority quarantined'); END`,
+      `CREATE TRIGGER IF NOT EXISTS evidence_upload_attempt_quarantine_insert_guard
+       BEFORE INSERT ON evidence_upload_attempt
+       WHEN EXISTS (
+         SELECT 1 FROM evidence_metadata
+         WHERE company_id=NEW.company_id AND principal_id=NEW.principal_id
+           AND facility_id=NEW.facility_id AND local_id=NEW.local_id
+           AND tombstone=0 AND sync_state IN ('FROZEN','QUARANTINED')
+       )
+       BEGIN SELECT RAISE(ABORT, 'evidence upload authority quarantined'); END`,
+      `CREATE INDEX IF NOT EXISTS offline_lease_authority_scope_idx
+       ON offline_lease(company_id,principal_id,facility_id,device_id,account_access_revision,expires_at)`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {
