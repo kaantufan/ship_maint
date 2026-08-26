@@ -75,6 +75,15 @@ export function PrivacyStatusCard({
   const { palette, tokens } = useAppTheme();
   const [action, setAction] = useState<'EXIT' | 'RETRY' | null>(null);
   const [actionFailed, setActionFailed] = useState(false);
+  const requestState = status?.requestState ?? null;
+  const [announcement, setAnnouncement] = useState(() => ({ requestState, enabled: false }));
+  if (announcement.requestState !== requestState) {
+    setAnnouncement({
+      requestState,
+      enabled: announcement.requestState === 'LOADING' && requestState === 'READY',
+    });
+  }
+  const announceResult = announcement.requestState === requestState && announcement.enabled;
   const copy = privacyCopy(status);
   const retryable = !status || status.requestState === 'RETRYABLE_ERROR';
   const expiry = status ? formatExpiry(status.expiresAt, i18n.resolvedLanguage ?? i18n.language) : null;
@@ -112,8 +121,10 @@ export function PrivacyStatusCard({
         </Text>
       ) : (
         <Text
+          accessibilityLiveRegion={announceResult ? 'polite' : 'none'}
           maxFontSizeMultiplier={tokens.type.maximumScale}
           style={[styles.statusTitle, { color: palette.text }]}
+          testID="privacy-status-result"
         >
           {t(copy.titleKey)}
         </Text>

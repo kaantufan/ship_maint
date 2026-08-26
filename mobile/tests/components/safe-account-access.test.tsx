@@ -173,6 +173,40 @@ test('privacy status transport failure exposes accessible retry and exit without
   await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
 });
 
+test('announces only a newly loaded privacy result through one polite region', () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'PRIVACY_STATUS_ONLY',
+    writeAuthority: 'FROZEN',
+    privacyStatus: {
+      access: 'PRIVACY_STATUS_ONLY',
+      expiresAt: '2026-08-27T00:00:00.000Z',
+      requestState: 'LOADING',
+      deletionRequestStatus: null,
+    },
+  };
+  const boundary = () => <AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>;
+  const view = render(boundary());
+  expect(view.getByTestId('privacy-status-result')).not.toHaveProp('accessibilityLiveRegion', 'polite');
+
+  mockSnapshot = {
+    ...mockSnapshot,
+    privacyStatus: {
+      ...mockSnapshot.privacyStatus!,
+      requestState: 'READY',
+      deletionRequestStatus: 'PROCESSING',
+    },
+  };
+  view.rerender(boundary());
+
+  expect(view.getByTestId('privacy-status-result')).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(view.getByTestId('account-state-heading')).not.toHaveProp('accessibilityLiveRegion');
+  expect(view.queryAllByRole('alert')).toHaveLength(0);
+
+  view.rerender(boundary());
+  expect(view.getByTestId('privacy-status-result')).toHaveProp('accessibilityLiveRegion', 'polite');
+});
+
 test('read-only grace announces a safe banner without rendering account enums or commercial CTAs', () => {
   const access: MobileAccountAccess = {
     state: 'READ_ONLY_GRACE',

@@ -976,12 +976,172 @@ describe('production mobile runtime cold start', () => {
     expect(capturedSignal?.aborted).toBe(true);
     await loggingOut;
     expect(signInSettled).toBe(false);
+    expect((runtime as unknown as { privacyStatusExpiryTimer: unknown }).privacyStatusExpiryTimer).toBeNull();
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
     release({ deletionRequest: null });
     await signingIn;
 
     expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+  });
+
+  it('ignores a delayed privacy-only login response after logout owns the runtime', async () => {
+    let releaseLogin!: (value: {
+      outcome: 'PRIVACY_ONLY'; privacyStatusToken: string; tokenType: 'Bearer';
+      expiresInSeconds: number; access: 'PRIVACY_STATUS_ONLY';
+    }) => void;
+    let markLoginStarted!: () => void;
+    const loginStarted = new Promise<void>((resolve) => { markLoginStarted = resolve; });
+    const currentDeletionRequest = jest.fn(async () => ({ deletionRequest: null }));
+    const fixture = dependencies({
+      secrets: new Map(),
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: jest.fn(() => {
+          markLoginStarted();
+          return new Promise((resolve) => { releaseLogin = resolve; });
+        }),
+      } as never,
+    });
+
+    const signingIn = runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+    await loginStarted;
+    await runtime.logout();
+    releaseLogin({
+      outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-delayed-secret', tokenType: 'Bearer',
+      expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY',
+    });
+    await signingIn;
+
+    expect(currentDeletionRequest).not.toHaveBeenCalled();
+    expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+    expect((runtime as unknown as { privacyStatusDeadline: unknown }).privacyStatusDeadline).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+  });
+
+  it('expires a ready privacy session on its generation-bound timer without manual retry', async () => {
+    jest.useFakeTimers();
+    try {
+      let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
+      let monotonicNow = 10_000;
+      const currentDeletionRequest = jest.fn(async () => ({ deletionRequest: null }));
+      const fixture = dependencies({ privacyStatusGateway: { currentDeletionRequest } });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        authGateway: {
+          discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+          challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+          login: async () => ({
+            outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-timer-secret', tokenType: 'Bearer' as const,
+            expiresInSeconds: 1, access: 'PRIVACY_STATUS_ONLY' as const,
+          }),
+        } as never,
+        wallNow: () => wallNow,
+        monotonicNow: () => monotonicNow,
+      });
+      await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'PRIVACY_STATUS_ONLY', privacyStatus: { requestState: 'READY' },
+      });
+
+      wallNow += 1_000;
+      monotonicNow += 1_000;
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(currentDeletionRequest).toHaveBeenCalledTimes(1);
+      expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', privacyStatus: null,
+        errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('rechecks privacy expiry when returning to the foreground', async () => {
+    jest.useFakeTimers();
+    try {
+      let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
+      let monotonicNow = 10_000;
+      const fixture = dependencies({});
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        authGateway: {
+          discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+          challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+          login: async () => ({
+            outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-foreground-secret', tokenType: 'Bearer' as const,
+            expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+          }),
+        } as never,
+        wallNow: () => wallNow,
+        monotonicNow: () => monotonicNow,
+      });
+      await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+      runtime.setForeground(false);
+      wallNow += 300_001;
+      monotonicNow += 300_001;
+
+      runtime.setForeground(true);
+
+      expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', privacyStatus: null,
+        errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('retires the prior privacy timer when a newer limited login replaces it', async () => {
+    jest.useFakeTimers();
+    try {
+      let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
+      let monotonicNow = 10_000;
+      const login = jest.fn()
+        .mockResolvedValueOnce({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-first-secret', tokenType: 'Bearer' as const,
+          expiresInSeconds: 1, access: 'PRIVACY_STATUS_ONLY' as const,
+        })
+        .mockResolvedValueOnce({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-second-secret', tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        });
+      const fixture = dependencies({});
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        authGateway: {
+          discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+          challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+          login,
+        } as never,
+        wallNow: () => wallNow,
+        monotonicNow: () => monotonicNow,
+      });
+
+      await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+      await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+      wallNow += 1_000;
+      monotonicNow += 1_000;
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(login).toHaveBeenCalledTimes(2);
+      expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken)
+        .toBe('privacy-second-secret');
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'PRIVACY_STATUS_ONLY', privacyStatus: { requestState: 'READY' },
+      });
+      await runtime.logout();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([401, 403])('clears rejected privacy credentials on HTTP %s into routable signed-out access', async (status) => {

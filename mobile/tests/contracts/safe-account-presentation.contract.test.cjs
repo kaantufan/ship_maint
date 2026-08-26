@@ -73,6 +73,8 @@ test('account state headings share deterministic native accessibility focus', ()
   assert.match(accountPanel, /accessibilityRole="alert"[^>]*testID="account-action-error"/);
   assert.match(privacyBoundary, /<PrivacyStatusCard/);
   assert.match(privacyPanel, /accessibilityRole="alert"[^>]*testID="privacy-status-error"/);
+  assert.match(privacyPanel, /accessibilityLiveRegion=\{announceResult \? 'polite' : 'none'\}/);
+  assert.equal((privacyPanel.match(/accessibilityLiveRegion=/g) ?? []).length, 1);
   assert.match(privacyPanel, /minHeight: tokens\.size\.minimumTouchTarget/);
   assert.doesNotMatch(privacyPanel, /\{(?:status|deletionRequestStatus|errorCode)\}/);
 });

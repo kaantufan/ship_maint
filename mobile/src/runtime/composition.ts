@@ -187,6 +187,7 @@ const MAX_SYNC_PROGRESS_FAILURE_DELAY_MS = 300_000;
 const DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS = 15_000;
 const DEFAULT_LOGOUT_SERVER_TIMEOUT_MS = 3_000;
 const PASSWORD_AUTHENTICATION_FRESH_MS = 5 * 60_000;
+const MAX_PRIVACY_STATUS_TIMER_MS = 2_147_000_000;
 
 type BoundedLogoutOperation<T> =
   | Readonly<{ settled: true; value: T }>
@@ -342,6 +343,8 @@ export class ProductionMobileRuntime {
   }> | null = null;
   private privacyStatusFlight: Promise<void> | null = null;
   private privacyStatusAbortController: AbortController | null = null;
+  private privacyStatusExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  private signInAttempt = 0;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
   private bootstrap: ReturnTypeOfBootstrap | null = null;
@@ -517,7 +520,9 @@ export class ProductionMobileRuntime {
 
   private clearPrivacyStatusCredentials(): void {
     const controller = this.privacyStatusAbortController;
+    if (this.privacyStatusExpiryTimer) clearTimeout(this.privacyStatusExpiryTimer);
     this.privacyStatusAbortController = null;
+    this.privacyStatusExpiryTimer = null;
     this.privacyStatusFlight = null;
     this.privacyStatusToken = null;
     this.privacyStatusDeadline = null;
@@ -545,6 +550,41 @@ export class ProductionMobileRuntime {
       writeAuthority: 'FROZEN',
       errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
     });
+  }
+
+  private schedulePrivacyStatusExpiry(input: {
+    deadline: NonNullable<ProductionMobileRuntime['privacyStatusDeadline']>;
+    generation: number;
+    token: string;
+  }): void {
+    if (this.privacyStatusExpiryTimer) clearTimeout(this.privacyStatusExpiryTimer);
+    this.privacyStatusExpiryTimer = null;
+    if (input.generation !== this.runtimeGeneration
+      || this.snapshot.phase !== 'PRIVACY_STATUS_ONLY'
+      || this.privacyStatusToken !== input.token) return;
+    if (this.isPrivacyStatusExpired(input.deadline)) {
+      this.expirePrivacyStatusSession();
+      return;
+    }
+    const remaining = input.deadline.expiresAtMonotonic - this.monotonicNow();
+    if (!Number.isFinite(remaining) || remaining <= 0) {
+      this.expirePrivacyStatusSession();
+      return;
+    }
+    const delay = Math.min(MAX_PRIVACY_STATUS_TIMER_MS, Math.max(1, remaining));
+    const timer = setTimeout(() => {
+      if (this.privacyStatusExpiryTimer === timer) this.privacyStatusExpiryTimer = null;
+      if (input.generation !== this.runtimeGeneration
+        || this.snapshot.phase !== 'PRIVACY_STATUS_ONLY'
+        || this.privacyStatusToken !== input.token) return;
+      if (this.isPrivacyStatusExpired(input.deadline)) {
+        this.expirePrivacyStatusSession();
+        return;
+      }
+      this.schedulePrivacyStatusExpiry(input);
+    }, delay);
+    if (typeof timer === 'object' && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
+    this.privacyStatusExpiryTimer = timer;
   }
 
   refreshPrivacyStatus(): Promise<void> {
@@ -1043,8 +1083,8 @@ export class ProductionMobileRuntime {
     await this.hydrateWork(this.snapshot.online);
   }
 
-  private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<void> {
-    this.fenceWriteRuntime();
+  private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<number> {
+    const generation = this.fenceWriteRuntime();
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
     this.unbindAuthoritySession();
@@ -1081,6 +1121,7 @@ export class ProductionMobileRuntime {
     if (markerError || !quiesced || cleanup.some((result) => result.status === 'rejected')) {
       throw new Error('MOBILE_IDENTITY_CLEANUP_FAILED');
     }
+    return generation;
   }
 
   start(): Promise<void> {
@@ -1230,14 +1271,20 @@ export class ProductionMobileRuntime {
       || this.snapshot.phase === 'SIGNING_OUT') {
       throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
     }
+    const signInAttempt = ++this.signInAttempt;
+    let signInRuntimeGeneration = this.runtimeGeneration;
+    const signInAttemptIsCurrent = () => signInAttempt === this.signInAttempt
+      && signInRuntimeGeneration === this.runtimeGeneration
+      && !this.logoutFenced;
     if (this.terminalRefreshFlight) await this.terminalRefreshFlight;
+    if (!signInAttemptIsCurrent()) return;
     try {
       await this.retryPendingVaultClosure();
     } catch (error) {
       this.publish({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
       return;
     }
-    this.logoutFenced = false;
+    if (!signInAttemptIsCurrent()) return;
     if (!this.dependencies.authGateway) {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
@@ -1249,13 +1296,25 @@ export class ProductionMobileRuntime {
     let identityTransitionStarted = false;
     try {
       const existingLocator = await loadActiveVaultSlot(this.secrets);
+      if (!signInAttemptIsCurrent()) return;
       const installationId = await loadOrCreateInstallationId(this.secrets, this.randomId);
+      if (!signInAttemptIsCurrent()) return;
       enrollmentKey = await DeviceSigningKey.loadOrCreateEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
         secretStore: this.secrets,
       });
+      if (!signInAttemptIsCurrent()) {
+        enrollmentKey.destroy();
+        enrollmentKey = null;
+        return;
+      }
       const workspace = await this.dependencies.authGateway.discoverWorkspace(input.workspace);
+      if (!signInAttemptIsCurrent()) {
+        enrollmentKey.destroy();
+        enrollmentKey = null;
+        return;
+      }
       let challenge: Awaited<ReturnType<MobilePublicAuthGateway['challenge']>>;
       try {
         challenge = await this.dependencies.authGateway.challenge({
@@ -1272,11 +1331,13 @@ export class ProductionMobileRuntime {
         enrollmentKey.destroy();
         enrollmentKey = null;
       }
+      if (!signInAttemptIsCurrent()) return;
       const login = await this.dependencies.authGateway.login({
         challengeToken: challenge.challengeToken,
         identifier: input.identifier,
         password: input.password,
       });
+      if (!signInAttemptIsCurrent()) return;
       if (login.outcome === 'RESTRICTED') {
         nonSessionCleanupStarted = true;
         await this.clearRuntimeForNonSessionOutcome('ACCOUNT_RESTRICTED');
@@ -1294,7 +1355,8 @@ export class ProductionMobileRuntime {
       }
       if (login.outcome === 'PRIVACY_ONLY') {
         nonSessionCleanupStarted = true;
-        await this.clearRuntimeForNonSessionOutcome('PRIVACY_ONLY');
+        signInRuntimeGeneration = await this.clearRuntimeForNonSessionOutcome('PRIVACY_ONLY');
+        if (!signInAttemptIsCurrent()) return;
         const durationMs = login.expiresInSeconds * 1_000;
         const issuedAtWall = this.wallNow();
         const issuedAtMonotonic = this.monotonicNow();
@@ -1304,6 +1366,7 @@ export class ProductionMobileRuntime {
           || !Number.isFinite(expiresAtMonotonic) || expiresAtWall > 8.64e15) {
           throw new Error('MOBILE_PRIVACY_STATUS_EXPIRY_INVALID');
         }
+        if (!signInAttemptIsCurrent()) return;
         this.privacyStatusToken = login.privacyStatusToken;
         this.privacyStatusDeadline = {
           issuedAtWall,
@@ -1324,11 +1387,20 @@ export class ProductionMobileRuntime {
           },
           errorCode: null,
         });
+        if (!signInAttemptIsCurrent()) return;
+        this.schedulePrivacyStatusExpiry({
+          deadline: this.privacyStatusDeadline,
+          generation: this.runtimeGeneration,
+          token: login.privacyStatusToken,
+        });
+        if (!signInAttemptIsCurrent() || this.snapshot.phase !== 'PRIVACY_STATUS_ONLY') return;
         await this.refreshPrivacyStatus();
         return;
       }
       const me = await this.dependencies.authGateway.me(login.accessToken);
+      if (!signInAttemptIsCurrent()) return;
       const bootstrap = await this.dependencies.authGateway.bootstrap(login.accessToken);
+      if (!signInAttemptIsCurrent()) return;
       assertMeBootstrapCoherent(me, bootstrap);
       if (!sameAccountAccess(login.accountAccess, me.accountAccess)
         || !sameAccountAccess(login.accountAccess, bootstrap.accountAccess)
@@ -2065,6 +2137,19 @@ export class ProductionMobileRuntime {
       if (!this.biometricSettingsFlight) this.biometricVault?.clearBinding();
       return;
     }
+    if (this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
+      && this.privacyStatusToken && this.privacyStatusDeadline) {
+      if (this.isPrivacyStatusExpired(this.privacyStatusDeadline)) {
+        this.expirePrivacyStatusSession();
+      } else {
+        this.schedulePrivacyStatusExpiry({
+          deadline: this.privacyStatusDeadline,
+          generation: this.runtimeGeneration,
+          token: this.privacyStatusToken,
+        });
+      }
+      return;
+    }
     if (this.snapshot.online && this.vault && !this.refreshTerminalLatched) {
       void this.resumeOnline();
       this.scheduleSyncProgress();
@@ -2600,6 +2685,7 @@ export class ProductionMobileRuntime {
 
   private beginLogoutFence(): void {
     this.logoutFenced = true;
+    this.signInAttempt += 1;
     this.runtimeGeneration += 1;
     this.clearPrivacyStatusCredentials();
     this.passwordAuthentication = null;
