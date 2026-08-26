@@ -38,6 +38,10 @@ import {
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import { assertCurrentMobileProtocol, computeCanonicalPayloadHash } from './mobileSyncProtocol';
 import { parseQuantityDecimalString } from '../lib/decimalString';
+import {
+    assertMobileDomainMutationAllowed,
+    type MobileAccountAuthorityTransactionDb,
+} from './mobileAccountAuthorityService';
 
 const TENANT_ADMIN_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -291,64 +295,29 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function createRequest(auth: MobileAuthContext, input: MobileFieldRequestCreate) {
         assertCurrentMobileProtocol(input.protocolVersion);
-        assertMobileMutationRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveFacility(db, auth, input.facilityId);
-        if (auth.user.role !== UserRole.REQUESTER) {
-            requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
-        }
-        let asset: { id: string; name: string } | null = null;
-        if (input.assetId) {
-            asset = await db.part.findFirst({
-                where: { id: input.assetId, deletedAt: null, system: { facilityId: facility.id, deletedAt: null } },
-                select: { id: true, name: true },
-            });
-            if (!asset) throw new MobileApiError(404, 'MOBILE_ASSET_NOT_FOUND', 'Asset not found');
-        }
-
-        const existing = await db.workOrder.findFirst({
-            where: { id: input.requestId },
-            select: {
-                id: true, facilityId: true, createdById: true, title: true, description: true,
-                priority: true, partId: true, status: true, version: true, createdAt: true, updatedAt: true,
-                partNameSnapshot: true,
-            },
-        });
-        if (existing) {
-            if (!requestMatches(existing, input, auth.user.id)) {
-                throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Request ID was already used for a different request');
-            }
-            return publicRequest(existing);
-        }
-
         try {
-            const created = await db.workOrder.create({
-                data: {
-                    id: input.requestId,
-                    workOrderNumber: await generateWorkOrderNumber(db, auth.user.companyId),
-                    type: 'CORRECTIVE',
-                    priority: input.priority,
-                    status: 'DRAFT',
-                    title: input.title,
-                    description: input.description,
-                    facilityId: input.facilityId,
-                    partId: asset?.id ?? null,
-                    createdById: auth.user.id,
-                    companyId: auth.user.companyId,
-                    facilityNameSnapshot: facility.name,
-                    partNameSnapshot: asset?.name ?? null,
-                    createdByNameSnapshot: auth.user.name,
-                },
-                select: {
-                    id: true, facilityId: true, createdById: true, title: true, description: true,
-                    priority: true, partId: true, status: true, version: true, createdAt: true, updatedAt: true,
-                    partNameSnapshot: true,
-                },
-            });
-            return publicRequest(created);
-        } catch (error) {
-            if ((error as { code?: string })?.code === 'P2002') {
-                const raced = await db.workOrder.findFirst({
+            return await db.$transaction(async (transaction) => {
+                const tx = transaction as unknown as TenantPrismaClient;
+                await assertMobileDomainMutationAllowed(
+                    tx as unknown as MobileAccountAuthorityTransactionDb,
+                    { companyId: auth.user.companyId, principalId: auth.user.id },
+                );
+                assertMobileMutationRole(auth);
+                const facility = await resolveFacility(tx, auth, input.facilityId);
+                if (auth.user.role !== UserRole.REQUESTER) {
+                    requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
+                }
+                let asset: { id: string; name: string } | null = null;
+                if (input.assetId) {
+                    asset = await tx.part.findFirst({
+                        where: { id: input.assetId, deletedAt: null, system: { facilityId: facility.id, deletedAt: null } },
+                        select: { id: true, name: true },
+                    });
+                    if (!asset) throw new MobileApiError(404, 'MOBILE_ASSET_NOT_FOUND', 'Asset not found');
+                }
+
+                const existing = await tx.workOrder.findFirst({
                     where: { id: input.requestId },
                     select: {
                         id: true, facilityId: true, createdById: true, title: true, description: true,
@@ -356,8 +325,69 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                         partNameSnapshot: true,
                     },
                 });
-                if (raced && requestMatches(raced, input, auth.user.id)) return publicRequest(raced);
-                throw new MobileApiError(409, 'MOBILE_REQUEST_ID_CONFLICT', 'Request could not be created with this request ID');
+                if (existing) {
+                    if (!requestMatches(existing, input, auth.user.id)) {
+                        throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Request ID was already used for a different request');
+                    }
+                    return publicRequest(existing);
+                }
+
+                const created = await tx.workOrder.create({
+                    data: {
+                        id: input.requestId,
+                        workOrderNumber: await generateWorkOrderNumber(tx, auth.user.companyId),
+                        type: 'CORRECTIVE',
+                        priority: input.priority,
+                        status: 'DRAFT',
+                        title: input.title,
+                        description: input.description,
+                        facilityId: input.facilityId,
+                        partId: asset?.id ?? null,
+                        createdById: auth.user.id,
+                        companyId: auth.user.companyId,
+                        facilityNameSnapshot: facility.name,
+                        partNameSnapshot: asset?.name ?? null,
+                        createdByNameSnapshot: auth.user.name,
+                    },
+                    select: {
+                        id: true, facilityId: true, createdById: true, title: true, description: true,
+                        priority: true, partId: true, status: true, version: true, createdAt: true, updatedAt: true,
+                        partNameSnapshot: true,
+                    },
+                });
+                return publicRequest(created);
+            });
+        } catch (error) {
+            if ((error as { code?: string })?.code === 'P2002') {
+                return db.$transaction(async (transaction) => {
+                    const tx = transaction as unknown as TenantPrismaClient;
+                    await assertMobileDomainMutationAllowed(
+                        tx as unknown as MobileAccountAuthorityTransactionDb,
+                        { companyId: auth.user.companyId, principalId: auth.user.id },
+                    );
+                    assertMobileMutationRole(auth);
+                    const facility = await resolveFacility(tx, auth, input.facilityId);
+                    if (auth.user.role !== UserRole.REQUESTER) {
+                        requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
+                    }
+                    if (input.assetId) {
+                        const asset = await tx.part.findFirst({
+                            where: { id: input.assetId, deletedAt: null, system: { facilityId: facility.id, deletedAt: null } },
+                            select: { id: true },
+                        });
+                        if (!asset) throw new MobileApiError(404, 'MOBILE_ASSET_NOT_FOUND', 'Asset not found');
+                    }
+                    const raced = await tx.workOrder.findFirst({
+                        where: { id: input.requestId },
+                        select: {
+                            id: true, facilityId: true, createdById: true, title: true, description: true,
+                            priority: true, partId: true, status: true, version: true, createdAt: true, updatedAt: true,
+                            partNameSnapshot: true,
+                        },
+                    });
+                    if (raced && requestMatches(raced, input, auth.user.id)) return publicRequest(raced);
+                    throw new MobileApiError(409, 'MOBILE_REQUEST_ID_CONFLICT', 'Request could not be created with this request ID');
+                });
             }
             return mapDomainError(error);
         }
@@ -471,9 +501,13 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         return { target, recordId: record.id, displayName: record.name, authorized: true };
     }
 
-    async function loadWorkOrder(auth: MobileAuthContext, facilityId: string, workOrderId: string) {
+    async function loadWorkOrderFrom(
+        db: TenantPrismaClient,
+        auth: MobileAuthContext,
+        facilityId: string,
+        workOrderId: string,
+    ) {
         assertMobileWorkReadRole(auth);
-        const db = dependencies.tenantDb(auth.user.companyId);
         const facility = await resolveFacility(db, auth, facilityId);
         requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_READ);
         const row = await db.workOrder.findFirst({
@@ -488,6 +522,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         });
         if (!row) throw new MobileApiError(404, 'MOBILE_WORK_ORDER_NOT_FOUND', 'Work order not found');
         return { db, facility, row };
+    }
+
+    async function loadWorkOrder(auth: MobileAuthContext, facilityId: string, workOrderId: string) {
+        return loadWorkOrderFrom(dependencies.tenantDb(auth.user.companyId), auth, facilityId, workOrderId);
     }
 
     async function getWorkOrder(auth: MobileAuthContext, facilityId: string, workOrderId: string) {
@@ -515,40 +553,50 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function commandWorkOrder(auth: MobileAuthContext, workOrderId: string, command: MobileWorkOrderCommand) {
         assertCurrentMobileProtocol(command.protocolVersion);
-        assertMobileMutationRole(auth);
-        const loaded = await loadWorkOrder(auth, command.facilityId, workOrderId);
-        requireMobileCapability(loaded.facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
-        assertWorkProjectionSize(loaded.row);
-        if (loaded.row.version !== command.expectedVersion) {
-            throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was submitted');
-        }
+        const db = dependencies.tenantDb(auth.user.companyId);
         try {
-            if (command.command === 'DEFER' || command.command === 'RESUME') {
-                const updated = await loaded.db.workOrder.updateMany({
-                    where: {
-                        ...mobileWorkOrderScope(auth, command.facilityId, workOrderId),
-                        version: command.expectedVersion,
-                        status: { notIn: ['COMPLETED', 'CANCELLED'] },
-                    },
-                    data: {
-                        waitReasonCode: command.command === 'DEFER' ? command.reasonCode : null,
-                        waitReasonNote: command.command === 'DEFER' ? command.note : null,
-                        waitingSince: command.command === 'DEFER'
-                            ? (loaded.row.waitingSince ?? now())
-                            : null,
-                        version: { increment: 1 },
-                    },
-                });
-                if (updated.count !== 1) {
-                    throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was committed');
+            return await db.$transaction(async (transaction) => {
+                const tx = transaction as unknown as TenantPrismaClient;
+                const authority = await assertMobileDomainMutationAllowed(
+                    tx as unknown as MobileAccountAuthorityTransactionDb,
+                    { companyId: auth.user.companyId, principalId: auth.user.id },
+                );
+                assertMobileMutationRole(auth);
+                const loaded = await loadWorkOrderFrom(tx, auth, command.facilityId, workOrderId);
+                requireMobileCapability(loaded.facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
+                assertWorkProjectionSize(loaded.row);
+                if (loaded.row.version !== command.expectedVersion) {
+                    throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was submitted');
                 }
-                return { workOrder: (await getWorkOrder(auth, command.facilityId, workOrderId)).workOrder };
-            }
-            throw new MobileApiError(
-                409,
-                'MOBILE_APPROVAL_COMMAND_UNAVAILABLE',
-                'Mobile approval requires an atomic work-order version binding that is not available in this deployment',
-            );
+                if (command.command === 'DEFER' || command.command === 'RESUME') {
+                    const updated = await tx.workOrder.updateMany({
+                        where: {
+                            ...mobileWorkOrderScope(auth, command.facilityId, workOrderId),
+                            version: command.expectedVersion,
+                            status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                        },
+                        data: {
+                            waitReasonCode: command.command === 'DEFER' ? command.reasonCode : null,
+                            waitReasonNote: command.command === 'DEFER' ? command.note : null,
+                            waitingSince: command.command === 'DEFER'
+                                ? (loaded.row.waitingSince ?? authority.databaseNow)
+                                : null,
+                            version: { increment: 1 },
+                        },
+                    });
+                    if (updated.count !== 1) {
+                        throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was committed');
+                    }
+                    const refreshed = await loadWorkOrderFrom(tx, auth, command.facilityId, workOrderId);
+                    assertWorkProjectionSize(refreshed.row);
+                    return { workOrder: publicWorkOrder(refreshed.row, auth.user.role) };
+                }
+                throw new MobileApiError(
+                    409,
+                    'MOBILE_APPROVAL_COMMAND_UNAVAILABLE',
+                    'Mobile approval requires an atomic work-order version binding that is not available in this deployment',
+                );
+            });
         } catch (error) {
             return mapDomainError(error);
         }
@@ -754,13 +802,17 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function recoverSyncOperation(auth: MobileAuthContext, command: MobileSyncRecoveryCommand) {
         assertCurrentMobileProtocol(command.protocolVersion);
-        assertMobileMutationRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveFacility(db, auth, command.facilityId);
-        const allowedOperationTypes = mobileAllowedOperationTypes(auth.user.role, facility.capabilities);
         const requestHash = recoveryRequestHash(command);
 
         return serializableRecovery(db, async (tx) => {
+            const authority = await assertMobileDomainMutationAllowed(
+                tx as unknown as MobileAccountAuthorityTransactionDb,
+                { companyId: auth.user.companyId, principalId: auth.user.id },
+            );
+            assertMobileMutationRole(auth);
+            const facility = await resolveFacility(tx, auth, command.facilityId);
+            const allowedOperationTypes = mobileAllowedOperationTypes(auth.user.role, facility.capabilities);
             const device = await tx.mobileDevice.findFirst({
                 where: {
                     id: auth.device.id,
@@ -825,7 +877,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 throw new MobileApiError(409, 'MOBILE_RECOVERY_ACTION_FORBIDDEN', 'Recovery action is not valid for the current operation state');
             }
 
-            const processedAt = now();
+            const processedAt = authority.databaseNow;
             let data: Record<string, unknown>;
             let outcome: 'REQUEUED' | 'DEFERRED' | 'CORRECTED' | 'OMITTED';
             let state: 'ACCEPTED' | 'RETRYABLE' | 'CONFLICT' | 'REJECTED' | 'QUARANTINED';

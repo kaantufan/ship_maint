@@ -1,18 +1,43 @@
 import { UserRole } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
-import type { MobileAuthContext } from './mobileAuthService';
+import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { createMobileFieldOperationsService } from './mobileFieldOperationsService';
 import type { MobileAuthorizedFacility } from './mobileFieldAccessService';
 import { type CapabilityMap, emptyCapabilityMap } from './capabilityService';
 import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
 import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
+import { assertMobileDomainMutationAllowed } from './mobileAccountAuthorityService';
+
+vi.mock('./mobileAccountAuthorityService', async (importOriginal) => ({
+    ...await importOriginal<typeof import('./mobileAccountAuthorityService')>(),
+    assertMobileDomainMutationAllowed: vi.fn(),
+}));
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const FACILITY_ID = '33333333-3333-4333-8333-333333333333';
 const REQUEST_ID = '44444444-4444-4444-8444-444444444444';
+const DATABASE_NOW = new Date('2026-08-12T10:00:00.000Z');
+
+function fullAuthority(databaseNow = DATABASE_NOW) {
+    return {
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
+        accountAccessRevision: 'a'.repeat(64),
+        databaseNow,
+        graphStatus: 'SCOPED',
+        principal: {} as never,
+    } as const;
+}
+
+beforeEach(() => {
+    vi.mocked(assertMobileDomainMutationAllowed).mockReset().mockResolvedValue(fullAuthority());
+});
 
 function mobileAuth(role: UserRole): MobileAuthContext {
     return {
@@ -63,6 +88,7 @@ function serviceFixture() {
                 createdAt: new Date('2026-08-12T10:00:00.000Z'),
                 updatedAt: new Date('2026-08-12T10:00:00.000Z'),
             }),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: 'device-id' }) },
         mobileSyncOperation: {
@@ -74,15 +100,18 @@ function serviceFixture() {
             findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ id: 'audit-id' }),
         },
-        $transaction: vi.fn(async (work: (transaction: TenantPrismaClient) => Promise<unknown>) => work(db)),
+        $transaction: vi.fn(),
     } as unknown as TenantPrismaClient;
+    const transactionDb = { ...db, $transaction: undefined } as unknown as TenantPrismaClient;
+    vi.mocked(db.$transaction).mockImplementation(async (work) => work(transactionDb as never) as never);
     const tenantDb = vi.fn(() => db);
+    const resolveFacilityMock = vi.fn(async () => facility);
     return {
         db,
-        mocks: { mobileSyncOperationFindFirst, mobileSyncOperationUpdateMany, tenantDb },
+        mocks: { mobileSyncOperationFindFirst, mobileSyncOperationUpdateMany, tenantDb, resolveFacilityMock, transactionDb },
         service: createMobileFieldOperationsService({
             tenantDb,
-            resolveFacility: (async () => facility) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+            resolveFacility: resolveFacilityMock as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
         }),
     };
 }
@@ -104,7 +133,7 @@ describe('mobile field request boundary', () => {
     });
 
     it('denies viewer writes before any domain query', async () => {
-        const { db, service } = serviceFixture();
+        const { db, service, mocks } = serviceFixture();
 
         await expect(service.createRequest(mobileAuth(UserRole.VIEWER), {
             protocolVersion: 2,
@@ -117,8 +146,180 @@ describe('mobile field request boundary', () => {
             assetId: null,
         })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_MUTATION_FORBIDDEN' });
 
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
         expect(db.workOrder.findFirst).not.toHaveBeenCalled();
         expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('revalidates live account authority first inside the request transaction and denies replay in read-only mode', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(db.workOrder.findFirst).mockResolvedValue({ id: REQUEST_ID } as never);
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'),
+        );
+
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            requestId: REQUEST_ID,
+            facilityId: FACILITY_ID,
+            title: 'Hydraulic leak',
+            description: 'Leak below pump housing',
+            priority: 'HIGH',
+            assetId: null,
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledWith(mocks.transactionDb, {
+            companyId: COMPANY_ID,
+            principalId: USER_ID,
+        });
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('rechecks authority before reading a P2002 replay after the account flips to read only', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed)
+            .mockResolvedValueOnce(fullAuthority())
+            .mockRejectedValueOnce(new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'));
+        vi.mocked(db.workOrder.create).mockRejectedValueOnce({ code: 'P2002' });
+
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(2);
+        expect(mocks.resolveFacilityMock).toHaveBeenCalledTimes(1);
+        expect(db.workOrder.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks account authority before facility and request delegates for full access', async () => {
+        const order: string[] = [];
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockImplementationOnce(async () => {
+            order.push('authority');
+            return {
+                accountAccess: mobileAuth(UserRole.REQUESTER).accountAccess,
+                accountAccessRevision: 'a'.repeat(64),
+                databaseNow: DATABASE_NOW,
+                graphStatus: 'SCOPED',
+                principal: {} as never,
+            };
+        });
+        mocks.resolveFacilityMock.mockImplementationOnce(async () => {
+            order.push('facility');
+            return facility;
+        });
+        vi.mocked(db.workOrder.findFirst).mockImplementationOnce((async () => {
+            order.push('request');
+            return null;
+        }) as never);
+
+        await service.createRequest(mobileAuth(UserRole.REQUESTER), {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        });
+
+        expect(order).toEqual(['authority', 'facility', 'request']);
+    });
+
+    it('preserves facility denial after account authority and before entity access', async () => {
+        const { db, service, mocks } = serviceFixture();
+        mocks.resolveFacilityMock.mockRejectedValueOnce(
+            new MobileApiError(403, 'MOBILE_FACILITY_FORBIDDEN', 'Facility access is forbidden'),
+        );
+
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_FACILITY_FORBIDDEN' });
+
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).toHaveBeenCalledTimes(1);
+        expect(db.part.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('denies command writes on a live state flip even when route context says full', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted'),
+        );
+
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',
+        } as never)).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each(['RETRY', 'DEFER', 'CORRECT', 'OMIT'] as const)(
+        'denies %s recovery before every operation, receipt, batch and audit delegate in read-only mode',
+        async (action) => {
+            const { db, service, mocks } = serviceFixture();
+            vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+                new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'),
+            );
+
+            await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+                protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+                operationId: '55555555-5555-4555-8555-555555555555', action,
+                expectedState: action === 'RETRY' || action === 'DEFER' ? 'RETRYABLE' : 'CONFLICT',
+                expectedBaseVersion: '3', deferUntil: '2026-08-12T11:00:00.000Z',
+                idempotencyKey: `read-only-${action.toLowerCase()}-0001`,
+            } as never)).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+
+            expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+            expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+            expect(mocks.mobileSyncOperationFindFirst).not.toHaveBeenCalled();
+            expect(mocks.mobileSyncOperationUpdateMany).not.toHaveBeenCalled();
+            expect(db.mobileSyncBatch.updateMany).not.toHaveBeenCalled();
+            expect(db.activityLog.findFirst).not.toHaveBeenCalled();
+            expect(db.activityLog.create).not.toHaveBeenCalled();
+        },
+    );
+
+    it('bubbles account authority infrastructure failures without mapping them to policy', async () => {
+        const outage = new Error('authority database unavailable');
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(outage);
+
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), {
+            protocolVersion: 2, schemaVersion: 1, requestId: REQUEST_ID, facilityId: FACILITY_ID,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        })).rejects.toBe(outage);
+
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('reruns authority first on a serializable recovery retry and still denies every domain delegate', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed)
+            .mockRejectedValueOnce({ code: 'P2034' })
+            .mockRejectedValueOnce(new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'));
+
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            operationId: '55555555-5555-4555-8555-555555555555', action: 'RETRY',
+            expectedState: 'RETRYABLE', expectedBaseVersion: '3', idempotencyKey: 'retry-authority-0001',
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(2);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncOperationFindFirst).not.toHaveBeenCalled();
     });
 
     it('creates a request with server-owned tenant and actor fields', async () => {
@@ -276,8 +477,12 @@ describe('mobile field request boundary', () => {
         await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
             protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, operationId,
             action: 'DEFER', expectedState: 'RETRYABLE', expectedBaseVersion: '3',
-            deferUntil: new Date(Date.now() + 60_000).toISOString(), idempotencyKey: 'defer-operation-1',
-        })).resolves.toMatchObject({ action: 'DEFER', outcome: 'DEFERRED', state: 'RETRYABLE' });
+            deferUntil: new Date(DATABASE_NOW.getTime() + 60_000).toISOString(), idempotencyKey: 'defer-operation-1',
+        })).resolves.toMatchObject({
+            action: 'DEFER', outcome: 'DEFERRED', state: 'RETRYABLE',
+            availableAt: '2026-08-12T10:01:00.000Z',
+            processedAt: DATABASE_NOW.toISOString(),
+        });
         expect(mocks.mobileSyncOperationUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: { availableAt: expect.any(Date) },
         }));
@@ -556,7 +761,9 @@ describe('mobile field request boundary', () => {
             company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: {} }) },
             mobileDevice: { findFirst: vi.fn().mockResolvedValue(null) },
             user: { findFirst: vi.fn().mockResolvedValue(null) },
+            $transaction: vi.fn(),
         } as unknown as TenantPrismaClient;
+        vi.mocked(db.$transaction).mockImplementation(async (work) => work(db as never) as never);
         const fullFacility: MobileAuthorizedFacility = {
             ...facility,
             capabilities: {
