@@ -37,11 +37,13 @@ function user(passwordHash: string) {
             isActive: true, status: 'active', suspendedAt: null,
             subscriptionStartDate: null, subscriptionEndDate: null, trialEndsAt: null,
             supportEmail: 'support@neryth.com', supportUrl: 'https://app.neryth.com/support', features: {},
+            updatedAt: new Date('2026-08-01T00:00:00.000Z'),
             subscription: {
                 id: SUBSCRIPTION_ID,
                 companyId: COMPANY_ID,
                 status: 'ACTIVE', source: 'ADMIN', trialStartedAt: null, trialEndsAt: null,
                 readOnlyEndsAt: null, currentPeriodEnd: null, canceledAt: null, endedAt: null,
+                version: 1, updatedAt: new Date('2026-08-01T00:00:00.000Z'),
             },
             selfServiceEnrollment: null,
         },
@@ -58,6 +60,11 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
         status: 'APPROVED', ownerUserId: USER_ID, verifiedAt: trialStartedAt,
         reviewRequestedAt: trialStartedAt, reviewedAt: trialStartedAt,
         reviewedByAdminId: 'admin-1', approvedTrialDays: 30,
+        updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+        ownerUser: {
+            id: USER_ID, companyId: COMPANY_ID, securityVersion: 1,
+            updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+        },
     };
     if (state === 'TRIAL' || state === 'READ_ONLY_GRACE' || state === 'TRIAL_ENDED') {
         company = {
@@ -68,6 +75,7 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
                 id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'TRIALING', source: 'SELF_SERVICE', trialStartedAt, trialEndsAt,
                 readOnlyEndsAt: state === 'READ_ONLY_GRACE' ? new Date('2026-08-20T00:00:00.000Z') : null,
                 currentPeriodEnd: trialEndsAt, canceledAt: null, endedAt: null,
+                version: 1, updatedAt: new Date('2026-08-01T00:00:00.000Z'),
             },
             selfServiceEnrollment: approvedEnrollment,
         };
@@ -87,6 +95,7 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
                 status: state === 'EMAIL_UNVERIFIED' ? 'PENDING_EMAIL_VERIFICATION' : 'PENDING_ADMIN_APPROVAL',
                 source: 'SELF_SERVICE', trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null,
                 currentPeriodEnd: null, canceledAt: null, endedAt: null,
+                version: 1, updatedAt: new Date('2026-08-01T00:00:00.000Z'),
             },
             selfServiceEnrollment: {
                 id: ENROLLMENT_ID, subscriptionId: SUBSCRIPTION_ID,
@@ -94,6 +103,11 @@ function accountGraph(passwordHash: string, state: 'ACTIVE' | 'TRIAL' | 'READ_ON
                 status: state === 'EMAIL_UNVERIFIED' ? 'PENDING_EMAIL_VERIFICATION' : 'PENDING_ADMIN_APPROVAL',
                 ownerUserId: USER_ID, verifiedAt: verified, reviewRequestedAt: verified,
                 reviewedAt: null, reviewedByAdminId: null, approvedTrialDays: null,
+                updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+                ownerUser: {
+                    id: USER_ID, companyId: COMPANY_ID, securityVersion: 1,
+                    updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+                },
             },
         };
     }
@@ -117,6 +131,15 @@ function challengeStore(): MobileChallengeStore {
             return record;
         },
     };
+}
+
+function authorityQuery(lockId: string) {
+    return vi.fn(async (query: unknown) => {
+        const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
+        return sql.includes('clock_timestamp()')
+            ? [{ databaseNow: NOW }]
+            : [{ id: lockId }];
+    });
 }
 
 type LoginPrincipal = Omit<ReturnType<typeof accountGraph>, 'invitedById' | 'mobileDeletionRequestedAt'> & {
@@ -147,10 +170,14 @@ function loginHarness(
         mobileDevice,
         mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090' }) },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
-        $queryRaw: vi.fn().mockResolvedValue([{ id: authoritativeLockId }]),
+        $queryRaw: authorityQuery(authoritativeLockId),
     };
     const transaction = vi.fn(async (work: (value: typeof tx) => Promise<unknown>) => work(tx));
-    const db = { user: { findFirst: vi.fn().mockResolvedValue(principal) }, $transaction: transaction };
+    const db = {
+        user: { findFirst: vi.fn().mockResolvedValue(principal) },
+        $queryRaw: authorityQuery(authoritativeLockId),
+        $transaction: transaction,
+    };
     const recordLoginAttempt = vi.fn().mockResolvedValue(undefined);
     const checkAccountLock = vi.fn().mockResolvedValue(lock);
     const service = createMobileAuthService({
@@ -212,7 +239,7 @@ describe('mobile auth service hostile boundaries', () => {
                 update: vi.fn().mockResolvedValue({}),
             },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
-            $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
+            $queryRaw: authorityQuery(USER_ID),
             ...overrides,
         };
         const db = { ...tx, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
@@ -235,6 +262,7 @@ describe('mobile auth service hostile boundaries', () => {
         const tenantDb = {
             user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
             mobileDevice: { findFirst: vi.fn() },
+            $queryRaw: authorityQuery(SUBSCRIPTION_ID),
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
                 user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
                 mobileDevice: {
@@ -243,7 +271,7 @@ describe('mobile auth service hostile boundaries', () => {
                 },
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
-                $queryRaw: vi.fn().mockResolvedValue([{ id: SUBSCRIPTION_ID }]),
+                $queryRaw: authorityQuery(SUBSCRIPTION_ID),
             }),
         };
         const workspaceDiscoveryDb = {
@@ -319,7 +347,12 @@ describe('mobile auth service hostile boundaries', () => {
         const restricted = accountGraph(passwordHash, state);
         const transaction = vi.fn();
         const mobileDevice = { upsert: vi.fn(), updateMany: vi.fn() };
-        const db = { user: { findFirst: vi.fn().mockResolvedValue(restricted) }, mobileDevice, $transaction: transaction };
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(restricted) },
+            mobileDevice,
+            $queryRaw: authorityQuery(SUBSCRIPTION_ID),
+            $transaction: transaction,
+        };
         const recordLoginAttempt = vi.fn().mockResolvedValue(undefined);
         const service = createMobileAuthService({
             workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue({
@@ -364,7 +397,11 @@ describe('mobile auth service hostile boundaries', () => {
     it('keeps a proven restricted account generic for legacy contract clients', async () => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
         const restricted = accountGraph(passwordHash, 'SUSPENDED');
-        const db = { user: { findFirst: vi.fn().mockResolvedValue(restricted) }, $transaction: vi.fn() };
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(restricted) },
+            $queryRaw: authorityQuery(SUBSCRIPTION_ID),
+            $transaction: vi.fn(),
+        };
         const service = createMobileAuthService({
             workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockResolvedValue({
                 id: COMPANY_ID, isActive: false, status: 'suspended', subscriptionEndDate: null, trialEndsAt: null,
@@ -462,12 +499,14 @@ describe('mobile auth service hostile boundaries', () => {
         }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({
             outcome: 'RESTRICTED', accountAccess: { state: 'SUSPENDED', mode: 'BLOCKED' },
         });
-        expect(harness.tx.$queryRaw).toHaveBeenCalledOnce();
+        expect(harness.tx.$queryRaw).toHaveBeenCalledTimes(2);
         const lockQuery = harness.tx.$queryRaw.mock.calls[0]?.[0] as { strings?: string[]; values?: unknown[] };
         const lockSql = lockQuery.strings?.join(' ') ?? '';
         expect(lockSql).toMatch(/FROM "self_service_enrollments" AS enrollment[\s\S]*JOIN "subscriptions" AS subscription[\s\S]*JOIN "companies" AS company[\s\S]*JOIN "users" AS owner_user/);
         expect(lockSql).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user');
-        expect(lockQuery.values).toStrictEqual([ENROLLMENT_ID, COMPANY_ID, USER_ID]);
+        expect(lockQuery.values).toStrictEqual([
+            ENROLLMENT_ID, COMPANY_ID, SUBSCRIPTION_ID, USER_ID, USER_ID,
+        ]);
         expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
         expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
         expect(issueAccessToken).not.toHaveBeenCalled();
@@ -478,7 +517,7 @@ describe('mobile auth service hostile boundaries', () => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
         const principal = accountGraph(passwordHash, 'ACTIVE');
         const harness = loginHarness(principal);
-        harness.tx.$queryRaw.mockResolvedValueOnce([]);
+        harness.tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
         const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
         const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
         const challenge = await issueLoginChallenge(harness.service, principal);
@@ -542,7 +581,9 @@ describe('mobile auth service hostile boundaries', () => {
         const lockSql = lockQuery.strings?.join(' ') ?? '';
         expect(lockSql).toMatch(/JOIN "users" AS owner_user[\s\S]*JOIN "users" AS principal_user/);
         expect(lockSql).toContain('FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user');
-        expect(lockQuery.values).toStrictEqual([ENROLLMENT_ID, COMPANY_ID, invited.id]);
+        expect(lockQuery.values).toStrictEqual([
+            ENROLLMENT_ID, COMPANY_ID, SUBSCRIPTION_ID, USER_ID, invited.id,
+        ]);
     });
 
     it.each([
@@ -666,9 +707,7 @@ describe('mobile auth service hostile boundaries', () => {
             challengeToken: provenChallenge.challengeToken, identifier: principal.email,
             password: 'correct-horse-battery-staple',
             integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
-        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject({
-            statusCode: 401, code: 'MOBILE_AUTH_FAILED', message: 'Unable to complete mobile authentication',
-        });
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toThrow('classifier must not run');
         expect(lifecycleRead).toHaveBeenCalledOnce();
         expect(harness.transaction).not.toHaveBeenCalled();
     });

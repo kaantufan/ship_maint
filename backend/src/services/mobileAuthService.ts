@@ -21,7 +21,6 @@ import {
     COMPANY_AUTHENTICATION_STATE_SELECT,
     isCompanyAuthenticationEligible,
     isUserAuthenticationEligible,
-    USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import {
     createMobileTokenService,
@@ -34,9 +33,16 @@ import {
     type MobileChallengeRecord,
     type MobileChallengeStore,
 } from './mobileChallengeStore';
-import { classifyMobileAccountAccess } from './mobileAccountAccessService';
+import { MobileApiError } from './mobileApiError';
+import {
+    lockMobileAccountAuthority,
+    MOBILE_ACCOUNT_AUTHORITY_PRINCIPAL_SELECT,
+    readMobileAccountAuthority,
+    type MobileAccountAuthorityPrincipal,
+} from './mobileAccountAuthorityService';
 
 export type { MobileChallengeRecord, MobileChallengeStore } from './mobileChallengeStore';
+export { MobileApiError } from './mobileApiError';
 
 const DUMMY_BCRYPT_HASH = '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
 const PUBLIC_MIN_LATENCY_MS = 200;
@@ -81,14 +87,6 @@ export type MobileAuthContext = {
     device: { id: string; sessionId: string; userId: string; companyId: string; platform: string };
     user: { id: string; companyId: string; email: string; name: string; role: UserRole; rank: MobileRank };
 };
-
-export class MobileApiError extends Error {
-    constructor(readonly statusCode: number, readonly code: string, message: string) {
-        super(message);
-        this.name = 'MobileApiError';
-        Object.setPrototypeOf(this, new.target.prototype);
-    }
-}
 
 function digest(value: string): string {
     return crypto.createHash('sha256').update(value).digest('hex');
@@ -146,52 +144,8 @@ function assertIntegritySignals(value: unknown): asserts value is MobileIntegrit
     ) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
 }
 
-const userAuthenticationSelect = {
-    ...USER_AUTHORIZATION_STATE_SELECT,
-    name: true,
-    rank: { select: { ...USER_AUTHORIZATION_STATE_SELECT.rank.select, name: true, department: true } },
-    company: {
-        select: {
-            id: true,
-            ...COMPANY_AUTHENTICATION_STATE_SELECT,
-            suspendedAt: true,
-            subscriptionStartDate: true,
-            supportEmail: true,
-            supportUrl: true,
-            features: true,
-            subscription: {
-                select: {
-                    id: true,
-                    companyId: true,
-                    status: true,
-                    source: true,
-                    trialStartedAt: true,
-                    trialEndsAt: true,
-                    readOnlyEndsAt: true,
-                    currentPeriodEnd: true,
-                    canceledAt: true,
-                    endedAt: true,
-                },
-            },
-            selfServiceEnrollment: {
-                select: {
-                    id: true,
-                    companyId: true,
-                    subscriptionId: true,
-                    status: true,
-                    ownerUserId: true,
-                    verifiedAt: true,
-                    reviewRequestedAt: true,
-                    reviewedAt: true,
-                    reviewedByAdminId: true,
-                    approvedTrialDays: true,
-                },
-            },
-        },
-    },
-} as const;
-
-type MobileUser = Prisma.UserGetPayload<{ select: typeof userAuthenticationSelect }>;
+const userAuthenticationSelect = MOBILE_ACCOUNT_AUTHORITY_PRINCIPAL_SELECT;
+type MobileUser = MobileAccountAuthorityPrincipal;
 
 type MobileAuthDependencies = {
     /**
@@ -260,16 +214,6 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         return db.user.findFirst({ where: { id: userId }, select: userAuthenticationSelect });
     }
 
-    function accountAccessFor(user: MobileUser): MobileAccountAccess {
-        return classifyMobileAccountAccess({
-            now: now(),
-            subscription: user.company?.subscription ?? null,
-            enrollment: user.company?.selfServiceEnrollment ?? null,
-            company: user.company ?? null,
-            user,
-        });
-    }
-
     function assertLoginContractVersion(contractVersion: number): asserts contractVersion is 1 | 2 {
         if (contractVersion !== MOBILE_MINIMUM_CONTRACT_VERSION
             && contractVersion !== MOBILE_CURRENT_CONTRACT_VERSION) {
@@ -294,8 +238,12 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
     }
 
-    function assertEligibleUser(user: MobileUser | null, allowDeletionPending = false): asserts user is MobileUser {
-        if (!user || !isUserAuthenticationEligible(user, { allowMobileDeletionPending: allowDeletionPending }) || !user.company || !isCompanyAuthenticationEligible(user.company, now())) {
+    function assertEligibleUser(
+        user: MobileUser | null,
+        allowDeletionPending = false,
+        authoritativeNow = now(),
+    ): asserts user is MobileUser {
+        if (!user || !isUserAuthenticationEligible(user, { allowMobileDeletionPending: allowDeletionPending }) || !user.company || !isCompanyAuthenticationEligible(user.company, authoritativeNow)) {
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
     }
@@ -308,76 +256,6 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
               AND "id" = ${userId}
             FOR UPDATE
         `);
-    }
-
-    function assertAuthoritativeGraphLocked(rows: Array<{ id: string }>, expectedId: string): void {
-        if (rows.length !== 1 || rows[0]?.id !== expectedId) {
-            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
-        }
-    }
-
-    async function lockMobileLoginGraph(db: MobileDataClient, user: MobileUser): Promise<void> {
-        const company = user.company;
-        if (!company) throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
-        const enrollment = company.selfServiceEnrollment;
-        const subscription = company.subscription;
-        if (enrollment) {
-            if (!subscription
-                || enrollment.companyId !== company.id
-                || enrollment.subscriptionId !== subscription.id
-                || subscription.companyId !== company.id) {
-                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
-            }
-            const locked = await db.$queryRaw(Prisma.sql`
-                SELECT enrollment."id"
-                FROM "self_service_enrollments" AS enrollment
-                JOIN "subscriptions" AS subscription
-                  ON subscription."id" = enrollment."subscriptionId"
-                 AND subscription."companyId" = enrollment."companyId"
-                JOIN "companies" AS company
-                  ON company."id" = enrollment."companyId"
-                JOIN "users" AS owner_user
-                  ON owner_user."id" = enrollment."ownerUserId"
-                 AND owner_user."companyId" = enrollment."companyId"
-                JOIN "users" AS principal_user
-                  ON principal_user."companyId" = enrollment."companyId"
-                WHERE enrollment."id" = ${enrollment.id}
-                  AND enrollment."companyId" = ${company.id}
-                  AND principal_user."id" = ${user.id}
-                FOR UPDATE OF enrollment, subscription, company, owner_user, principal_user
-            `) as Array<{ id: string }>;
-            assertAuthoritativeGraphLocked(locked, enrollment.id);
-            return;
-        }
-        if (subscription) {
-            if (subscription.companyId !== company.id) {
-                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
-            }
-            const locked = await db.$queryRaw(Prisma.sql`
-                SELECT subscription."id"
-                FROM "subscriptions" AS subscription
-                JOIN "companies" AS company
-                  ON company."id" = subscription."companyId"
-                JOIN "users" AS principal_user
-                  ON principal_user."companyId" = subscription."companyId"
-                WHERE subscription."id" = ${subscription.id}
-                  AND subscription."companyId" = ${company.id}
-                  AND principal_user."id" = ${user.id}
-                FOR UPDATE OF subscription, company, principal_user
-            `) as Array<{ id: string }>;
-            assertAuthoritativeGraphLocked(locked, subscription.id);
-            return;
-        }
-        const locked = await db.$queryRaw(Prisma.sql`
-            SELECT company."id"
-            FROM "companies" AS company
-            JOIN "users" AS principal_user
-              ON principal_user."companyId" = company."id"
-            WHERE company."id" = ${company.id}
-              AND principal_user."id" = ${user.id}
-            FOR UPDATE OF company, principal_user
-        `) as Array<{ id: string }>;
-        assertAuthoritativeGraphLocked(locked, company.id);
     }
 
     function assertMobileAccessEnabled(user: Pick<MobileUser, 'company'> | null): void {
@@ -583,11 +461,19 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
         let accountAccess: MobileAccountAccess;
         try {
-            accountAccess = accountAccessFor(user);
-        } catch {
+            const authority = await readMobileAccountAuthority(db, {
+                companyId: user.companyId,
+                principalId: user.id,
+            });
+            accountAccess = authority.accountAccess;
+            if (accountAccess.mode === 'FULL'
+                && (!authority.principal || !safeEqual(authority.principal.passwordHash, user.passwordHash))) {
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
+        } catch (error) {
             await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
             await padPublicResponse(startedAt);
-            throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            throw error;
         }
         if (accountAccess.mode !== 'FULL') {
             await recordLoginAttemptSafely(lockKey, context, true, user.companyId);
@@ -607,12 +493,24 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const nowSeconds = Math.floor(now().getTime() / 1_000);
         const activated = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
-            await lockMobileLoginGraph(tenantTx, user);
-            const transactionUser = await currentUser(tenantTx, user.id);
+            let authority;
+            try {
+                authority = await lockMobileAccountAuthority(tenantTx, {
+                    companyId: user.companyId,
+                    principalId: user.id,
+                });
+            } catch (error) {
+                if (error instanceof MobileApiError
+                    && error.code === 'MOBILE_ACCOUNT_ACCESS_RESTRICTED') {
+                    throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+                }
+                throw error;
+            }
+            const transactionUser = authority.principal;
             if (!transactionUser || !safeEqual(transactionUser.passwordHash, user.passwordHash)) {
                 throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
             }
-            const transactionAccountAccess = accountAccessFor(transactionUser);
+            const transactionAccountAccess = authority.accountAccess;
             if (transactionAccountAccess.mode !== 'FULL') {
                 return { kind: 'RESTRICTED' as const, accountAccess: transactionAccountAccess };
             }
@@ -675,12 +573,22 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         let claims: MobileAccessClaims;
         try { claims = tokenService.verifyAccessToken(accessToken, Math.floor(now().getTime() / 1_000)); } catch { throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile access token is invalid or expired'); }
         const db = dependencies.tenantDb(claims.companyId);
-        const user = await currentUser(db, claims.userId);
-        assertEligibleUser(user);
-        const accountAccess = accountAccessFor(user);
-        if (accountAccess.mode !== 'FULL') {
+        const authority = await readMobileAccountAuthority(db, {
+            companyId: claims.companyId,
+            principalId: claims.userId,
+        });
+        if (!authority.principal) {
+            if (authority.graphStatus === 'MISSING') {
+                throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
+            }
             throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
         }
+        const user = authority.principal;
+        assertEligibleUser(user, false, authority.databaseNow);
+        if (authority.accountAccess.mode !== 'FULL') {
+            throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
+        }
+        const accountAccess = authority.accountAccess;
         assertMobileAccessEnabled(user);
         const authzFingerprint = buildUserAuthorizationVersion(user);
         if (!safeEqual(claims.authzVersion, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again');
