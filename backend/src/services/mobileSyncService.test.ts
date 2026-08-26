@@ -1,11 +1,24 @@
 import crypto from 'crypto';
 import { UserRole } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MobileMyWorkSnapshotPayloadSchema, type MobileSyncBatchRequest } from '@neryth/shared/mobile';
-import type { MobileAuthContext } from './mobileAuthService';
+import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { createMobileTokenService, toMobileWireAuthzVersion } from './mobileTokenService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from './mobileSyncProtocol';
+import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
+import {
+    assertMobileDomainMutationAllowed,
+    readMobileAccountAuthority,
+    type MobileAccountAuthority,
+    type MobileAccountAuthorityPrincipal,
+} from './mobileAccountAuthorityService';
 import { createMobileSyncService } from './mobileSyncService';
+
+vi.mock('./mobileAccountAuthorityService', async (importOriginal) => ({
+    ...await importOriginal<typeof import('./mobileAccountAuthorityService')>(),
+    assertMobileDomainMutationAllowed: vi.fn(),
+    readMobileAccountAuthority: vi.fn(),
+}));
 
 const ids = {
     company: '00000000-0000-4000-8000-000000000001',
@@ -18,7 +31,72 @@ const ids = {
     workOrder: '00000000-0000-4000-8000-000000000008',
 };
 const NOW = new Date('2026-08-12T10:00:00.000Z');
-const FINGERPRINT = 'a'.repeat(64);
+
+function livePrincipal(
+    role: UserRole = UserRole.TECHNICIAN,
+    overrides: Partial<MobileAccountAuthorityPrincipal> = {},
+): MobileAccountAuthorityPrincipal {
+    return {
+        id: ids.user,
+        companyId: ids.company,
+        email: 'crew@example.com',
+        passwordHash: 'hashed-password',
+        name: 'Current crew',
+        role,
+        invitedById: null,
+        rankId: null,
+        status: 'APPROVED',
+        isActive: true,
+        securityVersion: 1,
+        emailVerified: true,
+        deletedAt: null,
+        mobileDeletionRequestedAt: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-08-12T09:59:00.000Z'),
+        rank: null,
+        company: { id: ids.company, features: {} } as MobileAccountAuthorityPrincipal['company'],
+        ...overrides,
+    };
+}
+
+const LIVE_PRINCIPAL = livePrincipal();
+const FINGERPRINT = buildUserAuthorizationVersion(LIVE_PRINCIPAL as unknown as UserAuthorizationState);
+
+function authority(
+    mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL',
+    principal: MobileAccountAuthorityPrincipal | null = LIVE_PRINCIPAL,
+    databaseNow = NOW,
+): MobileAccountAuthority {
+    const accountAccess: MobileAccountAuthority['accountAccess'] = mode === 'FULL'
+        ? {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        }
+        : mode === 'READ_ONLY'
+            ? {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            }
+            : {
+                state: 'SUSPENDED', mode: 'BLOCKED',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            };
+    return {
+        accountAccess,
+        accountAccessRevision: 'b'.repeat(64),
+        databaseNow,
+        graphStatus: principal ? 'SCOPED' : 'MISSING',
+        principal,
+    };
+}
+
+beforeEach(() => {
+    vi.mocked(assertMobileDomainMutationAllowed).mockReset().mockResolvedValue(authority());
+    vi.mocked(readMobileAccountAuthority).mockReset().mockResolvedValue(authority());
+});
 
 type StoredBatch = Record<string, unknown>;
 type StoredOperation = Record<string, unknown>;
@@ -145,6 +223,14 @@ function database(publicKey: string, options: { assigned?: boolean; failCreate?:
         mobileSyncOperation: operationModel,
         activityLog: { create: audit },
     });
+    db.$queryRaw = vi.fn(async (query: unknown) => {
+        const sql = record(query).strings;
+        const text = Array.isArray(sql) ? sql.join(' ') : '';
+        if (text.includes('mobile_devices')) return [{ id: ids.device }];
+        if (text.includes('facility_assignments')) return options.assigned === false ? [] : [{ id: 'assigned' }];
+        if (text.includes('facilities')) return [{ id: ids.facility, sector: 'MARITIME', slaEnabled: true }];
+        return [];
+    });
     db.$transaction = vi.fn(async (work: unknown) => {
         if (typeof work !== 'function') throw new TypeError('transaction callback required');
         return (work as (transaction: Record<string, unknown>) => Promise<unknown>)(db);
@@ -245,6 +331,122 @@ function changesDatabase(options: {
 }
 
 describe('mobile durable-sync batch acceptance', () => {
+    it('locks live FULL account authority before any replay, device, lease, facility or ledger access', async () => {
+        const fixture = buildBatch();
+        const state = database(fixture.publicKey);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(
+                403,
+                'MOBILE_ACCOUNT_READ_ONLY',
+                'Mobile account is read only',
+            ),
+        );
+
+        await expect(service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(1);
+        expect(state.batchModel.findFirst).not.toHaveBeenCalled();
+        expect(state.operationModel.findMany).not.toHaveBeenCalled();
+        expect((state.db as unknown as { mobileDevice: { findFirst: ReturnType<typeof vi.fn> } }).mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect((state.db as unknown as { facility: { findFirst: ReturnType<typeof vi.fn> } }).facility.findFirst).not.toHaveBeenCalled();
+        expect(state.audit).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['READ_ONLY' as const, 'MOBILE_ACCOUNT_READ_ONLY' as const],
+        ['BLOCKED' as const, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' as const],
+    ])('denies an exact accepted replay after the account becomes %s without receipt, audit or wake side effects', async (_mode, code) => {
+        const fixture = buildBatch();
+        const state = database(fixture.publicKey);
+        const wakeBatch = vi.fn().mockResolvedValue(undefined);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+            wakeBatch,
+        });
+
+        await service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' });
+        wakeBatch.mockClear();
+        state.audit.mockClear();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(
+                403,
+                code,
+                code === 'MOBILE_ACCOUNT_READ_ONLY'
+                    ? 'Mobile account is read only'
+                    : 'Mobile account access is restricted',
+            ),
+        );
+
+        await expect(service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code });
+        expect(state.batches).toHaveLength(1);
+        expect(state.operations).toHaveLength(1);
+        expect(state.audit).not.toHaveBeenCalled();
+        expect(wakeBatch).not.toHaveBeenCalled();
+    });
+
+    it('uses database time plus the locked live principal fingerprint and fails closed for malformed authority', async () => {
+        const fixture = buildBatch();
+        const state = database(fixture.publicKey);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => new Date('2020-01-01T00:00:00.000Z'),
+        });
+
+        await service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' });
+        expect((state.db as unknown as { mobileDevice: { findFirst: ReturnType<typeof vi.fn> } }).mobileDevice.findFirst)
+            .toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: ids.company,
+                    userId: ids.user,
+                    authzFingerprint: FINGERPRINT,
+                    refreshExpiresAt: { gt: NOW },
+                }),
+            }));
+
+        const malformed = database(fixture.publicKey);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(authority(
+            'FULL',
+            livePrincipal(UserRole.TECHNICIAN, { email: '' }),
+        ));
+        const malformedService = createMobileSyncService({
+            tenantDb: () => malformed.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(malformedService.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' });
+        expect(malformed.batches).toHaveLength(0);
+    });
+
+    it('uses the locked live role so stale admin claims cannot bypass facility assignment', async () => {
+        const fixture = buildBatch();
+        const state = database(fixture.publicKey, { assigned: false });
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.acceptBatch(context(UserRole.ADMIN), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_BATCH_SCOPE_MISMATCH' });
+        expect(state.batches).toHaveLength(0);
+    });
+
     it('accepts and replays a signed protocol-v1 durable batch without upgrading its receipt version', async () => {
         const fixture = buildBatch(1);
         const state = database(fixture.publicKey);
@@ -333,6 +535,109 @@ describe('mobile durable-sync batch acceptance', () => {
 });
 
 describe('mobile durable-sync reads', () => {
+    it.each([
+        ['READ_ONLY' as const, authority('READ_ONLY')],
+        ['BLOCKED' as const, authority('BLOCKED')],
+    ])('returns the immutable receipt for %s accounts without waking nonterminal work', async (_mode, liveAuthority) => {
+        const stored = {
+            id: ids.batch,
+            userId: ids.user,
+            deviceId: ids.device,
+            authzFingerprint: FINGERPRINT,
+            protocolVersion: 1,
+            status: 'PROCESSING',
+            operationOrder: [ids.operation],
+        };
+        const operationRow = {
+            id: '00000000-0000-4000-8000-000000000030',
+            opId: ids.operation,
+            status: 'ACCEPTED',
+            serverVersion: null,
+            retryAfterSeconds: null,
+            errorCode: null,
+            errorMessage: null,
+            processedAt: null,
+            createdAt: NOW,
+        };
+        const wakeBatch = vi.fn().mockResolvedValue(undefined);
+        vi.mocked(readMobileAccountAuthority).mockResolvedValueOnce(liveAuthority);
+        const fixture = buildBatch(1);
+        const service = createMobileSyncService({
+            tenantDb: () => ({
+                mobileSyncBatch: { findFirst: vi.fn().mockResolvedValue(stored) },
+                mobileSyncOperation: { findMany: vi.fn().mockResolvedValue([operationRow]) },
+            }) as never,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+            wakeBatch,
+        });
+
+        await expect(service.getBatch(context(), ids.batch, 1)).resolves.toMatchObject({
+            protocolVersion: 1,
+            status: 'ACCEPTED',
+            operations: [{ opId: ids.operation }],
+        });
+        expect(wakeBatch).not.toHaveBeenCalled();
+    });
+
+    it('fails closed for poll side effects when live authority lookup is unavailable', async () => {
+        const stored = {
+            id: ids.batch,
+            userId: ids.user,
+            deviceId: ids.device,
+            authzFingerprint: FINGERPRINT,
+            protocolVersion: 2,
+            status: 'ACCEPTED',
+            operationOrder: [ids.operation],
+        };
+        const operationRow = {
+            id: '00000000-0000-4000-8000-000000000030',
+            opId: ids.operation,
+            status: 'ACCEPTED',
+            serverVersion: null,
+            retryAfterSeconds: null,
+            errorCode: null,
+            errorMessage: null,
+            processedAt: null,
+            createdAt: NOW,
+        };
+        const wakeBatch = vi.fn().mockResolvedValue(undefined);
+        vi.mocked(readMobileAccountAuthority).mockRejectedValueOnce(new Error('authority unavailable'));
+        const fixture = buildBatch();
+        const service = createMobileSyncService({
+            tenantDb: () => ({
+                mobileSyncBatch: { findFirst: vi.fn().mockResolvedValue(stored) },
+                mobileSyncOperation: { findMany: vi.fn().mockResolvedValue([operationRow]) },
+            }) as never,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+            wakeBatch,
+        });
+
+        await expect(service.getBatch(context(), ids.batch, 2)).resolves.toMatchObject({ batchId: ids.batch });
+        expect(wakeBatch).not.toHaveBeenCalled();
+    });
+
+    it('keeps technical change projections readable for a read-only account', async () => {
+        const state = changesDatabase();
+        const fixture = buildBatch();
+        const readOnlyAuth = {
+            ...context(),
+            accountAccess: authority('READ_ONLY').accountAccess,
+        };
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.getChanges(readOnlyAuth, ids.facility, { limit: 10 }))
+            .resolves.toMatchObject({ changes: expect.any(Array) });
+        expect(assertMobileDomainMutationAllowed).not.toHaveBeenCalled();
+    });
     it('polls an ownership-scoped protocol-v1 durable batch without upgrading its receipt version', async () => {
         const stored = {
             id: ids.batch,
@@ -376,6 +681,7 @@ describe('mobile durable-sync reads', () => {
             id: ids.batch,
             userId: ids.user,
             deviceId: ids.device,
+            authzFingerprint: FINGERPRINT,
             protocolVersion: 2,
             status: 'PROCESSING',
             operationOrder: [ids.operation],

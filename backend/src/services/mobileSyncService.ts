@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { LogAction, Prisma, UserRole, type MobileSyncOperation } from '@prisma/client';
+import { Department, LogAction, Prisma, Sector, UserRole, type MobileSyncOperation } from '@prisma/client';
 import {
     MobileMyWorkSnapshotPayloadSchema,
     MobileSyncBatchRequestSchema,
@@ -25,6 +25,16 @@ import {
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
 import { processDurableMobileBatch } from '../workers/mobileSyncWorker';
+import {
+    buildUserAuthorizationVersion,
+    type UserAuthorizationState,
+} from '../utils/userAuthorizationVersion';
+import {
+    assertMobileDomainMutationAllowed,
+    readMobileAccountAuthority,
+    type MobileAccountAuthority,
+    type MobileAccountAuthorityTransactionDb,
+} from './mobileAccountAuthorityService';
 
 type RequestContext = { ipAddress: string; requestId?: string };
 type TenantDb = TenantPrismaClient;
@@ -201,6 +211,209 @@ function assertLeaseScope(claims: ReturnType<MobileTokenService['verifyLeaseToke
     assertSupportedMobileProtocol(claims.protocolVersion);
 }
 
+function validAuthorityDate(value: unknown): value is Date {
+    return value instanceof Date && Number.isFinite(value.getTime());
+}
+
+function validAuthorityRank(
+    value: unknown,
+    expectedRankId: string,
+): value is NonNullable<MobileAuthContext['user']['rank']> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const rank = value as Record<string, unknown>;
+    return rank.id === expectedRankId
+        && typeof rank.name === 'string' && rank.name.length > 0
+        && Number.isSafeInteger(rank.level)
+        && (rank.maxManageableLevel === null || Number.isSafeInteger(rank.maxManageableLevel))
+        && typeof rank.canManagePersonnel === 'boolean'
+        && Array.isArray(rank.permissions)
+        && rank.permissions.every((permission) => typeof permission === 'string')
+        && typeof rank.canApprove === 'boolean'
+        && typeof rank.canAssignPermissions === 'boolean'
+        && typeof rank.canCreateRanks === 'boolean'
+        && validAuthorityDate(rank.updatedAt)
+        && (Object.values(Department) as unknown[]).includes(rank.department);
+}
+
+function denyMalformedMobileAuthority(): never {
+    throw new MobileApiError(
+        403,
+        'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        'Mobile account access is restricted',
+    );
+}
+
+/** Bind every authorization decision to the principal materialized under the account lock. */
+function bindLiveMobilePrincipal(
+    auth: MobileAuthContext,
+    authority: MobileAccountAuthority,
+): MobileAuthContext {
+    const principal = authority.principal;
+    const roleIsKnown = principal
+        ? (Object.values(UserRole) as string[]).includes(principal.role)
+        : false;
+    const rankMatches = principal
+        ? (principal.rankId === null
+            ? principal.rank === null
+            : typeof principal.rankId === 'string'
+                && principal.rankId.length > 0
+                && validAuthorityRank(principal.rank, principal.rankId))
+        : false;
+    if (authority.graphStatus !== 'SCOPED'
+        || authority.accountAccess.mode !== 'FULL'
+        || !principal
+        || principal.id !== auth.user.id
+        || principal.companyId !== auth.user.companyId
+        || auth.device.userId !== auth.user.id
+        || auth.device.companyId !== auth.user.companyId
+        || principal.company?.id !== auth.user.companyId
+        || typeof principal.email !== 'string' || principal.email.length === 0
+        || typeof principal.passwordHash !== 'string' || principal.passwordHash.length === 0
+        || typeof principal.name !== 'string' || principal.name.length === 0
+        || typeof principal.status !== 'string' || principal.status.length === 0
+        || (principal.invitedById !== null && typeof principal.invitedById !== 'string')
+        || typeof principal.isActive !== 'boolean'
+        || !Number.isSafeInteger(principal.securityVersion) || principal.securityVersion < 1
+        || typeof principal.emailVerified !== 'boolean'
+        || (principal.deletedAt !== null && !validAuthorityDate(principal.deletedAt))
+        || (principal.mobileDeletionRequestedAt !== null
+            && principal.mobileDeletionRequestedAt !== undefined
+            && !validAuthorityDate(principal.mobileDeletionRequestedAt))
+        || !validAuthorityDate(principal.createdAt)
+        || !validAuthorityDate(principal.updatedAt)
+        || !validAuthorityDate(authority.databaseNow)
+        || !roleIsKnown
+        || !rankMatches) {
+        return denyMalformedMobileAuthority();
+    }
+
+    let authzFingerprint: string;
+    try {
+        authzFingerprint = buildUserAuthorizationVersion(principal as unknown as UserAuthorizationState);
+    } catch {
+        return denyMalformedMobileAuthority();
+    }
+    const role = principal.role as UserRole;
+    const rank = principal.rank === null ? null : {
+        id: principal.rank.id,
+        name: principal.rank.name,
+        level: principal.rank.level,
+        maxManageableLevel: principal.rank.maxManageableLevel,
+        canManagePersonnel: principal.rank.canManagePersonnel,
+        permissions: [...principal.rank.permissions],
+        canApprove: principal.rank.canApprove,
+        canAssignPermissions: principal.rank.canAssignPermissions,
+        canCreateRanks: principal.rank.canCreateRanks,
+        updatedAt: principal.rank.updatedAt,
+        department: principal.rank.department,
+    };
+    return {
+        ...auth,
+        claims: {
+            ...auth.claims,
+            companyId: principal.companyId,
+            userId: principal.id,
+            email: principal.email,
+            role,
+            deviceId: auth.device.id,
+            deviceSessionId: auth.device.sessionId,
+            authzVersion: authzFingerprint,
+        },
+        authzFingerprint,
+        accountAccess: authority.accountAccess,
+        device: {
+            ...auth.device,
+            userId: principal.id,
+            companyId: principal.companyId,
+        },
+        user: {
+            id: principal.id,
+            companyId: principal.companyId,
+            email: principal.email,
+            name: principal.name,
+            role,
+            rank,
+        },
+    };
+}
+
+async function lockCurrentSyncDevice(
+    tx: TenantPrismaClient,
+    auth: MobileAuthContext,
+    databaseNow: Date,
+): Promise<{ id: string; publicKey: string }> {
+    const device = await tx.mobileDevice.findFirst({
+        where: {
+            id: auth.device.id,
+            companyId: auth.user.companyId,
+            userId: auth.user.id,
+            sessionId: auth.device.sessionId,
+            isActive: true,
+            revokedAt: null,
+            refreshExpiresAt: { gt: databaseNow },
+            authzFingerprint: auth.authzFingerprint,
+        },
+        select: { id: true, publicKey: true },
+    });
+    if (!device || typeof device.publicKey !== 'string' || device.publicKey.length === 0) {
+        throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
+    }
+    const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id"
+        FROM "mobile_devices"
+        WHERE "id" = ${auth.device.id}
+          AND "companyId" = ${auth.user.companyId}
+          AND "userId" = ${auth.user.id}
+          AND "sessionId" = ${auth.device.sessionId}
+          AND "isActive" = TRUE
+          AND "revokedAt" IS NULL
+          AND "refreshExpiresAt" > ${databaseNow}
+          AND "authzFingerprint" = ${auth.authzFingerprint}
+        FOR UPDATE
+    `);
+    if (!Array.isArray(locked) || locked.length !== 1 || locked[0]?.id !== device.id) {
+        throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
+    }
+    return { id: device.id, publicKey: device.publicKey };
+}
+
+async function lockCurrentSyncFacility(
+    tx: TenantPrismaClient,
+    auth: MobileAuthContext,
+    facilityId: string,
+): Promise<{ id: string; sector: Sector; slaEnabled: boolean }> {
+    const facilities = await tx.$queryRaw<Array<{ id: string; sector: Sector; slaEnabled: boolean }>>(Prisma.sql`
+        SELECT "id", "sector", "slaEnabled"
+        FROM "facilities"
+        WHERE "id" = ${facilityId}
+          AND "companyId" = ${auth.user.companyId}
+          AND "isActive" = TRUE
+          AND "deletedAt" IS NULL
+        FOR UPDATE
+    `);
+    const facility = Array.isArray(facilities) && facilities.length === 1 ? facilities[0] : null;
+    if (!facility
+        || facility.id !== facilityId
+        || !(Object.values(Sector) as unknown[]).includes(facility.sector)
+        || typeof facility.slaEnabled !== 'boolean') {
+        throw new MobileApiError(403, 'MOBILE_BATCH_SCOPE_MISMATCH', 'Current mobile authorization scope is invalid');
+    }
+    if (auth.user.role !== UserRole.ADMIN && auth.user.role !== UserRole.SUPER_ADMIN) {
+        const assignments = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "facility_assignments"
+            WHERE "companyId" = ${auth.user.companyId}
+              AND "userId" = ${auth.user.id}
+              AND "facilityId" = ${facilityId}
+            FOR UPDATE
+        `);
+        if (!Array.isArray(assignments) || assignments.length !== 1 || typeof assignments[0]?.id !== 'string') {
+            throw new MobileApiError(403, 'MOBILE_BATCH_SCOPE_MISMATCH', 'Current mobile authorization scope is invalid');
+        }
+    }
+    return facility;
+}
+
 export function createMobileSyncService(dependencies: {
     tenantDb: (companyId: string) => TenantDb;
     tokenService: MobileTokenService;
@@ -220,20 +433,6 @@ export function createMobileSyncService(dependencies: {
             throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Mobile schema version is unsupported');
         }
         const db = dependencies.tenantDb(auth.user.companyId);
-        const mismatch = assertionMismatch(batch, auth);
-        if (mismatch) {
-            await writeSecurityAudit(db, auth, context, mismatch);
-            throw new MobileApiError(403, 'MOBILE_BATCH_SCOPE_MISMATCH', 'Mobile batch does not match current authorization');
-        }
-        let lease;
-        try {
-            lease = dependencies.tokenService.verifyLeaseToken(batch.offlineLeaseToken, Math.floor(now().getTime() / 1_000));
-            assertLeaseScope(lease, batch, auth);
-        } catch (error) {
-            await writeSecurityAudit(db, auth, context, 'LEASE_INVALID_OR_STALE');
-            if (error instanceof MobileApiError) throw error;
-            throw new MobileApiError(403, 'MOBILE_LEASE_INVALID', 'Offline authorization lease is invalid or expired');
-        }
         const batchPayloadHash = computeCanonicalPayloadHash(
             batch as unknown as Parameters<typeof computeCanonicalPayloadHash>[0],
         );
@@ -243,64 +442,54 @@ export function createMobileSyncService(dependencies: {
         if (idempotencyKeys.size !== batch.operations.length) {
             throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Idempotency key is reused within this batch');
         }
-        for (const operation of batch.operations) {
-            assertSupportedMobileProtocol(operation.protocolVersion);
-            if (computeCanonicalPayloadHash(operation.payload) !== operation.payloadHash) {
-                await writeSecurityAudit(db, auth, context, 'PAYLOAD_HASH_MISMATCH');
-                throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Operation payload hash does not match the canonical payload');
-            }
-        }
         const orderedOperations = orderMobileOperationsForExecution(batch.operations);
 
         let accepted;
         try {
-            accepted = await db.$transaction(async (tx) => {
-                const existingBatch = await tx.mobileSyncBatch.findFirst({
-                    where: { id: batch.batchId, userId: auth.user.id, deviceId: auth.device.id },
-                });
-                if (existingBatch) {
-                    if (existingBatch.payloadHash !== batchPayloadHash) {
-                        return { error: new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Batch ID was already used with different content') };
-                    }
-                    const stored = await tx.mobileSyncOperation.findMany({ where: { batchId: batch.batchId }, orderBy: { batchOrder: 'asc' } });
-                    return { batch: existingBatch, operations: stored, replayed: true };
+            accepted = await db.$transaction(async (transaction) => {
+                const tx = transaction as unknown as TenantPrismaClient;
+                // This must remain the first database authority action. In
+                // particular, exact replay cannot bypass an account downgrade.
+                const authority = await assertMobileDomainMutationAllowed(
+                    tx as unknown as MobileAccountAuthorityTransactionDb,
+                    { companyId: auth.user.companyId, principalId: auth.user.id },
+                );
+                const currentAuth = bindLiveMobilePrincipal(auth, authority);
+                const mismatch = assertionMismatch(batch, currentAuth);
+                if (mismatch) {
+                    await writeSecurityAudit(tx, currentAuth, context, mismatch);
+                    return { error: new MobileApiError(403, 'MOBILE_BATCH_SCOPE_MISMATCH', 'Mobile batch does not match current authorization') };
                 }
-                const company = await tx.company.findFirst({ where: { id: auth.user.companyId }, select: { features: true } });
-                const facility = await tx.facility.findFirst({
-                    where: { id: batch.facilityId, isActive: true, deletedAt: null },
-                    select: { id: true, sector: true, slaEnabled: true },
-                });
-                const device = await tx.mobileDevice.findFirst({
-                    where: {
-                        id: auth.device.id,
-                        userId: auth.user.id,
-                        sessionId: auth.device.sessionId,
-                        isActive: true,
-                        revokedAt: null,
-                        refreshExpiresAt: { gt: now() },
-                        authzFingerprint: auth.authzFingerprint,
-                    },
-                    select: { id: true, publicKey: true },
-                });
-                const assigned = auth.user.role === UserRole.ADMIN || auth.user.role === UserRole.SUPER_ADMIN
-                    ? Boolean(facility)
-                    : Boolean(await tx.facilityAssignment.findFirst({
-                        where: { userId: auth.user.id, facilityId: batch.facilityId },
-                        select: { id: true },
-                    }));
-                const features = featureRecord(company?.features);
-                if (!company || !facility || !assigned || !device) {
-                    await writeSecurityAudit(tx, auth, context, 'CURRENT_SCOPE_OR_DEVICE_INVALID');
-                    return { error: new MobileApiError(403, 'MOBILE_BATCH_SCOPE_MISMATCH', 'Current mobile authorization scope is invalid') };
-                }
+                const device = await lockCurrentSyncDevice(tx, currentAuth, authority.databaseNow);
+                const facility = await lockCurrentSyncFacility(tx, currentAuth, batch.facilityId);
+                const features = featureRecord(authority.principal?.company?.features);
                 if (features.mobileOfflineWritesDisabled === true) {
                     return { error: new MobileApiError(403, 'MOBILE_OFFLINE_DISABLED', 'Offline writes are disabled') };
                 }
+
+                let lease;
+                try {
+                    lease = dependencies.tokenService.verifyLeaseToken(
+                        batch.offlineLeaseToken,
+                        Math.floor(authority.databaseNow.getTime() / 1_000),
+                    );
+                    assertLeaseScope(lease, batch, currentAuth);
+                } catch (error) {
+                    await writeSecurityAudit(tx, currentAuth, context, 'LEASE_INVALID_OR_STALE');
+                    if (error instanceof MobileApiError) return { error };
+                    return { error: new MobileApiError(403, 'MOBILE_LEASE_INVALID', 'Offline authorization lease is invalid or expired') };
+                }
+
                 const allowed = new Set(mobileAllowedOperationTypes(
-                    auth.user.role,
-                    getFacilityCapabilities(auth.user, facility as unknown as Parameters<typeof getFacilityCapabilities>[1]),
+                    currentAuth.user.role,
+                    getFacilityCapabilities(currentAuth.user, facility),
                 ));
                 for (const operation of batch.operations) {
+                    assertSupportedMobileProtocol(operation.protocolVersion);
+                    if (computeCanonicalPayloadHash(operation.payload) !== operation.payloadHash) {
+                        await writeSecurityAudit(tx, currentAuth, context, 'PAYLOAD_HASH_MISMATCH');
+                        return { error: new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Operation payload hash does not match the canonical payload') };
+                    }
                     if (!INITIAL_OFFLINE_OPERATION_TYPES.has(operation.operationType)) {
                         return { error: new MobileApiError(403, 'MOBILE_OPERATION_ONLINE_ONLY', 'This operation requires an online workflow') };
                     }
@@ -310,7 +499,7 @@ export function createMobileSyncService(dependencies: {
                     try {
                         verifyMobileOperationDeviceSignature(operation as unknown as Record<string, unknown>, device.publicKey);
                     } catch (error) {
-                        await writeSecurityAudit(tx, auth, context, 'DEVICE_SIGNATURE_INVALID');
+                        await writeSecurityAudit(tx, currentAuth, context, 'DEVICE_SIGNATURE_INVALID');
                         return { error: error instanceof MobileApiError ? error : new MobileApiError(403, 'MOBILE_DEVICE_SIGNATURE_INVALID', 'Mobile operation signature is invalid') };
                     }
                     if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
@@ -322,6 +511,23 @@ export function createMobileSyncService(dependencies: {
                             ),
                         };
                     }
+                }
+
+                const existingBatch = await tx.mobileSyncBatch.findFirst({
+                    where: { id: batch.batchId, userId: currentAuth.user.id, deviceId: currentAuth.device.id },
+                });
+                if (existingBatch) {
+                    if (existingBatch.payloadHash !== batchPayloadHash) {
+                        return { error: new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Batch ID was already used with different content') };
+                    }
+                    const stored = await tx.mobileSyncOperation.findMany({ where: { batchId: batch.batchId }, orderBy: { batchOrder: 'asc' } });
+                    return {
+                        batch: existingBatch,
+                        operations: stored,
+                        replayed: true,
+                        databaseNow: authority.databaseNow,
+                        companyId: currentAuth.user.companyId,
+                    };
                 }
                 const existingOperations = await tx.mobileSyncOperation.findMany({
                     where: {
@@ -342,14 +548,14 @@ export function createMobileSyncService(dependencies: {
                 const createdBatch = await tx.mobileSyncBatch.create({
                     data: {
                         id: batch.batchId,
-                        companyId: auth.user.companyId,
-                        userId: auth.user.id,
-                        deviceId: auth.device.id,
-                        deviceSessionId: auth.device.sessionId,
+                        companyId: currentAuth.user.companyId,
+                        userId: currentAuth.user.id,
+                        deviceId: currentAuth.device.id,
+                        deviceSessionId: currentAuth.device.sessionId,
                         facilityId: batch.facilityId,
                         protocolVersion: batch.protocolVersion,
                         schemaVersion: batch.schemaVersion,
-                        authzFingerprint: auth.authzFingerprint,
+                        authzFingerprint: currentAuth.authzFingerprint,
                         leaseId: lease.leaseId,
                         payloadHash: batchPayloadHash,
                         operationOrder: batch.operations.map(
@@ -364,10 +570,10 @@ export function createMobileSyncService(dependencies: {
                         data: {
                             opId: operation.opId,
                             batchId: batch.batchId,
-                            companyId: auth.user.companyId,
+                            companyId: currentAuth.user.companyId,
                             facilityId: batch.facilityId,
-                            userId: auth.user.id,
-                            deviceId: auth.device.id,
+                            userId: currentAuth.user.id,
+                            deviceId: currentAuth.device.id,
                             idempotencyKey: operation.idempotencyKey,
                             payloadHash: operation.payloadHash,
                             operationType: operation.operationType,
@@ -383,15 +589,15 @@ export function createMobileSyncService(dependencies: {
                 }
                 await tx.activityLog.create({
                     data: {
-                        userId: auth.user.id,
-                        userNameSnapshot: auth.user.name,
+                        userId: currentAuth.user.id,
+                        userNameSnapshot: currentAuth.user.name,
                         action: LogAction.CREATE,
                         entityType: 'MobileSyncBatch',
                         entityId: batch.batchId,
                         description: 'MOBILE_SYNC_BATCH_ACCEPTED',
                         eventCode: 'MOBILE_SYNC_BATCH_ACCEPTED',
                         category: 'MOBILE_SYNC',
-                        companyId: auth.user.companyId,
+                        companyId: currentAuth.user.companyId,
                         facilityId: batch.facilityId,
                         requestId: context.requestId,
                         ipAddress: context.ipAddress,
@@ -399,7 +605,13 @@ export function createMobileSyncService(dependencies: {
                         metadata: { operationCount: batch.operations.length, protocolVersion: batch.protocolVersion },
                     },
                 });
-                return { batch: createdBatch, operations: createdOperations, replayed: false };
+                return {
+                    batch: createdBatch,
+                    operations: createdOperations,
+                    replayed: false,
+                    databaseNow: authority.databaseNow,
+                    companyId: currentAuth.user.companyId,
+                };
             });
         } catch (error) {
             if (isP2002(error)) throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Batch or operation identity was already used');
@@ -407,7 +619,7 @@ export function createMobileSyncService(dependencies: {
         }
         if (accepted.error) throw accepted.error;
         if (dependencies.wakeBatch) {
-            void dependencies.wakeBatch(auth.user.companyId, batch.batchId).catch(() => undefined);
+            void dependencies.wakeBatch(accepted.companyId, batch.batchId).catch(() => undefined);
         }
         const responseProtocolVersion = accepted.batch.protocolVersion;
         assertSupportedMobileProtocol(responseProtocolVersion);
@@ -419,7 +631,7 @@ export function createMobileSyncService(dependencies: {
             status: publicMobileStatus(accepted.batch.status),
             replayed: accepted.replayed,
             operations: batch.operations.map((operation: MobileOperationEnvelope) => (
-                receipt(byOpId.get(operation.opId), now(), responseProtocolVersion)
+                receipt(byOpId.get(operation.opId), accepted.databaseNow, responseProtocolVersion)
             )),
         };
     }
@@ -443,7 +655,26 @@ export function createMobileSyncService(dependencies: {
             throw new MobileApiError(500, 'MOBILE_RECEIPT_INVALID', 'Durable mobile operation order is invalid');
         }
         if (dependencies.wakeBatch && (batch.status === 'ACCEPTED' || batch.status === 'PROCESSING')) {
-            void dependencies.wakeBatch(auth.user.companyId, batchId).catch(() => undefined);
+            let mayWake = false;
+            try {
+                const authority = await readMobileAccountAuthority(db, {
+                    companyId: auth.user.companyId,
+                    principalId: auth.user.id,
+                });
+                if (authority.accountAccess.mode === 'FULL') {
+                    const currentAuth = bindLiveMobilePrincipal(auth, authority);
+                    mayWake = auth.authzFingerprint === currentAuth.authzFingerprint
+                        && batch.authzFingerprint === currentAuth.authzFingerprint;
+                }
+            } catch {
+                // Poll remains a harmless receipt read. Authority uncertainty
+                // disables the side effect and the worker independently
+                // rechecks authority before processing any durable operation.
+                mayWake = false;
+            }
+            if (mayWake) {
+                void dependencies.wakeBatch(auth.user.companyId, batchId).catch(() => undefined);
+            }
         }
         return {
             protocolVersion: batch.protocolVersion,
