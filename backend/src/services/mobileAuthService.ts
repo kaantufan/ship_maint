@@ -1,6 +1,11 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { LogAction, Prisma, UserRole } from '@prisma/client';
+import {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
+    type MobilePushRegistration,
+} from '@neryth/shared/mobile';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
@@ -567,7 +572,13 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         return { deviceId: auth.device.id, status: 'ACTIVE' as const };
     }
 
-    async function registerPushToken(auth: MobileAuthContext, registration: { deviceId: string; platform: 'APNS' | 'FCM'; token: string; registeredAt: string }, context: RequestContext) {
+    async function registerPushToken(auth: MobileAuthContext, registration: MobilePushRegistration, context: RequestContext) {
+        if (registration.protocolVersion !== MOBILE_CURRENT_PROTOCOL_VERSION) {
+            throw new MobileApiError(426, 'MOBILE_PROTOCOL_UPGRADE_REQUIRED', `Mobile mutation requires protocol version ${MOBILE_CURRENT_PROTOCOL_VERSION}`);
+        }
+        if (registration.schemaVersion !== MOBILE_SCHEMA_VERSION) {
+            throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Mobile schema version is unsupported');
+        }
         if (registration.deviceId !== auth.device.id) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
         if ((registration.platform === 'APNS' && !/^[a-fA-F0-9]{64}$/.test(registration.token))
             || (registration.platform === 'FCM'

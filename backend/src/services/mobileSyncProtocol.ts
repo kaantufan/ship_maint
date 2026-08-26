@@ -1,5 +1,8 @@
 import crypto from 'crypto';
 import {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
     canonicalMobileJson,
     mobileExpectedEntityType,
     mobileOperationSigningBytes as sharedMobileOperationSigningBytes,
@@ -7,15 +10,17 @@ import {
 } from '@neryth/shared/mobile';
 import { MobileApiError } from './mobileAuthService';
 
-export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
-export const MOBILE_MINIMUM_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION - 1;
-export const MOBILE_SCHEMA_VERSION = 1;
 export const MOBILE_RETRY_BASE_MS = 2_000;
 export const MOBILE_RETRY_MAX_MS = 5 * 60 * 1_000;
 
 export type MobileProtocolPolicy = 'CURRENT' | 'DRAIN_ONLY' | 'UNSUPPORTED';
 
-export { mobileExpectedEntityType };
+export {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
+    mobileExpectedEntityType,
+};
 
 type JsonValue = CanonicalJsonValue;
 
@@ -33,6 +38,17 @@ export function assertSupportedMobileProtocol(version: number): void {
             'MOBILE_PROTOCOL_UNSUPPORTED',
             `Mobile protocol is unsupported; use version ${MOBILE_MINIMUM_PROTOCOL_VERSION} or ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
         );
+    }
+}
+
+export function assertCurrentMobileProtocol(
+    version: number,
+    code = 'MOBILE_PROTOCOL_UPGRADE_REQUIRED',
+    message = `Mobile mutation requires protocol version ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
+): void {
+    assertSupportedMobileProtocol(version);
+    if (mobileProtocolPolicy(version) !== 'CURRENT') {
+        throw new MobileApiError(426, code, message);
     }
 }
 

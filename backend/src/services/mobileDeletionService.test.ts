@@ -69,6 +69,19 @@ function deletionRow(state: ReturnType<typeof database>): MobileDeletionRequest 
 }
 
 describe('mobile deletion workflow', () => {
+    it('rejects drain-only deletion creation before any transaction', async () => {
+        const state = database();
+        const service = createMobileDeletionService({ tenantDb: () => state.db, now: () => NOW });
+
+        await expect(service.create(auth(), {
+            protocolVersion: 1,
+            schemaVersion: 1,
+            confirmation: 'DELETE_MY_ACCOUNT',
+        }, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 426, code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' });
+        expect(state.db.$transaction).not.toHaveBeenCalled();
+    });
+
     it('atomically revokes interactive/mobile/push access and records pending pseudonymization audit', async () => {
         const state = database();
         const service = createMobileDeletionService({ tenantDb: () => state.db, now: () => NOW });
@@ -98,7 +111,7 @@ describe('mobile deletion workflow', () => {
     it('is idempotent and never pretends pseudonymization already completed', async () => {
         const state = database();
         const service = createMobileDeletionService({ tenantDb: () => state.db, now: () => NOW });
-        const request = { protocolVersion: 1, schemaVersion: 1, confirmation: 'DELETE_MY_ACCOUNT' };
+        const request = { protocolVersion: 2, schemaVersion: 1, confirmation: 'DELETE_MY_ACCOUNT' };
         await service.create(auth(), request, { ipAddress: 'x' });
         const replay = await service.create(auth(), request, { ipAddress: 'x' });
         expect(replay).toMatchObject({ replayed: true, status: 'PSEUDONYMIZATION_PENDING', pseudonymizationComplete: false });

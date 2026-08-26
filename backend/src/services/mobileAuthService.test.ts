@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import { MobilePushPlatform } from '@neryth/shared/mobile';
 import { createMobileAuthService, MobileApiError, type MobileAuthContext, type MobileChallengeStore } from './mobileAuthService';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
@@ -342,7 +343,8 @@ describe('mobile auth service hostile boundaries', () => {
         }));
 
         const registered = await service.registerPushToken(auth, {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'a'.repeat(64), registeredAt: NOW.toISOString(),
+            protocolVersion: 2, schemaVersion: 1,
+            deviceId: DEVICE_ID, platform: MobilePushPlatform.APNS, token: 'a'.repeat(64), registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'test' });
         expect(registered).toEqual({ deviceId: DEVICE_ID, platform: 'APNS', status: 'REGISTERED' });
         expect(tx.mobilePushToken.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -359,12 +361,30 @@ describe('mobile auth service hostile boundaries', () => {
         tx.mobileDevice.findFirst.mockResolvedValueOnce({ id: DEVICE_ID, publicKey: 'old-key' });
         await expect(service.registerCurrentDevice(auth, { deviceId: DEVICE_ID, deviceName: 'x', publicKey: 'new-key' }, { ipAddress: 'x', userAgent: 'test' }))
             .rejects.toMatchObject({ code: 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT' });
-        await expect(service.registerPushToken(auth, { deviceId: DEVICE_ID, platform: 'FCM', token: 'x', registeredAt: 'invalid' }, { ipAddress: 'x', userAgent: 'test' }))
+        await expect(service.registerPushToken(auth, { protocolVersion: 2, schemaVersion: 1, deviceId: DEVICE_ID, platform: MobilePushPlatform.FCM, token: 'x', registeredAt: 'invalid' }, { ipAddress: 'x', userAgent: 'test' }))
             .rejects.toMatchObject({ code: 'MOBILE_PUSH_REGISTRATION_INVALID' });
 
         tx.mobilePushToken.findFirst.mockRejectedValueOnce({ code: 'P2002' });
         await expect(service.registerPushToken(auth, {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'b'.repeat(64), registeredAt: NOW.toISOString(),
+            protocolVersion: 2, schemaVersion: 1,
+            deviceId: DEVICE_ID, platform: MobilePushPlatform.APNS, token: 'b'.repeat(64), registeredAt: NOW.toISOString(),
         }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+    });
+
+    it('rejects drain-only push registration before any tenant transaction', async () => {
+        const auth = authenticatedContext();
+        const { service, tx } = managementService();
+
+        await expect(service.registerPushToken(auth, {
+            protocolVersion: 1,
+            schemaVersion: 1,
+            deviceId: DEVICE_ID,
+            platform: MobilePushPlatform.APNS,
+            token: 'a'.repeat(64),
+            registeredAt: NOW.toISOString(),
+        }, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 426, code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' });
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
     });
 });

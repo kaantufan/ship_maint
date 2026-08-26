@@ -5,7 +5,7 @@ import { mobileAuthService, MobileApiError, type MobileAuthContext } from './mob
 import type { MobileTokenService } from './mobileTokenService';
 import {
     MOBILE_SCHEMA_VERSION,
-    assertSupportedMobileProtocol,
+    assertCurrentMobileProtocol,
 } from './mobileSyncProtocol';
 
 type RequestContext = { ipAddress: string; requestId?: string };
@@ -58,7 +58,7 @@ export function createMobileDeletionService(dependencies: {
     async function create(auth: MobileAuthContext, input: unknown, context: RequestContext) {
         const parsed = MobileDeletionRequestCreateSchema.safeParse(input);
         if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
-        assertSupportedMobileProtocol(parsed.data.protocolVersion);
+        assertCurrentMobileProtocol(parsed.data.protocolVersion);
         if (parsed.data.schemaVersion !== MOBILE_SCHEMA_VERSION) {
             throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Deletion request schema is unsupported');
         }

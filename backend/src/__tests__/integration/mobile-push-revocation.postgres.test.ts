@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Prisma, PrismaClient, UserRole } from '@prisma/client';
+import { MobilePushPlatform } from '@neryth/shared/mobile';
 
 import {
     createMobileAuthService,
@@ -173,8 +174,10 @@ integrationDescribe('mobile push registration and revocation serialization on Po
     it('leaves no active token when revocation races after registration acquires the device row lock', async () => {
         const paused = pauseAfterRegistrationDeviceLock(registrationDb);
         const registration = service(paused.client).registerPushToken(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
             deviceId,
-            platform: 'APNS',
+            platform: MobilePushPlatform.APNS,
             token: 'ab'.repeat(32),
             registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'integration' });
@@ -225,8 +228,10 @@ integrationDescribe('mobile push registration and revocation serialization on Po
             { ipAddress: '127.0.0.1', userAgent: 'integration' },
         )).resolves.toEqual({ revoked: true });
         await expect(service(registrationDb).registerPushToken(revokedFirstAuth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
             deviceId: revokedFirstDeviceId,
-            platform: 'APNS',
+            platform: MobilePushPlatform.APNS,
             token: 'cd'.repeat(32),
             registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'integration' }))

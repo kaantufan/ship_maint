@@ -33,12 +33,40 @@ import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { disconnectMobileDeviceSockets } from '../socket/mobileRealtime';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
+    assertCurrentMobileProtocol,
     assertMatchingMobileProtocol,
     assertSupportedMobileProtocol,
     mobileProtocolPolicy,
 } from '../services/mobileSyncProtocol';
 
 const router = Router();
+
+type MobileRouteProtocolPolicy = 'SUPPORTED' | 'CURRENT_ONLY';
+
+const DRAIN_ONLY_ROUTE_ALLOWLIST: ReadonlyArray<{ method: string; path: RegExp }> = [
+    { method: 'POST', path: /^\/auth\/(?:workspace|challenge|login|refresh|logout)$/ },
+    { method: 'GET', path: /^\/me$/ },
+    { method: 'DELETE', path: /^\/devices\/[^/]+$/ },
+    { method: 'POST', path: /^\/bootstrap$/ },
+    { method: 'GET', path: /^\/field\/requests(?:\/[^/]+)?$/ },
+    { method: 'GET', path: /^\/field\/my-work$/ },
+    { method: 'GET', path: /^\/field\/assets(?:\/[^/]+)?$/ },
+    { method: 'POST', path: /^\/field\/qr\/authorize$/ },
+    { method: 'GET', path: /^\/field\/work-orders\/[^/]+$/ },
+    { method: 'GET', path: /^\/field\/(?:inbox|operations)$/ },
+    { method: 'POST', path: /^\/deep-links\/authorize$/ },
+    { method: 'POST', path: /^\/sync\/batches$/ },
+    { method: 'GET', path: /^\/sync\/batches\/[^/]+$/ },
+    { method: 'GET', path: /^\/sync\/changes$/ },
+    { method: 'GET', path: /^\/privacy\/deletion-requests\/current$/ },
+];
+
+export function mobileRouteProtocolPolicy(method: string, requestPath: string): MobileRouteProtocolPolicy {
+    const normalizedMethod = method.toUpperCase();
+    return DRAIN_ONLY_ROUTE_ALLOWLIST.some((routePolicy) => (
+        routePolicy.method === normalizedMethod && routePolicy.path.test(requestPath)
+    )) ? 'SUPPORTED' : 'CURRENT_ONLY';
+}
 
 function requestContext(req: Request) {
     return { ipAddress: req.ip || req.socket?.remoteAddress || 'unknown', userAgent: req.headers['user-agent'] || '', requestId: req.requestId };
@@ -114,7 +142,10 @@ function route(handler: (req: Request, res: Response) => Promise<void>) {
 
 router.use((req, res, next) => {
     try {
-        requestedMobileProtocolVersion(req);
+        const protocolVersion = requestedMobileProtocolVersion(req);
+        if (mobileRouteProtocolPolicy(req.method, req.path) === 'CURRENT_ONLY') {
+            assertCurrentMobileProtocol(protocolVersion);
+        }
         next();
     } catch (error) {
         if (error instanceof MobileApiError) {
@@ -191,6 +222,7 @@ router.delete('/devices/:deviceId', authenticateMobile, route(async (req, res) =
 router.put('/devices/:deviceId/push-token', authenticateMobile, route(async (req, res) => {
     const parsed = MobilePushRegistrationSchema.safeParse(req.body);
     if (!parsed.success || parsed.data.deviceId !== req.params.deviceId) throw new MobileApiError(400, 'MOBILE_PUSH_REGISTRATION_INVALID', 'Push registration is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
     res.json(await mobileAuthService.registerPushToken(req.mobileAuth!, parsed.data, requestContext(req)));
 }));
 
@@ -371,6 +403,7 @@ router.delete('/attachments/:attachmentId', authenticateMobile, route(async (req
 router.post('/privacy/deletion-requests', authenticateMobile, route(async (req, res) => {
     const parsed = MobileDeletionRequestCreateSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
     const auth = req.mobileAuth!;
     const result = await mobileDeletionService.create(auth, parsed.data, requestContext(req));
     invalidateUserCache(auth.user.id);

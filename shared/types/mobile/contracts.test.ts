@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   CanonicalApiErrorSchema,
   FacilityCapabilityManifestSchema,
+  MOBILE_CURRENT_PROTOCOL_VERSION,
   MOBILE_MAX_PAYLOAD_BYTES,
+  MOBILE_MINIMUM_PROTOCOL_VERSION,
+  MOBILE_SCHEMA_VERSION,
   MobileAttachmentDescriptorSchema,
   MobileAttachmentCompleteResponseSchema,
   MobileAttachmentInitRequestSchema,
@@ -45,6 +48,15 @@ const IDS = {
 const SHA256 = 'a'.repeat(64);
 const TIMESTAMP = '2026-08-04T12:30:45.123Z';
 const CANONICAL_ED25519_SIGNATURE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+describe('mobile wire protocol authority', () => {
+  it('exports one immutable current, drain-only minimum, and schema version authority', () => {
+    expect(MOBILE_CURRENT_PROTOCOL_VERSION).toBe(2);
+    expect(MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
+    expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
+    expect(MOBILE_SCHEMA_VERSION).toBe(1);
+  });
+});
 
 function operation(overrides: Record<string, unknown> = {}) {
   return {

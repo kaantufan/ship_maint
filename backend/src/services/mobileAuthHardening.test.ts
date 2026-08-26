@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import { UserRole } from '@prisma/client';
+import { MobilePushPlatform } from '@neryth/shared/mobile';
 import type { MobileAccessClaims } from './mobileTokenService';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
@@ -146,7 +147,8 @@ describe('mobile device hardening', () => {
         const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
 
         await expect(service.registerPushToken(auth(), {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'a'.repeat(64), registeredAt: NOW.toISOString(),
+            protocolVersion: 2, schemaVersion: 1,
+            deviceId: DEVICE_ID, platform: MobilePushPlatform.APNS, token: 'a'.repeat(64), registeredAt: NOW.toISOString(),
         }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({
             statusCode: 404,
             code: 'MOBILE_DEVICE_NOT_FOUND',

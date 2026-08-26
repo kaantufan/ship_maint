@@ -9,6 +9,7 @@ import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenServic
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
+import { mobileDeletionService } from '../services/mobileDeletionService';
 import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
 import { mobileAuthService, MobileApiError, type MobileAuthContext } from '../services/mobileAuthService';
 
@@ -135,6 +136,58 @@ function attachmentInitRequest(protocolVersion = 2) {
         mimeType: 'image/jpeg',
         byteSize: 128,
         sha256: 'a'.repeat(64),
+    };
+}
+
+async function startMountedMobileRouter(): Promise<string> {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/v1/mobile', router);
+    const server = app.listen(0);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('test server failed');
+    return `http://127.0.0.1:${address.port}/api/v1/mobile`;
+}
+
+function authenticatedHeaders(protocolVersion: 1 | 2): Record<string, string> {
+    return {
+        authorization: 'Bearer mobile-access-token',
+        'content-type': 'application/json',
+        'x-neryth-mobile-protocol-version': String(protocolVersion),
+    };
+}
+
+function protocolMutationFixtures(protocolVersion: 1 | 2) {
+    const deviceId = '55555555-5555-4555-8555-555555555555';
+    const facilityId = '44444444-4444-4444-8444-444444444444';
+    const recordId = '88888888-8888-4888-8888-888888888888';
+    const operationId = '77777777-7777-4777-8777-777777777777';
+    return {
+        deviceId,
+        facilityId,
+        recordId,
+        operationId,
+        push: {
+            protocolVersion, schemaVersion: 1, deviceId, platform: 'APNS',
+            token: 'a'.repeat(64), registeredAt: '2026-08-05T09:30:00.000Z',
+        },
+        request: {
+            protocolVersion, schemaVersion: 1,
+            requestId: '99999999-9999-4999-8999-999999999999', facilityId,
+            title: 'Hydraulic leak', description: 'Leak below pump housing', priority: 'HIGH', assetId: null,
+        },
+        qr: { protocolVersion, schemaVersion: 1, facilityId, qrValue: `/scan/facility/${facilityId}` },
+        command: { protocolVersion, schemaVersion: 1, facilityId, command: 'RESUME', expectedVersion: 3 },
+        recovery: {
+            protocolVersion, schemaVersion: 1, facilityId, operationId,
+            expectedState: 'RETRYABLE', expectedBaseVersion: '3',
+            idempotencyKey: 'recovery-route-0001', action: 'RETRY',
+        },
+        deepLink: { protocolVersion, schemaVersion: 1, facilityId, target: 'INBOX' },
+        deletion: { protocolVersion, schemaVersion: 1, confirmation: 'DELETE_MY_ACCOUNT' },
+        attachment: attachmentInitRequest(protocolVersion),
     };
 }
 
@@ -316,6 +369,172 @@ describe('mobile route contract', () => {
             expect(await response.json()).toMatchObject({ error: { code: 'MOBILE_PROTOCOL_UNSUPPORTED' } });
         }
         expect(discoverWorkspace).toHaveBeenCalledTimes(2);
+    });
+
+    it('uses real Express middleware to allow only the protocol-v1 drain and safety allowlist', async () => {
+        const auth = mobileAuth();
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never);
+        const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({} as never);
+        const getChanges = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as never);
+        const authorizeQr = vi.spyOn(mobileFieldOperationsService, 'authorizeQr').mockResolvedValue({} as never);
+        const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({ leases: [] } as never);
+        const revokeDevice = vi.spyOn(mobileAuthService, 'revokeDevice').mockResolvedValue({ revoked: true });
+        const baseUrl = await startMountedMobileRouter();
+        const fixture = protocolMutationFixtures(1);
+        const headers = authenticatedHeaders(1);
+
+        const responses = await Promise.all([
+            fetch(`${baseUrl}/sync/batches`, { method: 'POST', headers, body: JSON.stringify(syncBatchRequest(1)) }),
+            fetch(`${baseUrl}/sync/batches/11111111-1111-4111-8111-111111111111`, { method: 'GET', headers }),
+            fetch(`${baseUrl}/sync/changes`, {
+                method: 'GET', headers: { ...headers, 'x-neryth-facility-id': fixture.facilityId },
+            }),
+            fetch(`${baseUrl}/field/qr/authorize`, { method: 'POST', headers, body: JSON.stringify(fixture.qr) }),
+            fetch(`${baseUrl}/bootstrap`, { method: 'POST', headers, body: '{}' }),
+            fetch(`${baseUrl}/auth/logout`, { method: 'POST', headers, body: '{}' }),
+            fetch(`${baseUrl}/devices/device-1`, { method: 'DELETE', headers }),
+        ]);
+
+        expect(responses.map(({ status }) => status)).toEqual([202, 200, 200, 200, 200, 200, 200]);
+        expect(acceptBatch).toHaveBeenCalledOnce();
+        expect(getBatch).toHaveBeenCalledOnce();
+        expect(getChanges).toHaveBeenCalledOnce();
+        expect(authorizeQr).toHaveBeenCalledOnce();
+        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1);
+        expect(revokeDevice).toHaveBeenCalledTimes(2);
+        expect(authenticate).toHaveBeenCalledTimes(7);
+    });
+
+    it('rejects every protocol-v1 current-only mutation before authentication or domain/provider work', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth());
+        const serviceSpies = [
+            vi.spyOn(mobileAuthService, 'registerCurrentDevice').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthService, 'registerPushToken').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'createRequest').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'commandWorkOrder').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'complete').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'cancel').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+        ];
+        const baseUrl = await startMountedMobileRouter();
+        const fixture = protocolMutationFixtures(1);
+        const headers = authenticatedHeaders(1);
+        const cases: Array<[string, string, unknown?]> = [
+            ['POST', '/devices', { deviceId: fixture.deviceId, deviceName: 'Bridge iPad' }],
+            ['PUT', `/devices/${fixture.deviceId}/push-token`, fixture.push],
+            ['POST', '/offline-lease/refresh', { facilityId: fixture.facilityId }],
+            ['POST', '/field/requests', fixture.request],
+            ['POST', `/field/work-orders/${fixture.recordId}/commands`, fixture.command],
+            ['POST', `/field/sync-operations/${fixture.operationId}/recovery`, fixture.recovery],
+            ['POST', '/attachments/init', fixture.attachment],
+            ['POST', `/attachments/${fixture.operationId}/complete`, {
+                attachmentId: fixture.operationId, uploadId: 'upload-1', parts: [{ partNumber: 1, etag: 'etag-1' }],
+            }],
+            ['DELETE', `/attachments/${fixture.operationId}`],
+            ['POST', '/privacy/deletion-requests', fixture.deletion],
+        ];
+
+        for (const [method, path, body] of cases) {
+            const result = await fetch(`${baseUrl}${path}`, {
+                method,
+                headers,
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            });
+            expect(result.status, `${method} ${path}`).toBe(426);
+            await expect(result.json()).resolves.toMatchObject({
+                error: { code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' },
+            });
+        }
+        expect(authenticate).not.toHaveBeenCalled();
+        for (const serviceSpy of serviceSpies) expect(serviceSpy).not.toHaveBeenCalled();
+    });
+
+    it('keeps every current-only mutation reachable with protocol v2 in real Express order', async () => {
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth());
+        const serviceSpies = [
+            vi.spyOn(mobileAuthService, 'registerCurrentDevice').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthService, 'registerPushToken').mockResolvedValue({} as never),
+            vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'createRequest').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'commandWorkOrder').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'complete').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'cancel').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+        ];
+        const baseUrl = await startMountedMobileRouter();
+        const fixture = protocolMutationFixtures(2);
+        const headers = authenticatedHeaders(2);
+        const cases: Array<[string, string, unknown?]> = [
+            ['POST', '/devices', { deviceId: fixture.deviceId, deviceName: 'Bridge iPad' }],
+            ['PUT', `/devices/${fixture.deviceId}/push-token`, fixture.push],
+            ['POST', '/offline-lease/refresh', { facilityId: fixture.facilityId }],
+            ['POST', '/field/requests', fixture.request],
+            ['POST', `/field/work-orders/${fixture.recordId}/commands`, fixture.command],
+            ['POST', `/field/sync-operations/${fixture.operationId}/recovery`, fixture.recovery],
+            ['POST', '/attachments/init', fixture.attachment],
+            ['POST', `/attachments/${fixture.operationId}/complete`, {
+                attachmentId: fixture.operationId, uploadId: 'upload-1', parts: [{ partNumber: 1, etag: 'etag-1' }],
+            }],
+            ['DELETE', `/attachments/${fixture.operationId}`],
+            ['POST', '/privacy/deletion-requests', fixture.deletion],
+        ];
+
+        for (const [method, path, body] of cases) {
+            const result = await fetch(`${baseUrl}${path}`, {
+                method,
+                headers,
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            });
+            expect(result.status, `${method} ${path}`).toBeLessThan(300);
+        }
+        expect(authenticate).toHaveBeenCalledTimes(cases.length);
+        for (const serviceSpy of serviceSpies) expect(serviceSpy).toHaveBeenCalledOnce();
+    });
+
+    it('binds every protocol-bearing request body to its header before service work over real HTTP', async () => {
+        vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(mobileAuth());
+        const serviceSpies = [
+            vi.spyOn(mobileAuthService, 'registerPushToken').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'createRequest').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'authorizeQr').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'commandWorkOrder').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation').mockResolvedValue({} as never),
+            vi.spyOn(mobileFieldOperationsService, 'authorizeDeepLink').mockResolvedValue({} as never),
+            vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never),
+            vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+        ];
+        const baseUrl = await startMountedMobileRouter();
+        const fixture = protocolMutationFixtures(1);
+        const headers = authenticatedHeaders(2);
+        const cases: Array<[string, unknown]> = [
+            [`/devices/${fixture.deviceId}/push-token`, fixture.push],
+            ['/field/requests', fixture.request],
+            ['/field/qr/authorize', fixture.qr],
+            [`/field/work-orders/${fixture.recordId}/commands`, fixture.command],
+            [`/field/sync-operations/${fixture.operationId}/recovery`, fixture.recovery],
+            ['/deep-links/authorize', fixture.deepLink],
+            ['/sync/batches', syncBatchRequest(1)],
+            ['/attachments/init', fixture.attachment],
+            ['/privacy/deletion-requests', fixture.deletion],
+        ];
+
+        for (const [path, body] of cases) {
+            const result = await fetch(`${baseUrl}${path}`, {
+                method: path.includes('/push-token') ? 'PUT' : 'POST',
+                headers,
+                body: JSON.stringify(body),
+            });
+            expect(result.status, path).toBe(426);
+            await expect(result.json()).resolves.toMatchObject({ error: { code: 'MOBILE_PROTOCOL_UNSUPPORTED' } });
+        }
+        for (const serviceSpy of serviceSpies) expect(serviceSpy).not.toHaveBeenCalled();
     });
 
     it('adapts the facility-scoped My Work snapshot and opaque cursor to the existing durable change service', async () => {

@@ -139,6 +139,20 @@ describe('mobile authorization service hostile scope boundaries', () => {
         expect(bootstrap.offlineLeasePolicy.defaultDays).toBe(3);
     });
 
+    it('keeps protocol-v1 bootstrap readable without issuing a new lease and rejects direct v1 lease creation', async () => {
+        const db = database();
+        const service = createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW });
+
+        await expect(service.bootstrap(auth(UserRole.TECHNICIAN), { ipAddress: '127.0.0.1' }, 1))
+            .resolves.toMatchObject({ principal: { protocolVersion: 1 }, leases: [] });
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+
+        await expect(service.issueLease(
+            auth(UserRole.TECHNICIAN), FACILITY_ID, 1, { ipAddress: '127.0.0.1' }, 1,
+        )).rejects.toMatchObject({ statusCode: 426, code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' });
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
     it('returns no leases for viewers and tolerates requester facilities that cannot write offline', async () => {
         const service = createMobileAuthorizationService({ tenantDb: () => database() as never, now: () => NOW });
         await expect(service.bootstrap(auth(UserRole.VIEWER), { ipAddress: 'x' })).resolves.toMatchObject({ leases: [] });

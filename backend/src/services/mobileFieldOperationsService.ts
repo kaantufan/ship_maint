@@ -36,7 +36,7 @@ import {
     resolveMobileFieldFacility,
 } from './mobileFieldAccessService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
-import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
+import { assertCurrentMobileProtocol, computeCanonicalPayloadHash } from './mobileSyncProtocol';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 
 const TENANT_ADMIN_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN]);
@@ -290,6 +290,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     const resolveFacility = dependencies.resolveFacility ?? resolveMobileFieldFacility;
 
     async function createRequest(auth: MobileAuthContext, input: MobileFieldRequestCreate) {
+        assertCurrentMobileProtocol(input.protocolVersion);
         assertMobileMutationRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
         const facility = await resolveFacility(db, auth, input.facilityId);
@@ -513,6 +514,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     }
 
     async function commandWorkOrder(auth: MobileAuthContext, workOrderId: string, command: MobileWorkOrderCommand) {
+        assertCurrentMobileProtocol(command.protocolVersion);
         assertMobileMutationRole(auth);
         const loaded = await loadWorkOrder(auth, command.facilityId, workOrderId);
         requireMobileCapability(loaded.facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
@@ -751,6 +753,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     }
 
     async function recoverSyncOperation(auth: MobileAuthContext, command: MobileSyncRecoveryCommand) {
+        assertCurrentMobileProtocol(command.protocolVersion);
         assertMobileMutationRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
         const facility = await resolveFacility(db, auth, command.facilityId);

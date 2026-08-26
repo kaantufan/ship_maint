@@ -16,7 +16,7 @@ import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_SCHEMA_VERSION,
-    assertSupportedMobileProtocol,
+    assertCurrentMobileProtocol,
 } from './mobileSyncProtocol';
 import { createMobileAttachmentRuntime } from './mobileAttachmentRuntime';
 import { lockAndCheckTenantStorageQuota } from './tenantQuotaService';
@@ -743,10 +743,11 @@ export function createMobileAttachmentService(dependencies: {
         const parsed = MobileAttachmentInitRequestSchema.safeParse(input);
         if (!parsed.success) throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment initialization request is invalid');
         const parsedRequest = parsed.data as MobileAttachmentInitRequest;
-        assertSupportedMobileProtocol(parsedRequest.protocolVersion);
-        if (parsedRequest.protocolVersion < 2) {
-            throw new MobileApiError(426, 'MOBILE_ATTACHMENT_PROTOCOL_UPGRADE_REQUIRED', 'Attachment initialization requires mobile protocol version 2');
-        }
+        assertCurrentMobileProtocol(
+            parsedRequest.protocolVersion,
+            'MOBILE_ATTACHMENT_PROTOCOL_UPGRADE_REQUIRED',
+            `Attachment initialization requires mobile protocol version ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
+        );
         const request = parsedRequest as MobileAttachmentV2InitRequest;
         if (request.schemaVersion !== MOBILE_SCHEMA_VERSION) {
             throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Attachment upload schema is unsupported');

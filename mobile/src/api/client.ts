@@ -1,4 +1,7 @@
 import {
+  MOBILE_CURRENT_PROTOCOL_VERSION,
+  MOBILE_MINIMUM_PROTOCOL_VERSION,
+  MOBILE_SCHEMA_VERSION,
   CanonicalApiErrorSchema,
   FacilityCapabilityManifestSchema,
   MobileAssetDetailSchema,
@@ -49,9 +52,8 @@ import type { MemoryAccessSession } from '@/auth/session';
 
 export { MobileMeResponseSchema } from '@neryth/shared/mobile';
 
-export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
-export const MOBILE_MINIMUM_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION - 1;
-export const MOBILE_SUPPORTED_SCHEMA_VERSION = 1;
+export { MOBILE_CURRENT_PROTOCOL_VERSION, MOBILE_MINIMUM_PROTOCOL_VERSION };
+export const MOBILE_SUPPORTED_SCHEMA_VERSION = MOBILE_SCHEMA_VERSION;
 export const MOBILE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 function parseBatchReceipt(value: unknown, expectedProtocolVersion?: number) {

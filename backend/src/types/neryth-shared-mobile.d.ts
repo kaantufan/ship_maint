@@ -5,6 +5,12 @@
  * `@neryth/shared/mobile` file dependency and consumes its actual Zod schemas.
  */
 declare module '@neryth/shared/mobile' {
+    export const MOBILE_CURRENT_PROTOCOL_VERSION:
+        typeof import('../../../shared/dist/types/mobile/index').MOBILE_CURRENT_PROTOCOL_VERSION;
+    export const MOBILE_MINIMUM_PROTOCOL_VERSION:
+        typeof import('../../../shared/dist/types/mobile/index').MOBILE_MINIMUM_PROTOCOL_VERSION;
+    export const MOBILE_SCHEMA_VERSION:
+        typeof import('../../../shared/dist/types/mobile/index').MOBILE_SCHEMA_VERSION;
     export const canonicalMobileJson:
         typeof import('../../../shared/dist/types/mobile/signing').canonicalMobileJson;
     export const mobileOperationSigningBytes:
@@ -23,6 +29,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').OfflineAuthorizationLeaseSchema;
     export const MobilePushRegistrationSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobilePushRegistrationSchema;
+    export const MobilePushPlatform:
+        typeof import('../../../shared/dist/types/mobile/index').MobilePushPlatform;
     export const MobileSyncBatchRequestSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequestSchema;
     export const MobileSyncBatchStatusRequestSchema:
@@ -91,6 +99,8 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommand;
     export type MobileDeepLinkAuthorizationRequest =
         import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequest;
+    export type MobilePushRegistration =
+        import('../../../shared/dist/types/mobile/index').MobilePushRegistration;
     export type MobilePushPayload =
         import('../../../shared/dist/types/mobile/index').MobilePushPayload;
     export type MobileRealtimeSubscription =

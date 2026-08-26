@@ -15,7 +15,9 @@ import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_MINIMUM_PROTOCOL_VERSION,
     MOBILE_SCHEMA_VERSION as MOBILE_SYNC_SCHEMA_VERSION,
+    assertCurrentMobileProtocol,
     assertSupportedMobileProtocol,
+    mobileProtocolPolicy,
 } from './mobileSyncProtocol';
 
 export const MOBILE_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION;
@@ -126,6 +128,7 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
     }
 
     async function issueLease(auth: MobileAuthContext, facilityId: string, requestedDays: number | undefined, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
+        assertCurrentMobileProtocol(protocolVersion);
         const state = await resolveState(auth, protocolVersion);
         if (state.features.mobileOfflineWritesDisabled === true) throw new MobileApiError(403, 'MOBILE_OFFLINE_DISABLED', 'Offline authorization is disabled');
         const facility = state.facilitySnapshots.find((entry) => entry.id === facilityId);
@@ -159,7 +162,9 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
     async function bootstrap(auth: MobileAuthContext, context: RequestContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
         const snapshot = await getSnapshot(auth, protocolVersion);
         const leases = [];
-        if (!snapshot.killSwitches.offlineWritesDisabled && auth.user.role !== UserRole.VIEWER) {
+        if (mobileProtocolPolicy(protocolVersion) === 'CURRENT'
+            && !snapshot.killSwitches.offlineWritesDisabled
+            && auth.user.role !== UserRole.VIEWER) {
             for (const facility of snapshot.facilities) {
                 try { leases.push(await issueLease(auth, facility.id, undefined, context, protocolVersion)); }
                 catch (error) { if (!(error instanceof MobileApiError) || error.code !== 'MOBILE_OFFLINE_WRITE_FORBIDDEN') throw error; }

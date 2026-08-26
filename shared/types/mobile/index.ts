@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 export * from './signing.js';
 
+export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
+export const MOBILE_MINIMUM_PROTOCOL_VERSION = 1;
+export const MOBILE_SCHEMA_VERSION = 1;
 export const MOBILE_MAX_BATCH_OPERATIONS = 50;
 export const MOBILE_MAX_PAYLOAD_BYTES = 1_048_576;
 export const MOBILE_MAX_SIGNATURE_LENGTH = 512;

@@ -71,17 +71,33 @@ function serviceFixture() {
         },
         $transaction: vi.fn(async (work: (transaction: TenantPrismaClient) => Promise<unknown>) => work(db)),
     } as unknown as TenantPrismaClient;
+    const tenantDb = vi.fn(() => db);
     return {
         db,
-        mocks: { mobileSyncOperationFindFirst, mobileSyncOperationUpdateMany },
+        mocks: { mobileSyncOperationFindFirst, mobileSyncOperationUpdateMany, tenantDb },
         service: createMobileFieldOperationsService({
-            tenantDb: () => db,
+            tenantDb,
             resolveFacility: (async () => facility) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
         }),
     };
 }
 
 describe('mobile field request boundary', () => {
+    it('rejects every drain-only field mutation before tenant or facility resolution', async () => {
+        const { service, mocks } = serviceFixture();
+
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), {
+            protocolVersion: 1,
+        } as never)).rejects.toMatchObject({ statusCode: 426, code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' });
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.TECHNICIAN), REQUEST_ID, {
+            protocolVersion: 1,
+        } as never)).rejects.toMatchObject({ statusCode: 426, code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' });
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 1,
+        } as never)).rejects.toMatchObject({ statusCode: 426, code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' });
+        expect(mocks.tenantDb).not.toHaveBeenCalled();
+    });
+
     it('denies viewer writes before any domain query', async () => {
         const { db, service } = serviceFixture();
 
@@ -570,9 +586,11 @@ describe('mobile field request boundary', () => {
             inventoryItems: [{ id: 'stock-1', currentStock: '4' }],
         });
         await expect(service.commandWorkOrder(admin, REQUEST_ID, {
+            protocolVersion: 2, schemaVersion: 1,
             facilityId: FACILITY_ID, command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',
         } as never)).resolves.toMatchObject({ workOrder: { id: REQUEST_ID } });
         await expect(service.commandWorkOrder(admin, REQUEST_ID, {
+            protocolVersion: 2, schemaVersion: 1,
             facilityId: FACILITY_ID, command: 'APPROVE', expectedVersion: 3,
         } as never)).rejects.toMatchObject({ code: 'MOBILE_APPROVAL_COMMAND_UNAVAILABLE' });
         await expect(service.getInbox(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toMatchObject({

@@ -160,12 +160,18 @@ test('built shared mobile runtime owns response schemas and operation mapping', 
     'MobileAttachmentInitResponseSchema',
     'MobileAttachmentCompleteResponseSchema',
     'MobileSyncBatchReceiptResponseSchema',
+    'MOBILE_CURRENT_PROTOCOL_VERSION',
+    'MOBILE_MINIMUM_PROTOCOL_VERSION',
+    'MOBILE_SCHEMA_VERSION',
     'mobileExpectedEntityType',
   ]) {
     assert.ok(sharedMobile[exportName], `missing shared mobile export ${exportName}`);
   }
   assert.equal(sharedMobile.mobileExpectedEntityType('WORK_ORDER_START'), 'WorkOrder');
   assert.equal(sharedMobile.mobileExpectedEntityType('UNKNOWN'), null);
+  assert.equal(sharedMobile.MOBILE_CURRENT_PROTOCOL_VERSION, 2);
+  assert.equal(sharedMobile.MOBILE_MINIMUM_PROTOCOL_VERSION, 1);
+  assert.equal(sharedMobile.MOBILE_SCHEMA_VERSION, 1);
 });
 
 test('production consumers import shared wire authorities and do not recreate their Zod shapes', () => {
@@ -180,6 +186,9 @@ test('production consumers import shared wire authorities and do not recreate th
   for (const relativePath of consumerPaths) assertNoLocalWireShapes(relativePath);
 
   assertNamedImports('src/api/client.ts', [
+    'MOBILE_CURRENT_PROTOCOL_VERSION',
+    'MOBILE_MINIMUM_PROTOCOL_VERSION',
+    'MOBILE_SCHEMA_VERSION',
     'MobileAttachmentCompleteResponseSchema',
     'MobileAttachmentInitResponseSchema',
     'MobileBootstrapResponseSchema',
@@ -204,9 +213,16 @@ test('production consumers import shared wire authorities and do not recreate th
     'MobileWorkspaceResponseSchema',
   ]);
   assertNamedImports('src/sync/authorization.ts', ['mobileExpectedEntityType']);
+  assertNamedImports('src/sync/journal.ts', ['MOBILE_CURRENT_PROTOCOL_VERSION']);
 
   const backendProtocolPath = path.join(repositoryRoot, 'backend/src/services/mobileSyncProtocol.ts');
   const backendProtocol = fs.readFileSync(backendProtocolPath, 'utf8');
   assert.ok(importedNames(parseSource(backendProtocolPath), '@neryth/shared/mobile').has('mobileExpectedEntityType'));
+  for (const constantName of ['MOBILE_CURRENT_PROTOCOL_VERSION', 'MOBILE_MINIMUM_PROTOCOL_VERSION', 'MOBILE_SCHEMA_VERSION']) {
+    assert.ok(importedNames(parseSource(backendProtocolPath), '@neryth/shared/mobile').has(constantName));
+  }
   assert.doesNotMatch(backendProtocol, /const\s+MOBILE_OPERATION_ENTITY_TYPES\s*=/);
+
+  const journal = fs.readFileSync(path.join(mobileRoot, 'src/sync/journal.ts'), 'utf8');
+  assert.doesNotMatch(journal, /input\.protocolVersion\s*!==\s*2/);
 });

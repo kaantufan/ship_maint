@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
     assertSupportedMobileProtocol,
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
@@ -16,6 +17,9 @@ import {
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
 import {
+    MOBILE_CURRENT_PROTOCOL_VERSION as SHARED_MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION as SHARED_MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION as SHARED_MOBILE_SCHEMA_VERSION,
     mobileExpectedEntityType as sharedMobileExpectedEntityType,
     mobileOperationSigningText,
 } from '@neryth/shared/mobile';
@@ -26,6 +30,9 @@ const FACILITY_ID = '00000000-0000-4000-8000-000000000003';
 
 describe('mobile sync protocol primitives', () => {
     it('classifies protocol N as current, N-1 as drain-only and every other version as unsupported', () => {
+        expect(MOBILE_CURRENT_PROTOCOL_VERSION).toBe(SHARED_MOBILE_CURRENT_PROTOCOL_VERSION);
+        expect(MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(SHARED_MOBILE_MINIMUM_PROTOCOL_VERSION);
+        expect(MOBILE_SCHEMA_VERSION).toBe(SHARED_MOBILE_SCHEMA_VERSION);
         expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
         expect(mobileProtocolPolicy(MOBILE_CURRENT_PROTOCOL_VERSION)).toBe('CURRENT');
         expect(mobileProtocolPolicy(MOBILE_MINIMUM_PROTOCOL_VERSION)).toBe('DRAIN_ONLY');
