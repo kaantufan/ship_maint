@@ -5,6 +5,14 @@
   "direction": {
     "restartRequired": "Seçilen okuma yönünü uygulamak için uygulamayı yeniden başlat."
   },
+  "screenProtection": {
+    "armingTitle": "Bu ekran korunuyor",
+    "armingDescription": "Neryth, hesap veya bakım verilerini açmadan önce cihaz düzeyindeki korumayı etkinleştiriyor.",
+    "failureTitle": "Ekran koruması kullanılamıyor",
+    "failureDescription": "Cihaz ekran koruması doğrulanamadığı için Neryth çalışma alanını kapalı tuttu. Tekrar dene; sorun sürerse uygulamayı kapatıp yeniden aç.",
+    "retry": "Ekran korumasını yeniden dene",
+    "retrying": "Ekran koruması yeniden deneniyor"
+  },
   "navigation": {
     "myWork": "İşlerim",
     "work": "İşler",

@@ -5,6 +5,14 @@
   "direction": {
     "restartRequired": "Restart the app to apply the selected reading direction."
   },
+  "screenProtection": {
+    "armingTitle": "Protecting this screen",
+    "armingDescription": "Neryth is enabling device-level protection before opening any account or maintenance data.",
+    "failureTitle": "Screen protection unavailable",
+    "failureDescription": "Neryth kept your workspace closed because device screen protection could not be confirmed. Try again; if this continues, close and reopen the app.",
+    "retry": "Try screen protection again",
+    "retrying": "Retrying screen protection"
+  },
   "navigation": {
     "myWork": "My Work",
     "work": "Work",

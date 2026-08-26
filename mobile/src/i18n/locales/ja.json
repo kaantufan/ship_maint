@@ -5,6 +5,14 @@
   "direction": {
     "restartRequired": "選択した文字方向を適用するにはアプリを再起動してください。"
   },
+  "screenProtection": {
+    "armingTitle": "この画面を保護しています",
+    "armingDescription": "Neryth は、アカウント情報や保守データを開く前に端末レベルの保護を有効にしています。",
+    "failureTitle": "画面保護を利用できません",
+    "failureDescription": "端末の画面保護を確認できなかったため、Neryth はワークスペースを閉じたままにしました。再試行し、問題が続く場合はアプリを閉じて再度開いてください。",
+    "retry": "画面保護を再試行",
+    "retrying": "画面保護を再試行しています"
+  },
   "navigation": {
     "myWork": "自分の作業",
     "work": "作業",

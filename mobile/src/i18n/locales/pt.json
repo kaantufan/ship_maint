@@ -5,6 +5,14 @@
   "direction": {
     "restartRequired": "Reinicie o aplicativo para aplicar a direção de leitura selecionada."
   },
+  "screenProtection": {
+    "armingTitle": "Protegendo esta tela",
+    "armingDescription": "O Neryth está ativando a proteção no dispositivo antes de abrir dados da conta ou de manutenção.",
+    "failureTitle": "Proteção de tela indisponível",
+    "failureDescription": "O Neryth manteve o espaço de trabalho fechado porque não foi possível confirmar a proteção do dispositivo. Tente novamente; se continuar, feche e reabra o aplicativo.",
+    "retry": "Tentar a proteção de tela novamente",
+    "retrying": "Tentando a proteção de tela novamente"
+  },
   "navigation": {
     "myWork": "Meu trabalho",
     "work": "Trabalho",

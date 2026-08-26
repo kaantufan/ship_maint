@@ -5,6 +5,14 @@
   "direction": {
     "restartRequired": "선택한 읽기 방향을 적용하려면 앱을 다시 시작하세요."
   },
+  "screenProtection": {
+    "armingTitle": "이 화면을 보호하는 중",
+    "armingDescription": "Neryth가 계정 또는 유지보수 데이터를 열기 전에 기기 수준 보호를 활성화하고 있습니다.",
+    "failureTitle": "화면 보호를 사용할 수 없음",
+    "failureDescription": "기기 화면 보호를 확인할 수 없어 Neryth가 작업 공간을 닫힌 상태로 유지했습니다. 다시 시도하고, 문제가 계속되면 앱을 닫았다가 다시 여세요.",
+    "retry": "화면 보호 다시 시도",
+    "retrying": "화면 보호를 다시 시도하는 중"
+  },
   "navigation": {
     "myWork": "내 작업",
     "work": "작업",

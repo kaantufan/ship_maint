@@ -5,6 +5,14 @@
   "direction": {
     "restartRequired": "请重启应用以应用所选阅读方向。"
   },
+  "screenProtection": {
+    "armingTitle": "正在保护此屏幕",
+    "armingDescription": "Neryth 正在启用设备级保护，然后才会打开账户或维护数据。",
+    "failureTitle": "屏幕保护不可用",
+    "failureDescription": "由于无法确认设备屏幕保护，Neryth 已保持工作区关闭。请重试；如果问题仍然存在，请关闭并重新打开应用。",
+    "retry": "重新尝试屏幕保护",
+    "retrying": "正在重新尝试屏幕保护"
+  },
   "navigation": {
     "myWork": "我的工作",
     "work": "工作",
