@@ -1,7 +1,16 @@
 import type { SqlDatabase } from '@/db/types';
 
 export const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
+export const MAX_EVIDENCE_ITEMS = 10;
 export const MIN_FREE_STORAGE_RESERVE_BYTES = 32 * 1024 * 1024;
+
+export type EvidenceKind = 'PHOTO' | 'FILE' | 'SIGNATURE';
+export type EvidenceMimeType = 'image/jpeg' | 'image/png' | 'application/pdf';
+export type EvidenceProtectionVersion = 1 | 2;
+export type EvidenceMetadataProtection =
+  | 'PHOTO_REENCODED_METADATA_REMOVED'
+  | 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM'
+  | 'SIGNATURE_PNG_ANCILLARY_STRIPPED';
 
 export type EvidenceScope = {
   companyId: string;
@@ -25,7 +34,15 @@ export type EvidenceRecord = EvidenceScope & {
   clientEvidenceId: string;
   idempotencyKey: string;
   opaqueFileName: string;
-  mimeType: 'image/jpeg';
+  mimeType: EvidenceMimeType;
+  /** Missing only on records written by the legacy single-photo pipeline. */
+  kind?: EvidenceKind;
+  /** Missing only on records written by the legacy single-photo pipeline. */
+  displayName?: string;
+  /** Missing only on records encrypted with legacy v1 additional data. */
+  protectionVersion?: EvidenceProtectionVersion;
+  /** Honest transform claim; PDF deliberately carries no metadata-clean claim. */
+  metadataProtection?: EvidenceMetadataProtection;
   plaintextSha256: string;
   plaintextByteSize: number;
   ciphertextByteSize: number;
@@ -85,12 +102,20 @@ export type EvidenceDependencies = {
   checkpoint?: (name: string) => Promise<void>;
 };
 
+export type CanonicalEvidenceInspection = {
+  mimeType: EvidenceMimeType;
+  byteSize: number;
+  sha256: string;
+  metadataProtection: EvidenceMetadataProtection;
+};
+
 export class EvidenceError extends Error {
   constructor(
     public readonly code:
       | 'CAMERA_CACHE_MISSING'
       | 'EVIDENCE_FORMAT_INVALID'
       | 'EVIDENCE_METADATA_PRESENT'
+      | 'EVIDENCE_DISPLAY_NAME_INVALID'
       | 'EVIDENCE_OVERSIZE'
       | 'EVIDENCE_LOW_STORAGE'
       | 'EVIDENCE_KEY_MISSING'

@@ -117,6 +117,7 @@ export function buildEvidenceInitRequest(input: {
   schemaVersion: number;
   evidence: EvidenceRecord;
 }): MobileAttachmentInitRequest {
+  const evidenceKind = input.evidence.kind ?? 'PHOTO';
   return MobileAttachmentInitRequestSchema.parse({
     protocolVersion: input.protocolVersion,
     schemaVersion: input.schemaVersion,
@@ -126,6 +127,7 @@ export function buildEvidenceInitRequest(input: {
     entityType: 'WorkOrder',
     entityId: input.evidence.workOrderId,
     fileName: 'evidence.jpg',
+    ...(input.protocolVersion >= 2 ? { evidenceKind } : {}),
     mimeType: input.evidence.mimeType,
     byteSize: input.evidence.plaintextByteSize,
     sha256: input.evidence.plaintextSha256,
@@ -193,11 +195,19 @@ async function uploadSanitizedEvidenceWithinDeadline(
   };
 
   assertRuntimeCurrent();
-  const request = MobileAttachmentInitRequestSchema.parse(input.request);
+  const expectedEvidenceKind = input.evidence.kind ?? 'PHOTO';
+  const request = MobileAttachmentInitRequestSchema.parse({
+    ...input.request,
+    ...(input.request.protocolVersion >= 2 && input.request.evidenceKind === undefined
+      ? { evidenceKind: expectedEvidenceKind }
+      : {}),
+  });
   if (request.clientEvidenceId !== input.evidence.clientEvidenceId
     || request.idempotencyKey !== input.evidence.idempotencyKey
     || request.facilityId !== input.evidence.facilityId
     || request.entityId !== input.evidence.workOrderId
+    || request.evidenceKind !== (request.protocolVersion >= 2 ? expectedEvidenceKind : undefined)
+    || request.mimeType !== input.evidence.mimeType
     || request.sha256 !== input.evidence.plaintextSha256
     || request.byteSize !== input.evidence.plaintextByteSize) {
     throw new Error('ATTACHMENT_REQUEST_EVIDENCE_MISMATCH');
@@ -224,15 +234,26 @@ async function uploadSanitizedEvidenceWithinDeadline(
     }
   } else {
     assertRuntimeCurrent();
-    const initialized = MobileAttachmentInitResponseSchema.parse(
-      await input.transport.init(request, deadlineSignal),
-    );
+    const initializationResponse = await input.transport.init(request, deadlineSignal);
+    const initialized = MobileAttachmentInitResponseSchema.parse({
+      ...initializationResponse,
+      descriptor: {
+        ...initializationResponse.descriptor,
+        ...(initializationResponse.descriptor.protocolVersion >= 2
+          && initializationResponse.descriptor.evidenceKind === undefined
+          && input.evidence.kind === undefined
+          ? { evidenceKind: 'PHOTO' }
+          : {}),
+      },
+    });
     assertRuntimeCurrent();
     const descriptor = MobileAttachmentDescriptorSchema.parse(initialized.descriptor);
     if (descriptor.companyId !== input.evidence.companyId
       || descriptor.facilityId !== request.facilityId
       || descriptor.entityType !== request.entityType
       || descriptor.entityId !== request.entityId
+      || descriptor.evidenceKind !== request.evidenceKind
+      || descriptor.mimeType !== request.mimeType
       || descriptor.sha256 !== request.sha256
       || descriptor.byteSize !== request.byteSize) {
       throw new Error('ATTACHMENT_DESCRIPTOR_SCOPE_MISMATCH');

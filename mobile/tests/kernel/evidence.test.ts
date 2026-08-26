@@ -399,7 +399,71 @@ describe('private evidence pipeline', () => {
       protocolVersion: 2, schemaVersion: 1, evidence: JSON.parse(JSON.stringify(evidence)),
     });
     expect(afterResponseLoss).toEqual(first);
-    expect(first).toMatchObject({ clientEvidenceId: evidence.localId, idempotencyKey: evidence.localId });
+    expect(first).toMatchObject({
+      clientEvidenceId: evidence.localId,
+      idempotencyKey: evidence.localId,
+      evidenceKind: 'PHOTO',
+    });
+    const legacyV1 = buildEvidenceInitRequest({ protocolVersion: 1, schemaVersion: 1, evidence });
+    expect(legacyV1).not.toHaveProperty('evidenceKind');
+
+    const fileRequest = buildEvidenceInitRequest({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      evidence: {
+        ...evidence,
+        kind: 'FILE',
+        displayName: 'engine manual.pdf',
+        protectionVersion: 2,
+        metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM',
+        mimeType: 'application/pdf',
+      },
+    });
+    expect(fileRequest).toMatchObject({ evidenceKind: 'FILE', mimeType: 'application/pdf' });
+  });
+
+  it('rejects a v2 descriptor whose evidence kind does not exactly match the protected item', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000089';
+    const localId = '00000000-0000-4000-8000-000000000099';
+    const evidence = {
+      ...scope, localId, clientEvidenceId: localId, idempotencyKey: localId,
+      opaqueFileName: `${localId}.bin`, kind: 'FILE' as const, displayName: 'manual.pdf',
+      protectionVersion: 2 as const, metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM' as const,
+      mimeType: 'application/pdf' as const, plaintextSha256: '9'.repeat(64),
+      plaintextByteSize: 100, ciphertextByteSize: 128, state: 'READY' as const,
+      createdAt: '2026-08-05T00:00:00.000Z',
+    };
+    const uploadPart = jest.fn();
+    await expect(uploadSanitizedEvidence({
+      request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
+      plaintext: new Uint8Array(100), database: new Database(), evidence, isRuntimeCurrent: () => true,
+      transport: {
+        init: async () => ({
+          descriptor: {
+            protocolVersion: 2, schemaVersion: 1, attachmentId,
+            companyId: scope.companyId, facilityId: scope.facilityId,
+            entityType: 'WorkOrder', entityId: scope.workOrderId,
+            fileName: 'signature.png', evidenceKind: 'SIGNATURE', mimeType: 'image/png',
+            byteSize: 100, sha256: '9'.repeat(64), state: 'UPLOADING',
+            createdAt: '2026-08-05T00:00:00.000Z',
+          } as never,
+          multipartIntent: {
+            uploadId: 'upload-kind-mismatch', expiresAt: '2026-08-05T01:00:00.000Z',
+            parts: [{
+              partNumber: 1,
+              byteStart: 0,
+              byteEndExclusive: 100,
+              byteLength: 100,
+              url: 'https://upload.example/kind-mismatch',
+            }],
+          },
+          initializationStatus: 'READY', retryable: false,
+        }),
+        uploadPart,
+        complete: jest.fn(),
+      },
+    })).rejects.toThrow('ATTACHMENT_DESCRIPTOR_SCOPE_MISMATCH');
+    expect(uploadPart).not.toHaveBeenCalled();
   });
 
   it('persists scanner receipts and returns a branded receipt only after AVAILABLE', async () => {

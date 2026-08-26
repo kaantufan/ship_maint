@@ -1,10 +1,16 @@
 import * as Crypto from 'expo-crypto';
+import { sanitizeEvidenceDisplayName } from './document';
 import { inspectSanitizedJpeg } from './jpeg';
+import { inspectExactPdf } from './pdf';
+import { inspectCanonicalSignaturePng } from './png';
 import {
   EvidenceError,
   MAX_EVIDENCE_BYTES,
   MIN_FREE_STORAGE_RESERVE_BYTES,
   type EvidenceDependencies,
+  type EvidenceKind,
+  type EvidenceMetadataProtection,
+  type EvidenceMimeType,
   type EvidenceRecord,
   type EvidenceScope,
 } from './types';
@@ -28,11 +34,52 @@ function persistenceError(error: unknown): EvidenceError {
 }
 
 const OPAQUE_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const CANONICAL_UUID = new RegExp(`^${OPAQUE_ID}$`);
 const TEMPORARY_NAME = new RegExp(`^${OPAQUE_ID}\\.tmp$`, 'i');
 const COMMITTED_NAME = new RegExp(`^${OPAQUE_ID}\\.bin$`, 'i');
 const RUNTIME_GENERATION_STALE = 'MOBILE_RUNTIME_GENERATION_STALE';
 
-function evidenceAdditionalData(record: Pick<EvidenceRecord,
+type NormalizedEvidenceRecord = EvidenceRecord & Required<Pick<EvidenceRecord,
+  'kind' | 'displayName' | 'protectionVersion' | 'metadataProtection'>>;
+
+const EXPECTED_EVIDENCE_FORMAT: Readonly<Record<EvidenceKind, {
+  mimeType: EvidenceMimeType;
+  metadataProtection: EvidenceMetadataProtection;
+}>> = Object.freeze({
+  PHOTO: { mimeType: 'image/jpeg', metadataProtection: 'PHOTO_REENCODED_METADATA_REMOVED' },
+  FILE: { mimeType: 'application/pdf', metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM' },
+  SIGNATURE: { mimeType: 'image/png', metadataProtection: 'SIGNATURE_PNG_ANCILLARY_STRIPPED' },
+});
+
+export function normalizeEvidenceRecord(record: EvidenceRecord): NormalizedEvidenceRecord {
+  const legacyFieldsMissing = record.kind === undefined
+    && record.displayName === undefined
+    && record.protectionVersion === undefined
+    && record.metadataProtection === undefined;
+  if (legacyFieldsMissing) {
+    if (record.mimeType !== 'image/jpeg') throw new EvidenceError('EVIDENCE_FORMAT_INVALID');
+    return {
+      ...record,
+      kind: 'PHOTO',
+      displayName: 'evidence.jpg',
+      protectionVersion: 1,
+      metadataProtection: 'PHOTO_REENCODED_METADATA_REMOVED',
+    };
+  }
+  if (record.kind === undefined || record.displayName === undefined
+    || record.protectionVersion !== 2 || record.metadataProtection === undefined) {
+    throw new EvidenceError('EVIDENCE_FORMAT_INVALID');
+  }
+  const expected = EXPECTED_EVIDENCE_FORMAT[record.kind];
+  if (!expected || record.mimeType !== expected.mimeType
+    || record.metadataProtection !== expected.metadataProtection
+    || sanitizeEvidenceDisplayName(record.displayName, 'evidence') !== record.displayName) {
+    throw new EvidenceError('EVIDENCE_FORMAT_INVALID');
+  }
+  return record as NormalizedEvidenceRecord;
+}
+
+function evidenceAdditionalDataV1(record: Pick<EvidenceRecord,
   'companyId' | 'principalId' | 'facilityId' | 'workOrderId' | 'localId' | 'plaintextSha256'>): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({
     version: 1,
@@ -45,14 +92,82 @@ function evidenceAdditionalData(record: Pick<EvidenceRecord,
   }));
 }
 
+function evidenceAdditionalDataV2(record: NormalizedEvidenceRecord): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({
+    version: 2,
+    companyId: record.companyId,
+    principalId: record.principalId,
+    facilityId: record.facilityId,
+    workOrderId: record.workOrderId,
+    localId: record.localId,
+    kind: record.kind,
+    mimeType: record.mimeType,
+    displayName: record.displayName,
+    plaintextByteSize: record.plaintextByteSize,
+    sha256: record.plaintextSha256,
+  }));
+}
+
+function evidenceAdditionalData(record: NormalizedEvidenceRecord): Uint8Array {
+  return record.protectionVersion === 1
+    ? evidenceAdditionalDataV1(record)
+    : evidenceAdditionalDataV2(record);
+}
+
+export function inspectEvidencePlaintext(input: {
+  kind: EvidenceKind;
+  mimeType: EvidenceMimeType;
+  bytes: Uint8Array;
+}) {
+  if (input.kind === 'PHOTO' && input.mimeType === 'image/jpeg') return inspectSanitizedJpeg(input.bytes);
+  if (input.kind === 'FILE' && input.mimeType === 'application/pdf') return inspectExactPdf(input.bytes);
+  if (input.kind === 'SIGNATURE' && input.mimeType === 'image/png') return inspectCanonicalSignaturePng(input.bytes);
+  throw new EvidenceError('EVIDENCE_FORMAT_INVALID');
+}
+
 export async function protectCapturedEvidence(input: EvidenceDependencies & {
   sourceUri: string;
   scope: EvidenceScope;
   isRuntimeCurrent?: () => boolean;
 }): Promise<EvidenceRecord> {
+  const legacyInput: ProtectOwnedEvidenceInput = {
+    database: input.database,
+    files: input.files,
+    keys: input.keys,
+    crypto: input.crypto,
+    reencodeJpeg: input.reencodeJpeg,
+    sourceUri: input.sourceUri,
+    scope: input.scope,
+    kind: 'PHOTO',
+    mimeType: 'image/jpeg',
+    displayName: 'evidence.jpg',
+    ...(input.now ? { now: input.now } : {}),
+    ...(input.randomId ? { randomId: input.randomId } : {}),
+    ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
+    ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
+  };
   return withEvidenceScopeMutex(
     evidenceScopeId(input.scope),
-    () => protectCapturedEvidenceWithinScopeLock(input),
+    () => protectOwnedEvidenceWithinScopeLock({ ...legacyInput, writeProtectionVersion: 1 }),
+  );
+}
+
+export type ProtectOwnedEvidenceInput = Omit<EvidenceDependencies, 'reencodeJpeg'> & {
+  sourceUri: string;
+  scope: EvidenceScope;
+  kind: EvidenceKind;
+  mimeType: EvidenceMimeType;
+  displayName: string;
+  reencodeJpeg?: EvidenceDependencies['reencodeJpeg'];
+  isRuntimeCurrent?: () => boolean;
+};
+
+export async function protectOwnedEvidence(input: ProtectOwnedEvidenceInput): Promise<EvidenceRecord> {
+  const displayName = sanitizeEvidenceDisplayName(input.displayName, input.kind === 'FILE'
+    ? 'document.pdf' : input.kind === 'SIGNATURE' ? 'signature.png' : 'evidence.jpg');
+  return withEvidenceScopeMutex(
+    evidenceScopeId(input.scope),
+    () => protectOwnedEvidenceWithinScopeLock({ ...input, displayName, writeProtectionVersion: 2 }),
   );
 }
 
@@ -141,11 +256,11 @@ async function persistStagingCleanupState(input: {
   }
 }
 
-async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencies & {
-  sourceUri: string;
-  scope: EvidenceScope;
-  isRuntimeCurrent?: () => boolean;
-}): Promise<EvidenceRecord> {
+type ProtectEvidenceWithinScopeLockInput = ProtectOwnedEvidenceInput & {
+  writeProtectionVersion: 1 | 2;
+};
+
+async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinScopeLockInput): Promise<EvidenceRecord> {
   const assertCurrent = () => {
     if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) {
       throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
@@ -153,10 +268,11 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
   };
   assertCurrent();
   const localId = input.randomId?.() ?? Crypto.randomUUID();
+  if (!CANONICAL_UUID.test(localId)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
   if (!input.files.isOwnedCaptureUri(input.sourceUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
   const source = input.files.source(input.sourceUri);
-  let reencoded: ReturnType<EvidenceDependencies['files']['source']> | null = null;
-  let reencodedUri: string | null = null;
+  let prepared: ReturnType<EvidenceDependencies['files']['source']> | null = null;
+  let preparedUri: string | null = null;
   let staging: ReturnType<EvidenceDependencies['files']['staging']> | null = null;
   let committed: ReturnType<EvidenceDependencies['files']['committed']> | null = null;
   let protectedRecord: EvidenceRecord | null = null;
@@ -164,18 +280,25 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
 
   try {
     if (!source.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
-    if (source.size < 1 || source.size > MAX_EVIDENCE_BYTES * 2) {
-      throw new EvidenceError(source.size > MAX_EVIDENCE_BYTES * 2 ? 'EVIDENCE_OVERSIZE' : 'EVIDENCE_FORMAT_INVALID');
+    const sourceLimit = input.kind === 'PHOTO' ? MAX_EVIDENCE_BYTES * 2 : MAX_EVIDENCE_BYTES;
+    if (source.size < 1 || source.size > sourceLimit) {
+      throw new EvidenceError(source.size > sourceLimit ? 'EVIDENCE_OVERSIZE' : 'EVIDENCE_FORMAT_INVALID');
     }
     if (input.files.availableDiskSpace() < MIN_FREE_STORAGE_RESERVE_BYTES + source.size * 3) {
       throw new EvidenceError('EVIDENCE_LOW_STORAGE');
     }
 
-    reencodedUri = await input.reencodeJpeg(input.sourceUri);
-    assertCurrent();
-    if (!input.files.isOwnedCaptureUri(reencodedUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
-    reencoded = input.files.source(reencodedUri);
-    if (!reencoded.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
+    if (input.kind === 'PHOTO') {
+      if (!input.reencodeJpeg) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      preparedUri = await input.reencodeJpeg(input.sourceUri);
+      assertCurrent();
+      if (!input.files.isOwnedCaptureUri(preparedUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      prepared = input.files.source(preparedUri);
+      if (!prepared.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
+    } else {
+      preparedUri = input.sourceUri;
+      prepared = source;
+    }
     const scopeId = evidenceScopeId(input.scope);
     const opaqueFileName = `${localId}.bin`;
     const temporaryName = `${localId}.tmp`;
@@ -183,9 +306,11 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     staging = input.files.staging(scopeId, temporaryName);
     committed = input.files.committed(scopeId, opaqueFileName);
     const createdAt = (input.now?.() ?? new Date()).toISOString();
-    const plaintext = await reencoded.bytes();
+    const plaintext = await prepared.bytes();
     assertCurrent();
-    const inspected = inspectSanitizedJpeg(plaintext);
+    const inspected = input.kind === 'PHOTO' && input.mimeType === 'image/jpeg'
+      ? inspectSanitizedJpeg(plaintext)
+      : inspectEvidencePlaintext({ kind: input.kind, mimeType: input.mimeType, bytes: plaintext });
     const key = await loadOrCreateEvidenceKeyWithinScopeLock({
       database: input.database, keys: input.keys, crypto: input.crypto, scope: input.scope,
     });
@@ -193,9 +318,27 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     const nonce = await input.crypto.randomBytes(12);
     assertCurrent();
     if (nonce.byteLength !== 12) throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED');
-    const aad = evidenceAdditionalData({
-      ...input.scope, localId, plaintextSha256: inspected.sha256,
-    });
+    const recordBase = {
+      ...input.scope,
+      localId,
+      clientEvidenceId: localId,
+      idempotencyKey: localId,
+      opaqueFileName,
+      mimeType: inspected.mimeType,
+      plaintextSha256: inspected.sha256,
+      plaintextByteSize: inspected.byteSize,
+      state: 'READY',
+      createdAt,
+    } as const;
+    const protectedFields = {
+      kind: input.kind,
+      displayName: input.displayName,
+      protectionVersion: 2,
+      metadataProtection: inspected.metadataProtection,
+    } as const;
+    const aad = input.writeProtectionVersion === 1
+      ? evidenceAdditionalDataV1(recordBase)
+      : evidenceAdditionalDataV2({ ...recordBase, ...protectedFields, ciphertextByteSize: 0 });
     let ciphertext: Uint8Array;
     try {
       ciphertext = await input.crypto.encryptAesGcm({ plaintext, key, nonce, additionalData: aad });
@@ -205,19 +348,9 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     }
     if (ciphertext.byteLength <= plaintext.byteLength) throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED');
 
-    const record: EvidenceRecord = {
-      ...input.scope,
-      localId,
-      clientEvidenceId: localId,
-      idempotencyKey: localId,
-      opaqueFileName,
-      mimeType: inspected.mimeType,
-      plaintextSha256: inspected.sha256,
-      plaintextByteSize: inspected.byteSize,
-      ciphertextByteSize: ciphertext.byteLength,
-      state: 'READY',
-      createdAt,
-    };
+    const record: EvidenceRecord = input.writeProtectionVersion === 1
+      ? { ...recordBase, ciphertextByteSize: ciphertext.byteLength }
+      : { ...recordBase, ...protectedFields, ciphertextByteSize: ciphertext.byteLength };
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
       assertCurrent();
       await transaction.runAsync(
@@ -292,13 +425,13 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     if (error instanceof EvidenceError) throw error;
     throw persistenceError(error);
   } finally {
-    const encodedCleanup = reencoded && reencodedUri !== input.sourceUri
-      ? deleteOwnedFile(reencoded) : { absent: true, removed: false };
+    const encodedCleanup = prepared && preparedUri !== input.sourceUri
+      ? deleteOwnedFile(prepared) : { absent: true, removed: false };
     const sourceCleanup = deleteOwnedFile(source);
     if (!encodedCleanup.absent || !sourceCleanup.absent) {
       const cleanupUris = [
         ...(!sourceCleanup.absent ? [input.sourceUri] : []),
-        ...(!encodedCleanup.absent && reencodedUri ? [reencodedUri] : []),
+        ...(!encodedCleanup.absent && preparedUri ? [preparedUri] : []),
       ];
       try {
         await persistPlaintextCleanupRetry({
@@ -325,6 +458,7 @@ export async function readProtectedEvidence(input: Pick<EvidenceDependencies, 'd
     || input.record.state !== 'READY') {
     throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
   }
+  const normalized = normalizeEvidenceRecord(input.record);
   const file = input.files.committed(evidenceScopeId(input.scope), input.record.opaqueFileName);
   if (!file.exists || file.size !== input.record.ciphertextByteSize) {
     throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
@@ -335,12 +469,16 @@ export async function readProtectedEvidence(input: Pick<EvidenceDependencies, 'd
   let plaintext: Uint8Array;
   try {
     plaintext = await input.crypto.decryptAesGcm({
-      sealed: await file.bytes(), key, additionalData: evidenceAdditionalData(input.record),
+      sealed: await file.bytes(), key, additionalData: evidenceAdditionalData(normalized),
     });
   } catch (error) {
     throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED', error);
   }
-  const inspected = inspectSanitizedJpeg(plaintext);
+  const inspected = inspectEvidencePlaintext({
+    kind: normalized.kind,
+    mimeType: normalized.mimeType,
+    bytes: plaintext,
+  });
   if (inspected.sha256 !== input.record.plaintextSha256 || inspected.byteSize !== input.record.plaintextByteSize) {
     throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED');
   }
