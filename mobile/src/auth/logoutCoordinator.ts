@@ -53,6 +53,12 @@ export type MobileLogoutRecoveryHandle = {
   retry(): Promise<MobileLogoutResult>;
 };
 
+/** The cleanup owns its destructive commit only while this fence is current. */
+export type MobileLogoutCommitFence = Readonly<{
+  isGenerationCurrent(): boolean;
+  commitIfCurrent(commit: () => void): void;
+}>;
+
 export type MobileLogoutResult = Readonly<{
   localClosed: boolean;
   pendingPreserved: boolean;
@@ -74,8 +80,12 @@ export async function freezePendingOperationsForLogout(input: {
   database: SqlDatabase;
   companyId: string;
   principalId: string;
+  isGenerationCurrent?: () => boolean;
 }): Promise<void> {
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    if (input.isGenerationCurrent && !input.isGenerationCurrent()) {
+      throw new Error('SESSION_GENERATION_CHANGED');
+    }
     const now = new Date().toISOString();
     await transaction.runAsync(
       `UPDATE sync_batch_runtime SET state='FROZEN',retry_at=NULL,last_error_code='LOGOUT_PENDING_PRESERVED',updated_at=?
@@ -83,12 +93,18 @@ export async function freezePendingOperationsForLogout(input: {
          AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
       now, input.companyId, input.principalId,
     );
+    if (input.isGenerationCurrent && !input.isGenerationCurrent()) {
+      throw new Error('SESSION_GENERATION_CHANGED');
+    }
     await transaction.runAsync(
       `UPDATE operation_status SET state='QUARANTINED',retry_at=NULL,last_error_code='LOGOUT_PENDING_PRESERVED',updated_at=?
        WHERE op_id IN (SELECT op_id FROM operation_envelope WHERE company_id=? AND principal_id=?)
          AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
       now, input.companyId, input.principalId,
     );
+    if (input.isGenerationCurrent && !input.isGenerationCurrent()) {
+      throw new Error('SESSION_GENERATION_CHANGED');
+    }
   });
 }
 
@@ -100,6 +116,12 @@ type ServerLogoutOutcome = {
 type LocalStepName = Exclude<MobileLogoutRetryStep, 'SERVER'>;
 type LocalReceiptKey = Exclude<keyof MobileLogoutStepsReceipt, 'server'>;
 type LocalRetryTask = () => Promise<void>;
+type GuardedCleanupTask = (fence: MobileLogoutCommitFence) => Promise<void> | void;
+
+type ServerLogoutAttempt = {
+  outcome: Promise<ServerLogoutOutcome>;
+  underlyingSettled: boolean;
+};
 
 const LOCAL_STEP_ORDER: readonly LocalStepName[] = [
   'PENDING_QUEUE',
@@ -126,8 +148,21 @@ const FAILED_STEP = (errorCode: MobileLogoutErrorCode): MobileLogoutLocalStepRec
   errorCode,
 });
 
-function boundedServerLogout(task: () => Promise<unknown>, timeoutMs: number): Promise<ServerLogoutOutcome> {
-  return new Promise((resolve) => {
+function startBoundedServerLogout(
+  task: (signal: AbortSignal) => Promise<unknown>,
+  timeoutMs: number,
+): ServerLogoutAttempt {
+  const controller = new AbortController();
+  const attempt: ServerLogoutAttempt = {
+    outcome: Promise.resolve({ status: 'REJECTED', errorCode: 'SERVER_LOGOUT_UNCONFIRMED' }),
+    underlyingSettled: false,
+  };
+  const underlying = Promise.resolve().then(() => task(controller.signal));
+  void underlying.then(
+    () => { attempt.underlyingSettled = true; },
+    () => { attempt.underlyingSettled = true; },
+  );
+  attempt.outcome = new Promise((resolve) => {
     let settled = false;
     const finish = (outcome: ServerLogoutOutcome) => {
       if (settled) return;
@@ -135,74 +170,90 @@ function boundedServerLogout(task: () => Promise<unknown>, timeoutMs: number): P
       clearTimeout(timer);
       resolve(outcome);
     };
-    const timer = setTimeout(() => finish({
-      status: 'TIMED_OUT',
-      errorCode: 'SERVER_LOGOUT_TIMEOUT',
-    }), timeoutMs);
-    Promise.resolve().then(task).then(
+    const timer = setTimeout(() => {
+      controller.abort('SERVER_LOGOUT_TIMEOUT');
+      finish({ status: 'TIMED_OUT', errorCode: 'SERVER_LOGOUT_TIMEOUT' });
+    }, timeoutMs);
+    underlying.then(
       () => finish({ status: 'CONFIRMED', errorCode: null }),
       () => finish({ status: 'REJECTED', errorCode: 'SERVER_LOGOUT_UNCONFIRMED' }),
     );
   });
+  return attempt;
+}
+
+type LogoutRecoveryPrivate = {
+  flight: Promise<MobileLogoutResult> | null;
+  settledResult: MobileLogoutResult | null;
+  state: LogoutExecutionState;
+};
+
+const LOGOUT_RECOVERY_PRIVATE = new WeakMap<LogoutRecovery, LogoutRecoveryPrivate>();
+
+function recoveryPrivate(recovery: LogoutRecovery): LogoutRecoveryPrivate {
+  const state = LOGOUT_RECOVERY_PRIVATE.get(recovery);
+  if (!state) throw new Error('LOGOUT_RECOVERY_HANDLE_INVALID');
+  return state;
 }
 
 class LogoutRecovery implements MobileLogoutRecoveryHandle {
-  private flight: Promise<MobileLogoutResult> | null = null;
-  private settledResult: MobileLogoutResult | null = null;
 
-  constructor(private readonly state: LogoutExecutionState) {}
+  constructor(state: LogoutExecutionState) {
+    LOGOUT_RECOVERY_PRIVATE.set(this, { flight: null, settledResult: null, state });
+  }
 
   pendingSteps(): readonly MobileLogoutRetryStep[] {
+    const { state } = recoveryPrivate(this);
     return [
-      ...LOCAL_STEP_ORDER.filter((step) => this.state.retryTasks.has(step)),
-      ...(this.state.server.status === 'CONFIRMED' ? [] : ['SERVER' as const]),
+      ...LOCAL_STEP_ORDER.filter((step) => state.retryTasks.has(step)),
+      ...(state.server.status === 'CONFIRMED' ? [] : ['SERVER' as const]),
     ];
   }
 
   retry(): Promise<MobileLogoutResult> {
-    if (this.settledResult) return Promise.resolve(this.settledResult);
-    if (this.flight) return this.flight;
-    this.flight = this.execute().finally(() => { this.flight = null; });
-    return this.flight;
+    const privateState = recoveryPrivate(this);
+    if (privateState.settledResult) return Promise.resolve(privateState.settledResult);
+    if (privateState.flight) return privateState.flight;
+    privateState.flight = this.execute().finally(() => { privateState.flight = null; });
+    return privateState.flight;
   }
 
   private async execute(): Promise<MobileLogoutResult> {
-    if (!this.state.session.isGenerationCurrent(this.state.expectedGeneration)) {
-      return this.state.result(this, 'SESSION_GENERATION_CHANGED');
+    const privateState = recoveryPrivate(this);
+    const { state } = privateState;
+    if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
+      return state.result(this, 'SESSION_GENERATION_CHANGED');
     }
 
     for (const step of LOCAL_STEP_ORDER) {
-      const task = this.state.retryTasks.get(step);
+      const task = state.retryTasks.get(step);
       if (!task) continue;
-      if (!this.state.session.isGenerationCurrent(this.state.expectedGeneration)) {
-        return this.state.result(this, 'SESSION_GENERATION_CHANGED');
+      if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
+        return state.result(this, 'SESSION_GENERATION_CHANGED');
       }
       try {
         await task();
-        this.state.complete(step);
+        state.complete(step);
       } catch {
-        this.state.fail(step, this.state.errorFor(step));
+        state.fail(step, state.errorFor(step));
       }
-      if (!this.state.session.isGenerationCurrent(this.state.expectedGeneration)) {
-        return this.state.result(this, 'SESSION_GENERATION_CHANGED');
-      }
-    }
-
-    if (this.state.server.status !== 'CONFIRMED') {
-      if (!this.state.session.isGenerationCurrent(this.state.expectedGeneration)) {
-        return this.state.result(this, 'SESSION_GENERATION_CHANGED');
-      }
-      this.state.server = await boundedServerLogout(
-        this.state.serverLogout,
-        this.state.serverLogoutTimeoutMs,
-      );
-      if (!this.state.session.isGenerationCurrent(this.state.expectedGeneration)) {
-        return this.state.result(this, 'SESSION_GENERATION_CHANGED');
+      if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
+        return state.result(this, 'SESSION_GENERATION_CHANGED');
       }
     }
 
-    const result = this.state.result(this);
-    if (this.pendingSteps().length === 0) this.settledResult = result;
+    if (state.server.status !== 'CONFIRMED') {
+      if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
+        return state.result(this, 'SESSION_GENERATION_CHANGED');
+      }
+      state.server = await state.observeServerLogout();
+      if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
+        return state.result(this, 'SESSION_GENERATION_CHANGED');
+      }
+    }
+
+    const result = state.result(this);
+    if (this.pendingSteps().length === 0) privateState.settledResult = result;
     return result;
   }
 }
@@ -218,15 +269,24 @@ class LogoutExecutionState {
   };
   readonly retryTasks = new Map<LocalStepName, LocalRetryTask>();
   server: ServerLogoutOutcome = { status: 'REJECTED', errorCode: 'SERVER_LOGOUT_UNCONFIRMED' };
+  serverAttempt: ServerLogoutAttempt | null = null;
   expectedGeneration: number;
 
   constructor(
     readonly session: MemoryAccessSession,
     initialGeneration: number,
-    readonly serverLogout: () => Promise<unknown>,
+    readonly serverLogout: (signal: AbortSignal) => Promise<unknown>,
     readonly serverLogoutTimeoutMs: number,
+    readonly onResult: (result: MobileLogoutResult, generation: number) => void,
   ) {
     this.expectedGeneration = initialGeneration;
+  }
+
+  async observeServerLogout(): Promise<ServerLogoutOutcome> {
+    if (!this.serverAttempt || this.serverAttempt.underlyingSettled) {
+      this.serverAttempt = startBoundedServerLogout(this.serverLogout, this.serverLogoutTimeoutMs);
+    }
+    return this.serverAttempt.outcome;
   }
 
   complete(step: LocalStepName): void {
@@ -290,13 +350,16 @@ class LogoutExecutionState {
       value: recovery.pendingSteps().length > 0 ? recovery : null,
       writable: false,
     });
-    return Object.freeze(result);
+    const frozen = Object.freeze(result);
+    this.onResult(frozen, this.expectedGeneration);
+    return frozen;
   }
 }
 
 export class MobileLogoutCoordinator {
   private flight: Promise<MobileLogoutResult> | null = null;
   private completed: MobileLogoutResult | null = null;
+  private completedGeneration: number | null = null;
 
   constructor(private readonly dependencies: {
     companyId: string;
@@ -304,20 +367,22 @@ export class MobileLogoutCoordinator {
     database: SqlDatabase;
     session: MemoryAccessSession;
     signingKey: DeviceSigningKey;
-    serverLogout: () => Promise<unknown>;
-    lockVault: () => Promise<void>;
-    clearQueryScope: () => Promise<void> | void;
+    serverLogout: (signal?: AbortSignal) => Promise<unknown>;
+    lockVault: GuardedCleanupTask;
+    clearQueryScope: GuardedCleanupTask;
     evidenceLifecycle: EvidenceLogoutLifecycle;
     serverLogoutTimeoutMs?: number;
   }) {}
 
   logout(): Promise<MobileLogoutResult> {
-    if (this.completed) return Promise.resolve(this.completed);
+    if (this.completed && this.completedGeneration !== null
+      && this.dependencies.session.isGenerationCurrent(this.completedGeneration)) {
+      return Promise.resolve(this.completed);
+    }
     if (this.flight) return this.flight;
-    this.flight = this.execute().then((result) => {
-      this.completed = result;
-      return result;
-    }).finally(() => { this.flight = null; });
+    this.completed = null;
+    this.completedGeneration = null;
+    this.flight = this.execute().finally(() => { this.flight = null; });
     return this.flight;
   }
 
@@ -327,15 +392,22 @@ export class MobileLogoutCoordinator {
     const state = new LogoutExecutionState(
       this.dependencies.session,
       generation,
-      this.dependencies.serverLogout,
+      (signal) => this.dependencies.serverLogout(signal),
       timeoutMs,
+      (result, resultGeneration) => {
+        this.completed = result;
+        this.completedGeneration = resultGeneration;
+      },
     );
     const recovery = new LogoutRecovery(state);
     // Start revocation immediately, but never let network latency hold the
     // decrypted vault or in-memory credentials open.
-    const serverOutcome = boundedServerLogout(this.dependencies.serverLogout, timeoutMs);
+    const serverOutcome = state.observeServerLogout();
 
-    const freezePending = () => freezePendingOperationsForLogout(this.dependencies);
+    const freezePending = () => freezePendingOperationsForLogout({
+      ...this.dependencies,
+      isGenerationCurrent: () => this.dependencies.session.isGenerationCurrent(state.expectedGeneration),
+    });
     try {
       await freezePending();
       state.complete('PENDING_QUEUE');
@@ -404,7 +476,7 @@ export class MobileLogoutCoordinator {
       state,
       'QUERY_SCOPE',
       'QUERY_SCOPE_CLEAR_FAILED',
-      () => Promise.resolve(this.dependencies.clearQueryScope()),
+      this.dependencies.clearQueryScope,
     );
     if (!this.dependencies.session.isGenerationCurrent(state.expectedGeneration)) {
       return this.sessionChanged(state, recovery, serverOutcome);
@@ -461,14 +533,42 @@ export class MobileLogoutCoordinator {
     state: LogoutExecutionState,
     step: LocalStepName,
     errorCode: MobileLogoutErrorCode,
-    task: LocalRetryTask,
+    task: GuardedCleanupTask,
   ): Promise<void> {
     try {
-      await task();
+      await this.runGuardedCleanup(state, task, false);
       state.complete(step);
     } catch {
-      state.fail(step, errorCode, task);
+      state.fail(step, errorCode, () => this.runGuardedCleanup(state, task, true));
     }
+  }
+
+  private async runGuardedCleanup(
+    state: LogoutExecutionState,
+    task: GuardedCleanupTask,
+    requireCommitFence: boolean,
+  ): Promise<void> {
+    // TypeScript permits a zero-argument function where a fenced callback is
+    // expected. It remains valid for the first close attempt for compatibility,
+    // but it must never be replayed after an await without an ownership seam.
+    if (requireCommitFence && task.length === 0) {
+      throw new Error('LOGOUT_COMMIT_FENCE_REQUIRED');
+    }
+    let committed = false;
+    const fence: MobileLogoutCommitFence = Object.freeze({
+      isGenerationCurrent: () => state.session.isGenerationCurrent(state.expectedGeneration),
+      commitIfCurrent: (commit: () => void) => {
+        if (!state.session.isGenerationCurrent(state.expectedGeneration)) {
+          throw new Error('SESSION_GENERATION_CHANGED');
+        }
+        commit();
+        committed = true;
+      },
+    });
+    if (!fence.isGenerationCurrent()) throw new Error('SESSION_GENERATION_CHANGED');
+    await task(fence);
+    if (requireCommitFence && !committed) throw new Error('LOGOUT_COMMIT_FENCE_REQUIRED');
+    if (!fence.isGenerationCurrent()) throw new Error('SESSION_GENERATION_CHANGED');
   }
 
   private async sessionChanged(

@@ -1,5 +1,6 @@
 import {
   MobileLogoutCoordinator,
+  type MobileLogoutCommitFence,
   type MobileLogoutRetryStep,
 } from '@/auth/logoutCoordinator';
 import { MemoryAccessSession } from '@/auth/session';
@@ -37,8 +38,9 @@ type HarnessOptions = {
   failSigner?: () => boolean;
   failQuery?: () => boolean;
   failVault?: () => boolean;
-  serverLogout?: () => Promise<unknown>;
+  serverLogout?: (signal?: AbortSignal) => Promise<unknown>;
   serverLogoutTimeoutMs?: number;
+  queryCleanup?: (fence: MobileLogoutCommitFence) => Promise<void>;
 };
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -79,13 +81,17 @@ async function createHarness(options: HarnessOptions = {}) {
       if (options.failSigner?.()) throw new Error('raw signing detail must stay private');
     }),
   };
-  const clearQueryScope = jest.fn(async () => {
-    calls.query += 1;
-    if (options.failQuery?.()) throw new Error('raw query detail must stay private');
-  });
-  const lockVault = jest.fn(async () => {
+  const clearQueryScope = options.queryCleanup
+    ? jest.fn(options.queryCleanup)
+    : jest.fn(async (fence: MobileLogoutCommitFence) => {
+      calls.query += 1;
+      if (options.failQuery?.()) throw new Error('raw query detail must stay private');
+      fence.commitIfCurrent(() => undefined);
+    });
+  const lockVault = jest.fn(async (fence: MobileLogoutCommitFence) => {
     calls.vault += 1;
     if (options.failVault?.()) throw new Error('raw vault detail must stay private');
+    fence.commitIfCurrent(() => undefined);
   });
   const evidenceLifecycle = {
     prepareForCredentialPurge: jest.fn(async (
@@ -98,9 +104,9 @@ async function createHarness(options: HarnessOptions = {}) {
       return { keyPurged: false, pendingPreserved: options.preserveEvidence?.() ?? true };
     }),
   };
-  const serverLogout = jest.fn(async () => {
+  const serverLogout = jest.fn(async (signal?: AbortSignal) => {
     calls.server += 1;
-    return options.serverLogout?.();
+    return options.serverLogout?.(signal);
   });
   const coordinator = new MobileLogoutCoordinator({
     ...scope,
@@ -281,5 +287,125 @@ describe('mobile logout closure receipt and recovery', () => {
     expect(harness.calls).toMatchObject({
       queue: 1, evidence: 1, session: 1, signer: 1, query: 1, vault: 1, server: 1,
     });
+  });
+
+  it('binds the completed cache to its exact generation and publishes recovered closure', async () => {
+    let failVault = true;
+    const harness = await createHarness({ failVault: () => failVault });
+    const initial = await harness.coordinator.logout();
+    failVault = false;
+    const recovered = await initial.recovery?.retry();
+
+    expect(recovered?.localClosed).toBe(true);
+    await expect(harness.coordinator.logout()).resolves.toBe(recovered);
+    expect(harness.calls.vault).toBe(2);
+
+    await harness.session.publishLogin(login('next-generation'));
+    const secondGeneration = await harness.coordinator.logout();
+    expect(secondGeneration).not.toBe(recovered);
+    expect(harness.calls.session).toBe(2);
+    expect(harness.calls.server).toBe(2);
+  });
+
+  it('requires a commit-time fence before an async recovery can clear a newer session resource', async () => {
+    let first = true;
+    let releaseRetry!: () => void;
+    let retryStarted!: () => void;
+    const retryGate = new Promise<void>((resolve) => { releaseRetry = resolve; });
+    const retryStart = new Promise<void>((resolve) => { retryStarted = resolve; });
+    let destructiveCommits = 0;
+    let retryFence: MobileLogoutCommitFence | undefined;
+    const harness = await createHarness({
+      queryCleanup: async (fence) => {
+        harness.calls.query += 1;
+        if (first) {
+          first = false;
+          throw new Error('initial cleanup failure');
+        }
+        retryFence = fence;
+        retryStarted();
+        await retryGate;
+        fence.commitIfCurrent(() => { destructiveCommits += 1; });
+      },
+    });
+    const initial = await harness.coordinator.logout();
+    const retry = initial.recovery?.retry();
+    await retryStart;
+    expect(retryFence).toBeDefined();
+    await harness.session.publishLogin(login('new-before-query-commit'));
+    releaseRetry();
+
+    await expect(retry).resolves.toMatchObject({
+      localClosed: false,
+      errorCode: 'SESSION_GENERATION_CHANGED',
+    });
+    expect(destructiveCommits).toBe(0);
+    expect(harness.session.currentAccessToken()).toBe('access-new-before-query-commit');
+  });
+
+  it('never replays a legacy async cleanup that has no commit-time ownership seam', async () => {
+    let legacyCalls = 0;
+    const harness = await createHarness({
+      queryCleanup: async () => {
+        legacyCalls += 1;
+        throw new Error('legacy cleanup failed');
+      },
+    });
+    const initial = await harness.coordinator.logout();
+
+    const retried = await initial.recovery?.retry();
+
+    expect(retried).toMatchObject({
+      localClosed: false,
+      steps: { queryScope: { status: 'FAILED', errorCode: 'QUERY_SCOPE_CLEAR_FAILED' } },
+    });
+    expect(legacyCalls).toBe(1);
+    expect(retried?.recovery?.pendingSteps()).toContain('QUERY_SCOPE');
+  });
+
+  it('keeps every recovery-owned secret outside JSON, reflection, keys and spread', async () => {
+    const harness = await createHarness({ failVault: () => true });
+    const result = await harness.coordinator.logout();
+    const recovery = result.recovery;
+    expect(recovery).not.toBeNull();
+
+    expect(JSON.stringify(recovery)).toBe('{}');
+    expect(Reflect.ownKeys(recovery ?? {})).toEqual([]);
+    expect(Object.keys(recovery ?? {})).toEqual([]);
+    expect({ ...recovery }).toEqual({});
+    expect(JSON.stringify(recovery)).not.toContain('access-old');
+    expect(JSON.stringify(recovery)).not.toContain('refresh-old');
+  });
+
+  it('aborts a timed-out revoke and never overlaps its retry with the underlying attempt', async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let active = 0;
+    let maxActive = 0;
+    const signals: (AbortSignal | undefined)[] = [];
+    const harness = await createHarness({
+      serverLogoutTimeoutMs: 5,
+      serverLogout: async (signal) => {
+        signals.push(signal);
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        if (signals.length === 1) await firstGate;
+        active -= 1;
+      },
+    });
+    const initial = await harness.coordinator.logout();
+    expect(initial.steps.server.status).toBe('TIMED_OUT');
+    expect(signals[0]?.aborted).toBe(true);
+
+    const stillTimedOut = await initial.recovery?.retry();
+    expect(stillTimedOut?.steps.server.status).toBe('TIMED_OUT');
+    expect(harness.calls.server).toBe(1);
+    releaseFirst();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const recovered = await initial.recovery?.retry();
+    expect(recovered?.serverConfirmed).toBe(true);
+    expect(harness.calls.server).toBe(2);
+    expect(maxActive).toBe(1);
   });
 });
