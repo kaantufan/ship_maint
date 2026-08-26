@@ -5,6 +5,8 @@ import * as Crypto from 'expo-crypto';
 import {
   ACTIVE_REFRESH_TOKEN_KEY,
   activateVaultSlot,
+  clearOfflineDenyAndActivateVaultSlot,
+  denyOfflineVaultAccess,
   loadActiveVaultSlot,
   persistActiveVaultSlot,
   type ActiveVaultSlot,
@@ -309,8 +311,9 @@ describe('mobile token session', () => {
     });
     expect(session.currentAccessToken()).toBe('access-initial');
     expect(await loadActiveVaultSlot(store as never)).toEqual({
-      version: 1, slot: '10000000-0000-4000-8000-000000000001',
+      version: 2, slot: '10000000-0000-4000-8000-000000000001',
       slots: ['10000000-0000-4000-8000-000000000001'],
+      offlineDeny: null,
     });
     expect(writes.find(({ key }) => key === ACTIVE_REFRESH_TOKEN_KEY)).toMatchObject({
       value: 'refresh-initial', secretClass: 'REFRESH_TOKEN',
@@ -329,14 +332,15 @@ describe('mobile token session', () => {
     };
     const first = '10000000-0000-4000-8000-000000000001';
     const second = '20000000-0000-4000-8000-000000000002';
-    let locator: ActiveVaultSlot = { version: 1, slot: first, slots: [first] };
+    let locator: ActiveVaultSlot = { version: 2, slot: first, slots: [first], offlineDeny: null };
     locator = activateVaultSlot(locator, second);
     locator = activateVaultSlot(locator, first);
     await persistActiveVaultSlot(store as never, locator);
     await expect(loadActiveVaultSlot(store as never)).resolves.toEqual({
-      version: 1,
+      version: 2,
       slot: first,
       slots: [first, second],
+      offlineDeny: null,
     });
     const encoded = JSON.stringify([...stored.values()]);
     expect(encoded).not.toContain(scope.companyId);
@@ -344,6 +348,92 @@ describe('mobile token session', () => {
     expect(encoded).not.toContain('companyId');
     expect(encoded).not.toContain('principalId');
     expect(encoded).not.toContain('facilityId');
+  });
+
+  it('migrates a legacy locator and atomically denies offline access without losing opaque vault slots', async () => {
+    const first = '10000000-0000-4000-8000-000000000001';
+    const stored = new Map<string, string>([[
+      'neryth.active-vault-slot.v1',
+      JSON.stringify({ version: 1, slot: first, slots: [first] }),
+    ]]);
+    const store = {
+      get: async (key: string) => stored.get(key) ?? null,
+      set: async (key: string, value: string) => { stored.set(key, value); },
+      remove: jest.fn(),
+    };
+
+    const migrated = await loadActiveVaultSlot(store as never);
+    expect(migrated).toEqual({ version: 2, slot: first, slots: [first], offlineDeny: null });
+    const denied = await denyOfflineVaultAccess(
+      store as never,
+      migrated,
+      'EXPLICIT_AUTH_REJECTION',
+      '90000000-0000-4000-8000-000000000009',
+    );
+
+    expect(denied).toEqual({
+      version: 2,
+      slot: null,
+      slots: [first],
+      offlineDeny: {
+        version: 1,
+        reason: 'EXPLICIT_AUTH_REJECTION',
+        nonce: '90000000-0000-4000-8000-000000000009',
+      },
+    });
+    expect(JSON.stringify(denied)).not.toContain(scope.companyId);
+    expect(JSON.stringify(denied)).not.toContain(scope.principalId);
+    expect(store.remove).not.toHaveBeenCalled();
+
+    await expect(clearOfflineDenyAndActivateVaultSlot(store as never, denied, first)).resolves.toEqual({
+      version: 2,
+      slot: first,
+      slots: [first],
+      offlineDeny: null,
+    });
+  });
+
+  it.each([
+    JSON.stringify({ version: 3, slot: null, slots: [], offlineDeny: null }),
+    JSON.stringify({ version: 2, slot: null, slots: [], offlineDeny: { version: 1, reason: 'raw backend error', nonce: 'x' } }),
+    JSON.stringify({ version: 2, slot: null, slots: [], offlineDeny: null, companyId: scope.companyId }),
+  ])('fails closed for malformed or unknown locator payload %s', async (encoded) => {
+    const store = {
+      get: async () => encoded,
+      set: jest.fn(),
+      remove: jest.fn(),
+    };
+    await expect(loadActiveVaultSlot(store as never)).rejects.toThrow('ACTIVE_VAULT_SLOT_INVALID');
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the atomic locator write cannot be confirmed', async () => {
+    const first = '10000000-0000-4000-8000-000000000001';
+    const store = {
+      get: async () => JSON.stringify({ version: 2, slot: first, slots: [first], offlineDeny: null }),
+      set: jest.fn(async () => undefined),
+      remove: jest.fn(),
+    };
+    await expect(denyOfflineVaultAccess(
+      store as never,
+      { version: 2, slot: first, slots: [first], offlineDeny: null },
+      'EXPLICIT_AUTH_REJECTION',
+      '90000000-0000-4000-8000-000000000009',
+    )).rejects.toThrow('ACTIVE_VAULT_SLOT_COMMIT_FAILED');
+  });
+
+  it('fails closed when a legacy locator cannot be atomically migrated', async () => {
+    const first = '10000000-0000-4000-8000-000000000001';
+    const legacy = JSON.stringify({ version: 1, slot: first, slots: [first] });
+    const store = {
+      get: async () => legacy,
+      set: jest.fn(async () => { throw new Error('SECURE_STORE_WRITE_FAILED'); }),
+      remove: jest.fn(),
+    };
+
+    await expect(loadActiveVaultSlot(store as never)).rejects.toThrow('ACTIVE_VAULT_SLOT_INVALID');
+    expect(store.set).toHaveBeenCalledTimes(1);
+    expect(store.remove).not.toHaveBeenCalled();
   });
 
   it('single-flights 100 parallel unauthorized responses and never retries an old token', async () => {

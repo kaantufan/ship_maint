@@ -68,11 +68,15 @@ import { MobilePublicAuthGateway } from './authGateway';
 import {
   ACTIVE_REFRESH_TOKEN_KEY,
   activateVaultSlot,
+  clearOfflineDenyAndActivateVaultSlot,
   clearActiveVaultSlot,
   deactivateVaultSlot,
+  denyOfflineVaultAccess,
   loadActiveVaultSlot,
   loadOrCreateInstallationId,
   persistActiveVaultSlot,
+  type ActiveVaultSlot,
+  type OfflineDenyReason,
 } from './sessionLocator';
 import type {
   MobilePrivacyStatusSession,
@@ -178,6 +182,10 @@ function isRetryableEvidenceUploadError(error: unknown): boolean {
     || (error instanceof MobileApiError && (error.status === 429 || error.status >= 500));
 }
 
+function isExplicitAuthorizationRejection(error: unknown): error is MobileApiError {
+  return error instanceof MobileApiError && (error.status === 401 || error.status === 403);
+}
+
 function sameAccountAccess(left: MobileAccountAccess | null, right: MobileAccountAccess | null): boolean {
   return left !== null && right !== null
     && left.state === right.state
@@ -233,6 +241,9 @@ export class ProductionMobileRuntime {
   private syncProgressFailures = 0;
   private logoutFenced = false;
   private logoutFlight: Promise<void> | null = null;
+  private offlineDenyLatched = false;
+  private passwordSessionMayClearOfflineDeny = false;
+  private pendingVaultLock: PrincipalVaultSession | null = null;
   private foreground = true;
   private uploadFlights = new Map<string, Promise<void>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -297,6 +308,44 @@ export class ProductionMobileRuntime {
     return generation;
   }
 
+  private async persistOfflineDeny(
+    reason: OfflineDenyReason,
+    knownLocator?: ActiveVaultSlot | null,
+  ): Promise<void> {
+    this.offlineDenyLatched = true;
+    this.passwordSessionMayClearOfflineDeny = false;
+    let locator = knownLocator;
+    try {
+      if (locator === undefined) locator = await loadActiveVaultSlot(this.secrets);
+      if (!locator && this.vault) {
+        locator = {
+          version: 2,
+          slot: this.vault.vaultId,
+          slots: [this.vault.vaultId],
+          offlineDeny: null,
+        };
+      }
+      await denyOfflineVaultAccess(this.secrets, locator ?? null, reason, this.randomId());
+    } catch (cause) {
+      // If the authenticated SecureStore write cannot be confirmed, removing
+      // the locator alias is the remaining durable fail-closed operation. The
+      // encrypted vault file itself is deliberately retained.
+      try { await clearActiveVaultSlot(this.secrets); } catch { /* In-memory latch remains authoritative. */ }
+      throw new Error('MOBILE_OFFLINE_DENY_COMMIT_FAILED', { cause });
+    }
+  }
+
+  private async retryPendingVaultClosure(): Promise<void> {
+    const pending = this.pendingVaultLock;
+    if (!pending) return;
+    try {
+      await pending.lock();
+      if (this.pendingVaultLock === pending) this.pendingVaultLock = null;
+    } catch (cause) {
+      throw new Error('MOBILE_VAULT_LOCK_RETRY_FAILED', { cause });
+    }
+  }
+
   private unbindAuthoritySession(): void {
     this.unsubscribeAuthority?.();
     this.unsubscribeAuthority = null;
@@ -313,6 +362,7 @@ export class ProductionMobileRuntime {
         const vault = this.vault;
         const bootstrap = this.bootstrap;
         const flight = (async () => {
+          await this.persistOfflineDeny('EXPLICIT_AUTH_REJECTION');
           if (vault && bootstrap) {
             await quarantineBootstrapCache(
               vault.database,
@@ -364,14 +414,19 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const currentBootstrap = this.bootstrap;
     if (vault && currentBootstrap) {
-      await persistAuthorization({
-        database: vault.database,
-        principal: currentBootstrap.principal,
-        accountAccess,
-        accountAccessRevision,
-        leases: [],
-        receivedMonotonicMs: this.monotonicNow(),
-      });
+      try {
+        await persistAuthorization({
+          database: vault.database,
+          principal: currentBootstrap.principal,
+          accountAccess,
+          accountAccessRevision,
+          leases: [],
+          receivedMonotonicMs: this.monotonicNow(),
+        });
+      } catch (cause) {
+        await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED');
+        throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+      }
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     }
     const api = this.api;
@@ -383,11 +438,16 @@ export class ProductionMobileRuntime {
     assertMeBootstrapCoherent(me, bootstrap);
     assertSessionAuthorityCoherent(session, me, bootstrap);
     if (vault) {
-      await persistBootstrapCache({
-        database: vault.database,
-        bootstrap,
-        receivedMonotonicMs: this.monotonicNow(),
-      });
+      try {
+        await persistBootstrapCache({
+          database: vault.database,
+          bootstrap,
+          receivedMonotonicMs: this.monotonicNow(),
+        });
+      } catch (cause) {
+        await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED');
+        throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+      }
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     }
     this.bootstrap = bootstrap;
@@ -407,12 +467,14 @@ export class ProductionMobileRuntime {
     await this.hydrateWork(this.snapshot.online);
   }
 
-  private async clearRuntimeForNonSessionOutcome(): Promise<void> {
+  private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<void> {
     this.fenceWriteRuntime();
     this.unbindAuthoritySession();
     this.privacyStatusToken = null;
     const previousSession = this.session;
     const previousVault = this.vault;
+    let markerError: unknown = null;
+    try { await this.persistOfflineDeny(reason); } catch (error) { markerError = error; }
     this.session = null;
     this.api = null;
     this.vault = null;
@@ -421,10 +483,10 @@ export class ProductionMobileRuntime {
     const cleanup = await Promise.allSettled([
       previousSession?.logout() ?? Promise.resolve(),
       previousVault?.lock() ?? Promise.resolve(),
-      clearActiveVaultSlot(this.secrets),
       this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY),
     ]);
-    if (cleanup.some((result) => result.status === 'rejected')) {
+    if (previousVault && cleanup[1]?.status === 'rejected') this.pendingVaultLock = previousVault;
+    if (markerError || cleanup.some((result) => result.status === 'rejected')) {
       throw new Error('MOBILE_IDENTITY_CLEANUP_FAILED');
     }
   }
@@ -436,7 +498,12 @@ export class ProductionMobileRuntime {
     }
     let slot: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
     try {
+      await this.retryPendingVaultClosure();
       slot = await loadActiveVaultSlot(this.secrets);
+      if (slot?.offlineDeny) {
+        this.offlineDenyLatched = true;
+        throw new Error('MOBILE_OFFLINE_ACCESS_REAUTH_REQUIRED');
+      }
       this.session = new AccessSession(
         null,
         this.secrets,
@@ -456,10 +523,13 @@ export class ProductionMobileRuntime {
       });
     } catch (error) {
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
-        if (slot?.slot) {
+        if (slot?.slot && !this.offlineDenyLatched && !slot.offlineDeny) {
           this.publish({ phase: 'LOCKED_OFFLINE', online: false, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE' });
           return;
         }
+      }
+      if (isExplicitAuthorizationRejection(error)) {
+        try { await this.persistOfflineDeny('EXPLICIT_AUTH_REJECTION', slot); } catch { /* Error below stays bounded. */ }
       }
       this.publish({ phase: 'SIGNED_OUT', errorCode: errorCode(error) });
     }
@@ -467,6 +537,12 @@ export class ProductionMobileRuntime {
 
   async signIn(input: SignInInput): Promise<void> {
     if (this.logoutFlight) await this.logoutFlight;
+    try {
+      await this.retryPendingVaultClosure();
+    } catch (error) {
+      this.publish({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
+      return;
+    }
     this.logoutFenced = false;
     if (!this.dependencies.authGateway) {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
@@ -479,6 +555,7 @@ export class ProductionMobileRuntime {
     let rollbackRefreshToken: string | null = null;
     let identitySecretsCommitted = false;
     let nonSessionCleanupStarted = false;
+    let identityTransitionStarted = false;
     try {
       const existingLocator = await loadActiveVaultSlot(this.secrets);
       const existingRefreshToken = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN');
@@ -514,7 +591,7 @@ export class ProductionMobileRuntime {
       });
       if (login.outcome === 'RESTRICTED') {
         nonSessionCleanupStarted = true;
-        await this.clearRuntimeForNonSessionOutcome();
+        await this.clearRuntimeForNonSessionOutcome('ACCOUNT_RESTRICTED');
         this.privacyStatusToken = null;
         this.publish({
           ...INITIAL_SNAPSHOT,
@@ -529,7 +606,7 @@ export class ProductionMobileRuntime {
       }
       if (login.outcome === 'PRIVACY_ONLY') {
         nonSessionCleanupStarted = true;
-        await this.clearRuntimeForNonSessionOutcome();
+        await this.clearRuntimeForNonSessionOutcome('PRIVACY_ONLY');
         this.privacyStatusToken = login.privacyStatusToken;
         this.publish({
           ...INITIAL_SNAPSHOT,
@@ -553,6 +630,7 @@ export class ProductionMobileRuntime {
         || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
         throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
       }
+      this.passwordSessionMayClearOfflineDeny = true;
       const adoptedSigner = await DeviceSigningKey.adoptEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
@@ -568,11 +646,19 @@ export class ProductionMobileRuntime {
         ACTIVE_REFRESH_TOKEN_KEY,
       );
       const api = this.dependencies.createApi(session);
+      const previousVault = this.vault;
+      const previousSession = this.session;
+      this.fenceWriteRuntime();
+      this.unbindAuthoritySession();
+      previousSession?.requireSignIn();
+      identityTransitionStarted = true;
+      const quiesced = await this.quiesceLogoutFlights();
+      if (!quiesced) throw new Error('MOBILE_IDENTITY_TRANSITION_QUIESCENCE_TIMEOUT');
       await session.publishLogin(login);
       try {
         await persistActiveVaultSlot(
           this.secrets,
-          deactivateVaultSlot(existingLocator ?? { version: 1, slot: null, slots: [] }),
+          deactivateVaultSlot(existingLocator ?? { version: 2, slot: null, slots: [], offlineDeny: null }),
         );
       } catch (cause) {
         session.requireSignIn();
@@ -587,8 +673,6 @@ export class ProductionMobileRuntime {
         throw cause;
       }
       identitySecretsCommitted = true;
-      const previousVault = this.vault;
-      if (previousVault) await previousVault.lock();
       this.vault = null;
       this.authorization = null;
       this.syncEngine = null;
@@ -596,6 +680,12 @@ export class ProductionMobileRuntime {
       this.signer?.destroy();
       this.signer = null;
       this.clearEvidenceRetryTimers();
+      if (previousVault) {
+        try { await previousVault.lock(); } catch (cause) {
+          this.pendingVaultLock = previousVault;
+          throw new Error('MOBILE_IDENTITY_TRANSITION_VAULT_LOCK_FAILED', { cause });
+        }
+      }
       this.session = session;
       this.bindAuthoritySession(session);
       this.api = api;
@@ -644,12 +734,24 @@ export class ProductionMobileRuntime {
           writeAuthority: 'FROZEN',
           errorCode: errorCode(reportedError),
         });
-      } else {
+      } else if (!identityTransitionStarted) {
         this.publish({
           ...previousSnapshot,
           phase: previousSnapshot.phase === 'STARTING' || previousSnapshot.phase === 'AUTHENTICATING'
             ? 'SIGNED_OUT'
             : previousSnapshot.phase,
+          errorCode: errorCode(reportedError),
+        });
+      } else {
+        this.session = null;
+        this.api = null;
+        this.vault = null;
+        this.bootstrap = null;
+        this.publish({
+          ...INITIAL_SNAPSHOT,
+          phase: 'SIGNED_OUT',
+          online: true,
+          writeAuthority: 'FROZEN',
           errorCode: errorCode(reportedError),
         });
       }
@@ -739,12 +841,15 @@ export class ProductionMobileRuntime {
       throw new Error('MOBILE_VAULT_UNLOCK_FORBIDDEN');
     }
     const lockedPhase = this.snapshot.phase;
+    const unlockGeneration = this.runtimeGeneration;
     this.publish({ phase: 'UNLOCKING', errorCode: null });
     try {
       return await this.unlockActiveVault();
     } catch (error) {
       const code = vaultUnlockErrorCode(error);
-      this.publish({ phase: lockedPhase, errorCode: code });
+      if (unlockGeneration === this.runtimeGeneration && !this.logoutFenced) {
+        this.publish({ phase: lockedPhase, errorCode: code });
+      }
       // This intentionally logs only a bounded classification. Native and
       // SQLCipher errors may contain key material or full PRAGMA statements.
       console.error('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', code);
@@ -755,77 +860,148 @@ export class ProductionMobileRuntime {
   private async unlockActiveVault(): Promise<PrincipalVaultSession> {
     const generation = this.runtimeGeneration;
     const session = this.session;
-    let slot = await loadActiveVaultSlot(this.secrets);
-    if (!slot && this.bootstrap) {
-      slot = { version: 1, slot: null, slots: [] };
-      await persistActiveVaultSlot(this.secrets, slot);
-    }
-    if (!slot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
-    const expectedScope = this.bootstrap
-      ? { companyId: this.bootstrap.principal.companyId, principalId: this.bootstrap.principal.principalId }
-      : undefined;
-    if (!expectedScope) {
-      if (!slot.slot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
-      this.vault = await this.dependencies.openVault({ slot: slot.slot });
-    } else {
-      for (const candidate of slot.slots) {
-        try {
-          this.vault = await this.dependencies.openVault({ slot: candidate, expectedScope });
-          if (candidate !== slot.slot) {
-            slot = activateVaultSlot(slot, candidate);
-            await persistActiveVaultSlot(this.secrets, slot);
-          }
-          break;
-        } catch (error) {
-          if (!(error instanceof VaultError) || error.code !== 'VAULT_SCOPE_MISMATCH') throw error;
-        }
+    let openedVault: PrincipalVaultSession | null = null;
+    let selectedSlot: string | null = null;
+    const assertUnlockCurrent = async (): Promise<void> => {
+      if (generation === this.runtimeGeneration && !this.logoutFenced && session === this.session && this.vault === null) return;
+      if (openedVault) {
+        try { await openedVault.lock(); } catch { this.pendingVaultLock = openedVault; }
+        openedVault = null;
       }
-      if (!this.vault) {
-        let created: string | null = null;
-        for (let attempt = 0; attempt < 16; attempt += 1) {
-          const candidate = this.randomId();
-          if (!slot.slots.includes(candidate)) {
-            created = candidate;
-            break;
-          }
-        }
-        if (!created) throw new Error('ACTIVE_VAULT_SLOT_GENERATION_FAILED');
-        slot = activateVaultSlot(slot, created);
-        this.vault = await this.dependencies.openVault({ slot: created, expectedScope });
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    };
+    try {
+      await this.retryPendingVaultClosure();
+      await assertUnlockCurrent();
+      let slot = await loadActiveVaultSlot(this.secrets);
+      await assertUnlockCurrent();
+      if (!slot && this.bootstrap) {
+        slot = { version: 2, slot: null, slots: [], offlineDeny: null };
         await persistActiveVaultSlot(this.secrets, slot);
+        await assertUnlockCurrent();
       }
-    }
-    if (!this.bootstrap) {
-      const cached = await loadBootstrapCache({
-        database: this.vault.database,
-        companyId: this.vault.scope.companyId,
-        principalId: this.vault.scope.principalId,
-        wallNow: this.wallNow,
-      });
-      if (!cached) {
-        this.publish({ phase: 'OFFLINE_NO_CACHE', errorCode: 'OFFLINE_NO_CACHE' });
-        return this.vault;
+      if (!slot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
+      this.offlineDenyLatched ||= slot.offlineDeny !== null;
+      if (slot.offlineDeny && !this.passwordSessionMayClearOfflineDeny) {
+        throw new Error('MOBILE_OFFLINE_ACCESS_REAUTH_REQUIRED');
       }
-      this.bootstrap = cached.bootstrap;
-      this.publishIdentity(cached.bootstrap);
-    } else {
-      try {
-        await persistBootstrapCache({
-          database: this.vault.database,
-          bootstrap: this.bootstrap,
-          receivedMonotonicMs: this.monotonicNow(),
+      const expectedScope = this.bootstrap
+        ? { companyId: this.bootstrap.principal.companyId, principalId: this.bootstrap.principal.principalId }
+        : undefined;
+      if (!expectedScope) {
+        if (!slot.slot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
+        selectedSlot = slot.slot;
+        openedVault = await this.dependencies.openVault({ slot: slot.slot });
+        await assertUnlockCurrent();
+      } else {
+        for (const candidate of slot.slots) {
+          try {
+            openedVault = await this.dependencies.openVault({ slot: candidate, expectedScope });
+            await assertUnlockCurrent();
+            selectedSlot = candidate;
+            break;
+          } catch (error) {
+            await assertUnlockCurrent();
+            if (!(error instanceof VaultError) || error.code !== 'VAULT_SCOPE_MISMATCH') throw error;
+          }
+        }
+        if (!openedVault) {
+          let created: string | null = null;
+          for (let attempt = 0; attempt < 16; attempt += 1) {
+            const candidate = this.randomId();
+            if (!slot.slots.includes(candidate)) {
+              created = candidate;
+              break;
+            }
+          }
+          if (!created) throw new Error('ACTIVE_VAULT_SLOT_GENERATION_FAILED');
+          selectedSlot = created;
+          openedVault = await this.dependencies.openVault({ slot: created, expectedScope });
+          await assertUnlockCurrent();
+        }
+      }
+      if (!openedVault || !selectedSlot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
+      const vault = openedVault;
+      let resolvedBootstrap = this.bootstrap;
+      if (!this.bootstrap) {
+        const cached = await loadBootstrapCache({
+          database: vault.database,
+          companyId: vault.scope.companyId,
+          principalId: vault.scope.principalId,
+          wallNow: this.wallNow,
         });
-      } catch (error) {
-        this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
-        return this.vault;
+        await assertUnlockCurrent();
+        if (!cached) {
+          slot = activateVaultSlot(slot, selectedSlot);
+          await persistActiveVaultSlot(this.secrets, slot);
+          await assertUnlockCurrent();
+          this.vault = vault;
+          openedVault = null;
+          this.publish({ phase: 'OFFLINE_NO_CACHE', errorCode: 'OFFLINE_NO_CACHE' });
+          return vault;
+        }
+        resolvedBootstrap = cached.bootstrap;
+      } else {
+        try {
+          await persistBootstrapCache({
+            database: vault.database,
+            bootstrap: this.bootstrap,
+            receivedMonotonicMs: this.monotonicNow(),
+          });
+          await assertUnlockCurrent();
+        } catch (cause) {
+          try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED', slot); } catch { /* Bounded error below. */ }
+          await assertUnlockCurrent();
+          throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+        }
       }
+      if (slot.offlineDeny || this.offlineDenyLatched) {
+        const confirmed = await loadBootstrapCache({
+          database: vault.database,
+          companyId: vault.scope.companyId,
+          principalId: vault.scope.principalId,
+          wallNow: this.wallNow,
+        });
+        await assertUnlockCurrent();
+        if (!confirmed || !resolvedBootstrap
+          || confirmed.bootstrap.accountAccessRevision !== resolvedBootstrap.accountAccessRevision
+          || !sameAccountAccess(confirmed.bootstrap.accountAccess, resolvedBootstrap.accountAccess)) {
+          throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+        }
+        slot = await clearOfflineDenyAndActivateVaultSlot(this.secrets, slot, selectedSlot);
+        await assertUnlockCurrent();
+        this.offlineDenyLatched = false;
+        this.passwordSessionMayClearOfflineDeny = false;
+      } else {
+        slot = activateVaultSlot(slot, selectedSlot);
+        await persistActiveVaultSlot(this.secrets, slot);
+        await assertUnlockCurrent();
+        this.passwordSessionMayClearOfflineDeny = false;
+      }
+      this.vault = vault;
+      openedVault = null;
+      this.bootstrap = resolvedBootstrap;
+      if (resolvedBootstrap) this.publishIdentity(resolvedBootstrap);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
+        this.vault = null;
+        try { await vault.lock(); } catch { this.pendingVaultLock = vault; }
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      await this.configureUnlockedRuntime(generation);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
+        if (this.vault === vault) this.vault = null;
+        try { await vault.lock(); } catch { this.pendingVaultLock = vault; }
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      if (this.snapshot.online) await this.resumeOnline();
+      else await this.hydrateWork(false);
+      return vault;
+    } catch (error) {
+      if (openedVault) {
+        try { await openedVault.lock(); } catch { this.pendingVaultLock = openedVault; }
+      }
+      throw error;
     }
-    if (!this.isRuntimeGenerationCurrent(generation, this.vault, session)) return this.vault;
-    await this.configureUnlockedRuntime(generation);
-    if (!this.isRuntimeGenerationCurrent(generation, this.vault, session)) return this.vault;
-    if (this.snapshot.online) await this.resumeOnline();
-    else await this.hydrateWork(false);
-    return this.vault;
   }
 
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
@@ -1046,15 +1222,21 @@ export class ProductionMobileRuntime {
         await this.hydrateWork(false);
         return;
       }
-      if (error instanceof MobileApiError && error.status === 401) {
+      if (isExplicitAuthorizationRejection(error)) {
         const principal = this.bootstrap?.principal;
-        if (principal) {
-          await quarantineBootstrapCache(
-            vault.database,
-            principal.companyId,
-            principal.principalId,
-            errorCode(error),
-          );
+        try {
+          await this.persistOfflineDeny('EXPLICIT_AUTH_REJECTION');
+          if (principal) {
+            await quarantineBootstrapCache(
+              vault.database,
+              principal.companyId,
+              principal.principalId,
+              errorCode(error),
+            );
+          }
+        } catch (cause) {
+          this.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', errorCode: errorCode(cause) });
+          return;
         }
         if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
         this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
@@ -1067,7 +1249,14 @@ export class ProductionMobileRuntime {
       }
       if (errorCode(error).includes('AUTHORIZATION') || errorCode(error).includes('SCOPE')) {
         const principal = this.bootstrap?.principal;
-        if (principal) await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, errorCode(error));
+        if (principal) {
+          try {
+            await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, errorCode(error));
+          } catch (cause) {
+            try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory latch remains. */ }
+            throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+          }
+        }
         if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
         this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
         return;
@@ -1227,6 +1416,8 @@ export class ProductionMobileRuntime {
       scope: record,
       record,
       reason: 'CANCELLED',
+      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
     });
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
   }
@@ -1502,6 +1693,7 @@ export class ProductionMobileRuntime {
   private async settleLogoutFlights(): Promise<void> {
     while (true) {
       const flights: Promise<unknown>[] = [...this.uploadFlights.values()];
+      if (this.authorityFlight) flights.push(this.authorityFlight);
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
       if (this.onlineFlight) flights.push(this.onlineFlight);
       if (flights.length === 0) return;
@@ -1531,6 +1723,11 @@ export class ProductionMobileRuntime {
 
   private async executeLogout(): Promise<void> {
     const apiAtIntent = this.api;
+    const sessionAtIntent = this.session;
+    const vaultAtIntent = this.vault;
+    const bootstrapAtIntent = this.bootstrap;
+    const signerAtIntent = this.signer;
+    const queryScopeCleanerAtIntent = this.queryScopeCleaner;
     let serverLogoutFlight: Promise<unknown> | null = null;
     if (apiAtIntent) {
       try { serverLogoutFlight = Promise.resolve(apiAtIntent.logout()); } catch (error) {
@@ -1541,47 +1738,7 @@ export class ProductionMobileRuntime {
     // while this handler prevents an unhandled rejection during quiescence.
     void serverLogoutFlight?.catch(() => undefined);
     const quiesced = await this.quiesceLogoutFlights();
-    if (!this.session || !this.vault || !this.bootstrap || !this.signer || !this.api) {
-      const vault = this.vault;
-      this.vault = null;
-      this.authorization = null;
-      this.syncEngine = null;
-      if (vault) await vault.lock();
-      this.signer?.destroy();
-      this.signer = null;
-      await this.session?.logout();
-      this.session = null;
-      this.api = null;
-      this.bootstrap = null;
-      this.publish({
-        ...INITIAL_SNAPSHOT,
-        phase: 'SIGNED_OUT',
-        online: this.snapshot.online,
-        errorCode: quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
-      });
-      return;
-    }
-    const principal = this.bootstrap.principal;
-    const coordinator = new MobileLogoutCoordinator({
-      companyId: principal.companyId,
-      principalId: principal.principalId,
-      database: this.vault.database,
-      session: this.session,
-      signingKey: this.signer,
-      serverLogout: () => serverLogoutFlight ?? this.api!.logout(),
-      lockVault: () => this.vault!.lock(),
-      clearQueryScope: () => this.queryScopeCleaner(),
-      evidenceLifecycle: {
-        prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
-          database: this.vault!.database,
-          keys: this.evidenceKeys,
-          scope: principal,
-          reason: 'LOGOUT',
-          isGenerationCurrent,
-        }),
-      },
-    });
-    await coordinator.logout();
+    const onlineAtClosure = this.snapshot.online;
     this.unbindAuthoritySession();
     this.session = null;
     this.api = null;
@@ -1590,11 +1747,68 @@ export class ProductionMobileRuntime {
     this.authorization = null;
     this.syncEngine = null;
     this.signer = null;
+    this.loginDeviceId = null;
+    this.privacyStatusToken = null;
     this.publish({
       ...INITIAL_SNAPSHOT,
       phase: 'SIGNED_OUT',
-      online: this.snapshot.online,
+      online: onlineAtClosure,
+      writeAuthority: 'FROZEN',
       errorCode: quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+    });
+
+    if (!sessionAtIntent || !vaultAtIntent || !bootstrapAtIntent || !signerAtIntent || !apiAtIntent) {
+      const cleanup = await Promise.allSettled([
+        Promise.resolve().then(queryScopeCleanerAtIntent),
+        Promise.resolve().then(() => vaultAtIntent?.lock()),
+        Promise.resolve().then(() => sessionAtIntent?.logout() ?? this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY)),
+      ]);
+      try { signerAtIntent?.destroy(); } catch { /* Snapshot is already fenced and signed out. */ }
+      if (vaultAtIntent && cleanup[1]?.status === 'rejected') this.pendingVaultLock = vaultAtIntent;
+      const localFailure = cleanup.some((result) => result.status === 'rejected');
+      if (localFailure) {
+        try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory deny remains latched. */ }
+      }
+      this.publish({
+        errorCode: localFailure
+          ? 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE'
+          : quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      return;
+    }
+    const principal = bootstrapAtIntent.principal;
+    let vaultLocked = false;
+    const coordinator = new MobileLogoutCoordinator({
+      companyId: principal.companyId,
+      principalId: principal.principalId,
+      database: vaultAtIntent.database,
+      session: sessionAtIntent,
+      signingKey: signerAtIntent,
+      serverLogout: () => serverLogoutFlight ?? apiAtIntent.logout(),
+      lockVault: async () => {
+        await vaultAtIntent.lock();
+        vaultLocked = true;
+      },
+      clearQueryScope: queryScopeCleanerAtIntent,
+      evidenceLifecycle: {
+        prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
+          database: vaultAtIntent.database,
+          keys: this.evidenceKeys,
+          scope: principal,
+          reason: 'LOGOUT',
+          isGenerationCurrent,
+        }),
+      },
+    });
+    const result = await coordinator.logout();
+    if (!vaultLocked) this.pendingVaultLock = vaultAtIntent;
+    if (!result.localClosed) {
+      try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory deny remains latched. */ }
+    }
+    this.publish({
+      errorCode: !result.localClosed
+        ? result.errorCode ?? 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE'
+        : !quiesced ? 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT' : result.errorCode,
     });
   }
 

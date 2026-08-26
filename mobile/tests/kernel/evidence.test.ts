@@ -887,18 +887,50 @@ describe('private evidence pipeline', () => {
       crypto: { randomBytes: async (n) => new Uint8Array(n), encryptAesGcm: async () => new Uint8Array(), decryptAesGcm: async () => new Uint8Array() },
       reencodeJpeg: async () => { throw new Error('REENCODE_FAILED'); }, randomId: () => localId,
     })).rejects.toMatchObject({ code: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
-    const journal = firstDatabase.runs.find(({ sql }) => sql.includes("VALUES (?,?,?,?,NULL,NULL,NULL,0,'RETRYABLE'"));
+    const journal = firstDatabase.runs.find(({ sql }) => sql.includes('VALUES (?,?,?,?,NULL,NULL,NULL,0,?,?,?)'));
     expect(journal).toBeDefined();
-    const persistedPayload = JSON.parse(journal!.params[4] as string);
+    expect(journal!.params[4]).toBe('RETRYABLE');
+    const persistedPayload = JSON.parse(journal!.params[5] as string);
     expect(persistedPayload).toMatchObject({ cleanupKind: 'PLAINTEXT', cleanupUris: ['/undeletable.jpg'] });
 
     const relaunchedDatabase = new Database();
-    relaunchedDatabase.stagingRows = [{ local_id: localId, payload_json: journal!.params[4] as string }];
+    relaunchedDatabase.stagingRows = [{ local_id: localId, payload_json: journal!.params[5] as string }];
     files.get('/undeletable.jpg').deleteFailure = false;
     await expect(cleanupOwnedEvidenceStaging({ database: relaunchedDatabase, files, scope }))
       .resolves.toEqual({ removed: 1, quarantined: 1, retryable: 0 });
     expect(files.get('/undeletable.jpg').exists).toBe(false);
     expect(relaunchedDatabase.runs.some(({ sql, params }) => sql.includes('tombstone=?') && params[0] === 1 && params[1] === 'DELETED')).toBe(true);
+  });
+
+  it('journals a post-fence plaintext cleanup as quarantined instead of retryable', async () => {
+    const database = new Database();
+    const files = new MemoryFiles();
+    files.get('/undeletable.jpg').data = jpeg();
+    files.get('/undeletable.jpg').deleteFailure = true;
+    let runtimeCurrent = true;
+    const localId = '00000000-0000-4000-8000-000000000054';
+
+    await expect(protectCapturedEvidence({
+      database,
+      files,
+      scope,
+      sourceUri: '/undeletable.jpg',
+      keys: { get: async () => null, set: async () => undefined },
+      crypto: {
+        randomBytes: async (n) => new Uint8Array(n),
+        encryptAesGcm: async () => new Uint8Array(),
+        decryptAesGcm: async () => new Uint8Array(),
+      },
+      reencodeJpeg: async () => {
+        runtimeCurrent = false;
+        throw new Error('AUTHORITY_FENCED');
+      },
+      randomId: () => localId,
+      isRuntimeCurrent: () => runtimeCurrent,
+    })).rejects.toMatchObject({ code: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+
+    const journal = database.runs.find(({ sql }) => sql.includes('VALUES (?,?,?,?,NULL,NULL,NULL,0,?,?,?)'));
+    expect(journal?.params[4]).toBe('QUARANTINED');
   });
 
   it('does not delete a plaintext cleanup URI outside the controlled capture cache', async () => {

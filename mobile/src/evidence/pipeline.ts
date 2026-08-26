@@ -62,6 +62,7 @@ async function persistPlaintextCleanupRetry(input: {
   cleanupUris: readonly string[];
   protectedRecord: EvidenceRecord | null;
   now: Date;
+  runtimeCurrent: boolean;
 }): Promise<void> {
   const payload = {
     ...(input.protectedRecord ?? { ...input.scope, localId: input.localId, state: 'PLAINTEXT_CLEANUP' }),
@@ -74,12 +75,12 @@ async function persistPlaintextCleanupRetry(input: {
   const persisted = await input.database.runAsync(
     `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,server_id,base_version,
        server_version,tombstone,sync_state,payload_json,updated_at)
-     VALUES (?,?,?,?,NULL,NULL,NULL,0,'RETRYABLE',?,?)
+     VALUES (?,?,?,?,NULL,NULL,NULL,0,?,?,?)
      ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
-       sync_state='RETRYABLE',payload_json=excluded.payload_json,updated_at=excluded.updated_at
+       sync_state=excluded.sync_state,payload_json=excluded.payload_json,updated_at=excluded.updated_at
      WHERE evidence_metadata.tombstone=0`,
     input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.localId,
-    JSON.stringify(payload), input.now.toISOString(),
+    input.runtimeCurrent ? 'RETRYABLE' : 'QUARANTINED', JSON.stringify(payload), input.now.toISOString(),
   );
   if (persisted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
 }
@@ -220,10 +221,12 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
             now.toISOString(), input.scope.companyId, input.scope.principalId, input.scope.facilityId, localId,
           );
         } else {
+          const runtimeCurrent = !input.isRuntimeCurrent || input.isRuntimeCurrent();
           await input.database.runAsync(
-            `UPDATE evidence_metadata SET sync_state='RETRYABLE',
+            `UPDATE evidence_metadata SET sync_state=?,
                payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
              WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
+            runtimeCurrent ? 'RETRYABLE' : 'QUARANTINED',
             new Date(now.getTime() + 2_000).toISOString(), now.toISOString(), input.scope.companyId,
             input.scope.principalId, input.scope.facilityId, localId,
           );
@@ -247,6 +250,7 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
         await persistPlaintextCleanupRetry({
           database: input.database, scope: input.scope, localId, cleanupUris,
           protectedRecord, now: input.now?.() ?? new Date(),
+          runtimeCurrent: !input.isRuntimeCurrent || input.isRuntimeCurrent(),
         });
       } catch (error) {
         throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED', error);
@@ -292,10 +296,15 @@ export async function readProtectedEvidence(input: Pick<EvidenceDependencies, 'd
 export async function cleanupOwnedEvidenceStaging(input: Pick<EvidenceDependencies, 'database' | 'files'> & {
   scope: EvidenceScope;
   now?: () => Date;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<{ removed: number; quarantined: number; retryable: number }> {
+  const assertRuntimeCurrent = () => {
+    if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  };
+  assertRuntimeCurrent();
   const scopeId = evidenceScopeId(input.scope);
-  const owned = await input.database.getAllAsync<{ local_id: string; payload_json: string }>(
-    `SELECT local_id,payload_json FROM evidence_metadata
+  const owned = await input.database.getAllAsync<{ local_id: string; payload_json: string; sync_state: string }>(
+    `SELECT local_id,payload_json,sync_state FROM evidence_metadata
      WHERE company_id=? AND principal_id=? AND facility_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
     input.scope.companyId, input.scope.principalId, input.scope.facilityId,
   );
@@ -303,6 +312,7 @@ export async function cleanupOwnedEvidenceStaging(input: Pick<EvidenceDependenci
   let retryable = 0;
   let removed = 0;
   for (const row of owned) {
+    assertRuntimeCurrent();
     let cleanupComplete = true;
     let terminalState: 'DELETED' | 'QUARANTINED' | 'LOCAL_DRAFT' = 'QUARANTINED';
     try {
@@ -365,25 +375,35 @@ export async function cleanupOwnedEvidenceStaging(input: Pick<EvidenceDependenci
       cleanupComplete = false;
     }
     const now = (input.now?.() ?? new Date());
+    assertRuntimeCurrent();
     if (cleanupComplete) {
       const tombstone = terminalState === 'DELETED' ? 1 : 0;
-      const finalized = await input.database.runAsync(
-        `UPDATE evidence_metadata SET tombstone=?,sync_state=?,
-           payload_json=json_remove(payload_json,'$.cleanupKind','$.cleanupState','$.cleanupDueAt','$.cleanupUris','$.restoreSyncState'),updated_at=?
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
-        tombstone, terminalState, now.toISOString(), input.scope.companyId,
-        input.scope.principalId, input.scope.facilityId, row.local_id,
-      );
-      if (finalized.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      await input.database.withExclusiveTransactionAsync(async (transaction) => {
+        assertRuntimeCurrent();
+        const finalized = await transaction.runAsync(
+          `UPDATE evidence_metadata SET tombstone=?,sync_state=?,
+             payload_json=json_remove(payload_json,'$.cleanupKind','$.cleanupState','$.cleanupDueAt','$.cleanupUris','$.restoreSyncState'),updated_at=?
+           WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
+          tombstone, terminalState, now.toISOString(), input.scope.companyId,
+          input.scope.principalId, input.scope.facilityId, row.local_id,
+        );
+        assertRuntimeCurrent();
+        if (finalized.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      });
       quarantined += 1;
     } else {
-      await input.database.runAsync(
-        `UPDATE evidence_metadata SET sync_state='RETRYABLE',
-           payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
-        new Date(now.getTime() + 2_000).toISOString(), now.toISOString(), input.scope.companyId,
-        input.scope.principalId, input.scope.facilityId, row.local_id,
-      );
+      await input.database.withExclusiveTransactionAsync(async (transaction) => {
+        assertRuntimeCurrent();
+        const retried = await transaction.runAsync(
+          `UPDATE evidence_metadata SET sync_state='RETRYABLE',
+             payload_json=json_set(payload_json,'$.cleanupState','RETRYABLE','$.cleanupDueAt',?),updated_at=?
+           WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state IN ('STAGING','RETRYABLE')`,
+          new Date(now.getTime() + 2_000).toISOString(), now.toISOString(), input.scope.companyId,
+          input.scope.principalId, input.scope.facilityId, row.local_id,
+        );
+        assertRuntimeCurrent();
+        if (retried.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      });
       retryable += 1;
     }
   }
@@ -395,7 +415,12 @@ export async function discardOwnedReadyEvidence(input: Pick<EvidenceDependencies
   record: EvidenceRecord;
   reason: 'REPLACED' | 'CANCELLED';
   now?: () => Date;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<{ state: 'DELETED' | 'RETRYABLE' }> {
+  const assertRuntimeCurrent = () => {
+    if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  };
+  assertRuntimeCurrent();
   if (input.record.companyId !== input.scope.companyId
     || input.record.principalId !== input.scope.principalId
     || input.record.facilityId !== input.scope.facilityId
@@ -407,25 +432,35 @@ export async function discardOwnedReadyEvidence(input: Pick<EvidenceDependencies
   const now = input.now?.() ?? new Date();
   const file = input.files.committed(evidenceScopeId(input.scope), input.record.opaqueFileName);
   const outcome = deleteOwnedFile(file);
+  assertRuntimeCurrent();
   if (!outcome.absent) {
-    await input.database.runAsync(
-      `UPDATE evidence_metadata SET sync_state='RETRYABLE',
-         payload_json=json_set(payload_json,'$.cleanupKind','READY_DELETE','$.opaqueFileName',?,
-           '$.cleanupState','RETRYABLE','$.cleanupDueAt',?,'$.cleanupReason',?),updated_at=?
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
-      input.record.opaqueFileName, new Date(now.getTime() + 2_000).toISOString(),
-      `EVIDENCE_DELETE_${input.reason}`, now.toISOString(),
-      input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.record.localId,
-    );
+    await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertRuntimeCurrent();
+      const retried = await transaction.runAsync(
+        `UPDATE evidence_metadata SET sync_state='RETRYABLE',
+           payload_json=json_set(payload_json,'$.cleanupKind','READY_DELETE','$.opaqueFileName',?,
+             '$.cleanupState','RETRYABLE','$.cleanupDueAt',?,'$.cleanupReason',?),updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0 AND sync_state='LOCAL_DRAFT'`,
+        input.record.opaqueFileName, new Date(now.getTime() + 2_000).toISOString(),
+        `EVIDENCE_DELETE_${input.reason}`, now.toISOString(),
+        input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.record.localId,
+      );
+      assertRuntimeCurrent();
+      if (retried.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    });
     return { state: 'RETRYABLE' };
   }
-  const deleted = await input.database.runAsync(
-    `UPDATE evidence_metadata SET tombstone=1,sync_state='DELETED',
-       payload_json=json_set(payload_json,'$.cleanupState','DELETED','$.cleanupReason',?),updated_at=?
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
-    `EVIDENCE_DELETE_${input.reason}`, now.toISOString(), input.scope.companyId,
-    input.scope.principalId, input.scope.facilityId, input.record.localId,
-  );
-  if (deleted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    assertRuntimeCurrent();
+    const deleted = await transaction.runAsync(
+      `UPDATE evidence_metadata SET tombstone=1,sync_state='DELETED',
+         payload_json=json_set(payload_json,'$.cleanupState','DELETED','$.cleanupReason',?),updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0 AND sync_state='LOCAL_DRAFT'`,
+      `EVIDENCE_DELETE_${input.reason}`, now.toISOString(), input.scope.companyId,
+      input.scope.principalId, input.scope.facilityId, input.record.localId,
+    );
+    assertRuntimeCurrent();
+    if (deleted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  });
   return { state: 'DELETED' };
 }
