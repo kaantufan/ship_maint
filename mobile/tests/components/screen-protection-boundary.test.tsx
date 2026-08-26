@@ -3,6 +3,7 @@ import { AppState, Text, type AppStateStatus } from 'react-native';
 
 import { ScreenProtectionBoundary } from '@/components/ScreenProtectionBoundary';
 import i18n from '@/i18n';
+import { SCREEN_PROTECTION_ARM_TIMEOUT_MS, ScreenProtectionController } from '@/security/screenProtection';
 
 let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
 const remove = jest.fn();
@@ -37,10 +38,16 @@ test('withholds every child until native screen protection is armed', async () =
   expect(view.getByText('PRIVATE_RUNTIME')).toBeOnTheScreen();
 });
 
-test('fails closed with reviewed localized copy and no raw native error', async () => {
-  const arm = jest.fn(async () => { throw new Error('private native diagnostic'); });
+test('requires an app restart after a terminal native rejection without offering a false retry', async () => {
+  const preventScreenCaptureAsync = jest.fn(async () => {
+    throw new Error('private native diagnostic');
+  });
+  const protection = new ScreenProtectionController({
+    preventScreenCaptureAsync,
+    enableAppSwitcherProtectionAsync: jest.fn(async () => undefined),
+  }, 'android');
   const view = render(
-    <ScreenProtectionBoundary protection={{ arm }}>
+    <ScreenProtectionBoundary protection={protection}>
       <Text>{'PRIVATE_RUNTIME'}</Text>
     </ScreenProtectionBoundary>,
   );
@@ -48,7 +55,9 @@ test('fails closed with reviewed localized copy and no raw native error', async 
   await waitFor(() => expect(view.getByText('Screen protection unavailable')).toBeOnTheScreen());
   expect(view.queryByText('PRIVATE_RUNTIME')).toBeNull();
   expect(view.queryByText(/private native diagnostic/i)).toBeNull();
-  expect(view.getByTestId('screen-protection-retry').props.disabled).not.toBe(true);
+  expect(view.getByText(/close Neryth completely and reopen it/i)).toBeOnTheScreen();
+  expect(view.queryByTestId('screen-protection-retry')).toBeNull();
+  expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(1);
 });
 
 test('shields and hides the mounted tree in background until foreground rearm succeeds', async () => {
@@ -82,18 +91,32 @@ test('shields and hides the mounted tree in background until foreground rearm su
   expect(view.getByTestId('screen-protection-content')).toHaveProp('importantForAccessibility', 'auto');
 });
 
-test('offers one bounded retry action after a transient arm failure', async () => {
-  const arm = jest.fn()
-    .mockRejectedValueOnce(new Error('SCREEN_PROTECTION_UNAVAILABLE'))
-    .mockResolvedValueOnce(undefined);
-  const view = render(
-    <ScreenProtectionBoundary protection={{ arm }}>
-      <Text>{'PRIVATE_RUNTIME'}</Text>
-    </ScreenProtectionBoundary>,
-  );
-  await waitFor(() => expect(view.getByTestId('screen-protection-retry')).toBeOnTheScreen());
+test('offers one bounded retry that observes the same pending native flight after a timeout', async () => {
+  jest.useFakeTimers();
+  try {
+    let release!: () => void;
+    const nativeGate = new Promise<void>((resolve) => { release = resolve; });
+    const preventScreenCaptureAsync = jest.fn(async () => nativeGate);
+    const protection = new ScreenProtectionController({
+      preventScreenCaptureAsync,
+      enableAppSwitcherProtectionAsync: jest.fn(async () => undefined),
+    }, 'android');
+    const view = render(
+      <ScreenProtectionBoundary protection={protection}>
+        <Text>{'PRIVATE_RUNTIME'}</Text>
+      </ScreenProtectionBoundary>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(SCREEN_PROTECTION_ARM_TIMEOUT_MS); });
 
-  fireEvent.press(view.getByTestId('screen-protection-retry'));
-  await waitFor(() => expect(view.getByText('PRIVATE_RUNTIME')).toBeOnTheScreen());
-  expect(arm).toHaveBeenCalledTimes(2);
+    expect(view.getByText('Screen protection is taking longer than expected')).toBeOnTheScreen();
+    fireEvent.press(view.getByTestId('screen-protection-retry'));
+    expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(1);
+    await act(async () => { release(); });
+
+    expect(view.getByText('PRIVATE_RUNTIME')).toBeOnTheScreen();
+    expect(preventScreenCaptureAsync).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -9,10 +9,13 @@ const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePat
 test('pins the SDK 57 screen-capture module without adding capture-detection permissions', () => {
   const pkg = require(path.join(mobileRoot, 'package.json'));
   const app = require(path.join(mobileRoot, 'app.json')).expo;
+  const dependencyManifest = read('node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml');
 
   assert.equal(pkg.dependencies['expo-screen-capture'], '~57.0.2');
   assert.deepEqual(app.android.permissions, []);
   assert.ok(app.android.blockedPermissions.includes('android.permission.READ_MEDIA_IMAGES'));
+  assert.match(dependencyManifest, /android\.permission\.DETECT_SCREEN_CAPTURE/);
+  assert.ok(app.android.blockedPermissions.includes('android.permission.DETECT_SCREEN_CAPTURE'));
   assert.ok(!app.plugins.some((entry) => (Array.isArray(entry) ? entry[0] : entry) === 'expo-screen-capture'));
 });
 
@@ -54,8 +57,9 @@ test('ships reviewed screen-protection guidance in every supported locale', () =
     assert.equal(typeof copy?.armingDescription, 'string', file);
     assert.equal(typeof copy?.failureTitle, 'string', file);
     assert.equal(typeof copy?.failureDescription, 'string', file);
+    assert.equal(typeof copy?.timeoutTitle, 'string', file);
+    assert.equal(typeof copy?.timeoutDescription, 'string', file);
     assert.equal(typeof copy?.retry, 'string', file);
-    assert.equal(typeof copy?.retrying, 'string', file);
     assert.ok(Object.values(copy).every((value) => typeof value === 'string' && value.trim().length > 0), file);
   }
 });

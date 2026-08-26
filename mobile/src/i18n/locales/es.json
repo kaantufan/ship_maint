@@ -9,9 +9,10 @@
     "armingTitle": "Protegiendo esta pantalla",
     "armingDescription": "Neryth está activando la protección del dispositivo antes de abrir datos de cuenta o mantenimiento.",
     "failureTitle": "Protección de pantalla no disponible",
-    "failureDescription": "Neryth mantuvo cerrado el espacio de trabajo porque no pudo confirmar la protección del dispositivo. Inténtalo de nuevo; si continúa, cierra y vuelve a abrir la aplicación.",
-    "retry": "Reintentar la protección de pantalla",
-    "retrying": "Reintentando la protección de pantalla"
+    "failureDescription": "Neryth mantuvo cerrado el espacio de trabajo porque no pudo confirmar la protección del dispositivo. Cierra Neryth por completo y vuelve a abrirlo antes de continuar.",
+    "timeoutTitle": "La protección de pantalla tarda más de lo esperado",
+    "timeoutDescription": "El espacio de trabajo permanece cerrado mientras finaliza la misma solicitud de protección. Vuelve a intentar esa solicitud sin abrir datos de la cuenta.",
+    "retry": "Reintentar la protección de pantalla"
   },
   "navigation": {
     "myWork": "Mi trabajo",

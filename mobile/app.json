@@ -94,6 +94,7 @@
         "android.permission.READ_CONTACTS",
         "android.permission.WRITE_CONTACTS",
         "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.DETECT_SCREEN_CAPTURE",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.VIBRATE",
         "com.google.android.gms.permission.AD_ID"

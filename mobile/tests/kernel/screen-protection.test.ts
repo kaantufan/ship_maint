@@ -1,6 +1,7 @@
 import {
   SCREEN_PROTECTION_ARM_TIMEOUT_MS,
   ScreenProtectionController,
+  screenProtectionRecoveryFor,
   type ScreenProtectionNative,
 } from '@/security/screenProtection';
 
@@ -46,10 +47,12 @@ describe('root screen protection controller', () => {
     });
     const protection = new ScreenProtectionController(native, 'ios');
 
-    const first = protection.arm();
-    const firstRejection = expect(first).rejects.toThrow('SCREEN_PROTECTION_UNAVAILABLE');
+    const first = protection.arm().catch((error: unknown) => error);
     await jest.advanceTimersByTimeAsync(SCREEN_PROTECTION_ARM_TIMEOUT_MS);
-    await firstRejection;
+    const timeoutError = await first;
+    expect(timeoutError).toBeInstanceOf(Error);
+    expect((timeoutError as Error).message).toBe('SCREEN_PROTECTION_UNAVAILABLE');
+    expect(screenProtectionRecoveryFor(timeoutError)).toBe('RETRYABLE_TIMEOUT');
 
     const retry = protection.arm();
     expect(native.preventScreenCaptureAsync).toHaveBeenCalledTimes(1);
@@ -72,8 +75,10 @@ describe('root screen protection controller', () => {
     expect(firstError).toBeInstanceOf(Error);
     expect((firstError as Error).message).toBe('SCREEN_PROTECTION_UNAVAILABLE');
     expect((firstError as Error).message).not.toContain('private native diagnostic');
+    expect(screenProtectionRecoveryFor(firstError)).toBe('RESTART_REQUIRED');
 
-    await expect(protection.arm()).rejects.toThrow('SCREEN_PROTECTION_UNAVAILABLE');
+    const retryError = await protection.arm().catch((error: unknown) => error);
+    expect(screenProtectionRecoveryFor(retryError)).toBe('RESTART_REQUIRED');
     expect(native.preventScreenCaptureAsync).toHaveBeenCalledTimes(1);
     expect(enableAppSwitcherProtectionAsync).toHaveBeenCalledTimes(1);
   });

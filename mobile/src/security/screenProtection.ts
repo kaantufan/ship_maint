@@ -15,22 +15,32 @@ export interface ScreenProtectionArm {
 }
 
 type ScreenProtectionPlatform = 'android' | 'ios';
+export type ScreenProtectionRecovery = 'RESTART_REQUIRED' | 'RETRYABLE_TIMEOUT';
 type ScreenCaptureModule = typeof import('expo-screen-capture');
 
 let moduleFlight: Promise<ScreenCaptureModule> | null = null;
+const recoveryByError = new WeakMap<Error, ScreenProtectionRecovery>();
 
 function loadScreenCaptureModule(): Promise<ScreenCaptureModule> {
   if (!moduleFlight) moduleFlight = import('expo-screen-capture');
   return moduleFlight;
 }
 
-function unavailable(): Error {
-  return new Error(SCREEN_PROTECTION_ERROR);
+function unavailable(recovery: ScreenProtectionRecovery): Error {
+  const error = new Error(SCREEN_PROTECTION_ERROR);
+  recoveryByError.set(error, recovery);
+  return error;
+}
+
+export function screenProtectionRecoveryFor(error: unknown): ScreenProtectionRecovery {
+  return error instanceof Error
+    ? recoveryByError.get(error) ?? 'RESTART_REQUIRED'
+    : 'RESTART_REQUIRED';
 }
 
 function bounded(flight: Promise<void>, timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(unavailable()), timeoutMs);
+    const timeout = setTimeout(() => reject(unavailable('RETRYABLE_TIMEOUT')), timeoutMs);
     flight.then(
       () => {
         clearTimeout(timeout);
@@ -38,7 +48,7 @@ function bounded(flight: Promise<void>, timeoutMs: number): Promise<void> {
       },
       () => {
         clearTimeout(timeout);
-        reject(unavailable());
+        reject(unavailable('RESTART_REQUIRED'));
       },
     );
   });
@@ -58,14 +68,14 @@ export class ScreenProtectionController implements ScreenProtectionArm {
   }
 
   arm(): Promise<void> {
-    if (this.terminalFailure) return Promise.reject(unavailable());
+    if (this.terminalFailure) return Promise.reject(unavailable('RESTART_REQUIRED'));
     if (this.captureArmed && this.switcherArmed) return Promise.resolve();
 
     if (!this.armFlight) {
       const flight = this.armMissingSteps()
         .catch(() => {
           this.terminalFailure = true;
-          throw unavailable();
+          throw unavailable('RESTART_REQUIRED');
         })
         .finally(() => {
           if (this.armFlight === flight) this.armFlight = null;

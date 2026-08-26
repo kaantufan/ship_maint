@@ -9,9 +9,10 @@
     "armingTitle": "이 화면을 보호하는 중",
     "armingDescription": "Neryth가 계정 또는 유지보수 데이터를 열기 전에 기기 수준 보호를 활성화하고 있습니다.",
     "failureTitle": "화면 보호를 사용할 수 없음",
-    "failureDescription": "기기 화면 보호를 확인할 수 없어 Neryth가 작업 공간을 닫힌 상태로 유지했습니다. 다시 시도하고, 문제가 계속되면 앱을 닫았다가 다시 여세요.",
-    "retry": "화면 보호 다시 시도",
-    "retrying": "화면 보호를 다시 시도하는 중"
+    "failureDescription": "기기 화면 보호를 확인할 수 없어 Neryth가 작업 공간을 닫힌 상태로 유지했습니다. 계속하기 전에 Neryth를 완전히 종료한 후 다시 여세요.",
+    "timeoutTitle": "화면 보호가 예상보다 오래 걸리고 있음",
+    "timeoutDescription": "동일한 기기 보호 요청이 완료되는 동안 작업 공간은 닫힌 상태로 유지됩니다. 계정 데이터를 열지 않고 이 요청을 다시 시도하세요.",
+    "retry": "화면 보호 다시 시도"
   },
   "navigation": {
     "myWork": "내 작업",

@@ -9,9 +9,10 @@
     "armingTitle": "Protecting this screen",
     "armingDescription": "Neryth is enabling device-level protection before opening any account or maintenance data.",
     "failureTitle": "Screen protection unavailable",
-    "failureDescription": "Neryth kept your workspace closed because device screen protection could not be confirmed. Try again; if this continues, close and reopen the app.",
-    "retry": "Try screen protection again",
-    "retrying": "Retrying screen protection"
+    "failureDescription": "Neryth kept your workspace closed because device screen protection could not be confirmed. Close Neryth completely and reopen it before continuing.",
+    "timeoutTitle": "Screen protection is taking longer than expected",
+    "timeoutDescription": "Your workspace remains closed while the same device protection request finishes. Try that request again without opening any account data.",
+    "retry": "Try screen protection again"
   },
   "navigation": {
     "myWork": "My Work",

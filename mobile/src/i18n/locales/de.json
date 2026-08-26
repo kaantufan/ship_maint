@@ -9,9 +9,10 @@
     "armingTitle": "Dieser Bildschirm wird geschützt",
     "armingDescription": "Neryth aktiviert den Schutz auf Geräteebene, bevor Konto- oder Wartungsdaten geöffnet werden.",
     "failureTitle": "Bildschirmschutz nicht verfügbar",
-    "failureDescription": "Neryth hat den Arbeitsbereich geschlossen gehalten, weil der Geräteschutz nicht bestätigt werden konnte. Versuchen Sie es erneut; schließen und öffnen Sie die App, falls das Problem fortbesteht.",
-    "retry": "Bildschirmschutz erneut versuchen",
-    "retrying": "Bildschirmschutz wird erneut versucht"
+    "failureDescription": "Neryth hat den Arbeitsbereich geschlossen gehalten, weil der Geräteschutz nicht bestätigt werden konnte. Schließen Sie Neryth vollständig und öffnen Sie die App erneut, bevor Sie fortfahren.",
+    "timeoutTitle": "Der Bildschirmschutz dauert länger als erwartet",
+    "timeoutDescription": "Ihr Arbeitsbereich bleibt geschlossen, während dieselbe Schutzanfrage abgeschlossen wird. Versuchen Sie diese Anfrage erneut, ohne Kontodaten zu öffnen.",
+    "retry": "Bildschirmschutz erneut versuchen"
   },
   "navigation": {
     "myWork": "Meine Arbeit",

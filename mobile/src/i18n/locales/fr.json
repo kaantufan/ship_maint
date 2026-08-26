@@ -9,9 +9,10 @@
     "armingTitle": "Protection de cet écran",
     "armingDescription": "Neryth active la protection de l’appareil avant d’ouvrir les données du compte ou de maintenance.",
     "failureTitle": "Protection d’écran indisponible",
-    "failureDescription": "Neryth a gardé l’espace de travail fermé, car la protection de l’appareil n’a pas pu être confirmée. Réessayez ; si le problème persiste, fermez puis rouvrez l’application.",
-    "retry": "Réessayer la protection d’écran",
-    "retrying": "Nouvel essai de la protection d’écran"
+    "failureDescription": "Neryth a gardé l’espace de travail fermé, car la protection de l’appareil n’a pas pu être confirmée. Fermez complètement Neryth puis rouvrez l’application avant de continuer.",
+    "timeoutTitle": "La protection d’écran prend plus de temps que prévu",
+    "timeoutDescription": "L’espace de travail reste fermé pendant que la même demande de protection se termine. Réessayez cette demande sans ouvrir de données du compte.",
+    "retry": "Réessayer la protection d’écran"
   },
   "navigation": {
     "myWork": "Mon travail",

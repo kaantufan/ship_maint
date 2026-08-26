@@ -9,9 +9,10 @@
     "armingTitle": "正在保护此屏幕",
     "armingDescription": "Neryth 正在启用设备级保护，然后才会打开账户或维护数据。",
     "failureTitle": "屏幕保护不可用",
-    "failureDescription": "由于无法确认设备屏幕保护，Neryth 已保持工作区关闭。请重试；如果问题仍然存在，请关闭并重新打开应用。",
-    "retry": "重新尝试屏幕保护",
-    "retrying": "正在重新尝试屏幕保护"
+    "failureDescription": "由于无法确认设备屏幕保护，Neryth 已保持工作区关闭。请先完全关闭 Neryth 并重新打开，然后再继续。",
+    "timeoutTitle": "屏幕保护所需时间超出预期",
+    "timeoutDescription": "在同一设备保护请求完成期间，工作区会保持关闭。请在不打开账户数据的情况下重试该请求。",
+    "retry": "重新尝试屏幕保护"
   },
   "navigation": {
     "myWork": "我的工作",

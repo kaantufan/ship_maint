@@ -7,11 +7,12 @@ import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import {
   productionScreenProtection,
+  screenProtectionRecoveryFor,
   type ScreenProtectionArm,
 } from '@/security/screenProtection';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
 
-type ProtectionState = 'ARMING' | 'FAILED' | 'READY';
+type ProtectionState = 'ARMING' | 'FAILED_RETRYABLE' | 'FAILED_TERMINAL' | 'READY';
 
 export function ScreenProtectionBoundary({
   children,
@@ -37,9 +38,11 @@ export function ScreenProtectionBoundary({
         setProtectionState('READY');
         setShielded(false);
       },
-      () => {
+      (error) => {
         if (!mounted.current || generation !== armGeneration.current || appState.current !== 'active') return;
-        setProtectionState('FAILED');
+        setProtectionState(screenProtectionRecoveryFor(error) === 'RETRYABLE_TIMEOUT'
+          ? 'FAILED_RETRYABLE'
+          : 'FAILED_TERMINAL');
         setShielded(true);
       },
     );
@@ -66,7 +69,8 @@ export function ScreenProtectionBoundary({
   }, [arm]);
 
   if (!childrenMounted) {
-    const failed = protectionState === 'FAILED';
+    const retryable = protectionState === 'FAILED_RETRYABLE';
+    const failed = retryable || protectionState === 'FAILED_TERMINAL';
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.background }]}>
         <View style={[styles.statusCard, { backgroundColor: palette.surface, borderColor: failed ? palette.critical : palette.border }]}>
@@ -75,12 +79,16 @@ export function ScreenProtectionBoundary({
             maxFontSizeMultiplier={tokens.type.maximumScale}
             style={[styles.title, { color: palette.text }]}
           >
-            {t(failed ? 'screenProtection.failureTitle' : 'screenProtection.armingTitle')}
+            {t(retryable
+              ? 'screenProtection.timeoutTitle'
+              : failed ? 'screenProtection.failureTitle' : 'screenProtection.armingTitle')}
           </AccountStateFocusHeading>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
-            {t(failed ? 'screenProtection.failureDescription' : 'screenProtection.armingDescription')}
+            {t(retryable
+              ? 'screenProtection.timeoutDescription'
+              : failed ? 'screenProtection.failureDescription' : 'screenProtection.armingDescription')}
           </Text>
-          {failed ? (
+          {retryable ? (
             <Pressable
               accessibilityRole="button"
               onPress={arm}

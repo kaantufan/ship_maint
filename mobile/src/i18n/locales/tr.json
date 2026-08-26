@@ -9,9 +9,10 @@
     "armingTitle": "Bu ekran korunuyor",
     "armingDescription": "Neryth, hesap veya bakım verilerini açmadan önce cihaz düzeyindeki korumayı etkinleştiriyor.",
     "failureTitle": "Ekran koruması kullanılamıyor",
-    "failureDescription": "Cihaz ekran koruması doğrulanamadığı için Neryth çalışma alanını kapalı tuttu. Tekrar dene; sorun sürerse uygulamayı kapatıp yeniden aç.",
-    "retry": "Ekran korumasını yeniden dene",
-    "retrying": "Ekran koruması yeniden deneniyor"
+    "failureDescription": "Cihaz ekran koruması doğrulanamadığı için Neryth çalışma alanını kapalı tuttu. Devam etmeden önce Neryth'i tamamen kapatıp yeniden aç.",
+    "timeoutTitle": "Ekran koruması beklenenden uzun sürüyor",
+    "timeoutDescription": "Aynı cihaz koruma isteği tamamlanırken çalışma alanın kapalı kalır. Hiçbir hesap verisini açmadan bu isteği yeniden dene.",
+    "retry": "Ekran korumasını yeniden dene"
   },
   "navigation": {
     "myWork": "İşlerim",
