@@ -52,6 +52,7 @@ export async function sealQueuedBatch(input: {
     }
   };
   assertRuntimeCurrent();
+  if (input.protocolVersion !== 2) throw new Error('MOBILE_PROTOCOL_DRAIN_ONLY');
   if (input.offlineLeaseToken !== input.authorization.leaseToken) throw new Error('OFFLINE_LEASE_TOKEN_MISMATCH');
   if (input.operations.length < 1 || input.operations.length > MOBILE_MAX_BATCH_OPERATIONS) throw new Error('BATCH_SIZE_INVALID');
   const batchId = Crypto.randomUUID();

@@ -13,14 +13,21 @@ export const MOBILE_SCHEMA_VERSION = 1;
 export const MOBILE_RETRY_BASE_MS = 2_000;
 export const MOBILE_RETRY_MAX_MS = 5 * 60 * 1_000;
 
+export type MobileProtocolPolicy = 'CURRENT' | 'DRAIN_ONLY' | 'UNSUPPORTED';
+
 export { mobileExpectedEntityType };
 
 type JsonValue = CanonicalJsonValue;
 
+export function mobileProtocolPolicy(version: number): MobileProtocolPolicy {
+    if (!Number.isInteger(version)) return 'UNSUPPORTED';
+    if (version === MOBILE_CURRENT_PROTOCOL_VERSION) return 'CURRENT';
+    if (version === MOBILE_MINIMUM_PROTOCOL_VERSION) return 'DRAIN_ONLY';
+    return 'UNSUPPORTED';
+}
+
 export function assertSupportedMobileProtocol(version: number): void {
-    if (!Number.isInteger(version)
-        || version < MOBILE_MINIMUM_PROTOCOL_VERSION
-        || version > MOBILE_CURRENT_PROTOCOL_VERSION) {
+    if (mobileProtocolPolicy(version) === 'UNSUPPORTED') {
         throw new MobileApiError(
             426,
             'MOBILE_PROTOCOL_UNSUPPORTED',

@@ -290,8 +290,10 @@ describe('mobile API schema boundary', () => {
     } as unknown as Response));
     const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
     const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
-    await expect(client.submitBatchWire(JSON.stringify(v1Batch))).resolves.toMatchObject({ protocolVersion: 1 });
+    const exactDurableWire = `  ${JSON.stringify(v1Batch)}\n`;
+    await expect(client.submitBatchWire(exactDurableWire)).resolves.toMatchObject({ protocolVersion: 1 });
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('x-neryth-mobile-protocol-version')).toBe('1');
+    expect(fetcher.mock.calls[0]?.[1]?.body).toBe(exactDurableWire);
   });
 
   it('sends a strict recovery command to the operation-scoped endpoint and parses terminal truth', async () => {

@@ -10,7 +10,7 @@ import { mobileAuthorizationService } from '../services/mobileAuthorizationServi
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
-import { MobileApiError, type MobileAuthContext } from '../services/mobileAuthService';
+import { mobileAuthService, MobileApiError, type MobileAuthContext } from '../services/mobileAuthService';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -277,7 +277,9 @@ describe('mobile route contract', () => {
         expect(snapshot).not.toHaveBeenCalled();
     });
 
-    it('requires canonical protocol v2 before every public or authenticated mobile route', async () => {
+    it('lets supported v1 and v2 requests reach the route while rejecting missing or unsupported versions', async () => {
+        const discoverWorkspace = vi.spyOn(mobileAuthService, 'discoverWorkspace')
+            .mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthService.discoverWorkspace>>);
         const app = express();
         app.use(express.json());
         app.use('/api/v1/mobile', router);
@@ -288,7 +290,20 @@ describe('mobile route contract', () => {
         if (!address || typeof address === 'string') throw new Error('test server failed');
         const url = `http://127.0.0.1:${address.port}/api/v1/mobile/auth/workspace`;
 
-        for (const header of [undefined, '1', '3', 'invalid']) {
+        for (const header of ['1', '2']) {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-neryth-mobile-protocol-version': header,
+                },
+                body: JSON.stringify({ workspace: 'fleet.example.com' }),
+            });
+            expect(response.status).toBe(200);
+        }
+        expect(discoverWorkspace).toHaveBeenCalledTimes(2);
+
+        for (const header of [undefined, '0', '3', 'invalid']) {
             const response = await fetch(url, {
                 method: 'POST',
                 headers: {
@@ -300,6 +315,7 @@ describe('mobile route contract', () => {
             expect(response.status).toBe(426);
             expect(await response.json()).toMatchObject({ error: { code: 'MOBILE_PROTOCOL_UNSUPPORTED' } });
         }
+        expect(discoverWorkspace).toHaveBeenCalledTimes(2);
     });
 
     it('adapts the facility-scoped My Work snapshot and opaque cursor to the existing durable change service', async () => {
@@ -455,14 +471,14 @@ describe('mobile route contract', () => {
         expect(accepted.statusCode).toBe(201);
         expect(init).toHaveBeenCalledTimes(1);
 
-        for (const { header, body } of [
-            { header: undefined, body: attachmentInitRequest(2) },
-            { header: 'invalid', body: attachmentInitRequest(2) },
-            { header: '1', body: attachmentInitRequest(1) },
-            { header: '3', body: attachmentInitRequest(2) },
-            { header: '2', body: attachmentInitRequest(1) },
-            { header: '2', body: attachmentInitRequest(3) },
-            { header: ['2'], body: attachmentInitRequest(2) },
+        for (const { header, body, code } of [
+            { header: undefined, body: attachmentInitRequest(2), code: 'MOBILE_PROTOCOL_UNSUPPORTED' },
+            { header: 'invalid', body: attachmentInitRequest(2), code: 'MOBILE_PROTOCOL_UNSUPPORTED' },
+            { header: '1', body: attachmentInitRequest(1), code: 'MOBILE_PROTOCOL_UPGRADE_REQUIRED' },
+            { header: '3', body: attachmentInitRequest(2), code: 'MOBILE_PROTOCOL_UNSUPPORTED' },
+            { header: '2', body: attachmentInitRequest(1), code: 'MOBILE_PROTOCOL_UNSUPPORTED' },
+            { header: '2', body: attachmentInitRequest(3), code: 'MOBILE_PROTOCOL_UNSUPPORTED' },
+            { header: ['2'], body: attachmentInitRequest(2), code: 'MOBILE_PROTOCOL_UNSUPPORTED' },
         ]) {
             const res = response();
             await handler({
@@ -471,9 +487,58 @@ describe('mobile route contract', () => {
                 mobileAuth: auth,
             }, res);
             expect(res.statusCode).toBe(426);
-            expect(errorCode(res)).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+            expect(errorCode(res)).toBe(code);
         }
         expect(init).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects protocol-v1 attachment completion and cancellation before provider or durable work', async () => {
+        const attachmentId = '77777777-7777-4777-8777-777777777777';
+        const auth = mobileAuth();
+        const complete = vi.spyOn(mobileAttachmentService, 'complete')
+            .mockResolvedValue({} as Awaited<ReturnType<typeof mobileAttachmentService.complete>>);
+        const cancel = vi.spyOn(mobileAttachmentService, 'cancel')
+            .mockResolvedValue({} as Awaited<ReturnType<typeof mobileAttachmentService.cancel>>);
+
+        const completeResponse = response();
+        await getHandler('post', '/attachments/:attachmentId/complete')({
+            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            params: { attachmentId },
+            body: { attachmentId, uploadId: 'upload-1', parts: [{ partNumber: 1, etag: 'etag-1' }] },
+            mobileAuth: auth,
+        }, completeResponse);
+        expect(completeResponse.statusCode).toBe(426);
+        expect(errorCode(completeResponse)).toBe('MOBILE_PROTOCOL_UPGRADE_REQUIRED');
+
+        const cancelResponse = response();
+        await getHandler('delete', '/attachments/:attachmentId')({
+            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            params: { attachmentId },
+            mobileAuth: auth,
+        }, cancelResponse);
+        expect(cancelResponse.statusCode).toBe(426);
+        expect(errorCode(cancelResponse)).toBe('MOBILE_PROTOCOL_UPGRADE_REQUIRED');
+        expect(complete).not.toHaveBeenCalled();
+        expect(cancel).not.toHaveBeenCalled();
+
+        const completeV2 = response();
+        await getHandler('post', '/attachments/:attachmentId/complete')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            params: { attachmentId },
+            body: { attachmentId, uploadId: 'upload-1', parts: [{ partNumber: 1, etag: 'etag-1' }] },
+            mobileAuth: auth,
+        }, completeV2);
+        expect(completeV2.statusCode).toBe(200);
+
+        const cancelV2 = response();
+        await getHandler('delete', '/attachments/:attachmentId')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            params: { attachmentId },
+            mobileAuth: auth,
+        }, cancelV2);
+        expect(cancelV2.statusCode).toBe(200);
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(cancel).toHaveBeenCalledTimes(1);
     });
 
     it('strictly validates poll protocol headers and passes the expected version to the ownership-scoped service read', async () => {

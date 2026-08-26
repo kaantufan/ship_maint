@@ -240,6 +240,25 @@ function changesDatabase(options: {
 }
 
 describe('mobile durable-sync batch acceptance', () => {
+    it('accepts and replays a signed protocol-v1 durable batch without upgrading its receipt version', async () => {
+        const fixture = buildBatch(1);
+        const state = database(fixture.publicKey);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        const accepted = await service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' });
+        const replayed = await service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' });
+
+        expect(accepted).toMatchObject({ protocolVersion: 1, batchId: ids.batch, replayed: false });
+        expect(replayed).toMatchObject({ protocolVersion: 1, batchId: ids.batch, replayed: true });
+        expect(state.batches).toHaveLength(1);
+        expect(state.batches[0]?.protocolVersion).toBe(1);
+    });
+
     it('writes a complete signed ledger atomically and returns the original receipt on retry', async () => {
         const fixture = buildBatch();
         const state = database(fixture.publicKey);
@@ -309,6 +328,43 @@ describe('mobile durable-sync batch acceptance', () => {
 });
 
 describe('mobile durable-sync reads', () => {
+    it('polls an ownership-scoped protocol-v1 durable batch without upgrading its receipt version', async () => {
+        const stored = {
+            id: ids.batch,
+            userId: ids.user,
+            deviceId: ids.device,
+            protocolVersion: 1,
+            status: 'COMPLETED',
+            operationOrder: [ids.operation],
+        };
+        const operationRow = {
+            id: '00000000-0000-4000-8000-000000000030',
+            opId: ids.operation,
+            status: 'REJECTED',
+            serverVersion: null,
+            retryAfterSeconds: null,
+            errorCode: 'MOBILE_OPERATION_REJECTED',
+            errorMessage: null,
+            processedAt: NOW,
+            createdAt: NOW,
+        };
+        const fixture = buildBatch(1);
+        const service = createMobileSyncService({
+            tenantDb: () => ({
+                mobileSyncBatch: { findFirst: vi.fn().mockResolvedValue(stored) },
+                mobileSyncOperation: { findMany: vi.fn().mockResolvedValue([operationRow]) },
+            }) as never,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.getBatch(context(), ids.batch, 1)).resolves.toMatchObject({
+            protocolVersion: 1,
+            operations: [{ protocolVersion: 1, opId: ids.operation }],
+        });
+    });
+
     it('returns an ordered durable batch, normalizes processing and wakes incomplete work', async () => {
         const wakeBatch = vi.fn().mockRejectedValue(new Error('best-effort wake'));
         const stored = {

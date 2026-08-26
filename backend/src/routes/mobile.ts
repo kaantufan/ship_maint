@@ -35,6 +35,7 @@ import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     assertMatchingMobileProtocol,
     assertSupportedMobileProtocol,
+    mobileProtocolPolicy,
 } from '../services/mobileSyncProtocol';
 
 const router = Router();
@@ -78,7 +79,13 @@ function requiredAttachmentProtocolVersion(req: Request): number {
         assertSupportedMobileProtocol(Number.NaN);
     }
     const version = requestedMobileProtocolVersion(req);
-    assertMatchingMobileProtocol(MOBILE_CURRENT_PROTOCOL_VERSION, version);
+    if (mobileProtocolPolicy(version) !== 'CURRENT') {
+        throw new MobileApiError(
+            426,
+            'MOBILE_PROTOCOL_UPGRADE_REQUIRED',
+            `Mobile attachments require protocol version ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
+        );
+    }
     return version;
 }
 
@@ -107,7 +114,7 @@ function route(handler: (req: Request, res: Response) => Promise<void>) {
 
 router.use((req, res, next) => {
     try {
-        assertMatchingMobileProtocol(MOBILE_CURRENT_PROTOCOL_VERSION, requestedMobileProtocolVersion(req));
+        requestedMobileProtocolVersion(req);
         next();
     } catch (error) {
         if (error instanceof MobileApiError) {
@@ -346,6 +353,7 @@ router.post('/attachments/init', authenticateMobile, route(async (req, res) => {
 }));
 
 router.post('/attachments/:attachmentId/complete', authenticateMobile, route(async (req, res) => {
+    requiredAttachmentProtocolVersion(req);
     const attachmentId = requiredUuid(req.params.attachmentId, 'MOBILE_ATTACHMENT_INVALID', 'Attachment ID is invalid');
     const parsed = MobileAttachmentCompleteRequestSchema.safeParse(req.body);
     if (!parsed.success || parsed.data.attachmentId !== attachmentId) {
@@ -355,6 +363,7 @@ router.post('/attachments/:attachmentId/complete', authenticateMobile, route(asy
 }));
 
 router.delete('/attachments/:attachmentId', authenticateMobile, route(async (req, res) => {
+    requiredAttachmentProtocolVersion(req);
     const attachmentId = requiredUuid(req.params.attachmentId, 'MOBILE_ATTACHMENT_INVALID', 'Attachment ID is invalid');
     res.json(await mobileAttachmentService.cancel(req.mobileAuth!, attachmentId));
 }));

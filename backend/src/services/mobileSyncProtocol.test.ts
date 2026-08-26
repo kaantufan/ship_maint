@@ -7,6 +7,7 @@ import {
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
     fullJitterRetryDelayMs,
+    mobileProtocolPolicy,
     mobileExpectedEntityType,
     mobileOperationSigningBytes,
     orderMobileOperationsForExecution,
@@ -24,8 +25,13 @@ const USER_ID = '00000000-0000-4000-8000-000000000002';
 const FACILITY_ID = '00000000-0000-4000-8000-000000000003';
 
 describe('mobile sync protocol primitives', () => {
-    it('supports only protocol N and N-1', () => {
+    it('classifies protocol N as current, N-1 as drain-only and every other version as unsupported', () => {
         expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
+        expect(mobileProtocolPolicy(MOBILE_CURRENT_PROTOCOL_VERSION)).toBe('CURRENT');
+        expect(mobileProtocolPolicy(MOBILE_MINIMUM_PROTOCOL_VERSION)).toBe('DRAIN_ONLY');
+        expect(mobileProtocolPolicy(MOBILE_MINIMUM_PROTOCOL_VERSION - 1)).toBe('UNSUPPORTED');
+        expect(mobileProtocolPolicy(MOBILE_CURRENT_PROTOCOL_VERSION + 1)).toBe('UNSUPPORTED');
+        expect(mobileProtocolPolicy(1.5)).toBe('UNSUPPORTED');
         expect(() => assertSupportedMobileProtocol(MOBILE_CURRENT_PROTOCOL_VERSION)).not.toThrow();
         expect(() => assertSupportedMobileProtocol(MOBILE_MINIMUM_PROTOCOL_VERSION)).not.toThrow();
         expect(() => assertSupportedMobileProtocol(MOBILE_MINIMUM_PROTOCOL_VERSION - 1)).toThrowError(/unsupported/i);

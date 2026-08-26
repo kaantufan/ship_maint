@@ -10,6 +10,7 @@ import {
 } from '@/sync/authorization';
 import { MobileSyncEngine, fullJitterDelay } from '@/sync/engine';
 import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
+import { computeUtf8Sha256 } from '@/security/deviceSigning';
 import type { SqlDatabase } from '@/db/types';
 
 class RecordingDatabase implements SqlDatabase {
@@ -228,6 +229,34 @@ describe('offline authorization and durable sync', () => {
     expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch'))).toBe(true);
   });
 
+  it('refuses to create or sign a new drain-only protocol-v1 journal batch', async () => {
+    const database = new RecordingDatabase();
+    const signOperation = jest.fn(() => 'A'.repeat(86));
+    const signer = { signOperation } as never;
+    await expect(sealQueuedBatch({
+      database,
+      signer,
+      protocolVersion: 1,
+      schemaVersion: 1,
+      ...ids,
+      authzVersion: 7,
+      offlineLeaseToken: 'signed-lease',
+      authorization: authorization(),
+      operations: [{
+        opId: ids.opId,
+        operationType: 'WORK_ORDER_START',
+        entityType: 'WorkOrder',
+        entityId: ids.entityId,
+        baseVersion: '1',
+        payload: {},
+        dependencyIds: [],
+        clientTimestamp: '2026-08-05T00:00:00.000Z',
+      }],
+    })).rejects.toThrow('MOBILE_PROTOCOL_DRAIN_ONLY');
+    expect(signOperation).not.toHaveBeenCalled();
+    expect(database.runs).toHaveLength(0);
+  });
+
   it('orders a dependency parent before its child even when drafts arrive reversed', async () => {
     const database = new RecordingDatabase();
     const parent = ids.opId;
@@ -386,6 +415,65 @@ describe('offline authorization and durable sync', () => {
     await Promise.allSettled(batches.map((batch) => engine.kick(batch.batchId)));
     expect(api.submitBatchWire).toHaveBeenCalledTimes(2);
     expect(new Set(api.submitBatchWire.mock.calls.map(([wire]) => wire))).toEqual(new Set(wireRows.map(({ params }) => params[3])));
+  });
+
+  it('submits the exact persisted protocol-v1 wire without mutation or resealing', async () => {
+    const database = new RecordingDatabase();
+    await sealQueuedBatch({
+      database, signer: { signOperation: () => 'A'.repeat(86) } as never,
+      protocolVersion: 2, schemaVersion: 1, ...ids, authzVersion: 7, offlineLeaseToken: 'signed-lease',
+      authorization: authorization(),
+      operations: [{ opId: ids.opId, operationType: 'WORK_ORDER_START', entityType: 'WorkOrder', entityId: ids.entityId, baseVersion: '1', payload: {}, dependencyIds: [], clientTimestamp: '2026-08-05T00:00:00.000Z' }],
+    });
+    const wire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!;
+    const exactV1Wire = `  ${(wire.params[3] as string).replaceAll('"protocolVersion":2', '"protocolVersion":1')}\n`;
+    database.first = (sql) => sql.includes('FROM sync_batch_wire') ? {
+      wire_batch_json: exactV1Wire,
+      wire_sha256: computeUtf8Sha256(exactV1Wire),
+      operation_order_json: wire.params[2],
+      client_timestamp: wire.params[1],
+      state: 'QUEUED',
+      attempt_count: 0,
+      retry_at: null,
+    } : null;
+    const transportLoss = new MobileTransportError();
+    const api = { submitBatchWire: jest.fn().mockRejectedValue(transportLoss) };
+    const v1Authorization = authorization({
+      principal: { ...principal, protocolVersion: 1 },
+      lease: { ...lease, protocolVersion: 1 },
+    });
+
+    await expect(new MobileSyncEngine(database, api as never, () => v1Authorization).kick(wire.params[0]))
+      .rejects.toBe(transportLoss);
+    expect(api.submitBatchWire).toHaveBeenCalledWith(exactV1Wire);
+  });
+
+  it('polls an accepted protocol-v1 durable batch using its stored version without resubmission', async () => {
+    const database = new RecordingDatabase();
+    await sealQueuedBatch({
+      database, signer: { signOperation: () => 'A'.repeat(86) } as never,
+      protocolVersion: 2, schemaVersion: 1, ...ids, authzVersion: 7, offlineLeaseToken: 'signed-lease',
+      authorization: authorization(),
+      operations: [{ opId: ids.opId, operationType: 'WORK_ORDER_START', entityType: 'WorkOrder', entityId: ids.entityId, baseVersion: '1', payload: {}, dependencyIds: [], clientTimestamp: '2026-08-05T00:00:00.000Z' }],
+    });
+    const wire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!;
+    const exactV1Wire = (wire.params[3] as string).replaceAll('"protocolVersion":2', '"protocolVersion":1');
+    database.first = (sql) => sql.includes('FROM sync_batch_wire') ? {
+      wire_batch_json: exactV1Wire,
+      wire_sha256: computeUtf8Sha256(exactV1Wire),
+      operation_order_json: wire.params[2],
+      client_timestamp: wire.params[1],
+      state: 'ACCEPTED',
+      attempt_count: 1,
+      retry_at: null,
+    } : null;
+    const transportLoss = new MobileTransportError();
+    const api = { pollBatch: jest.fn().mockRejectedValue(transportLoss), submitBatchWire: jest.fn() };
+
+    await expect(new MobileSyncEngine(database, api as never, () => authorization()).kick(wire.params[0]))
+      .rejects.toBe(transportLoss);
+    expect(api.pollBatch).toHaveBeenCalledWith(wire.params[0], undefined, 1);
+    expect(api.submitBatchWire).not.toHaveBeenCalled();
   });
 
   it('rechecks authorization at send time and quarantines a revoked batch before HTTP', async () => {
