@@ -63,6 +63,8 @@ export type MobileLeaseClaims = {
     deviceSessionId: string;
     leaseId: string;
     authzVersion: string;
+    /** Required for protocol v2; intentionally absent from drain-only v1 tokens. */
+    accountAccessRevision?: string;
     protocolVersion: number;
     iat: number;
     exp: number;
@@ -366,6 +368,9 @@ export function createMobileTokenService(secret: string) {
         ): string {
             const { expiresAtSeconds, ...payload } = claims;
             if (!Number.isInteger(expiresAtSeconds) || expiresAtSeconds <= nowSeconds) throw new MobileTokenError();
+            if (payload.protocolVersion >= 2 || payload.accountAccessRevision !== undefined) {
+                assertFingerprint(payload.accountAccessRevision);
+            }
             return signJwt({ ...payload, type: 'mobile_offline_lease', clientType: 'MOBILE' }, nowSeconds, expiresAtSeconds - nowSeconds);
         },
         verifyLeaseToken(token: string, nowSeconds = Math.floor(Date.now() / 1_000)): MobileLeaseClaims {
@@ -373,6 +378,10 @@ export function createMobileTokenService(secret: string) {
             assertString(claims.facilityId, 'facilityId');
             assertString(claims.leaseId, 'leaseId');
             if (!Number.isInteger(claims.protocolVersion)) throw new MobileTokenError();
+            if (!Number.isInteger(claims.iat) || !Number.isInteger(claims.exp)) throw new MobileTokenError();
+            if (claims.protocolVersion >= 2 || claims.accountAccessRevision !== undefined) {
+                assertFingerprint(claims.accountAccessRevision);
+            }
             return claims;
         },
     };

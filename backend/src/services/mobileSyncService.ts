@@ -198,6 +198,14 @@ function assertionMismatch(batch: MobileSyncBatchRequest, auth: MobileAuthContex
     return null;
 }
 
+function leaseStale(): never {
+    throw new MobileApiError(
+        403,
+        'MOBILE_LEASE_STALE',
+        'Offline authorization lease no longer matches current authorization',
+    );
+}
+
 function assertLeaseScope(claims: ReturnType<MobileTokenService['verifyLeaseToken']>, batch: MobileSyncBatchRequest, auth: MobileAuthContext): void {
     if (claims.companyId !== auth.user.companyId
         || claims.userId !== auth.user.id
@@ -206,9 +214,65 @@ function assertLeaseScope(claims: ReturnType<MobileTokenService['verifyLeaseToke
         || claims.deviceSessionId !== auth.device.sessionId
         || claims.authzVersion !== auth.authzFingerprint
         || claims.protocolVersion !== batch.protocolVersion) {
-        throw new MobileApiError(403, 'MOBILE_LEASE_STALE', 'Offline authorization lease no longer matches current authorization');
+        return leaseStale();
     }
     assertSupportedMobileProtocol(claims.protocolVersion);
+}
+
+function fullAccessBoundary(authority: MobileAccountAuthority): Date | null {
+    const subscription = authority.principal?.company?.subscription;
+    if (authority.accountAccess.state === 'TRIAL') {
+        return validAuthorityDate(subscription?.trialEndsAt) ? subscription.trialEndsAt : leaseStale();
+    }
+    if (authority.accountAccess.state === 'ACTIVE') {
+        if (subscription?.currentPeriodEnd === null) return null;
+        return validAuthorityDate(subscription?.currentPeriodEnd)
+            ? subscription.currentPeriodEnd
+            : leaseStale();
+    }
+    return leaseStale();
+}
+
+function latestLegacyLifecycleUpdate(authority: MobileAccountAuthority): Date {
+    const principal = authority.principal;
+    const company = principal?.company;
+    const subscription = company?.subscription;
+    const enrollment = company?.selfServiceEnrollment;
+    const candidates: unknown[] = [
+        principal?.updatedAt,
+        company?.updatedAt,
+        subscription?.updatedAt,
+    ];
+    if (enrollment) {
+        candidates.push(enrollment.updatedAt, enrollment.ownerUser?.updatedAt);
+    }
+    if (candidates.some((candidate) => !validAuthorityDate(candidate))) return leaseStale();
+    return new Date(Math.max(...(candidates as Date[]).map((candidate) => candidate.getTime())));
+}
+
+/**
+ * V2 leases carry the exact lifecycle revision. Drain-only v1 cannot change its
+ * signed shape, so it is accepted only when minted after every authoritative
+ * graph update and when its expiry stays inside the currently known FULL window.
+ */
+function assertLeaseAccountLifecycle(
+    claims: ReturnType<MobileTokenService['verifyLeaseToken']>,
+    authority: MobileAccountAuthority,
+): void {
+    if (!/^[a-f0-9]{64}$/.test(authority.accountAccessRevision)) return leaseStale();
+    if (claims.protocolVersion === MOBILE_CURRENT_PROTOCOL_VERSION) {
+        if (claims.accountAccessRevision !== authority.accountAccessRevision) return leaseStale();
+        return;
+    }
+
+    if (claims.accountAccessRevision !== undefined
+        && claims.accountAccessRevision !== authority.accountAccessRevision) {
+        return leaseStale();
+    }
+    const latestUpdate = latestLegacyLifecycleUpdate(authority);
+    if (claims.iat * 1_000 < latestUpdate.getTime()) return leaseStale();
+    const boundary = fullAccessBoundary(authority);
+    if (boundary && claims.exp * 1_000 > boundary.getTime()) return leaseStale();
 }
 
 function validAuthorityDate(value: unknown): value is Date {
@@ -455,6 +519,17 @@ export function createMobileSyncService(dependencies: {
                     { companyId: auth.user.companyId, principalId: auth.user.id },
                 );
                 const currentAuth = bindLiveMobilePrincipal(auth, authority);
+                let lease;
+                try {
+                    lease = dependencies.tokenService.verifyLeaseToken(
+                        batch.offlineLeaseToken,
+                        Math.floor(authority.databaseNow.getTime() / 1_000),
+                    );
+                } catch {
+                    return { error: new MobileApiError(403, 'MOBILE_LEASE_INVALID', 'Offline authorization lease is invalid or expired') };
+                }
+                assertLeaseScope(lease, batch, currentAuth);
+                assertLeaseAccountLifecycle(lease, authority);
                 const mismatch = assertionMismatch(batch, currentAuth);
                 if (mismatch) {
                     await writeSecurityAudit(tx, currentAuth, context, mismatch);
@@ -465,19 +540,6 @@ export function createMobileSyncService(dependencies: {
                 const features = featureRecord(authority.principal?.company?.features);
                 if (features.mobileOfflineWritesDisabled === true) {
                     return { error: new MobileApiError(403, 'MOBILE_OFFLINE_DISABLED', 'Offline writes are disabled') };
-                }
-
-                let lease;
-                try {
-                    lease = dependencies.tokenService.verifyLeaseToken(
-                        batch.offlineLeaseToken,
-                        Math.floor(authority.databaseNow.getTime() / 1_000),
-                    );
-                    assertLeaseScope(lease, batch, currentAuth);
-                } catch (error) {
-                    await writeSecurityAudit(tx, currentAuth, context, 'LEASE_INVALID_OR_STALE');
-                    if (error instanceof MobileApiError) return { error };
-                    return { error: new MobileApiError(403, 'MOBILE_LEASE_INVALID', 'Offline authorization lease is invalid or expired') };
                 }
 
                 const allowed = new Set(mobileAllowedOperationTypes(

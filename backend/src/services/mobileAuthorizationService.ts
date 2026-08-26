@@ -73,6 +73,25 @@ function safeEqual(left: string, right: string): boolean {
     return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 }
 
+function validDate(value: unknown): value is Date {
+    return value instanceof Date && Number.isFinite(value.getTime());
+}
+
+/** The next scheduled instant at which currently FULL account access can end. */
+function fullAccessBoundary(authority: MobileAccountAuthority): Date | null {
+    const subscription = authority.principal?.company?.subscription;
+    if (authority.accountAccess.state === 'TRIAL') {
+        return validDate(subscription?.trialEndsAt) ? subscription.trialEndsAt : denyRestrictedAuthority();
+    }
+    if (authority.accountAccess.state === 'ACTIVE') {
+        if (subscription?.currentPeriodEnd === null) return null;
+        return validDate(subscription?.currentPeriodEnd)
+            ? subscription.currentPeriodEnd
+            : denyRestrictedAuthority();
+    }
+    return denyRestrictedAuthority();
+}
+
 function denyRestrictedAuthority(): never {
     throw new MobileApiError(
         403,
@@ -99,7 +118,8 @@ function bindLiveLeasePrincipal(
         || principal.company?.id !== auth.user.companyId
         || !(Object.values(UserRole) as string[]).includes(principal.role)
         || !(authority.databaseNow instanceof Date)
-        || !Number.isFinite(authority.databaseNow.getTime())) {
+        || !Number.isFinite(authority.databaseNow.getTime())
+        || !/^[a-f0-9]{64}$/.test(authority.accountAccessRevision)) {
         return denyRestrictedAuthority();
     }
 
@@ -319,7 +339,18 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         const days = requestedDays ?? leaseDays;
         if (!Number.isInteger(days) || days < 1 || days > leaseDays || days > MOBILE_MAX_OFFLINE_LEASE_DAYS) throw new MobileApiError(400, 'MOBILE_LEASE_DURATION_INVALID', 'Requested lease duration exceeds tenant policy');
         const issuedAt = authority.databaseNow;
-        const expiresAt = new Date(issuedAt.getTime() + days * 24 * 60 * 60 * 1000);
+        const requestedExpiresAt = new Date(issuedAt.getTime() + days * 24 * 60 * 60 * 1000);
+        const lifecycleBoundary = fullAccessBoundary(authority);
+        if (lifecycleBoundary && lifecycleBoundary.getTime() <= issuedAt.getTime()) {
+            throw new MobileApiError(
+                403,
+                'MOBILE_OFFLINE_LEASE_UNAVAILABLE',
+                'No positive offline authorization window is available',
+            );
+        }
+        const expiresAt = lifecycleBoundary && lifecycleBoundary.getTime() < requestedExpiresAt.getTime()
+            ? lifecycleBoundary
+            : requestedExpiresAt;
         const leaseId = crypto.randomUUID();
         const lease = OfflineAuthorizationLeaseSchema.parse({
             protocolVersion, schemaVersion: MOBILE_SCHEMA_VERSION, leaseId, companyId: live.principal.companyId,
@@ -328,7 +359,8 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         });
         const leaseToken = mobileAuthService.tokenService.issueLeaseToken({
             companyId: live.principal.companyId, userId: live.principal.id, facilityId, deviceId: auth.device.id, deviceSessionId: auth.device.sessionId,
-            leaseId, authzVersion: live.authzFingerprint, protocolVersion, expiresAtSeconds: Math.floor(expiresAt.getTime() / 1_000),
+            leaseId, authzVersion: live.authzFingerprint, accountAccessRevision: authority.accountAccessRevision,
+            protocolVersion, expiresAtSeconds: Math.floor(expiresAt.getTime() / 1_000),
         }, Math.floor(issuedAt.getTime() / 1_000));
         await tx.activityLog.create({
             data: {

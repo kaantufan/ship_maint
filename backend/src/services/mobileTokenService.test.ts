@@ -99,6 +99,52 @@ describe('mobile token service', () => {
         expect(() => service.verifyChallengeToken('x'.repeat(12_289), 1_001)).toThrow();
     });
 
+    it('requires an exact account lifecycle revision on protocol-v2 lease tokens', () => {
+        const service = createMobileTokenService(SECRET);
+        const common = {
+            companyId: '00000000-0000-4000-8000-000000000001',
+            userId: '00000000-0000-4000-8000-000000000002',
+            facilityId: '00000000-0000-4000-8000-000000000005',
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            deviceSessionId: '00000000-0000-4000-8000-000000000004',
+            leaseId: '00000000-0000-4000-8000-000000000006',
+            authzVersion: 'b'.repeat(64),
+            protocolVersion: 2,
+            expiresAtSeconds: 1_400,
+        };
+
+        expect(() => service.issueLeaseToken(common, 1_000)).toThrow();
+        expect(() => service.issueLeaseToken({
+            ...common,
+            accountAccessRevision: 'not-a-revision',
+        }, 1_000)).toThrow();
+
+        const revision = 'c'.repeat(64);
+        const token = service.issueLeaseToken({ ...common, accountAccessRevision: revision }, 1_000);
+        expect(service.verifyLeaseToken(token, 1_001)).toMatchObject({
+            protocolVersion: 2,
+            accountAccessRevision: revision,
+        });
+        const tokenParts = token.split('.');
+        tokenParts[2] = `${tokenParts[2][0] === 'A' ? 'B' : 'A'}${tokenParts[2].slice(1)}`;
+        expect(() => service.verifyLeaseToken(tokenParts.join('.'), 1_001)).toThrow();
+
+        const unsignedMissingRevision = jwt.sign({
+            ...common,
+            expiresAtSeconds: undefined,
+            type: 'mobile_offline_lease',
+            clientType: 'MOBILE',
+            iat: 1_000,
+            exp: 1_400,
+        }, SECRET, {
+            algorithm: 'HS256',
+            issuer: 'neryth-api',
+            audience: 'neryth-mobile',
+            jwtid: '00000000-0000-4000-8000-000000000099',
+        });
+        expect(() => service.verifyLeaseToken(unsignedMissingRevision, 1_001)).toThrow();
+    });
+
     it('uses one challenge-token ceiling for issue and verify while accepting the maximum valid public key', () => {
         const service = createMobileTokenService(SECRET);
         const publicKey = 'A'.repeat(MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH);

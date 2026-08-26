@@ -54,7 +54,34 @@ function livePrincipal(
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
         updatedAt: new Date('2026-08-12T09:59:00.000Z'),
         rank: null,
-        company: { id: ids.company, features: {} } as MobileAccountAuthorityPrincipal['company'],
+        company: {
+            id: ids.company,
+            isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+            suspendedAt: null,
+            subscriptionStartDate: new Date('2026-01-01T00:00:00.000Z'),
+            supportEmail: null,
+            supportUrl: null,
+            features: {},
+            updatedAt: new Date('2026-08-12T09:59:00.000Z'),
+            subscription: {
+                id: '00000000-0000-4000-8000-000000000020',
+                companyId: ids.company,
+                status: 'ACTIVE',
+                source: 'ADMIN',
+                trialStartedAt: null,
+                trialEndsAt: null,
+                readOnlyEndsAt: null,
+                currentPeriodEnd: null,
+                canceledAt: null,
+                endedAt: null,
+                version: 1,
+                updatedAt: new Date('2026-08-12T09:59:00.000Z'),
+            },
+            selfServiceEnrollment: null,
+        },
         ...overrides,
     };
 }
@@ -66,6 +93,7 @@ function authority(
     mode: 'FULL' | 'READ_ONLY' | 'BLOCKED' = 'FULL',
     principal: MobileAccountAuthorityPrincipal | null = LIVE_PRINCIPAL,
     databaseNow = NOW,
+    accountAccessRevision = 'b'.repeat(64),
 ): MobileAccountAuthority {
     const accountAccess: MobileAccountAuthority['accountAccess'] = mode === 'FULL'
         ? {
@@ -86,7 +114,7 @@ function authority(
             };
     return {
         accountAccess,
-        accountAccessRevision: 'b'.repeat(64),
+        accountAccessRevision,
         databaseNow,
         graphStatus: principal ? 'SCOPED' : 'MISSING',
         principal,
@@ -117,7 +145,10 @@ function context(role: UserRole = UserRole.TECHNICIAN): MobileAuthContext {
     };
 }
 
-function buildBatch(protocolVersion = 2): { batch: MobileSyncBatchRequest; publicKey: string; tokenService: ReturnType<typeof createMobileTokenService> } {
+function buildBatch(
+    protocolVersion = 2,
+    accountAccessRevision = 'b'.repeat(64),
+): { batch: MobileSyncBatchRequest; publicKey: string; tokenService: ReturnType<typeof createMobileTokenService> } {
     const keys = crypto.generateKeyPairSync('ed25519');
     const publicKey = keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
     const tokenService = createMobileTokenService('mobile-sync-service-test-secret-that-is-long-enough');
@@ -130,6 +161,7 @@ function buildBatch(protocolVersion = 2): { batch: MobileSyncBatchRequest; publi
         leaseId: '00000000-0000-4000-8000-000000000009',
         authzVersion: FINGERPRINT,
         protocolVersion,
+        ...(protocolVersion === 2 ? { accountAccessRevision } : {}),
         expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
     }, Math.floor(NOW.getTime() / 1_000));
     const operation: Record<string, unknown> = {
@@ -445,6 +477,95 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(service.acceptBatch(context(UserRole.ADMIN), fixture.batch, { ipAddress: '127.0.0.1' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_BATCH_SCOPE_MISMATCH' });
         expect(state.batches).toHaveLength(0);
+    });
+
+    it('binds protocol-v2 batch acceptance to the exact locked account lifecycle revision', async () => {
+        const originalRevision = 'b'.repeat(64);
+        const currentRevision = 'c'.repeat(64);
+        const staleFixture = buildBatch(2, originalRevision);
+        const staleState = database(staleFixture.publicKey);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            authority('FULL', LIVE_PRINCIPAL, NOW, currentRevision),
+        );
+        const staleService = createMobileSyncService({
+            tenantDb: () => staleState.db,
+            tokenService: staleFixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(staleService.acceptBatch(context(), staleFixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
+        expect((staleState.db as unknown as { mobileDevice: { findFirst: ReturnType<typeof vi.fn> } })
+            .mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(staleState.batchModel.findFirst).not.toHaveBeenCalled();
+        expect(staleState.audit).not.toHaveBeenCalled();
+
+        const currentFixture = buildBatch(2, currentRevision);
+        const currentState = database(currentFixture.publicKey);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            authority('FULL', LIVE_PRINCIPAL, NOW, currentRevision),
+        );
+        const currentService = createMobileSyncService({
+            tenantDb: () => currentState.db,
+            tokenService: currentFixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(currentService.acceptBatch(context(), currentFixture.batch, { ipAddress: '127.0.0.1' }))
+            .resolves.toMatchObject({ batchId: ids.batch, replayed: false });
+    });
+
+    it('drains protocol-v1 only when the lease postdates every lifecycle update and stays within the known FULL boundary', async () => {
+        const safeFixture = buildBatch(1);
+        const safeState = database(safeFixture.publicKey);
+        const safeService = createMobileSyncService({
+            tenantDb: () => safeState.db,
+            tokenService: safeFixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(safeService.acceptBatch(context(), safeFixture.batch, { ipAddress: '127.0.0.1' }))
+            .resolves.toMatchObject({ protocolVersion: 1, replayed: false });
+
+        const updatedPrincipal = livePrincipal(UserRole.TECHNICIAN);
+        updatedPrincipal.company.updatedAt = new Date(NOW.getTime() + 1_000);
+        const staleFixture = buildBatch(1);
+        const staleState = database(staleFixture.publicKey);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            authority('FULL', updatedPrincipal, new Date(NOW.getTime() + 2_000)),
+        );
+        const staleService = createMobileSyncService({
+            tenantDb: () => staleState.db,
+            tokenService: staleFixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(staleService.acceptBatch(context(), staleFixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
+        expect(staleState.batchModel.findFirst).not.toHaveBeenCalled();
+        expect(staleState.audit).not.toHaveBeenCalled();
+
+        const boundedPrincipal = livePrincipal(UserRole.TECHNICIAN);
+        const fullBoundary = new Date(NOW.getTime() + 30 * 60 * 1_000);
+        boundedPrincipal.company.subscriptionEndDate = fullBoundary;
+        boundedPrincipal.company.subscription!.currentPeriodEnd = fullBoundary;
+        const crossingFixture = buildBatch(1);
+        const crossingState = database(crossingFixture.publicKey);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            authority('FULL', boundedPrincipal),
+        );
+        const crossingService = createMobileSyncService({
+            tenantDb: () => crossingState.db,
+            tokenService: crossingFixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(crossingService.acceptBatch(context(), crossingFixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
+        expect(crossingState.batchModel.findFirst).not.toHaveBeenCalled();
+        expect(crossingState.audit).not.toHaveBeenCalled();
     });
 
     it('accepts and replays a signed protocol-v1 durable batch without upgrading its receipt version', async () => {

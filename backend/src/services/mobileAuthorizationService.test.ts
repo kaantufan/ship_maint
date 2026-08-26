@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sector, UserRole } from '@prisma/client';
 import { createMobileAuthorizationService } from './mobileAuthorizationService';
-import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import { MobileApiError, mobileAuthService, type MobileAuthContext } from './mobileAuthService';
 import type { MobileAccessClaims } from './mobileTokenService';
 import {
     assertMobileDomainMutationAllowed,
@@ -64,7 +64,20 @@ function livePrincipal(
             supportUrl: null,
             features: features as MobileAccountAuthorityPrincipal['company']['features'],
             updatedAt: new Date('2026-08-12T10:59:00.000Z'),
-            subscription: {} as MobileAccountAuthorityPrincipal['company']['subscription'],
+            subscription: {
+                id: '00000000-0000-4000-8000-000000000020',
+                companyId: COMPANY_ID,
+                status: 'ACTIVE',
+                source: 'ADMIN',
+                trialStartedAt: null,
+                trialEndsAt: null,
+                readOnlyEndsAt: null,
+                currentPeriodEnd: null,
+                canceledAt: null,
+                endedAt: null,
+                version: 1,
+                updatedAt: new Date('2026-08-12T10:59:00.000Z'),
+            },
             selfServiceEnrollment: null,
         },
         ...overrides,
@@ -85,6 +98,56 @@ function fullAuthority(
         databaseNow,
         graphStatus: 'SCOPED',
         principal,
+    } as const;
+}
+
+function lifecyclePrincipal(
+    state: 'TRIAL' | 'ACTIVE',
+    boundary: Date,
+): MobileAccountAuthorityPrincipal {
+    const principal = livePrincipal(UserRole.TECHNICIAN);
+    principal.company = {
+        ...principal.company,
+        status: state === 'TRIAL' ? 'trial' : 'active',
+        subscriptionEndDate: boundary,
+        trialEndsAt: state === 'TRIAL' ? boundary : null,
+        subscription: {
+            id: '00000000-0000-4000-8000-000000000020',
+            companyId: COMPANY_ID,
+            status: state === 'TRIAL' ? 'TRIALING' : 'ACTIVE',
+            source: 'ADMIN',
+            trialStartedAt: state === 'TRIAL' ? new Date('2026-08-01T00:00:00.000Z') : null,
+            trialEndsAt: state === 'TRIAL' ? boundary : null,
+            readOnlyEndsAt: null,
+            currentPeriodEnd: boundary,
+            canceledAt: null,
+            endedAt: null,
+            version: 1,
+            updatedAt: new Date('2026-08-12T10:59:00.000Z'),
+        },
+    };
+    return principal;
+}
+
+function boundedAuthority(
+    state: 'TRIAL' | 'ACTIVE',
+    boundary: Date,
+    databaseNow = DATABASE_NOW,
+) {
+    const principal = lifecyclePrincipal(state, boundary);
+    return {
+        ...fullAuthority(principal, databaseNow),
+        accountAccess: {
+            state,
+            mode: 'FULL',
+            dates: {
+                trialStartedAt: state === 'TRIAL' ? '2026-08-01T00:00:00.000Z' : null,
+                trialEndsAt: state === 'TRIAL' ? boundary.toISOString() : null,
+                readOnlyEndsAt: null,
+            },
+            support: { email: null, url: null },
+            checkoutEnabled: false,
+        },
     } as const;
 }
 
@@ -298,6 +361,52 @@ describe('mobile authorization service hostile scope boundaries', () => {
         const bootstrap = await service.bootstrap(auth(UserRole.TECHNICIAN, principal), { ipAddress: '127.0.0.1' });
         expect(bootstrap.leases).toHaveLength(1);
         expect(bootstrap.offlineLeasePolicy.defaultDays).toBe(3);
+    });
+
+    it.each(['TRIAL', 'ACTIVE'] as const)(
+        'caps a %s lease exactly at the locked FULL lifecycle boundary',
+        async (state) => {
+            const boundary = new Date(DATABASE_NOW.getTime() + 90 * 60 * 1000);
+            const principal = lifecyclePrincipal(state, boundary);
+            vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+                boundedAuthority(state, boundary),
+            );
+            const lease = await createMobileAuthorizationService({ tenantDb: () => database() as never })
+                .issueLease(
+                    auth(UserRole.TECHNICIAN, principal),
+                    FACILITY_ID,
+                    1,
+                    { ipAddress: '127.0.0.1' },
+                );
+
+            expect(lease.lease.expiresAt).toBe(boundary.toISOString());
+            expect(mobileAuthService.tokenService.verifyLeaseToken(
+                lease.leaseToken,
+                Math.floor(DATABASE_NOW.getTime() / 1_000),
+            )).toMatchObject({
+                exp: Math.floor(boundary.getTime() / 1_000),
+                accountAccessRevision: 'b'.repeat(64),
+            });
+        },
+    );
+
+    it('rejects lease issuance when the locked FULL boundary has no positive interval', async () => {
+        const principal = lifecyclePrincipal('TRIAL', DATABASE_NOW);
+        const db = database();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            boundedAuthority('TRIAL', DATABASE_NOW),
+        );
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.TECHNICIAN, principal),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_OFFLINE_LEASE_UNAVAILABLE',
+        });
+        expect(db.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('uses the locked principal role instead of stale request role and never issues a viewer lease', async () => {
