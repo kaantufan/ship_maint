@@ -502,6 +502,16 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             .toMatchObject({ correctionForOperationId: original.envelope.opId, status: 'ACCEPTED' });
         expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: original.envelope.opId } }))
             .toMatchObject({ status: 'CONFLICT', payloadHash: original.operation.payloadHash });
+        await expect(fieldService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'OMIT',
+            expectedState: 'CONFLICT',
+            expectedBaseVersion: '1',
+            idempotencyKey: `hostile-${environment.runNonce}-omit-after-successor`,
+        })).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_RECOVERY_ALREADY_RESOLVED' });
 
         const duplicateBatchId = id('recovery-duplicate-successor-batch');
         const duplicate = operation({

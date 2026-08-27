@@ -275,7 +275,12 @@ function database(publicKey: string, options: {
         mobileSyncBatch: batchModel,
         mobileSyncOperation: operationModel,
         mobileSyncRecoveryReceipt: {
-            findFirst: vi.fn().mockResolvedValue(options.correctionIntent ? { id: 'correction-intent-id' } : null),
+            findFirst: vi.fn().mockImplementation(async (input: unknown) => {
+                const where = record(record(input).where);
+                return options.correctionIntent && where.outcome === 'CORRECTION_REQUIRED'
+                    ? { id: 'correction-intent-id' }
+                    : null;
+            }),
         },
         activityLog: { create: audit },
     });
@@ -285,6 +290,9 @@ function database(publicKey: string, options: {
         if (text.includes('mobile_devices')) return [{ id: ids.device }];
         if (text.includes('facility_assignments')) return options.assigned === false ? [] : [{ id: 'assigned' }];
         if (text.includes('facilities')) return [{ id: ids.facility, sector: 'MARITIME', slaEnabled: true }];
+        if (text.includes('mobile_sync_operations') && options.originalOperation) {
+            return [{ id: options.originalOperation.id }];
+        }
         return [];
     });
     db.$transaction = vi.fn(async (work: unknown) => {

@@ -630,6 +630,27 @@ export function createMobileSyncService(dependencies: {
                                 ),
                             };
                         }
+                        const lockedOriginal = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+                            SELECT "id"
+                            FROM "mobile_sync_operations"
+                            WHERE "id" = ${original.id}
+                              AND "companyId" = ${currentAuth.user.companyId}
+                              AND "facilityId" = ${batch.facilityId}
+                              AND "userId" = ${currentAuth.user.id}
+                              AND "deviceId" = ${currentAuth.device.id}
+                            FOR UPDATE
+                        `);
+                        if (!Array.isArray(lockedOriginal)
+                            || lockedOriginal.length !== 1
+                            || lockedOriginal[0]?.id !== original.id) {
+                            return {
+                                error: new MobileApiError(
+                                    409,
+                                    'MOBILE_CORRECTION_LINEAGE_INVALID',
+                                    'Correction successor lineage changed before acceptance',
+                                ),
+                            };
+                        }
                         const correctionIntent = await tx.mobileSyncRecoveryReceipt.findFirst({
                             where: {
                                 facilityId: batch.facilityId,
@@ -647,6 +668,26 @@ export function createMobileSyncService(dependencies: {
                                     409,
                                     'MOBILE_CORRECTION_INTENT_REQUIRED',
                                     'A current recovery correction intent is required',
+                                ),
+                            };
+                        }
+                        const omittedResolution = await tx.mobileSyncRecoveryReceipt.findFirst({
+                            where: {
+                                facilityId: batch.facilityId,
+                                userId: currentAuth.user.id,
+                                deviceId: currentAuth.device.id,
+                                originalOperationId: original.id,
+                                action: 'OMIT',
+                                outcome: 'OMITTED',
+                            },
+                            select: { id: true },
+                        });
+                        if (omittedResolution) {
+                            return {
+                                error: new MobileApiError(
+                                    409,
+                                    'MOBILE_CORRECTION_LINEAGE_INVALID',
+                                    'An omitted operation cannot accept a correction successor',
                                 ),
                             };
                         }

@@ -933,6 +933,56 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             if (!allowedOperationTypes.includes(operation.operationType)) {
                 throw new MobileApiError(403, 'MOBILE_RECOVERY_FORBIDDEN', 'Current role and facility cannot recover this operation');
             }
+            const lockedOperations = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+                SELECT "id"
+                FROM "mobile_sync_operations"
+                WHERE "id" = ${operation.id}
+                  AND "companyId" = ${currentAuth.user.companyId}
+                  AND "facilityId" = ${operation.facilityId}
+                  AND "userId" = ${currentAuth.user.id}
+                  AND "deviceId" = ${currentAuth.device.id}
+                FOR UPDATE
+            `);
+            if (!Array.isArray(lockedOperations)
+                || lockedOperations.length !== 1
+                || typeof lockedOperations[0]?.id !== 'string') {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation changed before recovery committed');
+            }
+            const omittedResolution = await tx.mobileSyncRecoveryReceipt.findFirst({
+                where: {
+                    facilityId: operation.facilityId,
+                    userId: currentAuth.user.id,
+                    deviceId: currentAuth.device.id,
+                    originalOperationId: operation.id,
+                    action: 'OMIT',
+                    outcome: 'OMITTED',
+                },
+                select: { id: true },
+            });
+            if (omittedResolution) {
+                throw new MobileApiError(
+                    409,
+                    'MOBILE_RECOVERY_ALREADY_RESOLVED',
+                    'Sync operation recovery was already resolved',
+                );
+            }
+            if (command.action === 'OMIT') {
+                const successorCount = await tx.mobileSyncOperation.count({
+                    where: {
+                        correctionForOperationId: operation.opId,
+                        facilityId: operation.facilityId,
+                        userId: currentAuth.user.id,
+                        deviceId: currentAuth.device.id,
+                    },
+                });
+                if (successorCount !== 0) {
+                    throw new MobileApiError(
+                        409,
+                        'MOBILE_RECOVERY_ALREADY_RESOLVED',
+                        'A correction successor is already bound to this operation',
+                    );
+                }
+            }
 
             if (operation.status !== command.expectedState || operation.baseVersion !== command.expectedBaseVersion) {
                 throw new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation state or base version changed before recovery');

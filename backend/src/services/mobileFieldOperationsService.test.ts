@@ -134,6 +134,7 @@ function serviceFixture() {
         mobileSyncOperation: {
             findFirst: mobileSyncOperationFindFirst,
             updateMany: mobileSyncOperationUpdateMany,
+            count: vi.fn().mockResolvedValue(0),
         },
         mobileSyncRecoveryReceipt: {
             findFirst: mobileSyncRecoveryReceiptFindFirst,
@@ -664,6 +665,29 @@ describe('mobile field request boundary', () => {
             }));
         },
     );
+
+    it('prevents a different recovery command after an immutable omit resolution', async () => {
+        const { service, db, mocks } = serviceFixture();
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        mocks.mobileSyncOperationFindFirst.mockResolvedValue({
+            id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+            userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
+            status: 'REJECTED', baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
+            availableAt: DATABASE_NOW, errorCode: 'MOBILE_VERSION_CONFLICT',
+        });
+        mocks.mobileSyncRecoveryReceiptFindFirst
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({ id: 'omit-resolution-id' });
+
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, operationId,
+            action: 'CORRECT', expectedState: 'REJECTED', expectedBaseVersion: '3',
+            idempotencyKey: 'post-omit-correction-0001',
+        })).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_RECOVERY_ALREADY_RESOLVED' });
+        expect(mocks.mobileSyncOperationUpdateMany).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptCreate).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
 
     it('requeues only the caller-owned retryable operation with a state-and-version CAS', async () => {
         const { service, mocks } = serviceFixture();
