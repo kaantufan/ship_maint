@@ -502,6 +502,8 @@ test('Android cleanup still removes exact owned resources when emulator console 
 
 test('generated CNG cleanup deletes only a marked ignored mobile/android tree', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-tree-'));
+  const absentNonce = crypto.randomBytes(16).toString('hex');
+  const absentRunRoot = `/private/tmp/neryth-mobile-e2e.${absentNonce}`;
   try {
     fs.mkdirSync(path.join(root, 'mobile/android'), { recursive: true });
     fs.writeFileSync(path.join(root, '.gitignore'), 'mobile/android/\n');
@@ -525,8 +527,28 @@ test('generated CNG cleanup deletes only a marked ignored mobile/android tree', 
     const hostile = spawnSync(process.execPath, [control, 'cleanup', root, marker], { encoding: 'utf8' });
     assert.notEqual(hostile.status, 0);
     assert.equal(fs.existsSync(path.join(root, 'mobile/android')), true);
+
+    fs.rmSync(path.join(root, 'mobile/android'), { recursive: true });
+    fs.mkdirSync(path.join(absentRunRoot, 'native'), { recursive: true, mode: 0o700 });
+    fs.chmodSync(absentRunRoot, 0o700);
+    fs.chmodSync(path.join(absentRunRoot, 'native'), 0o700);
+    const absentMarker = path.join(absentRunRoot, 'native', 'generated-android.json');
+    const absent = JSON.parse(execFileSync(process.execPath, [
+      control, 'cleanup', root, absentMarker,
+    ], { encoding: 'utf8' }));
+    assert.deepEqual(absent, {
+      status: 'ABSENT', runNonce: absentNonce, relativePath: 'mobile/android',
+    });
+
+    fs.mkdirSync(path.join(root, 'mobile/android'), { recursive: true });
+    const unowned = spawnSync(process.execPath, [
+      control, 'cleanup', root, absentMarker,
+    ], { encoding: 'utf8' });
+    assert.notEqual(unowned.status, 0);
+    assert.equal(fs.existsSync(path.join(root, 'mobile/android')), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(absentRunRoot, { recursive: true, force: true });
   }
 });
 

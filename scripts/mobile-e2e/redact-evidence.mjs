@@ -408,10 +408,11 @@ function validatedArtifactContext(inputPath, input) {
       && ['phone', 'tablet'].includes(value.deviceProfile)
       && value.avdName === expectedName && value.serial === expectedSerial
       && value.adbServer === 'NOT_STARTED';
+    const treeKeysExact = JSON.stringify(Object.keys(value).sort())
+      === JSON.stringify(['relativePath', 'runNonce', 'status']);
     const treeValid = artifactName === 'generated-android-cleanup.json'
-      && value.status === 'DELETED' && value.relativePath === 'mobile/android'
-      && JSON.stringify(Object.keys(value).sort())
-        === JSON.stringify(['relativePath', 'runNonce', 'status']);
+      && ['ABSENT', 'DELETED'].includes(value.status) && value.relativePath === 'mobile/android'
+      && treeKeysExact;
     if (!/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
         || (!emulatorDeleted && !emulatorAbsent && !treeValid)) {
       throw new Error('Android cleanup evidence failed its schema boundary');

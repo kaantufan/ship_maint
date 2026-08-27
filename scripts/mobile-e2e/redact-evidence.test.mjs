@@ -568,6 +568,23 @@ test('Android identity redaction preserves exact random AVD semantics and reject
       () => redactEvidenceFile(cleanupInput, path.join(root, 'hostile.redacted.json')),
       /cleanup evidence failed/,
     );
+
+    const generatedCleanupInput = path.join(root, 'generated-android-cleanup.json');
+    const generatedCleanupOutput = path.join(root, 'generated-cleanup.redacted.json');
+    fs.writeFileSync(generatedCleanupInput, JSON.stringify({
+      status: 'ABSENT', runNonce, relativePath: 'mobile/android',
+    }), { mode: 0o600 });
+    redactEvidenceFile(generatedCleanupInput, generatedCleanupOutput);
+    assert.deepEqual(JSON.parse(fs.readFileSync(generatedCleanupOutput, 'utf8')), {
+      status: 'ABSENT', runNonce, relativePath: 'mobile/android',
+    });
+    fs.writeFileSync(generatedCleanupInput, JSON.stringify({
+      status: 'ABSENT', runNonce, relativePath: 'mobile/ios',
+    }), { mode: 0o600 });
+    assert.throws(
+      () => redactEvidenceFile(generatedCleanupInput, generatedCleanupOutput),
+      /cleanup evidence failed/,
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
