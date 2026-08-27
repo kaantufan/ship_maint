@@ -1,0 +1,28 @@
+appId: com.neryth.cmms
+name: P1 multipart relaunch and conflict recovery
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: receipt-PENDING_EVIDENCE
+    timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: "sync-attention-.*"
+    timeout: 240000
+- assertVisible:
+    id: "sync-attention-state-.*"
+- assertVisible: "(?i)conflict|correction"

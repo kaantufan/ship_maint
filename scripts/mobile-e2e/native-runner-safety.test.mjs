@@ -10,7 +10,7 @@ const directory = path.dirname(new URL(import.meta.url).pathname);
 const repository = path.resolve(directory, '../..');
 const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf8');
 
-test('native runner keeps secrets out of argv and binds all three persistent fault stages', () => {
+test('native runner keeps secrets out of argv and binds the persistent fault stages', () => {
   const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
   const offlineFlow = read('mobile/e2e/maestro/01-offline-submit.yaml');
   const relaunchFlow = read('mobile/e2e/maestro/02-relaunch-recovery.yaml');
@@ -82,10 +82,14 @@ test('parent lifecycle owns exact simulator and generated CNG cleanup before run
 
 test('parent rebuilds Android Maestro summaries from the redacted JUnit artifacts', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
-  assert.match(runner, /for maestro_stage in offline relaunch reconnect/);
-  assert.match(runner, /offline\) expected_flow='P0 offline submit'/);
-  assert.match(runner, /relaunch\) expected_flow='P0 durable relaunch recovery'/);
-  assert.match(runner, /reconnect\) expected_flow='P0 reconnect to immutable applied receipt'/);
+  assert.match(
+    runner,
+    /native_stage_ids=\(offline relaunch reconnect account multi-work multipart-checkpoint multipart-conflict approval device-delivery accessibility\)/,
+  );
+  assert.match(runner, /native_stage_flows=\([\s\S]*?'P0 offline submit'[\s\S]*?'P1 accessibility RTL and tablet layout'[\s\S]*?\)/);
+  assert.match(runner, /for stage_index in "\$\{!native_stage_ids\[@\]\}"/);
+  assert.match(runner, /maestro_stage="\$\{native_stage_ids\[\$stage_index\]\}"/);
+  assert.match(runner, /expected_flow="\$\{native_stage_flows\[\$stage_index\]\}"/);
   assert.match(
     runner,
     /redacted_junit="\$artifact_dir\/maestro-\$maestro_stage\.xml"[\s\S]{0,500}maestro-junit[\s\S]{0,300}--input "\$redacted_junit"[\s\S]{0,300}maestro-\$maestro_stage-summary\.json/,
@@ -111,7 +115,7 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   );
   assert.equal(
     runner.split('"${redactor_secret_args[@]+"${redactor_secret_args[@]}"}"').length - 1,
-    7,
+    9,
   );
   const emptyArray = spawnSync('/bin/bash', [
     '-c',
@@ -244,6 +248,23 @@ test('parent selects exactly one native platform and cleans Android ownership be
   ], { encoding: 'utf8' });
   assert.notEqual(hostile.status, 0);
   assert.match(hostile.stderr, /at most one exact native platform flag/);
+});
+
+test('parent rejects missing, duplicate, unsupported and platformless device profiles before startup', () => {
+  const runner = path.join(directory, 'run-local.sh');
+  for (const { arguments_: args, message } of [
+    { arguments_: ['--device-profile'], message: /exactly phone or tablet/ },
+    { arguments_: ['--ios-simulator', '--device-profile', 'desktop'], message: /exactly phone or tablet/ },
+    {
+      arguments_: ['--ios-simulator', '--device-profile', 'phone', '--device-profile', 'tablet'],
+      message: /exactly phone or tablet/,
+    },
+    { arguments_: ['--device-profile', 'tablet'], message: /requires a native platform/ },
+  ]) {
+    const hostile = spawnSync('/bin/bash', [runner, ...args], { encoding: 'utf8' });
+    assert.notEqual(hostile.status, 0);
+    assert.match(hostile.stderr, message);
+  }
 });
 
 test('Android canonical evidence retains exact debug and release packages and their package-derived scans', () => {

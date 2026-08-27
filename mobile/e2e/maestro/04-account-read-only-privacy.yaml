@@ -1,0 +1,63 @@
+appId: com.neryth.cmms
+name: P1 account read-only privacy recovery
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- inputText: ${MAESTRO_E2E_READ_ONLY_WORKSPACE}
+- hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- inputText: ${MAESTRO_E2E_READ_ONLY_IDENTIFIER}
+- hideKeyboard
+- tapOn:
+    id: sign-in-password
+- inputText: ${MAESTRO_E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: account-access-panel
+    timeout: 60000
+- assertVisible:
+    id: account-access-panel
+- tapOn:
+    id: account-use-another
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- inputText: ${MAESTRO_E2E_PRIVACY_WORKSPACE}
+- hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- inputText: ${MAESTRO_E2E_PRIVACY_IDENTIFIER}
+- hideKeyboard
+- tapOn:
+    id: sign-in-password
+- inputText: ${MAESTRO_E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: privacy-status-result
+    timeout: 60000
+- assertNotVisible:
+    id: privacy-status-error
+- tapOn:
+    id: privacy-exit-action

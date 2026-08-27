@@ -11,6 +11,7 @@ required_env=(
   NERYTH_MOBILE_E2E_SOURCE_COMMIT NERYTH_MOBILE_E2E_MANIFEST
   NERYTH_MOBILE_E2E_CA_CERT_FILE NERYTH_MOBILE_E2E_GATEWAY_PORT
   NERYTH_MOBILE_E2E_UPLOAD_ORIGIN NERYTH_MOBILE_E2E_NATIVE_STARTED_AT
+  NERYTH_MOBILE_E2E_DEVICE_PROFILE
 )
 for name in "${required_env[@]}"; do
   [[ -n "${!name:-}" ]] || mobile_e2e_die "missing native E2E environment: $name"
@@ -21,6 +22,8 @@ done
 [[ "$(git -C "$repository_root" rev-parse HEAD)" == "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
     && -z "$(git -C "$repository_root" status --porcelain=v1 --untracked-files=all)" ]] \
   || mobile_e2e_die 'native E2E requires the unchanged clean source commit'
+[[ "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" =~ ^(phone|tablet)$ ]] \
+  || mobile_e2e_die 'iOS native E2E device profile is invalid'
 
 native_dir="$NERYTH_MOBILE_E2E_RUN_ROOT/native"
 identity_path="$native_dir/simulator.json"
@@ -36,13 +39,25 @@ let data=""; process.stdin.on("data", (chunk) => data += chunk).on("end", () => 
   if (candidates.length === 0) process.exit(2);
   process.stdout.write(candidates[0].identifier);
 });')"
-device_type='com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
-simulator_name="Neryth-Mobile-E2E-${NERYTH_MOBILE_E2E_RUN_NONCE:0:12}"
+if [[ "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" == 'phone' ]]; then
+  device_type='com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
+else
+  device_type='com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5'
+fi
+xcrun simctl list devicetypes -j | node -e '
+let data=""; process.stdin.on("data",(chunk)=>data+=chunk).on("end",()=>{
+ const value=JSON.parse(data); if(!value.devicetypes.some((item)=>item.identifier===process.argv[1]))process.exit(2);
+});' "$device_type" || mobile_e2e_die 'requested iOS simulator device type is unavailable'
+simulator_name="Neryth-Mobile-E2E-${NERYTH_MOBILE_E2E_DEVICE_PROFILE}-${NERYTH_MOBILE_E2E_RUN_NONCE:0:12}"
 simulator_udid="$(xcrun simctl create "$simulator_name" "$device_type" "$runtime_identifier")"
 [[ "$simulator_udid" =~ ^[0-9A-F]{8}-[0-9A-F-]{27}$ ]] || mobile_e2e_die 'simctl returned an invalid owned UDID'
-node - "$identity_path" "$simulator_udid" "$simulator_name" "$runtime_identifier" <<'NODE'
+node - "$identity_path" "$simulator_udid" "$simulator_name" "$runtime_identifier" "$device_type" <<'NODE'
 const fs = require('node:fs');
-const value = { schemaVersion: 1, runNonce: process.env.NERYTH_MOBILE_E2E_RUN_NONCE, udid: process.argv[3], name: process.argv[4], runtime: process.argv[5] };
+const value = {
+  schemaVersion: 2, runNonce: process.env.NERYTH_MOBILE_E2E_RUN_NONCE,
+  deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
+  udid: process.argv[3], name: process.argv[4], runtime: process.argv[5], deviceType: process.argv[6],
+};
 fs.writeFileSync(process.argv[2], `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });
 NODE
 phase_failpoint() {
@@ -95,11 +110,45 @@ plutil -extract CFBundleIdentifier raw "$app_path/Info.plist" | grep -Fx 'com.ne
 xcrun simctl install "$simulator_udid" "$app_path"
 phase_failpoint after-app-install
 
-manifest_workspace="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.companyId)' "$NERYTH_MOBILE_E2E_MANIFEST")"
-manifest_identifier="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.fixture.emails.technician)' "$NERYTH_MOBILE_E2E_MANIFEST")"
+maestro_environment="$native_dir/maestro-environment"
+node - "$NERYTH_MOBILE_E2E_MANIFEST" "$maestro_environment" <<'NODE'
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const fixture = manifest.fixture;
+const scenarios = fixture.scenarios;
+if (manifest.schemaVersion !== 2) throw new Error('Fixture manifest schema v2 is required');
+const eventBytes = crypto.createHash('sha256').update(`${manifest.runNonce}\0android-push-control`).digest().subarray(0, 16);
+eventBytes[6] = (eventBytes[6] & 15) | 64; eventBytes[8] = (eventBytes[8] & 63) | 128;
+const hex = eventBytes.toString('hex');
+const eventId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+const payload = encodeURIComponent(JSON.stringify({
+  protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED',
+  deepLinkHint: { target: 'WORK_ORDER', recordId: fixture.workOrderId },
+}));
+const values = {
+  MAESTRO_E2E_WORKSPACE: manifest.companyId,
+  MAESTRO_E2E_IDENTIFIER: fixture.emails.technician,
+  MAESTRO_E2E_READ_ONLY_WORKSPACE: fixture.accounts.readOnly.companyId,
+  MAESTRO_E2E_READ_ONLY_IDENTIFIER: fixture.accounts.readOnly.email,
+  MAESTRO_E2E_PRIVACY_WORKSPACE: fixture.accounts.privacy.companyId,
+  MAESTRO_E2E_PRIVACY_IDENTIFIER: fixture.accounts.privacy.email,
+  MAESTRO_E2E_CONFLICT_IDENTIFIER: fixture.emails.otherTechnician,
+  MAESTRO_E2E_MANAGER_IDENTIFIER: fixture.emails.manager,
+  MAESTRO_E2E_BASELINE_FACILITY_ID: fixture.facilityId,
+  MAESTRO_E2E_SECONDARY_FACILITY_ID: scenarios.multiWork.facilityId,
+  MAESTRO_E2E_BASELINE_WORK_ORDER_ID: fixture.workOrderId,
+  MAESTRO_E2E_APPROVAL_WORK_ORDER_ID: scenarios.approval.workOrderId,
+  MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID: scenarios.deviceRevocation.targetDeviceId,
+  MAESTRO_E2E_ANDROID_PUSH_LINK: `neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=${payload}`,
+};
+const safe = /^[A-Za-z0-9@._:+%?=&\/-]+$/;
+if (Object.values(values).some((value) => typeof value !== 'string' || !safe.test(value))) throw new Error('Unsafe Maestro fixture value');
+fs.writeFileSync(process.argv[3], Object.entries(values).map(([key, value]) => `export ${key}='${value}'`).join('\n') + '\n', { mode: 0o600, flag: 'wx' });
+NODE
+# shellcheck disable=SC1090
+source "$maestro_environment"
 password="$(<"$NERYTH_MOBILE_E2E_RUN_ROOT/secrets/audit_password")"
-export MAESTRO_E2E_WORKSPACE="$manifest_workspace"
-export MAESTRO_E2E_IDENTIFIER="$manifest_identifier"
 export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
 java_prefix="$(brew --prefix openjdk@17)"
@@ -123,6 +172,18 @@ phase_failpoint after-offline-submit
 run_maestro relaunch 02-relaunch-recovery.yaml 'P0 durable relaunch recovery'
 phase_failpoint after-relaunch
 run_maestro reconnect 03-reconnect-applied.yaml 'P0 reconnect to immutable applied receipt'
+run_maestro account 04-account-read-only-privacy.yaml 'P1 account read-only privacy recovery'
+run_maestro multi-work 05-multi-work-facility.yaml 'P1 multi work and facility isolation'
+run_maestro multipart-checkpoint 06a-multipart-checkpoint.yaml 'P1 multipart checkpoint before relaunch'
+(cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:inject-version-conflict) \
+  >"$native_dir/conflict-injection.json"
+node -e 'const v=require(process.argv[1]);if(v.schemaVersion!==1||v.status!=="INJECTED"||v.scenario!=="multipartConflict")process.exit(2)' \
+  "$native_dir/conflict-injection.json" || mobile_e2e_die 'guarded conflict injection receipt is invalid'
+run_maestro multipart-conflict 06b-relaunch-conflict.yaml 'P1 multipart relaunch and conflict recovery'
+run_maestro approval 07-supervisor-approval.yaml 'P1 supervisor operational approval'
+run_maestro device-delivery 08-device-deep-link-push.yaml 'P1 device deep link and push recovery'
+xcrun simctl ui "$simulator_udid" content_size accessibility-extra-extra-extra-large
+run_maestro accessibility 09-a11y-rtl-tablet.yaml 'P1 accessibility RTL and tablet layout'
 xcrun simctl io "$simulator_udid" screenshot "$native_dir/ios-final.png" >/dev/null
 phase_failpoint after-native-attachment
 
@@ -141,23 +202,43 @@ privacy_sha="$(shasum -a 256 "$app_path/PrivacyInfo.xcprivacy" | awk '{print $1}
 fixture_source_sha="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.sourceSha256)' "$repository_root/mobile/e2e/fixtures/ios-camera-v1.json")"
 xcode_version="$(xcodebuild -version | tr '\n' ' ' | sed 's/ $//')"
 node - "$native_dir/native-summary.json" "$simulator_udid" "$simulator_name" "$runtime_identifier" \
-  "$app_binary_sha" "$bundle_sha" "$privacy_sha" "$xcode_version" "$fixture_source_sha" <<'NODE'
+  "$app_binary_sha" "$bundle_sha" "$privacy_sha" "$xcode_version" "$fixture_source_sha" "$device_type" <<'NODE'
 const fs = require('node:fs');
 const value = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   status: 'PASS',
   sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT,
   platform: 'IOS_SIMULATOR',
+  deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
   application: {
     bundleIdentifier: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
     binarySha256: process.argv[6], jsBundleSha256: process.argv[7], privacyManifestSha256: process.argv[8],
   },
-  simulator: { udid: process.argv[3], name: process.argv[4], runtime: process.argv[5], owned: true },
+  simulator: {
+    udid: process.argv[3], name: process.argv[4], runtime: process.argv[5],
+    deviceType: process.argv[11], deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE, owned: true,
+  },
   toolchain: { xcode: process.argv[9], maestro: '2.8.0', javaMajor: 17 },
   cameraFixture: { sourceSha256: process.argv[10], expectedSanitizedSha256: process.env.NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256, exifExpected: false },
-  stages: { offlineSubmit: 'PASS', relaunchRecovery: 'PASS', reconnectApplied: 'PASS' },
-  boundaries: { airplaneModeClaimed: false, biometricAuthenticationClaimed: false, plaintextCameraCacheEmpty: true, transportMarkerCleared: true },
+  stages: [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+    ['account', 'P1 account read-only privacy recovery'],
+    ['multi-work', 'P1 multi work and facility isolation'],
+    ['multipart-checkpoint', 'P1 multipart checkpoint before relaunch'],
+    ['multipart-conflict', 'P1 multipart relaunch and conflict recovery'],
+    ['approval', 'P1 supervisor operational approval'],
+    ['device-delivery', 'P1 device deep link and push recovery'],
+    ['accessibility', 'P1 accessibility RTL and tablet layout'],
+  ].map(([stage, flow]) => ({ stage, flow, status: 'PASS' })),
+  accessibility: { fontScale: 2, locales: ['en', 'tr', 'ar'], rtl: true, lightDark: true },
+  boundaries: {
+    airplaneModeClaimed: false, biometricAuthenticationClaimed: false,
+    physicalDeviceClaimed: false, storeReleaseClaimed: false,
+    plaintextCameraCacheEmpty: true, transportMarkerCleared: true,
+  },
 };
 fs.writeFileSync(process.argv[2], `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });
 NODE

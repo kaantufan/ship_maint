@@ -35,6 +35,14 @@ name: P0 offline submit
     id: secure-unlock-action
 - extendedWaitUntil:
     visible:
+      id: facility-selection-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+    timeout: 60000
+- tapOn:
+    id: facility-selection-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+- tapOn:
+    id: facility-selection-confirm
+- extendedWaitUntil:
+    visible:
       id: assigned-work-card
     timeout: 60000
 - tapOn:

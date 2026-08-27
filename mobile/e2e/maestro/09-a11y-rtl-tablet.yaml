@@ -1,0 +1,30 @@
+appId: com.neryth.cmms
+name: P1 accessibility RTL and tablet layout
+---
+- tapOn:
+    id: device-recovery-back
+- tapOn:
+    id: tab-label-more
+- scrollUntilVisible:
+    element:
+      id: account-settings-card
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    id: settings-locale-en
+- tapOn:
+    id: settings-theme-light
+- assertVisible:
+    id: tab-label-my-work
+- tapOn:
+    id: settings-locale-tr
+- tapOn:
+    id: settings-theme-dark
+- assertVisible:
+    id: tab-label-work
+- tapOn:
+    id: settings-locale-ar
+- assertVisible:
+    id: tab-label-more
+- assertVisible:
+    id: settings-theme-dark

@@ -13,6 +13,7 @@ required_env=(
   NERYTH_MOBILE_E2E_CA_CERT_FILE NERYTH_MOBILE_E2E_GATEWAY_PORT
   NERYTH_MOBILE_E2E_UPLOAD_ORIGIN NERYTH_MOBILE_E2E_NATIVE_STARTED_AT
   NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256 NERYTH_MOBILE_E2E_NATIVE_PLATFORM
+  NERYTH_MOBILE_E2E_DEVICE_PROFILE
 )
 for name in "${required_env[@]}"; do
   [[ -n "${!name:-}" ]] || mobile_e2e_die "missing Android E2E environment: $name"
@@ -37,6 +38,8 @@ process.stdout.write(value.expectedSanitizedSha256);' "$fixture_path")" \
   || mobile_e2e_die 'camera sanitized fixture hash does not match the parent run contract'
 [[ "$NERYTH_MOBILE_E2E_NATIVE_PLATFORM" == 'ANDROID_EMULATOR' ]] \
   || mobile_e2e_die 'Android E2E native platform contract is invalid'
+[[ "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" =~ ^(phone|tablet)$ ]] \
+  || mobile_e2e_die 'Android E2E device profile is invalid'
 camera_hash_status='PASS'
 if [[ "$fixture_expected_sha" == '0000000000000000000000000000000000000000000000000000000000000000' ]]; then
   [[ "${NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY:-}" == 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' ]] \
@@ -83,7 +86,8 @@ build_lock_acquire="$native_dir/android-build-lock-acquire.json"
 build_lock_bind="$native_dir/android-build-lock-bind.json"
 avd_home="$NERYTH_MOBILE_E2E_RUN_ROOT/android-avd"
 export ANDROID_AVD_HOME="$avd_home"
-avd_name="neryth_e2e_${NERYTH_MOBILE_E2E_RUN_NONCE}_phone"
+avd_name="neryth_e2e_${NERYTH_MOBILE_E2E_RUN_NONCE}_${NERYTH_MOBILE_E2E_DEVICE_PROFILE}"
+if [[ "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" == 'phone' ]]; then avd_device='pixel_8'; else avd_device='pixel_tablet'; fi
 avd_path="$avd_home/$avd_name.avd"
 mkdir -m 700 "$native_dir" "$native_dir/maestro-debug"
 umask 077
@@ -381,16 +385,17 @@ if ! /bin/ps -axo command= | awk -v adb="$adb_binary" 'index($0, adb) == 1 { fou
   adb_server_owned=true
 fi
 mkdir -m 700 "$avd_home"
-printf '{"schemaVersion":1,"runNonce":"%s","avdName":"%s","avdPath":"%s"}\n' \
-  "$NERYTH_MOBILE_E2E_RUN_NONCE" "$avd_name" "$avd_path" >"$avd_home/.neryth-owned.json"
+printf '{"schemaVersion":2,"runNonce":"%s","deviceProfile":"%s","avdName":"%s","avdPath":"%s"}\n' \
+  "$NERYTH_MOBILE_E2E_RUN_NONCE" "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" "$avd_name" "$avd_path" >"$avd_home/.neryth-owned.json"
 chmod 600 "$avd_home/.neryth-owned.json"
 node - "$identity_path" "$NERYTH_MOBILE_E2E_RUN_NONCE" "$NERYTH_MOBILE_E2E_RUN_ROOT" \
   "$sdk_root" "$adb_binary" "$emulator_binary" "$avd_name" "$avd_home" "$avd_path" \
   "$port" "$serial" "$adb_server_owned" <<'NODE'
 const fs = require('node:fs');
 const value = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   runNonce: process.argv[3], runRoot: process.argv[4], sdkRoot: process.argv[5],
+  deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
   adbBinary: process.argv[6], emulatorBinary: process.argv[7], avdName: process.argv[8],
   avdHome: process.argv[9], avdPath: process.argv[10], port: Number(process.argv[11]),
   serial: process.argv[12], emulatorPid: null, emulatorProcessIdentity: null,
@@ -405,7 +410,7 @@ fi
 printf 'no\n' | "$avdmanager_binary" create avd \
   --name "$avd_name" \
   --package 'system-images;android-36;google_apis;arm64-v8a' \
-  --device 'pixel_8' \
+  --device "$avd_device" \
   --path "$avd_path" >"$native_dir/android-avd-create.log" 2>&1
 phase_failpoint after-android-avd
 
@@ -467,11 +472,45 @@ phase_failpoint after-android-reverse
   || mobile_e2e_die 'Neryth Android package was not installed on the exact emulator'
 phase_failpoint after-android-install
 
-manifest_workspace="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.companyId)' "$NERYTH_MOBILE_E2E_MANIFEST")"
-manifest_identifier="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.fixture.emails.technician)' "$NERYTH_MOBILE_E2E_MANIFEST")"
+maestro_environment="$native_dir/maestro-environment"
+node - "$NERYTH_MOBILE_E2E_MANIFEST" "$maestro_environment" <<'NODE'
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const fixture = manifest.fixture;
+const scenarios = fixture.scenarios;
+if (manifest.schemaVersion !== 2) throw new Error('Fixture manifest schema v2 is required');
+const eventBytes = crypto.createHash('sha256').update(`${manifest.runNonce}\0android-push-control`).digest().subarray(0, 16);
+eventBytes[6] = (eventBytes[6] & 15) | 64; eventBytes[8] = (eventBytes[8] & 63) | 128;
+const hex = eventBytes.toString('hex');
+const eventId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+const payload = encodeURIComponent(JSON.stringify({
+  protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED',
+  deepLinkHint: { target: 'WORK_ORDER', recordId: fixture.workOrderId },
+}));
+const values = {
+  MAESTRO_E2E_WORKSPACE: manifest.companyId,
+  MAESTRO_E2E_IDENTIFIER: fixture.emails.technician,
+  MAESTRO_E2E_READ_ONLY_WORKSPACE: fixture.accounts.readOnly.companyId,
+  MAESTRO_E2E_READ_ONLY_IDENTIFIER: fixture.accounts.readOnly.email,
+  MAESTRO_E2E_PRIVACY_WORKSPACE: fixture.accounts.privacy.companyId,
+  MAESTRO_E2E_PRIVACY_IDENTIFIER: fixture.accounts.privacy.email,
+  MAESTRO_E2E_CONFLICT_IDENTIFIER: fixture.emails.otherTechnician,
+  MAESTRO_E2E_MANAGER_IDENTIFIER: fixture.emails.manager,
+  MAESTRO_E2E_BASELINE_FACILITY_ID: fixture.facilityId,
+  MAESTRO_E2E_SECONDARY_FACILITY_ID: scenarios.multiWork.facilityId,
+  MAESTRO_E2E_BASELINE_WORK_ORDER_ID: fixture.workOrderId,
+  MAESTRO_E2E_APPROVAL_WORK_ORDER_ID: scenarios.approval.workOrderId,
+  MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID: scenarios.deviceRevocation.targetDeviceId,
+  MAESTRO_E2E_ANDROID_PUSH_LINK: `neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=${payload}`,
+};
+const safe = /^[A-Za-z0-9@._:+%?=&\/-]+$/;
+if (Object.values(values).some((value) => typeof value !== 'string' || !safe.test(value))) throw new Error('Unsafe Maestro fixture value');
+fs.writeFileSync(process.argv[3], Object.entries(values).map(([key, value]) => `export ${key}='${value}'`).join('\n') + '\n', { mode: 0o600, flag: 'wx' });
+NODE
+# shellcheck disable=SC1090
+source "$maestro_environment"
 password="$(<"$NERYTH_MOBILE_E2E_RUN_ROOT/secrets/audit_password")"
-export MAESTRO_E2E_WORKSPACE="$manifest_workspace"
-export MAESTRO_E2E_IDENTIFIER="$manifest_identifier"
 export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
 
@@ -534,6 +573,20 @@ phase_failpoint after-android-offline
 run_maestro relaunch 02-relaunch-recovery.yaml 'P0 durable relaunch recovery'
 phase_failpoint after-android-relaunch
 run_maestro reconnect 03-reconnect-applied.yaml 'P0 reconnect to immutable applied receipt'
+run_maestro account 04-account-read-only-privacy.yaml 'P1 account read-only privacy recovery'
+run_maestro multi-work 05-multi-work-facility.yaml 'P1 multi work and facility isolation'
+run_maestro multipart-checkpoint 06a-multipart-checkpoint.yaml 'P1 multipart checkpoint before relaunch'
+(cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:inject-version-conflict) \
+  >"$native_dir/conflict-injection.json"
+node -e 'const v=require(process.argv[1]);if(v.schemaVersion!==1||v.status!=="INJECTED"||v.scenario!=="multipartConflict")process.exit(2)' \
+  "$native_dir/conflict-injection.json" || mobile_e2e_die 'guarded conflict injection receipt is invalid'
+run_maestro multipart-conflict 06b-relaunch-conflict.yaml 'P1 multipart relaunch and conflict recovery'
+run_maestro approval 07-supervisor-approval.yaml 'P1 supervisor operational approval'
+run_maestro device-delivery 08-device-deep-link-push.yaml 'P1 device deep link and push recovery'
+"$adb_binary" -s "$serial" shell settings put system font_scale 2.0
+[[ "$("$adb_binary" -s "$serial" shell settings get system font_scale | tr -d '\r')" == '2.0' ]] \
+  || mobile_e2e_die 'Android 200 percent font scale was not applied'
+run_maestro accessibility 09-a11y-rtl-tablet.yaml 'P1 accessibility RTL and tablet layout'
 "$adb_binary" -s "$serial" exec-out screencap -p >"$native_dir/android-final.png"
 [[ -s "$native_dir/android-final.png" ]] || mobile_e2e_die 'Android final screenshot is empty'
 node -e 'const fs=require("node:fs");const v=fs.readFileSync(process.argv[1]);if(v.length<8||!v.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))process.exit(2)' \
@@ -581,8 +634,9 @@ node - "$native_dir/native-summary.json" "$serial" "$avd_name" "$port" "$guest_a
 const fs = require('node:fs');
 const releaseScan = JSON.parse(fs.readFileSync(process.argv[18], 'utf8'));
 const value = {
-  schemaVersion: 1, status: process.argv[24], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
+  schemaVersion: 2, status: process.argv[24], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT, platform: 'ANDROID_EMULATOR',
+  deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
   application: {
     package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
     nativeAbis: ['arm64-v8a'],
@@ -592,7 +646,8 @@ const value = {
   },
   emulator: {
     serial: process.argv[3], name: process.argv[4], port: Number(process.argv[5]),
-    api: Number(process.argv[6]), abi: process.argv[7], owned: true, configSha256: process.argv[21],
+    api: Number(process.argv[6]), abi: process.argv[7], owned: true,
+    deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE, configSha256: process.argv[21],
   },
   toolchain: {
     androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[14],
@@ -617,10 +672,23 @@ const value = {
     expectedSanitizedSha256: process.env.NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256,
     exifExpected: false,
   },
-  stages: { offlineSubmit: 'PASS', relaunchRecovery: 'PASS', reconnectApplied: 'PASS' },
+  stages: [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+    ['account', 'P1 account read-only privacy recovery'],
+    ['multi-work', 'P1 multi work and facility isolation'],
+    ['multipart-checkpoint', 'P1 multipart checkpoint before relaunch'],
+    ['multipart-conflict', 'P1 multipart relaunch and conflict recovery'],
+    ['approval', 'P1 supervisor operational approval'],
+    ['device-delivery', 'P1 device deep link and push recovery'],
+    ['accessibility', 'P1 accessibility RTL and tablet layout'],
+  ].map(([stage, flow]) => ({ stage, flow, status: 'PASS' })),
+  accessibility: { fontScale: 2, locales: ['en', 'tr', 'ar'], rtl: true, lightDark: true },
   boundaries: {
     airplaneModeClaimed: false, biometricAuthenticationClaimed: false,
-    physicalCameraClaimed: false, plaintextCameraCacheEmpty: true, transportMarkerCleared: true,
+    physicalDeviceClaimed: false, storeReleaseClaimed: false, physicalCameraClaimed: false,
+    plaintextCameraCacheEmpty: true, transportMarkerCleared: true,
     finalScreenshotSha256: process.argv[22],
   },
 };

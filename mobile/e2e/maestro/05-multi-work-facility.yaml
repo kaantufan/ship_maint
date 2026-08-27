@@ -1,0 +1,53 @@
+appId: com.neryth.cmms
+name: P1 multi work and facility isolation
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- inputText: ${MAESTRO_E2E_WORKSPACE}
+- hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- inputText: ${MAESTRO_E2E_IDENTIFIER}
+- hideKeyboard
+- tapOn:
+    id: sign-in-password
+- inputText: ${MAESTRO_E2E_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+    timeout: 60000
+- tapOn:
+    id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+- tapOn:
+    id: facility-selection-confirm
+- extendedWaitUntil:
+    visible:
+      id: assigned-work-item-0
+    timeout: 60000
+- assertVisible:
+    id: assigned-work-item-1
+- tapOn:
+    id: assigned-work-item-1
+- assertVisible:
+    id: assigned-work-card

@@ -57,6 +57,150 @@ function parseJsonObject(input, artifactName) {
   return value;
 }
 
+function exactKeys(value, keys) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    && canonical(Object.keys(value).sort()) === canonical([...keys].sort());
+}
+
+function validateFixtureManifestV2(value) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!exactKeys(value, [
+    'schemaVersion', 'runNonce', 'companyId', 'databaseFingerprint', 'uploadHostname',
+    'uploadOrigin', 'storageRoot', 'accountAccess', 'fixture',
+  ]) || value.schemaVersion !== 2 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+      || !uuid.test(value.companyId ?? '') || !SHA256_PATTERN.test(value.databaseFingerprint ?? '')
+      || typeof value.uploadHostname !== 'string' || typeof value.uploadOrigin !== 'string'
+      || typeof value.storageRoot !== 'string'
+      || !exactKeys(value.fixture, [
+        'facilityId', 'systemId', 'assetId', 'workOrderId', 'checklistItemIds', 'principalIds',
+        'emails', 'meter', 'accounts', 'scenarios', 'scope',
+      ])
+      || !exactKeys(value.fixture.accounts, ['readOnly', 'privacy'])
+      || !exactKeys(value.accountAccess, ['subscriptionId', 'status', 'source'])
+      || !exactKeys(value.fixture.principalIds, [
+        'technician', 'requester', 'manager', 'otherTechnician', 'decoyTechnician',
+      ])
+      || !exactKeys(value.fixture.emails, [
+        'technician', 'requester', 'manager', 'otherTechnician', 'decoyTechnician',
+        'readOnlyTechnician', 'privacyTechnician',
+      ])
+      || !exactKeys(value.fixture.meter, ['baseReading', 'expectedVersion'])
+      || !exactKeys(value.fixture.accounts.readOnly, [
+        'companyId', 'facilityId', 'principalId', 'email', 'accountAccess',
+      ])
+      || !exactKeys(value.fixture.accounts.readOnly.accountAccess, [
+        'subscriptionId', 'status', 'source', 'mode', 'readOnlyEndsAt',
+      ])
+      || !exactKeys(value.fixture.accounts.privacy, [
+        'companyId', 'facilityId', 'principalId', 'email', 'deviceId', 'deletionRequestId', 'accountAccess',
+      ])
+      || !exactKeys(value.fixture.accounts.privacy.accountAccess, [
+        'subscriptionId', 'status', 'source', 'mode', 'deletionRequestedAt',
+      ])
+      || !exactKeys(value.fixture.scenarios, [
+        'baseline', 'multiWork', 'multipartConflict', 'approval', 'deviceRevocation', 'nativeVerification',
+      ])
+      || !exactKeys(value.fixture.scenarios.baseline, [
+        'companyId', 'principalId', 'facilityId', 'workOrderIds',
+      ])
+      || !exactKeys(value.fixture.scenarios.multiWork, [
+        'companyId', 'principalId', 'facilityId', 'workOrderIds', 'workGraphs',
+      ])
+      || !Array.isArray(value.fixture.scenarios.multiWork.workGraphs)
+      || value.fixture.scenarios.multiWork.workGraphs.some((graph) => !exactKeys(graph, [
+        'workOrderId', 'checklistItemIds', 'assetId', 'workOrderVersion', 'expectedVersion',
+      ]))
+      || !exactKeys(value.fixture.scenarios.multipartConflict, [
+        'companyId', 'principalId', 'facilityId', 'workOrderId', 'checklistItemIds',
+        'assetId', 'expectedVersion', 'injectedVersion',
+      ])
+      || !exactKeys(value.fixture.scenarios.approval, [
+        'companyId', 'principalId', 'facilityId', 'workOrderId', 'maintenanceRecordId',
+        'expectedVersion', 'expectedInitialReviewStatus', 'command', 'expectedReviewStatus',
+      ])
+      || !exactKeys(value.fixture.scenarios.deviceRevocation, [
+        'companyId', 'principalId', 'targetDeviceId',
+      ])
+      || !exactKeys(value.fixture.scenarios.nativeVerification, ['baseline', 'multipartConflict', 'approval'])) {
+    throw new Error('Fixture manifest evidence failed its strict schema v2 boundary');
+  }
+  if (!exactKeys(value.fixture.scope, [
+    'decoyCompanyId', 'unauthorizedFacilityId', 'otherPrincipalWorkOrderId',
+    'unauthorizedFacilityWorkOrderId', 'decoyWorkOrderId', 'otherPrincipalId',
+    'otherDeviceId', 'decoyDeviceId', 'readOnlyCompanyId', 'readOnlyPrincipalId',
+    'privacyCompanyId', 'privacyPrincipalId', 'privacyDeletionRequestId',
+  ])) {
+    throw new Error('Fixture manifest scope is not strict');
+  }
+  for (const [name, scenario] of Object.entries(value.fixture.scenarios.nativeVerification)) {
+    if (!exactKeys(scenario, [
+      'companyId', 'principalId', 'facilityId', 'workOrderId', 'assetId', 'checklistItemIds',
+      'completedBatchCount', 'operationSet', 'receiptSet',
+    ]) || !Array.isArray(scenario.checklistItemIds) || !Array.isArray(scenario.operationSet)
+        || !Number.isSafeInteger(scenario.completedBatchCount) || scenario.completedBatchCount < 0
+        || !exactKeys(scenario.receiptSet, ['recovery', 'review'])
+        || !Array.isArray(scenario.receiptSet.recovery) || !Array.isArray(scenario.receiptSet.review)
+        || scenario.operationSet.some((entry) => !exactKeys(entry, [
+          'entityId', 'operationType', 'status', 'errorCode',
+        ]))
+        || scenario.receiptSet.recovery.some((entry) => !exactKeys(entry, [
+          'originalOperationId', 'successorOperationId', 'action', 'outcome',
+        ]))
+        || scenario.receiptSet.review.some((entry) => !exactKeys(entry, [
+          'workOrderId', 'maintenanceRecordId', 'command', 'reviewStatus', 'expectedVersion',
+        ]))) {
+      throw new Error(`Fixture manifest nativeVerification.${name} is not strict`);
+    }
+  }
+  const visit = (nested, key = '') => {
+    if (Array.isArray(nested)) {
+      if (/(?:Id|Ids)$/.test(key) && nested.some((entry) => !uuid.test(entry ?? ''))) {
+        throw new Error(`Fixture manifest ${key} identity is invalid`);
+      }
+      nested.forEach((entry) => visit(entry, key));
+      return;
+    }
+    if (!nested || typeof nested !== 'object') {
+      if (/Id$/.test(key) && nested !== null && !uuid.test(nested ?? '')) {
+        throw new Error(`Fixture manifest ${key} identity is invalid`);
+      }
+      if (/email/i.test(key) && typeof nested !== 'string') {
+        throw new Error(`Fixture manifest ${key} email is invalid`);
+      }
+      return;
+    }
+    for (const [nestedKey, nestedValue] of Object.entries(nested)) visit(nestedValue, nestedKey);
+  };
+  visit(value.fixture);
+  return value;
+}
+
+function redactFixtureManifestV2(input) {
+  const value = validateFixtureManifestV2(parseJsonObject(input, 'Fixture manifest'));
+  const sourceSha256 = crypto.createHash('sha256').update(input).digest('hex');
+  const transform = (nested, key = '', parentKey = '') => {
+    if (Array.isArray(nested)) return nested.map((entry) => transform(entry, key, parentKey));
+    if (nested && typeof nested === 'object') {
+      return Object.fromEntries(Object.entries(nested).map(([nestedKey, nestedValue]) => [
+        nestedKey, transform(nestedValue, nestedKey, key),
+      ]));
+    }
+    if ((/(?:Id|Ids)$/.test(key) || parentKey === 'principalIds') && nested !== null) {
+      return `[REDACTED_ID:${crypto.createHash('sha256').update(String(nested)).digest('hex').slice(0, 12)}]`;
+    }
+    if ((/email/i.test(key) || parentKey === 'emails') && typeof nested === 'string') return '[REDACTED_EMAIL]';
+    if (key === 'runNonce') return '[REDACTED_RUN_NONCE]';
+    if (key === 'databaseFingerprint') return '[REDACTED_DATABASE_FINGERPRINT]';
+    if (key === 'uploadHostname') return '[REDACTED_UPLOAD_HOSTNAME]';
+    if (key === 'uploadOrigin') return '[REDACTED_UPLOAD_ORIGIN]';
+    if (key === 'storageRoot') return '[REDACTED_STORAGE_ROOT]';
+    return nested;
+  };
+  const redacted = transform(value);
+  redacted.redaction = { policy: 'FIXTURE_MANIFEST_V2', sourceSha256 };
+  return `${JSON.stringify(redacted)}\n`;
+}
+
 function addCommit(identifiers, value, artifactName) {
   if (!COMMIT_PATTERN.test(value ?? '')) throw new Error(`${artifactName} evidence has an invalid commit identity`);
   identifiers.add(value);
@@ -118,12 +262,8 @@ function validatedArtifactContext(inputPath, input) {
 
   if (artifactName === 'manifest.json') {
     const value = parseJsonObject(input, 'Fixture manifest');
-    if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
-        || typeof value.companyId !== 'string' || !value.fixture || typeof value.fixture !== 'object') {
-      throw new Error('Fixture manifest evidence failed its schema boundary');
-    }
-    addSha256(context.identifiers, value.databaseFingerprint, artifactName);
-    context.identifiers.add(value.runNonce);
+    validateFixtureManifestV2(value);
+    context.identifiers.add(crypto.createHash('sha256').update(input).digest('hex'));
     return context;
   }
 
@@ -131,7 +271,9 @@ function validatedArtifactContext(inputPath, input) {
     const value = parseJsonObject(input, 'Run configuration');
     if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
         || typeof value.gatewayPort !== 'number' || typeof value.backendPort !== 'number'
-        || ![null, 'IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(value.nativePlatform)) {
+        || ![null, 'IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(value.nativePlatform)
+        || ![null, 'phone', 'tablet'].includes(value.deviceProfile)
+        || (value.nativePlatform === null) !== (value.deviceProfile === null)) {
       throw new Error('Run configuration evidence failed its schema boundary');
     }
     context.identifiers.add(value.runNonce);
@@ -156,7 +298,9 @@ function validatedArtifactContext(inputPath, input) {
       && (value.status === 'PASS'
         ? value.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
         : value.cameraFixture?.expectedSanitizedSha256 === '0'.repeat(64));
-    if (value.schemaVersion !== 1 || (!ios && !android) || value.cameraFixture?.exifExpected !== false) {
+    if (value.schemaVersion !== 2 || !['phone', 'tablet'].includes(value.deviceProfile)
+        || !Array.isArray(value.stages) || value.stages.length !== 10
+        || (!ios && !android) || value.cameraFixture?.exifExpected !== false) {
       throw new Error('Native summary evidence failed its schema boundary');
     }
     addCommit(context.identifiers, value.sourceCommit, artifactName);
@@ -179,11 +323,12 @@ function validatedArtifactContext(inputPath, input) {
     for (const digest of [...digests, value.cameraFixture.sourceSha256,
       value.cameraFixture.expectedSanitizedSha256]) addSha256(context.identifiers, digest, artifactName);
     if (android) {
-      const match = /^neryth_e2e_([0-9a-f]{32,64})_phone$/.exec(value.emulator?.name ?? '');
+      const match = /^neryth_e2e_([0-9a-f]{32,64})_(phone|tablet)$/.exec(value.emulator?.name ?? '');
       const runNonce = match?.[1] ?? '';
       const expectedPort = /^[0-9a-f]{32,64}$/.test(runNonce) ? androidPort(runNonce) : -1;
       if (value.emulator?.port !== expectedPort || value.emulator?.serial !== `emulator-${expectedPort}`
           || value.emulator?.api !== 36 || value.emulator?.abi !== 'arm64-v8a'
+          || match?.[2] !== value.deviceProfile || value.emulator?.deviceProfile !== value.deviceProfile
           || value.emulator?.owned !== true) {
         throw new Error('Native summary Android emulator identity failed its schema boundary');
       }
@@ -196,25 +341,31 @@ function validatedArtifactContext(inputPath, input) {
 
   if (artifactName === 'native-db-verification.json') {
     const value = parseJsonObject(input, 'Native database verification');
-    if (value.schemaVersion !== 1 || !['PASS', 'EXPECTED_HASH_UNPINNED'].includes(value.status)
-        || value.attachment?.state !== 'AVAILABLE'
-        || value.attachment?.scannerStatus !== 'CLEAN' || value.attachment?.exifPresent !== false) {
+    const baseline = value.scenarios?.baseline;
+    if (value.schemaVersion !== 2 || !['PASS', 'EXPECTED_HASH_UNPINNED'].includes(value.status)
+        || value.fixture?.schemaVersion !== 2 || !SHA256_PATTERN.test(value.fixture?.manifestSha256 ?? '')
+        || baseline?.attachment?.state !== 'AVAILABLE'
+        || baseline?.attachment?.scannerStatus !== 'CLEAN' || baseline?.attachment?.exifPresent !== false
+        || value.scenarios?.multipartConflict?.scenario !== 'multipartConflict'
+        || value.scenarios?.approval?.scenario !== 'approval') {
       throw new Error('Native database verification evidence failed its schema boundary');
     }
-    addSha256(context.identifiers, value.attachment.sha256, artifactName);
+    addSha256(context.identifiers, value.fixture.manifestSha256, artifactName);
+    addSha256(context.identifiers, baseline.attachment.sha256, artifactName);
     return context;
   }
 
   if (artifactName === 'android-emulator.json') {
     const value = parseJsonObject(input, 'Android emulator identity');
     const expectedRoot = `/private/tmp/neryth-mobile-e2e.${value.runNonce}`;
-    const expectedName = `neryth_e2e_${value.runNonce}_phone`;
+    const expectedName = `neryth_e2e_${value.runNonce}_${value.deviceProfile}`;
     const expectedHome = `${expectedRoot}/android-avd`;
     const expectedPort = /^[0-9a-f]{32,64}$/.test(value.runNonce ?? '') ? androidPort(value.runNonce) : -1;
     const processIdentityValid = (value.emulatorPid === null && value.emulatorProcessIdentity === null)
       || (Number.isInteger(value.emulatorPid) && value.emulatorPid > 0
         && SHA256_PATTERN.test(value.emulatorProcessIdentity ?? ''));
-    if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+    if (value.schemaVersion !== 2 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+        || !['phone', 'tablet'].includes(value.deviceProfile)
         || value.runRoot !== expectedRoot || value.avdName !== expectedName
         || value.avdHome !== expectedHome || value.avdPath !== `${expectedHome}/${expectedName}.avd`
         || value.port !== expectedPort || value.serial !== `emulator-${expectedPort}`
@@ -237,16 +388,18 @@ function validatedArtifactContext(inputPath, input) {
 
   if (['android-emulator-cleanup.json', 'generated-android-cleanup.json'].includes(artifactName)) {
     const value = parseJsonObject(input, 'Android cleanup');
-    const expectedName = `neryth_e2e_${value.runNonce}_phone`;
+    const expectedName = `neryth_e2e_${value.runNonce}_${value.deviceProfile}`;
     const expectedSerial = `emulator-${/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '') ? androidPort(value.runNonce) : -1}`;
     const exactEmulatorKeys = JSON.stringify(Object.keys(value).sort())
-      === JSON.stringify(['adbServer', 'avdName', 'runNonce', 'serial', 'status']);
+      === JSON.stringify(['adbServer', 'avdName', 'deviceProfile', 'runNonce', 'serial', 'status']);
     const emulatorDeleted = artifactName === 'android-emulator-cleanup.json'
       && value.status === 'DELETED' && exactEmulatorKeys
+      && ['phone', 'tablet'].includes(value.deviceProfile)
       && value.avdName === expectedName && value.serial === expectedSerial
       && ['PRESERVED', 'STOPPED'].includes(value.adbServer);
     const emulatorAbsent = artifactName === 'android-emulator-cleanup.json'
       && value.status === 'ABSENT' && exactEmulatorKeys
+      && ['phone', 'tablet'].includes(value.deviceProfile)
       && value.avdName === expectedName && value.serial === expectedSerial
       && value.adbServer === 'NOT_STARTED';
     const treeValid = artifactName === 'generated-android-cleanup.json'
@@ -294,13 +447,20 @@ function validatedArtifactContext(inputPath, input) {
     return context;
   }
 
-  const maestro = /^maestro-(offline|relaunch|reconnect)-summary\.json$/.exec(artifactName);
+  const maestro = /^maestro-(offline|relaunch|reconnect|account|multi-work|multipart-checkpoint|multipart-conflict|approval|device-delivery|accessibility)-summary\.json$/.exec(artifactName);
   if (maestro) {
     const value = parseJsonObject(input, 'Maestro summary');
     const flows = {
       offline: 'P0 offline submit',
       relaunch: 'P0 durable relaunch recovery',
       reconnect: 'P0 reconnect to immutable applied receipt',
+      account: 'P1 account read-only privacy recovery',
+      'multi-work': 'P1 multi work and facility isolation',
+      'multipart-checkpoint': 'P1 multipart checkpoint before relaunch',
+      'multipart-conflict': 'P1 multipart relaunch and conflict recovery',
+      approval: 'P1 supervisor operational approval',
+      'device-delivery': 'P1 device deep link and push recovery',
+      accessibility: 'P1 accessibility RTL and tablet layout',
     };
     if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.expectedFlow !== flows[maestro[1]]
         || !Number.isSafeInteger(value.tests) || value.tests < 1
@@ -334,6 +494,10 @@ export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = n
     }
   }
   output = output
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (candidate) => (
+      `[REDACTED_ID:${crypto.createHash('sha256').update(candidate.toLowerCase()).digest('hex').slice(0, 12)}]`
+    ))
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
     .replace(/(authorization\s*:\s*)(?:bearer\s+)?[^\s,;}\]]+/gi, '$1[REDACTED_AUTHORIZATION]')
     .replace(/(bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED_BEARER]')
     .replace(new RegExp(`("${SECRET_KEY}"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"`, 'gis'), '$1"[REDACTED_JSON]"')
@@ -399,7 +563,9 @@ export function redactEvidenceFile(inputPath, outputPath, secretFiles = []) {
   const secrets = secretValues(secretFiles);
   const input = fs.readFileSync(inputPath, 'utf8');
   const artifact = validatedArtifactContext(inputPath, input);
-  const redacted = redactEvidence(input, secrets, artifact.paths, artifact.identifiers);
+  const redacted = path.basename(inputPath) === 'manifest.json'
+    ? redactFixtureManifestV2(input)
+    : redactEvidence(input, secrets, artifact.paths, artifact.identifiers);
   validateRedactedEvidence(redacted, secrets, artifact.paths, artifact.identifiers);
   const descriptor = fs.openSync(outputPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   try {

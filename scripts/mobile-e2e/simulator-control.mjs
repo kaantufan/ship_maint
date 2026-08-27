@@ -5,7 +5,11 @@ import { execFileSync } from 'node:child_process';
 
 const NONCE = /^[0-9a-f]{32,64}$/;
 const UDID = /^[0-9A-F]{8}-[0-9A-F-]{27}$/;
-const NAME = /^Neryth-Mobile-E2E-([0-9a-f]{12})$/;
+const NAME = /^Neryth-Mobile-E2E-(phone|tablet)-([0-9a-f]{12})$/;
+const DEVICE_TYPES = Object.freeze({
+  phone: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
+  tablet: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5',
+});
 
 function run(args, options = {}) {
   return execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
@@ -15,8 +19,14 @@ function readIdentity(file) {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw new Error('Simulator identity file is unsafe');
   const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (value.schemaVersion !== 1 || !NONCE.test(value.runNonce) || !UDID.test(value.udid)
-      || !NAME.test(value.name) || value.name !== `Neryth-Mobile-E2E-${value.runNonce.slice(0, 12)}`
+  const exactKeys = JSON.stringify(Object.keys(value).sort()) === JSON.stringify([
+    'deviceProfile', 'deviceType', 'name', 'runNonce', 'runtime', 'schemaVersion', 'udid',
+  ]);
+  if (!exactKeys || value.schemaVersion !== 2 || !NONCE.test(value.runNonce) || !UDID.test(value.udid)
+      || !['phone', 'tablet'].includes(value.deviceProfile)
+      || !NAME.test(value.name)
+      || value.name !== `Neryth-Mobile-E2E-${value.deviceProfile}-${value.runNonce.slice(0, 12)}`
+      || value.deviceType !== DEVICE_TYPES[value.deviceProfile]
       || typeof value.runtime !== 'string' || !value.runtime.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-')) {
     throw new Error('Simulator identity is invalid');
   }

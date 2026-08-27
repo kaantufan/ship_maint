@@ -226,10 +226,12 @@ test('known native summary preserves only hashes at its validated schema paths',
     const trusted = crypto.randomBytes(32).toString('hex');
     const spoofed = crypto.randomBytes(32).toString('hex');
     const summary = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       status: 'PASS',
       sourceCommit: crypto.randomBytes(20).toString('hex'),
       platform: 'IOS_SIMULATOR',
+      deviceProfile: 'phone',
+      stages: Array.from({ length: 10 }, (_value, index) => ({ stage: String(index) })),
       application: {
         bundleIdentifier: 'com.neryth.cmms',
         binarySha256: trusted,
@@ -252,34 +254,103 @@ test('known native summary preserves only hashes at its validated schema paths',
   }
 });
 
-test('known manifest and config preserve their receipt-bound identities but redact extra spoof fields', () => {
+test('strict fixture manifest v2 redacts every identity and binds its raw source hash', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-config-'));
   try {
     const runNonce = crypto.randomBytes(16).toString('hex');
     const databaseFingerprint = crypto.randomBytes(32).toString('hex');
-    const spoofed = crypto.randomBytes(32).toString('hex');
     const commit = crypto.randomBytes(20).toString('hex');
     const tree = crypto.randomBytes(20).toString('hex');
-    const files = [
-      ['manifest.json', {
-        schemaVersion: 1, runNonce, companyId: '00000000-0000-4000-8000-000000000001',
-        databaseFingerprint, fixture: {}, sha256: spoofed,
-      }, [databaseFingerprint]],
-      ['config.json', {
-        schemaVersion: 1, runNonce, commit, tree, gatewayPort: 41001, backendPort: 41002,
-        nativePlatform: null,
-        sha256: spoofed,
-      }, [commit, tree]],
-    ];
-    for (const [name, value, trusted] of files) {
-      const input = path.join(root, name);
-      const output = path.join(root, `${name}.redacted`);
-      fs.writeFileSync(input, JSON.stringify(value), { mode: 0o600 });
-      redactEvidenceFile(input, output);
-      const redacted = fs.readFileSync(output, 'utf8');
-      for (const identity of trusted) assert.match(redacted, new RegExp(identity));
-      assert.doesNotMatch(redacted, new RegExp(spoofed));
-    }
+    const id = '00000000-0000-4000-8000-000000000001';
+    const nativeScenario = {
+      companyId: id, principalId: id, facilityId: id, workOrderId: id, assetId: id,
+      checklistItemIds: [], completedBatchCount: 0, operationSet: [], receiptSet: { recovery: [], review: [] },
+    };
+    const paidAccess = { subscriptionId: id, status: 'ACTIVE', source: 'ADMIN' };
+    const value = {
+      schemaVersion: 2, runNonce, companyId: id, databaseFingerprint,
+      uploadHostname: 'fixture.local', uploadOrigin: 'https://fixture.local/', storageRoot: '/private/tmp/fixture',
+      accountAccess: paidAccess,
+      fixture: {
+        facilityId: id, systemId: id, assetId: id, workOrderId: id, checklistItemIds: [id],
+        principalIds: {
+          technician: id, requester: id, manager: id, otherTechnician: id, decoyTechnician: id,
+        },
+        emails: {
+          technician: 'crew@example.com', requester: 'requester@example.com', manager: 'manager@example.com',
+          otherTechnician: 'other@example.com', decoyTechnician: 'decoy@example.com',
+          readOnlyTechnician: 'readonly@example.com', privacyTechnician: 'privacy@example.com',
+        },
+        meter: { baseReading: 100, expectedVersion: 1 },
+        accounts: {
+          readOnly: {
+            companyId: id, facilityId: id, principalId: id, email: 'readonly@example.com',
+            accountAccess: {
+              subscriptionId: id, status: 'CANCELED', source: 'ADMIN', mode: 'READ_ONLY',
+              readOnlyEndsAt: '2099-01-01T00:00:00.000Z',
+            },
+          },
+          privacy: {
+            companyId: id, facilityId: id, principalId: id, email: 'privacy@example.com',
+            deviceId: id, deletionRequestId: id,
+            accountAccess: {
+              ...paidAccess, mode: 'PRIVACY_STATUS_ONLY', deletionRequestedAt: '2026-08-26T00:00:00.000Z',
+            },
+          },
+        },
+        scenarios: {
+          baseline: { companyId: id, principalId: id, facilityId: id, workOrderIds: [id] },
+          multiWork: {
+            companyId: id, principalId: id, facilityId: id, workOrderIds: [id],
+            workGraphs: [{
+              workOrderId: id, checklistItemIds: [], assetId: id, workOrderVersion: 1, expectedVersion: 1,
+            }],
+          },
+          multipartConflict: {
+            companyId: id, principalId: id, facilityId: id, workOrderId: id,
+            checklistItemIds: [id], assetId: id, expectedVersion: 1, injectedVersion: 2,
+          },
+          approval: {
+            companyId: id, principalId: id, facilityId: id, workOrderId: id, maintenanceRecordId: id,
+            expectedVersion: 7, expectedInitialReviewStatus: 'PENDING', command: 'APPROVE',
+            expectedReviewStatus: 'APPROVED',
+          },
+          deviceRevocation: { companyId: id, principalId: id, targetDeviceId: id },
+          nativeVerification: { baseline: nativeScenario, multipartConflict: nativeScenario, approval: nativeScenario },
+        },
+        scope: {
+          decoyCompanyId: id, unauthorizedFacilityId: id, otherPrincipalWorkOrderId: id,
+          unauthorizedFacilityWorkOrderId: id, decoyWorkOrderId: id, otherPrincipalId: id,
+          otherDeviceId: id, decoyDeviceId: id, readOnlyCompanyId: id, readOnlyPrincipalId: id,
+          privacyCompanyId: id, privacyPrincipalId: id, privacyDeletionRequestId: id,
+        },
+      },
+    };
+    const input = path.join(root, 'manifest.json');
+    const output = path.join(root, 'manifest.redacted.json');
+    const raw = JSON.stringify(value);
+    fs.writeFileSync(input, raw, { mode: 0o600 });
+    redactEvidenceFile(input, output);
+    const redacted = fs.readFileSync(output, 'utf8');
+    assert.doesNotMatch(redacted, new RegExp(runNonce));
+    assert.doesNotMatch(redacted, /crew@example\.com|00000000-0000-4000-8000-000000000001/);
+    assert.equal(JSON.parse(redacted).redaction.sourceSha256, crypto.createHash('sha256').update(raw).digest('hex'));
+    fs.rmSync(output);
+    fs.writeFileSync(input, JSON.stringify({ ...value, unexpected: true }), { mode: 0o600 });
+    assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
+    const hostileNested = structuredClone(value);
+    hostileNested.fixture.scenarios.approval.unexpected = true;
+    fs.writeFileSync(input, JSON.stringify(hostileNested), { mode: 0o600 });
+    assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
+
+    const configInput = path.join(root, 'config.json');
+    const configOutput = path.join(root, 'config.redacted.json');
+    fs.writeFileSync(configInput, JSON.stringify({
+      schemaVersion: 1, runNonce, commit, tree, gatewayPort: 41001, backendPort: 41002,
+      nativePlatform: null, deviceProfile: null,
+    }), { mode: 0o600 });
+    redactEvidenceFile(configInput, configOutput);
+    assert.match(fs.readFileSync(configOutput, 'utf8'), new RegExp(commit));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -295,10 +366,12 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     const runNonce = crypto.randomBytes(16).toString('hex');
     const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
     const summary = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       status: 'EXPECTED_HASH_UNPINNED',
       sourceCommit: crypto.randomBytes(20).toString('hex'),
       platform: 'ANDROID_EMULATOR',
+      deviceProfile: 'phone',
+      stages: Array.from({ length: 10 }, (_value, index) => ({ stage: String(index) })),
       application: {
         package: 'com.neryth.cmms', apkSha256: trusted, jsBundleSha256: trusted,
         jsBundleBytes: 4 * 1024 * 1024,
@@ -308,7 +381,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
       },
       emulator: {
         name: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`, port,
-        api: 36, abi: 'arm64-v8a', owned: true, configSha256: trusted,
+        api: 36, abi: 'arm64-v8a', owned: true, deviceProfile: 'phone', configSha256: trusted,
       },
       toolchain: { androidSdkInventorySha256: trusted },
       debugTrust: { runCaResourceSha256: trusted, runCaFingerprintSha256: trusted },
@@ -345,9 +418,13 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     const databaseInput = path.join(root, 'native-db-verification.json');
     const databaseOutput = path.join(root, 'native-db-verification.redacted.json');
     fs.writeFileSync(databaseInput, JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       status: 'EXPECTED_HASH_UNPINNED',
-      attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: trusted },
+      fixture: { schemaVersion: 2, manifestSha256: trusted },
+      scenarios: {
+        baseline: { attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: trusted } },
+        multipartConflict: { scenario: 'multipartConflict' }, approval: { scenario: 'approval' },
+      },
       spoofedSha256: spoofed,
     }), { mode: 0o600 });
     redactEvidenceFile(databaseInput, databaseOutput);
@@ -420,7 +497,7 @@ test('Android identity redaction preserves exact random AVD semantics and reject
     const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
     const avdHome = `${runRoot}/android-avd`;
     const identity = {
-      schemaVersion: 1, runNonce, runRoot, avdName, avdHome,
+      schemaVersion: 2, runNonce, deviceProfile: 'phone', runRoot, avdName, avdHome,
       avdPath: `${avdHome}/${avdName}.avd`, port, serial,
       sdkRoot: '/opt/homebrew/share/android-commandlinetools',
       adbBinary: '/opt/homebrew/share/android-commandlinetools/platform-tools/adb',
@@ -443,19 +520,20 @@ test('Android identity redaction preserves exact random AVD semantics and reject
 
     const cleanupInput = path.join(root, 'android-emulator-cleanup.json');
     fs.writeFileSync(cleanupInput, JSON.stringify({
-      status: 'DELETED', runNonce, avdName, serial, adbServer: 'PRESERVED',
+      status: 'DELETED', runNonce, deviceProfile: 'phone', avdName, serial, adbServer: 'PRESERVED',
     }), { mode: 0o600 });
     redactEvidenceFile(cleanupInput, path.join(root, 'cleanup.redacted.json'));
     fs.writeFileSync(cleanupInput, JSON.stringify({
-      status: 'ABSENT', runNonce, avdName, serial, adbServer: 'NOT_STARTED',
+      status: 'ABSENT', runNonce, deviceProfile: 'phone', avdName, serial, adbServer: 'NOT_STARTED',
     }), { mode: 0o600 });
     const absentOutput = path.join(root, 'cleanup-absent.redacted.json');
     redactEvidenceFile(cleanupInput, absentOutput);
     assert.deepEqual(JSON.parse(fs.readFileSync(absentOutput, 'utf8')), {
-      status: 'ABSENT', runNonce, avdName, serial, adbServer: 'NOT_STARTED',
+      status: 'ABSENT', runNonce, deviceProfile: 'phone', avdName, serial, adbServer: 'NOT_STARTED',
     });
     fs.writeFileSync(cleanupInput, JSON.stringify({
       status: 'ABSENT', runNonce,
+      deviceProfile: 'phone',
       avdName: `neryth_e2e_${crypto.randomBytes(16).toString('hex')}_phone`,
       serial, adbServer: 'NOT_STARTED',
     }), { mode: 0o600 });

@@ -10,20 +10,33 @@ pg_image_id='sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179
 redis_image_id='sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
 
 if [[ "${1:-}" == '--help' ]]; then
-  printf 'usage: run-local.sh [--ios-simulator|--android-emulator]\nEnvironment: NERYTH_MOBILE_E2E_FAIL_AFTER=<phase>\n'
+  printf 'usage: run-local.sh [--ios-simulator|--android-emulator] --device-profile [phone|tablet]\nEnvironment: NERYTH_MOBILE_E2E_FAIL_AFTER=<phase>\n'
   exit 0
 fi
 native_mode=0
 native_platform='NONE'
-if [[ $# -eq 1 && "$1" == '--ios-simulator' ]]; then
-  native_mode=1
-  native_platform='IOS_SIMULATOR'
-elif [[ $# -eq 1 && "$1" == '--android-emulator' ]]; then
-  native_mode=1
-  native_platform='ANDROID_EMULATOR'
-elif [[ $# -ne 0 ]]; then
-  mobile_e2e_die 'run-local.sh accepts at most one exact native platform flag'
-fi
+device_profile='NONE'
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ios-simulator|--android-emulator)
+      [[ "$native_mode" == 0 ]] || mobile_e2e_die 'run-local.sh accepts at most one exact native platform flag'
+      native_mode=1
+      [[ "$1" == '--ios-simulator' ]] && native_platform='IOS_SIMULATOR' || native_platform='ANDROID_EMULATOR'
+      shift
+      ;;
+    --device-profile)
+      [[ "$device_profile" == 'NONE' && $# -ge 2 ]] \
+        || mobile_e2e_die 'device profile must be exactly phone or tablet'
+      [[ "$2" =~ ^(phone|tablet)$ ]] || mobile_e2e_die 'device profile must be exactly phone or tablet'
+      device_profile="$2"
+      shift 2
+      ;;
+    *) mobile_e2e_die 'run-local.sh accepts one native platform and one device profile flag' ;;
+  esac
+done
+if [[ "$native_mode" == 1 && "$device_profile" == 'NONE' ]]; then device_profile='phone'; fi
+[[ "$native_mode" == 1 || "$device_profile" == 'NONE' ]] \
+  || mobile_e2e_die 'device profile requires a native platform'
 
 cd "$repository_root"
 mobile_e2e_require_node_22
@@ -37,6 +50,7 @@ export NERYTH_MOBILE_E2E_SOURCE_COMMIT="$start_commit"
 export NERYTH_MOBILE_E2E_SOURCE_TREE="$start_tree"
 export NERYTH_MOBILE_E2E_NATIVE_MODE="$native_mode"
 export NERYTH_MOBILE_E2E_NATIVE_PLATFORM="$native_platform"
+export NERYTH_MOBILE_E2E_DEVICE_PROFILE="$device_profile"
 
 run_nonce="$(openssl rand -hex 16)"
 run_root="/private/tmp/neryth-mobile-e2e.$run_nonce"
@@ -74,6 +88,19 @@ android_emulator_identity="$native_dir/android-emulator.json"
 android_emulator_cleanup="$native_dir/android-emulator-cleanup.json"
 generated_android_marker="$native_dir/generated-android.json"
 generated_android_cleanup="$native_dir/generated-android-cleanup.json"
+native_stage_ids=(offline relaunch reconnect account multi-work multipart-checkpoint multipart-conflict approval device-delivery accessibility)
+native_stage_flows=(
+  'P0 offline submit'
+  'P0 durable relaunch recovery'
+  'P0 reconnect to immutable applied receipt'
+  'P1 account read-only privacy recovery'
+  'P1 multi work and facility isolation'
+  'P1 multipart checkpoint before relaunch'
+  'P1 multipart relaunch and conflict recovery'
+  'P1 supervisor operational approval'
+  'P1 device deep link and push recovery'
+  'P1 accessibility RTL and tablet layout'
+)
 
 mkdir -m 700 "$run_root"
 mkdir -m 700 "$run_root/secrets" "$run_root/storage"
@@ -226,12 +253,6 @@ cleanup() {
         "$generated_ios_cleanup:generated-ios-cleanup.json" \
         "$native_dir/xcode-build-settings.log:xcode-build-settings.redacted.log" \
         "$native_dir/xcodebuild-tail.log:xcodebuild-tail.redacted.log" \
-        "$native_dir/maestro-offline.xml:maestro-offline.xml" \
-        "$native_dir/maestro-relaunch.xml:maestro-relaunch.xml" \
-        "$native_dir/maestro-reconnect.xml:maestro-reconnect.xml" \
-        "$native_dir/maestro-offline.raw.log:maestro-offline.redacted.log" \
-        "$native_dir/maestro-relaunch.raw.log:maestro-relaunch.redacted.log" \
-        "$native_dir/maestro-reconnect.raw.log:maestro-reconnect.redacted.log" \
         "$native_dir/prebuild.log:prebuild.redacted.log" "$native_dir/pods.log:pods.redacted.log"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
@@ -240,6 +261,18 @@ cleanup() {
         elif [[ "$primary_phase" == 'complete' ]]; then
           artifact_status=1
         fi
+      done
+      local native_stage
+      for native_stage in "${native_stage_ids[@]}"; do
+        for copy_spec in \
+          "$native_dir/maestro-$native_stage.xml:maestro-$native_stage.xml" \
+          "$native_dir/maestro-$native_stage.raw.log:maestro-$native_stage.redacted.log"; do
+          local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
+          if [[ -f "$source_file" && ! -L "$source_file" ]]; then
+            node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
+              || redaction_status=1
+          elif [[ "$primary_phase" == 'complete' ]]; then artifact_status=1; fi
+        done
       done
       if [[ -f "$native_dir/ios-final.png" && ! -L "$native_dir/ios-final.png" ]]; then
         cp "$native_dir/ios-final.png" "$artifact_dir/ios-final.png" || artifact_status=1
@@ -257,13 +290,7 @@ cleanup() {
         "$native_dir/android-debug-manifest.xml:android-debug-manifest.xml" \
         "$native_dir/android-native-libs-sha256.json:android-native-libs-sha256.json" \
         "$native_dir/android-adb-reverse.txt:android-adb-reverse.txt" \
-        "$native_dir/android-debug-network-security.xml:android-debug-network-security.xml" \
-        "$native_dir/maestro-android-offline.xml:maestro-offline.xml" \
-        "$native_dir/maestro-android-relaunch.xml:maestro-relaunch.xml" \
-        "$native_dir/maestro-android-reconnect.xml:maestro-reconnect.xml" \
-        "$native_dir/maestro-android-offline.raw.log:maestro-offline.redacted.log" \
-        "$native_dir/maestro-android-relaunch.raw.log:maestro-relaunch.redacted.log" \
-        "$native_dir/maestro-android-reconnect.raw.log:maestro-reconnect.redacted.log"; do
+        "$native_dir/android-debug-network-security.xml:android-debug-network-security.xml"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
           node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
@@ -271,6 +298,18 @@ cleanup() {
         elif [[ "$primary_phase" == 'complete' ]]; then
           artifact_status=1
         fi
+      done
+      local native_stage
+      for native_stage in "${native_stage_ids[@]}"; do
+        for copy_spec in \
+          "$native_dir/maestro-android-$native_stage.xml:maestro-$native_stage.xml" \
+          "$native_dir/maestro-android-$native_stage.raw.log:maestro-$native_stage.redacted.log"; do
+          local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
+          if [[ -f "$source_file" && ! -L "$source_file" ]]; then
+            node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
+              || redaction_status=1
+          elif [[ "$primary_phase" == 'complete' ]]; then artifact_status=1; fi
+        done
       done
       for copy_spec in \
         "$native_dir/maestro-android-failure-stage.json:maestro-failure-stage.json" \
@@ -307,13 +346,10 @@ cleanup() {
       fi
     fi
     if [[ "$native_platform" == 'IOS_SIMULATOR' || "$native_platform" == 'ANDROID_EMULATOR' ]]; then
-      local maestro_stage expected_flow redacted_junit
-      for maestro_stage in offline relaunch reconnect; do
-        case "$maestro_stage" in
-          offline) expected_flow='P0 offline submit' ;;
-          relaunch) expected_flow='P0 durable relaunch recovery' ;;
-          reconnect) expected_flow='P0 reconnect to immutable applied receipt' ;;
-        esac
+      local maestro_stage expected_flow redacted_junit stage_index
+      for stage_index in "${!native_stage_ids[@]}"; do
+        maestro_stage="${native_stage_ids[$stage_index]}"
+        expected_flow="${native_stage_flows[$stage_index]}"
         redacted_junit="$artifact_dir/maestro-$maestro_stage.xml"
         if [[ -f "$redacted_junit" && ! -L "$redacted_junit" ]]; then
           node "$script_dir/evidence-receipt.mjs" maestro-junit \
@@ -367,18 +403,18 @@ cleanup() {
 
   if [[ "$artifact_status" -eq 0 ]]; then
     local pg_passed=0 pg_total=0 pg_failed=1
-    local native_receipt='{"requested":false,"platform":null,"status":"NOT_REQUESTED"}'
+    local native_receipt='{"requested":false,"platform":null,"deviceProfile":null,"status":"NOT_REQUESTED"}'
     if [[ -f "$artifact_dir/postgres-race.json" ]]; then
       pg_passed="$(node -e 'const v=require(process.argv[1]);process.stdout.write(String(v.passed))' "$artifact_dir/postgres-race.json" 2>/dev/null)"
       pg_total="$(node -e 'const v=require(process.argv[1]);process.stdout.write(String(v.total))' "$artifact_dir/postgres-race.json" 2>/dev/null)"
       pg_failed="$(node -e 'const v=require(process.argv[1]);process.stdout.write(String(v.failed))' "$artifact_dir/postgres-race.json" 2>/dev/null)"
     fi
     if [[ "$native_mode" == 1 ]]; then
-      native_receipt="{\"requested\":true,\"platform\":\"$native_platform\",\"status\":\"FAILED\"}"
+      native_receipt="{\"requested\":true,\"platform\":\"$native_platform\",\"deviceProfile\":\"$device_profile\",\"status\":\"FAILED\"}"
       if [[ -f "$artifact_dir/native-summary.json" && -f "$artifact_dir/native-db-verification.json" \
           && "$(node -e 'const a=require(process.argv[1]),d=require(process.argv[2]);process.stdout.write(a.status === "PASS" && d.status === "PASS" ? "PASS" : "FAILED")' "$artifact_dir/native-summary.json" "$artifact_dir/native-db-verification.json" 2>/dev/null)" == 'PASS' \
           && "$native_device_status" -eq 0 && "$native_tree_status" -eq 0 ]]; then
-        native_receipt="{\"requested\":true,\"platform\":\"$native_platform\",\"status\":\"PASS\"}"
+        native_receipt="{\"requested\":true,\"platform\":\"$native_platform\",\"deviceProfile\":\"$device_profile\",\"status\":\"PASS\"}"
       fi
     fi
     printf '{"runNonce":"%s","status":"%s","primaryPhase":"%s","cleanupPhase":"%s","commit":"%s","tree":"%s","sourceSha256":"%s","manifestSha256":"%s","configSha256":"%s","scopeDigestSha256":"%s","pgImage":"%s","redisImage":"%s","sourceVerified":%s,"redactionValidated":%s,"native":%s,"postgresRace":{"passed":%s,"total":%s,"failed":%s},"cleanupStatuses":{"process":%s,"scope":%s,"fixture":%s,"verifyZero":%s,"dockerLogs":%s,"container":%s,"inventory":%s,"source":%s,"redaction":%s,"artifact":%s,"runRoot":%s,"nativeDevice":%s,"nativeTree":%s}}\n' \
@@ -393,9 +429,11 @@ cleanup() {
     node "$script_dir/evidence-receipt.mjs" create-receipt --metadata "$artifact_dir/run-metadata.json" \
       --artifact-dir "$artifact_dir" --output "$artifact_dir/receipt.json" || validator_status=1
     if [[ "$validator_status" -eq 0 ]]; then
+      local receipt_validation_args=()
+      [[ "$run_status" == 'PASS' ]] && receipt_validation_args+=(--require-pass)
       node "$script_dir/evidence-receipt.mjs" validate-receipt --receipt "$artifact_dir/receipt.json" \
         --artifact-dir "$artifact_dir" --expected-commit "$start_commit" \
-        $([[ "$run_status" == 'PASS' ]] && printf '%s' '--require-pass') || validator_status=1
+        "${receipt_validation_args[@]+"${receipt_validation_args[@]}"}" || validator_status=1
     fi
     if [[ "$validator_status" -ne 0 ]]; then
       rm -f "$artifact_dir/receipt.json"
@@ -557,6 +595,9 @@ const config = {
   nativePlatform: process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'NONE'
     ? null
     : process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM,
+  deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE === 'NONE'
+    ? null
+    : process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
 };
 fs.writeFileSync(process.argv[2], `${JSON.stringify(config)}\n`, { mode: 0o600, flag: 'wx' });
 NODE
@@ -567,6 +608,20 @@ phase='fixture-create'
 npm --prefix backend run mobile:e2e:fixture:create >/dev/null
 fixture_created=1
 phase='fixture-created'
+node - "$manifest_path" <<'NODE'
+const fs = require('node:fs');
+const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const requiredScenarios = ['baseline', 'multiWork', 'multipartConflict', 'approval', 'deviceRevocation', 'nativeVerification'];
+if (manifest.schemaVersion !== 2 || manifest.runNonce !== process.env.NERYTH_MOBILE_E2E_RUN_NONCE
+    || manifest.companyId !== process.env.AUDIT_COMPANY_ID || !uuid.test(manifest.companyId)
+    || manifest.databaseFingerprint !== process.env.AUDIT_DB_FINGERPRINT
+    || !manifest.fixture || !manifest.fixture.accounts?.readOnly || !manifest.fixture.accounts?.privacy
+    || !manifest.fixture.scenarios || requiredScenarios.some((name) => !(name in manifest.fixture.scenarios))
+    || !['baseline', 'multipartConflict', 'approval'].every(
+      (name) => manifest.fixture.scenarios.nativeVerification[name],
+    )) throw new Error('Disposable fixture manifest schema v2 is incomplete');
+NODE
 npm --prefix backend run --silent mobile:e2e:fixture:prove-foreign-cleanup-rejection >>"$backend_log" 2>&1
 phase='fixture-hostile-cleanup-verified'
 npm --prefix backend run --silent mobile:e2e:fixture:scope-state >"$scope_before"
@@ -641,7 +696,17 @@ if [[ "$native_mode" == 1 ]]; then
     "$script_dir/run-android-emulator.sh" >>"$backend_log" 2>&1
   fi
   phase='native-ui-applied'
-  npm --prefix backend run --silent mobile:e2e:fixture:verify-native >"$native_db_verification"
+  for native_scenario in baseline multipartConflict approval; do
+    NERYTH_MOBILE_E2E_NATIVE_SCENARIO="$native_scenario" \
+      npm --prefix backend run --silent mobile:e2e:fixture:verify-native \
+      >"$native_dir/native-db-$native_scenario.json"
+  done
+  node "$script_dir/evidence-receipt.mjs" native-scenarios \
+    --manifest "$manifest_path" \
+    --baseline "$native_dir/native-db-baseline.json" \
+    --multipart-conflict "$native_dir/native-db-multipartConflict.json" \
+    --approval "$native_dir/native-db-approval.json" \
+    --output "$native_db_verification"
   phase='native-database-verified'
   if [[ "$NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256" == '0000000000000000000000000000000000000000000000000000000000000000' ]]; then
     [[ "$native_platform" == 'ANDROID_EMULATOR' \

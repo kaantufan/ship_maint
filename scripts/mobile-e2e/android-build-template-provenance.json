@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "expo": {
-    "version": "57.0.11",
-    "resolved": "https://registry.npmjs.org/expo/-/expo-57.0.11.tgz",
-    "integrity": "sha512-R97257N39Dw0kQFuI4/RvYx95GQ+dmePdo8hxcMOjDxAT4VcCckjILJeAWCE19Jxjb92hZ5NDXAfDPkkV1RB9w==",
+    "version": "57.0.16",
+    "resolved": "https://registry.npmjs.org/expo/-/expo-57.0.16.tgz",
+    "integrity": "sha512-+RyhqrVXDJDJGlhV24DM8pLmofrR63J5q9xNcbWJlRefR7ggVgHmrl2DNs7qDYSlbFOAbIM0ijN7wanMi2PAMw==",
     "templateTarball": {
       "relativePath": "mobile/node_modules/expo/template.tgz",
-      "sha256": "44e48dafabc8a4c251197530b8f9043f5dbe1b97e4e49c6f5d110c1fc84a9289",
+      "sha256": "9205225be65b04014a209c69ce6ceaab8f0cdb791d18494d6fc205075ebe34d9",
       "entry": "package/android/app/build.gradle",
       "entryBytes": 8188,
       "entrySha256": "c5056fedcc8225aae86d3432ca48aa1711130987bac10427e68f4e0d6938bd40"
@@ -28,15 +28,15 @@
     "inputs": [
       {
         "relativePath": "mobile/app.json",
-        "sha256": "a92e58a055a4566a6f9d92ba84e4690ead797d7b97227f32174edfaf162f884c"
+        "sha256": "3be302a9a40edf5560e3e27cc397e021ff9db6495e22636c1c40b4f09d59a284"
       },
       {
         "relativePath": "mobile/package.json",
-        "sha256": "e1dccceb192306385852b956b7fc0fab1b5c068a61e311cbdf73d13546315df6"
+        "sha256": "993fe69e31122ff93e7080d7bcf74801b1e9b00590fade0eae3bda8979c02c43"
       },
       {
         "relativePath": "mobile/package-lock.json",
-        "sha256": "94422f55b5553fbf2c8c3c97de81aad2a17c8820ca08a43fea3c01e4ad26daeb"
+        "sha256": "6935e2e8d6bde87e418ca4184f90b583f0066ab234a045fe1057bd50b04b4ce6"
       },
       {
         "relativePath": "mobile/plugins/withNerythAndroidNetworkSecurity.cjs",
