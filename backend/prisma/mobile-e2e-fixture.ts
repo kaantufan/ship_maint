@@ -10,6 +10,10 @@ import {
     resolveNativeAttachmentObjectPath,
     validateNativeAttachmentHash,
 } from '../src/services/mobileE2eVerification';
+import {
+    buildMobileE2ePaidAccountFixture,
+    deterministicMobileE2eUuid,
+} from '../src/testing/mobileE2eAccountContract';
 
 const prisma = new PrismaClient();
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
@@ -29,67 +33,6 @@ type FixtureEnvironment = {
     uploadOrigin: string;
     storageRoot: string;
 };
-
-function deterministicUuid(runNonce: string, label: string): string {
-    const bytes = crypto.createHash('sha256').update(`${runNonce}\u0000${label}`).digest().subarray(0, 16);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = bytes.toString('hex');
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-type MobileE2eTenantRole = 'PRIMARY' | 'DECOY';
-
-const PAID_ACCESS_START = '2026-01-01T00:00:00.000Z';
-const PAID_ACCESS_END = '2099-01-01T00:00:00.000Z';
-
-/**
- * Canonical paid account graph for disposable mobile tests. Keeping this pure
- * lets the contract suite prove that fixture data remains accepted by the
- * production account-access classifier without touching PostgreSQL.
- */
-export function buildMobileE2ePaidAccountFixture(
-    runNonce: string,
-    companyId: string,
-    tenantRole: MobileE2eTenantRole,
-) {
-    const startedAt = new Date(PAID_ACCESS_START);
-    const currentPeriodEnd = new Date(PAID_ACCESS_END);
-    const subscription = {
-        id: deterministicUuid(runNonce, tenantRole === 'PRIMARY' ? 'subscription' : 'decoy-subscription'),
-        companyId,
-        planCode: 'enterprise',
-        status: 'ACTIVE' as const,
-        source: 'ADMIN' as const,
-        provider: 'MANUAL' as const,
-        startedAt,
-        trialStartedAt: null,
-        trialEndsAt: null,
-        readOnlyEndsAt: null,
-        currentPeriodStart: startedAt,
-        currentPeriodEnd,
-        cancelAtPeriodEnd: false,
-        canceledAt: null,
-        endedAt: null,
-        version: 1,
-    };
-    return {
-        companyMirror: {
-            isActive: true,
-            status: 'active',
-            subscriptionStartDate: startedAt,
-            subscriptionEndDate: currentPeriodEnd,
-            trialEndsAt: null,
-            suspendedAt: null,
-        },
-        subscription,
-        receipt: {
-            subscriptionId: subscription.id,
-            status: subscription.status,
-            source: subscription.source,
-        },
-    };
-}
 
 function assertLoopbackDisposableDatabase(databaseUrl: string): void {
     const parsed = new URL(databaseUrl);
@@ -120,7 +63,7 @@ export function validateMobileE2eFixtureEnvironment(
     const uploadOrigin = environment.NERYTH_MOBILE_E2E_UPLOAD_ORIGIN || '';
     const storageRoot = environment.NERYTH_MOBILE_E2E_STORAGE_ROOT || '';
     if (!/^[0-9a-f]{32,64}$/.test(runNonce)) throw new Error('Mobile E2E fixture run nonce is invalid');
-    if (companyId !== deterministicUuid(runNonce, 'company')) throw new Error('Mobile E2E company ID is not run-owned');
+    if (companyId !== deterministicMobileE2eUuid(runNonce, 'company')) throw new Error('Mobile E2E company ID is not run-owned');
     if (['create', 'cleanup', 'prove-foreign-cleanup-rejection'].includes(mode) && password.length < 20) {
         throw new Error('Mobile E2E fixture password is too short');
     }
@@ -134,7 +77,7 @@ export function validateMobileE2eFixtureEnvironment(
         || parsedOrigin.pathname !== '/' || parsedOrigin.username || parsedOrigin.password || parsedOrigin.search || parsedOrigin.hash) {
         throw new Error('Mobile E2E fixture upload origin is invalid');
     }
-    const decoyCompanyId = deterministicUuid(runNonce, 'decoy-company');
+    const decoyCompanyId = deterministicMobileE2eUuid(runNonce, 'decoy-company');
     return {
         runNonce, companyId, decoyCompanyId, companyIds: [companyId, decoyCompanyId].sort(),
         password, databaseUrl, expectedFingerprint, manifestPath, uploadHostname, uploadOrigin, storageRoot,
@@ -263,7 +206,7 @@ async function cleanup(config: FixtureEnvironment): Promise<void> {
 
 async function proveForeignCompanyCleanupRejection(config: FixtureEnvironment): Promise<Record<string, number | boolean>> {
     assertExactOwnedCompanies(config, await prisma.company.findMany({ select: { id: true, features: true } }));
-    const foreignCompanyId = deterministicUuid(config.runNonce, 'foreign-company');
+    const foreignCompanyId = deterministicMobileE2eUuid(config.runNonce, 'foreign-company');
     await prisma.company.create({
         data: {
             id: foreignCompanyId,
@@ -337,7 +280,7 @@ async function create(config: FixtureEnvironment) {
         'privateWorkOrder', 'technician', 'requester', 'manager', 'otherTechnician', 'otherDevice',
         'decoyFacilityType', 'decoyFacility', 'decoySystem', 'decoyPart', 'decoyWorkOrder',
         'decoyTechnician', 'decoyDevice', 'checklist1', 'checklist2', 'checklist3',
-    ].map((label) => [label, deterministicUuid(config.runNonce, label)])) as Record<string, string>;
+    ].map((label) => [label, deterministicMobileE2eUuid(config.runNonce, label)])) as Record<string, string>;
     const passwordHash = await bcrypt.hash(config.password, 12);
     const emailSuffix = config.runNonce.slice(0, 12);
     const primaryAccount = buildMobileE2ePaidAccountFixture(config.runNonce, config.companyId, 'PRIMARY');
@@ -575,13 +518,13 @@ async function create(config: FixtureEnvironment) {
         {
             id: ids.otherDevice, companyId: config.companyId, userId: otherTechnician.id,
             installationId: `other-${emailSuffix}`, deviceName: 'Other principal iPhone', platform: 'IOS',
-            sessionId: deterministicUuid(config.runNonce, 'other-device-session'), authzFingerprint: 'fixture-not-authenticatable',
+            sessionId: deterministicMobileE2eUuid(config.runNonce, 'other-device-session'), authzFingerprint: 'fixture-not-authenticatable',
             refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: true,
         },
         {
             id: ids.decoyDevice, companyId: config.decoyCompanyId, userId: decoyTechnician.id,
             installationId: `decoy-${emailSuffix}`, deviceName: 'Decoy tenant Android', platform: 'ANDROID',
-            sessionId: deterministicUuid(config.runNonce, 'decoy-device-session'), authzFingerprint: 'fixture-not-authenticatable',
+            sessionId: deterministicMobileE2eUuid(config.runNonce, 'decoy-device-session'), authzFingerprint: 'fixture-not-authenticatable',
             refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: true,
         },
     ] });

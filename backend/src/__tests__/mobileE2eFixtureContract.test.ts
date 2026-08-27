@@ -15,13 +15,13 @@ import {
     resolveNativeAttachmentObjectPath,
     validateNativeAttachmentHash,
 } from '../services/mobileE2eVerification';
+import {
+    buildMobileE2ePaidAccountFixture,
+    deterministicMobileE2eUuid,
+} from '../testing/mobileE2eAccountContract';
 
 function uuid(runNonce: string) {
-    const bytes = crypto.createHash('sha256').update(`${runNonce}\u0000company`).digest().subarray(0, 16);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = bytes.toString('hex');
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    return deterministicMobileE2eUuid(runNonce, 'company');
 }
 
 function validEnvironment(): NodeJS.ProcessEnv {
@@ -196,12 +196,13 @@ describe('mobile E2E fixture environment contract', () => {
     it('builds a deterministic paid account graph that the mobile authority classifies as FULL', () => {
         const runNonce = 'a'.repeat(32);
         const companyId = uuid(runNonce);
+        const expected = buildMobileE2ePaidAccountFixture(runNonce, companyId, 'PRIMARY');
+        expect(buildMobileE2ePaidAccountFixture(runNonce, companyId, 'PRIMARY')).toEqual(expected);
         const firstRun = executeMode('account-contract');
-        const secondRun = executeMode('account-contract');
 
         expect(firstRun.status).toBe(0);
         expect(firstRun.stderr).toBe('');
-        expect(secondRun.stdout).toBe(firstRun.stdout);
+        expect(firstRun.stdout).toBe(`${JSON.stringify(expected)}\n`);
         const first = parsePaidAccountContract(firstRun.stdout, companyId);
         expect(() => parsePaidAccountContract('{"companyMirror":{}}', companyId))
             .toThrow('Paid account fixture contract is malformed');
