@@ -12,6 +12,8 @@ import {
 } from '../src/services/mobileE2eVerification';
 import {
     buildMobileE2ePaidAccountFixture,
+    buildMobileE2ePrivacyAccountFixture,
+    buildMobileE2eReadOnlyAccountFixture,
     deterministicMobileE2eUuid,
 } from '../src/testing/mobileE2eAccountContract';
 
@@ -24,6 +26,8 @@ type FixtureEnvironment = {
     runNonce: string;
     companyId: string;
     decoyCompanyId: string;
+    readOnlyCompanyId: string;
+    privacyCompanyId: string;
     companyIds: string[];
     password: string;
     databaseUrl: string;
@@ -33,6 +37,79 @@ type FixtureEnvironment = {
     uploadOrigin: string;
     storageRoot: string;
 };
+
+type NativeOperationExpectation = {
+    entityId: string;
+    operationType: string;
+    status: string;
+    errorCode: string | null;
+};
+
+type NativeRecoveryReceiptExpectation = {
+    originalOperationId: string;
+    successorOperationId: string | null;
+    action: string;
+    outcome: string;
+};
+
+type NativeReviewReceiptExpectation = {
+    workOrderId: string;
+    command: string;
+    reviewStatus: string;
+};
+
+type NativeScenarioExpectation = {
+    companyId: string;
+    principalId: string;
+    facilityId: string;
+    workOrderId: string;
+    assetId: string;
+    checklistItemIds: string[];
+    completedBatchCount: number;
+    operationSet: NativeOperationExpectation[];
+    receiptSet: {
+        recovery: NativeRecoveryReceiptExpectation[];
+        review: NativeReviewReceiptExpectation[];
+    };
+};
+
+type OwnedFixtureManifestV2 = {
+    schemaVersion: 2;
+    runNonce: string;
+    companyId: string;
+    databaseFingerprint: string;
+    fixture?: {
+        facilityId?: string;
+        assetId?: string;
+        workOrderId?: string;
+        checklistItemIds?: string[];
+        principalIds?: { technician?: string; manager?: string };
+        scenarios?: {
+            multipartConflict?: {
+                companyId?: string;
+                principalId?: string;
+                facilityId?: string;
+                workOrderId?: string;
+                expectedVersion?: number;
+                injectedVersion?: number;
+            };
+            approval?: {
+                companyId?: string;
+                principalId?: string;
+                facilityId?: string;
+                workOrderId?: string;
+                maintenanceRecordId?: string;
+                expectedVersion?: number;
+                expectedInitialReviewStatus?: string;
+            };
+            nativeVerification?: Record<string, NativeScenarioExpectation>;
+        };
+    };
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 function assertLoopbackDisposableDatabase(databaseUrl: string): void {
     const parsed = new URL(databaseUrl);
@@ -64,7 +141,7 @@ export function validateMobileE2eFixtureEnvironment(
     const storageRoot = environment.NERYTH_MOBILE_E2E_STORAGE_ROOT || '';
     if (!/^[0-9a-f]{32,64}$/.test(runNonce)) throw new Error('Mobile E2E fixture run nonce is invalid');
     if (companyId !== deterministicMobileE2eUuid(runNonce, 'company')) throw new Error('Mobile E2E company ID is not run-owned');
-    if (['create', 'cleanup', 'prove-foreign-cleanup-rejection'].includes(mode) && password.length < 20) {
+    if (['create', 'cleanup', 'inject-version-conflict', 'prove-foreign-cleanup-rejection'].includes(mode) && password.length < 20) {
         throw new Error('Mobile E2E fixture password is too short');
     }
     if (!/^[0-9a-f]{64}$/.test(expectedFingerprint)) throw new Error('Mobile E2E database fingerprint is invalid');
@@ -78,8 +155,11 @@ export function validateMobileE2eFixtureEnvironment(
         throw new Error('Mobile E2E fixture upload origin is invalid');
     }
     const decoyCompanyId = deterministicMobileE2eUuid(runNonce, 'decoy-company');
+    const readOnlyCompanyId = deterministicMobileE2eUuid(runNonce, 'read-only-company');
+    const privacyCompanyId = deterministicMobileE2eUuid(runNonce, 'privacy-company');
     return {
-        runNonce, companyId, decoyCompanyId, companyIds: [companyId, decoyCompanyId].sort(),
+        runNonce, companyId, decoyCompanyId, readOnlyCompanyId, privacyCompanyId,
+        companyIds: [companyId, decoyCompanyId, readOnlyCompanyId, privacyCompanyId].sort(),
         password, databaseUrl, expectedFingerprint, manifestPath, uploadHostname, uploadOrigin, storageRoot,
     };
 }
@@ -129,9 +209,11 @@ function writeManifest(config: FixtureEnvironment, value: unknown): void {
     }
 }
 
-function expectedTenantRole(config: FixtureEnvironment, companyId: string): 'PRIMARY' | 'DECOY' | null {
+function expectedTenantRole(config: FixtureEnvironment, companyId: string): 'PRIMARY' | 'DECOY' | 'READ_ONLY' | 'PRIVACY' | null {
     if (companyId === config.companyId) return 'PRIMARY';
     if (companyId === config.decoyCompanyId) return 'DECOY';
+    if (companyId === config.readOnlyCompanyId) return 'READ_ONLY';
+    if (companyId === config.privacyCompanyId) return 'PRIVACY';
     return null;
 }
 
@@ -179,8 +261,15 @@ async function cleanup(config: FixtureEnvironment): Promise<void> {
         }
         // Delete feed-producing domain rows while their tenant/facility parents
         // still exist. Their production triggers intentionally append tombstones.
+        // Review and recovery receipts are append-only under production
+        // triggers. This database is already proven loopback, fingerprinted,
+        // exclusive, and exactly run-owned in the same transaction, so truncate
+        // the child ledgers without weakening or dropping their triggers.
+        await tx.$executeRaw(Prisma.sql`TRUNCATE TABLE "mobile_work_order_review_receipts"`);
+        await tx.$executeRaw(Prisma.sql`TRUNCATE TABLE "mobile_sync_recovery_receipts"`);
         await tx.workOrderChecklist.deleteMany({ where: { companyId: { in: config.companyIds } } });
         await tx.workOrder.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.maintenanceRecord.deleteMany({ where: { companyId: { in: config.companyIds } } });
         await tx.mobileSyncSnapshotItem.deleteMany({ where: { companyId: { in: config.companyIds } } });
         await tx.mobileSyncSnapshot.deleteMany({ where: { companyId: { in: config.companyIds } } });
         // The production trigger correctly forbids DELETE on this append-only
@@ -231,7 +320,7 @@ async function proveForeignCompanyCleanupRejection(config: FixtureEnvironment): 
         prisma.company.count({ where: { id: foreignCompanyId } }),
         prisma.mobileChangeEvent.count(),
     ]);
-    if (!rejected || ownedAfter !== 2 || foreignAfter !== 1 || changeEventsAfter !== changeEventsBefore) {
+    if (!rejected || ownedAfter !== config.companyIds.length || foreignAfter !== 1 || changeEventsAfter !== changeEventsBefore) {
         throw new Error('Hostile foreign-company cleanup proof did not preserve all preexisting rows');
     }
     await prisma.company.delete({ where: { id: foreignCompanyId } });
@@ -249,10 +338,15 @@ async function verifyZero(_config: FixtureEnvironment): Promise<Record<string, n
         parts: await prisma.part.count(),
         workOrders: await prisma.workOrder.count(),
         checklistItems: await prisma.workOrderChecklist.count(),
+        maintenanceRecords: await prisma.maintenanceRecord.count(),
+        runningHoursLogs: await prisma.runningHoursLog.count(),
+        activityLogs: await prisma.activityLog.count(),
         devices: await prisma.mobileDevice.count(),
         pushTokens: await prisma.mobilePushToken.count(),
         syncBatches: await prisma.mobileSyncBatch.count(),
         syncOperations: await prisma.mobileSyncOperation.count(),
+        syncRecoveryReceipts: await prisma.mobileSyncRecoveryReceipt.count(),
+        workOrderReviewReceipts: await prisma.mobileWorkOrderReviewReceipt.count(),
         changeEvents: await prisma.mobileChangeEvent.count(),
         snapshots: await prisma.mobileSyncSnapshot.count(),
         attachments: await prisma.mobileAttachmentUpload.count(),
@@ -276,15 +370,22 @@ async function create(config: FixtureEnvironment) {
     }
     const ids = Object.fromEntries([
         'company', 'facilityType', 'facility', 'system', 'part', 'workOrder',
+        'secondaryFacility', 'secondarySystem', 'secondaryPart',
+        'multiWork1', 'multiWork2', 'multipartConflictWorkOrder', 'multipartConflictChecklist',
+        'approvalWorkOrder', 'approvalMaintenanceRecord', 'secondaryDevice',
         'unauthorizedFacility', 'unauthorizedSystem', 'unauthorizedPart', 'unauthorizedWorkOrder',
         'privateWorkOrder', 'technician', 'requester', 'manager', 'otherTechnician', 'otherDevice',
         'decoyFacilityType', 'decoyFacility', 'decoySystem', 'decoyPart', 'decoyWorkOrder',
         'decoyTechnician', 'decoyDevice', 'checklist1', 'checklist2', 'checklist3',
+        'readOnlyFacilityType', 'readOnlyFacility', 'readOnlyTechnician',
+        'privacyFacilityType', 'privacyFacility', 'privacyTechnician', 'privacyDevice', 'privacyDeletionRequest',
     ].map((label) => [label, deterministicMobileE2eUuid(config.runNonce, label)])) as Record<string, string>;
     const passwordHash = await bcrypt.hash(config.password, 12);
     const emailSuffix = config.runNonce.slice(0, 12);
     const primaryAccount = buildMobileE2ePaidAccountFixture(config.runNonce, config.companyId, 'PRIMARY');
     const decoyAccount = buildMobileE2ePaidAccountFixture(config.runNonce, config.decoyCompanyId, 'DECOY');
+    const readOnlyAccount = buildMobileE2eReadOnlyAccountFixture(config.runNonce, config.readOnlyCompanyId);
+    const privacyAccount = buildMobileE2ePrivacyAccountFixture(config.runNonce, config.privacyCompanyId);
     await prisma.$transaction(async (tx) => {
         await tx.company.create({
             data: {
@@ -293,7 +394,7 @@ async function create(config: FixtureEnvironment) {
                 subdomain: config.companyId,
                 plan: 'enterprise',
                 maxUsers: 6,
-                maxFacilities: 2,
+                maxFacilities: 3,
                 features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'PRIMARY' },
                 ...primaryAccount.companyMirror,
             },
@@ -310,11 +411,43 @@ async function create(config: FixtureEnvironment) {
                 ...decoyAccount.companyMirror,
             },
         });
+        await tx.company.create({
+            data: {
+                id: config.readOnlyCompanyId,
+                name: 'Neryth Mobile Disposable Read Only',
+                subdomain: config.readOnlyCompanyId,
+                plan: 'enterprise',
+                maxUsers: 2,
+                maxFacilities: 1,
+                features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'READ_ONLY' },
+                ...readOnlyAccount.companyMirror,
+            },
+        });
+        await tx.company.create({
+            data: {
+                id: config.privacyCompanyId,
+                name: 'Neryth Mobile Disposable Privacy',
+                subdomain: config.privacyCompanyId,
+                plan: 'enterprise',
+                maxUsers: 2,
+                maxFacilities: 1,
+                features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'PRIVACY' },
+                ...privacyAccount.companyMirror,
+            },
+        });
         await tx.subscription.create({ data: primaryAccount.subscription });
         await tx.subscription.create({ data: decoyAccount.subscription });
+        await tx.subscription.create({ data: readOnlyAccount.subscription });
+        await tx.subscription.create({ data: privacyAccount.subscription });
     });
     const facilityType = await prisma.facilityType.create({
         data: { id: ids.facilityType, companyId: config.companyId, name: 'Disposable vessel' },
+    });
+    const readOnlyFacilityType = await prisma.facilityType.create({
+        data: { id: ids.readOnlyFacilityType, companyId: config.readOnlyCompanyId, name: 'Disposable read-only vessel' },
+    });
+    const privacyFacilityType = await prisma.facilityType.create({
+        data: { id: ids.privacyFacilityType, companyId: config.privacyCompanyId, name: 'Disposable privacy vessel' },
     });
     const users = await Promise.all([
         { key: 'technician', role: UserRole.TECHNICIAN, name: 'Mobile E2E Technician' },
@@ -351,6 +484,37 @@ async function create(config: FixtureEnvironment) {
             onboardingCompleted: true,
         },
     });
+    const readOnlyTechnician = await prisma.user.create({
+        data: {
+            id: ids.readOnlyTechnician,
+            companyId: config.readOnlyCompanyId,
+            email: `read-only.${emailSuffix}@neryth.test`,
+            username: `mobile_e2e_read_only_${emailSuffix}`,
+            passwordHash,
+            name: 'Mobile E2E Read Only Technician',
+            role: UserRole.TECHNICIAN,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+        },
+    });
+    const privacyTechnician = await prisma.user.create({
+        data: {
+            id: ids.privacyTechnician,
+            companyId: config.privacyCompanyId,
+            email: `privacy.${emailSuffix}@neryth.test`,
+            username: `mobile_e2e_privacy_${emailSuffix}`,
+            passwordHash,
+            name: 'Mobile E2E Privacy Technician',
+            role: UserRole.TECHNICIAN,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+            mobileDeletionRequestedAt: privacyAccount.deletionRequestedAt,
+        },
+    });
     const facility = await prisma.facility.create({
         data: {
             id: ids.facility,
@@ -358,6 +522,17 @@ async function create(config: FixtureEnvironment) {
             facilityTypeId: facilityType.id,
             name: 'MV Disposable Evidence',
             identifier: `IMO-E2E-${emailSuffix}`,
+            sector: Sector.MARITIME,
+            isActive: true,
+        },
+    });
+    const secondaryFacility = await prisma.facility.create({
+        data: {
+            id: ids.secondaryFacility,
+            companyId: config.companyId,
+            facilityTypeId: facilityType.id,
+            name: 'MV Disposable Secondary Evidence',
+            identifier: `IMO-E2E-SECONDARY-${emailSuffix}`,
             sector: Sector.MARITIME,
             isActive: true,
         },
@@ -387,17 +562,44 @@ async function create(config: FixtureEnvironment) {
             isActive: true,
         },
     });
+    const readOnlyFacility = await prisma.facility.create({
+        data: {
+            id: ids.readOnlyFacility,
+            companyId: config.readOnlyCompanyId,
+            facilityTypeId: readOnlyFacilityType.id,
+            name: 'MV Read Only Evidence',
+            identifier: `IMO-READ-ONLY-${emailSuffix}`,
+            sector: Sector.MARITIME,
+            isActive: true,
+        },
+    });
+    const privacyFacility = await prisma.facility.create({
+        data: {
+            id: ids.privacyFacility,
+            companyId: config.privacyCompanyId,
+            facilityTypeId: privacyFacilityType.id,
+            name: 'MV Privacy Evidence',
+            identifier: `IMO-PRIVACY-${emailSuffix}`,
+            sector: Sector.MARITIME,
+            isActive: true,
+        },
+    });
     const userById = new Map(users.map((user) => [user.id, user]));
     const technician = userById.get(ids.technician)!;
     const requester = userById.get(ids.requester)!;
     const manager = userById.get(ids.manager)!;
     const otherTechnician = userById.get(ids.otherTechnician)!;
     await prisma.facilityAssignment.createMany({
-        data: [technician, requester, manager].map((user) => ({ companyId: config.companyId, facilityId: facility.id, userId: user.id })),
+        data: [facility, secondaryFacility].flatMap((assignedFacility) => [technician, requester, manager].map((user) => ({
+            companyId: config.companyId, facilityId: assignedFacility.id, userId: user.id,
+        }))),
     });
     await prisma.facilityAssignment.createMany({ data: [
+        { companyId: config.companyId, facilityId: secondaryFacility.id, userId: otherTechnician.id },
         { companyId: config.companyId, facilityId: unauthorizedFacility.id, userId: otherTechnician.id },
         { companyId: config.decoyCompanyId, facilityId: decoyFacility.id, userId: decoyTechnician.id },
+        { companyId: config.readOnlyCompanyId, facilityId: readOnlyFacility.id, userId: readOnlyTechnician.id },
+        { companyId: config.privacyCompanyId, facilityId: privacyFacility.id, userId: privacyTechnician.id },
     ] });
     const system = await prisma.system.create({
         data: { id: ids.system, companyId: config.companyId, facilityId: facility.id, name: 'Main Engine' },
@@ -411,6 +613,26 @@ async function create(config: FixtureEnvironment) {
             partNumber: 'E2E-ME-001',
             runningHoursEnabled: true,
             currentRunningHours: 100,
+            version: 1,
+        },
+    });
+    const secondarySystem = await prisma.system.create({
+        data: {
+            id: ids.secondarySystem,
+            companyId: config.companyId,
+            facilityId: secondaryFacility.id,
+            name: 'Auxiliary Engine',
+        },
+    });
+    const secondaryPart = await prisma.part.create({
+        data: {
+            id: ids.secondaryPart,
+            companyId: config.companyId,
+            systemId: secondarySystem.id,
+            name: 'Auxiliary Engine Running Hours',
+            partNumber: 'E2E-AUX-001',
+            runningHoursEnabled: true,
+            currentRunningHours: 250,
             version: 1,
         },
     });
@@ -456,6 +678,68 @@ async function create(config: FixtureEnvironment) {
             version: 1,
         },
     });
+    const secondaryWorkOrders = await Promise.all([
+        { id: ids.multiWork1, number: 'MULTI-1', title: 'Secondary facility lubrication round', priority: 'LOW' as const, assignee: technician },
+        { id: ids.multiWork2, number: 'MULTI-2', title: 'Secondary facility cooling round', priority: 'HIGH' as const, assignee: technician },
+        { id: ids.multipartConflictWorkOrder, number: 'CONFLICT', title: 'Multipart relaunch conflict target', priority: 'MEDIUM' as const, assignee: otherTechnician },
+    ].map((spec) => prisma.workOrder.create({
+        data: {
+            id: spec.id,
+            companyId: config.companyId,
+            facilityId: secondaryFacility.id,
+            facilityNameSnapshot: secondaryFacility.name,
+            systemId: secondarySystem.id,
+            partId: secondaryPart.id,
+            partNameSnapshot: secondaryPart.name,
+            assignedToId: spec.assignee.id,
+            assignedToNameSnapshot: spec.assignee.name,
+            createdById: manager.id,
+            createdByNameSnapshot: manager.name,
+            workOrderNumber: `WO-E2E-${spec.number}-${emailSuffix}`,
+            type: 'PLANNED',
+            priority: spec.priority,
+            status: 'OPEN',
+            title: spec.title,
+            description: 'Disposable Mobile V2 scenario graph',
+            version: 1,
+        },
+    })));
+    const approvalMaintenanceRecord = await prisma.maintenanceRecord.create({
+        data: {
+            id: ids.approvalMaintenanceRecord,
+            companyId: config.companyId,
+            partId: secondaryPart.id,
+            performedDate: new Date('2026-08-26T00:00:00.000Z'),
+            workDescription: 'Disposable completed work awaiting supervisor review',
+            status: 'PENDING',
+            performedById: technician.id,
+            performedByNameSnapshot: technician.name,
+        },
+    });
+    const approvalWorkOrder = await prisma.workOrder.create({
+        data: {
+            id: ids.approvalWorkOrder,
+            companyId: config.companyId,
+            facilityId: secondaryFacility.id,
+            facilityNameSnapshot: secondaryFacility.name,
+            systemId: secondarySystem.id,
+            partId: secondaryPart.id,
+            partNameSnapshot: secondaryPart.name,
+            assignedToId: technician.id,
+            assignedToNameSnapshot: technician.name,
+            createdById: manager.id,
+            createdByNameSnapshot: manager.name,
+            completedById: technician.id,
+            completedByNameSnapshot: technician.name,
+            completedDate: new Date('2026-08-26T00:00:00.000Z'),
+            workOrderNumber: `WO-E2E-APPROVAL-${emailSuffix}`,
+            type: 'PLANNED', priority: 'MEDIUM', status: 'COMPLETED',
+            title: 'Completed auxiliary service awaiting review',
+            description: 'Disposable Mobile V2 approval graph',
+            version: 7,
+            maintenanceRecordId: approvalMaintenanceRecord.id,
+        },
+    });
     const crossScopeOrders = await Promise.all([
         prisma.workOrder.create({ data: {
             id: ids.privateWorkOrder, companyId: config.companyId, facilityId: facility.id,
@@ -489,6 +773,13 @@ async function create(config: FixtureEnvironment) {
             { id: ids.checklist1, companyId: config.companyId, workOrderId: workOrder.id, description: 'Verify lubrication', sortOrder: 1 },
             { id: ids.checklist2, companyId: config.companyId, workOrderId: workOrder.id, description: 'Inspect cooling circuit', sortOrder: 2 },
             { id: ids.checklist3, companyId: config.companyId, workOrderId: workOrder.id, description: 'Confirm safety guard', sortOrder: 3 },
+            {
+                id: ids.multipartConflictChecklist,
+                companyId: config.companyId,
+                workOrderId: ids.multipartConflictWorkOrder,
+                description: 'Capture evidence before conflict replay',
+                sortOrder: 1,
+            },
         ],
     });
     const executableWorkOrder = await prisma.workOrder.findUnique({
@@ -516,6 +807,12 @@ async function create(config: FixtureEnvironment) {
     }
     await prisma.mobileDevice.createMany({ data: [
         {
+            id: ids.secondaryDevice, companyId: config.companyId, userId: technician.id,
+            installationId: `secondary-${emailSuffix}`, deviceName: 'Technician secondary Android', platform: 'ANDROID',
+            sessionId: deterministicMobileE2eUuid(config.runNonce, 'secondary-device-session'), authzFingerprint: 'fixture-revoke-target',
+            refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: true,
+        },
+        {
             id: ids.otherDevice, companyId: config.companyId, userId: otherTechnician.id,
             installationId: `other-${emailSuffix}`, deviceName: 'Other principal iPhone', platform: 'IOS',
             sessionId: deterministicMobileE2eUuid(config.runNonce, 'other-device-session'), authzFingerprint: 'fixture-not-authenticatable',
@@ -527,16 +824,36 @@ async function create(config: FixtureEnvironment) {
             sessionId: deterministicMobileE2eUuid(config.runNonce, 'decoy-device-session'), authzFingerprint: 'fixture-not-authenticatable',
             refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: true,
         },
+        {
+            id: ids.privacyDevice, companyId: config.privacyCompanyId, userId: privacyTechnician.id,
+            installationId: `privacy-${emailSuffix}`, deviceName: 'Privacy status device', platform: 'IOS',
+            sessionId: deterministicMobileE2eUuid(config.runNonce, 'privacy-device-session'), authzFingerprint: 'fixture-privacy-only',
+            refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: false,
+            revokedAt: privacyAccount.deletionRequestedAt, revokeReason: 'ACCOUNT_DELETION_REQUESTED',
+        },
     ] });
+    const privacyDeletionRequest = await prisma.mobileDeletionRequest.create({
+        data: {
+            id: ids.privacyDeletionRequest,
+            companyId: config.privacyCompanyId,
+            userId: privacyTechnician.id,
+            deviceId: ids.privacyDevice,
+            status: 'PSEUDONYMIZATION_PENDING',
+            reason: 'Disposable Mobile V2 privacy status scenario',
+            requestedAt: privacyAccount.deletionRequestedAt,
+        },
+    });
     const emails = {
         technician: technician.email,
         requester: requester.email,
         manager: manager.email,
         otherTechnician: otherTechnician.email,
         decoyTechnician: decoyTechnician.email,
+        readOnlyTechnician: readOnlyTechnician.email,
+        privacyTechnician: privacyTechnician.email,
     };
     const manifest = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         runNonce: config.runNonce,
         companyId: config.companyId,
         databaseFingerprint: config.expectedFingerprint,
@@ -556,6 +873,113 @@ async function create(config: FixtureEnvironment) {
             },
             emails,
             meter: { baseReading: 100, expectedVersion: 1 },
+            accounts: {
+                readOnly: {
+                    companyId: config.readOnlyCompanyId,
+                    facilityId: readOnlyFacility.id,
+                    principalId: readOnlyTechnician.id,
+                    email: readOnlyTechnician.email,
+                    accountAccess: readOnlyAccount.receipt,
+                },
+                privacy: {
+                    companyId: config.privacyCompanyId,
+                    facilityId: privacyFacility.id,
+                    principalId: privacyTechnician.id,
+                    email: privacyTechnician.email,
+                    deviceId: ids.privacyDevice,
+                    deletionRequestId: privacyDeletionRequest.id,
+                    accountAccess: privacyAccount.receipt,
+                },
+            },
+            scenarios: {
+                baseline: {
+                    companyId: config.companyId,
+                    principalId: technician.id,
+                    facilityId: facility.id,
+                    workOrderIds: [workOrder.id],
+                },
+                multiWork: {
+                    companyId: config.companyId,
+                    principalId: technician.id,
+                    facilityId: secondaryFacility.id,
+                    workOrderIds: [secondaryWorkOrders[0].id, secondaryWorkOrders[1].id],
+                },
+                multipartConflict: {
+                    companyId: config.companyId,
+                    principalId: otherTechnician.id,
+                    facilityId: secondaryFacility.id,
+                    workOrderId: secondaryWorkOrders[2].id,
+                    checklistItemIds: [ids.multipartConflictChecklist],
+                    assetId: secondaryPart.id,
+                    expectedVersion: 1,
+                    injectedVersion: 2,
+                },
+                approval: {
+                    companyId: config.companyId,
+                    principalId: manager.id,
+                    facilityId: secondaryFacility.id,
+                    workOrderId: approvalWorkOrder.id,
+                    maintenanceRecordId: approvalMaintenanceRecord.id,
+                    expectedVersion: 7,
+                    expectedInitialReviewStatus: 'PENDING',
+                },
+                deviceRevocation: {
+                    companyId: config.companyId,
+                    principalId: technician.id,
+                    targetDeviceId: ids.secondaryDevice,
+                },
+                nativeVerification: {
+                    baseline: {
+                        companyId: config.companyId,
+                        principalId: technician.id,
+                        facilityId: facility.id,
+                        workOrderId: workOrder.id,
+                        assetId: part.id,
+                        checklistItemIds: [ids.checklist1, ids.checklist2, ids.checklist3],
+                        completedBatchCount: 3,
+                        operationSet: [
+                            { entityId: workOrder.id, operationType: 'WORK_ORDER_START', status: 'APPLIED', errorCode: null },
+                            { entityId: ids.checklist1, operationType: 'CHECKLIST_ITEM_CAS', status: 'APPLIED', errorCode: null },
+                            { entityId: ids.checklist2, operationType: 'CHECKLIST_ITEM_CAS', status: 'APPLIED', errorCode: null },
+                            { entityId: ids.checklist3, operationType: 'CHECKLIST_ITEM_CAS', status: 'APPLIED', errorCode: null },
+                            { entityId: part.id, operationType: 'MEASUREMENT_APPEND', status: 'APPLIED', errorCode: null },
+                            { entityId: workOrder.id, operationType: 'EVIDENCE_DESCRIPTOR_APPEND', status: 'APPLIED', errorCode: null },
+                            { entityId: workOrder.id, operationType: 'WORK_ORDER_COMPLETION_SUBMIT', status: 'APPLIED', errorCode: null },
+                        ],
+                        receiptSet: { recovery: [], review: [] },
+                    },
+                    multipartConflict: {
+                        companyId: config.companyId,
+                        principalId: otherTechnician.id,
+                        facilityId: secondaryFacility.id,
+                        workOrderId: secondaryWorkOrders[2].id,
+                        assetId: secondaryPart.id,
+                        checklistItemIds: [ids.multipartConflictChecklist],
+                        completedBatchCount: 1,
+                        operationSet: [{
+                            entityId: secondaryWorkOrders[2].id,
+                            operationType: 'WORK_ORDER_START',
+                            status: 'CONFLICT',
+                            errorCode: 'WORK_ORDER_STATE_CONFLICT',
+                        }],
+                        receiptSet: { recovery: [], review: [] },
+                    },
+                    approval: {
+                        companyId: config.companyId,
+                        principalId: manager.id,
+                        facilityId: secondaryFacility.id,
+                        workOrderId: approvalWorkOrder.id,
+                        assetId: secondaryPart.id,
+                        checklistItemIds: [],
+                        completedBatchCount: 0,
+                        operationSet: [],
+                        receiptSet: {
+                            recovery: [],
+                            review: [{ workOrderId: approvalWorkOrder.id, command: 'APPROVE', reviewStatus: 'APPROVED' }],
+                        },
+                    },
+                },
+            },
             scope: {
                 decoyCompanyId: config.decoyCompanyId,
                 unauthorizedFacilityId: unauthorizedFacility.id,
@@ -565,11 +989,94 @@ async function create(config: FixtureEnvironment) {
                 otherPrincipalId: otherTechnician.id,
                 otherDeviceId: ids.otherDevice,
                 decoyDeviceId: ids.decoyDevice,
+                readOnlyCompanyId: config.readOnlyCompanyId,
+                readOnlyPrincipalId: readOnlyTechnician.id,
+                privacyCompanyId: config.privacyCompanyId,
+                privacyPrincipalId: privacyTechnician.id,
+                privacyDeletionRequestId: privacyDeletionRequest.id,
             },
         },
     };
     writeManifest(config, manifest);
     return manifest;
+}
+
+function readOwnedManifestV2(config: FixtureEnvironment): OwnedFixtureManifestV2 {
+    const stat = fs.lstatSync(config.manifestPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600) {
+        throw new Error('Mobile E2E fixture manifest identity is unsafe');
+    }
+    const decoded = JSON.parse(fs.readFileSync(config.manifestPath, 'utf8')) as unknown;
+    if (!isRecord(decoded)
+        || decoded.schemaVersion !== 2
+        || decoded.runNonce !== config.runNonce
+        || decoded.companyId !== config.companyId
+        || decoded.databaseFingerprint !== config.expectedFingerprint) {
+        throw new Error('Mobile E2E fixture manifest is not owned by this disposable run');
+    }
+    return decoded as OwnedFixtureManifestV2;
+}
+
+async function injectVersionConflict(config: FixtureEnvironment) {
+    const manifest = readOwnedManifestV2(config);
+    const scenario = manifest.fixture?.scenarios?.multipartConflict;
+    if (!scenario
+        || scenario.companyId !== config.companyId
+        || scenario.principalId !== deterministicMobileE2eUuid(config.runNonce, 'otherTechnician')
+        || scenario.facilityId !== deterministicMobileE2eUuid(config.runNonce, 'secondaryFacility')
+        || scenario.workOrderId !== deterministicMobileE2eUuid(config.runNonce, 'multipartConflictWorkOrder')
+        || scenario.expectedVersion !== 1
+        || scenario.injectedVersion !== 2) {
+        throw new Error('Mobile E2E conflict scenario manifest is incomplete');
+    }
+    return prisma.$transaction(async (tx) => {
+        await tx.$executeRaw(Prisma.sql`LOCK TABLE "companies" IN SHARE MODE`);
+        const [identity] = await tx.$queryRaw<Array<{
+            database: string;
+            username: string;
+            serverAddress: string | null;
+            serverPort: number | null;
+        }>>(Prisma.sql`SELECT current_database() AS database, current_user AS username,
+            inet_server_addr()::text AS "serverAddress", inet_server_port() AS "serverPort"`);
+        const actualFingerprint = fingerprintIdentity(identity);
+        if (!crypto.timingSafeEqual(Buffer.from(config.expectedFingerprint), Buffer.from(actualFingerprint))) {
+            throw new Error('Mobile E2E database fingerprint changed before conflict injection');
+        }
+        assertExactOwnedCompanies(config, await tx.company.findMany({ select: { id: true, features: true } }));
+        const target = await tx.workOrder.findFirst({
+            where: {
+                id: scenario.workOrderId,
+                companyId: config.companyId,
+                facilityId: scenario.facilityId,
+                assignedToId: scenario.principalId,
+                deletedAt: null,
+            },
+            select: { id: true, version: true, status: true },
+        });
+        if (!target || target.status !== 'OPEN' || target.version !== scenario.expectedVersion) {
+            throw new Error('Mobile E2E conflict target is not at the exact expected version');
+        }
+        const updated = await tx.workOrder.updateMany({
+            where: {
+                id: target.id,
+                companyId: config.companyId,
+                facilityId: scenario.facilityId,
+                version: scenario.expectedVersion,
+                status: 'OPEN',
+                deletedAt: null,
+            },
+            data: { version: { increment: 1 } },
+        });
+        if (updated.count !== 1) throw new Error('Mobile E2E conflict injection lost its exact CAS target');
+        return {
+            schemaVersion: 1,
+            status: 'INJECTED',
+            scenario: 'multipartConflict',
+            workOrderId: target.id,
+            fromVersion: scenario.expectedVersion,
+            toVersion: scenario.injectedVersion,
+        };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
 }
 
 async function scopeState(config: FixtureEnvironment) {
@@ -609,46 +1116,96 @@ function jpegHasExif(bytes: Buffer): boolean {
         || bytes.includes(Buffer.from('GPSLongitude', 'ascii'));
 }
 
+function canonicalNativeSet<T>(values: T[], select: (value: T) => Record<string, unknown>): string {
+    return JSON.stringify(values.map(select)
+        .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
+}
+
+function assertNativeScenarioEvidence(
+    operations: Array<{ entityId: string; operationType: string; status: string; errorCode: string | null }>,
+    recoveryReceipts: Array<{
+        originalOperationId: string; successorOperationId: string | null; action: string; outcome: string;
+    }>,
+    reviewReceipts: Array<{ workOrderId: string; command: string; reviewStatus: string }>,
+    completedBatchCount: number,
+    expectation: NativeScenarioExpectation,
+): void {
+    const operationShape = (value: NativeOperationExpectation) => ({
+        entityId: value.entityId, operationType: value.operationType, status: value.status, errorCode: value.errorCode,
+    });
+    const recoveryShape = (value: NativeRecoveryReceiptExpectation) => ({
+        originalOperationId: value.originalOperationId, successorOperationId: value.successorOperationId,
+        action: value.action, outcome: value.outcome,
+    });
+    const reviewShape = (value: NativeReviewReceiptExpectation) => ({
+        workOrderId: value.workOrderId, command: value.command, reviewStatus: value.reviewStatus,
+    });
+    if (canonicalNativeSet(operations, operationShape) !== canonicalNativeSet(expectation.operationSet, operationShape)) {
+        throw new Error('Native scenario operation set is not exact');
+    }
+    if (canonicalNativeSet(recoveryReceipts, recoveryShape)
+            !== canonicalNativeSet(expectation.receiptSet.recovery, recoveryShape)
+        || canonicalNativeSet(reviewReceipts, reviewShape)
+            !== canonicalNativeSet(expectation.receiptSet.review, reviewShape)) {
+        throw new Error('Native scenario receipt set is not exact');
+    }
+    if (completedBatchCount !== expectation.completedBatchCount) {
+        throw new Error('Native scenario batch set is not exact');
+    }
+}
+
 async function verifyNativeConvergence(config: FixtureEnvironment) {
     const startedAt = new Date(process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT || '');
+    const scenarioName = process.env.NERYTH_MOBILE_E2E_NATIVE_SCENARIO || 'baseline';
     const expectedReading = Number(process.env.NERYTH_MOBILE_E2E_EXPECTED_READING || '');
     const expectedAttachmentHash = process.env.NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256 || '';
-    if (!Number.isFinite(startedAt.getTime()) || expectedReading !== 101
-        || !/^[0-9a-f]{64}$/.test(expectedAttachmentHash)) {
+    if (!Number.isFinite(startedAt.getTime())
+        || (scenarioName === 'baseline'
+            && (expectedReading !== 101 || !/^[0-9a-f]{64}$/.test(expectedAttachmentHash)))) {
         throw new Error('Native convergence verifier inputs are invalid');
     }
-    const manifest = JSON.parse(fs.readFileSync(config.manifestPath, 'utf8')) as {
-        fixture?: {
-            facilityId?: string;
-            assetId?: string;
-            workOrderId?: string;
-            checklistItemIds?: string[];
-            principalIds?: { technician?: string; manager?: string };
-        };
-    };
+    const manifest = readOwnedManifestV2(config);
     const fixture = manifest.fixture;
+    const expectation = fixture?.scenarios?.nativeVerification?.[scenarioName];
+    const expectationEntityIds = expectation
+        ? new Set([expectation.workOrderId, expectation.assetId, ...(expectation.checklistItemIds ?? [])])
+        : new Set<string>();
     if (!fixture?.facilityId || !fixture.assetId || !fixture.workOrderId
-        || fixture.checklistItemIds?.length !== 3 || !fixture.principalIds?.technician || !fixture.principalIds.manager) {
+        || fixture.checklistItemIds?.length !== 3 || !fixture.principalIds?.technician || !fixture.principalIds.manager
+        || !expectation || expectation.companyId !== config.companyId
+        || typeof expectation.principalId !== 'string' || typeof expectation.facilityId !== 'string'
+        || typeof expectation.workOrderId !== 'string' || typeof expectation.assetId !== 'string'
+        || !Array.isArray(expectation.checklistItemIds)
+        || expectation.checklistItemIds.some((id) => typeof id !== 'string')
+        || !Array.isArray(expectation.operationSet)
+        || expectation.operationSet.some((entry) => !expectationEntityIds.has(entry?.entityId)
+            || typeof entry.operationType !== 'string' || entry.operationType.length === 0
+            || typeof entry.status !== 'string' || entry.status.length === 0
+            || !(entry.errorCode === null || (typeof entry.errorCode === 'string' && entry.errorCode.length > 0)))
+        || !Array.isArray(expectation.receiptSet?.recovery)
+        || !Array.isArray(expectation.receiptSet?.review)
+        || expectation.receiptSet.recovery.some((entry) => typeof entry?.originalOperationId !== 'string'
+            || entry.originalOperationId.length === 0
+            || !(entry.successorOperationId === null
+                || (typeof entry.successorOperationId === 'string' && entry.successorOperationId.length > 0))
+            || typeof entry.action !== 'string' || entry.action.length === 0
+            || typeof entry.outcome !== 'string' || entry.outcome.length === 0)
+        || expectation.receiptSet.review.some((entry) => entry?.workOrderId !== expectation.workOrderId
+            || typeof entry.command !== 'string' || entry.command.length === 0
+            || typeof entry.reviewStatus !== 'string' || entry.reviewStatus.length === 0)
+        || !Number.isSafeInteger(expectation.completedBatchCount) || expectation.completedBatchCount < 0) {
         throw new Error('Native convergence fixture manifest is incomplete');
     }
     const operations = await prisma.mobileSyncOperation.findMany({
         where: {
             companyId: config.companyId,
-            facilityId: fixture.facilityId,
-            userId: fixture.principalIds.technician,
+            facilityId: expectation.facilityId,
+            userId: expectation.principalId,
             createdAt: { gte: startedAt },
         },
         orderBy: [{ createdAt: 'asc' }, { batchOrder: 'asc' }],
     });
-    const expectedTypes = [
-        'WORK_ORDER_START',
-        'CHECKLIST_ITEM_CAS', 'CHECKLIST_ITEM_CAS', 'CHECKLIST_ITEM_CAS',
-        'MEASUREMENT_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT',
-    ].sort();
-    if (operations.length !== 7
-        || operations.some((operation) => operation.status !== 'APPLIED' || operation.attemptCount < 1
-            || operation.errorCode !== null || operation.processedAt === null)
-        || JSON.stringify(operations.map(({ operationType }) => operationType).sort()) !== JSON.stringify(expectedTypes)
+    if (operations.some((operation) => operation.attemptCount < 1 || operation.processedAt === null)
         || new Set(operations.map(({ opId }) => opId)).size !== operations.length
         || new Set(operations.map(({ idempotencyKey }) => idempotencyKey)).size !== operations.length) {
         throw new Error('Native sync operation convergence is not exact');
@@ -657,8 +1214,80 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         where: { id: { in: [...new Set(operations.map(({ batchId }) => batchId))] } },
         include: { operations: { select: { id: true } } },
     });
-    if (batches.length !== 3 || batches.some((batch) => batch.status !== 'COMPLETED' || batch.operations.length < 1)) {
+    if (batches.some((batch) => batch.status !== 'COMPLETED' || batch.operations.length < 1)) {
         throw new Error('Native staged batch convergence is not exact');
+    }
+    const [recoveryReceipts, reviewReceipts] = await Promise.all([
+        prisma.mobileSyncRecoveryReceipt.findMany({
+            where: {
+                companyId: config.companyId,
+                facilityId: expectation.facilityId,
+                userId: expectation.principalId,
+                createdAt: { gte: startedAt },
+            },
+            select: {
+                originalOperationId: true, successorOperationId: true, action: true, outcome: true,
+            },
+        }),
+        prisma.mobileWorkOrderReviewReceipt.findMany({
+            where: {
+                companyId: config.companyId,
+                facilityId: expectation.facilityId,
+                userId: expectation.principalId,
+                createdAt: { gte: startedAt },
+            },
+            select: { workOrderId: true, command: true, reviewStatus: true },
+        }),
+    ]);
+    assertNativeScenarioEvidence(
+        operations.map(({ entityId, operationType, status, errorCode }) => ({ entityId, operationType, status, errorCode })),
+        recoveryReceipts,
+        reviewReceipts,
+        batches.length,
+        expectation,
+    );
+    if (scenarioName !== 'baseline') {
+        if (scenarioName === 'multipartConflict') {
+            const conflict = fixture.scenarios?.multipartConflict;
+            const target = conflict?.workOrderId
+                ? await prisma.workOrder.findUnique({ where: { id: conflict.workOrderId }, select: { version: true, status: true } })
+                : null;
+            if (!target || target.status !== 'OPEN' || target.version !== conflict?.injectedVersion) {
+                throw new Error('Native conflict target did not preserve the injected server version');
+            }
+        }
+        if (scenarioName === 'approval') {
+            const approval = fixture.scenarios?.approval;
+            const reviewed = approval?.workOrderId && approval.maintenanceRecordId
+                ? await prisma.workOrder.findFirst({
+                    where: {
+                        id: approval.workOrderId,
+                        companyId: config.companyId,
+                        facilityId: approval.facilityId,
+                        maintenanceRecordId: approval.maintenanceRecordId,
+                    },
+                    select: {
+                        status: true,
+                        version: true,
+                        maintenanceRecord: { select: { status: true, approvedById: true, approvedAt: true } },
+                    },
+                })
+                : null;
+            if (!reviewed || reviewed.status !== 'COMPLETED' || reviewed.version !== approval?.expectedVersion
+                || reviewed.maintenanceRecord?.status !== 'APPROVED'
+                || reviewed.maintenanceRecord.approvedById !== approval?.principalId
+                || !reviewed.maintenanceRecord.approvedAt) {
+                throw new Error('Native approval scenario did not converge to an exact reviewed record');
+            }
+        }
+        return {
+            schemaVersion: 1,
+            status: 'PASS',
+            scenario: scenarioName,
+            batches: { completed: batches.length },
+            operations: { observed: operations.length },
+            receipts: { recovery: recoveryReceipts.length, review: reviewReceipts.length },
+        };
     }
     const [workOrder, checklist, part, readings, activityCount] = await Promise.all([
         prisma.workOrder.findUnique({ where: { id: fixture.workOrderId }, select: {
@@ -774,12 +1403,15 @@ async function main(): Promise<void> {
     await assertFingerprint(config.expectedFingerprint);
     if (mode === 'create') process.stdout.write(`${JSON.stringify(await create(config))}\n`);
     else if (mode === 'cleanup') await cleanup(config);
+    else if (mode === 'inject-version-conflict') {
+        process.stdout.write(`${JSON.stringify(await injectVersionConflict(config))}\n`);
+    }
     else if (mode === 'verify-zero') process.stdout.write(`${JSON.stringify(await verifyZero(config))}\n`);
     else if (mode === 'scope-state') process.stdout.write(`${JSON.stringify(await scopeState(config))}\n`);
     else if (mode === 'verify-native') process.stdout.write(`${JSON.stringify(await verifyNativeConvergence(config))}\n`);
     else if (mode === 'prove-foreign-cleanup-rejection') {
         process.stdout.write(`${JSON.stringify(await proveForeignCompanyCleanupRejection(config))}\n`);
-    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|account-contract|create|cleanup|verify-zero|scope-state|verify-native|prove-foreign-cleanup-rejection>');
+    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|account-contract|create|cleanup|inject-version-conflict|verify-zero|scope-state|verify-native|prove-foreign-cleanup-rejection>');
 }
 
 if (require.main === module) {

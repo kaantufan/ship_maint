@@ -17,6 +17,8 @@ import {
 } from '../services/mobileE2eVerification';
 import {
     buildMobileE2ePaidAccountFixture,
+    buildMobileE2ePrivacyAccountFixture,
+    buildMobileE2eReadOnlyAccountFixture,
     deterministicMobileE2eUuid,
 } from '../testing/mobileE2eAccountContract';
 
@@ -263,6 +265,34 @@ describe('mobile E2E fixture environment contract', () => {
         })).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
     });
 
+    it('builds deterministic read-only and privacy personas without weakening the paid baseline', () => {
+        const runNonce = 'a'.repeat(32);
+        const readOnlyCompanyId = deterministicMobileE2eUuid(runNonce, 'read-only-company');
+        const privacyCompanyId = deterministicMobileE2eUuid(runNonce, 'privacy-company');
+        const readOnly = buildMobileE2eReadOnlyAccountFixture(runNonce, readOnlyCompanyId);
+        const privacy = buildMobileE2ePrivacyAccountFixture(runNonce, privacyCompanyId);
+
+        expect(buildMobileE2eReadOnlyAccountFixture(runNonce, readOnlyCompanyId)).toEqual(readOnly);
+        expect(buildMobileE2ePrivacyAccountFixture(runNonce, privacyCompanyId)).toEqual(privacy);
+        expect(readOnly.receipt).toMatchObject({ status: 'CANCELED', mode: 'READ_ONLY' });
+        expect(classifyMobileAccountAccess({
+            now: new Date('2026-08-27T00:00:00.000Z'),
+            subscription: readOnly.subscription,
+            enrollment: null,
+            company: { id: readOnlyCompanyId, ...readOnly.companyMirror, supportEmail: null, supportUrl: null },
+            user: {
+                id: deterministicMobileE2eUuid(runNonce, 'read-only-technician'),
+                companyId: readOnlyCompanyId,
+                status: 'APPROVED', role: 'TECHNICIAN', invitedById: null,
+                passwordHash: 'fixture-password-hash', emailVerified: true,
+                createdAt: new Date('2026-08-01T00:00:00.000Z'), isActive: true,
+                deletedAt: null, mobileDeletionRequestedAt: null,
+            },
+        })).toMatchObject({ state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' });
+        expect(privacy.receipt).toMatchObject({ status: 'ACTIVE', mode: 'PRIVACY_STATUS_ONLY' });
+        expect(privacy.deletionRequestedAt.toISOString()).toBe('2026-08-26T00:00:00.000Z');
+    });
+
     it('keeps the paid authority receipt nonsecret and removes subscriptions before companies', () => {
         const source = fs.readFileSync(path.resolve(__dirname, '../../prisma/mobile-e2e-fixture.ts'), 'utf8');
         const subscriptionCleanup = source.indexOf('tx.subscription.deleteMany');
@@ -273,6 +303,26 @@ describe('mobile E2E fixture environment contract', () => {
         expect(source).toContain('subscriptions: await prisma.subscription.count()');
         expect(source).toContain('accountAccess: primaryAccount.receipt');
         expect(source).not.toContain('accountAccessRevision:');
+    });
+
+    it('owns additive v2 scenarios and keeps conflict injection behind the disposable manifest identity', () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '../../prisma/mobile-e2e-fixture.ts'), 'utf8');
+        expect(source).toContain('schemaVersion: 2');
+        expect(source).toContain("'inject-version-conflict'");
+        expect(source).toContain('readOnlyCompanyId');
+        expect(source).toContain('privacyCompanyId');
+        expect(source).toContain('secondaryFacility');
+        expect(source).toContain('multipartConflict');
+        expect(source).toContain('TRUNCATE TABLE "mobile_work_order_review_receipts"');
+        expect(source).toContain('TRUNCATE TABLE "mobile_sync_recovery_receipts"');
+        expect(source).not.toMatch(/prisma\.\$executeRawUnsafe/);
+    });
+
+    it('rejects conflict injection before database access when the mutation sentinel password is absent', () => {
+        const result = executeMode('inject-version-conflict', { AUDIT_USER_PASSWORD: '' });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('password is too short');
+        expect(result.stderr).not.toContain('Can\'t reach database server');
     });
 
     it.each([

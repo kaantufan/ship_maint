@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
 import { createRequire } from 'node:module';
-import { assertExecutableAssignedWorkProjection } from './verify-backend-contract.mjs';
+import {
+  assertExactScenarioProjectionSet,
+  assertExecutableAssignedWorkProjection,
+} from './verify-backend-contract.mjs';
 
 const require = createRequire(new URL('../../backend/package.json', import.meta.url));
 const WebSocket = require('ws');
@@ -158,31 +161,45 @@ async function retry(operation, attempts = 20) {
   throw last;
 }
 
-async function main() {
-  const technicianEmail = manifest.fixture?.emails?.technician;
-  if (!technicianEmail) throw new Error('Fixture manifest lacks technician identity');
+async function loginPersona({ companyId, email, label, platform = 'IOS' }) {
   const installationId = crypto.randomUUID();
-  const workspace = await retry(() => request('POST', '/api/v1/mobile/auth/workspace', { workspace: manifest.companyId }));
+  const workspace = await retry(() => request('POST', '/api/v1/mobile/auth/workspace', { workspace: companyId }));
   const challenge = await retry(() => request('POST', '/api/v1/mobile/auth/challenge', {
     workspaceToken: workspace.body.workspaceToken,
-    identifier: technicianEmail,
+    identifier: email,
     installationId,
-    deviceName: 'Disposable iOS verifier',
-    platform: 'IOS',
+    deviceName: `Disposable ${label} verifier`,
+    platform,
     osVersion: 'E2E',
     appVersion: '1.0.0-e2e',
   }));
   const login = await request('POST', '/api/v1/mobile/auth/login', {
     challengeToken: challenge.body.challengeToken,
-    identifier: technicianEmail,
+    identifier: email,
     password,
-    integritySignals: { provider: 'UNAVAILABLE', verdict: 'NATIVE_ATTESTATION_NOT_COMMISSIONED', generatedAt: new Date().toISOString() },
+    integritySignals: {
+      provider: 'UNAVAILABLE', verdict: 'NATIVE_ATTESTATION_NOT_COMMISSIONED', generatedAt: new Date().toISOString(),
+    },
+  });
+  return { workspace, challenge, login, installationId };
+}
+
+async function main() {
+  if (manifest.schemaVersion !== 2 || manifest.fixture?.scenarios?.baseline?.workOrderIds?.length !== 1
+      || !manifest.fixture?.accounts?.readOnly || !manifest.fixture?.accounts?.privacy) {
+    throw new Error('Fixture manifest v2 scenario graph is incomplete');
+  }
+  const technicianEmail = manifest.fixture?.emails?.technician;
+  if (!technicianEmail) throw new Error('Fixture manifest lacks technician identity');
+  const { workspace, challenge, login } = await loginPersona({
+    companyId: manifest.companyId, email: technicianEmail, label: 'iOS',
   });
   const accessToken = login.body.accessToken;
   if (!accessToken || !login.body.refreshToken) throw new Error('Mobile login did not issue a full session');
   const me = await request('GET', '/api/v1/mobile/me', undefined, accessToken);
   const bootstrap = await request('POST', '/api/v1/mobile/bootstrap', {}, accessToken);
   const facilityId = manifest.fixture.facilityId;
+  const secondaryFacilityId = manifest.fixture.scenarios.multiWork.facilityId;
   const scope = manifest.fixture.scope;
   if (login.body.deviceId === scope.otherDeviceId || login.body.deviceId === scope.decoyDeviceId
       || typeof login.body.deviceSessionId !== 'string') {
@@ -191,15 +208,17 @@ async function main() {
   if (me.body?.principal?.companyId !== manifest.companyId
       || me.body.principal.principalId !== manifest.fixture.principalIds.technician
       || me.body.principal.role !== 'TECHNICIAN'
-      || JSON.stringify(me.body.principal.assignedFacilityIds) !== JSON.stringify([facilityId])
-      || me.body.facilities?.length !== 1
-      || me.body.facilities[0]?.id !== facilityId
-      || me.body.facilities[0]?.manifest?.companyId !== manifest.companyId
-      || me.body.facilities[0]?.manifest?.facilityId !== facilityId
-      || me.body.facilities[0]?.manifest?.sector !== 'MARITIME') {
+      || JSON.stringify([...me.body.principal.assignedFacilityIds].sort())
+        !== JSON.stringify([facilityId, secondaryFacilityId].sort())
+      || me.body.facilities?.length !== 2
+      || ![facilityId, secondaryFacilityId].every((id) => me.body.facilities.some((item) => (
+        item.id === id && item.manifest?.companyId === manifest.companyId
+        && item.manifest?.facilityId === id && item.manifest?.sector === 'MARITIME'
+      )))) {
     throw new Error('Authoritative /mobile/me principal, role, company or facility snapshot is not exact');
   }
-  const manifestCapabilities = me.body.facilities[0].manifest.capabilities;
+  const primaryFacility = me.body.facilities.find((item) => item.id === facilityId);
+  const manifestCapabilities = primaryFacility?.manifest?.capabilities;
   if (!manifestCapabilities || manifestCapabilities['work-orders.read'] !== true
       || manifestCapabilities['work-orders.write'] !== true
       || Object.keys(manifestCapabilities).length < 8) {
@@ -207,11 +226,12 @@ async function main() {
   }
   if (bootstrap.body?.principal?.principalId !== manifest.fixture.principalIds.technician
       || bootstrap.body.principal.companyId !== manifest.companyId
-      || bootstrap.body.facilities?.length !== 1 || bootstrap.body.facilities[0]?.id !== facilityId
-      || bootstrap.body.leases?.length !== 1) {
+      || bootstrap.body.facilities?.length !== 2
+      || bootstrap.body.leases?.length !== 2) {
     throw new Error('Bootstrap principal/facility/lease shape is not exact');
   }
-  const lease = bootstrap.body.leases[0].lease;
+  const lease = bootstrap.body.leases.find((candidate) => candidate.lease?.facilityId === facilityId)?.lease;
+  if (!lease) throw new Error('Bootstrap omitted the baseline facility lease');
   if (lease.companyId !== manifest.companyId || lease.principalId !== manifest.fixture.principalIds.technician
       || lease.facilityId !== facilityId || lease.deviceId !== login.body.deviceId
       || lease.authzVersion !== bootstrap.body.principal.authzVersion
@@ -223,6 +243,12 @@ async function main() {
   if (myWork.body?.changes?.length !== 1) throw new Error('My Work must contain exactly one assigned work projection');
   const work = myWork.body.changes[0];
   const assignedWorkContract = assertExecutableAssignedWorkProjection(work, manifest);
+  assertExactScenarioProjectionSet(myWork.body.changes, manifest, 'baseline');
+  const multiWork = await request(
+    'GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(secondaryFacilityId)}&limit=20`,
+    undefined, accessToken,
+  );
+  const multiWorkContract = assertExactScenarioProjectionSet(multiWork.body?.changes, manifest, 'multiWork');
   const workJson = JSON.stringify(myWork.body);
   for (const forbiddenId of [scope.otherPrincipalWorkOrderId, scope.unauthorizedFacilityWorkOrderId, scope.decoyWorkOrderId]) {
     if (workJson.includes(forbiddenId)) throw new Error('My Work leaked a cross-scope work record');
@@ -252,6 +278,13 @@ async function main() {
   );
   await expectCanonicalError('DELETE', `/api/v1/mobile/devices/${scope.otherDeviceId}`, undefined, accessToken, 404, 'MOBILE_DEVICE_NOT_FOUND');
   await expectCanonicalError('DELETE', `/api/v1/mobile/devices/${scope.decoyDeviceId}`, undefined, accessToken, 404, 'MOBILE_DEVICE_NOT_FOUND');
+  const deviceList = await request('GET', '/api/v1/mobile/devices', undefined, accessToken);
+  const revokeTargetId = manifest.fixture.scenarios.deviceRevocation.targetDeviceId;
+  if (!Array.isArray(deviceList.body?.devices)
+      || !deviceList.body.devices.some((device) => device.deviceId === revokeTargetId && device.isCurrent === false)
+      || deviceList.body.devices.some((device) => [scope.otherDeviceId, scope.decoyDeviceId].includes(device.deviceId))) {
+    throw new Error('Same-principal revoke target or device isolation fixture is not exact');
+  }
 
   await realtime(accessToken, true);
   await realtime('not-a-valid-mobile-access-token', false);
@@ -287,9 +320,104 @@ async function main() {
     throw new Error(`Attachment completion was not CLEAN/AVAILABLE: ${completed.body.state}/${completed.body.scannerStatus}`);
   }
   await request('POST', '/api/v1/mobile/auth/logout', {}, accessToken);
+
+  const conflictScenario = manifest.fixture.scenarios.multipartConflict;
+  const conflictLogin = (await loginPersona({
+    companyId: manifest.companyId,
+    email: manifest.fixture.emails.otherTechnician,
+    label: 'conflict',
+    platform: 'ANDROID',
+  })).login.body;
+  if (conflictLogin.outcome !== 'SESSION' || !conflictLogin.accessToken) {
+    throw new Error('Conflict fixture principal did not receive a full session');
+  }
+  const conflictWork = await request(
+    'GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(conflictScenario.facilityId)}&limit=20`,
+    undefined, conflictLogin.accessToken,
+  );
+  const conflictWorkContract = assertExactScenarioProjectionSet(
+    conflictWork.body?.changes, manifest, 'multipartConflict',
+  );
+  if (conflictWork.body.changes[0]?.payload?.baseVersion !== String(conflictScenario.expectedVersion)) {
+    throw new Error('Conflict fixture did not expose the exact pre-injection base version');
+  }
+  await request('POST', '/api/v1/mobile/auth/logout', {}, conflictLogin.accessToken);
+
+  const approvalScenario = manifest.fixture.scenarios.approval;
+  const managerLogin = (await loginPersona({
+    companyId: manifest.companyId,
+    email: manifest.fixture.emails.manager,
+    label: 'approval-manager',
+  })).login.body;
+  if (managerLogin.outcome !== 'SESSION' || !managerLogin.accessToken) {
+    throw new Error('Approval fixture manager did not receive a full session');
+  }
+  const approvalInbox = await request(
+    'GET', `/api/v1/mobile/field/inbox?facilityId=${encodeURIComponent(approvalScenario.facilityId)}&limit=20`,
+    undefined, managerLogin.accessToken,
+  );
+  if (!Array.isArray(approvalInbox.body?.items)
+      || !approvalInbox.body.items.some((item) => item.kind === 'WORK_ORDER'
+        && item.recordId === approvalScenario.workOrderId && item.state === 'COMPLETED')) {
+    throw new Error('Approval fixture is absent from the supervisor inbox');
+  }
+  await request('POST', '/api/v1/mobile/auth/logout', {}, managerLogin.accessToken);
+
+  const readOnlyAccount = manifest.fixture.accounts.readOnly;
+  const readOnlyLogin = (await loginPersona({
+    companyId: readOnlyAccount.companyId,
+    email: readOnlyAccount.email,
+    label: 'read-only',
+  })).login.body;
+  if (readOnlyLogin.outcome !== 'SESSION'
+      || readOnlyLogin.accountAccess?.state !== 'READ_ONLY_GRACE'
+      || readOnlyLogin.accountAccess?.mode !== 'READ_ONLY'
+      || readOnlyLogin.accountAccess?.checkoutEnabled !== false
+      || !readOnlyLogin.accessToken || !readOnlyLogin.refreshToken) {
+    throw new Error('Read-only fixture did not produce an exact contract-v2 session');
+  }
+  const readOnlyMe = await request('GET', '/api/v1/mobile/me', undefined, readOnlyLogin.accessToken);
+  const readOnlyBootstrap = await request('POST', '/api/v1/mobile/bootstrap', {}, readOnlyLogin.accessToken);
+  if (readOnlyMe.body?.principal?.companyId !== readOnlyAccount.companyId
+      || readOnlyMe.body?.principal?.principalId !== readOnlyAccount.principalId
+      || readOnlyMe.body?.accountAccess?.mode !== 'READ_ONLY'
+      || readOnlyMe.body?.facilities?.length !== 1
+      || readOnlyMe.body.facilities[0]?.id !== readOnlyAccount.facilityId
+      || readOnlyBootstrap.body?.leases?.length !== 0) {
+    throw new Error('Read-only account snapshot or offline-lease boundary is not exact');
+  }
+  await expectCanonicalError(
+    'POST', '/api/v1/mobile/attachments/init', {}, readOnlyLogin.accessToken,
+    403, 'MOBILE_ACCOUNT_READ_ONLY',
+  );
+  await request('POST', '/api/v1/mobile/auth/logout', {}, readOnlyLogin.accessToken);
+
+  const privacyAccount = manifest.fixture.accounts.privacy;
+  const privacyLogin = (await loginPersona({
+    companyId: privacyAccount.companyId,
+    email: privacyAccount.email,
+    label: 'privacy-only',
+  })).login.body;
+  if (privacyLogin.outcome !== 'PRIVACY_ONLY'
+      || privacyLogin.access !== 'PRIVACY_STATUS_ONLY'
+      || typeof privacyLogin.privacyStatusToken !== 'string'
+      || privacyLogin.accessToken !== undefined || privacyLogin.refreshToken !== undefined) {
+    throw new Error('Privacy fixture did not remain outside the normal mobile session vault');
+  }
+  const privacyCurrent = await request(
+    'GET', '/api/v1/mobile/privacy/deletion-requests/current', undefined, privacyLogin.privacyStatusToken,
+  );
+  if (privacyCurrent.body?.deletionRequest?.deletionRequestId !== privacyAccount.deletionRequestId
+      || privacyCurrent.body.deletionRequest.status !== 'PSEUDONYMIZATION_PENDING'
+      || privacyCurrent.body.deletionRequest.pseudonymizationComplete !== false) {
+    throw new Error('Privacy status token did not resolve the exact deletion request');
+  }
   process.stdout.write(`${JSON.stringify({
     workspace: 'PASS', challenge: 'PASS', login: 'PASS', me: 'PASS', bootstrap: 'PASS', myWork: 'PASS',
-    assignedWorkContract,
+    assignedWorkContract, multiWorkContract,
+    accounts: { readOnly: 'PASS', privacy: 'PASS' },
+    scenarios: { multiWork: multiWorkContract, conflict: conflictWorkContract, approval: 'PASS' },
+    devices: { samePrincipalRevokeTarget: 'PASS' },
     isolation: { tenant: 'PASS', facility: 'PASS', principal: 'PASS', device: 'PASS', clientCompanyAuthorityIgnored: 'PASS', unchangedScopeDigest: 'PENDING_RUNNER' },
     realtime: { authenticatedWss: 'PASS', invalidCredential: 'REJECTED' },
     attachment: { init: 'READY', upload: 'PASS', completion: completed.body.state, scanner: completed.body.scannerStatus },
