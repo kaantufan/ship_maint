@@ -483,7 +483,7 @@ async function create(config: FixtureEnvironment) {
         data: {
             id: ids[spec.key],
             companyId: config.companyId,
-            email: `${spec.key}.${emailSuffix}@neryth.test`,
+            email: `${spec.key.toLowerCase()}.${emailSuffix}@neryth.test`,
             username: `mobile_e2e_${spec.key}_${emailSuffix}`,
             passwordHash,
             name: spec.name,

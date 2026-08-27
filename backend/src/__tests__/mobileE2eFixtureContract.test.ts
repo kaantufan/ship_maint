@@ -317,6 +317,7 @@ describe('mobile E2E fixture environment contract', () => {
         expect(source).toContain('privacyCompanyId');
         expect(source).toContain('secondaryFacility');
         expect(source).toContain('multipartConflict');
+        expect(source).toContain('`${spec.key.toLowerCase()}.${emailSuffix}@neryth.test`');
         expect(source).toContain('TRUNCATE TABLE "mobile_work_order_review_receipts"');
         expect(source).toContain('TRUNCATE TABLE "mobile_sync_recovery_receipts"');
         expect(source).not.toMatch(/prisma\.\$executeRawUnsafe/);
