@@ -580,7 +580,25 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 11);
+    expect(migration?.id).toBe(11);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('CREATE TABLE evidence_multipart_manifest');
+    expect(sql).toContain('CREATE TABLE evidence_multipart_part');
+    expect(sql).toContain('manifest_json TEXT NOT NULL');
+    expect(sql).toContain('byte_start INTEGER NOT NULL');
+    expect(sql).toContain('byte_end_exclusive INTEGER NOT NULL');
+    expect(sql).toContain('byte_length INTEGER NOT NULL');
+    expect(sql).toContain('etag TEXT NOT NULL');
+    expect(sql).toContain('evidence_multipart_manifest_immutable_update_guard');
+    expect(sql).toContain('evidence_multipart_part_immutable_update_guard');
+    expect(sql).toContain("sync_state NOT IN ('FROZEN','QUARANTINED')");
+    expect(sql).not.toMatch(/\b(?:url|headers?)\b/i);
+    expect(sql).not.toMatch(/DROP\s+(?:TABLE|TRIGGER)/i);
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

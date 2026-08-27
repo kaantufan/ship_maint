@@ -62,6 +62,23 @@ class Database implements SqlDatabase {
     state: string;
     retry_at: string | null;
   } | null = null;
+  multipartManifest: {
+    generation: number;
+    attachment_id: string;
+    upload_id: string;
+    protocol_version: number;
+    expires_at: string;
+    byte_size: number;
+    part_count: number;
+    manifest_json: string;
+  } | null = null;
+  multipartParts: {
+    part_number: number;
+    byte_start: number;
+    byte_end_exclusive: number;
+    byte_length: number;
+    etag: string;
+  }[] = [];
   private deferredRun: {
     pattern: RegExp;
     started: () => void;
@@ -84,6 +101,24 @@ class Database implements SqlDatabase {
       await deferred.release;
     }
     this.runs.push({ sql, params });
+    let explicitChanges: number | null = null;
+    if (sql.includes('INSERT INTO evidence_multipart_manifest')) {
+      this.multipartManifest = {
+        generation: params[4], attachment_id: params[5], upload_id: params[6], protocol_version: params[7],
+        expires_at: params[8], byte_size: params[9], part_count: params[10], manifest_json: params[11],
+      };
+    }
+    if (sql.includes('INSERT INTO evidence_multipart_part')) {
+      const existing = this.multipartParts.find(({ part_number }) => part_number === params[5]);
+      if (existing) explicitChanges = 0;
+      else {
+        this.multipartParts.push({
+          part_number: params[5], byte_start: params[6], byte_end_exclusive: params[7],
+          byte_length: params[8], etag: params[9],
+        });
+        explicitChanges = 1;
+      }
+    }
     if (sql.includes('INSERT INTO evidence_upload_attempt')) {
       this.uploadAttempt = {
         attachment_id: params[4], upload_id: params[5], completion_json: params[6],
@@ -103,23 +138,32 @@ class Database implements SqlDatabase {
     }
     const changes = sql.includes("sync_state='LOCAL_DRAFT'")
       ? this.promotionChanges : sql.includes("sync_state='FROZEN'") ? this.count : 1;
-    return { changes, lastInsertRowId: 0 };
+    return { changes: explicitChanges ?? changes, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string) {
     if (sql.includes('FROM evidence_upload_attempt')) return this.uploadAttempt as T;
+    if (sql.includes('FROM evidence_multipart_manifest')) return this.multipartManifest as T;
+    if (sql.includes('FROM evidence_multipart_part')) return (this.multipartParts[0] ?? null) as T;
     return { count: this.count } as T;
   }
-  async getAllAsync<T>() { return this.stagingRows as T[]; }
+  async getAllAsync<T>(sql?: string) {
+    if (sql?.includes('FROM evidence_multipart_part')) return this.multipartParts as T[];
+    return this.stagingRows as T[];
+  }
   async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
     const snapshot = {
       runs: [...this.runs],
       uploadAttempt: this.uploadAttempt && { ...this.uploadAttempt },
+      multipartManifest: this.multipartManifest && { ...this.multipartManifest },
+      multipartParts: this.multipartParts.map((part) => ({ ...part })),
     };
     try {
       await task(this);
     } catch (error) {
       this.runs = snapshot.runs;
       this.uploadAttempt = snapshot.uploadAttempt;
+      this.multipartManifest = snapshot.multipartManifest;
+      this.multipartParts = snapshot.multipartParts;
       throw error;
     }
   }
@@ -464,7 +508,7 @@ describe('private evidence pipeline', () => {
             createdAt: '2026-08-05T00:00:00.000Z',
           } as never,
           multipartIntent: {
-            uploadId: 'upload-kind-mismatch', expiresAt: '2026-08-05T01:00:00.000Z',
+            uploadId: 'upload-kind-mismatch', expiresAt: '2099-08-05T01:00:00.000Z',
             parts: [{
               partNumber: 1,
               byteStart: 0,
@@ -515,7 +559,7 @@ describe('private evidence pipeline', () => {
       transport: {
         init: async () => ({
           descriptor: descriptor as never,
-          multipartIntent: { uploadId: 'upload-1', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://upload.example/opaque' }] },
+          multipartIntent: { uploadId: 'upload-1', expiresAt: '2099-08-05T01:00:00.000Z', parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://upload.example/opaque' }] },
           initializationStatus: 'READY',
           retryable: false,
         }),
@@ -552,7 +596,7 @@ describe('private evidence pipeline', () => {
             fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 100, sha256: 'c'.repeat(64),
             state: 'UPLOADING', createdAt: '2026-08-05T00:00:00.000Z',
           } as never,
-          multipartIntent: { uploadId: 'upload-retry', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://upload.example/retry' }] },
+          multipartIntent: { uploadId: 'upload-retry', expiresAt: '2099-08-05T01:00:00.000Z', parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://upload.example/retry' }] },
           initializationStatus: 'READY', retryable: false,
         }),
         uploadPart: async () => 'etag-retry',
@@ -641,7 +685,7 @@ describe('private evidence pipeline', () => {
       descriptor: fixture.descriptor as never,
       multipartIntent: {
         uploadId: 'upload-delayed-init',
-        expiresAt: '2026-08-05T01:00:00.000Z',
+        expiresAt: '2099-08-05T01:00:00.000Z',
         parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://provider.example/init' }],
       },
       initializationStatus: 'READY',
@@ -696,7 +740,7 @@ describe('private evidence pipeline', () => {
           descriptor: fixture.descriptor as never,
           multipartIntent: {
             uploadId: 'upload-delayed-part',
-            expiresAt: '2026-08-05T01:00:00.000Z',
+            expiresAt: '2099-08-05T01:00:00.000Z',
             parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://provider.example/part' }],
           },
           initializationStatus: 'READY',
@@ -722,7 +766,9 @@ describe('private evidence pipeline', () => {
     partResult.resolve('etag-after-fence');
 
     await rejection;
-    expect(database.runs).toHaveLength(0);
+    expect(database.runs).toHaveLength(1);
+    expect(database.runs[0]?.sql).toContain('INSERT INTO evidence_multipart_manifest');
+    expect(database.multipartParts).toHaveLength(0);
     expect(database.uploadAttempt).toBeNull();
     expect(complete).not.toHaveBeenCalled();
     expect(checkpoint).not.toHaveBeenCalled();
@@ -853,7 +899,7 @@ describe('private evidence pipeline', () => {
       } as never,
       multipartIntent: {
         uploadId: 'opaque-upload-token',
-        expiresAt: '2026-08-05T01:00:00.000Z',
+        expiresAt: '2099-08-05T01:00:00.000Z',
         parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://provider.example/secret-signed-url' }],
       },
       initializationStatus: 'READY' as const,
@@ -870,10 +916,28 @@ describe('private evidence pipeline', () => {
       isRuntimeCurrent: () => true,
       checkpoint: async () => { throw new Error('SIMULATED_PROCESS_LOSS'); },
     })).rejects.toThrow('SIMULATED_PROCESS_LOSS');
-    expect(database.uploadAttempt).not.toBeNull();
-    expect(JSON.stringify(database.uploadAttempt)).not.toContain('provider.example');
+    expect(database.uploadAttempt).toBeNull();
+    expect(database.multipartParts).toEqual([expect.objectContaining({ part_number: 1, etag: 'etag-after-put' })]);
+    expect(JSON.stringify(database.multipartManifest)).not.toContain('provider.example');
 
-    const resumedInit = jest.fn();
+    const resumedInit = jest.fn(async () => ({
+      descriptor: {
+        protocolVersion: 2, schemaVersion: 1, attachmentId,
+        companyId: scope.companyId, facilityId: scope.facilityId, entityType: 'WorkOrder', entityId: scope.workOrderId,
+        fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 100, sha256: 'b'.repeat(64),
+        state: 'UPLOADING', createdAt: '2026-08-05T00:00:00.000Z',
+      } as never,
+      multipartIntent: {
+        uploadId: 'opaque-upload-token',
+        expiresAt: '2099-08-05T01:00:00.000Z',
+        parts: [{
+          partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100,
+          url: 'https://provider.example/fresh-signed-url',
+        }],
+      },
+      initializationStatus: 'READY' as const,
+      retryable: false,
+    }));
     const resumedUploadPart = jest.fn();
     const result = await uploadSanitizedEvidence({
       transport: {
@@ -889,7 +953,7 @@ describe('private evidence pipeline', () => {
     });
     expect(init).toHaveBeenCalledTimes(1);
     expect(uploadPart).toHaveBeenCalledTimes(1);
-    expect(resumedInit).not.toHaveBeenCalled();
+    expect(resumedInit).toHaveBeenCalledTimes(1);
     expect(resumedUploadPart).not.toHaveBeenCalled();
     expect(isAvailableAttachmentReceipt(result)).toBe(true);
   });

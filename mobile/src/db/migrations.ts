@@ -463,6 +463,104 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       `DROP TABLE my_work_cursor_v9`,
     ],
   },
+  {
+    id: 11,
+    statements: [
+      `CREATE TABLE evidence_multipart_manifest (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        generation INTEGER NOT NULL CHECK (generation > 0),
+        attachment_id TEXT NOT NULL,
+        upload_id TEXT NOT NULL,
+        protocol_version INTEGER NOT NULL CHECK (protocol_version >= 2),
+        expires_at TEXT NOT NULL,
+        byte_size INTEGER NOT NULL CHECK (byte_size > 0),
+        part_count INTEGER NOT NULL CHECK (part_count > 0 AND part_count <= 10000),
+        manifest_json TEXT NOT NULL CHECK (json_valid(manifest_json) = 1),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id, generation),
+        FOREIGN KEY (company_id, principal_id, facility_id, local_id)
+          REFERENCES evidence_metadata(company_id, principal_id, facility_id, local_id) ON DELETE RESTRICT
+      ) STRICT`,
+      `CREATE INDEX evidence_multipart_manifest_current_idx
+       ON evidence_multipart_manifest(company_id,principal_id,facility_id,local_id,generation DESC)`,
+      `CREATE TABLE evidence_multipart_part (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        generation INTEGER NOT NULL CHECK (generation > 0),
+        part_number INTEGER NOT NULL CHECK (part_number > 0 AND part_number <= 10000),
+        byte_start INTEGER NOT NULL CHECK (byte_start >= 0),
+        byte_end_exclusive INTEGER NOT NULL CHECK (byte_end_exclusive > byte_start),
+        byte_length INTEGER NOT NULL CHECK (byte_length = byte_end_exclusive - byte_start),
+        etag TEXT NOT NULL CHECK (
+          length(etag) > 0 AND length(etag) <= 1024
+          AND instr(etag,char(10))=0 AND instr(etag,char(13))=0
+        ),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id, generation, part_number),
+        FOREIGN KEY (company_id, principal_id, facility_id, local_id, generation)
+          REFERENCES evidence_multipart_manifest(company_id, principal_id, facility_id, local_id, generation)
+          ON DELETE RESTRICT
+      ) STRICT`,
+      `CREATE TRIGGER evidence_multipart_manifest_authority_insert_guard
+       BEFORE INSERT ON evidence_multipart_manifest
+       WHEN NOT EXISTS (
+         SELECT 1 FROM evidence_metadata e
+         WHERE e.company_id=NEW.company_id AND e.principal_id=NEW.principal_id
+           AND e.facility_id=NEW.facility_id AND e.local_id=NEW.local_id
+           AND e.tombstone=0 AND e.sync_state NOT IN ('FROZEN','QUARANTINED')
+       ) OR EXISTS (
+         SELECT 1 FROM evidence_upload_attempt a
+         WHERE a.company_id=NEW.company_id AND a.principal_id=NEW.principal_id
+           AND a.facility_id=NEW.facility_id AND a.local_id=NEW.local_id
+           AND a.quarantined_at IS NOT NULL
+       )
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart authority is frozen'); END`,
+      `CREATE TRIGGER evidence_multipart_part_authority_insert_guard
+       BEFORE INSERT ON evidence_multipart_part
+       WHEN NOT EXISTS (
+         SELECT 1 FROM evidence_metadata e
+         WHERE e.company_id=NEW.company_id AND e.principal_id=NEW.principal_id
+           AND e.facility_id=NEW.facility_id AND e.local_id=NEW.local_id
+           AND e.tombstone=0 AND e.sync_state NOT IN ('FROZEN','QUARANTINED')
+       ) OR EXISTS (
+         SELECT 1 FROM evidence_upload_attempt a
+         WHERE a.company_id=NEW.company_id AND a.principal_id=NEW.principal_id
+           AND a.facility_id=NEW.facility_id AND a.local_id=NEW.local_id
+           AND a.quarantined_at IS NOT NULL
+       )
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart authority is frozen'); END`,
+      `CREATE TRIGGER evidence_multipart_part_range_insert_guard
+       BEFORE INSERT ON evidence_multipart_part
+       WHEN NOT EXISTS (
+         SELECT 1 FROM evidence_multipart_manifest m, json_each(m.manifest_json, '$.parts') p
+         WHERE m.company_id=NEW.company_id AND m.principal_id=NEW.principal_id
+           AND m.facility_id=NEW.facility_id AND m.local_id=NEW.local_id
+           AND m.generation=NEW.generation
+           AND CAST(json_extract(p.value, '$.partNumber') AS INTEGER)=NEW.part_number
+           AND CAST(json_extract(p.value, '$.byteStart') AS INTEGER)=NEW.byte_start
+           AND CAST(json_extract(p.value, '$.byteEndExclusive') AS INTEGER)=NEW.byte_end_exclusive
+           AND CAST(json_extract(p.value, '$.byteLength') AS INTEGER)=NEW.byte_length
+       )
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart range mismatch'); END`,
+      `CREATE TRIGGER evidence_multipart_manifest_immutable_update_guard
+       BEFORE UPDATE ON evidence_multipart_manifest
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart manifest is immutable'); END`,
+      `CREATE TRIGGER evidence_multipart_manifest_immutable_delete_guard
+       BEFORE DELETE ON evidence_multipart_manifest
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart manifest is immutable'); END`,
+      `CREATE TRIGGER evidence_multipart_part_immutable_update_guard
+       BEFORE UPDATE ON evidence_multipart_part
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart part is immutable'); END`,
+      `CREATE TRIGGER evidence_multipart_part_immutable_delete_guard
+       BEFORE DELETE ON evidence_multipart_part
+       BEGIN SELECT RAISE(ABORT, 'evidence multipart part is immutable'); END`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

@@ -60,6 +60,20 @@ describe('bounded attachment transport', () => {
     expect(signals[0]).toBe(signals[1]);
   });
 
+  it('passes the exact caller slice and rejects a range-length mismatch before PUT', async () => {
+    const fetcher = jest.fn(async (_url, init) => {
+      expect(init?.body).toEqual(new Uint8Array([3, 4]));
+      return response(200, 'etag-slice');
+    });
+    const transport = new HttpAttachmentTransport({} as never, fetcher as typeof fetch);
+    const rangedPart = { ...part, byteStart: 2, byteEndExclusive: 4, byteLength: 2 };
+
+    await expect(transport.uploadPart(rangedPart, new Uint8Array([3, 4]))).resolves.toBe('etag-slice');
+    await expect(transport.uploadPart(rangedPart, new Uint8Array([2, 3, 4])))
+      .rejects.toThrow('ATTACHMENT_UPLOAD_RANGE_MISMATCH');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('never retries a non-transient provider rejection', async () => {
     const fetcher = jest.fn(async () => response(403));
     const transport = new HttpAttachmentTransport({} as never, fetcher as typeof fetch, {

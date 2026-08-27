@@ -48,6 +48,13 @@ export class HttpAttachmentTransport implements AttachmentTransport {
     plaintext: Uint8Array,
     callerSignal?: AbortSignal,
   ): Promise<string> {
+    const rangeValues = [intent.byteStart, intent.byteEndExclusive, intent.byteLength];
+    const rangeCount = rangeValues.filter((value) => value !== undefined).length;
+    if (rangeCount !== 0 && (rangeCount !== rangeValues.length
+      || intent.byteEndExclusive! - intent.byteStart! !== intent.byteLength
+      || plaintext.byteLength !== intent.byteLength)) {
+      throw new Error('ATTACHMENT_UPLOAD_RANGE_MISMATCH');
+    }
     const url = new URL(intent.url);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('ATTACHMENT_UPLOAD_URL_INVALID');
     const headers = new Headers();
