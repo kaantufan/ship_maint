@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
@@ -37,74 +46,107 @@ export function FacilitySelectionGate({ children }: PropsWithChildren) {
   };
 
   return (
-    <View
-      accessibilityRole="summary"
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
-      testID="facility-selection-gate"
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeArea, { backgroundColor: palette.background }]}
+      testID="facility-selection-safe-area"
     >
-      <AccountStateFocusHeading
-        focusKey="facility-selection-required"
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.title, { color: palette.text }]}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.keyboardBoundary}
+        testID="facility-selection-keyboard-boundary"
       >
-        {t('facilitySelection.title')}
-      </AccountStateFocusHeading>
-      <Text style={[styles.body, { color: palette.mutedText }]}>{t('facilitySelection.description')}</Text>
-      <View accessibilityRole="radiogroup" style={styles.options}>
-        {facilities.map((facility) => {
-          const selected = facility.id === candidateId;
-          return (
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected, disabled: busy }}
-              disabled={busy}
-              key={facility.id}
-              onPress={() => { setCandidateId(facility.id); setFailed(false); }}
-              style={[styles.option, {
-                backgroundColor: selected ? palette.action : palette.surface,
-                borderColor: selected ? palette.action : palette.border,
-                minHeight: tokens.size.minimumTouchTarget,
-                opacity: busy ? 0.55 : 1,
-              }]}
-              testID={`facility-selection-option-${facility.id}`}
+        <View
+          style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+          testID="facility-selection-gate"
+        >
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            testID="facility-selection-scroll"
+          >
+            <AccountStateFocusHeading
+              focusKey="facility-selection-required"
+              maxFontSizeMultiplier={tokens.type.maximumScale}
+              style={[styles.title, { color: palette.text }]}
             >
-              <Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>
-                {facility.name} · {t(sectorTranslationKey(facility.manifest.sector))}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ busy, disabled: busy || !candidate }}
-        disabled={busy || !candidate}
-        onPress={() => { void confirm(); }}
-        style={[styles.action, {
-          backgroundColor: palette.action,
-          minHeight: tokens.size.minimumTouchTarget,
-          opacity: busy || !candidate ? 0.55 : 1,
-        }]}
-        testID="facility-selection-confirm"
-      >
-        <Text style={{ color: palette.onAction, fontWeight: '800' }}>
-          {t(busy ? 'facilitySelection.confirming' : 'facilitySelection.confirm')}
-        </Text>
-      </Pressable>
-      {failed ? (
-        <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>
-          {t('facilitySelection.failed')}
-        </Text>
-      ) : null}
-    </View>
+              {t('facilitySelection.title')}
+            </AccountStateFocusHeading>
+            <Text
+              maxFontSizeMultiplier={tokens.type.maximumScale}
+              style={[styles.body, { color: palette.mutedText }]}
+            >
+              {t('facilitySelection.description')}
+            </Text>
+            <View accessibilityRole="radiogroup" style={styles.options}>
+              {facilities.map((facility) => {
+                const selected = facility.id === candidateId;
+                return (
+                  <Pressable
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected, disabled: busy }}
+                    disabled={busy}
+                    key={facility.id}
+                    onPress={() => { setCandidateId(facility.id); setFailed(false); }}
+                    style={[styles.option, {
+                      backgroundColor: selected ? palette.action : palette.surface,
+                      borderColor: selected ? palette.action : palette.border,
+                      minHeight: tokens.size.minimumTouchTarget,
+                      opacity: busy ? 0.55 : 1,
+                    }]}
+                    testID={`facility-selection-option-${facility.id}`}
+                  >
+                    <Text
+                      maxFontSizeMultiplier={tokens.type.maximumScale}
+                      style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}
+                    >
+                      {facility.name} · {t(sectorTranslationKey(facility.manifest.sector))}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ busy, disabled: busy || !candidate }}
+            disabled={busy || !candidate}
+            onPress={() => { void confirm(); }}
+            style={[styles.action, {
+              backgroundColor: palette.action,
+              minHeight: tokens.size.minimumTouchTarget,
+              opacity: busy || !candidate ? 0.55 : 1,
+            }]}
+            testID="facility-selection-confirm"
+          >
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontWeight: '800' }}>
+              {t(busy ? 'facilitySelection.confirming' : 'facilitySelection.confirm')}
+            </Text>
+          </Pressable>
+          {failed ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              accessibilityRole="alert"
+              maxFontSizeMultiplier={tokens.type.maximumScale}
+              style={[styles.body, { color: palette.critical }]}
+            >
+              {t('facilitySelection.failed')}
+            </Text>
+          ) : null}
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 14, padding: 16 },
+  card: { borderRadius: 16, borderWidth: 1, flex: 1, gap: 14, padding: 16 },
+  keyboardBoundary: { flex: 1 },
   option: { borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 14 },
   options: { gap: 10 },
+  safeArea: { flex: 1 },
+  scrollContent: { gap: 14, paddingBottom: 4 },
   title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
 });

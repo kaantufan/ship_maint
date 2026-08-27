@@ -52,7 +52,7 @@
     "description": "Elija la instalación en la que trabaja. Neryth verificará su acceso actual antes de abrir los datos operativos.",
     "confirm": "Usar la instalación seleccionada",
     "confirming": "Verificando instalación…",
-    "failed": "No se pudo abrir esta instalación de forma segura. La vista anterior no ha cambiado; revise su acceso e inténtelo de nuevo."
+    "failed": "No se abrieron datos de ninguna instalación. Vuelva a intentarlo de forma segura."
   },
   "screens": {
     "myWorkTitle": "Mi trabajo",

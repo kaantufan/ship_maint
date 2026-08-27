@@ -52,7 +52,7 @@
     "description": "Çalıştığınız tesisi seçin. Neryth, operasyonel verileri açmadan önce güncel erişiminizi doğrular.",
     "confirm": "Seçilen tesisi kullan",
     "confirming": "Tesis doğrulanıyor…",
-    "failed": "Bu tesis güvenli biçimde açılamadı. Önceki görünümünüz değişmedi; erişiminizi kontrol edip yeniden deneyin."
+    "failed": "Hiçbir tesis verisi açılmadı. Güvenli biçimde yeniden deneyin."
   },
   "screens": {
     "myWorkTitle": "İşlerim",

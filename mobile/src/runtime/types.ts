@@ -9,6 +9,11 @@ export type ReturnTypeOfBootstrap = MobileBootstrapV2Response;
 
 export type MobileWriteAuthority = 'UNKNOWN' | 'VERIFYING' | 'FULL' | 'FROZEN';
 
+export type MobileAuthoritySecurityEvent =
+  | 'AUTHORIZATION_CHANGED'
+  | 'DEVICE_REVOKED'
+  | 'KILL_SWITCH_CHANGED';
+
 export type FacilitySelectionState =
   | Readonly<{
     status: 'UNAVAILABLE' | 'REQUIRED';

@@ -1,5 +1,6 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { StyleSheet, Text } from 'react-native';
+import type { FacilityCapabilityManifest } from '@neryth/shared/mobile';
 
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import i18n from '@/i18n';
@@ -9,7 +10,7 @@ const companyId = '00000000-0000-4000-8000-000000000001';
 const principalId = '00000000-0000-4000-8000-000000000002';
 const facilityA = '00000000-0000-4000-8000-000000000003';
 const facilityB = '00000000-0000-4000-8000-000000000004';
-const facilities = [
+const facilities: { id: string; name: string; manifest: FacilityCapabilityManifest }[] = [
   {
     id: facilityA,
     name: 'Vessel A',
@@ -41,6 +42,7 @@ const facilities = [
     },
   },
 ];
+let availableFacilities = facilities;
 
 let mockSnapshot: MobileRuntimeSnapshot;
 const switchFacility = jest.fn(async () => ({
@@ -50,7 +52,7 @@ const switchFacility = jest.fn(async () => ({
   revision: 1,
 }));
 const mockRuntime = {
-  availableFacilities: () => facilities,
+  availableFacilities: () => availableFacilities,
   switchFacility,
 };
 
@@ -97,6 +99,7 @@ function requiredSnapshot(): MobileRuntimeSnapshot {
 
 beforeEach(async () => {
   mockSnapshot = requiredSnapshot();
+  availableFacilities = facilities;
   switchFacility.mockClear();
   await i18n.changeLanguage('en');
 });
@@ -128,7 +131,7 @@ test('shows a localized retry-safe failure without exposing runtime codes or ope
   fireEvent.press(view.getByTestId(`facility-selection-option-${facilityB}`));
   await act(async () => { fireEvent.press(view.getByTestId('facility-selection-confirm')); });
 
-  await waitFor(() => expect(view.getByText(/could not be opened safely/i)).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText(/no facility data was opened/i)).toBeOnTheScreen());
   expect(view.queryByText('SECRET_OPERATIONAL_TABS')).toBeNull();
   expect(JSON.stringify(view.toJSON())).not.toContain('MOBILE_FACILITY');
 });
@@ -148,4 +151,43 @@ test('keeps the prior operational view mounted while an already-selected facilit
   );
   expect(view.getByText('PRIOR_FACILITY_VIEW')).toBeOnTheScreen();
   expect(view.queryByTestId('facility-selection-gate')).toBeNull();
+});
+
+test('keeps a long RTL facility list usable at 200% text on a small screen', async () => {
+  availableFacilities = Array.from({ length: 30 }, (_, index) => {
+    const suffix = String(index + 10).padStart(12, '0');
+    const id = `00000000-0000-4000-8000-${suffix}`;
+    return {
+      ...facilities[index % facilities.length]!,
+      id,
+      name: `Facility ${index + 1}`,
+      manifest: { ...facilities[index % facilities.length]!.manifest, facilityId: id },
+    };
+  });
+  mockSnapshot = {
+    ...requiredSnapshot(),
+    principal: {
+      ...requiredSnapshot().principal!,
+      assignedFacilityIds: availableFacilities.map(({ id }) => id),
+    },
+  };
+  await i18n.changeLanguage('ar');
+  const view = render(
+    <FacilitySelectionGate><Text>SECRET_OPERATIONAL_TABS</Text></FacilitySelectionGate>,
+  );
+
+  const scroll = view.getByTestId('facility-selection-scroll');
+  expect(view.getByTestId('facility-selection-gate').props.accessibilityRole).toBeUndefined();
+  expect(view.getByTestId('facility-selection-safe-area')).toBeOnTheScreen();
+  expect(view.getByTestId('facility-selection-keyboard-boundary')).toBeOnTheScreen();
+  expect(within(scroll).queryByTestId('facility-selection-confirm')).toBeNull();
+  expect(view.getAllByRole('radio')).toHaveLength(30);
+  expect(view.getAllByTestId('account-state-heading')).toHaveLength(1);
+
+  const target = availableFacilities.at(-1)!;
+  const option = view.getByTestId(`facility-selection-option-${target.id}`);
+  expect(StyleSheet.flatten(option.props.style).minHeight).toBeGreaterThanOrEqual(48);
+  expect(within(option).getByText(/Facility 30/).props.maxFontSizeMultiplier).toBeGreaterThanOrEqual(2);
+  fireEvent.press(option);
+  expect(view.getByTestId('facility-selection-confirm')).toBeEnabled();
 });

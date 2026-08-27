@@ -1,5 +1,6 @@
 import { MobileApiClient, MobileApiError, MobileTransportError } from '@/api/client';
 import type { CameraCapturedPicture } from 'expo-camera';
+import type { MobileBootstrapV2Response, MobileMeV2Response } from '@neryth/shared/mobile';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
 import { openOpaquePrincipalVault } from '@/db/vault';
@@ -804,7 +805,20 @@ function armFacilitySwitchRuntime(input: {
     revision: 1,
     updated_at: '2026-08-27T09:00:00.000Z',
   };
-  const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+  const runtimeDependencies = dependencies({}).dependencies;
+  const authoritativeMe = jest.fn<Promise<MobileMeV2Response>, []>(async () => me);
+  const authoritativeBootstrap = jest.fn<Promise<MobileBootstrapV2Response>, []>(async () => bootstrap);
+  const runtime = new ProductionMobileRuntime({
+    ...runtimeDependencies,
+    createApi: () => ({
+      me: authoritativeMe,
+      bootstrap: authoritativeBootstrap,
+      myWork: async (_facilityId: string, cursor: string | null) => ({
+        protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+      }),
+      logout: async () => undefined,
+    }) as never,
+  });
   const vault = {
     database,
     databaseName: 'neryth-facility-switch.db',
@@ -845,7 +859,9 @@ function armFacilitySwitchRuntime(input: {
   });
   const queryCleaner = jest.fn(input.queryCleaner ?? (async () => undefined));
   runtime.registerQueryScopeCleaner(queryCleaner);
-  return { database, queryCleaner, runtime, session, signer, vault };
+  return {
+    authoritativeBootstrap, authoritativeMe, database, queryCleaner, runtime, session, signer, vault,
+  };
 }
 
 describe('production mobile runtime cold start', () => {
@@ -4970,4 +4986,85 @@ describe('production mobile runtime cold start', () => {
       authz_version: 7, facility_id: facilityBId, revision: 2,
     });
   });
+
+  it.each([
+    'AUTHORIZATION_CHANGED',
+    'DEVICE_REVOKED',
+    'KILL_SWITCH_CHANGED',
+  ] as const)('defers %s during a switch and requires a real authority refresh before FULL returns', async (eventType) => {
+    let releaseCleaner!: () => void;
+    let cleanerStarted!: () => void;
+    const cleanerStartedPromise = new Promise<void>((resolve) => { cleanerStarted = resolve; });
+    const cleanerRelease = new Promise<void>((resolve) => { releaseCleaner = resolve; });
+    const armed = armFacilitySwitchRuntime({
+      queryCleaner: async () => { cleanerStarted(); await cleanerRelease; },
+    });
+    const loadedSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+    const observedWriteAuthority: string[] = [];
+    armed.runtime.subscribe(() => observedWriteAuthority.push(armed.runtime.getSnapshot().writeAuthority));
+
+    const switching = armed.runtime.switchFacility(facilityBId);
+    await cleanerStartedPromise;
+    armed.runtime.requireAuthorityRefresh(eventType);
+    const refresh = armed.runtime.resumeOnline();
+    releaseCleaner();
+
+    await expect(switching).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+    await expect(refresh).resolves.toBeUndefined();
+    expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(armed.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'READY',
+      activeFacility: { id: ids.facilityId },
+      facilitySelection: { status: 'SELECTED', selectedFacilityId: ids.facilityId },
+      writeAuthority: 'FULL',
+    });
+    expect(observedWriteAuthority.at(-1)).toBe('FULL');
+    signerLoad.mockRestore();
+  });
+
+  it.each(['transport failure', 'READ_ONLY', 'revoked kill switch'] as const)(
+    'keeps authority frozen when a deferred security refresh ends in %s',
+    async (outcome) => {
+      const armed = armFacilitySwitchRuntime();
+      if (outcome === 'transport failure') {
+        armed.authoritativeMe.mockRejectedValueOnce(new MobileTransportError());
+      } else if (outcome === 'READ_ONLY') {
+        armed.authoritativeMe.mockResolvedValueOnce({
+          ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
+        });
+        armed.authoritativeBootstrap.mockResolvedValueOnce({
+          ...bootstrap,
+          accountAccess: readOnlyAccess,
+          accountAccessRevision: ACCOUNT_REVISION_R2,
+          leases: [],
+        });
+      } else {
+        armed.authoritativeMe.mockResolvedValueOnce({
+          ...me,
+          killSwitches: { ...me.killSwitches, mobileAccessDisabled: true },
+        });
+        armed.authoritativeBootstrap.mockResolvedValueOnce({
+          ...bootstrap,
+          killSwitches: { ...bootstrap.killSwitches, mobileAccessDisabled: true },
+        });
+      }
+
+      armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+      await armed.runtime.resumeOnline();
+
+      expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+      if (outcome !== 'transport failure') expect(armed.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+      expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      if (outcome === 'READ_ONLY') {
+        expect(armed.runtime.getSnapshot()).toMatchObject({ writeAuthority: 'FROZEN' });
+      } else if (outcome === 'revoked kill switch') {
+        expect(armed.runtime.getSnapshot()).toMatchObject({ phase: 'ACCESS_DISABLED' });
+      } else {
+        expect(armed.runtime.getSnapshot()).toMatchObject({ online: false });
+      }
+    },
+  );
 });

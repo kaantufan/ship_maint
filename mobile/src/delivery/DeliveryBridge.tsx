@@ -88,12 +88,6 @@ export function DeliveryBridge() {
   }, [hasAuthoritativeNavigationScope, router, runtime]);
 
   const onPayload = useCallback(async (payload: MobilePushPayload) => {
-    if (runtime.getSnapshot().facilitySelection.status !== 'SELECTED') return;
-    const current = runtime.field.context();
-    if (current.killSwitches?.mobileAccessDisabled !== false
-      || current.killSwitches?.fieldOperationsDisabled !== false) {
-      return;
-    }
     if (handledEvents.current.has(payload.eventId)) return;
     handledEvents.current.add(payload.eventId);
     if (handledEvents.current.size > HANDLED_EVENT_LIMIT) {
@@ -102,23 +96,33 @@ export function DeliveryBridge() {
     }
     useDeliveryStore.getState().recordEvent(new Date().toISOString());
     if (payload.eventType !== 'RECORD_CHANGED') {
+      runtime.requireAuthorityRefresh(payload.eventType);
       try {
         await runtime.resumeOnline();
       } catch {
         useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_AUTHORIZATION_REFRESH_REQUIRED');
-        return;
       }
-      if (!hasAuthoritativeNavigationScope()) {
+      if (runtime.getSnapshot().writeAuthority !== 'FULL') {
         useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_AUTHORIZATION_REFRESH_REQUIRED');
-        return;
       }
+      return;
+    }
+    if (runtime.getSnapshot().facilitySelection.status !== 'SELECTED') return;
+    const current = runtime.field.context();
+    if (current.killSwitches?.mobileAccessDisabled !== false
+      || current.killSwitches?.fieldOperationsDisabled !== false) {
+      return;
     }
     await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
     const target = navigationTargetFromPush(payload);
     if (target) await authorizeAndNavigate(target);
-  }, [authorizeAndNavigate, hasAuthoritativeNavigationScope, queryClient, runtime]);
+  }, [authorizeAndNavigate, queryClient, runtime]);
 
   const onDirectPushPayload = useCallback(async (payload: MobilePushPayload) => {
+    if (payload.eventType !== 'RECORD_CHANGED') {
+      await onPayload(payload);
+      return;
+    }
     const switches = runtime.field.context().killSwitches;
     if (switches?.mobileAccessDisabled !== false
       || switches?.fieldOperationsDisabled !== false
@@ -130,6 +134,10 @@ export function DeliveryBridge() {
   }, [onPayload, runtime]);
 
   const onRealtimePayload = useCallback(async (payload: MobilePushPayload) => {
+    if (payload.eventType !== 'RECORD_CHANGED') {
+      await onPayload(payload);
+      return;
+    }
     const switches = runtime.field.context().killSwitches;
     if (switches?.mobileAccessDisabled !== false
       || switches?.fieldOperationsDisabled !== false

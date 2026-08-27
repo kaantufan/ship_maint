@@ -97,6 +97,7 @@ import {
 import type {
   FacilitySelectionState,
   FacilitySwitchReceipt,
+  MobileAuthoritySecurityEvent,
   MobilePrivacyStatusSession,
   MobileLogoutPresentation,
   MobileLogoutPresentationStep,
@@ -415,6 +416,11 @@ export class ProductionMobileRuntime {
     facilityId: string;
     flight: Promise<FacilitySwitchReceipt>;
   }> | null = null;
+  private authorityRefreshRequired: Readonly<{
+    generation: number;
+    eventType: MobileAuthoritySecurityEvent;
+  }> | null = null;
+  private authorityRefreshAttemptGeneration: number | null = null;
   readonly field: MobileFieldOperationsRuntime;
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
@@ -917,6 +923,8 @@ export class ProductionMobileRuntime {
     this.offlineDenyLatched = true;
     this.passwordSessionMayClearOfflineDeny = false;
     this.passwordAuthentication = null;
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttemptGeneration = null;
     this.biometricVault?.clearBinding();
     if (this.terminalRefreshFlight) return this.terminalRefreshFlight;
 
@@ -1103,6 +1111,8 @@ export class ProductionMobileRuntime {
 
   private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<number> {
     const generation = this.fenceWriteRuntime();
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttemptGeneration = null;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
     this.unbindAuthoritySession();
@@ -1289,6 +1299,8 @@ export class ProductionMobileRuntime {
       || this.snapshot.phase === 'SIGNING_OUT') {
       throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
     }
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttemptGeneration = null;
     const signInAttempt = ++this.signInAttempt;
     let signInRuntimeGeneration = this.runtimeGeneration;
     const signInAttemptOwnsLifecycle = () => signInAttempt === this.signInAttempt && !this.logoutFenced;
@@ -1663,6 +1675,9 @@ export class ProductionMobileRuntime {
     if (activeFlight) {
       if (activeFlight.facilityId === facilityId) return activeFlight.flight;
       return Promise.reject(new Error('MOBILE_FACILITY_SWITCH_BUSY'));
+    }
+    if (this.authorityRefreshRequired) {
+      return Promise.reject(new Error('MOBILE_AUTHORITY_REFRESH_REQUIRED'));
     }
     const selected = this.snapshot.facilitySelection;
     if (selected.status === 'SELECTED' && selected.selectedFacilityId === facilityId) {
@@ -2419,10 +2434,30 @@ export class ProductionMobileRuntime {
 
   resumeOnline(): Promise<void> {
     if (this.logoutFenced || this.refreshTerminalLatched) return Promise.resolve();
-    if (this.facilitySwitchFlight) return this.facilitySwitchFlight.flight.then(() => undefined);
-    if (this.onlineFlight) return this.onlineFlight;
+    if (this.facilitySwitchFlight) {
+      if (!this.authorityRefreshRequired) return this.facilitySwitchFlight.flight.then(() => undefined);
+      const switching = this.facilitySwitchFlight.flight;
+      return switching.catch(() => undefined).then(() => this.resumeOnline());
+    }
+    if (this.onlineFlight) {
+      const active = this.onlineFlight;
+      return active.then(() => {
+        const pending = this.authorityRefreshRequired;
+        if (pending && pending.generation !== this.authorityRefreshAttemptGeneration) {
+          return this.resumeOnline();
+        }
+        return undefined;
+      });
+    }
     this.onlineFlight = this.executeOnline().finally(() => { this.onlineFlight = null; });
     return this.onlineFlight;
+  }
+
+  requireAuthorityRefresh(eventType: MobileAuthoritySecurityEvent): void {
+    if (this.logoutFenced || this.refreshTerminalLatched || !this.vault || !this.session) return;
+    const generation = this.fenceWriteRuntime();
+    this.authorityRefreshRequired = Object.freeze({ generation, eventType });
+    this.publish({ writeAuthority: 'VERIFYING', errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED' });
   }
 
   private async executeOnline(): Promise<void> {
@@ -2431,6 +2466,9 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const session = this.session;
     const generation = this.runtimeGeneration;
+    const authorityRefresh = this.authorityRefreshRequired;
+    if (authorityRefresh && authorityRefresh.generation !== generation) return;
+    this.authorityRefreshAttemptGeneration = authorityRefresh?.generation ?? null;
     try {
       if (!session.currentAccessToken()) await session.refresh();
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
@@ -2443,8 +2481,12 @@ export class ProductionMobileRuntime {
         receivedMonotonicMs: this.monotonicNow(),
       });
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
-      if (!await this.resolveActiveFacility(generation)) return;
+      const facilitySelected = await this.resolveActiveFacility(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (authorityRefresh && this.authorityRefreshRequired === authorityRefresh) {
+        this.authorityRefreshRequired = null;
+      }
+      if (!facilitySelected) return;
       await this.configureUnlockedRuntime(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       if (this.snapshot.phase === 'ACCESS_DISABLED') return;
@@ -3077,6 +3119,8 @@ export class ProductionMobileRuntime {
     this.vault = null;
     this.bootstrap = null;
     this.authorityBootstrapRefreshRequired = false;
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttemptGeneration = null;
     this.authorization = null;
     this.syncEngine = null;
     this.signer = null;

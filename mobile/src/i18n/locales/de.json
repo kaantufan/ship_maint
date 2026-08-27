@@ -52,7 +52,7 @@
     "description": "Wählen Sie den Standort, an dem Sie arbeiten. Neryth prüft Ihren aktuellen Zugriff, bevor Betriebsdaten geöffnet werden.",
     "confirm": "Ausgewählten Standort verwenden",
     "confirming": "Standort wird geprüft…",
-    "failed": "Dieser Standort konnte nicht sicher geöffnet werden. Ihre vorherige Ansicht bleibt unverändert; prüfen Sie Ihren Zugriff und versuchen Sie es erneut."
+    "failed": "Es wurden keine Standortdaten geöffnet. Versuchen Sie es sicher erneut."
   },
   "screens": {
     "myWorkTitle": "Meine Arbeit",

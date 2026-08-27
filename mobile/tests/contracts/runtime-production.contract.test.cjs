@@ -36,6 +36,7 @@ test('facility authority is explicit, durable, CAS-bound, and query cleanup is o
   const selection = read('src/runtime/facilitySelection.ts');
   const migrations = read('src/db/migrations.ts');
   const delivery = read('src/delivery/DeliveryBridge.tsx');
+  const gate = read('src/components/FacilitySelectionGate.tsx');
   assert.match(layout, /<FacilitySelectionGate>[\s\S]*<Tabs[\s\S]*<\/FacilitySelectionGate>/);
   assert.match(runtime, /switchFacility\(facilityId: string\): Promise<FacilitySwitchReceipt>/);
   assert.match(runtime, /MOBILE_FACILITY_SWITCH_BUSY/);
@@ -47,6 +48,10 @@ test('facility authority is explicit, durable, CAS-bound, and query cleanup is o
   assert.doesNotMatch(selection, /DELETE\s+FROM/i);
   assert.match(migrations, /id: 9[\s\S]*CREATE TABLE IF NOT EXISTS facility_selection/);
   assert.match(delivery, /await queryClient\.cancelQueries\([\s\S]*queryClient\.removeQueries/);
+  assert.match(runtime, /requireAuthorityRefresh\(eventType: MobileAuthoritySecurityEvent\)[\s\S]*fenceWriteRuntime\(\)[\s\S]*writeAuthority: 'VERIFYING'/);
+  assert.match(delivery, /payload\.eventType !== 'RECORD_CHANGED'[\s\S]*runtime\.requireAuthorityRefresh\(payload\.eventType\)[\s\S]*await runtime\.resumeOnline\(\)[\s\S]*return;/);
+  assert.match(gate, /<SafeAreaView[\s\S]*<KeyboardAvoidingView[\s\S]*<ScrollView/);
+  assert.match(gate, /<\/ScrollView>[\s\S]*testID="facility-selection-confirm"/);
 });
 
 test('development preview requires both a development build and an explicit environment opt-in', () => {

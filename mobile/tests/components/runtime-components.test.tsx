@@ -48,6 +48,7 @@ const mockRuntime = {
   queueWork: jest.fn(),
   lockVault: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
+  requireAuthorityRefresh: jest.fn(),
   registerQueryScopeCleaner: jest.fn(() => jest.fn()),
   getSnapshot: jest.fn(() => mockSnapshot),
   deliveryAccessToken: jest.fn(async () => 'mobile-access-token'),
@@ -126,7 +127,36 @@ test.each([
   ['ASSIGNED_WORK_UNAVAILABLE', 'assigned-work-unavailable', 'Assigned work unavailable'],
   ['READY', 'assigned-work-empty', 'Nothing assigned'],
 ] as const)('production My Work renders honest %s state inside the global vault boundary', async (phase, testID, text) => {
-  mockSnapshot = { ...signedOut(), phase };
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  mockSnapshot = phase === 'READY' ? {
+    ...signedOut(),
+    phase,
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: {
+      id: facilityId,
+      name: 'Vessel A',
+      manifest: {
+        protocolVersion: 2,
+        schemaVersion: 1,
+        companyId: '00000000-0000-4000-8000-000000000001',
+        facilityId,
+        sector: 'MARITIME',
+        capabilities: { 'work-orders.read': true },
+        terminology: {},
+        authzVersion: 7,
+        issuedAt: '2026-08-05T09:00:00.000Z',
+      },
+    },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
+  } : { ...signedOut(), phase };
   const { view } = renderWithQuery(<ProductionMyWork />);
   expect(view.getByTestId(testID)).toBeOnTheScreen();
   expect(view.getByText(text)).toBeOnTheScreen();
@@ -184,6 +214,9 @@ test('system delivery events refresh authority and refuse navigation after acces
       assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
     },
     activeFacility: { id: facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
   };
   mockRuntime.resumeOnline.mockImplementationOnce(async () => {
     mockSnapshot = { ...mockSnapshot, phase: 'ACCESS_DISABLED' };
@@ -200,7 +233,53 @@ test('system delivery events refresh authority and refuse navigation after acces
     } } } });
   });
 
+  await waitFor(() => expect(mockRuntime.requireAuthorityRefresh).toHaveBeenCalledWith('DEVICE_REVOKED'));
   await waitFor(() => expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1));
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test.each([
+  'AUTHORIZATION_CHANGED',
+  'DEVICE_REVOKED',
+  'KILL_SWITCH_CHANGED',
+] as const)('never drops %s while a facility switch is VERIFYING', async (eventType) => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  const targetId = '00000000-0000-4000-8000-000000000004';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId, targetId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'VERIFYING', selectedFacilityId: facilityId, pendingFacilityId: targetId, revision: 1,
+    },
+    writeAuthority: 'VERIFYING',
+  };
+  renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+
+  await act(async () => {
+    await mockNotificationReceived!({ request: { content: { data: {
+      protocolVersion: 2,
+      eventId: eventType === 'AUTHORIZATION_CHANGED'
+        ? '00000000-0000-4000-8000-000000000021'
+        : eventType === 'DEVICE_REVOKED'
+          ? '00000000-0000-4000-8000-000000000022'
+          : '00000000-0000-4000-8000-000000000023',
+      eventType,
+      deepLinkHint: { target: 'INBOX' },
+    } } } });
+  });
+
+  await waitFor(() => expect(mockRuntime.requireAuthorityRefresh).toHaveBeenCalledWith(eventType));
+  expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
   expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
   expect(mockRouter.push).not.toHaveBeenCalled();
 });
