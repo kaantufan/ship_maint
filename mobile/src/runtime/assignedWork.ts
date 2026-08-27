@@ -67,8 +67,9 @@ export async function applyAssignedWorkPage(input: {
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     assertCurrent();
     const stored = await transaction.getFirstAsync<{ cursor: string | null }>(
-      `SELECT cursor FROM my_work_cursor WHERE company_id=? AND principal_id=? AND facility_id=?`,
-      input.companyId, input.principalId, input.facilityId,
+      `SELECT cursor FROM my_work_cursor
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?`,
+      input.companyId, input.principalId, input.authzVersion, input.facilityId,
     );
     assertCurrent();
     if ((stored?.cursor ?? null) !== page.cursor) throw new Error('MY_WORK_CURSOR_MISMATCH');
@@ -117,9 +118,12 @@ export async function applyAssignedWorkPage(input: {
       cached += 1;
     }
     await transaction.runAsync(
-      `INSERT INTO my_work_cursor(company_id,principal_id,facility_id,cursor,updated_at) VALUES (?,?,?,?,?)
-       ON CONFLICT(company_id,principal_id,facility_id) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at`,
-      input.companyId, input.principalId, input.facilityId, page.nextCursor, new Date().toISOString(),
+      `INSERT INTO my_work_cursor(company_id,principal_id,authz_version,facility_id,cursor,updated_at)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(company_id,principal_id,authz_version,facility_id)
+       DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at`,
+      input.companyId, input.principalId, input.authzVersion,
+      input.facilityId, page.nextCursor, new Date().toISOString(),
     );
     assertCurrent();
   });
@@ -166,8 +170,9 @@ export class AssignedWorkPuller {
     };
     assertCurrent();
     let cursor = (await this.database.getFirstAsync<{ cursor: string | null }>(
-      `SELECT cursor FROM my_work_cursor WHERE company_id=? AND principal_id=? AND facility_id=?`,
-      input.companyId, input.principalId, input.facilityId,
+      `SELECT cursor FROM my_work_cursor
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?`,
+      input.companyId, input.principalId, input.authzVersion, input.facilityId,
     ))?.cursor ?? null;
     assertCurrent();
     let cached = 0;

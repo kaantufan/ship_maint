@@ -134,14 +134,29 @@ test('migration 10 preserves unknown-authority drafts frozen while permitting a 
       legacy.baseVersion, legacy.baseVersion, JSON.stringify({ ...startDraft(legacy, legacy.updatedAt), authzVersion: undefined }),
       legacy.updatedAt,
     );
+    await database.runAsync(
+      `INSERT INTO my_work_cursor(company_id,principal_id,facility_id,cursor,updated_at) VALUES (?,?,?,?,?)`,
+      scope.companyId, scope.principalId, facilityA, 'legacy-opaque-cursor', legacy.updatedAt,
+    );
     for (const statement of VAULT_MIGRATIONS[9]!.statements) await database.execAsync(statement);
     await expect(database.getFirstAsync<{ authz_version: number; sync_state: string; quarantine_reason: string }>(
       'SELECT authz_version,sync_state,quarantine_reason FROM work_item WHERE local_id=?', localA,
     )).resolves.toEqual({ authz_version: 0, sync_state: 'FROZEN', quarantine_reason: 'AUTHORIZATION_MIGRATION_REQUIRED' });
     await insertCached(database, work(localA, facilityA, 7));
+    await database.runAsync(
+      `INSERT INTO my_work_cursor(company_id,principal_id,authz_version,facility_id,cursor,updated_at)
+       VALUES (?,?,?,?,?,?)`,
+      scope.companyId, scope.principalId, scope.authzVersion, facilityA, null, legacy.updatedAt,
+    );
     await expect(database.getAllAsync<{ authz_version: number }>(
       'SELECT authz_version FROM work_item WHERE local_id=? ORDER BY authz_version', localA,
     )).resolves.toEqual([{ authz_version: 0 }, { authz_version: 7 }]);
+    await expect(database.getAllAsync<{ authz_version: number; cursor: string | null }>(
+      'SELECT authz_version,cursor FROM my_work_cursor ORDER BY authz_version',
+    )).resolves.toEqual([
+      { authz_version: 0, cursor: 'legacy-opaque-cursor' },
+      { authz_version: 7, cursor: null },
+    ]);
   } finally {
     await database.closeAsync();
   }

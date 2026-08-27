@@ -33,7 +33,7 @@ class AssignedWorkDatabase implements SqlDatabase {
       return { changes: 0, lastInsertRowId: 0 };
     }
     if (sql.includes('INSERT INTO work_item')) this.cachedPayload = JSON.parse(params[8]);
-    if (sql.includes('INSERT INTO my_work_cursor')) this.cursor = params[3];
+    if (sql.includes('INSERT INTO my_work_cursor')) this.cursor = params[4];
     return { changes: 1, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {

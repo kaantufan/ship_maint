@@ -340,6 +340,7 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
     statements: [
       `ALTER TABLE work_submission_stage RENAME TO work_submission_stage_v9`,
       `ALTER TABLE work_item RENAME TO work_item_v9`,
+      `ALTER TABLE my_work_cursor RENAME TO my_work_cursor_v9`,
       `DROP INDEX work_submission_stage_batch_idx`,
       `DROP INDEX work_item_server_scope_idx`,
       `CREATE TABLE work_item (
@@ -444,8 +445,22 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       ) STRICT`,
       `CREATE INDEX work_selection_target_idx
        ON work_selection(company_id,principal_id,authz_version,facility_id,selected_work_local_id,revision)`,
+      `CREATE TABLE my_work_cursor (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version >= 0),
+        facility_id TEXT NOT NULL,
+        cursor TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, authz_version, facility_id)
+      ) STRICT`,
+      `INSERT INTO my_work_cursor(company_id,principal_id,authz_version,facility_id,cursor,updated_at)
+       SELECT company_id,principal_id,0,facility_id,cursor,updated_at FROM my_work_cursor_v9`,
+      `CREATE INDEX my_work_cursor_authority_idx
+       ON my_work_cursor(company_id,principal_id,authz_version,facility_id,updated_at)`,
       `DROP TABLE work_submission_stage_v9`,
       `DROP TABLE work_item_v9`,
+      `DROP TABLE my_work_cursor_v9`,
     ],
   },
 ];
