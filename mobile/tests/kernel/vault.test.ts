@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 const LEGACY_FIELD_PROJECTION_CHECKSUM = '74bc3533e589bdaeee8fc997d82f97046cf7035facd9e88fde1e23495dcb4f88';
+const INTERMEDIATE_FIELD_PROJECTION_CHECKSUM = '8a94d24332d44bec6dac6ec7bd0f33788a1e5bf2dfb742ef5b0e1aec0d8e588b';
 const LEGACY_FIELD_PROJECTION_STATEMENTS = [
   `CREATE TABLE field_projection_cache (
         company_id TEXT NOT NULL,
@@ -51,6 +52,34 @@ const LEGACY_FIELD_PROJECTION_STATEMENTS = [
        WHEN OLD.invalidated_at IS NOT NULL
        BEGIN SELECT RAISE(ABORT, 'invalid field projection is retained'); END`,
 ] as const;
+const INTERMEDIATE_FIELD_PROJECTION_STATEMENTS = [
+  `CREATE TABLE field_projection_cache (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')),
+        capability_fingerprint TEXT NOT NULL CHECK (length(capability_fingerprint)=64 AND capability_fingerprint NOT GLOB '*[^0-9a-f]*'),
+        projection_kind TEXT NOT NULL CHECK (projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')),
+        query_hash TEXT NOT NULL CHECK (length(query_hash)=64 AND query_hash NOT GLOB '*[^0-9a-f]*'),
+        schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json) = 1 AND length(payload_json) BETWEEN 2 AND 2000000),
+        payload_hash TEXT NOT NULL CHECK (length(payload_hash)=64 AND payload_hash NOT GLOB '*[^0-9a-f]*'),
+        cached_at TEXT NOT NULL CHECK (length(cached_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',cached_at)=cached_at),
+        invalidated_at TEXT CHECK (invalidated_at IS NULL OR (length(invalidated_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',invalidated_at)=invalidated_at)),
+        invalidation_reason TEXT,
+        CHECK (
+          (invalidated_at IS NULL AND invalidation_reason IS NULL)
+          OR (invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)
+        ),
+        PRIMARY KEY (
+          company_id,principal_id,authz_version,facility_id,device_id,role,
+          capability_fingerprint,projection_kind,query_hash
+        )
+      ) STRICT`,
+  ...LEGACY_FIELD_PROJECTION_STATEMENTS.slice(1),
+] as const;
 
 function migrationChecksum(statements: readonly string[]): string {
   return createHash('sha256').update(statements.join('\n-- statement --\n')).digest('hex');
@@ -83,7 +112,11 @@ class RealMigrationDatabase implements SqlDatabase {
   async closeAsync() { this.connection.close(); }
 }
 
-async function legacyFieldProjectionVault(): Promise<RealMigrationDatabase> {
+async function fieldProjectionVault(
+  statements: readonly string[],
+  checksum: string,
+  state: 'STARTED' | 'APPLIED' = 'APPLIED',
+): Promise<RealMigrationDatabase> {
   const database = new RealMigrationDatabase();
   await database.execAsync(`CREATE TABLE migration_journal (
     migration_id INTEGER PRIMARY KEY,
@@ -102,15 +135,30 @@ async function legacyFieldProjectionVault(): Promise<RealMigrationDatabase> {
       '2026-08-27T12:00:00.000Z',
     );
   }
-  for (const statement of LEGACY_FIELD_PROJECTION_STATEMENTS) await database.execAsync(statement);
+  for (const statement of statements) await database.execAsync(statement);
   await database.runAsync(
     `INSERT INTO migration_journal(migration_id,checksum,state,started_at,applied_at)
-     VALUES (14,?,'APPLIED',?,?)`,
-    LEGACY_FIELD_PROJECTION_CHECKSUM,
+     VALUES (14,?,?,?,?)`,
+    checksum,
+    state,
     '2026-08-27T12:00:00.000Z',
-    '2026-08-27T12:00:00.000Z',
+    state === 'APPLIED' ? '2026-08-27T12:00:00.000Z' : null,
   );
   return database;
+}
+
+function legacyFieldProjectionVault(): Promise<RealMigrationDatabase> {
+  return fieldProjectionVault(LEGACY_FIELD_PROJECTION_STATEMENTS, LEGACY_FIELD_PROJECTION_CHECKSUM);
+}
+
+function intermediateFieldProjectionVault(
+  state: 'STARTED' | 'APPLIED' = 'APPLIED',
+): Promise<RealMigrationDatabase> {
+  return fieldProjectionVault(
+    INTERMEDIATE_FIELD_PROJECTION_STATEMENTS,
+    INTERMEDIATE_FIELD_PROJECTION_CHECKSUM,
+    state,
+  );
 }
 
 type ProjectionRowOverrides = Partial<Record<
@@ -781,6 +829,8 @@ describe('SQLCipher vault', () => {
     expect(migration?.id).toBe(14);
     expect(migration?.statements).toEqual(LEGACY_FIELD_PROJECTION_STATEMENTS);
     expect(migrationChecksum(migration?.statements ?? [])).toBe(LEGACY_FIELD_PROJECTION_CHECKSUM);
+    expect(migrationChecksum(INTERMEDIATE_FIELD_PROJECTION_STATEMENTS))
+      .toBe(INTERMEDIATE_FIELD_PROJECTION_CHECKSUM);
   });
 
   it('hardens field projection rows additively in migration 15 without rewriting the journal', () => {
@@ -883,6 +933,49 @@ describe('SQLCipher vault', () => {
     } finally {
       await database.closeAsync();
     }
+  });
+
+  it('upgrades the exact known hardened v14 intermediate without rewriting its applied journal row', async () => {
+    const database = await intermediateFieldProjectionVault();
+    insertFieldProjection(database.connection);
+
+    try {
+      await expect(migrateVault(database)).resolves.toBeUndefined();
+      expect(await database.getFirstAsync(
+        `SELECT payload_json,cached_at FROM field_projection_cache
+         WHERE query_hash=? AND invalidated_at IS NULL`,
+        'b'.repeat(64),
+      )).toEqual({ payload_json: '{}', cached_at: '2026-08-27T12:00:00.000Z' });
+      expect(await database.getFirstAsync('SELECT checksum,state FROM migration_journal WHERE migration_id=14'))
+        .toEqual({ checksum: INTERMEDIATE_FIELD_PROJECTION_CHECKSUM, state: 'APPLIED' });
+      expect(await database.getFirstAsync('SELECT state FROM migration_journal WHERE migration_id=15'))
+        .toEqual({ state: 'APPLIED' });
+      expect(() => insertFieldProjection(database.connection, {
+        capability: 'A'.repeat(64),
+        query: 'd'.repeat(64),
+      })).toThrow();
+      expect(() => insertFieldProjection(database.connection, {
+        query: 'e'.repeat(64),
+        cachedAt: 'malformed-timestamp',
+      })).toThrow();
+    } finally {
+      await database.closeAsync();
+    }
+  });
+
+  it.each([
+    ['intermediate checksum in STARTED state', 14, INTERMEDIATE_FIELD_PROJECTION_CHECKSUM, 'STARTED'],
+    ['intermediate checksum on another migration id', 13, INTERMEDIATE_FIELD_PROJECTION_CHECKSUM, 'APPLIED'],
+    ['arbitrary applied checksum', 14, '0'.repeat(64), 'APPLIED'],
+  ] as const)('blocks %s', async (_case, migrationId, checksum, state) => {
+    const database = new FakeDatabase();
+    database.journal.set(migrationId, { checksum, state });
+
+    await expect(migrateVault(database)).rejects.toMatchObject({
+      code: 'MIGRATION_BLOCKED',
+      recoveryState: 'MIGRATION_BLOCKED',
+    });
+    expect(database.journal.get(migrationId)).toEqual({ checksum, state });
   });
 
   it('rebuilds the field projection index and keeps scope and invalidation guards live after v15', async () => {

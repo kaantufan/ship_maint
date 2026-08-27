@@ -1018,6 +1018,18 @@ function checksum(statements: readonly string[]): string {
     byte.toString(16).padStart(2, '0')).join('');
 }
 
+const APPLIED_MIGRATION_CHECKSUM_COMPATIBILITY: Readonly<Record<number, readonly string[]>> = {
+  14: ['8a94d24332d44bec6dac6ec7bd0f33788a1e5bf2dfb742ef5b0e1aec0d8e588b'],
+};
+
+function isCompatibleAppliedChecksum(
+  migrationId: number,
+  current: { checksum: string; state: string },
+): boolean {
+  return current.state === 'APPLIED'
+    && (APPLIED_MIGRATION_CHECKSUM_COMPATIBILITY[migrationId]?.includes(current.checksum) ?? false);
+}
+
 export async function migrateVault(database: SqlDatabase, checkpoint?: (name: string) => Promise<void>): Promise<void> {
   await database.execAsync(`CREATE TABLE IF NOT EXISTS migration_journal (
     migration_id INTEGER PRIMARY KEY,
@@ -1038,7 +1050,10 @@ export async function migrateVault(database: SqlDatabase, checkpoint?: (name: st
     const current = await database.getFirstAsync<{ checksum: string; state: string }>(
       'SELECT checksum, state FROM migration_journal WHERE migration_id = ?', migration.id,
     );
-    if (current && (current.checksum !== migrationChecksum || !['STARTED', 'APPLIED'].includes(current.state))) {
+    if (current && (
+      !['STARTED', 'APPLIED'].includes(current.state)
+      || (current.checksum !== migrationChecksum && !isCompatibleAppliedChecksum(migration.id, current))
+    )) {
       throw new VaultError('MIGRATION_BLOCKED', `Migration ${migration.id} journal mismatch`);
     }
     if (current?.state === 'APPLIED') continue;
