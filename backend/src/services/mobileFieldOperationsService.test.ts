@@ -26,6 +26,12 @@ const FACILITY_ID = '33333333-3333-4333-8333-333333333333';
 const REQUEST_ID = '44444444-4444-4444-8444-444444444444';
 const DATABASE_NOW = new Date('2026-08-12T10:00:00.000Z');
 
+function queryText(query: unknown): string {
+    return query && typeof query === 'object' && 'strings' in query
+        ? String((query as { strings?: readonly string[] }).strings?.join(' '))
+        : String(query);
+}
+
 function livePrincipal(
     role: UserRole = UserRole.TECHNICIAN,
     overrides: Partial<MobileAccountAuthorityPrincipal> = {},
@@ -145,7 +151,15 @@ function serviceFixture() {
             findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ id: 'audit-id' }),
         },
-        $queryRaw: vi.fn().mockResolvedValue([{ id: 'device-id' }]),
+        $queryRaw: vi.fn().mockImplementation(async (query: unknown) => {
+            const sql = queryText(query);
+            if (sql.includes('FROM "facilities"')) {
+                return [{ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: false }];
+            }
+            if (sql.includes('FROM "facility_assignments"')) return [{ id: 'assignment-id' }];
+            if (sql.includes('FROM "mobile_sync_operations"')) return [{ id: 'operation-row-id' }];
+            return [{ id: 'device-id' }];
+        }),
         $transaction: vi.fn(),
     } as unknown as TenantPrismaClient;
     const transactionDb = { ...db, $transaction: undefined } as unknown as TenantPrismaClient;
@@ -663,8 +677,60 @@ describe('mobile field request boundary', () => {
                     outcome,
                 }),
             }));
+            const lockSql = vi.mocked(mocks.transactionDb.$queryRaw).mock.calls
+                .map(([query]) => queryText(query));
+            expect(lockSql.find((sql) => sql.includes('FROM "facilities"'))).toMatch(/"companyId"[\s\S]*FOR UPDATE/);
+            expect(lockSql.find((sql) => sql.includes('FROM "facility_assignments"')))
+                .toMatch(/"companyId"[\s\S]*"userId"[\s\S]*"facilityId"[\s\S]*FOR UPDATE/);
         },
     );
+
+    it('fails closed before recovery reads when the resolved facility is no longer active at the lock boundary', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(db.$queryRaw)
+            .mockResolvedValueOnce([{ id: 'device-id' }])
+            .mockResolvedValueOnce([]);
+
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            operationId: '55555555-5555-4555-8555-555555555555',
+            action: 'OMIT',
+            expectedState: 'REJECTED',
+            expectedBaseVersion: '3',
+            idempotencyKey: 'facility-lock-race-0001',
+        })).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+
+        expect(mocks.mobileSyncOperationFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptCreate).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed before recovery reads when the live facility assignment is revoked at the lock boundary', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(db.$queryRaw)
+            .mockResolvedValueOnce([{ id: 'device-id' }])
+            .mockResolvedValueOnce([{ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: false }])
+            .mockResolvedValueOnce([]);
+
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            operationId: '55555555-5555-4555-8555-555555555555',
+            action: 'OMIT',
+            expectedState: 'REJECTED',
+            expectedBaseVersion: '3',
+            idempotencyKey: 'assignment-lock-race-0001',
+        })).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+
+        expect(mocks.mobileSyncOperationFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptCreate).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
 
     it('prevents a different recovery command after an immutable omit resolution', async () => {
         const { service, db, mocks } = serviceFixture();

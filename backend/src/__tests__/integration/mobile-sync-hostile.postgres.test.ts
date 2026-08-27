@@ -11,6 +11,7 @@ import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorit
 import { createMobileSyncProcessor } from '../../services/mobileSyncProcessor';
 import { createMobileSyncService } from '../../services/mobileSyncService';
 import { createMobileFieldOperationsService } from '../../services/mobileFieldOperationsService';
+import { resolveMobileFieldFacility } from '../../services/mobileFieldAccessService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from '../../services/mobileSyncProtocol';
 import { createMobileTokenService, toMobileWireAuthzVersion } from '../../services/mobileTokenService';
 import {
@@ -606,6 +607,120 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
         expect(await prisma.mobileSyncRecoveryReceipt.count({ where: { idempotencyKey } })).toBe(0);
         expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: original.envelope.opId } }))
             .toMatchObject({ status: 'RETRYABLE', availableAt: original.operation.availableAt });
+    });
+
+    it('rejects OMIT when the facility is deactivated after resolution but before the recovery lock', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'facility-revocation-race',
+            status: 'REJECTED',
+            operationType: 'COMMENT_APPEND',
+            payload: { content: 'facility revocation race' },
+        });
+        let signalResolved!: () => void;
+        let releaseResolution!: () => void;
+        const resolved = new Promise<void>((resolve) => { signalResolved = resolve; });
+        const release = new Promise<void>((resolve) => { releaseResolution = resolve; });
+        const raceService = createMobileFieldOperationsService({
+            tenantDb: getTenantPrisma,
+            resolveFacility: async (db, currentAuth, facilityId) => {
+                const facility = await resolveMobileFieldFacility(db, currentAuth, facilityId);
+                signalResolved();
+                await release;
+                return facility;
+            },
+        });
+        const recovery = raceService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'OMIT',
+            expectedState: 'REJECTED',
+            expectedBaseVersion: null,
+            idempotencyKey: `hostile-${environment.runNonce}-facility-revocation-race`,
+        }).then(
+            (value) => ({ value, error: null }),
+            (error: unknown) => ({ value: null, error }),
+        );
+
+        await resolved;
+        await prisma.facility.update({
+            where: { id: environment.facilityId },
+            data: { isActive: false },
+        });
+        releaseResolution();
+        try {
+            const result = await recovery;
+            expect(result.error).toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+            expect(result.value).toBeNull();
+            expect(await prisma.mobileSyncRecoveryReceipt.count({
+                where: { originalOperationId: original.operation.id },
+            })).toBe(0);
+        } finally {
+            await prisma.facility.update({
+                where: { id: environment.facilityId },
+                data: { isActive: true },
+            });
+        }
+    });
+
+    it('rejects CORRECT when the assignment is revoked after resolution but before the recovery lock', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'assignment-revocation-race',
+            status: 'CONFLICT',
+            operationType: 'WORK_ORDER_START',
+            payload: { expectedVersion: 1 },
+            baseVersion: '1',
+        });
+        let signalResolved!: () => void;
+        let releaseResolution!: () => void;
+        const resolved = new Promise<void>((resolve) => { signalResolved = resolve; });
+        const release = new Promise<void>((resolve) => { releaseResolution = resolve; });
+        const raceService = createMobileFieldOperationsService({
+            tenantDb: getTenantPrisma,
+            resolveFacility: async (db, currentAuth, facilityId) => {
+                const facility = await resolveMobileFieldFacility(db, currentAuth, facilityId);
+                signalResolved();
+                await release;
+                return facility;
+            },
+        });
+        const recovery = raceService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'CORRECT',
+            expectedState: 'CONFLICT',
+            expectedBaseVersion: '1',
+            idempotencyKey: `hostile-${environment.runNonce}-assignment-revocation-race`,
+        }).then(
+            (value) => ({ value, error: null }),
+            (error: unknown) => ({ value: null, error }),
+        );
+
+        await resolved;
+        await prisma.facilityAssignment.delete({
+            where: { userId_facilityId: { userId: auth.user.id, facilityId: environment.facilityId } },
+        });
+        releaseResolution();
+        try {
+            const result = await recovery;
+            expect(result.error).toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+            expect(result.value).toBeNull();
+            expect(await prisma.mobileSyncRecoveryReceipt.count({
+                where: { originalOperationId: original.operation.id },
+            })).toBe(0);
+        } finally {
+            await prisma.facilityAssignment.create({
+                data: {
+                    id: id('assignment'),
+                    companyId: environment.companyId,
+                    facilityId: environment.facilityId,
+                    userId: auth.user.id,
+                },
+            });
+        }
     });
 
     it('denies foreign tenant, facility and live viewer recovery without receipt or operation side effects', async () => {

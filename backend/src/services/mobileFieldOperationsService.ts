@@ -1,4 +1,4 @@
-import { Department, LogAction, Prisma, UserRole } from '@prisma/client';
+import { Department, LogAction, Prisma, Sector, UserRole } from '@prisma/client';
 import type {
     MobileAssetSearchQuery,
     MobileContextualQrRequest,
@@ -33,8 +33,10 @@ import {
     mobileWorkOrderScope,
     requireMobileCapability,
     resolveMobileFieldFacility,
+    type MobileAuthorizedFacility,
 } from './mobileFieldAccessService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
+import { getFacilityCapabilities } from './capabilityService';
 import { assertCurrentMobileProtocol, computeCanonicalPayloadHash } from './mobileSyncProtocol';
 import {
     assertMobileDomainMutationAllowed,
@@ -457,6 +459,50 @@ async function assertCurrentFieldDevice(
             'Mobile device session is not authorized',
         );
     }
+}
+
+async function lockCurrentRecoveryFacility(
+    tx: TenantPrismaClient,
+    auth: MobileAuthContext,
+    facility: MobileAuthorizedFacility,
+): Promise<MobileAuthorizedFacility> {
+    const facilities = await tx.$queryRaw<Array<{ id: string; sector: Sector; slaEnabled: boolean }>>(Prisma.sql`
+        SELECT "id", "sector", "slaEnabled"
+        FROM "facilities"
+        WHERE "id" = ${facility.id}
+          AND "companyId" = ${auth.user.companyId}
+          AND "isActive" = TRUE
+          AND "deletedAt" IS NULL
+        FOR UPDATE
+    `);
+    const locked = Array.isArray(facilities) && facilities.length === 1 ? facilities[0] : null;
+    if (!locked
+        || locked.id !== facility.id
+        || !(Object.values(Sector) as unknown[]).includes(locked.sector)
+        || typeof locked.slaEnabled !== 'boolean') {
+        throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+    }
+    if (!TENANT_ADMIN_ROLES.has(auth.user.role)) {
+        const assignments = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "facility_assignments"
+            WHERE "companyId" = ${auth.user.companyId}
+              AND "userId" = ${auth.user.id}
+              AND "facilityId" = ${facility.id}
+            FOR UPDATE
+        `);
+        if (!Array.isArray(assignments)
+            || assignments.length !== 1
+            || typeof assignments[0]?.id !== 'string') {
+            throw new MobileApiError(404, 'MOBILE_FACILITY_NOT_FOUND', 'Facility not found');
+        }
+    }
+    return {
+        ...facility,
+        sector: locked.sector,
+        slaEnabled: locked.slaEnabled,
+        capabilities: getFacilityCapabilities(auth.user, locked),
+    };
 }
 
 export function createMobileFieldOperationsService(dependencies: DomainDependencies) {
@@ -894,7 +940,8 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             const currentAuth = bindLockedMobilePrincipal(auth, authority);
             await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
             assertMobileMutationRole(currentAuth);
-            const facility = await resolveFacility(tx, currentAuth, command.facilityId);
+            const resolvedFacility = await resolveFacility(tx, currentAuth, command.facilityId);
+            const facility = await lockCurrentRecoveryFacility(tx, currentAuth, resolvedFacility);
             const allowedOperationTypes = mobileAllowedOperationTypes(currentAuth.user.role, facility.capabilities);
             const receipt = await tx.mobileSyncRecoveryReceipt.findFirst({
                 where: {
