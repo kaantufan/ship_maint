@@ -2,10 +2,12 @@ import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { MobilePushPayload } from '@neryth/shared/mobile';
 
 import { useMobileRuntime } from '@/runtime/context';
+import { fieldAuthorizationFingerprint } from '@/field/projectionCache';
+import { fieldProjectionScope } from '@/runtime/fieldOperations';
 import { useDeliveryStore } from '@/store/deliveryStore';
 import {
   addDirectPushListeners,
@@ -25,10 +27,22 @@ export function DeliveryBridge() {
   const realtime = useRef<MobileRealtimeClient | null>(null);
   const handledEvents = useRef(new Set<string>());
   const queryScope = useRef<string | null | undefined>(undefined);
-  const currentQueryScope = snapshot.principal
-    ? [snapshot.principal.companyId, snapshot.principal.principalId, snapshot.principal.authzVersion,
-      snapshot.activeFacility?.id ?? 'NO_FACILITY'].join(':')
-    : null;
+  const queryPartition = useRef<readonly unknown[] | null | undefined>(undefined);
+  const currentFieldScope = fieldProjectionScope(runtime.field.context());
+  const currentQueryScope = currentFieldScope ? fieldAuthorizationFingerprint(currentFieldScope) : null;
+  const currentQueryPartition = useMemo(() => {
+    if (!currentQueryScope) return null;
+    const scope = JSON.parse(currentQueryScope) as Record<string, unknown>;
+    return [
+      scope.companyId,
+      scope.principalId,
+      scope.facilityId,
+      scope.authzVersion,
+      scope.deviceId,
+      scope.role,
+      scope.capabilityFingerprint,
+    ];
+  }, [currentQueryScope]);
   const unsafeQueryPhase = [
     'STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'LOCKED', 'LOCKED_OFFLINE',
     'UNLOCKING', 'OFFLINE_NO_CACHE', 'FACILITY_SELECTION_REQUIRED', 'ACCESS_DISABLED',
@@ -57,11 +71,21 @@ export function DeliveryBridge() {
   useLayoutEffect(() => {
     const changed = queryScope.current !== undefined && queryScope.current !== currentQueryScope;
     if (currentQueryScope === null || changed || unsafeQueryPhase) {
-      queryClient.removeQueries({ queryKey: ['mobile-field'] });
+      const retiredPartition = queryPartition.current;
+      const filter = changed && retiredPartition
+        ? { predicate: (query: { queryKey: readonly unknown[] }) => retiredPartition.every(
+          (dimension, index) => query.queryKey[index + 2] === dimension,
+        ) }
+        : { queryKey: ['mobile-field'] };
       useDeliveryStore.getState().reset();
+      void (async () => {
+        await queryClient.cancelQueries(filter);
+        queryClient.removeQueries(filter);
+      })();
     }
     queryScope.current = currentQueryScope;
-  }, [currentQueryScope, queryClient, unsafeQueryPhase]);
+    queryPartition.current = currentQueryPartition;
+  }, [currentQueryPartition, currentQueryScope, queryClient, unsafeQueryPhase]);
 
   const hasAuthoritativeNavigationScope = useCallback(() => {
     const current = runtime.getSnapshot();

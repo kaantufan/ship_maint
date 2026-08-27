@@ -580,7 +580,7 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   });
 
   it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {
@@ -634,6 +634,22 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('sync_recovery_receipt_immutable_update_guard');
     expect(sql).toContain('sync_recovery_receipt_immutable_delete_guard');
     expect(sql).not.toMatch(/DROP\s+(?:TABLE|TRIGGER)/i);
+    expect(sql).not.toMatch(/DELETE\s+FROM/i);
+  });
+
+  it('appends fully partitioned and monotonically invalidated field projections as migration 14', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 14);
+    expect(migration?.id).toBe(14);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('CREATE TABLE field_projection_cache');
+    expect(sql).toContain('authz_version INTEGER NOT NULL');
+    expect(sql).toContain('device_id TEXT NOT NULL');
+    expect(sql).toContain('role TEXT NOT NULL');
+    expect(sql).toContain('capability_fingerprint TEXT NOT NULL');
+    expect(sql).toContain('projection_kind TEXT NOT NULL');
+    expect(sql).toContain('query_hash TEXT NOT NULL');
+    expect(sql).toContain('payload_hash TEXT NOT NULL');
+    expect(sql).toContain('field_projection_cache_monotonic_invalidation_guard');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
   });
 

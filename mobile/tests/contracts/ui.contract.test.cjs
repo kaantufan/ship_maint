@@ -116,6 +116,8 @@ test('scopes every field query cache key and device-bound recovery projection to
     assert.ok(key, `${projection} query key`);
     assert.match(key, /scope\.deviceId/);
   }
-  assert.match(source, /companyId: snapshot\.principal\?\.companyId/);
-  assert.match(source, /principalId: snapshot\.principal\?\.principalId/);
+  assert.match(source, /companyId: projectionScope\?\.companyId/);
+  assert.match(source, /principalId: projectionScope\?\.principalId/);
+  assert.match(source, /facilityId: projectionScope\?\.facilityId/);
+  assert.match(source, /authzVersion: projectionScope\?\.authzVersion/);
 });

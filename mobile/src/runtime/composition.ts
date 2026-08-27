@@ -589,6 +589,8 @@ export class ProductionMobileRuntime {
     this.field = new MobileFieldOperationsRuntime({
       getApi: () => this.api,
       getContext: () => this.fieldContext(),
+      getDatabase: () => this.vault?.database ?? null,
+      wallNow: this.wallNow,
     });
   }
 

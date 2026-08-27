@@ -11,6 +11,7 @@ import { criticalityTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
 import { canReadAssets } from '@/runtime/fieldOperations';
 import { FieldRecordCard } from './FieldRecordCard';
+import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 
 export function AssetsBoard() {
@@ -37,23 +38,29 @@ export function AssetsBoard() {
   });
   const authorized = canReadAssets(runtime.field.context());
   if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
-  if (!snapshot.online) return <FieldStatePanel state="offlineNoCache" testID="assets-offline" />;
   if (params.recordId) {
-    if (detail.query.isPending) return <FieldStatePanel state="loading" testID="asset-loading" />;
-    if (detail.query.isError || !detail.query.data) return <FieldStatePanel onRetry={() => void detail.query.refetch()} state="stale" testID="asset-error" />;
-    const asset = detail.query.data;
+    const asset = detail.query.data?.data;
     return (
       <View style={styles.stack}>
         <Action label={t('actions.back')} onPress={() => router.replace('/(tabs)/assets')} testID="asset-back" />
-        <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
-          {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
-        </FieldRecordCard>
+        <FieldProjectionState
+          empty={false}
+          error={detail.query.isError}
+          onRetry={() => void detail.query.refetch()}
+          pending={detail.query.isPending}
+          state={detail.query.data?.state}
+          testID="asset"
+        >
+          {asset ? <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
+            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
+            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
+            {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
+          </FieldRecordCard> : null}
+        </FieldProjectionState>
       </View>
     );
   }
-  if (scannerOpen) {
+  if (scannerOpen && snapshot.online) {
     if (!permission?.granted) {
       return (
         <View style={styles.stack}>
@@ -83,7 +90,7 @@ export function AssetsBoard() {
       </View>
     );
   }
-  const records = assets.query.data?.assets ?? [];
+  const records = assets.query.data?.data?.assets ?? [];
   return (
     <View style={styles.stack}>
       <View style={styles.searchRow}>
@@ -98,14 +105,20 @@ export function AssetsBoard() {
         />
         <Action label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
       </View>
-      <Action label={t('actions.openQr')} onPress={async () => {
+      {snapshot.online ? <Action label={t('actions.openQr')} onPress={async () => {
         if (!permission?.granted) await requestPermission();
         setScannerOpen(true);
-      }} testID="contextual-qr-action" />
-      {assets.query.isPending ? <FieldStatePanel state="loading" testID="assets-loading" /> : null}
-      {assets.query.isError ? <FieldStatePanel onRetry={() => void assets.query.refetch()} state="stale" testID="assets-error" /> : null}
-      {!assets.query.isPending && !assets.query.isError && records.length === 0 ? <FieldStatePanel state="empty" testID="assets-empty" /> : null}
-      {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+      }} testID="contextual-qr-action" /> : null}
+      <FieldProjectionState
+        empty={records.length === 0}
+        error={assets.query.isError}
+        onRetry={() => void assets.query.refetch()}
+        pending={assets.query.isPending}
+        state={assets.query.data?.state}
+        testID="assets"
+      >
+        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+      </FieldProjectionState>
     </View>
   );
 }

@@ -876,6 +876,54 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        BEGIN SELECT RAISE(ABORT, 'sync recovery receipt is immutable'); END`,
     ],
   },
+  {
+    id: 14,
+    statements: [
+      `CREATE TABLE field_projection_cache (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')),
+        capability_fingerprint TEXT NOT NULL,
+        projection_kind TEXT NOT NULL CHECK (projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')),
+        query_hash TEXT NOT NULL,
+        schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json) = 1),
+        payload_hash TEXT NOT NULL,
+        cached_at TEXT NOT NULL,
+        invalidated_at TEXT,
+        invalidation_reason TEXT,
+        PRIMARY KEY (
+          company_id,principal_id,authz_version,facility_id,device_id,role,
+          capability_fingerprint,projection_kind,query_hash
+        )
+      ) STRICT`,
+      `CREATE INDEX field_projection_cache_scope_idx
+       ON field_projection_cache(
+         company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,cached_at
+       )`,
+      `CREATE TRIGGER field_projection_cache_scope_guard
+       BEFORE UPDATE OF company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,query_hash ON field_projection_cache
+       WHEN NEW.company_id<>OLD.company_id OR NEW.principal_id<>OLD.principal_id
+         OR NEW.authz_version<>OLD.authz_version OR NEW.facility_id<>OLD.facility_id
+         OR NEW.device_id<>OLD.device_id OR NEW.role<>OLD.role
+         OR NEW.capability_fingerprint<>OLD.capability_fingerprint
+         OR NEW.projection_kind<>OLD.projection_kind OR NEW.query_hash<>OLD.query_hash
+       BEGIN SELECT RAISE(ABORT, 'field projection scope is immutable'); END`,
+      `CREATE TRIGGER field_projection_cache_monotonic_invalidation_guard
+       BEFORE UPDATE ON field_projection_cache
+       WHEN OLD.invalidated_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'field projection invalidation is monotonic'); END`,
+      `CREATE TRIGGER field_projection_cache_invalidated_delete_guard
+       BEFORE DELETE ON field_projection_cache
+       WHEN OLD.invalidated_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'invalid field projection is retained'); END`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

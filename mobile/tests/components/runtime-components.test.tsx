@@ -22,7 +22,9 @@ jest.mock('expo-notifications', () => ({
     return { remove: jest.fn() };
   },
   addNotificationResponseReceivedListener: () => ({ remove: jest.fn() }),
+  addPushTokenListener: () => ({ remove: jest.fn() }),
   getLastNotificationResponseAsync: jest.fn(async () => null),
+  getPermissionsAsync: jest.fn(async () => ({ granted: false })),
 }));
 
 jest.mock('expo-linking', () => ({
@@ -56,6 +58,7 @@ const mockRuntime = {
     createRequest: jest.fn(),
     authorizeDeepLink: jest.fn(async () => ({ authorized: true, path: '/inbox' })),
     context: jest.fn(() => ({
+      deviceId: '00000000-0000-4000-8000-000000000004',
       principal: mockSnapshot.principal,
       facility: mockSnapshot.activeFacility,
       killSwitches: {
@@ -167,10 +170,28 @@ test.each([
 });
 
 test('request retries reuse one idempotency ID and mint a new one only after confirmed success', async () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
   mockSnapshot = {
     ...signedOut(),
     phase: 'READY',
     online: true,
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: {
+      id: facilityId,
+      name: 'Vessel A',
+      manifest: {
+        protocolVersion: 2, schemaVersion: 1,
+        companyId: '00000000-0000-4000-8000-000000000001', facilityId,
+        sector: 'MARITIME', capabilities: { 'work-orders.read': true }, terminology: {},
+        authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+      },
+    },
     accountAccess: {
       state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
       dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },

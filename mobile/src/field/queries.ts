@@ -1,72 +1,94 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { useMobileRuntime } from '@/runtime/context';
-import { canReadAssets, canReadInbox, canReadWork } from '@/runtime/fieldOperations';
+import { canonicalFieldCapabilityFingerprint, canonicalFieldQueryHash } from './projectionCache';
+import { canReadWork, fieldProjectionScope } from '@/runtime/fieldOperations';
 
 function useFieldScope() {
   const { runtime, snapshot } = useMobileRuntime();
   const fieldContext = runtime.field.context();
+  const projectionScope = fieldProjectionScope(fieldContext);
   return {
     runtime,
     snapshot,
     fieldContext,
-    companyId: snapshot.principal?.companyId ?? null,
-    principalId: snapshot.principal?.principalId ?? null,
-    facilityId: snapshot.activeFacility?.id ?? null,
-    authzVersion: snapshot.principal?.authzVersion ?? null,
-    deviceId: fieldContext.deviceId,
-    enabled: snapshot.phase === 'READY'
-      && snapshot.online
-      && Boolean(snapshot.principal)
-      && Boolean(snapshot.activeFacility),
+    companyId: projectionScope?.companyId ?? null,
+    principalId: projectionScope?.principalId ?? null,
+    facilityId: projectionScope?.facilityId ?? null,
+    authzVersion: projectionScope?.authzVersion ?? null,
+    deviceId: projectionScope?.deviceId ?? null,
+    role: projectionScope?.role ?? null,
+    capabilityFingerprint: projectionScope ? canonicalFieldCapabilityFingerprint(projectionScope) : null,
+    enabled: ['READY', 'OFFLINE_READY'].includes(snapshot.phase)
+      && projectionScope !== null,
+    onlineEnabled: snapshot.phase === 'READY' && snapshot.online && projectionScope !== null,
   };
 }
 
 export function useRequests() {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ limit: 50 });
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'requests', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion],
+    queryKey: [
+      'mobile-field', 'requests', scope.companyId, scope.principalId, scope.facilityId,
+      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+    ],
     enabled: scope.enabled,
-    queryFn: ({ signal }) => scope.runtime.field.listRequests(50, signal),
+    queryFn: ({ signal }) => scope.runtime.field.listRequestsProjection(50, signal),
   }) };
 }
 
 export function useAssets(search: string) {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ limit: 50, search });
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'assets', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion, search],
-    enabled: scope.enabled && canReadAssets(scope.fieldContext),
-    queryFn: ({ signal }) => scope.runtime.field.searchAssets(search, 50, signal),
+    queryKey: [
+      'mobile-field', 'assets', scope.companyId, scope.principalId, scope.facilityId,
+      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+    ],
+    enabled: scope.enabled,
+    queryFn: ({ signal }) => scope.runtime.field.searchAssetsProjection(search, 50, signal),
   }) };
 }
 
 export function useAssetDetail(assetId: string | null) {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ assetId });
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'asset', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion, assetId],
-    enabled: scope.enabled && canReadAssets(scope.fieldContext) && Boolean(assetId),
-    queryFn: ({ signal }) => scope.runtime.field.getAsset(assetId!, signal),
+    queryKey: [
+      'mobile-field', 'asset', scope.companyId, scope.principalId, scope.facilityId,
+      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+    ],
+    enabled: scope.enabled && Boolean(assetId),
+    queryFn: ({ signal }) => scope.runtime.field.getAssetProjection(assetId!, signal),
   }) };
 }
 
 export function useInbox() {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ limit: 50 });
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'inbox', scope.companyId, scope.principalId,
-      scope.facilityId, scope.authzVersion, scope.deviceId,
+      scope.facilityId, scope.authzVersion, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
-    enabled: scope.enabled && canReadInbox(scope.fieldContext),
-    queryFn: ({ signal }) => scope.runtime.field.inbox(50, signal),
+    enabled: scope.enabled,
+    queryFn: async ({ signal }) => {
+      const result = await scope.runtime.field.inboxProjection(50, signal);
+      return { ...result, items: result.data?.items ?? [] };
+    },
   }) };
 }
 
 export function useSyncRecoveryReceipts() {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ projection: 'sync-recovery-receipts' });
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'sync-recovery-receipts', scope.companyId, scope.principalId,
-      scope.facilityId, scope.authzVersion, scope.deviceId,
+      scope.facilityId, scope.authzVersion, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: ['READY', 'OFFLINE_READY'].includes(scope.snapshot.phase)
       && Boolean(scope.companyId && scope.principalId && scope.facilityId && scope.authzVersion && scope.deviceId),
@@ -76,28 +98,40 @@ export function useSyncRecoveryReceipts() {
 
 export function useWorkDetail(workOrderId: string | null) {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ workOrderId });
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'work-order', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion, workOrderId],
-    enabled: scope.enabled && canReadWork(scope.fieldContext) && Boolean(workOrderId),
+    queryKey: [
+      'mobile-field', 'work-order', scope.companyId, scope.principalId, scope.facilityId,
+      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+    ],
+    enabled: scope.onlineEnabled && canReadWork(scope.fieldContext) && Boolean(workOrderId),
     queryFn: ({ signal }) => scope.runtime.field.getWorkOrder(workOrderId!, signal),
   }) };
 }
 
 export function useRequestDetail(requestId: string | null) {
   const scope = useFieldScope();
+  const queryHash = canonicalFieldQueryHash({ requestId });
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'request', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion, requestId],
+    queryKey: [
+      'mobile-field', 'request', scope.companyId, scope.principalId, scope.facilityId,
+      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+    ],
     enabled: scope.enabled && Boolean(requestId),
-    queryFn: ({ signal }) => scope.runtime.field.getRequest(requestId!, signal),
+    queryFn: ({ signal }) => scope.runtime.field.getRequestProjection(requestId!, signal),
   }) };
 }
 
 export function useOperationalProjection() {
   const scope = useFieldScope();
   const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(scope.snapshot.principal?.role ?? '');
+  const queryHash = canonicalFieldQueryHash({ projection: 'operations' });
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'operations', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion],
-    enabled: scope.enabled && isAdmin,
+    queryKey: [
+      'mobile-field', 'operations', scope.companyId, scope.principalId, scope.facilityId,
+      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+    ],
+    enabled: scope.onlineEnabled && isAdmin,
     queryFn: ({ signal }) => scope.runtime.field.operationalProjection(signal),
   }) };
 }

@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { useAppTheme } from '@/design/theme';
 import { useMobileRuntime } from '@/runtime/context';
+import { canCreateRequest } from '@/runtime/fieldOperations';
 import { FoundationPanel } from './FoundationPanel';
 
 const RequestFormSchema = z.object({
@@ -50,6 +51,8 @@ export function RequestComposer() {
   });
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const disabled = !snapshot.online || mutation.isPending;
+
+  if (!canCreateRequest(runtime.field.context())) return null;
 
   if (!canWrite) {
     return (

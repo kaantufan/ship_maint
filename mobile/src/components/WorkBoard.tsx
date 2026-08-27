@@ -13,6 +13,7 @@ import {
 import { useMobileRuntime } from '@/runtime/context';
 import { useInbox, useOperationalProjection, useRequestDetail, useRequests, useWorkDetail } from '@/field/queries';
 import { FieldRecordCard } from './FieldRecordCard';
+import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { RequestComposer } from './RequestComposer';
 
@@ -85,13 +86,14 @@ export function WorkBoard() {
   const router = useRouter();
   const params = useLocalSearchParams<{ recordId?: string; kind?: string }>();
   const { runtime, snapshot } = useMobileRuntime();
-  const role = snapshot.principal?.role;
+  const context = runtime.field.context();
+  const role = context.principal?.role;
   const requester = role === 'REQUESTER';
+  const requestOnly = requester || role === 'VIEWER';
   const requests = useRequests();
   const inbox = useInbox();
   const operational = useOperationalProjection();
   const requestDetail = useRequestDetail(params.kind === 'REQUEST' ? params.recordId ?? null : null);
-  const context = runtime.field.context();
 
   if (!snapshot.activeFacility) return <FieldStatePanel state="permissionDenied" testID="work-no-facility" />;
   if (params.recordId) {
@@ -99,27 +101,55 @@ export function WorkBoard() {
       <View style={styles.stack}>
         <Action label={t('actions.back')} busy={false} onPress={() => router.replace('/(tabs)/work')} testID="work-back" />
         {params.kind === 'REQUEST'
-          ? requestDetail.query.data
-            ? <FieldRecordCard detail={requestDetail.query.data.description} status={t(workStatusTranslationKey(requestDetail.query.data.status))} testID="request-detail-card" title={requestDetail.query.data.title} />
-            : <QueryState online={snapshot.online} pending={requestDetail.query.isPending} error={requestDetail.query.isError} empty={false} retry={() => void requestDetail.query.refetch()} />
+          ? <FieldProjectionState
+              empty={false}
+              error={requestDetail.query.isError}
+              onRetry={() => void requestDetail.query.refetch()}
+              pending={requestDetail.query.isPending}
+              state={requestDetail.query.data?.state}
+              testID="request-detail"
+            >
+              {requestDetail.query.data?.data ? <FieldRecordCard
+                detail={requestDetail.query.data.data.description}
+                status={t(workStatusTranslationKey(requestDetail.query.data.data.status))}
+                testID="request-detail-card"
+                title={requestDetail.query.data.data.title}
+              /> : null}
+            </FieldProjectionState>
           : <WorkDetail workOrderId={params.recordId} />}
       </View>
     );
   }
-  if (requester) {
-    const records = requests.query.data?.requests ?? [];
+  if (requestOnly) {
+    const records = requests.query.data?.data?.requests ?? [];
     return (
       <View style={styles.stack}>
-        <RequestComposer />
-        <QueryState online={snapshot.online} pending={requests.query.isPending} error={requests.query.isError} empty={records.length === 0} retry={() => void requests.query.refetch()} />
-        {records.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: request.id, kind: 'REQUEST' } })} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
+        {requester ? <RequestComposer /> : null}
+        <FieldProjectionState
+          empty={records.length === 0}
+          error={requests.query.isError}
+          onRetry={() => void requests.query.refetch()}
+          pending={requests.query.isPending}
+          state={requests.query.data?.state}
+          testID="requests"
+        >
+          {records.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: request.id, kind: 'REQUEST' } })} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
+        </FieldProjectionState>
       </View>
     );
   }
-  if (!context.facility?.manifest.capabilities['work-orders.read']) return <FieldStatePanel state="permissionDenied" testID="work-denied" />;
-  const records = (inbox.query.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
+  if (!context.facility?.manifest.capabilities['work-orders.read']) {
+    return (
+      <View style={styles.stack}>
+        <RequestComposer />
+        <FieldStatePanel state="permissionDenied" testID="work-denied" />
+      </View>
+    );
+  }
+  const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
   return (
     <View style={styles.stack}>
+      <RequestComposer />
       {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data ? (
         <FieldRecordCard detail={t('field.work.operationalSummary', {
           approvals: operational.query.data.pendingApprovals,
@@ -127,8 +157,16 @@ export function WorkBoard() {
           stock: operational.query.data.outOfStockItems,
         })} testID="operational-projection" title={t('field.work.operationsTitle')} />
       ) : null}
-      <QueryState online={snapshot.online} pending={inbox.query.isPending} error={inbox.query.isError} empty={records.length === 0} retry={() => void inbox.query.refetch()} />
-      {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })} status={t(workStatusTranslationKey(item.state))} testID={`work-${item.recordId}`} title={item.title} /> : null)}
+      <FieldProjectionState
+        empty={records.length === 0}
+        error={inbox.query.isError}
+        onRetry={() => void inbox.query.refetch()}
+        pending={inbox.query.isPending}
+        state={inbox.query.data?.state}
+        testID="work"
+      >
+        {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })} status={t(workStatusTranslationKey(item.state))} testID={`work-${item.recordId}`} title={item.title} /> : null)}
+      </FieldProjectionState>
     </View>
   );
 }

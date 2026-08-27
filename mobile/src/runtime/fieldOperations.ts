@@ -7,9 +7,23 @@ import type {
   MobilePushRegistration,
   MobileSyncRecoveryCommand,
   MobileWorkOrderCommand,
+  MobileAssetDetail,
+  MobileAssetSummary,
+  MobileFieldRequest,
+  MobileFieldRequestListResponse,
+  MobileInboxResponse,
 } from '@neryth/shared/mobile';
 
 import type { MobileApiClient } from '@/api/client';
+import { MobileTransportError } from '@/api/client';
+import type { SqlDatabase } from '@/db/types';
+import {
+  FieldProjectionCache,
+  fieldAuthorizationFingerprint,
+  type FieldProjectionKind,
+  type FieldProjectionResult,
+  type FieldProjectionScope,
+} from '@/field/projectionCache';
 
 export const MOBILE_FIELD_CAPABILITIES = {
   assetsRead: 'maintenance.read',
@@ -88,7 +102,7 @@ export function canReviewWork(context: MobileFieldContext): boolean {
 }
 
 export function canCreateRequest(context: MobileFieldContext): boolean {
-  return context.principal?.role !== 'VIEWER';
+  return Boolean(context.principal) && context.principal?.role !== 'VIEWER';
 }
 
 export function canRecoverSyncOperation(context: MobileFieldContext): boolean {
@@ -96,17 +110,39 @@ export function canRecoverSyncOperation(context: MobileFieldContext): boolean {
   return role !== undefined && !['VIEWER', 'REQUESTER'].includes(role) && Boolean(context.facility);
 }
 
+export function fieldProjectionScope(context: MobileFieldContext): FieldProjectionScope | null {
+  if (!context.principal || !context.facility?.manifest || !context.deviceId) return null;
+  return {
+    companyId: context.principal.companyId,
+    principalId: context.principal.principalId,
+    authzVersion: context.principal.authzVersion,
+    facilityId: context.facility.id,
+    deviceId: context.deviceId,
+    role: context.principal.role,
+    capabilities: context.facility.manifest.capabilities,
+  };
+}
+
 function fingerprint(context: MobileFieldContext): string {
-  return [context.principal?.companyId, context.principal?.principalId, context.principal?.authzVersion,
-    context.principal?.role, context.facility?.id, context.accountAccessMode,
+  const scope = fieldProjectionScope(context);
+  return [scope ? fieldAuthorizationFingerprint(scope) : 'NO_FIELD_SCOPE', context.accountAccessMode,
     context.accountAccessRevision, context.writeAuthority].join(':');
 }
 
 export class MobileFieldOperationsRuntime {
+  private readonly projectionCache: FieldProjectionCache;
+
   constructor(private readonly dependencies: {
     getApi: () => MobileApiClient | null;
     getContext: () => MobileFieldContext;
-  }) {}
+    getDatabase?: () => SqlDatabase | null;
+    wallNow?: () => number;
+  }) {
+    this.projectionCache = new FieldProjectionCache({
+      getDatabase: dependencies.getDatabase ?? (() => null),
+      ...(dependencies.wallNow ? { wallNow: dependencies.wallNow } : {}),
+    });
+  }
 
   context(): MobileFieldContext { return this.dependencies.getContext(); }
 
@@ -136,6 +172,79 @@ export class MobileFieldOperationsRuntime {
       throw new MobileFieldRuntimeError('MOBILE_AUTHORIZATION_CHANGED');
     }
     return result;
+  }
+
+  private async projection<T>(input: {
+    kind: FieldProjectionKind;
+    query: unknown;
+    authorized(context: MobileFieldContext): boolean;
+    fetch(api: MobileApiClient, context: MobileFieldContext, captured: string): Promise<unknown>;
+  }): Promise<FieldProjectionResult<T>> {
+    const context = this.dependencies.getContext();
+    const scope = fieldProjectionScope(context);
+    const authorized = ['READY', 'OFFLINE_READY'].includes(context.phase)
+      && context.killSwitches?.mobileAccessDisabled !== true
+      && context.killSwitches?.fieldOperationsDisabled !== true
+      && scope !== null
+      && input.authorized(context);
+    if (!authorized || !scope) {
+      return this.projectionCache.resolve({
+        authorized: false, mode: 'OFFLINE',
+        scope: scope ?? {
+          companyId: '', principalId: '', authzVersion: 0, facilityId: '', deviceId: '',
+          role: 'VIEWER', capabilities: {},
+        },
+        kind: input.kind, query: input.query,
+      });
+    }
+    const captured = fingerprint(context);
+    return this.projectionCache.resolve<T>({
+      authorized: true,
+      mode: context.phase === 'READY' && context.online ? 'ONLINE' : 'OFFLINE',
+      scope,
+      kind: input.kind,
+      query: input.query,
+      fetch: async () => {
+        const api = this.dependencies.getApi();
+        if (!api) throw new MobileTransportError();
+        return this.coherent(captured, input.fetch(api, context, captured));
+      },
+    });
+  }
+
+  listRequestsProjection(limit = 20, signal?: AbortSignal) {
+    return this.projection<MobileFieldRequestListResponse>({
+      kind: 'REQUESTS', query: { limit }, authorized: () => true,
+      fetch: (api, context) => api.listRequests(context.facility!.id, limit, signal),
+    });
+  }
+
+  getRequestProjection(requestId: string, signal?: AbortSignal) {
+    return this.projection<MobileFieldRequest>({
+      kind: 'REQUEST_DETAIL', query: { requestId }, authorized: () => true,
+      fetch: (api, context) => api.getRequest(context.facility!.id, requestId, signal),
+    });
+  }
+
+  searchAssetsProjection(search = '', limit = 20, signal?: AbortSignal) {
+    return this.projection<{ assets: MobileAssetSummary[] }>({
+      kind: 'ASSETS', query: { limit, search }, authorized: canReadAssets,
+      fetch: (api, context) => api.searchAssets(context.facility!.id, search, limit, signal),
+    });
+  }
+
+  getAssetProjection(assetId: string, signal?: AbortSignal) {
+    return this.projection<MobileAssetDetail>({
+      kind: 'ASSET_DETAIL', query: { assetId }, authorized: canReadAssets,
+      fetch: (api, context) => api.getAsset(context.facility!.id, assetId, signal),
+    });
+  }
+
+  inboxProjection(limit = 20, signal?: AbortSignal) {
+    return this.projection<MobileInboxResponse>({
+      kind: 'INBOX', query: { limit }, authorized: canReadInbox,
+      fetch: (api, context) => api.inbox(context.facility!.id, limit, signal),
+    });
   }
 
   async listRequests(limit = 20, signal?: AbortSignal) {

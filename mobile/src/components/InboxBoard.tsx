@@ -7,6 +7,7 @@ import { syncStateTranslationKey, workStatusTranslationKey } from '@/i18n/fieldL
 import { useMobileRuntime } from '@/runtime/context';
 import { canReadInbox } from '@/runtime/fieldOperations';
 import { FieldRecordCard } from './FieldRecordCard';
+import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
 import { useAppTheme } from '@/design/theme';
@@ -19,16 +20,20 @@ export function InboxBoard() {
   const inbox = useInbox();
   const canRead = canReadInbox(runtime.field.context());
   if (!canRead) return <FieldStatePanel state="permissionDenied" testID="inbox-denied" />;
-  if (!snapshot.online) return <FieldStatePanel state="offlineNoCache" testID="inbox-offline" />;
-  if (inbox.query.isPending) return <FieldStatePanel state="loading" testID="inbox-loading" />;
-  if (inbox.query.isError) return <FieldStatePanel onRetry={() => void inbox.query.refetch()} state="stale" testID="inbox-error" />;
-  const items = inbox.query.data?.items ?? [];
-  if (items.length === 0) return <FieldStatePanel state="empty" testID="inbox-empty" />;
+  const items = inbox.query.data?.data?.items ?? [];
   return (
-    <View accessibilityRole="list" style={styles.stack}>
-      {items.map((item) => {
-        return (
-          <FieldRecordCard
+    <FieldProjectionState
+      empty={items.length === 0}
+      error={inbox.query.isError}
+      onRetry={() => void inbox.query.refetch()}
+      pending={inbox.query.isPending}
+      state={inbox.query.data?.state}
+      testID="inbox"
+    >
+      <View accessibilityRole="list" style={styles.stack}>
+        {items.map((item) => {
+          return (
+            <FieldRecordCard
           actionLabel={item.kind === 'SYNC_ATTENTION' ? undefined : t('actions.open')}
           detail={item.kind === 'SYNC_ATTENTION'
             ? t('field.inbox.syncAttentionDescription')
@@ -52,7 +57,7 @@ export function InboxBoard() {
                   {t('workExecution.sync.retryAt', { time: new Date(item.retryAt).toLocaleString(i18n.language) })}
                 </Text>
               ) : null}
-              {item.allowedActions.length > 0 ? <RecoveryActionButtons
+              {snapshot.online && item.allowedActions.length > 0 ? <RecoveryActionButtons
                 item={item}
                 onRecovered={(receipt) => {
                   if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
@@ -60,10 +65,11 @@ export function InboxBoard() {
               /> : null}
             </>
             : null}
-          </FieldRecordCard>
-        );
-      })}
-    </View>
+            </FieldRecordCard>
+          );
+        })}
+      </View>
+    </FieldProjectionState>
   );
 }
 

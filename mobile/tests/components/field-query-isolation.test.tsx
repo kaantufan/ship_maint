@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Text } from 'react-native';
 
 import { AssetsBoard } from '@/components/AssetsBoard';
+import { WorkBoard } from '@/components/WorkBoard';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import '@/i18n';
 import { useMobileRuntime } from '@/runtime/context';
@@ -11,6 +12,8 @@ import {
   type MobileFieldContext,
 } from '@/runtime/fieldOperations';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
+import type { SqlDatabase, SqlValue } from '@/db/types';
+import { canonicalFieldCapabilityFingerprint } from '@/field/projectionCache';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const PRINCIPAL_A = '00000000-0000-4000-8000-000000000002';
@@ -26,6 +29,19 @@ let mockSnapshot: MobileRuntimeSnapshot;
 let resolveFacilityA!: (value: any) => void;
 let facilityARequest: Promise<any>;
 let registeredQueryScopeCleaner: (() => Promise<void> | void) | null = null;
+
+const projectionWrites: SqlValue[][] = [];
+const projectionDatabase: SqlDatabase = {
+  execAsync: async () => undefined,
+  runAsync: async (sql, ...params) => {
+    if (sql.includes('INSERT INTO field_projection_cache')) projectionWrites.push(params);
+    return { changes: 1, lastInsertRowId: 0 };
+  },
+  getFirstAsync: async () => null,
+  getAllAsync: async () => [],
+  withExclusiveTransactionAsync: async (task) => task(projectionDatabase),
+  closeAsync: async () => undefined,
+};
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({}),
@@ -65,6 +81,13 @@ const transport = {
       system: { id: '00000000-0000-4000-8000-000000000012', name: 'Flight controls' },
     }] })),
   getAsset: jest.fn(),
+  listRequests: jest.fn(async (): Promise<any> => ({ requests: [] })),
+  getRequest: jest.fn(),
+  inbox: jest.fn(async () => ({ items: [] })),
+  operationalProjection: jest.fn(async () => ({
+    facilityId: FACILITY_A, workByStatus: {}, pendingApprovals: 0,
+    syncAttention: 0, outOfStockItems: 0, generatedAt: '2026-08-26T12:00:00.000Z',
+  })),
   authorizeQr: jest.fn(),
   authorizeDeepLink: jest.fn(),
 };
@@ -72,6 +95,7 @@ const transport = {
 const field = new MobileFieldOperationsRuntime({
   getApi: () => transport as never,
   getContext: () => context,
+  getDatabase: () => projectionDatabase,
 });
 
 const mockRuntime = {
@@ -89,7 +113,12 @@ jest.mock('@/runtime/context', () => ({
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
 }));
 
-function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7) {
+function scoped(
+  facility: 'A' | 'B',
+  principalId = PRINCIPAL_A,
+  authzVersion = 7,
+  role: NonNullable<MobileFieldContext['principal']>['role'] = 'TECHNICIAN',
+) {
   const isA = facility === 'A';
   const facilityId = isA ? FACILITY_A : FACILITY_B;
   const facilityName = isA ? 'Vessel A' : 'Hangar B';
@@ -115,7 +144,7 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FULL',
     deviceId: '00000000-0000-4000-8000-000000000005',
-    principal: { companyId: COMPANY_ID, principalId, role: 'TECHNICIAN', authzVersion },
+    principal: { companyId: COMPANY_ID, principalId, role, authzVersion },
     facility: { id: facilityId, name: facilityName, manifest },
     killSwitches: {
       mobileAccessDisabled: false,
@@ -136,7 +165,7 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
       principalId,
       email: 'crew@example.test',
       displayName: 'Crew',
-      role: 'TECHNICIAN',
+      role,
       assignedFacilityIds: [facilityId],
       authzVersion,
       issuedAt: '2026-08-09T12:00:00.000Z',
@@ -191,6 +220,7 @@ beforeEach(() => {
   transport.searchAssets.mockClear();
   facilityARequest = new Promise((resolve) => { resolveFacilityA = resolve; });
   registeredQueryScopeCleaner = null;
+  projectionWrites.length = 0;
   scoped('A');
 });
 
@@ -223,10 +253,12 @@ test('late facility A query cannot populate facility B cache or render after a m
   });
 
   expect(view.queryByText('Secret vessel pump')).toBeNull();
-  expect(client.getQueryData(['mobile-field', 'assets', COMPANY_ID, PRINCIPAL_A, FACILITY_A, 7, '']))
-    .toBeUndefined();
-  expect(client.getQueryData(['mobile-field', 'assets', COMPANY_ID, PRINCIPAL_A, FACILITY_B, 7, '']))
-    .toEqual(expect.objectContaining({ assets: [expect.objectContaining({ id: ASSET_B })] }));
+  const assetQueries = client.getQueryCache().findAll({ queryKey: ['mobile-field', 'assets'] });
+  expect(assetQueries.some((query) => JSON.stringify(query.state.data).includes(ASSET_A))).toBe(false);
+  expect(assetQueries.some((query) => JSON.stringify(query.state.data).includes(ASSET_B))).toBe(true);
+  expect(projectionWrites).toHaveLength(1);
+  expect(JSON.stringify(projectionWrites)).toContain('Aircraft hydraulic pump');
+  expect(JSON.stringify(projectionWrites)).not.toContain('Secret vessel pump');
   view.unmount();
   client.clear();
 });
@@ -235,7 +267,20 @@ test('purges field data on facility, authz, principal, and revoked-access transi
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   const { tree, view } = renderRuntime(client);
   const seedAndExpectPurged = async (label: string, transition: () => void) => {
-    const key = ['mobile-field', label, COMPANY_ID, PRINCIPAL_A, FACILITY_A, 7];
+    const projectionScope = {
+      companyId: context.principal!.companyId,
+      principalId: context.principal!.principalId,
+      authzVersion: context.principal!.authzVersion,
+      facilityId: context.facility!.id,
+      deviceId: context.deviceId!,
+      role: context.principal!.role,
+      capabilities: context.facility!.manifest.capabilities,
+    };
+    const key = [
+      'mobile-field', label, projectionScope.companyId, projectionScope.principalId,
+      projectionScope.facilityId, projectionScope.authzVersion, projectionScope.deviceId,
+      projectionScope.role, canonicalFieldCapabilityFingerprint(projectionScope), 'query-hash',
+    ];
     client.setQueryData(key, { secret: label });
     transition();
     view.rerender(tree());
@@ -272,6 +317,67 @@ test('the runtime facility switch cleaner cancels late queries before removing t
   expect(remove).toHaveBeenCalledWith({ queryKey: ['mobile-field'] });
   expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(remove.mock.invocationCallOrder[0]!);
   resolveFacilityA({ assets: [] });
+  view.unmount();
+  client.clear();
+});
+
+test('VIEWER can read only the own-request projection without a request composer', async () => {
+  transport.listRequests.mockResolvedValueOnce({ requests: [{
+    id: '00000000-0000-4000-8000-000000000030',
+    title: 'My reported leak',
+    description: 'Aft seal',
+    priority: 'MEDIUM',
+    status: 'OPEN',
+    assetId: null,
+    assetName: null,
+    version: 1,
+    createdAt: '2026-08-26T12:00:00.000Z',
+    updatedAt: '2026-08-26T12:00:00.000Z',
+  }] });
+  scoped('A', PRINCIPAL_A, 7, 'VIEWER');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <WorkBoard />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() => expect(view.getByText('My reported leak')).toBeOnTheScreen());
+  expect(view.queryByTestId('request-composer')).toBeNull();
+  expect(view.queryByTestId('request-submit')).toBeNull();
+  await client.cancelQueries();
+  view.unmount();
+  client.clear();
+});
+
+test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as const)(
+  'shows the request composer to non-VIEWER role %s',
+  async (role) => {
+    scoped('A', PRINCIPAL_A, 7, role);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <WorkBoard />
+      </QueryClientProvider>,
+    );
+    expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+    await client.cancelQueries();
+    view.unmount();
+    client.clear();
+  },
+);
+
+test('keeps request creation available to a non-VIEWER without work-order read capability', async () => {
+  scoped('B', PRINCIPAL_A, 7, 'MANAGER');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <WorkBoard />
+    </QueryClientProvider>,
+  );
+  expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+  expect(view.getByTestId('work-denied')).toBeOnTheScreen();
+  await client.cancelQueries();
   view.unmount();
   client.clear();
 });
