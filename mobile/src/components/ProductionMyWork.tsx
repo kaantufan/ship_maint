@@ -63,7 +63,7 @@ export function ProductionMyWork() {
               inventoryItems={detail.query.data?.inventoryItems ?? []}
               onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
               onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
-              onDraftChange={(draft) => runtime.persistDraft(draft)}
+              onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
               onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
               onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
               onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}

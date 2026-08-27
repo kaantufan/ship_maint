@@ -105,13 +105,17 @@ test('work submission envelope derives one exact operation ceiling and validates
 
 test('evidence draft mutations are scope-checked, serialized, capped, and persist before discard', () => {
   const runner = read('src/components/WorkExecutionRunner.tsx');
+  const repository = read('src/features/work-execution/repository.ts');
   const removeStart = runner.indexOf('const removeProtectedEvidence =');
   const removeEnd = runner.indexOf('const begin =', removeStart);
   const removeLifecycle = runner.slice(removeStart, removeEnd);
 
-  assert.match(runner, /evidenceMutationTail/);
+  assert.match(runner, /draftMutationTail/);
+  assert.match(runner, /queueTransitionLocked\.current = true[\s\S]*await serializeDraftMutation/);
+  assert.match(runner, /if \(queueTransitionLocked\.current\) return Promise\.resolve\(\)/);
   assert.match(runner, /evidenceMatchesDraft\(protectedEvidence!, current\)/);
   assert.match(runner, /currentEvidence\.length >= MAX_EVIDENCE_ITEMS/);
-  assert.match(removeLifecycle, /await updateDraft\(next, current\)[\s\S]*await onDiscardEvidence\(removed\)/);
+  assert.match(removeLifecycle, /await commitDraftUpdate\(next, current\)[\s\S]*await onDiscardEvidence\(removed\)/);
+  assert.match(repository, /sync_state=\? AND base_version=\? AND updated_at=\?/);
   assert.match(runner, /workExecution\.evidence\.removeNamed/);
 });

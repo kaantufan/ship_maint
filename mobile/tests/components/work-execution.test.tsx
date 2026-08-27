@@ -50,16 +50,19 @@ function evidenceAt(index: number, kind: EvidenceRecord['kind'] = 'FILE'): Evide
 
 beforeEach(async () => { await i18n.changeLanguage('en'); });
 
-function pressHandlerIgnoringDisabled(element: ReactTestInstance): void {
+function pressCallbackIgnoringDisabled(element: ReactTestInstance): () => void {
   let current: ReactTestInstance | null = element;
   while (current) {
     if (typeof current.props.onPress === 'function') {
-      current.props.onPress();
-      return;
+      return current.props.onPress as () => void;
     }
     current = current.parent;
   }
   throw new Error('TEST_PRESS_HANDLER_MISSING');
+}
+
+function pressHandlerIgnoringDisabled(element: ReactTestInstance): void {
+  pressCallbackIgnoringDisabled(element)();
 }
 
 test('signature capture requires a drawn stroke and exposes clear and protected-use controls', async () => {
@@ -633,16 +636,15 @@ test('queues the latest draft only after a deferred evidence mutation settles', 
 
   act(() => {
     fireEvent.press(view.getByTestId('add-document-evidence'));
-    fireEvent.press(view.getByTestId('review-completion'));
+    pressHandlerIgnoringDisabled(view.getByTestId('review-completion'));
   });
-  await waitFor(() => expect(view.getByTestId('offline-submit')).toBeOnTheScreen());
-  const submit = view.getByTestId('offline-submit');
-  expect(submit).toBeDisabled();
-  act(() => { pressHandlerIgnoringDisabled(submit); });
-
+  expect(view.queryByTestId('offline-submit')).toBeNull();
   expect(onQueue).not.toHaveBeenCalled();
   releaseProtection(added);
 
+  await waitFor(() => expect(view.getByTestId('review-completion')).toBeEnabled());
+  fireEvent.press(view.getByTestId('review-completion'));
+  fireEvent.press(view.getByTestId('offline-submit'));
   await waitFor(() => expect(onQueue).toHaveBeenCalledTimes(1));
   expect(persisted).toHaveLength(1);
   expect(persisted[0]?.status).toBe('LOCAL_DRAFT');
@@ -652,6 +654,52 @@ test('queues the latest draft only after a deferred evidence mutation settles', 
   expect(queued[0]?.evidenceItems).toEqual([existing, added]);
   await waitFor(() => expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen());
   expect(persisted).toHaveLength(1);
+});
+
+test('queue transition synchronously blocks Review Back and stale ordinary draft handlers', async () => {
+  const existing = evidenceAt(26);
+  const initial: WorkExecutionDraft = {
+    ...startForTest(),
+    checklist: startForTest().checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+    meter: { ...startForTest().meter!, value: '901.5' },
+    evidenceItems: [existing],
+  };
+  let releaseQueue!: (draft: WorkExecutionDraft) => void;
+  const queued = new Promise<WorkExecutionDraft>((resolve) => { releaseQueue = resolve; });
+  const onDraftChange = jest.fn(async () => undefined);
+  const onQueue = jest.fn(() => queued);
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={initial}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={onDraftChange}
+    onProtectPhoto={async () => evidence}
+    onQueue={onQueue}
+    role="TECHNICIAN"
+  />);
+
+  const staleCaptureTime = pressCallbackIgnoringDisabled(view.getByTestId('capture-time-entry'));
+  fireEvent.press(view.getByTestId('review-completion'));
+  fireEvent.press(view.getByTestId('offline-submit'));
+  await waitFor(() => expect(onQueue).toHaveBeenCalledTimes(1));
+  const back = view.getByTestId('review-back');
+
+  expect(back).toBeDisabled();
+  act(() => {
+    pressHandlerIgnoringDisabled(back);
+    staleCaptureTime();
+  });
+  expect(view.getByTestId('completion-review')).toBeOnTheScreen();
+  expect(onDraftChange).not.toHaveBeenCalled();
+
+  releaseQueue({
+    ...initial,
+    status: 'PENDING_EVIDENCE',
+    updatedAt: new Date(Date.parse(initial.updatedAt) + 1).toISOString(),
+  });
+  await waitFor(() => expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen());
+  expect(onDraftChange).not.toHaveBeenCalled();
 });
 
 test('gives every evidence remove control a distinct accessible name', () => {

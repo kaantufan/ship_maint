@@ -53,7 +53,7 @@ type WorkExecutionRunnerProps = {
   cachedWork: CachedAssignedWork | null;
   initialDraft?: WorkExecutionDraft | null;
   role: WorkExecutionRole;
-  onDraftChange(draft: WorkExecutionDraft): Promise<void> | void;
+  onDraftChange(draft: WorkExecutionDraft, expected: WorkExecutionDraft | null): Promise<void> | void;
   onDiscardEvidence(evidence: EvidenceRecord): Promise<void>;
   onCaptureCleanupFailure(uri: string): Promise<void> | void;
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
@@ -106,8 +106,8 @@ function WorkExecutionRunnerSession({
   const [evidenceBusy, setEvidenceBusy] = useState(false);
   const [evidenceMutationError, setEvidenceMutationError] = useState<EvidenceMutationError | null>(null);
   const evidenceBusyCount = useRef(0);
-  const evidenceMutationTail = useRef<Promise<void>>(Promise.resolve());
-  const queueRequested = useRef(false);
+  const draftMutationTail = useRef<Promise<void>>(Promise.resolve());
+  const queueTransitionLocked = useRef(false);
   const draftRef = useRef<WorkExecutionDraft | null>(initialDraft);
   const isTablet = width >= tokens.breakpoint.tablet;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
@@ -126,7 +126,7 @@ function WorkExecutionRunnerSession({
   const opened = openedByUser || Boolean(initialDraft);
   const evidenceItems = draft ? workDraftEvidenceItems(draft) : [];
 
-  const updateDraft = async (next: WorkExecutionDraft, expected: WorkExecutionDraft | null = draft) => {
+  const commitDraftUpdate = async (next: WorkExecutionDraft, expected: WorkExecutionDraft | null) => {
     const startsCurrentWork = expected === null && cachedWork !== null
       && next.companyId === cachedWork.companyId
       && next.principalId === cachedWork.principalId
@@ -142,17 +142,28 @@ function WorkExecutionRunnerSession({
     draftRef.current = next;
     setLocalDraft(next);
     try {
-      await onDraftChange(next);
+      await onDraftChange(next, expected);
     } catch (error) {
       if (draftRef.current === next) draftRef.current = previous;
       setLocalDraft((current) => current === next ? previous : current);
       throw error;
     }
   };
-  const serializeEvidenceMutation = <T,>(mutation: () => Promise<T>): Promise<T> => {
-    const operation = evidenceMutationTail.current.then(mutation, mutation);
-    evidenceMutationTail.current = operation.then(() => undefined, () => undefined);
+  const serializeDraftMutation = <T,>(mutation: () => Promise<T>): Promise<T> => {
+    const operation = draftMutationTail.current.then(mutation, mutation);
+    draftMutationTail.current = operation.then(() => undefined, () => undefined);
     return operation;
+  };
+  const mutateLocalDraft = (
+    mutation: (current: WorkExecutionDraft, now: string) => WorkExecutionDraft,
+  ): Promise<void> => {
+    if (queueTransitionLocked.current) return Promise.resolve();
+    return serializeDraftMutation(async () => {
+      const current = draftRef.current;
+      if (!current || current.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_MUTATION_STALE');
+      const now = nextDraftMutationTimestamp(current.updatedAt);
+      await commitDraftUpdate(mutation(current, now), current);
+    });
   };
   const beginEvidenceMutation = () => {
     evidenceBusyCount.current += 1;
@@ -164,11 +175,12 @@ function WorkExecutionRunnerSession({
     if (evidenceBusyCount.current === 0) setEvidenceBusy(false);
   };
   const appendProtectedEvidence = async (protect: () => Promise<EvidenceRecord | null>): Promise<void> => {
+    if (queueTransitionLocked.current) return;
     beginEvidenceMutation();
     let protectedEvidence: EvidenceRecord | null = null;
     let discardAttempted = false;
     try {
-      await serializeEvidenceMutation(async () => {
+      await serializeDraftMutation(async () => {
         protectedEvidence = await protect();
         if (!protectedEvidence) return;
         const current = draftRef.current;
@@ -187,7 +199,7 @@ function WorkExecutionRunnerSession({
           evidenceItems: [...currentEvidence, protectedEvidence!],
           updatedAt: nextDraftMutationTimestamp(current.updatedAt),
         };
-        await updateDraft(next, current);
+        await commitDraftUpdate(next, current);
         protectedEvidence = null;
       });
     } catch (error) {
@@ -204,9 +216,10 @@ function WorkExecutionRunnerSession({
     }
   };
   const removeProtectedEvidence = async (localId: string): Promise<void> => {
+    if (queueTransitionLocked.current) return;
     beginEvidenceMutation();
     try {
-      await serializeEvidenceMutation(async () => {
+      await serializeDraftMutation(async () => {
         const current = draftRef.current;
         if (!current || current.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_MUTATION_STALE');
         const currentEvidence = workDraftEvidenceItems(current);
@@ -218,7 +231,7 @@ function WorkExecutionRunnerSession({
           evidenceItems: currentEvidence.filter((item) => item.localId !== localId),
           updatedAt: nextDraftMutationTimestamp(current.updatedAt),
         };
-        await updateDraft(next, current);
+        await commitDraftUpdate(next, current);
         await onDiscardEvidence(removed);
       });
     } catch {
@@ -229,11 +242,11 @@ function WorkExecutionRunnerSession({
     }
   };
   const queueLatestDraft = async (): Promise<void> => {
-    if (queueRequested.current) return;
-    queueRequested.current = true;
+    if (queueTransitionLocked.current) return;
+    queueTransitionLocked.current = true;
     setBusy(true);
     try {
-      await serializeEvidenceMutation(async () => {
+      await serializeDraftMutation(async () => {
         const current = draftRef.current;
         if (!current || current.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_MUTATION_STALE');
         const queued = await onQueue(current);
@@ -244,16 +257,16 @@ function WorkExecutionRunnerSession({
         setLocalDraft(queued);
       });
     } catch (error) {
-      queueRequested.current = false;
+      queueTransitionLocked.current = false;
       throw error;
     } finally {
       setBusy(false);
     }
   };
   const begin = async () => {
-    if (!cachedWork || denied) return;
-    const next = startDraft(cachedWork, new Date().toISOString());
-    await updateDraft(next);
+    if (!cachedWork || denied || queueTransitionLocked.current) return;
+    if (draftRef.current !== null) throw new Error('WORK_DRAFT_MUTATION_STALE');
+    await commitDraftUpdate(startDraft(cachedWork, new Date().toISOString()), null);
   };
 
   if (!cachedWork && !draft) {
@@ -370,7 +383,15 @@ function WorkExecutionRunnerSession({
           onPress={() => { void queueLatestDraft().catch(() => undefined); }}
           testID="offline-submit"
         />
-        <SecondaryAction label={t('actions.back')} onPress={() => setReviewing(false)} testID="review-back" />
+        <SecondaryAction
+          busy={busy}
+          disabled={evidenceBusy}
+          label={t('actions.back')}
+          onPress={() => {
+            if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) setReviewing(false);
+          }}
+          testID="review-back"
+        />
       </View>
     );
   }
@@ -383,8 +404,9 @@ function WorkExecutionRunnerSession({
           <Text style={[styles.body, { color: palette.mutedText }]}>{draft.assetName}</Text>
         </View>
         <SecondaryAction
+          disabled={busy}
           label={t(draft.pausedAt ? 'workExecution.actions.resume' : 'workExecution.actions.pause')}
-          onPress={() => updateDraft(pauseOrResumeDraft(draft, new Date().toISOString()))}
+          onPress={() => mutateLocalDraft((current, now) => pauseOrResumeDraft(current, now))}
           testID="pause-resume"
         />
       </View>
@@ -398,12 +420,13 @@ function WorkExecutionRunnerSession({
                   accessibilityLabel={t('workExecution.checklist.answerLabel', { item: index + 1, answer: t(`workExecution.checklist.${answer}`) })}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: item.answer === answer }}
+                  disabled={busy}
                   key={answer}
-                  onPress={() => updateDraft({
-                    ...draft,
-                    checklist: draft.checklist.map((current, currentIndex) => currentIndex === index ? { ...current, answer } : current) as unknown as WorkExecutionDraft['checklist'],
-                    updatedAt: new Date().toISOString(),
-                  })}
+                  onPress={() => { void mutateLocalDraft((current, now) => ({
+                    ...current,
+                    checklist: current.checklist.map((entry, currentIndex) => currentIndex === index ? { ...entry, answer } : entry) as unknown as WorkExecutionDraft['checklist'],
+                    updatedAt: now,
+                  })).catch(() => undefined); }}
                   style={[styles.answer, {
                     backgroundColor: item.answer === answer ? palette.action : palette.surface,
                     borderColor: item.answer === answer ? palette.action : palette.border,
@@ -424,8 +447,13 @@ function WorkExecutionRunnerSession({
           <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.meter.label')}</Text>
           <TextInput
             accessibilityLabel={t('workExecution.meter.label')}
+            editable={!busy}
             keyboardType="decimal-pad"
-            onChangeText={(value) => updateDraft({ ...draft, meter: { ...meter, value }, updatedAt: new Date().toISOString() })}
+            onChangeText={(value) => { void mutateLocalDraft((current, now) => ({
+              ...current,
+              meter: current.meter ? { ...current.meter, value } : null,
+              updatedAt: now,
+            })).catch(() => undefined); }}
             placeholder={t('workExecution.meter.placeholder')}
             placeholderTextColor={palette.mutedText}
             style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
@@ -437,7 +465,12 @@ function WorkExecutionRunnerSession({
       <Pressable
         accessibilityRole="checkbox"
         accessibilityState={{ checked: draft.captureTimeEntry }}
-        onPress={() => updateDraft({ ...draft, captureTimeEntry: !draft.captureTimeEntry, updatedAt: new Date().toISOString() })}
+        disabled={busy}
+        onPress={() => { void mutateLocalDraft((current, now) => ({
+          ...current,
+          captureTimeEntry: !current.captureTimeEntry,
+          updatedAt: now,
+        })).catch(() => undefined); }}
         style={[styles.toggleRow, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]}
         testID="capture-time-entry"
       >
@@ -447,9 +480,14 @@ function WorkExecutionRunnerSession({
       <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.comment.label')}</Text>
       <TextInput
         accessibilityLabel={t('workExecution.comment.label')}
+        editable={!busy}
         maxLength={10_000}
         multiline
-        onChangeText={(comment) => updateDraft({ ...draft, comment, updatedAt: new Date().toISOString() })}
+        onChangeText={(comment) => { void mutateLocalDraft((current, now) => ({
+          ...current,
+          comment,
+          updatedAt: now,
+        })).catch(() => undefined); }}
         placeholder={t('workExecution.comment.placeholder')}
         placeholderTextColor={palette.mutedText}
         style={[styles.input, styles.comment, { borderColor: palette.border, color: palette.text }]}
@@ -467,13 +505,17 @@ function WorkExecutionRunnerSession({
                 <Pressable
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: Boolean(selected) }}
-                  onPress={() => updateDraft({
-                    ...draft,
-                    inventoryConsumptions: selected
-                      ? draft.inventoryConsumptions.filter((entry) => entry.inventoryItemId !== item.id)
-                      : [...draft.inventoryConsumptions, { inventoryItemId: item.id, name: item.name, quantity: '1', expectedVersion: item.version }],
-                    updatedAt: new Date().toISOString(),
-                  })}
+                  disabled={busy}
+                  onPress={() => { void mutateLocalDraft((current, now) => {
+                    const currentSelection = current.inventoryConsumptions.find((entry) => entry.inventoryItemId === item.id);
+                    return {
+                      ...current,
+                      inventoryConsumptions: currentSelection
+                        ? current.inventoryConsumptions.filter((entry) => entry.inventoryItemId !== item.id)
+                        : [...current.inventoryConsumptions, { inventoryItemId: item.id, name: item.name, quantity: '1', expectedVersion: item.version }],
+                      updatedAt: now,
+                    };
+                  }).catch(() => undefined); }}
                   style={[styles.toggleRow, { minHeight: tokens.size.minimumOperationalRow }]}
                   testID={`inventory-toggle-${item.id}`}
                 >
@@ -483,14 +525,15 @@ function WorkExecutionRunnerSession({
                 {selected ? (
                   <TextInput
                     accessibilityLabel={t('workExecution.inventory.quantity', { name: item.name })}
+                    editable={!busy}
                     keyboardType="decimal-pad"
-                    onChangeText={(quantity) => updateDraft({
-                      ...draft,
-                      inventoryConsumptions: draft.inventoryConsumptions.map((entry) => (
+                    onChangeText={(quantity) => { void mutateLocalDraft((current, now) => ({
+                      ...current,
+                      inventoryConsumptions: current.inventoryConsumptions.map((entry) => (
                         entry.inventoryItemId === item.id ? { ...entry, quantity: quantity.replace(',', '.') } : entry
                       )),
-                      updatedAt: new Date().toISOString(),
-                    })}
+                      updatedAt: now,
+                    })).catch(() => undefined); }}
                     placeholder={t('workExecution.inventory.quantityPlaceholder')}
                     placeholderTextColor={palette.mutedText}
                     style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
@@ -560,7 +603,9 @@ function WorkExecutionRunnerSession({
       <PrimaryAction
         disabled={evidenceBusy || busy || !draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || evidenceItems.length < 1 || Boolean(draft.pausedAt)}
         label={t('workExecution.actions.review')}
-        onPress={() => setReviewing(true)}
+        onPress={() => {
+          if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) setReviewing(true);
+        }}
         testID="review-completion"
       />
     </View>

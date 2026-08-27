@@ -550,6 +550,37 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       };
       return { changes: 1, lastInsertRowId: 0 };
     }
+    if (sql.includes("UPDATE work_item SET base_version=?") && sql.includes("sync_state='LOCAL_DRAFT'")) {
+      const localId = params[7] as string;
+      const expectedSyncState = params[9] as string;
+      const expectedBaseVersion = params[10] as string;
+      const expectedUpdatedAt = params[11] as string;
+      let primaryLocalId: string | null = null;
+      let primaryPayload: { localId?: string; baseVersion?: string; updatedAt?: string } | null = null;
+      try {
+        primaryPayload = this.workPayload ? JSON.parse(this.workPayload) : null;
+        primaryLocalId = primaryPayload?.localId ?? null;
+      } catch { /* corrupt fixture */ }
+      const existing = primaryLocalId === localId
+        ? { payload: this.workPayload!, syncState: this.workSyncState, quarantineReason: this.workQuarantineReason }
+        : this.additionalWorkRows.get(localId);
+      if (existing) {
+        let parsed: { baseVersion?: string; updatedAt?: string } | null = null;
+        try { parsed = JSON.parse(existing.payload); } catch { /* corrupt fixture */ }
+        if (existing.syncState !== expectedSyncState
+          || parsed?.baseVersion !== expectedBaseVersion
+          || parsed.updatedAt !== expectedUpdatedAt) return { changes: 0, lastInsertRowId: 0 };
+      }
+      const next = { payload: params[1], syncState: 'LOCAL_DRAFT', quarantineReason: null };
+      if (!existing || primaryLocalId === localId) {
+        this.workPayload = next.payload;
+        this.workSyncState = next.syncState;
+        this.workQuarantineReason = next.quarantineReason;
+      } else {
+        this.additionalWorkRows.set(localId, next);
+      }
+      return { changes: 1, lastInsertRowId: 0 };
+    }
     if (sql.includes('INSERT INTO work_item')) {
       const localId = params[4] as string;
       const next = { payload: params[9], syncState: params[7], quarantineReason: params[8] };
@@ -1869,11 +1900,11 @@ describe('production mobile runtime cold start', () => {
   it('rolls back a local draft whose runtime generation changes inside the exclusive write transaction', async () => {
     const database = new RuntimeEvidenceDatabase();
     const draft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
-    const gate = database.deferNextRun(/INSERT INTO work_item/);
+    const gate = database.deferNextRun(/UPDATE work_item SET base_version=/);
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
     armEvidenceRuntime(runtime, database, draft);
 
-    const flight = runtime.persistDraft(draft);
+    const flight = runtime.persistDraft(draft, draft);
     await gate.started;
     (runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
     gate.release();
@@ -4700,8 +4731,8 @@ describe('production mobile runtime cold start', () => {
       } : null,
     });
 
-    await expect(runtime.persistDraft(draft)).rejects.toThrow(expectedError);
-    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO work_item'))).toBe(false);
+    await expect(runtime.persistDraft(draft, draft)).rejects.toThrow(expectedError);
+    expect(database.runs.some(({ sql }) => sql.includes('work_item'))).toBe(false);
   });
 
   it.each(['REJECTED', 'QUARANTINED'] as const)(
@@ -5501,9 +5532,9 @@ describe('production mobile runtime cold start', () => {
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
     await armWorkSelectionRuntime(runtime, database, [draftA, draftB]);
     await runtime.selectWork(draftA.localId);
-    const lateWrite = database.deferNextRun(/INSERT INTO work_item/);
+    const lateWrite = database.deferNextRun(/UPDATE work_item SET base_version=/);
 
-    const savingA = runtime.persistDraft(draftA);
+    const savingA = runtime.persistDraft(draftA, draftA);
     await lateWrite.started;
     await runtime.selectWork(draftB.localId);
     lateWrite.release();

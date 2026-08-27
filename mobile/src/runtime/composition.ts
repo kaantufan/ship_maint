@@ -46,6 +46,7 @@ import {
   canExecuteAssignedWork,
   workDraftEvidenceItems,
   type CachedAssignedWork,
+  type WorkDraftPersistenceExpectation,
   type WorkExecutionDraft,
   type WorkExecutionRole,
 } from '@/features/work-execution';
@@ -334,6 +335,15 @@ function sameAccountAccess(left: MobileAccountAccess | null, right: MobileAccoun
     && left.dates.readOnlyEndsAt === right.dates.readOnlyEndsAt
     && left.support.email === right.support.email
     && left.support.url === right.support.url;
+}
+
+function sameWorkDraftScope(left: WorkExecutionDraft, right: WorkExecutionDraft): boolean {
+  return left.companyId === right.companyId
+    && left.principalId === right.principalId
+    && left.authzVersion === right.authzVersion
+    && left.facilityId === right.facilityId
+    && left.localId === right.localId
+    && left.workOrderId === right.workOrderId;
 }
 
 function assertSessionAuthorityCoherent(
@@ -2930,18 +2940,47 @@ export class ProductionMobileRuntime {
       && selected.workOrderId === work.workOrderId;
   }
 
-  async persistDraft(draft: WorkExecutionDraft): Promise<void> {
+  async persistDraft(draft: WorkExecutionDraft, expected: WorkExecutionDraft | null): Promise<void> {
     const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
     if (this.snapshot.selectedWorkLocalId !== draft.localId
       || draft.authzVersion !== this.bootstrap?.principal.authzVersion) {
       throw new Error('WORK_EXECUTION_SELECTION_STALE');
     }
     if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
+    let persistenceExpectation: WorkDraftPersistenceExpectation;
+    if (expected) {
+      if (expected.status !== 'LOCAL_DRAFT'
+        || !sameWorkDraftScope(expected, draft)) {
+        throw new Error('WORK_DRAFT_MUTATION_STALE');
+      }
+      persistenceExpectation = {
+        syncState: 'LOCAL_DRAFT',
+        baseVersion: expected.baseVersion,
+        updatedAt: expected.updatedAt,
+      };
+    } else {
+      const cached = this.snapshot.cachedWork;
+      if (this.snapshot.draft !== null || !cached
+        || cached.companyId !== draft.companyId
+        || cached.principalId !== draft.principalId
+        || cached.authzVersion !== draft.authzVersion
+        || cached.facilityId !== draft.facilityId
+        || cached.localId !== draft.localId
+        || cached.workOrderId !== draft.workOrderId) {
+        throw new Error('WORK_DRAFT_MUTATION_STALE');
+      }
+      persistenceExpectation = {
+        syncState: 'CACHED',
+        baseVersion: cached.baseVersion,
+        updatedAt: cached.updatedAt,
+      };
+    }
     await persistWorkDraft(
       vault.database,
       draft,
       () => this.isRuntimeGenerationCurrent(generation, vault, session)
         && this.snapshot.writeAuthority === 'FULL',
+      persistenceExpectation,
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft });

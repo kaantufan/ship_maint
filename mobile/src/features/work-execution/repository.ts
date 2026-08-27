@@ -142,6 +142,12 @@ type ParsedWorkPayload = {
   draft: WorkExecutionDraft | null;
 };
 
+export type WorkDraftPersistenceExpectation = {
+  syncState: 'CACHED' | 'LOCAL_DRAFT';
+  baseVersion: string;
+  updatedAt: string;
+};
+
 function parseWorkPayload(payloadJson: string): ParsedWorkPayload | null {
   if (new TextEncoder().encode(payloadJson).byteLength > MOBILE_MAX_PAYLOAD_BYTES) return null;
   try {
@@ -233,12 +239,45 @@ export async function loadCachedAssignedWork(input: {
   return result;
 }
 
-async function persistWorkDraftMutation(database: SqlDatabase, draft: WorkExecutionDraft): Promise<void> {
+async function persistWorkDraftMutation(
+  database: SqlDatabase,
+  draft: WorkExecutionDraft,
+  expected?: WorkDraftPersistenceExpectation,
+): Promise<void> {
   const { evidence: _legacyEvidence, ...canonicalDraft } = draft;
   const canonicalPayload = {
     ...canonicalDraft,
     evidenceItems: workDraftEvidenceItems(draft),
   };
+  const values = [
+    draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, draft.workOrderId,
+    draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
+    JSON.stringify(canonicalPayload), draft.updatedAt,
+  ];
+  if (draft.status === 'LOCAL_DRAFT' && expected) {
+    const persisted = await database.runAsync(
+      `UPDATE work_item SET base_version=?,sync_state='LOCAL_DRAFT',quarantine_reason=NULL,payload_json=?,updated_at=?
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND server_id=?
+         AND tombstone=0 AND sync_state=? AND base_version=? AND updated_at=?
+         AND sync_state NOT IN ('FROZEN','QUARANTINED')`,
+      draft.baseVersion, JSON.stringify(canonicalPayload), draft.updatedAt,
+      draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, draft.workOrderId,
+      expected.syncState, expected.baseVersion, expected.updatedAt,
+    );
+    if (persisted.changes !== 1) throw new Error('WORK_DRAFT_PERSISTENCE_STALE');
+    return;
+  }
+  if (draft.status === 'LOCAL_DRAFT') {
+    const persisted = await database.runAsync(
+      `INSERT INTO work_item(company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
+        tombstone,sync_state,quarantine_reason,payload_json,updated_at)
+       VALUES (?,?,?,?,?,?,?,NULL,0,?,?,?,?)
+       ON CONFLICT(company_id,principal_id,authz_version,facility_id,local_id) DO NOTHING`,
+      ...values,
+    );
+    if (persisted.changes !== 1) throw new Error('WORK_DRAFT_PERSISTENCE_BLOCKED');
+    return;
+  }
   const persisted = await database.runAsync(
     `INSERT INTO work_item(company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
       tombstone,sync_state,quarantine_reason,payload_json,updated_at)
@@ -248,9 +287,7 @@ async function persistWorkDraftMutation(database: SqlDatabase, draft: WorkExecut
        quarantine_reason=excluded.quarantine_reason,payload_json=excluded.payload_json,updated_at=excluded.updated_at
      WHERE work_item.tombstone=0
        AND work_item.sync_state NOT IN ('FROZEN','QUARANTINED')`,
-    draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, draft.workOrderId,
-    draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
-    JSON.stringify(canonicalPayload), draft.updatedAt,
+    ...values,
   );
   if (persisted.changes !== 1) throw new Error('WORK_DRAFT_PERSISTENCE_BLOCKED');
 }
@@ -259,15 +296,16 @@ export async function persistWorkDraft(
   database: SqlDatabase,
   draft: WorkExecutionDraft,
   isRuntimeCurrent?: () => boolean,
+  expected?: WorkDraftPersistenceExpectation,
 ): Promise<void> {
-  if (!isRuntimeCurrent) return persistWorkDraftMutation(database, draft);
+  if (!isRuntimeCurrent) return persistWorkDraftMutation(database, draft, expected);
   const assertCurrent = () => {
     if (!isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
   };
   assertCurrent();
   await database.withExclusiveTransactionAsync(async (transaction) => {
     assertCurrent();
-    await persistWorkDraftMutation(transaction, draft);
+    await persistWorkDraftMutation(transaction, draft, expected);
     assertCurrent();
   });
   assertCurrent();

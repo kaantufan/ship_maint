@@ -95,12 +95,65 @@ describe('multi-work authority and draft isolation on real SQLite', () => {
     await commitWorkSelection({ database, ...scope, facilityId: facilityB, selectedWorkLocalId: localA, expectedRevision: null });
     const draftA = startDraft(work(localB, facilityA), '2026-08-27T10:01:00.000Z');
     const draftB = startDraft(work(localA, facilityB), '2026-08-27T10:02:00.000Z');
-    await persistWorkDraft(database, { ...draftA, comment: 'Facility A draft' });
-    await persistWorkDraft(database, { ...draftB, comment: 'Facility B draft' });
+    await persistWorkDraft(database, { ...draftA, comment: 'Facility A draft' }, undefined, {
+      syncState: 'CACHED', baseVersion: draftA.baseVersion, updatedAt: work(localB, facilityA).updatedAt,
+    });
+    await persistWorkDraft(database, { ...draftB, comment: 'Facility B draft' }, undefined, {
+      syncState: 'CACHED', baseVersion: draftB.baseVersion, updatedAt: work(localA, facilityB).updatedAt,
+    });
     await expect(restoreWorkDraft({ database, ...scope, facilityId: facilityA, localId: localB }))
       .resolves.toMatchObject({ comment: 'Facility A draft' });
     await expect(restoreWorkDraft({ database, ...scope, facilityId: facilityB, localId: localA }))
       .resolves.toMatchObject({ comment: 'Facility B draft' });
+  });
+
+  it('rejects stale LOCAL_DRAFT writers after a newer local edit or queue transition', async () => {
+    const cached = work(localA);
+    await insertCached(database, cached);
+    const first = {
+      ...startDraft(cached, '2026-08-27T10:01:00.000Z'),
+      comment: 'First edit',
+    };
+    await persistWorkDraft(database, first, undefined, {
+      syncState: 'CACHED', baseVersion: cached.baseVersion, updatedAt: cached.updatedAt,
+    });
+    const second = {
+      ...first,
+      comment: 'Second edit',
+      updatedAt: '2026-08-27T10:02:00.000Z',
+    };
+    await persistWorkDraft(database, second, undefined, {
+      syncState: 'LOCAL_DRAFT', baseVersion: first.baseVersion, updatedAt: first.updatedAt,
+    });
+
+    await expect(persistWorkDraft(database, {
+      ...first,
+      comment: 'Stale same-status edit',
+      updatedAt: '2026-08-27T10:03:00.000Z',
+    }, undefined, {
+      syncState: 'LOCAL_DRAFT', baseVersion: first.baseVersion, updatedAt: first.updatedAt,
+    })).rejects.toThrow('WORK_DRAFT_PERSISTENCE_STALE');
+
+    const pending = {
+      ...second,
+      status: 'PENDING_EVIDENCE' as const,
+      updatedAt: '2026-08-27T10:04:00.000Z',
+    };
+    await persistWorkDraft(database, pending);
+    await expect(persistWorkDraft(database, {
+      ...second,
+      comment: 'Late local overwrite',
+      updatedAt: '2026-08-27T10:05:00.000Z',
+    }, undefined, {
+      syncState: 'LOCAL_DRAFT', baseVersion: second.baseVersion, updatedAt: second.updatedAt,
+    })).rejects.toThrow('WORK_DRAFT_PERSISTENCE_STALE');
+    await expect(restoreWorkDraft({ database, ...scope, facilityId: facilityA, localId: localA }))
+      .resolves.toMatchObject({ status: 'PENDING_EVIDENCE', comment: 'Second edit' });
+    await expect(database.getFirstAsync<{ sync_state: string }>(
+      `SELECT sync_state FROM work_item
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      scope.companyId, scope.principalId, scope.authzVersion, facilityA, localA,
+    )).resolves.toEqual({ sync_state: 'PENDING_EVIDENCE' });
   });
 
   it('clears a tombstoned persisted selection without authorizing a replacement', async () => {

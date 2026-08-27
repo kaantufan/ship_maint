@@ -339,7 +339,8 @@ describe('assigned-work production projection cache', () => {
       updatedAt: '2026-08-05T00:00:01.000Z',
     })).rejects.toThrow('WORK_DRAFT_PERSISTENCE_BLOCKED');
     const attemptedUpsert = database.writes.find(({ sql }) => sql.includes('INSERT INTO work_item'));
-    expect(attemptedUpsert?.sql).toContain("work_item.sync_state NOT IN ('FROZEN','QUARANTINED')");
+    expect(attemptedUpsert?.sql).toContain('DO NOTHING');
+    expect(attemptedUpsert?.sql).not.toContain('DO UPDATE SET');
     await expect(loadCachedAssignedWork({
       database,
       companyId: ids.companyId,
