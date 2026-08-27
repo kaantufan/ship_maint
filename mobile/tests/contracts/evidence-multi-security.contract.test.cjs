@@ -31,8 +31,9 @@ test('document picker bytes cross a preflighted bounded app-owned copy boundary'
   assert.match(native, /export function sweepOwnedEvidenceTransients/);
   assert.match(native, /sweepOwnedTransientPlaintext\(files\)/);
   assert.match(composition, /sweepEvidencePlaintext: sweepOwnedEvidenceTransients/);
-  assert.match(composition, /private ensureEvidencePlaintextCleanup\(\): Promise<void>/);
+  assert.match(composition, /private ensureEvidencePlaintextCleanup\(forceFresh = false\): Promise<void>/);
   assert.match(composition, /evidencePlaintextCleanupConfirmed/);
+  assert.match(composition, /private async finishLocalLogout\(\)[\s\S]*await this\.ensureEvidencePlaintextCleanup\(true\)/);
   const coldStart = composition.slice(
     composition.indexOf('private async executeStart()'),
     composition.indexOf('async signIn('),

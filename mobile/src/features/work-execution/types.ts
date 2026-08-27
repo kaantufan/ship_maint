@@ -1,4 +1,4 @@
-import type { EvidenceRecord } from '@/evidence';
+import { MAX_EVIDENCE_ITEMS, type EvidenceRecord } from '@/evidence';
 
 export type WorkExecutionReceiptState =
   | 'LOCAL_DRAFT'
@@ -39,7 +39,9 @@ export type WorkExecutionDraft = {
     quantity: string;
     expectedVersion: number;
   }[];
-  evidence: EvidenceRecord | null;
+  evidenceItems: readonly EvidenceRecord[];
+  /** Read-only migration input. New drafts and persisted payloads omit this field. */
+  evidence?: EvidenceRecord | null;
   startedAt: string | null;
   activeSegmentStartedAt: string | null;
   pausedAt: string | null;
@@ -50,6 +52,7 @@ export type WorkExecutionDraft = {
   submissionBatchIds: readonly string[] | null;
   submissionStage: number | null;
   remoteAttachmentId: string | null;
+  remoteAttachmentIds: readonly { evidenceLocalId: string; attachmentId: string }[] | null;
   correctionForOpId: string | null;
   updatedAt: string;
 };
@@ -75,7 +78,15 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     throw new Error('WORK_METER_CONTRACT_INVALID');
   }
   return {
-    ...work,
+    companyId: work.companyId,
+    principalId: work.principalId,
+    authzVersion: work.authzVersion,
+    facilityId: work.facilityId,
+    localId: work.localId,
+    workOrderId: work.workOrderId,
+    baseVersion: work.baseVersion,
+    title: work.title,
+    assetName: work.assetName,
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })),
     meter: work.meteredPartId && work.meterExpectedVersion !== null
       ? { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' }
@@ -83,7 +94,7 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     comment: '',
     captureTimeEntry: false,
     inventoryConsumptions: [],
-    evidence: null,
+    evidenceItems: [],
     startedAt: now,
     activeSegmentStartedAt: now,
     pausedAt: null,
@@ -94,6 +105,7 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     submissionBatchIds: null,
     submissionStage: null,
     remoteAttachmentId: null,
+    remoteAttachmentIds: null,
     correctionForOpId: null,
     updatedAt: now,
   };
@@ -119,6 +131,13 @@ export function activeElapsedSecondsAt(draft: WorkExecutionDraft, now: string): 
   return draft.elapsedSeconds + Math.floor(segmentMilliseconds / 1000);
 }
 
+export function workDraftEvidenceItems(
+  draft: Pick<WorkExecutionDraft, 'evidenceItems' | 'evidence'>,
+): readonly EvidenceRecord[] {
+  if (draft.evidenceItems?.length > 0) return draft.evidenceItems;
+  return draft.evidence ? [draft.evidence] : [];
+}
+
 export function validateCompletionDraft(draft: WorkExecutionDraft): void {
   if (!draft.checklist.every((item) => item.answer !== null)) throw new Error('CHECKLIST_INCOMPLETE');
   if (draft.meter) {
@@ -126,7 +145,23 @@ export function validateCompletionDraft(draft: WorkExecutionDraft): void {
     const value = Number(draft.meter.value.replace(',', '.'));
     if (!Number.isFinite(value) || value < 0) throw new Error('MEASUREMENT_INVALID');
   }
-  if (!draft.evidence || draft.evidence.state !== 'READY') throw new Error('EVIDENCE_REQUIRED');
+  const evidenceItems = workDraftEvidenceItems(draft);
+  if (evidenceItems.length < 1 || evidenceItems.length > MAX_EVIDENCE_ITEMS
+    || new Set(evidenceItems.map((item) => item.localId)).size !== evidenceItems.length
+    || new Set(evidenceItems.map((item) => item.clientEvidenceId)).size !== evidenceItems.length
+    || new Set(evidenceItems.map((item) => item.idempotencyKey)).size !== evidenceItems.length
+    || evidenceItems.some((item) => item.state !== 'READY'
+      || item.companyId !== draft.companyId
+      || item.principalId !== draft.principalId
+      || item.authzVersion !== draft.authzVersion
+      || item.facilityId !== draft.facilityId
+      || item.workOrderId !== draft.workOrderId
+      || (item.kind === undefined && item.mimeType !== 'image/jpeg')
+      || (item.kind === 'PHOTO' && item.mimeType !== 'image/jpeg')
+      || (item.kind === 'FILE' && item.mimeType !== 'application/pdf')
+      || (item.kind === 'SIGNATURE' && item.mimeType !== 'image/png'))) {
+    throw new Error('EVIDENCE_REQUIRED');
+  }
   if (draft.comment.trim().length > 10_000) throw new Error('COMMENT_INVALID');
   if (draft.inventoryConsumptions.length > 50
     || new Set(draft.inventoryConsumptions.map((item) => item.inventoryItemId)).size !== draft.inventoryConsumptions.length

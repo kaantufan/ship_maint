@@ -2,16 +2,18 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
+import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
 import { useAppTheme } from '@/design/theme';
 import {
   pauseOrResumeDraft,
   startDraft,
+  workDraftEvidenceItems,
   type CachedAssignedWork,
   type WorkExecutionDraft,
   type WorkExecutionRole,
 } from '@/features/work-execution';
-import type { EvidenceRecord } from '@/evidence';
+import { MAX_EVIDENCE_ITEMS, type EvidenceRecord } from '@/evidence';
 import type { CameraCapturedPicture } from 'expo-camera';
 
 export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 12;
@@ -29,6 +31,8 @@ type WorkExecutionRunnerProps = {
   onDiscardEvidence(evidence: EvidenceRecord): Promise<void>;
   onCaptureCleanupFailure(uri: string): Promise<void> | void;
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
+  onProtectDocument?(): Promise<EvidenceRecord | null>;
+  onProtectSignature?(target: View): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
   captureOverride?(): CameraCapturedPicture | null;
   writeEnabled?: boolean;
@@ -57,6 +61,8 @@ function WorkExecutionRunnerSession({
   onDiscardEvidence,
   onCaptureCleanupFailure,
   onProtectPhoto,
+  onProtectDocument,
+  onProtectSignature,
   onQueue,
   inventoryItems = [],
   captureOverride,
@@ -68,6 +74,7 @@ function WorkExecutionRunnerSession({
   const [openedByUser, setOpened] = useState(Boolean(initialDraft));
   const [localDraft, setLocalDraft] = useState<WorkExecutionDraft | null>(initialDraft);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [signatureOpen, setSignatureOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const isTablet = width >= tokens.breakpoint.tablet;
@@ -77,6 +84,7 @@ function WorkExecutionRunnerSession({
     ? initialDraft
     : localDraft;
   const opened = openedByUser || Boolean(initialDraft);
+  const evidenceItems = draft ? workDraftEvidenceItems(draft) : [];
 
   const updateDraft = async (next: WorkExecutionDraft) => {
     const previous = draft;
@@ -171,16 +179,34 @@ function WorkExecutionRunnerSession({
       onUsePhoto={async (picture) => {
         setBusy(true);
         try {
-          const replaced = draft.evidence;
           const evidence = await onProtectPhoto(picture.uri);
           try {
-            await updateDraft({ ...draft, evidence, updatedAt: new Date().toISOString() });
+            await updateDraft({ ...draft, evidence: null, evidenceItems: [...evidenceItems, evidence], updatedAt: new Date().toISOString() });
           } catch (error) {
             await onDiscardEvidence(evidence);
             throw error;
           }
           setCameraOpen(false);
-          if (replaced && replaced.localId !== evidence.localId) await onDiscardEvidence(replaced);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    />;
+  }
+  if (signatureOpen && onProtectSignature) {
+    return <EvidenceSignature
+      onCancel={() => setSignatureOpen(false)}
+      onUseSignature={async (target) => {
+        setBusy(true);
+        try {
+          const evidence = await onProtectSignature(target);
+          try {
+            await updateDraft({ ...draft, evidence: null, evidenceItems: [...evidenceItems, evidence], updatedAt: new Date().toISOString() });
+          } catch (error) {
+            await onDiscardEvidence(evidence);
+            throw error;
+          }
+          setSignatureOpen(false);
         } finally {
           setBusy(false);
         }
@@ -343,14 +369,61 @@ function WorkExecutionRunnerSession({
           })}
         </View>
       ) : null}
+      <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
+      <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
       <SecondaryAction
-        label={t(draft.evidence ? 'workExecution.camera.replace' : 'workExecution.camera.add')}
+        disabled={evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        label={t('workExecution.camera.add')}
         onPress={() => setCameraOpen(true)}
         testID="add-evidence"
       />
-      {draft.evidence ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.camera.protected')}</Text> : null}
+      {onProtectDocument ? <SecondaryAction
+        busy={busy}
+        disabled={evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        label={t('workExecution.evidence.addDocument')}
+        onPress={async () => {
+          setBusy(true);
+          try {
+            const evidence = await onProtectDocument();
+            if (!evidence) return;
+            try {
+              await updateDraft({ ...draft, evidence: null, evidenceItems: [...evidenceItems, evidence], updatedAt: new Date().toISOString() });
+            } catch (error) {
+              await onDiscardEvidence(evidence);
+              throw error;
+            }
+          } finally {
+            setBusy(false);
+          }
+        }}
+        testID="add-document-evidence"
+      /> : null}
+      {onProtectSignature ? <SecondaryAction
+        disabled={evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        label={t('workExecution.evidence.addSignature')}
+        onPress={() => setSignatureOpen(true)}
+        testID="add-signature-evidence"
+      /> : null}
+      {evidenceItems.map((evidence, index) => (
+        <View key={evidence.localId} style={[styles.evidenceRow, { borderColor: palette.border }]} testID={`evidence-item-${index}`}>
+          <View style={styles.grow}>
+            <Text style={[styles.rowLabel, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+            <Text style={[styles.body, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+          </View>
+          <SecondaryAction
+            label={t('workExecution.evidence.remove')}
+            onPress={async () => {
+              const next = { ...draft, evidence: null, evidenceItems: evidenceItems.filter((item) => item.localId !== evidence.localId), updatedAt: new Date().toISOString() };
+              await updateDraft(next);
+              await onDiscardEvidence(evidence);
+            }}
+            testID={`remove-evidence-${index}`}
+          />
+        </View>
+      ))}
+      {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
       <PrimaryAction
-        disabled={!draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || !draft.evidence || Boolean(draft.pausedAt)}
+        disabled={!draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || evidenceItems.length < 1 || Boolean(draft.pausedAt)}
         label={t('workExecution.actions.review')}
         onPress={() => setReviewing(true)}
         testID="review-completion"
@@ -370,9 +443,11 @@ function PrimaryAction({ label, onPress, testID, disabled = false, busy = false 
   }]} testID={testID}><Text style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-function SecondaryAction({ label, onPress, testID }: { label: string; onPress(): void; testID: string }) {
+function SecondaryAction({ label, onPress, testID, disabled = false, busy = false }: {
+  label: string; onPress(): unknown | Promise<unknown>; testID: string; disabled?: boolean; busy?: boolean;
+}) {
   const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="button" onPress={onPress} style={[styles.secondary, { borderColor: palette.border, minHeight: tokens.size.minimumTouchTarget }]} testID={testID}><Text style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }} style={[styles.secondary, { borderColor: palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled || busy ? 0.55 : 1 }]} testID={testID}><Text style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 const styles = StyleSheet.create({
@@ -386,6 +461,7 @@ const styles = StyleSheet.create({
   header: { alignItems: 'stretch', gap: 12 },
   input: { borderRadius: 10, borderWidth: 1, fontSize: 18, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
   inventoryRow: { borderBottomWidth: 1, gap: 8, paddingBottom: 8 },
+  evidenceRow: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingBottom: 8 },
   label: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   link: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   primary: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },

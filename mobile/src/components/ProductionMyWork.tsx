@@ -65,6 +65,8 @@ export function ProductionMyWork() {
               onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
               onDraftChange={(draft) => runtime.persistDraft(draft)}
               onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
+              onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
+              onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}
               onQueue={(draft) => runtime.queueWork(draft)}
               role={(snapshot.principal?.role ?? 'VIEWER')}
               writeEnabled={writeEnabled}

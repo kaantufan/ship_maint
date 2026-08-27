@@ -200,6 +200,21 @@
       "add": "Fotonachweis hinzufügen",
       "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert."
     },
+    "evidence": {
+      "title": "Nachweise",
+      "count": "{{count}} von {{maximum}} Nachweisen",
+      "addDocument": "PDF-Dokument hinzufügen",
+      "addSignature": "Unterschrift hinzufügen",
+      "protected": "Der Nachweis ist verschlüsselt auf diesem Gerät gespeichert.",
+      "remove": "Entfernen",
+      "signatureTitle": "Unterschrift erfassen",
+      "signatureDescription": "Im Feld unterschreiben. Die Unterschrift bleibt mit diesem Arbeitsentwurf verschlüsselt.",
+      "signaturePadLabel": "Zeichenfeld für die Unterschrift",
+      "useSignature": "Unterschrift verwenden",
+      "clearSignature": "Unterschrift löschen",
+      "signatureFailed": "Die Unterschrift konnte nicht geschützt werden. Erneut versuchen.",
+      "kind": { "PHOTO": "Foto", "FILE": "PDF-Dokument", "SIGNATURE": "Unterschrift" }
+    },
     "denied": {
       "VIEWER": "Betrachter dürfen nur lesen. Keine Offline-Änderung wurde erstellt.",
       "REQUESTER": "Anforderer sind auf eigene Anfragen beschränkt."

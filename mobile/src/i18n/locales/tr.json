@@ -200,6 +200,21 @@
       "add": "Fotoğraf kanıtı ekle",
       "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi."
     },
+    "evidence": {
+      "title": "Kanıtlar",
+      "count": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "addDocument": "PDF belgesi ekle",
+      "addSignature": "İmza ekle",
+      "protected": "Kanıt şifrelendi ve bu cihaza kaydedildi.",
+      "remove": "Kaldır",
+      "signatureTitle": "İmza al",
+      "signatureDescription": "Kutunun içine imza at. İmza bu iş taslağıyla birlikte şifreli kalır.",
+      "signaturePadLabel": "İmza çizim alanı",
+      "useSignature": "İmzayı kullan",
+      "clearSignature": "İmzayı temizle",
+      "signatureFailed": "İmza korumaya alınamadı. Tekrar dene.",
+      "kind": { "PHOTO": "Fotoğraf", "FILE": "PDF belgesi", "SIGNATURE": "İmza" }
+    },
     "denied": {
       "VIEWER": "Görüntüleyici erişimi salt okunurdur. Çevrimdışı değişiklik oluşturulmadı.",
       "REQUESTER": "Talep sahibi erişimi kendi taleplerinle sınırlıdır. Atanmış iş değiştirilemez."

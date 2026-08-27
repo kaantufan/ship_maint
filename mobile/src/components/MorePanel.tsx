@@ -13,6 +13,7 @@ import { useDeliveryStore } from '@/store/deliveryStore';
 import { FieldRecordCard } from './FieldRecordCard';
 import { SyncCenter } from './SyncCenter';
 import { useInbox } from '@/field/queries';
+import { workDraftEvidenceItems } from '@/features/work-execution';
 
 function safeExternalUrl(value: string | undefined): string | null {
   if (!value) return null;
@@ -130,7 +131,7 @@ export function MorePanel() {
           </Text>
         ) : null}
       </FieldRecordCard>
-      {snapshot.draft?.evidence?.state === 'LOW_STORAGE' ? (
+      {snapshot.draft && workDraftEvidenceItems(snapshot.draft).some((evidence) => evidence.state === 'LOW_STORAGE') ? (
         <FieldRecordCard status={t('states.needsAction.label')} testID="low-storage-guidance" title={t('field.more.lowStorageTitle')}>
           <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.more.lowStorageDescription')}</Text>
         </FieldRecordCard>

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, StyleSheet, Text, type AppStateStatus } from 'react-native';
 import { EvidenceCamera } from '@/components/EvidenceCamera';
+import { EvidenceSignature } from '@/components/EvidenceSignature';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { SyncCenter } from '@/components/SyncCenter';
 import { REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET, WorkExecutionRunner } from '@/components/WorkExecutionRunner';
@@ -21,13 +22,28 @@ const ids = {
 };
 const work: CachedAssignedWork = { ...ids, authzVersion: 7, meterExpectedVersion: 2, baseVersion: '7', title: 'Assigned work', assetName: 'Pump', updatedAt: '2026-08-05T00:00:00.000Z' };
 const evidence: EvidenceRecord = {
-  companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId, workOrderId: ids.workOrderId,
+  companyId: ids.companyId, principalId: ids.principalId, authzVersion: work.authzVersion,
+  facilityId: ids.facilityId, workOrderId: ids.workOrderId,
   localId: ids.localId, clientEvidenceId: ids.localId, idempotencyKey: ids.localId,
   opaqueFileName: `${ids.localId}.bin`, mimeType: 'image/jpeg', plaintextSha256: 'a'.repeat(64),
   plaintextByteSize: 100, ciphertextByteSize: 128, state: 'READY', createdAt: '2026-08-05T00:00:00.000Z',
 };
 
 beforeEach(async () => { await i18n.changeLanguage('en'); });
+
+test('signature capture requires a drawn stroke and exposes clear and protected-use controls', async () => {
+  const onUseSignature = jest.fn(async () => undefined);
+  const view = render(<EvidenceSignature onCancel={jest.fn()} onUseSignature={onUseSignature} />);
+  expect(view.getByTestId('signature-use')).toBeDisabled();
+  fireEvent(view.getByTestId('signature-pad'), 'touchStart', { nativeEvent: { locationX: 10, locationY: 20 } });
+  fireEvent(view.getByTestId('signature-pad'), 'touchMove', { nativeEvent: { locationX: 40, locationY: 60 } });
+  fireEvent(view.getByTestId('signature-pad'), 'touchEnd', { nativeEvent: { locationX: 40, locationY: 60 } });
+  expect(view.getByTestId('signature-use')).toBeEnabled();
+  fireEvent.press(view.getByTestId('signature-use'));
+  await waitFor(() => expect(onUseSignature).toHaveBeenCalledTimes(1));
+  fireEvent.press(view.getByTestId('signature-clear'));
+  expect(view.getByTestId('signature-use')).toBeDisabled();
+});
 
 test('secure unlock gate renders protected children only after an awaited vault session and requires a fresh unlock after revoke', async () => {
   let release!: (value: PrincipalVaultSession) => void;
@@ -397,7 +413,7 @@ test('normalizes a locale decimal comma before persisting inventory consumption'
   await waitFor(() => expect(drafts.at(-1)?.inventoryConsumptions[0]?.quantity).toBe('1.5'));
 });
 
-test('replacing READY evidence persists the new reference before discarding the old ciphertext', async () => {
+test('appends multiple READY evidence items and discards only an explicitly removed ciphertext', async () => {
   const oldEvidence = evidence;
   const replacement = {
     ...evidence,
@@ -410,9 +426,9 @@ test('replacing READY evidence persists the new reference before discarding the 
   const view = render(<WorkExecutionRunner
     cachedWork={work}
     onCaptureCleanupFailure={jest.fn()}
-    initialDraft={{ ...startForTest(), evidence: oldEvidence }}
+    initialDraft={{ ...startForTest(), evidenceItems: [oldEvidence] }}
     onDiscardEvidence={async (record) => { events.push(`discard:${record.localId}`); }}
-    onDraftChange={async (draft) => { events.push(`persist:${draft.evidence?.localId}`); }}
+    onDraftChange={async (draft) => { events.push(`persist:${draft.evidenceItems.map((item) => item.localId).join(',')}`); }}
     onProtectPhoto={async () => replacement}
     onQueue={jest.fn()}
     role="TECHNICIAN"
@@ -423,9 +439,45 @@ test('replacing READY evidence persists the new reference before discarding the 
   await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
   await act(async () => { fireEvent.press(view.getByTestId('camera-use-photo')); });
   expect(events).toEqual([
+    `persist:${oldEvidence.localId},${replacement.localId}`,
+  ]);
+  expect(view.getAllByTestId(/evidence-item-/)).toHaveLength(2);
+  fireEvent.press(view.getByTestId('remove-evidence-0'));
+  await waitFor(() => expect(events).toEqual([
+    `persist:${oldEvidence.localId},${replacement.localId}`,
     `persist:${replacement.localId}`,
     `discard:${oldEvidence.localId}`,
-  ]);
+  ]));
+});
+
+test('adds a PDF document through the owned protection callback without replacing photo evidence', async () => {
+  const documentEvidence: EvidenceRecord = {
+    ...evidence,
+    localId: '00000000-0000-4000-8000-000000000098',
+    clientEvidenceId: '00000000-0000-4000-8000-000000000098',
+    idempotencyKey: '00000000-0000-4000-8000-000000000098',
+    opaqueFileName: '00000000-0000-4000-8000-000000000098.bin',
+    kind: 'FILE',
+    mimeType: 'application/pdf',
+    displayName: 'manual.pdf',
+    protectionVersion: 2,
+    metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM',
+  };
+  const persisted: WorkExecutionDraft[] = [];
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...startForTest(), evidenceItems: [evidence] }}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={(draft) => { persisted.push(draft); }}
+    onProtectDocument={async () => documentEvidence}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+  fireEvent.press(view.getByTestId('add-document-evidence'));
+  await waitFor(() => expect(persisted.at(-1)?.evidenceItems).toEqual([evidence, documentEvidence]));
+  expect(view.getByText('manual.pdf')).toBeOnTheScreen();
 });
 
 test('viewer mutation is disabled and receipt truth never equates accepted with applied', () => {
@@ -508,9 +560,10 @@ function startForTest(): WorkExecutionDraft {
     ...work,
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })) as WorkExecutionDraft['checklist'],
     meter: { partId: work.meteredPartId!, expectedVersion: work.meterExpectedVersion!, value: '' },
-    comment: '', captureTimeEntry: false, inventoryConsumptions: [], evidence: null,
+    comment: '', captureTimeEntry: false, inventoryConsumptions: [], evidenceItems: [],
     startedAt: '2026-08-05T00:00:00.000Z', activeSegmentStartedAt: '2026-08-05T00:00:00.000Z', pausedAt: null, elapsedSeconds: 0, status: 'LOCAL_DRAFT', batchId: null,
     submissionOperationIds: null, submissionBatchIds: null, submissionStage: null, remoteAttachmentId: null,
+    remoteAttachmentIds: null,
     correctionForOpId: null, updatedAt: '2026-08-05T00:00:00.000Z',
   };
 }

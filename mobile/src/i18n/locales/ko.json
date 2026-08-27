@@ -200,6 +200,21 @@
       "add": "사진 증거 추가",
       "protected": "사진이 암호화되어 이 기기에 저장되었습니다."
     },
+    "evidence": {
+      "title": "증빙",
+      "count": "증빙 {{maximum}}개 중 {{count}}개",
+      "addDocument": "PDF 문서 추가",
+      "addSignature": "서명 추가",
+      "protected": "증빙이 암호화되어 이 기기에 저장되었습니다.",
+      "remove": "제거",
+      "signatureTitle": "서명 받기",
+      "signatureDescription": "상자 안에 서명하세요. 서명은 이 작업 초안과 함께 암호화됩니다.",
+      "signaturePadLabel": "서명 그리기 영역",
+      "useSignature": "서명 사용",
+      "clearSignature": "서명 지우기",
+      "signatureFailed": "서명을 보호하지 못했습니다. 다시 시도하세요.",
+      "kind": { "PHOTO": "사진", "FILE": "PDF 문서", "SIGNATURE": "서명" }
+    },
     "denied": {
       "VIEWER": "뷰어는 읽기 전용입니다. 오프라인 변경이 생성되지 않았습니다.",
       "REQUESTER": "요청자는 자신의 요청만 처리할 수 있습니다."

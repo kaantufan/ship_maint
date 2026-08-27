@@ -200,6 +200,21 @@
       "add": "添加照片证据",
       "protected": "照片已加密并保存到此设备。"
     },
+    "evidence": {
+      "title": "证据",
+      "count": "已添加 {{count}} / {{maximum}} 项证据",
+      "addDocument": "添加 PDF 文档",
+      "addSignature": "添加签名",
+      "protected": "证据已加密并保存到此设备。",
+      "remove": "移除",
+      "signatureTitle": "采集签名",
+      "signatureDescription": "请在框内签名。签名将与此工作草稿一起加密保存。",
+      "signaturePadLabel": "签名绘制区域",
+      "useSignature": "使用签名",
+      "clearSignature": "清除签名",
+      "signatureFailed": "无法保护签名，请重试。",
+      "kind": { "PHOTO": "照片", "FILE": "PDF 文档", "SIGNATURE": "签名" }
+    },
     "denied": {
       "VIEWER": "查看者为只读权限，未创建离线更改。",
       "REQUESTER": "申请者仅能处理自己的申请。"

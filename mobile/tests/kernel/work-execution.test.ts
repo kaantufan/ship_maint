@@ -11,7 +11,7 @@ import {
   type CachedAssignedWork,
   type WorkExecutionDraft,
 } from '@/features/work-execution';
-import { parseAttachmentCompletionReceipt } from '@/evidence/upload';
+import { isAvailableAttachmentReceipt, parseAttachmentCompletionReceipt } from '@/evidence/upload';
 import { TrustedClock } from '@/sync/trustedClock';
 
 class WorkDatabase implements SqlDatabase {
@@ -28,6 +28,7 @@ class WorkDatabase implements SqlDatabase {
       attachmentId: ids.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
     } }),
   };
+  durableEvidenceByLocalId = new Map<string, { server_id: string | null; sync_state: string; payload_json: string }>();
   private deferredRun: {
     pattern: RegExp;
     started: () => void;
@@ -69,7 +70,9 @@ class WorkDatabase implements SqlDatabase {
     return { changes: 1, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {
-    if (sql.includes('FROM evidence_metadata')) return this.durableEvidence as T;
+    if (sql.includes('FROM evidence_metadata')) {
+      return (this.durableEvidenceByLocalId.get(params.at(-1)) ?? this.durableEvidence) as T;
+    }
     if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
     if (sql.includes('FROM work_submission_stage')) {
       return (this.stages.get(params[5]) ?? null) as T | null;
@@ -256,6 +259,82 @@ describe('P0 work execution adapter', () => {
     const completion = batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT');
     expect(completion).toMatchObject({ baseVersion: '8', payload: { expectedVersion: 8 } });
     expect(completion.payload.actualHours).toBeCloseTo(2 / 60);
+  });
+
+  it('migrates legacy single evidence and seals one descriptor operation per typed evidence item', async () => {
+    const database = new WorkDatabase();
+    const fileEvidence = {
+      ...evidence,
+      localId: '00000000-0000-4000-8000-000000000081',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000081',
+      idempotencyKey: '00000000-0000-4000-8000-000000000081',
+      opaqueFileName: '00000000-0000-4000-8000-000000000081.bin',
+      kind: 'FILE' as const,
+      mimeType: 'application/pdf' as const,
+      displayName: 'manual.pdf',
+      protectionVersion: 2 as const,
+      metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM' as const,
+    };
+    const signatureEvidence = {
+      ...evidence,
+      localId: '00000000-0000-4000-8000-000000000082',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000082',
+      idempotencyKey: '00000000-0000-4000-8000-000000000082',
+      opaqueFileName: '00000000-0000-4000-8000-000000000082.bin',
+      kind: 'SIGNATURE' as const,
+      mimeType: 'image/png' as const,
+      displayName: 'signature.png',
+      protectionVersion: 2 as const,
+      metadataProtection: 'SIGNATURE_PNG_ANCILLARY_STRIPPED' as const,
+    };
+    const attachmentIds = [ids.attachmentId,
+      '00000000-0000-4000-8000-000000000083',
+      '00000000-0000-4000-8000-000000000084'] as const;
+    const evidenceItems = [evidence, fileEvidence, signatureEvidence] as const;
+    const receipts = evidenceItems.map((item, index) => parseAttachmentCompletionReceipt({
+      attachmentId: attachmentIds[index]!, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+    }));
+    const availableReceipts = receipts.filter(isAvailableAttachmentReceipt);
+    expect(availableReceipts).toHaveLength(evidenceItems.length);
+    evidenceItems.forEach((item, index) => {
+      database.durableEvidenceByLocalId.set(item.localId, {
+        server_id: attachmentIds[index]!,
+        sync_state: 'REMOTE_AVAILABLE',
+        payload_json: JSON.stringify({ ...item, attachmentReceipt: receipts[index] }),
+      });
+    });
+
+    const pending = await queueWorkDraftOffline(database, {
+      ...completeDraft(),
+      evidence: null,
+      evidenceItems,
+    });
+    const submissionContext = context(database);
+    let current = await sealQueuedWorkForSync(submissionContext, pending, availableReceipts);
+    while (current.status !== 'APPLIED') {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const finalBatch = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]))
+      .at(-1);
+    const descriptors = finalBatch.operations.filter((entry: any) => entry.operationType === 'EVIDENCE_DESCRIPTOR_APPEND');
+    expect(descriptors.map((entry: any) => entry.payload.attachmentId).sort()).toEqual([...attachmentIds].sort());
+    expect(finalBatch.operations.at(-1).dependencyIds.sort()).toEqual(descriptors.map((entry: any) => entry.opId).sort());
+    expect(current.remoteAttachmentIds).toEqual(evidenceItems.map((item, index) => ({
+      evidenceLocalId: item.localId,
+      attachmentId: attachmentIds[index],
+    })));
+
+    database.storedPayload = JSON.stringify({ ...completeDraft(), evidenceItems: undefined });
+    const migrated = await restoreWorkDraft({ database, ...ids });
+    expect(migrated?.evidenceItems).toHaveLength(1);
+    expect(migrated?.evidenceItems[0]).toMatchObject({
+      localId: evidence.localId,
+      mimeType: 'image/jpeg',
+      state: 'READY',
+    });
+    expect(migrated?.evidence).toBeUndefined();
   });
 
   it('fails before persistence when a cached work order carries a non-numeric base version', async () => {

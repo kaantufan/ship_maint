@@ -560,7 +560,8 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         this.additionalWorkRows.set(localId, next);
       }
     }
-    if (sql.includes("evidence_upload_attempt SET state='RETRYABLE'")) {
+    if (sql.includes("evidence_upload_attempt_v12 SET state='RETRYABLE'")
+      || sql.includes("evidence_upload_attempt SET state='RETRYABLE'")) {
       this.evidenceRetryState = 'RETRYABLE';
       this.evidenceRetryAt = params[0];
     }
@@ -733,6 +734,7 @@ function pendingEvidenceDraft(): WorkExecutionDraft {
     evidence: {
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
       workOrderId: localId,
       localId: '00000000-0000-4000-8000-000000000023',
@@ -1927,7 +1929,7 @@ describe('production mobile runtime cold start', () => {
 
     expect(runtime.getSnapshot()).toMatchObject({
       writeAuthority: 'FROZEN',
-      draft: { status: 'PENDING_EVIDENCE', evidence: { localId: draft.evidence!.localId } },
+      draft: { status: 'PENDING_EVIDENCE', evidenceItems: [{ localId: draft.evidence!.localId }] },
     });
     expect(database.evidenceRetryState).toBeNull();
     expect(database.workStageState).toBe('SEALED');
@@ -2965,6 +2967,44 @@ describe('production mobile runtime cold start', () => {
       logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
     });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_CORRUPT_NATIVE_STATE');
+  });
+
+  it('requires a fresh single-flight plaintext sweep before clearing a later logout fence', async () => {
+    let cleanupFails = false;
+    const sweepEvidencePlaintext = jest.fn(async () => {
+      if (cleanupFails) throw new Error('private later plaintext path');
+    });
+    const nativeFence = logoutIntentFenceFixture();
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      logoutIntentFence: nativeFence,
+      sweepEvidencePlaintext,
+    } as never);
+
+    await runtime.start();
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(1);
+    armScopedLogoutRuntime(runtime);
+    cleanupFails = true;
+
+    await runtime.logout();
+
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(2);
+    expect(nativeFence.clear).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNING_OUT',
+      writeAuthority: 'FROZEN',
+      errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED',
+    });
+    cleanupFails = false;
+    const firstRetry = runtime.retryLogoutRecovery();
+    const concurrentRetry = runtime.retryLogoutRecovery();
+    expect(concurrentRetry).toBe(firstRetry);
+    await Promise.all([firstRetry, concurrentRetry]);
+
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(3);
+    expect(nativeFence.clear).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('private later plaintext path');
   });
 
   it('keeps pending logout recovery fenced until evidence plaintext cleanup is confirmed', async () => {
@@ -4748,6 +4788,50 @@ describe('production mobile runtime cold start', () => {
     },
   );
 
+  it('uploads every typed evidence item before publishing a terminal item result', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const legacy = pendingEvidenceDraft();
+    const photo = legacy.evidence!;
+    const fileLocalId = '00000000-0000-4000-8000-000000000028';
+    const file = {
+      ...photo,
+      localId: fileLocalId,
+      clientEvidenceId: fileLocalId,
+      idempotencyKey: fileLocalId,
+      opaqueFileName: `${fileLocalId}.bin`,
+      kind: 'FILE' as const,
+      mimeType: 'application/pdf' as const,
+      displayName: 'manual.pdf',
+      protectionVersion: 2 as const,
+      metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM' as const,
+    };
+    const draft: WorkExecutionDraft = { ...legacy, evidence: null, evidenceItems: [photo, file] };
+    await persistWorkDraft(database, draft);
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, draft);
+    jest.mocked(evidenceRuntime.readProtectedEvidence).mockResolvedValue(new Uint8Array([1, 2, 3, 4]));
+    jest.mocked(evidenceRuntime.uploadSanitizedEvidence)
+      .mockResolvedValueOnce(evidenceRuntime.parseAttachmentCompletionReceipt({
+        attachmentId: '00000000-0000-4000-8000-000000000029',
+        state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+      }) as never)
+      .mockResolvedValueOnce({
+        attachmentId: '00000000-0000-4000-8000-000000000030',
+        state: 'REJECTED', scannerStatus: 'MALICIOUS', available: false,
+      });
+
+    await (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+
+    expect(evidenceRuntime.readProtectedEvidence).toHaveBeenCalledTimes(2);
+    expect(jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mock.calls.map(([input]) => input.evidence.localId))
+      .toEqual([photo.localId, file.localId]);
+    expect(runtime.getSnapshot()).toMatchObject({ draft: { status: 'REJECTED' }, errorCode: 'ATTACHMENT_REJECTED' });
+    jest.resetAllMocks();
+  });
+
   it('resumes every scoped durable evidence draft without publishing a sibling terminal error over the selection', async () => {
     const database = new RuntimeEvidenceDatabase();
     const selected = pendingEvidenceDraft();
@@ -4815,6 +4899,67 @@ describe('production mobile runtime cold start', () => {
 
       expect(evidenceRuntime.uploadSanitizedEvidence).toHaveBeenCalledTimes(2);
       expect(runtime.getSnapshot()).toMatchObject({
+        selectedWorkLocalId: selected.localId,
+        draft: { localId: selected.localId, status: 'REJECTED' },
+        errorCode: 'ATTACHMENT_REJECTED',
+      });
+      await expect(restoreWorkDraft({
+        database, companyId: ids.companyId, principalId: ids.principalId,
+        authzVersion: ids.authzVersion, facilityId: ids.facilityId, localId: sibling.localId,
+      })).resolves.toMatchObject({ localId: sibling.localId, status: 'QUARANTINED' });
+    } finally {
+      jest.resetAllMocks();
+    }
+  });
+
+  it('quarantines a corrupt sibling evidence draft without revoking the selected work runtime', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const selected = pendingEvidenceDraft();
+    const siblingLocalId = '00000000-0000-4000-8000-000000000035';
+    const siblingEvidenceId = '00000000-0000-4000-8000-000000000036';
+    const sibling: WorkExecutionDraft = {
+      ...selected,
+      localId: siblingLocalId,
+      workOrderId: siblingLocalId,
+      title: 'Corrupt sibling evidence work',
+      evidence: {
+        ...selected.evidence!,
+        workOrderId: siblingLocalId,
+        localId: siblingEvidenceId,
+        clientEvidenceId: siblingEvidenceId,
+        idempotencyKey: siblingEvidenceId,
+        opaqueFileName: `${siblingEvidenceId}.bin`,
+      },
+    };
+    await persistWorkDraft(database, selected);
+    await persistWorkDraft(database, sibling);
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, selected);
+    Object.assign(runtime as unknown as { snapshot: Record<string, unknown> }, {
+      snapshot: { ...runtime.getSnapshot(), workItems: [selected, sibling] },
+    });
+    jest.mocked(evidenceRuntime.readProtectedEvidence)
+      .mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockImplementation(async (input) => {
+      if (input.evidence.localId === siblingEvidenceId) {
+        throw new Error('ATTACHMENT_MULTIPART_MANIFEST_INVALID');
+      }
+      return {
+        attachmentId: '00000000-0000-4000-8000-000000000037',
+        state: 'REJECTED',
+        scannerStatus: 'MALICIOUS',
+        available: false,
+      };
+    });
+
+    try {
+      await (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
         selectedWorkLocalId: selected.localId,
         draft: { localId: selected.localId, status: 'REJECTED' },
         errorCode: 'ATTACHMENT_REJECTED',
@@ -5200,7 +5345,7 @@ describe('production mobile runtime cold start', () => {
       const draft = pendingEvidenceDraft();
       database.workPayload = JSON.stringify(draft);
       database.workSyncState = 'PENDING_EVIDENCE';
-      const gate = database.deferNextRun(/evidence_upload_attempt SET state='RETRYABLE'/);
+      const gate = database.deferNextRun(/evidence_upload_attempt(?:_v12)? SET state='RETRYABLE'/);
       jest.mocked(evidenceRuntime.readProtectedEvidence).mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
       jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockRejectedValue(new MobileTransportError());
       const runtime = new ProductionMobileRuntime({
@@ -5254,9 +5399,7 @@ describe('production mobile runtime cold start', () => {
       });
 
       gate.release();
-      await expect(observedUpload).resolves.toEqual(expect.objectContaining({
-        message: 'MOBILE_RUNTIME_GENERATION_STALE',
-      }));
+      await expect(observedUpload).resolves.toBeUndefined();
       await Promise.resolve();
       expect(database.evidenceRetryState).toBeNull();
       expect(database.evidenceRetryAt).toBeNull();
@@ -5441,6 +5584,7 @@ describe('production mobile runtime cold start', () => {
       localId: localB,
       workOrderId: localB,
       title: 'Newer work B',
+      evidence: draftA.evidence ? { ...draftA.evidence, workOrderId: localB } : null,
       updatedAt: '2026-08-05T00:00:01.000Z',
     };
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);

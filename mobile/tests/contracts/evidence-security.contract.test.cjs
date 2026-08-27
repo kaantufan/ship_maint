@@ -59,7 +59,10 @@ test('does not claim a server queue before evidence is remotely available', () =
   assert.match(source, /status: 'PENDING_EVIDENCE'/);
   assert.match(source, /draft\.status !== 'PENDING_EVIDENCE'/);
   assert.match(source, /sealQueuedBatch/);
-  assert.match(source, /isAvailableAttachmentReceipt\(availableAttachment\)/);
+  assert.match(source, /availableAttachments\.length !== evidenceItems\.length/);
+  assert.match(source, /availableAttachments\.some\(\(receipt\) => !isAvailableAttachmentReceipt\(receipt\)\)/);
+  assert.match(source, /attachmentBindings = evidenceItems\.map/);
+  assert.match(source, /EVIDENCE_DESCRIPTOR_APPEND/);
   assert.match(upload, /AvailableAttachmentReceipt/);
   assert.match(upload, /ATTACHMENT_RECEIPT_PERSISTENCE_FAILED/);
   assert.match(upload, /receipt\.state === 'AVAILABLE'/);

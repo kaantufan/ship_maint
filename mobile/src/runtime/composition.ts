@@ -20,6 +20,9 @@ import {
   nativeEvidenceFiles,
   nativeEvidenceKeys,
   protectCapturedEvidence,
+  protectOwnedEvidence,
+  pickOwnedPdfDocument,
+  captureOwnedSignaturePng,
   readProtectedEvidence,
   reencodeCapturedJpeg,
   uploadSanitizedEvidence,
@@ -41,6 +44,7 @@ import {
   restoreWorkDraft,
   sealQueuedWorkForSync,
   canExecuteAssignedWork,
+  workDraftEvidenceItems,
   type CachedAssignedWork,
   type WorkExecutionDraft,
   type WorkExecutionRole,
@@ -1187,7 +1191,8 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
-  private ensureEvidencePlaintextCleanup(): Promise<void> {
+  private ensureEvidencePlaintextCleanup(forceFresh = false): Promise<void> {
+    if (forceFresh) this.evidencePlaintextCleanupConfirmed = false;
     if (this.evidencePlaintextCleanupConfirmed) return Promise.resolve();
     if (this.evidencePlaintextCleanupFlight) return this.evidencePlaintextCleanupFlight;
     let tracked!: Promise<void>;
@@ -2960,6 +2965,74 @@ export class ProductionMobileRuntime {
       scope: {
         companyId: bootstrap.principal.companyId,
         principalId: bootstrap.principal.principalId,
+        authzVersion: bootstrap.principal.authzVersion,
+        facilityId,
+        workOrderId,
+      },
+    });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    return record;
+  }
+
+  async protectDocument(workOrderId: string, facilityId: string): Promise<EvidenceRecord | null> {
+    if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+    const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
+      companyId: this.bootstrap.principal.companyId,
+      principalId: this.bootstrap.principal.principalId,
+      facilityId,
+    });
+    const document = await pickOwnedPdfDocument();
+    if (!document) return null;
+    const record = await protectOwnedEvidence({
+      database: vault.database,
+      files: nativeEvidenceFiles,
+      keys: this.evidenceKeys,
+      crypto: nativeEvidenceCrypto,
+      sourceUri: document.ownedUri,
+      kind: 'FILE',
+      mimeType: document.mimeType,
+      displayName: document.displayName,
+      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
+      scope: {
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        authzVersion: bootstrap.principal.authzVersion,
+        facilityId,
+        workOrderId,
+      },
+    });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    return record;
+  }
+
+  async protectSignature(
+    target: Parameters<typeof captureOwnedSignaturePng>[0],
+    workOrderId: string,
+    facilityId: string,
+  ): Promise<EvidenceRecord> {
+    if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+    const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
+      companyId: this.bootstrap.principal.companyId,
+      principalId: this.bootstrap.principal.principalId,
+      facilityId,
+    });
+    const sourceUri = await captureOwnedSignaturePng(target);
+    const record = await protectOwnedEvidence({
+      database: vault.database,
+      files: nativeEvidenceFiles,
+      keys: this.evidenceKeys,
+      crypto: nativeEvidenceCrypto,
+      sourceUri,
+      kind: 'SIGNATURE',
+      mimeType: 'image/png',
+      displayName: 'signature.png',
+      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
+      scope: {
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        authzVersion: bootstrap.principal.authzVersion,
         facilityId,
         workOrderId,
       },
@@ -3076,7 +3149,12 @@ export class ProductionMobileRuntime {
     this.evidenceRetryTimers.clear();
   }
 
-  private scheduleEvidenceRetry(key: string, vault: PrincipalVaultSession, retryAt: number): void {
+  private scheduleEvidenceRetry(
+    key: string,
+    vault: PrincipalVaultSession,
+    retryAt: number,
+    draft: WorkExecutionDraft,
+  ): void {
     if (this.logoutFenced) return;
     const generation = this.runtimeGeneration;
     const session = this.session;
@@ -3087,11 +3165,42 @@ export class ProductionMobileRuntime {
       this.evidenceRetryTimers.delete(key);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)
         || !this.snapshot.online || this.snapshot.writeAuthority !== 'FULL') return;
-      void this.resumePendingEvidence().catch((error) => {
-        this.publish({ errorCode: errorCode(error) });
-      });
+      void this.resumePendingEvidenceDraft(draft).catch((error) => this.quarantineFailedEvidenceDraft(draft, error));
     }, delay);
     this.evidenceRetryTimers.set(key, timer);
+  }
+
+  private async quarantineFailedEvidenceDraft(draft: WorkExecutionDraft, _error: unknown): Promise<void> {
+    let mutation: ReturnType<ProductionMobileRuntime['assertWorkMutationAuthorized']>;
+    try {
+      mutation = this.assertWorkMutationAuthorized(draft);
+    } catch {
+      return;
+    }
+    const { vault, generation, session } = mutation;
+    const terminal: WorkExecutionDraft = {
+      ...draft,
+      status: 'QUARANTINED',
+      updatedAt: new Date(this.wallNow()).toISOString(),
+    };
+    try {
+      await persistWorkDraft(
+        vault.database,
+        terminal,
+        () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          && this.snapshot.writeAuthority === 'FULL',
+      );
+    } catch {
+      if (this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.isSelectedWorkScopeCurrent(draft)) {
+        this.publish({ errorCode: 'WORK_EVIDENCE_QUARANTINE_FAILED' });
+      }
+      return;
+    }
+    if (this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.isSelectedWorkScopeCurrent(draft)) {
+      this.publish({ draft: terminal, errorCode: 'WORK_EVIDENCE_INVALID' });
+    }
   }
 
   private async resumePendingEvidence(): Promise<void> {
@@ -3110,12 +3219,19 @@ export class ProductionMobileRuntime {
     });
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     await Promise.all(drafts
-      .filter((draft) => draft.status === 'PENDING_EVIDENCE' && draft.evidence)
-      .map((draft) => this.resumePendingEvidenceDraft(draft)));
+      .filter((draft) => draft.status === 'PENDING_EVIDENCE' && workDraftEvidenceItems(draft).length > 0)
+      .map(async (draft) => {
+        try {
+          await this.resumePendingEvidenceDraft(draft);
+        } catch (error) {
+          await this.quarantineFailedEvidenceDraft(draft, error);
+        }
+      }));
   }
 
   private async resumePendingEvidenceDraft(draft: WorkExecutionDraft): Promise<void> {
-    if (this.logoutFenced || draft.status !== 'PENDING_EVIDENCE' || !draft.evidence || !this.vault || !this.api
+    const evidenceItems = workDraftEvidenceItems(draft);
+    if (this.logoutFenced || draft.status !== 'PENDING_EVIDENCE' || evidenceItems.length < 1 || !this.vault || !this.api
       || !this.bootstrap || !this.authorization || !this.signer) return;
     const mutation = this.assertWorkMutationAuthorized(draft);
     const { vault, generation, session } = mutation;
@@ -3125,62 +3241,67 @@ export class ProductionMobileRuntime {
     const signer = this.signer;
     const syncEngine = this.syncEngine;
     const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
-    const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence);
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-    if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
-      this.scheduleEvidenceRetry(key, vault, durableRetryAt);
-      return;
+    for (const evidence of evidenceItems) {
+      const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
+        this.scheduleEvidenceRetry(key, vault, durableRetryAt, draft);
+        return;
+      }
     }
     const existing = this.uploadFlights.get(key);
     if (existing) return existing;
+    let activeEvidence = evidenceItems[0]!;
     const flight = (async () => {
-      const plaintext = await readProtectedEvidence({
-        database: vault.database,
-        files: nativeEvidenceFiles,
-        keys: this.evidenceKeys,
-        crypto: nativeEvidenceCrypto,
-        scope: draft.evidence!,
-        record: draft.evidence!,
-      });
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      const receipt = await uploadSanitizedEvidence({
-        transport: (this.dependencies.createAttachmentTransport ?? ((client) => new HttpAttachmentTransport(client)))(api),
-        request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence: draft.evidence! }),
-        plaintext,
-        database: vault.database,
-        evidence: draft.evidence!,
-        maxStatusPolls: 5,
-        waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
-        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
-          && this.snapshot.writeAuthority === 'FULL',
-      });
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      if (!isAvailableAttachmentReceipt(receipt)) {
-        if (receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
-          const terminal: WorkExecutionDraft = {
-            ...draft,
-            status: receipt.state,
-            updatedAt: new Date(this.wallNow()).toISOString(),
-          };
-          await persistWorkDraft(
-            vault.database,
-            terminal,
-            () => this.isRuntimeGenerationCurrent(generation, vault, session)
-              && this.snapshot.writeAuthority === 'FULL',
-          );
-          if (this.isRuntimeGenerationCurrent(generation, vault, session)
-            && this.isSelectedWorkScopeCurrent(draft)) {
-            this.publish({
-              draft: terminal,
-              errorCode: `ATTACHMENT_${receipt.state}`,
-            });
+      const receipts = [];
+      for (const evidence of evidenceItems) {
+        activeEvidence = evidence;
+        const plaintext = await readProtectedEvidence({
+          database: vault.database,
+          files: nativeEvidenceFiles,
+          keys: this.evidenceKeys,
+          crypto: nativeEvidenceCrypto,
+          scope: evidence,
+          record: evidence,
+        });
+        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+        const receipt = await uploadSanitizedEvidence({
+          transport: (this.dependencies.createAttachmentTransport ?? ((client) => new HttpAttachmentTransport(client)))(api),
+          request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
+          plaintext,
+          database: vault.database,
+          evidence,
+          maxStatusPolls: 5,
+          waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
+          isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+            && this.snapshot.writeAuthority === 'FULL',
+        });
+        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+        if (!isAvailableAttachmentReceipt(receipt)) {
+          if (receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
+            const terminal: WorkExecutionDraft = {
+              ...draft,
+              status: receipt.state,
+              updatedAt: new Date(this.wallNow()).toISOString(),
+            };
+            await persistWorkDraft(
+              vault.database,
+              terminal,
+              () => this.isRuntimeGenerationCurrent(generation, vault, session)
+                && this.snapshot.writeAuthority === 'FULL',
+            );
+            if (this.isRuntimeGenerationCurrent(generation, vault, session)
+              && this.isSelectedWorkScopeCurrent(draft)) {
+              this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+            }
+            return;
           }
+          const retryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
+          if (retryAt === null) throw new Error('ATTACHMENT_UPLOAD_RETRY_MISSING');
+          this.scheduleEvidenceRetry(key, vault, retryAt, draft);
           return;
         }
-        const retryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence!);
-        if (retryAt === null) throw new Error('ATTACHMENT_UPLOAD_RETRY_MISSING');
-        this.scheduleEvidenceRetry(key, vault, retryAt);
-        return;
+        receipts.push(receipt);
       }
       const sealed = await sealQueuedWorkForSync({
         database: vault.database,
@@ -3194,7 +3315,7 @@ export class ProductionMobileRuntime {
         role: bootstrap.principal.role as WorkExecutionRole,
         isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
           && this.snapshot.writeAuthority === 'FULL',
-      }, draft, receipt);
+      }, draft, receipts);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
@@ -3207,7 +3328,7 @@ export class ProductionMobileRuntime {
       try {
         retryAt = await scheduleEvidenceUploadRetry({
           database: vault.database,
-          evidence: draft.evidence!,
+          evidence: activeEvidence,
           errorCode: errorCode(error),
           now: () => new Date(this.wallNow()),
           isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
@@ -3217,7 +3338,7 @@ export class ProductionMobileRuntime {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
       }
       if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        this.scheduleEvidenceRetry(key, vault, retryAt);
+        this.scheduleEvidenceRetry(key, vault, retryAt, draft);
         if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
       }
     }).finally(() => { this.uploadFlights.delete(key); });
@@ -3729,7 +3850,7 @@ export class ProductionMobileRuntime {
 
   private async finishLocalLogout(): Promise<void> {
     try {
-      await this.ensureEvidencePlaintextCleanup();
+      await this.ensureEvidencePlaintextCleanup(true);
     } catch {
       this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
       this.publishLogoutDurableFenceRecovery();

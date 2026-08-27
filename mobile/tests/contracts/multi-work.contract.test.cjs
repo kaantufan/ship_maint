@@ -36,7 +36,8 @@ test('work, draft and submission storage is authorization-version scoped and mon
 test('all durable drafts progress independently while only the selected draft is published', () => {
   const runtime = read('src/runtime/composition.ts');
   assert.match(runtime, /loadDurableWorkDrafts/);
-  assert.match(runtime, /\.map\(\(draft\) => this\.resumePendingEvidenceDraft\(draft\)\)/);
+  assert.match(runtime, /\.map\(async \(draft\) => \{[\s\S]*await this\.resumePendingEvidenceDraft\(draft\)[\s\S]*await this\.quarantineFailedEvidenceDraft\(draft, error\)/);
+  assert.match(runtime, /this\.resumePendingEvidenceDraft\(draft\)\.catch\(\(error\) => this\.quarantineFailedEvidenceDraft\(draft, error\)\)/);
   assert.match(runtime, /receiptFlights = new Map<string, Promise<void>>/);
   assert.match(runtime, /isSelectedWorkScopeCurrent/);
   assert.match(runtime, /if \(this\.isSelectedWorkScopeCurrent\(draft\)\) this\.publish/);

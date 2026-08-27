@@ -200,6 +200,21 @@
       "add": "Adicionar evidência fotográfica",
       "protected": "A foto foi criptografada e salva neste dispositivo."
     },
+    "evidence": {
+      "title": "Evidências",
+      "count": "{{count}} de {{maximum}} evidências",
+      "addDocument": "Adicionar documento PDF",
+      "addSignature": "Adicionar assinatura",
+      "protected": "A evidência foi criptografada e salva neste dispositivo.",
+      "remove": "Remover",
+      "signatureTitle": "Capturar assinatura",
+      "signatureDescription": "Assine dentro da caixa. A assinatura permanece criptografada com este rascunho de trabalho.",
+      "signaturePadLabel": "Área de desenho da assinatura",
+      "useSignature": "Usar assinatura",
+      "clearSignature": "Limpar assinatura",
+      "signatureFailed": "Não foi possível proteger a assinatura. Tente novamente.",
+      "kind": { "PHOTO": "Foto", "FILE": "Documento PDF", "SIGNATURE": "Assinatura" }
+    },
     "denied": {
       "VIEWER": "O acesso de visualizador é somente leitura. Nenhuma alteração foi criada.",
       "REQUESTER": "O solicitante está limitado às próprias solicitações."

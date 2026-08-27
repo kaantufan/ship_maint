@@ -1,7 +1,12 @@
 import { MOBILE_MAX_PAYLOAD_BYTES } from '@neryth/shared/mobile';
 import { z } from 'zod';
 import type { SqlDatabase } from '@/db/types';
-import type { CachedAssignedWork, WorkExecutionDraft, WorkExecutionReceiptState } from './types';
+import {
+  workDraftEvidenceItems,
+  type CachedAssignedWork,
+  type WorkExecutionDraft,
+  type WorkExecutionReceiptState,
+} from './types';
 
 const UuidSchema = z.string().uuid();
 const TimestampSchema = z.string().datetime({ offset: true });
@@ -34,13 +39,22 @@ const CachedAssignedWorkSchema = z.object({
 const EvidenceRecordSchema = z.object({
   companyId: UuidSchema,
   principalId: UuidSchema,
+  authzVersion: z.number().int().min(1).max(2_147_483_647),
   facilityId: UuidSchema,
   workOrderId: UuidSchema,
   localId: UuidSchema,
   clientEvidenceId: UuidSchema,
   idempotencyKey: UuidSchema,
   opaqueFileName: z.string().regex(/^[0-9a-f-]{36}\.bin$/i),
-  mimeType: z.literal('image/jpeg'),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'application/pdf']),
+  kind: z.enum(['PHOTO', 'FILE', 'SIGNATURE']).optional(),
+  displayName: z.string().min(1).max(255).optional(),
+  protectionVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  metadataProtection: z.enum([
+    'PHOTO_REENCODED_METADATA_REMOVED',
+    'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM',
+    'SIGNATURE_PNG_ANCILLARY_STRIPPED',
+  ]).optional(),
   plaintextSha256: z.string().regex(/^[a-f0-9]{64}$/),
   plaintextByteSize: z.number().int().positive().max(10 * 1024 * 1024),
   ciphertextByteSize: z.number().int().positive().max((10 * 1024 * 1024) + 64),
@@ -74,7 +88,8 @@ const WorkExecutionDraftSchema = z.object({
     quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/),
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
   }).strict()).max(50).default([]),
-  evidence: EvidenceRecordSchema.nullable(),
+  evidenceItems: z.array(EvidenceRecordSchema).max(10).default([]),
+  evidence: EvidenceRecordSchema.nullable().optional(),
   startedAt: TimestampSchema.nullable(),
   activeSegmentStartedAt: TimestampSchema.nullable(),
   pausedAt: TimestampSchema.nullable(),
@@ -85,8 +100,38 @@ const WorkExecutionDraftSchema = z.object({
   submissionBatchIds: z.array(UuidSchema).max(502).nullable(),
   submissionStage: z.number().int().min(0).max(501).nullable(),
   remoteAttachmentId: UuidSchema.nullable(),
+  remoteAttachmentIds: z.array(z.object({
+    evidenceLocalId: UuidSchema,
+    attachmentId: UuidSchema,
+  }).strict()).max(10).nullable().default(null),
   correctionForOpId: UuidSchema.nullable(),
   updatedAt: TimestampSchema,
+}).strict().superRefine((value, context) => {
+  const evidenceItems = value.evidenceItems.length > 0
+    ? value.evidenceItems
+    : value.evidence ? [value.evidence] : [];
+  if (value.evidence && value.evidenceItems.length > 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Legacy and canonical evidence conflict' });
+  }
+  if (new Set(evidenceItems.map((item) => item.localId)).size !== evidenceItems.length
+    || evidenceItems.some((item) => item.companyId !== value.companyId
+      || item.principalId !== value.principalId
+      || item.authzVersion !== value.authzVersion
+      || item.facilityId !== value.facilityId
+      || item.workOrderId !== value.workOrderId
+      || (item.kind === undefined && item.mimeType !== 'image/jpeg')
+      || (item.kind === 'PHOTO' && item.mimeType !== 'image/jpeg')
+      || (item.kind === 'FILE' && item.mimeType !== 'application/pdf')
+      || (item.kind === 'SIGNATURE' && item.mimeType !== 'image/png'))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Evidence scope or kind mismatch' });
+  }
+  if (value.remoteAttachmentIds
+    && (value.remoteAttachmentIds.length !== evidenceItems.length
+      || new Set(value.remoteAttachmentIds.map((item) => item.evidenceLocalId)).size !== evidenceItems.length
+      || new Set(value.remoteAttachmentIds.map((item) => item.attachmentId)).size !== evidenceItems.length
+      || value.remoteAttachmentIds.some((binding, index) => binding.evidenceLocalId !== evidenceItems[index]?.localId))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Evidence attachment binding mismatch' });
+  }
 });
 
 type ParsedWorkPayload = {
@@ -100,7 +145,19 @@ function parseWorkPayload(payloadJson: string): ParsedWorkPayload | null {
     const decoded: unknown = JSON.parse(payloadJson);
     const draft = WorkExecutionDraftSchema.safeParse(decoded);
     if (draft.success) {
-      const value = draft.data as WorkExecutionDraft;
+      const decodedDraft = draft.data;
+      const evidenceItems = decodedDraft.evidenceItems.length > 0
+        ? decodedDraft.evidenceItems
+        : decodedDraft.evidence ? [decodedDraft.evidence] : [];
+      const { evidence: _legacyEvidence, ...canonical } = decodedDraft;
+      const value = {
+        ...canonical,
+        evidenceItems,
+        remoteAttachmentIds: decodedDraft.remoteAttachmentIds
+          ?? (decodedDraft.remoteAttachmentId && evidenceItems[0]
+            ? [{ evidenceLocalId: evidenceItems[0].localId, attachmentId: decodedDraft.remoteAttachmentId }]
+            : null),
+      } as WorkExecutionDraft;
       return {
         draft: value,
         cached: {
@@ -174,6 +231,11 @@ export async function loadCachedAssignedWork(input: {
 }
 
 async function persistWorkDraftMutation(database: SqlDatabase, draft: WorkExecutionDraft): Promise<void> {
+  const { evidence: _legacyEvidence, ...canonicalDraft } = draft;
+  const canonicalPayload = {
+    ...canonicalDraft,
+    evidenceItems: workDraftEvidenceItems(draft),
+  };
   const persisted = await database.runAsync(
     `INSERT INTO work_item(company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
       tombstone,sync_state,quarantine_reason,payload_json,updated_at)
@@ -185,7 +247,7 @@ async function persistWorkDraftMutation(database: SqlDatabase, draft: WorkExecut
        AND work_item.sync_state NOT IN ('FROZEN','QUARANTINED')`,
     draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, draft.workOrderId,
     draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
-    JSON.stringify(draft), draft.updatedAt,
+    JSON.stringify(canonicalPayload), draft.updatedAt,
   );
   if (persisted.changes !== 1) throw new Error('WORK_DRAFT_PERSISTENCE_BLOCKED');
 }

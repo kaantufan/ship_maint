@@ -200,6 +200,21 @@
       "add": "Add photo evidence",
       "protected": "Photo is encrypted and saved on this device."
     },
+    "evidence": {
+      "title": "Evidence",
+      "count": "{{count}} of {{maximum}} evidence items",
+      "addDocument": "Add PDF document",
+      "addSignature": "Add signature",
+      "protected": "Evidence is encrypted and saved on this device.",
+      "remove": "Remove",
+      "signatureTitle": "Capture signature",
+      "signatureDescription": "Sign inside the box. The signature stays encrypted with this work draft.",
+      "signaturePadLabel": "Signature drawing area",
+      "useSignature": "Use signature",
+      "clearSignature": "Clear signature",
+      "signatureFailed": "The signature could not be protected. Try again.",
+      "kind": { "PHOTO": "Photo", "FILE": "PDF document", "SIGNATURE": "Signature" }
+    },
     "denied": {
       "VIEWER": "Viewer access is read-only. No offline change was created.",
       "REQUESTER": "Requester access is limited to your own requests. Assigned work cannot be changed."

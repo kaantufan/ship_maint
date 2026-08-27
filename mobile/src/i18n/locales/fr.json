@@ -200,6 +200,21 @@
       "add": "Ajouter une preuve photo",
       "protected": "La photo est chiffrée et enregistrée sur cet appareil."
     },
+    "evidence": {
+      "title": "Preuves",
+      "count": "{{count}} preuves sur {{maximum}}",
+      "addDocument": "Ajouter un document PDF",
+      "addSignature": "Ajouter une signature",
+      "protected": "La preuve est chiffrée et enregistrée sur cet appareil.",
+      "remove": "Retirer",
+      "signatureTitle": "Recueillir la signature",
+      "signatureDescription": "Signez dans le cadre. La signature reste chiffrée avec ce brouillon de travail.",
+      "signaturePadLabel": "Zone de dessin de la signature",
+      "useSignature": "Utiliser la signature",
+      "clearSignature": "Effacer la signature",
+      "signatureFailed": "La signature n’a pas pu être protégée. Réessayez.",
+      "kind": { "PHOTO": "Photo", "FILE": "Document PDF", "SIGNATURE": "Signature" }
+    },
     "denied": {
       "VIEWER": "Le rôle lecteur est en lecture seule. Aucun changement hors ligne créé.",
       "REQUESTER": "Le demandeur est limité à ses propres demandes."

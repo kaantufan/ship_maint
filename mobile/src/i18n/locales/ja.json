@@ -200,6 +200,21 @@
       "add": "写真証跡を追加",
       "protected": "写真は暗号化され、この端末に保存されました。"
     },
+    "evidence": {
+      "title": "証拠",
+      "count": "{{maximum}}件中{{count}}件の証拠",
+      "addDocument": "PDF文書を追加",
+      "addSignature": "署名を追加",
+      "protected": "証拠は暗号化され、この端末に保存されました。",
+      "remove": "削除",
+      "signatureTitle": "署名を取得",
+      "signatureDescription": "枠内に署名してください。署名はこの作業下書きとともに暗号化されます。",
+      "signaturePadLabel": "署名入力エリア",
+      "useSignature": "署名を使用",
+      "clearSignature": "署名を消去",
+      "signatureFailed": "署名を保護できませんでした。もう一度お試しください。",
+      "kind": { "PHOTO": "写真", "FILE": "PDF文書", "SIGNATURE": "署名" }
+    },
     "denied": {
       "VIEWER": "閲覧者は読み取り専用です。オフライン変更は作成されません。",
       "REQUESTER": "依頼者は自分の依頼のみ操作できます。"

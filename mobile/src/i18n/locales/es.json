@@ -200,6 +200,21 @@
       "add": "Añadir evidencia fotográfica",
       "protected": "La foto está cifrada y guardada en este dispositivo."
     },
+    "evidence": {
+      "title": "Evidencias",
+      "count": "{{count}} de {{maximum}} evidencias",
+      "addDocument": "Añadir documento PDF",
+      "addSignature": "Añadir firma",
+      "protected": "La evidencia está cifrada y guardada en este dispositivo.",
+      "remove": "Eliminar",
+      "signatureTitle": "Capturar firma",
+      "signatureDescription": "Firma dentro del recuadro. La firma permanece cifrada con este borrador de trabajo.",
+      "signaturePadLabel": "Área de dibujo de la firma",
+      "useSignature": "Usar firma",
+      "clearSignature": "Borrar firma",
+      "signatureFailed": "No se pudo proteger la firma. Inténtalo de nuevo.",
+      "kind": { "PHOTO": "Foto", "FILE": "Documento PDF", "SIGNATURE": "Firma" }
+    },
     "denied": {
       "VIEWER": "El acceso de visor es solo lectura. No se creó ningún cambio.",
       "REQUESTER": "El solicitante solo puede gestionar sus propias solicitudes."

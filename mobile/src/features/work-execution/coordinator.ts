@@ -13,6 +13,7 @@ import {
   canExecuteAssignedWork,
   activeElapsedSecondsAt,
   validateCompletionDraft,
+  workDraftEvidenceItems,
   type WorkExecutionDraft,
   type WorkExecutionRole,
 } from './types';
@@ -58,7 +59,7 @@ async function withCurrentSubmissionTransaction(
 }
 
 function finalOperationCount(draft: WorkExecutionDraft): number {
-  return 2
+  return 1 + workDraftEvidenceItems(draft).length
     + (draft.meter ? 1 : 0)
     + (draft.captureTimeEntry && draft.elapsedSeconds > 0 ? 1 : 0)
     + (draft.comment.trim() ? 1 : 0)
@@ -147,6 +148,7 @@ export async function queueWorkDraftOffline(
   const queuedAt = now.toISOString();
   const completed: WorkExecutionDraft = {
     ...draft,
+    evidenceItems: workDraftEvidenceItems(draft),
     activeSegmentStartedAt: null,
     elapsedSeconds: activeElapsedSecondsAt(draft, queuedAt),
     updatedAt: queuedAt,
@@ -158,7 +160,7 @@ export async function queueWorkDraftOffline(
   if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
   const queued: WorkExecutionDraft = {
     ...completed, batchId: null, submissionOperationIds: operationIds,
-    submissionBatchIds: [], submissionStage: 0, remoteAttachmentId: null,
+    submissionBatchIds: [], submissionStage: 0, remoteAttachmentId: null, remoteAttachmentIds: null,
     status: 'PENDING_EVIDENCE',
   };
   await database.withExclusiveTransactionAsync(async (transaction) => {
@@ -175,7 +177,7 @@ export async function queueWorkDraftOffline(
 export async function sealQueuedWorkForSync(
   context: WorkSubmissionContext,
   draft: WorkExecutionDraft,
-  availableAttachment: AvailableAttachmentReceipt,
+  availableAttachment: AvailableAttachmentReceipt | readonly AvailableAttachmentReceipt[],
 ): Promise<WorkExecutionDraft> {
   assertRuntimeCurrent(context);
   if (!canExecuteAssignedWork(context.role)) throw new Error('WORK_EXECUTION_FORBIDDEN');
@@ -187,48 +189,60 @@ export async function sealQueuedWorkForSync(
     throw new Error('WORK_EXECUTION_SCOPE_MISMATCH');
   }
   if (draft.status !== 'PENDING_EVIDENCE' || draft.batchId) throw new Error('WORK_DRAFT_NOT_READY_TO_SEAL');
-  if (!isAvailableAttachmentReceipt(availableAttachment)) throw new Error('WORK_ATTACHMENT_NOT_AVAILABLE');
-  const availableAttachmentId = availableAttachment.attachmentId;
   validateCompletionDraft(draft);
-  if (!draft.evidence) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
-  const durableEvidence = await context.database.getFirstAsync<{
-    server_id: string | null;
-    sync_state: string;
-    payload_json: string;
-  }>(
-    `SELECT server_id,sync_state,payload_json FROM evidence_metadata
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
-    draft.companyId, draft.principalId, draft.facilityId, draft.evidence.localId,
-  );
-  assertRuntimeCurrent(context);
-  let durableReceipt: ReturnType<typeof parseAttachmentCompletionReceipt> | null = null;
-  let durablePayloadScopeMatches = false;
-  try {
-    const payload = JSON.parse(durableEvidence?.payload_json ?? '{}') as {
-      attachmentReceipt?: unknown;
-      companyId?: unknown;
-      principalId?: unknown;
-      facilityId?: unknown;
-      workOrderId?: unknown;
-      localId?: unknown;
-    };
-    durableReceipt = parseAttachmentCompletionReceipt(payload.attachmentReceipt);
-    durablePayloadScopeMatches = payload.companyId === draft.companyId
-      && payload.principalId === draft.principalId
-      && payload.facilityId === draft.facilityId
-      && payload.workOrderId === draft.workOrderId
-      && payload.localId === draft.evidence.localId;
-  } catch {
-    durableReceipt = null;
+  const evidenceItems = workDraftEvidenceItems(draft);
+  const availableAttachments = Array.isArray(availableAttachment)
+    ? [...availableAttachment]
+    : [availableAttachment];
+  if (availableAttachments.length !== evidenceItems.length
+    || availableAttachments.some((receipt) => !isAvailableAttachmentReceipt(receipt))
+    || new Set(availableAttachments.map((receipt) => receipt.attachmentId)).size !== availableAttachments.length) {
+    throw new Error('WORK_ATTACHMENT_NOT_AVAILABLE');
   }
-  if (!durableEvidence
-    || durableEvidence.server_id !== availableAttachmentId
-    || durableEvidence.sync_state !== 'REMOTE_AVAILABLE'
-    || !durablePayloadScopeMatches
-    || !durableReceipt
-    || !isAvailableAttachmentReceipt(durableReceipt)
-    || durableReceipt.attachmentId !== availableAttachmentId) {
-    throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  const attachmentBindings = evidenceItems.map((evidence, index) => ({
+    evidenceLocalId: evidence.localId,
+    attachmentId: availableAttachments[index]!.attachmentId,
+  }));
+  for (const binding of attachmentBindings) {
+    const durableEvidence = await context.database.getFirstAsync<{
+      server_id: string | null;
+      sync_state: string;
+      payload_json: string;
+    }>(
+      `SELECT server_id,sync_state,payload_json FROM evidence_metadata
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+      draft.companyId, draft.principalId, draft.facilityId, binding.evidenceLocalId,
+    );
+    assertRuntimeCurrent(context);
+    let durableReceipt: ReturnType<typeof parseAttachmentCompletionReceipt> | null = null;
+    let durablePayloadScopeMatches = false;
+    try {
+      const payload = JSON.parse(durableEvidence?.payload_json ?? '{}') as {
+        attachmentReceipt?: unknown;
+        companyId?: unknown;
+        principalId?: unknown;
+        facilityId?: unknown;
+        workOrderId?: unknown;
+        localId?: unknown;
+      };
+      durableReceipt = parseAttachmentCompletionReceipt(payload.attachmentReceipt);
+      durablePayloadScopeMatches = payload.companyId === draft.companyId
+        && payload.principalId === draft.principalId
+        && payload.facilityId === draft.facilityId
+        && payload.workOrderId === draft.workOrderId
+        && payload.localId === binding.evidenceLocalId;
+    } catch {
+      durableReceipt = null;
+    }
+    if (!durableEvidence
+      || durableEvidence.server_id !== binding.attachmentId
+      || durableEvidence.sync_state !== 'REMOTE_AVAILABLE'
+      || !durablePayloadScopeMatches
+      || !durableReceipt
+      || !isAvailableAttachmentReceipt(durableReceipt)
+      || durableReceipt.attachmentId !== binding.attachmentId) {
+      throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+    }
   }
   const randomId = context.randomId ?? Crypto.randomUUID;
   const now = (context.now?.() ?? new Date()).toISOString();
@@ -241,7 +255,11 @@ export async function sealQueuedWorkForSync(
   const totalStages = submissionStageCount(draft.checklist.length);
   if (currentStage < 0 || currentStage >= totalStages) throw new Error('WORK_SUBMISSION_STAGE_INVALID');
   const currentOperationIds = stageOperationIds(draft.checklist.length, operationIds, currentStage);
-  if (draft.remoteAttachmentId && draft.remoteAttachmentId !== availableAttachmentId) {
+  if (draft.remoteAttachmentIds
+    && JSON.stringify(draft.remoteAttachmentIds) !== JSON.stringify(attachmentBindings)) {
+    throw new Error('WORK_ATTACHMENT_ID_MISMATCH');
+  }
+  if (draft.remoteAttachmentId && draft.remoteAttachmentId !== attachmentBindings[0]?.attachmentId) {
     throw new Error('WORK_ATTACHMENT_ID_MISMATCH');
   }
   const prepared: WorkExecutionDraft = {
@@ -249,7 +267,8 @@ export async function sealQueuedWorkForSync(
     submissionOperationIds: operationIds,
     submissionBatchIds: draft.submissionBatchIds ?? [],
     submissionStage: currentStage,
-    remoteAttachmentId: availableAttachmentId,
+    remoteAttachmentId: attachmentBindings[0]?.attachmentId ?? null,
+    remoteAttachmentIds: attachmentBindings,
     updatedAt: now,
   };
   if (!draft.submissionOperationIds) {
@@ -259,6 +278,7 @@ export async function sealQueuedWorkForSync(
       await persistSubmissionPlan(transaction, prepared, operationIds, now, assertCurrent);
     });
   } else if (draft.remoteAttachmentId !== prepared.remoteAttachmentId
+    || JSON.stringify(draft.remoteAttachmentIds) !== JSON.stringify(prepared.remoteAttachmentIds)
     || draft.submissionStage !== prepared.submissionStage
     || draft.submissionBatchIds === null) {
     await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
@@ -371,14 +391,20 @@ export async function sealQueuedWorkForSync(
         reason: 'Work order field consumption',
       }, []));
     }
-    const evidence = operation(() => currentOperationIds[nextId++]!, now, prepared, 'EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', {
-      attachmentId: availableAttachmentId,
-    }, appendOnly.map((entry) => entry.opId!));
+    const evidenceOperations = attachmentBindings.map((binding) => operation(
+      () => currentOperationIds[nextId++]!,
+      now,
+      prepared,
+      'EVIDENCE_DESCRIPTOR_APPEND',
+      'WorkOrder',
+      { attachmentId: binding.attachmentId },
+      appendOnly.map((entry) => entry.opId!),
+    ));
     const completion = operation(() => currentOperationIds[nextId++]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
       expectedVersion: startingWorkOrderVersion + 1,
       actualHours: Math.max(0, draft.elapsedSeconds / 3600),
-    }, [evidence.opId!], String(startingWorkOrderVersion + 1));
-    operations = [...appendOnly, evidence, completion];
+    }, evidenceOperations.map((entry) => entry.opId!), String(startingWorkOrderVersion + 1));
+    operations = [...appendOnly, ...evidenceOperations, completion];
   }
   const batch = await sealQueuedBatch({
     database: context.database,
@@ -470,16 +496,22 @@ export async function advanceQueuedWorkForSync(
     assertCurrent();
   });
   assertRuntimeCurrent(context);
-  if (!draft.remoteAttachmentId) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  const remoteAttachmentIds = draft.remoteAttachmentIds
+    ?? (draft.remoteAttachmentId && workDraftEvidenceItems(draft)[0]
+      ? [{ evidenceLocalId: workDraftEvidenceItems(draft)[0]!.localId, attachmentId: draft.remoteAttachmentId }]
+      : null);
+  if (!remoteAttachmentIds || remoteAttachmentIds.length !== workDraftEvidenceItems(draft).length) {
+    throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  }
   return sealQueuedWorkForSync(
     context,
     pending,
-    parseAttachmentCompletionReceipt({
-      attachmentId: draft.remoteAttachmentId,
+    remoteAttachmentIds.map(({ attachmentId }) => parseAttachmentCompletionReceipt({
+      attachmentId,
       state: 'AVAILABLE',
       scannerStatus: 'CLEAN',
       available: true,
-    }),
+    })),
   );
 }
 
@@ -497,6 +529,7 @@ export async function submitConflictCorrection(
     submissionBatchIds: null,
     submissionStage: null,
     remoteAttachmentId: null,
+    remoteAttachmentIds: null,
     correctionForOpId: conflictedOpId,
     status: 'LOCAL_DRAFT',
     updatedAt: (context.now?.() ?? new Date()).toISOString(),
