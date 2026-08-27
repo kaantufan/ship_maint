@@ -72,6 +72,18 @@ export function assertMobileMutationRole(auth: MobileAuthContext): void {
     }
 }
 
+const MOBILE_WORK_REVIEW_ROLES = new Set<UserRole>([
+    UserRole.MANAGER,
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+]);
+
+export function assertMobileWorkReviewRole(auth: MobileAuthContext): void {
+    if (!MOBILE_WORK_REVIEW_ROLES.has(auth.user.role)) {
+        throw new MobileApiError(403, 'MOBILE_APPROVAL_FORBIDDEN', 'Current role cannot review work orders');
+    }
+}
+
 export function assertMobileWorkReadRole(auth: MobileAuthContext): void {
     if (auth.user.role === UserRole.REQUESTER) {
         throw new MobileApiError(403, 'MOBILE_WORK_FORBIDDEN', 'Requester access is limited to owned requests');

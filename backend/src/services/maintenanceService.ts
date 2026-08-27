@@ -1,5 +1,6 @@
 import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
+import { getRoleCapabilities } from '../config/rbac';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
 import { getAccessibleFacilityIds, isTenantAdmin } from './facilityScopeService';
 
@@ -33,6 +34,13 @@ export interface ReviewWorkOrderPrecondition {
     expectedVersion: number;
     expectedAssignedToId: string | null;
     expectedStatus: string;
+}
+
+export type ReviewMaintenanceAuthorizationPolicy = 'MAINTENANCE_RANK' | 'WORK_ORDER_RBAC';
+
+export interface ReviewMaintenanceTransactionOptions {
+    authorizationPolicy: ReviewMaintenanceAuthorizationPolicy;
+    workOrderPrecondition?: ReviewWorkOrderPrecondition;
 }
 
 interface UserContext {
@@ -345,22 +353,29 @@ export async function updateMaintenanceRecord(
  * Both writes are wrapped in a SINGLE TRANSACTION to prevent inconsistency.
  * Part.version is checked for optimistic locking.
  */
-export async function reviewMaintenanceRecord(
-    db: TenantPrismaClient,
+function hasMaintenanceReviewRights(
+    role: UserRole,
+    rank: { canApprove?: boolean } | null | undefined,
+    policy: ReviewMaintenanceAuthorizationPolicy,
+): boolean {
+    return policy === 'WORK_ORDER_RBAC'
+        ? getRoleCapabilities(role).canApproveWorkOrders
+        : isTenantAdmin(role) || rank?.canApprove === true;
+}
+
+export async function reviewMaintenanceRecordInTransaction(
+    tx: TenantPrismaClient,
     id: string,
     input: ReviewMaintenanceInput,
     user: UserContext,
-    workOrderPrecondition?: ReviewWorkOrderPrecondition,
+    options: ReviewMaintenanceTransactionOptions,
 ) {
-    const hasApprovalRights =
-        isTenantAdmin(user.role) ||
-        (user.rank && user.rank.canApprove === true);
-    if (!hasApprovalRights) {
+    if (!hasMaintenanceReviewRights(user.role, user.rank, options.authorizationPolicy)) {
         throw new BusinessRuleError('No approval rights');
     }
 
-    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
-    const existing = await db.maintenanceRecord.findFirst({
+    const accessibleFacilityIds = await getAccessibleFacilityIds(tx, user);
+    const existing = await tx.maintenanceRecord.findFirst({
         where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
         include: { part: true, workOrder: { select: { id: true } } }
     });
@@ -371,7 +386,7 @@ export async function reviewMaintenanceRecord(
         throw new BusinessRuleError('Record has already been reviewed');
     }
 
-    return db.$transaction(async (tx: any) => {
+    const workOrderPrecondition = options.workOrderPrecondition;
         const facility = await tx.facility.findFirst({
             where: {
                 companyId: user.companyId,
@@ -409,7 +424,8 @@ export async function reviewMaintenanceRecord(
             select: { id: true, name: true, role: true, rank: { select: { canApprove: true } } },
         });
         if (!approver) throw new BusinessRuleError('No approval rights');
-        if (approver.role !== user.role || (!isTenantAdmin(user.role) && approver.rank?.canApprove !== true)) {
+        if (approver.role !== user.role
+            || !hasMaintenanceReviewRights(approver.role, approver.rank, options.authorizationPolicy)) {
             throw new BusinessRuleError('No approval rights');
         }
 
@@ -561,7 +577,25 @@ export async function reviewMaintenanceRecord(
         });
         if (!reviewed) throw new OptimisticLockError('Maintenance record changed during review; refresh and retry.');
         return reviewed;
-    });
+}
+
+export async function reviewMaintenanceRecord(
+    db: TenantPrismaClient,
+    id: string,
+    input: ReviewMaintenanceInput,
+    user: UserContext,
+    workOrderPrecondition?: ReviewWorkOrderPrecondition,
+) {
+    return db.$transaction((transaction) => reviewMaintenanceRecordInTransaction(
+        transaction as unknown as TenantPrismaClient,
+        id,
+        input,
+        user,
+        {
+            authorizationPolicy: 'MAINTENANCE_RANK',
+            ...(workOrderPrecondition ? { workOrderPrecondition } : {}),
+        },
+    ));
 }
 
 /**

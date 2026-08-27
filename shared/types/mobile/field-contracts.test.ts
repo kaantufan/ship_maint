@@ -18,6 +18,7 @@ import {
   MobileSyncRecoveryCommandResponseSchema,
   MobileSyncRecoveryCommandSchema,
   MobileWorkOrderCommandSchema,
+  MobileWorkOrderCommandResponseSchema,
   MobileWorkOrderDetailResponseSchema,
 } from './index.js';
 
@@ -128,6 +129,57 @@ describe('mobile field workflow contracts', () => {
       facilityId: FACILITY_ID,
       target: 'WORK_ORDER',
     }).success).toBe(false);
+  });
+
+  it('requires canonical idempotency and command-specific supervisor review payloads', () => {
+    const review = {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      facilityId: FACILITY_ID,
+      expectedVersion: 3,
+      idempotencyKey: 'review-command-0001',
+    };
+    expect(MobileWorkOrderCommandSchema.safeParse({ ...review, command: 'APPROVE' }).success).toBe(true);
+    expect(MobileWorkOrderCommandSchema.safeParse({
+      ...review,
+      command: 'REQUEST_CORRECTION',
+      reviewComment: '  Evidence is incomplete.  ',
+    })).toMatchObject({ success: true, data: { reviewComment: 'Evidence is incomplete.' } });
+
+    for (const invalid of [
+      { ...review, command: 'APPROVE', idempotencyKey: undefined },
+      { ...review, command: 'APPROVE', idempotencyKey: 'short' },
+      { ...review, command: 'APPROVE', idempotencyKey: 'review command unsafe' },
+      { ...review, command: 'APPROVE', reviewComment: 'Not accepted for approval' },
+      { ...review, command: 'REQUEST_CORRECTION' },
+      { ...review, command: 'REQUEST_CORRECTION', reviewComment: '   ' },
+    ]) {
+      expect(MobileWorkOrderCommandSchema.safeParse(invalid).success).toBe(false);
+    }
+  });
+
+  it('strictly binds review receipts to the request and command outcome', () => {
+    const response = {
+      review: {
+        workOrderId: RECORD_ID,
+        recordId: '99999999-9999-4999-8999-999999999999',
+        command: 'APPROVE',
+        status: 'APPROVED',
+        expectedVersion: 3,
+        reviewedAt: '2026-08-05T09:00:00.000Z',
+      },
+      replayed: false,
+    };
+    expect(MobileWorkOrderCommandResponseSchema.safeParse(response).success).toBe(true);
+    expect(MobileWorkOrderCommandResponseSchema.safeParse({
+      ...response,
+      review: { ...response.review, command: 'APPROVE', status: 'REJECTED' },
+    }).success).toBe(false);
+    expect(MobileWorkOrderCommandResponseSchema.safeParse({
+      ...response,
+      review: { ...response.review, command: 'REQUEST_CORRECTION', status: 'APPROVED' },
+    }).success).toBe(false);
+    expect(MobileWorkOrderCommandResponseSchema.safeParse({ ...response, companyId: 'client-authority' }).success).toBe(false);
   });
 
   it('permits only opaque PII-free push payloads and strict realtime envelopes', () => {

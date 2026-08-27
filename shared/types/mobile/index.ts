@@ -1153,22 +1153,29 @@ const MobileResumeCommandSchema = z.object({
   expectedVersion: VersionSchema,
 }).strict();
 
-const MobileReviewCommandSchema = z.object({
+const MobileApproveCommandSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
   facilityId: UUIDSchema,
-  command: z.enum(['APPROVE', 'REQUEST_CORRECTION']),
+  command: z.literal('APPROVE'),
   expectedVersion: VersionSchema,
-  reviewComment: z.string().trim().min(1).max(1_000).optional(),
-}).strict().superRefine((command, context) => {
-  if (command.command === 'REQUEST_CORRECTION' && !command.reviewComment) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['reviewComment'],
-      message: 'Correction requests require a review comment',
-    });
-  }
-});
+  idempotencyKey: CanonicalIdempotencyKeySchema,
+}).strict();
+
+const MobileRequestCorrectionCommandSchema = z.object({
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  command: z.literal('REQUEST_CORRECTION'),
+  expectedVersion: VersionSchema,
+  idempotencyKey: CanonicalIdempotencyKeySchema,
+  reviewComment: z.string().trim().min(1).max(1_000),
+}).strict();
+
+const MobileReviewCommandSchema = z.discriminatedUnion('command', [
+  MobileApproveCommandSchema,
+  MobileRequestCorrectionCommandSchema,
+]);
 
 export const MobileWorkOrderCommandSchema = z.union([
   MobileDeferCommandSchema,
@@ -1463,10 +1470,23 @@ export const MobileDeletionRequestCurrentResponseSchema = z.object({
 export const MobileWorkOrderCommandResponseSchema = z.union([
   z.object({ workOrder: MobileWorkOrderSummarySchema }).strict(),
   z.object({ review: z.object({
+    workOrderId: UUIDSchema,
     recordId: UUIDSchema,
-    status: NonEmptyStringSchema.max(64),
+    command: z.enum(['APPROVE', 'REQUEST_CORRECTION']),
+    status: z.enum(['APPROVED', 'REJECTED']),
+    expectedVersion: VersionSchema,
     reviewedAt: IsoTimestampSchema,
-  }).strict() }).strict(),
+  }).strict(), replayed: z.boolean() }).strict().superRefine((response, context) => {
+    const matches = (response.review.command === 'APPROVE' && response.review.status === 'APPROVED')
+      || (response.review.command === 'REQUEST_CORRECTION' && response.review.status === 'REJECTED');
+    if (!matches) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['review', 'status'],
+        message: 'Review command and status do not match',
+      });
+    }
+  }),
 ]);
 
 

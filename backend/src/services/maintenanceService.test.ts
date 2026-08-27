@@ -24,6 +24,7 @@ import {
     createMaintenanceRecord,
     updateMaintenanceRecord,
     reviewMaintenanceRecord,
+    reviewMaintenanceRecordInTransaction,
     deleteMaintenanceRecord,
     calculateNextMaintenanceDate,
 } from './maintenanceService';
@@ -444,6 +445,59 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('reviewMaintenanceRecord', () => {
+        it('uses the exact work-order RBAC policy inside the caller transaction', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-mobile-manager',
+                status: MaintenanceStatus.PENDING,
+                partId: part.id,
+                part,
+                workOrder: { id: 'wo-mobile-manager' },
+            });
+            db.maintenanceRecord.findFirst
+                .mockResolvedValueOnce(record)
+                .mockResolvedValueOnce({ ...record, status: MaintenanceStatus.APPROVED, approvedAt: new Date() });
+            db.user.findFirst.mockResolvedValue({
+                id: 'manager-1', name: 'Manager', role: UserRole.MANAGER, rank: { canApprove: false },
+            });
+            db.part.updateMany.mockResolvedValue({ count: 1 });
+            db.$queryRaw.mockImplementation((strings: TemplateStringsArray) => (
+                strings.join('').includes('FROM "work_orders"')
+                    ? Promise.resolve([{
+                        id: 'wo-mobile-manager', version: 7, assignedToId: 'crew-1',
+                        status: 'COMPLETED', maintenanceRecordId: record.id,
+                    }])
+                    : Promise.resolve([])
+            ));
+
+            await expect(reviewMaintenanceRecordInTransaction(
+                db as unknown as Parameters<typeof reviewMaintenanceRecordInTransaction>[0],
+                record.id,
+                { status: 'APPROVED' },
+                buildAdminUser({ id: 'manager-1', role: UserRole.MANAGER, rank: { canApprove: false } }),
+                {
+                    authorizationPolicy: 'WORK_ORDER_RBAC',
+                    workOrderPrecondition: {
+                        workOrderId: 'wo-mobile-manager', expectedVersion: 7,
+                        expectedAssignedToId: 'crew-1', expectedStatus: 'COMPLETED',
+                    },
+                },
+            )).resolves.toMatchObject({ status: MaintenanceStatus.APPROVED });
+            expect(db.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('denies a rank approver technician under the work-order RBAC policy', async () => {
+            await expect(reviewMaintenanceRecordInTransaction(
+                db as unknown as Parameters<typeof reviewMaintenanceRecordInTransaction>[0],
+                'mr-mobile-technician',
+                { status: 'APPROVED' },
+                buildApproverUser(),
+                { authorizationPolicy: 'WORK_ORDER_RBAC' },
+            )).rejects.toThrow('No approval rights');
+            expect(db.maintenanceRecord.findFirst).not.toHaveBeenCalled();
+            expect(db.$transaction).not.toHaveBeenCalled();
+        });
+
         it.each([
             ['concurrent version update', { version: 8, assignedToId: 'crew-1', status: 'COMPLETED' }],
             ['concurrent reassignment', { version: 7, assignedToId: 'crew-2', status: 'COMPLETED' }],

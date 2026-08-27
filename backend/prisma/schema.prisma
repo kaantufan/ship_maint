@@ -520,6 +520,7 @@ model Company {
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
   mobileSyncRecoveryReceipts  MobileSyncRecoveryReceipt[]
+  mobileWorkOrderReviewReceipts MobileWorkOrderReviewReceipt[]
   mobileChangeEvents          MobileChangeEvent[]
   mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
@@ -839,6 +840,7 @@ model User {
   mobileSyncBatches          MobileSyncBatch[]        @relation("MobileSyncBatchUser")
   mobileSyncOperations       MobileSyncOperation[]    @relation("MobileSyncOperationUser")
   mobileSyncRecoveryReceipts MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoveryReceiptUser")
+  mobileWorkOrderReviewReceipts MobileWorkOrderReviewReceipt[] @relation("MobileWorkOrderReviewReceiptUser")
   mobileAttachmentUploads    MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
   mobileDeletionRequests     MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
   mobileChangeAudienceEvents MobileChangeEvent[]      @relation("MobileChangeAudienceUser")
@@ -967,6 +969,7 @@ model Facility {
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
   mobileSyncRecoveryReceipts  MobileSyncRecoveryReceipt[]
+  mobileWorkOrderReviewReceipts MobileWorkOrderReviewReceipt[]
   mobileChangeEvents          MobileChangeEvent[]
   mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
@@ -1212,6 +1215,7 @@ model WorkOrder {
   documents                Document[]              @relation("WorkOrderDocuments")
   comments                 WorkOrderComment[]
   correctiveSurveyFindings SurveyFinding[]
+  mobileReviewReceipts     MobileWorkOrderReviewReceipt[]
 
   @@unique([workOrderNumber, companyId])
   @@unique([id, companyId])
@@ -1396,7 +1400,9 @@ model MaintenanceRecord {
   photos         Photo[]
   stockMovements StockMovement[]
   workOrder      WorkOrder?
+  mobileReviewReceipts MobileWorkOrderReviewReceipt[]
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([companyId, status, createdAt])
   @@index([partId])
@@ -3027,6 +3033,7 @@ model MobileDevice {
   syncBatches       MobileSyncBatch[]
   syncOperations    MobileSyncOperation[]
   syncRecoveryReceipts MobileSyncRecoveryReceipt[]
+  workOrderReviewReceipts MobileWorkOrderReviewReceipt[]
   attachmentUploads MobileAttachmentUpload[]
   deletionRequests  MobileDeletionRequest[]
 
@@ -3081,6 +3088,11 @@ enum MobileSyncRecoveryAction {
   DEFER
   CORRECT
   OMIT
+}
+
+enum MobileWorkOrderReviewCommand {
+  APPROVE
+  REQUEST_CORRECTION
 }
 
 enum MobileSyncRecoveryOutcome {
@@ -3227,6 +3239,38 @@ model MobileSyncRecoveryReceipt {
   @@index([companyId, facilityId, originalOperationId, createdAt])
   @@index([companyId, successorOperationId])
   @@map("mobile_sync_recovery_receipts")
+}
+
+model MobileWorkOrderReviewReceipt {
+  id                  String                       @id @default(uuid())
+  companyId           String
+  facilityId          String
+  workOrderId         String
+  maintenanceRecordId String
+  userId              String
+  deviceId            String
+  idempotencyKey      String
+  requestHash         String
+  command             MobileWorkOrderReviewCommand
+  reviewStatus        MaintenanceStatus
+  expectedVersion     Int
+  response            Json
+  responseHash        String
+  reviewedAt          DateTime
+  createdAt           DateTime                     @default(now())
+
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility          Facility          @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  workOrder         WorkOrder         @relation(fields: [workOrderId, facilityId, companyId], references: [id, facilityId, companyId], onDelete: Restrict, onUpdate: NoAction)
+  maintenanceRecord MaintenanceRecord @relation(fields: [maintenanceRecordId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user              User              @relation("MobileWorkOrderReviewReceiptUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device            MobileDevice      @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([id, companyId])
+  @@unique([companyId, userId, deviceId, idempotencyKey])
+  @@index([companyId, facilityId, workOrderId, createdAt])
+  @@index([companyId, maintenanceRecordId])
+  @@map("mobile_work_order_review_receipts")
 }
 
 model MobileChangeEvent {

@@ -113,6 +113,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileContextualQrRequestSchema;
     export const MobileWorkOrderCommandSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandSchema;
+    export const MobileWorkOrderCommandResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandResponseSchema;
     export const MobileDeepLinkAuthorizationRequestSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequestSchema;
     export const MobilePushPayloadSchema:
@@ -173,6 +175,8 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileContextualQrRequest;
     export type MobileWorkOrderCommand =
         import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommand;
+    export type MobileWorkOrderCommandResponse =
+        import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandResponse;
     export type MobileDeepLinkAuthorizationRequest =
         import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequest;
     export type MobilePushRegistration =

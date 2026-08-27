@@ -11,7 +11,10 @@ import type {
     MobileWorkOrderCommand,
     CanonicalJsonValue,
 } from '@neryth/shared/mobile';
-import { MobileSyncRecoveryCommandResponseSchema } from '@neryth/shared/mobile';
+import {
+    MobileSyncRecoveryCommandResponseSchema,
+    MobileWorkOrderCommandResponseSchema,
+} from '@neryth/shared/mobile';
 
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import {
@@ -27,6 +30,7 @@ import {
 import {
     assertMobileAssetReadRole,
     assertMobileMutationRole,
+    assertMobileWorkReviewRole,
     assertMobileWorkReadRole,
     MOBILE_FIELD_CAPABILITIES,
     mobileRequestScope,
@@ -44,6 +48,7 @@ import {
     type MobileAccountAuthority,
     type MobileAccountAuthorityTransactionDb,
 } from './mobileAccountAuthorityService';
+import { reviewMaintenanceRecordInTransaction } from './maintenanceService';
 
 const TENANT_ADMIN_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -52,6 +57,7 @@ type DomainDependencies = {
     tenantDb: (companyId: string) => TenantPrismaClient;
     now?: () => Date;
     resolveFacility?: typeof resolveMobileFieldFacility;
+    reviewMaintenanceRecord?: typeof reviewMaintenanceRecordInTransaction;
 };
 
 function asIso(value: unknown): string | null {
@@ -241,6 +247,27 @@ function recoveryRequestHash(command: MobileSyncRecoveryCommand): string {
     return computeCanonicalPayloadHash(command as unknown as CanonicalJsonValue);
 }
 
+type MobileReviewCommand = Extract<MobileWorkOrderCommand, { command: 'APPROVE' | 'REQUEST_CORRECTION' }>;
+
+function reviewRequestHash(workOrderId: string, command: MobileReviewCommand): string {
+    return computeCanonicalPayloadHash({ workOrderId, ...command } as unknown as CanonicalJsonValue);
+}
+
+function advisoryLockPart(hex: string): number {
+    const unsigned = Number.parseInt(hex, 16);
+    return unsigned > 0x7fff_ffff ? unsigned - 0x1_0000_0000 : unsigned;
+}
+
+async function lockReviewIdempotencyKey(
+    tx: TenantPrismaClient,
+    scope: { companyId: string; userId: string; deviceId: string; idempotencyKey: string },
+): Promise<void> {
+    const lockHash = computeCanonicalPayloadHash(scope as unknown as CanonicalJsonValue);
+    const first = advisoryLockPart(lockHash.slice(0, 8));
+    const second = advisoryLockPart(lockHash.slice(8, 16));
+    await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${first}, ${second}) AS "locked"`);
+}
+
 function p2034(error: unknown): boolean {
     return Boolean(error && typeof error === 'object' && (error as { code?: string }).code === 'P2034');
 }
@@ -264,6 +291,23 @@ async function serializableRecovery<T>(
         }
     }
     throw new Error('Unreachable recovery transaction state');
+}
+
+async function serializableWorkReview<T>(
+    db: TenantPrismaClient,
+    work: (tx: TenantPrismaClient) => Promise<T>,
+): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+            return await db.$transaction((tx) => work(tx as unknown as TenantPrismaClient), { isolationLevel: 'Serializable' });
+        } catch (error) {
+            if (!p2034(error) && !p2002(error)) throw error;
+            if (attempt === 2) {
+                throw new MobileApiError(409, 'MOBILE_WORK_REVIEW_CONCURRENT_UPDATE', 'Work-order review raced with another update');
+            }
+        }
+    }
+    throw new Error('Unreachable work-review transaction state');
 }
 
 function assertWorkProjectionSize(row: { checklist?: unknown[] | null }): void {
@@ -461,7 +505,7 @@ async function assertCurrentFieldDevice(
     }
 }
 
-async function lockCurrentRecoveryFacility(
+async function lockCurrentFieldFacility(
     tx: TenantPrismaClient,
     auth: MobileAuthContext,
     facility: MobileAuthorizedFacility,
@@ -508,6 +552,7 @@ async function lockCurrentRecoveryFacility(
 export function createMobileFieldOperationsService(dependencies: DomainDependencies) {
     const now = dependencies.now ?? (() => new Date());
     const resolveFacility = dependencies.resolveFacility ?? resolveMobileFieldFacility;
+    const reviewMaintenanceRecord = dependencies.reviewMaintenanceRecord ?? reviewMaintenanceRecordInTransaction;
 
     async function createRequest(auth: MobileAuthContext, input: MobileFieldRequestCreate) {
         assertCurrentMobileProtocol(input.protocolVersion);
@@ -726,10 +771,11 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         auth: MobileAuthContext,
         facilityId: string,
         workOrderId: string,
+        authorizedFacility?: MobileAuthorizedFacility,
     ) {
         assertMobileWorkReadRole(auth);
-        const facility = await resolveFacility(db, auth, facilityId);
-        requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_READ);
+        const facility = authorizedFacility ?? await resolveFacility(db, auth, facilityId);
+        if (!authorizedFacility) requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_READ);
         const row = await db.workOrder.findFirst({
             where: mobileWorkOrderScope(auth, facilityId, workOrderId),
             include: {
@@ -771,8 +817,167 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         };
     }
 
+    async function reviewWorkOrder(
+        auth: MobileAuthContext,
+        workOrderId: string,
+        command: MobileReviewCommand,
+    ) {
+        const db = dependencies.tenantDb(auth.user.companyId);
+        const requestHash = reviewRequestHash(workOrderId, command);
+        try {
+            return await serializableWorkReview(db, async (tx) => {
+                const authority = await assertMobileDomainMutationAllowed(
+                    tx as unknown as MobileAccountAuthorityTransactionDb,
+                    { companyId: auth.user.companyId, principalId: auth.user.id },
+                );
+                const currentAuth = bindLockedMobilePrincipal(auth, authority);
+                await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
+                assertMobileWorkReviewRole(currentAuth);
+                const resolvedFacility = await resolveFacility(tx, currentAuth, command.facilityId);
+                const facility = await lockCurrentFieldFacility(tx, currentAuth, resolvedFacility);
+                requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
+
+                await lockReviewIdempotencyKey(tx, {
+                    companyId: currentAuth.user.companyId,
+                    userId: currentAuth.user.id,
+                    deviceId: currentAuth.device.id,
+                    idempotencyKey: command.idempotencyKey,
+                });
+                const receipt = await tx.mobileWorkOrderReviewReceipt.findFirst({
+                    where: {
+                        userId: currentAuth.user.id,
+                        deviceId: currentAuth.device.id,
+                        idempotencyKey: command.idempotencyKey,
+                    },
+                    select: { requestHash: true, responseHash: true, response: true },
+                });
+                if (receipt) {
+                    if (receipt.requestHash !== requestHash) {
+                        throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Review idempotency key was already used with different content');
+                    }
+                    const replay = MobileWorkOrderCommandResponseSchema.safeParse(receipt.response);
+                    if (!replay.success
+                        || !('review' in replay.data)
+                        || replay.data.replayed !== false
+                        || replay.data.review.workOrderId !== workOrderId
+                        || replay.data.review.command !== command.command
+                        || replay.data.review.expectedVersion !== command.expectedVersion
+                        || computeCanonicalPayloadHash(replay.data as unknown as CanonicalJsonValue) !== receipt.responseHash) {
+                        throw new MobileApiError(500, 'MOBILE_WORK_REVIEW_RECEIPT_INVALID', 'Work-order review receipt is invalid');
+                    }
+                    return { ...replay.data, replayed: true };
+                }
+
+                const loaded = await loadWorkOrderFrom(
+                    tx,
+                    currentAuth,
+                    command.facilityId,
+                    workOrderId,
+                    facility,
+                );
+                assertWorkProjectionSize(loaded.row);
+                if (loaded.row.version !== command.expectedVersion) {
+                    throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the review was submitted');
+                }
+                if (loaded.row.status !== 'COMPLETED'
+                    || !loaded.row.maintenanceRecord
+                    || loaded.row.maintenanceRecord.status !== 'PENDING') {
+                    throw new MobileApiError(409, 'MOBILE_WORK_REVIEW_NOT_PENDING', 'Work order has no pending review');
+                }
+
+                const reviewStatus = command.command === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+                const reviewed = await reviewMaintenanceRecord(
+                    tx,
+                    loaded.row.maintenanceRecord.id,
+                    {
+                        status: reviewStatus,
+                        ...(command.command === 'REQUEST_CORRECTION'
+                            ? { reviewComment: command.reviewComment }
+                            : {}),
+                    },
+                    currentAuth.user,
+                    {
+                        authorizationPolicy: 'WORK_ORDER_RBAC',
+                        workOrderPrecondition: {
+                            workOrderId,
+                            expectedVersion: command.expectedVersion,
+                            expectedAssignedToId: loaded.row.assignedToId,
+                            expectedStatus: 'COMPLETED',
+                        },
+                    },
+                );
+                const reviewedAt = asIso(reviewed.approvedAt);
+                if (reviewed.id !== loaded.row.maintenanceRecord.id
+                    || reviewed.status !== reviewStatus
+                    || !reviewedAt) {
+                    throw new MobileApiError(500, 'MOBILE_WORK_REVIEW_RESULT_INVALID', 'Work-order review result is invalid');
+                }
+                const response = MobileWorkOrderCommandResponseSchema.parse({
+                    review: {
+                        workOrderId,
+                        recordId: reviewed.id,
+                        command: command.command,
+                        status: reviewStatus,
+                        expectedVersion: command.expectedVersion,
+                        reviewedAt,
+                    },
+                    replayed: false,
+                });
+                if (!('review' in response)) {
+                    throw new MobileApiError(500, 'MOBILE_WORK_REVIEW_RESULT_INVALID', 'Work-order review result is invalid');
+                }
+                const responseHash = computeCanonicalPayloadHash(response as unknown as CanonicalJsonValue);
+                const storedReceipt = await tx.mobileWorkOrderReviewReceipt.create({
+                    data: {
+                        companyId: currentAuth.user.companyId,
+                        facilityId: command.facilityId,
+                        workOrderId,
+                        maintenanceRecordId: reviewed.id,
+                        userId: currentAuth.user.id,
+                        deviceId: currentAuth.device.id,
+                        idempotencyKey: command.idempotencyKey,
+                        requestHash,
+                        command: command.command,
+                        reviewStatus,
+                        expectedVersion: command.expectedVersion,
+                        response,
+                        responseHash,
+                        reviewedAt: new Date(reviewedAt),
+                    },
+                    select: { id: true },
+                });
+                await tx.activityLog.create({
+                    data: {
+                        userId: currentAuth.user.id,
+                        userNameSnapshot: currentAuth.user.name,
+                        action: LogAction.UPDATE,
+                        entityType: 'WorkOrder',
+                        entityId: workOrderId,
+                        description: command.command === 'APPROVE'
+                            ? 'MOBILE_WORK_ORDER_APPROVED'
+                            : 'MOBILE_WORK_ORDER_CORRECTION_REQUESTED',
+                        eventCode: command.command === 'APPROVE'
+                            ? 'MOBILE_WORK_ORDER_APPROVED'
+                            : 'MOBILE_WORK_ORDER_CORRECTION_REQUESTED',
+                        category: 'MOBILE_WORK_REVIEW',
+                        companyId: currentAuth.user.companyId,
+                        facilityId: command.facilityId,
+                        outcome: reviewStatus,
+                        metadata: { receiptId: storedReceipt.id, responseHash },
+                    },
+                });
+                return response;
+            });
+        } catch (error) {
+            return mapDomainError(error);
+        }
+    }
+
     async function commandWorkOrder(auth: MobileAuthContext, workOrderId: string, command: MobileWorkOrderCommand) {
         assertCurrentMobileProtocol(command.protocolVersion);
+        if (command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION') {
+            return reviewWorkOrder(auth, workOrderId, command);
+        }
         const db = dependencies.tenantDb(auth.user.companyId);
         try {
             return await db.$transaction(async (transaction) => {
@@ -813,11 +1018,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     assertWorkProjectionSize(refreshed.row);
                     return { workOrder: publicWorkOrder(refreshed.row, currentAuth.user.role) };
                 }
-                throw new MobileApiError(
-                    409,
-                    'MOBILE_APPROVAL_COMMAND_UNAVAILABLE',
-                    'Mobile approval requires an atomic work-order version binding that is not available in this deployment',
-                );
+                throw new MobileApiError(400, 'MOBILE_WORK_COMMAND_INVALID', 'Work-order command is invalid');
             });
         } catch (error) {
             return mapDomainError(error);
@@ -942,7 +1143,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
             assertMobileMutationRole(currentAuth);
             const resolvedFacility = await resolveFacility(tx, currentAuth, command.facilityId);
-            const facility = await lockCurrentRecoveryFacility(tx, currentAuth, resolvedFacility);
+            const facility = await lockCurrentFieldFacility(tx, currentAuth, resolvedFacility);
             const allowedOperationTypes = mobileAllowedOperationTypes(currentAuth.user.role, facility.capabilities);
             const receipt = await tx.mobileSyncRecoveryReceipt.findFirst({
                 where: {
