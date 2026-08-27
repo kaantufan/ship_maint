@@ -14,10 +14,12 @@ import ru from './locales/ru.json';
 import tr from './locales/tr.json';
 import zh from './locales/zh.json';
 import {
+  beginLocaleTransition,
+  commitLocaleTransition,
   getSettingsSnapshot,
   initialSettingsLoad,
   normalizeLocale,
-  persistLocale,
+  rollbackLocaleTransition,
   SettingsPersistenceError,
   SUPPORTED_LOCALES,
   type SupportedLocale,
@@ -67,7 +69,7 @@ export const changeAppLocale = async (languageTag: string): Promise<LocaleDirect
   const previousLocale = getSettingsSnapshot().locale;
   const previousLanguage = normalizeLocale(i18n.resolvedLanguage ?? i18n.language ?? previousLocale);
   const previousNativeRTL = I18nManager.isRTL;
-  const persistence = persistLocale(locale);
+  const persistence = beginLocaleTransition(locale);
   if (!persistence.ok) throw new SettingsPersistenceError(persistence.error);
 
   try {
@@ -75,10 +77,12 @@ export const changeAppLocale = async (languageTag: string): Promise<LocaleDirect
     // The application-wide instance owns locale changes and reports restart requirements.
     // eslint-disable-next-line import/no-named-as-default-member
     await i18n.changeLanguage(status.locale);
+    const committed = commitLocaleTransition(locale);
+    if (!committed.ok) throw new SettingsPersistenceError(committed.error);
     return status;
   } catch (activationError) {
     let rollbackError: unknown = null;
-    const durableRollback = persistLocale(previousLocale);
+    const durableRollback = rollbackLocaleTransition();
     if (!durableRollback.ok) rollbackError = new SettingsPersistenceError(durableRollback.error);
     try {
       I18nManager.allowRTL(previousNativeRTL);

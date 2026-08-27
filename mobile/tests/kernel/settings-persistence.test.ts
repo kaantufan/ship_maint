@@ -75,9 +75,19 @@ test('uses device locale and safe system defaults when no row exists', () => {
 
 test.each([
   ['malformed', '{'],
-  ['future', JSON.stringify({ version: 2, locale: 'ar', themePreference: 'dark', motionPreference: 'reduce' })],
+  ['future', JSON.stringify({ version: 3, locale: 'ar', themePreference: 'dark', motionPreference: 'reduce' })],
   ['unknown key', JSON.stringify({ version: 1, locale: 'ar', themePreference: 'dark', motionPreference: 'reduce', biometricEnabled: true })],
   ['invalid enum', JSON.stringify({ version: 1, locale: 'ar', themePreference: 'amoled', motionPreference: 'reduce' })],
+  ['invalid pending locale', JSON.stringify({
+    version: 2,
+    active: { locale: 'en', themePreference: 'system', motionPreference: 'system' },
+    pendingLocale: 'unsupported',
+  })],
+  ['invalid active envelope', JSON.stringify({
+    version: 2,
+    active: { locale: 'en', themePreference: 'system', motionPreference: 'system', extra: true },
+    pendingLocale: null,
+  })],
   ['oversize', 'x'.repeat(2_049)],
 ])('fails safe without deleting a %s row', (_caseName, raw) => {
   mockDeviceLanguageTag = 'de-DE';
@@ -94,6 +104,32 @@ test.each([
       motionPreference: 'system',
     },
   });
+  expect(mockStorageSetItemSync).not.toHaveBeenCalled();
+});
+
+test('loads the active settings and ignores an interrupted pending locale transition', () => {
+  mockDeviceLanguageTag = 'tr-TR';
+  mockStorageGetItemSync.mockReturnValue(JSON.stringify({
+    version: 2,
+    active: {
+      locale: 'en',
+      themePreference: 'dark',
+      motionPreference: 'reduce',
+    },
+    pendingLocale: 'ar',
+  }));
+
+  const settings = loadSettingsModule();
+
+  expect(settings.initialSettingsLoad).toEqual({
+    source: 'persisted',
+    settings: {
+      locale: 'en',
+      themePreference: 'dark',
+      motionPreference: 'reduce',
+    },
+  });
+  expect(settings.getSettingsSnapshot()).toEqual(settings.initialSettingsLoad.settings);
   expect(mockStorageSetItemSync).not.toHaveBeenCalled();
 });
 
@@ -140,22 +176,77 @@ test('serializes rapid updates from the last durable snapshot without losing fie
 
   expect(mockStorageSetItemSync).toHaveBeenCalledTimes(3);
   expect(JSON.parse(mockStorageSetItemSync.mock.calls[0]![1])).toEqual({
-    version: 1,
-    locale: 'en',
-    themePreference: 'dark',
-    motionPreference: 'system',
+    version: 2,
+    active: {
+      locale: 'en',
+      themePreference: 'dark',
+      motionPreference: 'system',
+    },
+    pendingLocale: null,
   });
   expect(JSON.parse(mockStorageSetItemSync.mock.calls[2]![1])).toEqual({
-    version: 1,
-    locale: 'ar',
-    themePreference: 'dark',
-    motionPreference: 'reduce',
+    version: 2,
+    active: {
+      locale: 'ar',
+      themePreference: 'dark',
+      motionPreference: 'reduce',
+    },
+    pendingLocale: null,
   });
   expect(settings.getSettingsSnapshot()).toEqual({
     locale: 'ar',
     themePreference: 'dark',
     motionPreference: 'reduce',
   });
+});
+
+test('preserves a pending locale envelope across theme and motion writes until commit', () => {
+  const settings = loadSettingsModule();
+
+  expect(settings.beginLocaleTransition('ar').ok).toBe(true);
+  expect(settings.persistThemePreference('dark').ok).toBe(true);
+  expect(settings.persistMotionPreference('reduce').ok).toBe(true);
+  expect(settings.commitLocaleTransition('ar').ok).toBe(true);
+
+  const rows = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw));
+  expect(rows.map(({ active, pendingLocale }) => ({ active, pendingLocale }))).toEqual([
+    {
+      active: { locale: 'en', themePreference: 'system', motionPreference: 'system' },
+      pendingLocale: 'ar',
+    },
+    {
+      active: { locale: 'en', themePreference: 'dark', motionPreference: 'system' },
+      pendingLocale: 'ar',
+    },
+    {
+      active: { locale: 'en', themePreference: 'dark', motionPreference: 'reduce' },
+      pendingLocale: 'ar',
+    },
+    {
+      active: { locale: 'ar', themePreference: 'dark', motionPreference: 'reduce' },
+      pendingLocale: null,
+    },
+  ]);
+  expect(settings.getSettingsSnapshot()).toEqual({
+    locale: 'ar',
+    themePreference: 'dark',
+    motionPreference: 'reduce',
+  });
+});
+
+test('rejects a second locale transition without changing the staged authority', () => {
+  const settings = loadSettingsModule();
+
+  expect(settings.beginLocaleTransition('ar').ok).toBe(true);
+  expect(settings.beginLocaleTransition('de').ok).toBe(false);
+  expect(settings.persistLocale('de').ok).toBe(false);
+
+  expect(mockStorageSetItemSync).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(mockStorageSetItemSync.mock.calls[0]![1])).toMatchObject({
+    active: { locale: 'en' },
+    pendingLocale: 'ar',
+  });
+  expect(settings.getSettingsSnapshot().locale).toBe('en');
 });
 
 test('keeps biometric authority out of general preferences', () => {

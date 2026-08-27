@@ -257,6 +257,10 @@ test('privacy status transport failure exposes accessible retry and exit without
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'RETRYABLE_ERROR',
       deletionRequestStatus: null,
+      deletionRequestId: null,
+      requestedAt: null,
+      lastVerifiedAt: null,
+      stale: true,
     },
   };
   const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
@@ -268,6 +272,9 @@ test('privacy status transport failure exposes accessible retry and exit without
   expect(StyleSheet.flatten(view.getByTestId('privacy-exit-action').props.style).minHeight).toBeGreaterThanOrEqual(48);
   expect(view.getByTestId('privacy-access-panel')).not.toHaveProp('accessibilityLiveRegion');
   expect(view.getByTestId('account-state-heading')).not.toHaveProp('accessibilityLiveRegion');
+  expect(view.queryByText(/last verified receipt saved on this device/i)).toBeNull();
+  expect(view.queryByTestId('privacy-last-verified')).toBeNull();
+  expect(view.queryByTestId('privacy-requested-at')).toBeNull();
   expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_NATIVE_DIAGNOSTIC');
 
   fireEvent.press(view.getByTestId('privacy-retry-action'));
@@ -286,6 +293,7 @@ test('privacy status recovery shows the stale verified receipt and never falls t
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'STATUS_RECOVERY_REQUIRED',
       deletionRequestStatus: 'PROCESSING',
+      deletionRequestId: 'deletion-request-1',
       requestedAt: '2026-08-05T10:00:00.000Z',
       lastVerifiedAt: '2026-08-06T10:00:00.000Z',
       stale: true,
@@ -301,6 +309,31 @@ test('privacy status recovery shows the stale verified receipt and never falls t
   expect(view.getByTestId('privacy-retry-action')).toBeEnabled();
   expect(view.queryByText('No active deletion request')).toBeNull();
   expect(view.queryByText('STATUS_RECOVERY_REQUIRED')).toBeNull();
+});
+
+test('privacy recovery without durable receipt provenance never claims a saved receipt', () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'PRIVACY_STATUS_ONLY',
+    writeAuthority: 'FROZEN',
+    privacyStatus: {
+      access: 'PRIVACY_STATUS_ONLY',
+      expiresAt: '2026-08-27T00:00:00.000Z',
+      requestState: 'STATUS_RECOVERY_REQUIRED',
+      deletionRequestStatus: null,
+      deletionRequestId: null,
+      requestedAt: null,
+      lastVerifiedAt: null,
+      stale: true,
+    },
+  };
+
+  const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
+
+  expect(view.getByText('Status temporarily unavailable')).toHaveProp('accessibilityRole', 'alert');
+  expect(view.queryByText(/last verified receipt saved on this device/i)).toBeNull();
+  expect(view.queryByText('No active deletion request')).toBeNull();
+  expect(view.getByTestId('privacy-retry-action')).toBeEnabled();
 });
 
 test('announces only a newly loaded privacy result through one polite region', () => {

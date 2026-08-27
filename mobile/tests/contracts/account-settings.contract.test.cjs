@@ -51,5 +51,9 @@ test('privacy recovery state is never presented as no deletion request', () => {
   const source = read('src/components/PrivacyStatusCard.tsx');
   assert.match(source, /STATUS_RECOVERY_REQUIRED/);
   assert.match(source, /stale/);
+  assert.match(source, /deletionRequestId/);
+  assert.match(source, /deletionRequestStatus/);
+  assert.match(source, /requestedAt/);
   assert.match(source, /lastVerified/);
+  assert.match(source, /requestState === 'RETRYABLE_ERROR'/);
 });

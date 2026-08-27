@@ -18,10 +18,12 @@ jest.mock('expo-sqlite/kv-store', () => ({
 
 type ThemeModule = typeof import('@/design/theme');
 type I18nModule = typeof import('@/i18n');
+type SettingsModule = typeof import('@/store/settingsPersistence');
 type StoreModule = typeof import('@/store/uiStore');
 
 let themeModule: ThemeModule;
 let i18nModule: I18nModule;
+let settingsModule: SettingsModule;
 let storeModule: StoreModule;
 
 beforeAll(() => {
@@ -30,6 +32,8 @@ beforeAll(() => {
     themeModule = require('@/design/theme') as ThemeModule;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     i18nModule = require('@/i18n') as I18nModule;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    settingsModule = require('@/store/settingsPersistence') as SettingsModule;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     storeModule = require('@/store/uiStore') as StoreModule;
   });
@@ -133,8 +137,14 @@ test('rolls durable locale and native direction back when direction preparation 
 
   await expect(i18nModule.changeAppLocale('ar')).rejects.toThrow('native direction rejected');
 
-  const persistedLocales = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw).locale);
-  expect(persistedLocales).toEqual(['ar', 'en']);
+  const persistedRows = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw));
+  expect(persistedRows.map(({ active, pendingLocale }) => ({
+    activeLocale: active.locale,
+    pendingLocale,
+  }))).toEqual([
+    { activeLocale: 'en', pendingLocale: 'ar' },
+    { activeLocale: 'en', pendingLocale: null },
+  ]);
   expect(forceRTL).toHaveBeenLastCalledWith(true);
   expect(i18nModule.default.language).toBe('en');
 });
@@ -150,8 +160,69 @@ test('rolls durable locale, direction, and language back when i18n change reject
 
   await expect(i18nModule.changeAppLocale('ar')).rejects.toThrow('i18n activation rejected');
 
-  const persistedLocales = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw).locale);
-  expect(persistedLocales).toEqual(['ar', 'en']);
+  const persistedRows = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw));
+  expect(persistedRows.map(({ active, pendingLocale }) => ({
+    activeLocale: active.locale,
+    pendingLocale,
+  }))).toEqual([
+    { activeLocale: 'en', pendingLocale: 'ar' },
+    { activeLocale: 'en', pendingLocale: null },
+  ]);
+  expect(forceRTL).toHaveBeenNthCalledWith(1, true);
+  expect(forceRTL).toHaveBeenLastCalledWith(false);
+  expect(changeLanguage).toHaveBeenLastCalledWith('en');
+  expect(i18nModule.default.language).toBe('en');
+});
+
+test('keeps the prior locale authoritative when activation and pending cleanup both fail', async () => {
+  await act(async () => i18nModule.changeAppLocale('en'));
+  mockStorageSetItemSync.mockClear();
+  jest.replaceProperty(I18nManager, 'isRTL', false);
+  jest.spyOn(I18nManager, 'allowRTL').mockImplementation();
+  const forceRTL = jest.spyOn(I18nManager, 'forceRTL').mockImplementation();
+  jest.spyOn(i18nModule.default, 'changeLanguage')
+    .mockRejectedValueOnce(new Error('i18n activation rejected'));
+  mockStorageSetItemSync
+    .mockImplementationOnce(() => undefined)
+    .mockImplementation(() => { throw new Error('pending cleanup rejected'); });
+
+  await expect(i18nModule.changeAppLocale('ar')).rejects.toBeInstanceOf(
+    i18nModule.SettingsPersistenceError,
+  );
+
+  const staged = JSON.parse(mockStorageSetItemSync.mock.calls[0]![1]);
+  expect(staged).toMatchObject({
+    version: 2,
+    active: { locale: 'en' },
+    pendingLocale: 'ar',
+  });
+  expect(settingsModule.getSettingsSnapshot().locale).toBe('en');
+  expect(forceRTL).toHaveBeenLastCalledWith(false);
+  expect(i18nModule.default.language).toBe('en');
+});
+
+test('restores the prior runtime when locale activation succeeds but commit and cleanup fail', async () => {
+  await act(async () => i18nModule.changeAppLocale('en'));
+  mockStorageSetItemSync.mockClear();
+  jest.replaceProperty(I18nManager, 'isRTL', false);
+  jest.spyOn(I18nManager, 'allowRTL').mockImplementation();
+  const forceRTL = jest.spyOn(I18nManager, 'forceRTL').mockImplementation();
+  const changeLanguage = jest.spyOn(i18nModule.default, 'changeLanguage');
+  mockStorageSetItemSync
+    .mockImplementationOnce(() => undefined)
+    .mockImplementation(() => { throw new Error('durable commit rejected'); });
+
+  await expect(i18nModule.changeAppLocale('ar')).rejects.toBeInstanceOf(
+    i18nModule.SettingsPersistenceError,
+  );
+
+  const staged = JSON.parse(mockStorageSetItemSync.mock.calls[0]![1]);
+  expect(staged).toMatchObject({
+    version: 2,
+    active: { locale: 'en' },
+    pendingLocale: 'ar',
+  });
+  expect(settingsModule.getSettingsSnapshot().locale).toBe('en');
   expect(forceRTL).toHaveBeenNthCalledWith(1, true);
   expect(forceRTL).toHaveBeenLastCalledWith(false);
   expect(changeLanguage).toHaveBeenLastCalledWith('en');

@@ -12,7 +12,11 @@ test('uses one dedicated bounded versioned SQLite preference row', () => {
   assert.match(persistence, /new SQLiteStorage\('NerythPreferences'\)/);
   assert.match(persistence, /getItemSync/);
   assert.match(persistence, /setItemSync/);
-  assert.match(persistence, /version:\s*1/);
+  assert.match(persistence, /record\.version === 1/);
+  assert.match(persistence, /version:\s*2/);
+  assert.match(persistence, /active/);
+  assert.match(persistence, /pendingLocale/);
+  assert.match(persistence, /return parseAppSettings\(record\.active\)/);
   assert.match(persistence, /MAX_SETTINGS_ROW_LENGTH/);
   assert.doesNotMatch(persistence, /removeItem|clearSync/);
 });

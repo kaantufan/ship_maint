@@ -25,8 +25,10 @@ export type AppSettings = Readonly<{
   motionPreference: MotionPreference;
 }>;
 
-type PersistedSettingsV1 = Readonly<AppSettings & {
-  version: 1;
+type PersistedSettingsV2 = Readonly<{
+  version: 2;
+  active: AppSettings;
+  pendingLocale: SupportedLocale | null;
 }>;
 
 export const SETTINGS_STORAGE_KEY = 'app-settings-v1';
@@ -54,12 +56,14 @@ export type SettingsLoadResult =
 
 type SettingsStorage = Pick<SQLiteStorage, 'getItemSync' | 'setItemSync'>;
 
-const SETTINGS_KEYS = [
-  'version',
+const APP_SETTINGS_KEYS = [
   'locale',
   'themePreference',
   'motionPreference',
 ] as const;
+
+const SETTINGS_V1_KEYS = ['version', ...APP_SETTINGS_KEYS] as const;
+const SETTINGS_V2_KEYS = ['version', 'active', 'pendingLocale'] as const;
 
 const SETTINGS_WRITE_ERROR = Object.freeze({
   code: 'SETTINGS_WRITE_FAILED',
@@ -104,6 +108,24 @@ function defaultSettings(): AppSettings {
   });
 }
 
+function parseAppSettings(value: unknown): AppSettings | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== APP_SETTINGS_KEYS.length
+    || !keys.every((key) => (APP_SETTINGS_KEYS as readonly string[]).includes(key))
+    || !isSupportedLocale(record.locale)
+    || !isThemePreference(record.themePreference)
+    || !isMotionPreference(record.motionPreference)) {
+    return null;
+  }
+  return Object.freeze({
+    locale: record.locale,
+    themePreference: record.themePreference,
+    motionPreference: record.motionPreference,
+  });
+}
+
 function parseSettings(raw: string): AppSettings | null {
   if (raw.length > MAX_SETTINGS_ROW_LENGTH) return null;
 
@@ -113,22 +135,22 @@ function parseSettings(raw: string): AppSettings | null {
 
     const record = parsed as Record<string, unknown>;
     const keys = Object.keys(record);
-    if (keys.length !== SETTINGS_KEYS.length
-      || !keys.every((key) => (SETTINGS_KEYS as readonly string[]).includes(key))) {
-      return null;
+    if (record.version === 1) {
+      if (keys.length !== SETTINGS_V1_KEYS.length
+        || !keys.every((key) => (SETTINGS_V1_KEYS as readonly string[]).includes(key))) {
+        return null;
+      }
+      return parseAppSettings({
+        locale: record.locale,
+        themePreference: record.themePreference,
+        motionPreference: record.motionPreference,
+      });
     }
-    if (record.version !== 1
-      || !isSupportedLocale(record.locale)
-      || !isThemePreference(record.themePreference)
-      || !isMotionPreference(record.motionPreference)) {
-      return null;
-    }
-
-    return Object.freeze({
-      locale: record.locale,
-      themePreference: record.themePreference,
-      motionPreference: record.motionPreference,
-    });
+    if (record.version !== 2
+      || keys.length !== SETTINGS_V2_KEYS.length
+      || !keys.every((key) => (SETTINGS_V2_KEYS as readonly string[]).includes(key))
+      || (record.pendingLocale !== null && !isSupportedLocale(record.pendingLocale))) return null;
+    return parseAppSettings(record.active);
   } catch {
     return null;
   }
@@ -166,35 +188,70 @@ function loadInitialSettings(): SettingsLoadResult {
 
 export const initialSettingsLoad = loadInitialSettings();
 let currentSettings = initialSettingsLoad.settings;
+let currentPendingLocale: SupportedLocale | null = null;
 
 export function getSettingsSnapshot(): AppSettings {
   return currentSettings;
 }
 
-function persistSettings(nextSettings: AppSettings): SettingsMutationResult {
-  if (!settingsStorage) return settingsWriteFailure();
+function writeSettingsRow(
+  active: AppSettings,
+  pendingLocale: SupportedLocale | null,
+): boolean {
+  if (!settingsStorage) return false;
 
-  const persisted: PersistedSettingsV1 = {
-    version: 1,
-    locale: nextSettings.locale,
-    themePreference: nextSettings.themePreference,
-    motionPreference: nextSettings.motionPreference,
+  const persisted: PersistedSettingsV2 = {
+    version: 2,
+    active,
+    pendingLocale,
   };
   const serialized = JSON.stringify(persisted);
-  if (serialized.length > MAX_SETTINGS_ROW_LENGTH) return settingsWriteFailure();
+  if (serialized.length > MAX_SETTINGS_ROW_LENGTH) return false;
 
   try {
     settingsStorage.setItemSync(SETTINGS_STORAGE_KEY, serialized);
   } catch {
-    return settingsWriteFailure();
+    return false;
   }
+  return true;
+}
 
-  currentSettings = Object.freeze({ ...nextSettings });
+function settingsWriteSuccess(): SettingsMutationResult {
   return Object.freeze({ ok: true, settings: currentSettings });
 }
 
+function persistSettings(nextSettings: AppSettings): SettingsMutationResult {
+  if (!writeSettingsRow(nextSettings, currentPendingLocale)) return settingsWriteFailure();
+
+  currentSettings = Object.freeze({ ...nextSettings });
+  return settingsWriteSuccess();
+}
+
 export function persistLocale(locale: SupportedLocale): SettingsMutationResult {
+  if (currentPendingLocale !== null) return settingsWriteFailure();
   return persistSettings({ ...currentSettings, locale });
+}
+
+export function beginLocaleTransition(locale: SupportedLocale): SettingsMutationResult {
+  if (currentPendingLocale !== null) return settingsWriteFailure();
+  if (!writeSettingsRow(currentSettings, locale)) return settingsWriteFailure();
+  currentPendingLocale = locale;
+  return settingsWriteSuccess();
+}
+
+export function commitLocaleTransition(locale: SupportedLocale): SettingsMutationResult {
+  if (currentPendingLocale !== locale) return settingsWriteFailure();
+  const nextSettings = Object.freeze({ ...currentSettings, locale });
+  if (!writeSettingsRow(nextSettings, null)) return settingsWriteFailure();
+  currentSettings = nextSettings;
+  currentPendingLocale = null;
+  return settingsWriteSuccess();
+}
+
+export function rollbackLocaleTransition(): SettingsMutationResult {
+  const rolledBack = writeSettingsRow(currentSettings, null);
+  currentPendingLocale = null;
+  return rolledBack ? settingsWriteSuccess() : settingsWriteFailure();
 }
 
 export function persistThemePreference(

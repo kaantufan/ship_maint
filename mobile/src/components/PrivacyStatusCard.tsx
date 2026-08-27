@@ -31,13 +31,23 @@ const READY_STATUS_COPY: Readonly<Record<
 };
 
 function privacyCopy(status: MobilePrivacyStatusSession | null): PrivacyCopy {
-  if (status?.requestState === 'STATUS_RECOVERY_REQUIRED' || status?.stale) {
+  const hasVerifiedRecoveryReceipt = status?.requestState === 'STATUS_RECOVERY_REQUIRED'
+    && status.stale === true
+    && Boolean(
+      status.deletionRequestId
+      && status.deletionRequestStatus
+      && status.requestedAt
+      && status.lastVerifiedAt,
+    );
+  if (hasVerifiedRecoveryReceipt) {
     return {
       titleKey: 'accountAccess.privacy.status.recoveryTitle',
       bodyKey: 'accountAccess.privacy.status.recoveryBody',
     };
   }
-  if (!status || status.requestState === 'RETRYABLE_ERROR') {
+  if (!status
+    || status.requestState === 'RETRYABLE_ERROR'
+    || status.requestState === 'STATUS_RECOVERY_REQUIRED') {
     return {
       titleKey: 'accountAccess.privacy.status.unavailableTitle',
       bodyKey: 'accountAccess.privacy.status.unavailableBody',
@@ -91,7 +101,7 @@ export function PrivacyStatusCard({
   }
   const announceResult = announcement.requestState === requestState && announcement.enabled;
   const copy = privacyCopy(status);
-  const recoveryRequired = status?.requestState === 'STATUS_RECOVERY_REQUIRED' || status?.stale === true;
+  const recoveryRequired = status?.requestState === 'STATUS_RECOVERY_REQUIRED';
   const retryable = !status || status.requestState === 'RETRYABLE_ERROR' || recoveryRequired;
   const expiry = status ? formatExpiry(status.expiresAt, i18n.resolvedLanguage ?? i18n.language) : null;
   const lastVerified = status?.lastVerifiedAt
