@@ -148,6 +148,17 @@
       "description": "L’enregistrement local est sain et prêt à continuer."
     }
   },
+  "assignedWorkList": {
+    "title": "Travaux assignés",
+    "loading": "Chargement des travaux assignés…",
+    "empty": "Aucun travail n’est assigné à ce site.",
+    "stale": "Les travaux assignés n’ont pas pu être actualisés. Reconnectez-vous avant de vous fier à cette liste.",
+    "choose": "Choisissez un travail pour l’afficher ou le poursuivre.",
+    "open": "Ouvrir",
+    "selected": "Sélectionné",
+    "openHint": "Sélectionne ce travail précis sans le démarrer",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "Déverrouiller le travail hors ligne",

@@ -14,6 +14,7 @@ const ChecklistItemSchema = z.object({
 const CachedAssignedWorkSchema = z.object({
   companyId: UuidSchema,
   principalId: UuidSchema,
+  authzVersion: z.number().int().min(1).max(2_147_483_647),
   facilityId: UuidSchema,
   localId: UuidSchema,
   workOrderId: UuidSchema,
@@ -50,6 +51,7 @@ const EvidenceRecordSchema = z.object({
 const WorkExecutionDraftSchema = z.object({
   companyId: UuidSchema,
   principalId: UuidSchema,
+  authzVersion: z.number().int().min(1).max(2_147_483_647),
   facilityId: UuidSchema,
   localId: UuidSchema,
   workOrderId: UuidSchema,
@@ -104,6 +106,7 @@ function parseWorkPayload(payloadJson: string): ParsedWorkPayload | null {
         cached: {
           companyId: value.companyId,
           principalId: value.principalId,
+          authzVersion: value.authzVersion,
           facilityId: value.facilityId,
           localId: value.localId,
           workOrderId: value.workOrderId,
@@ -130,14 +133,15 @@ async function quarantineInvalidCachedWork(input: {
   database: SqlDatabase;
   companyId: string;
   principalId: string;
+  authzVersion: number;
   facilityId: string;
   localId?: string;
 }): Promise<void> {
   await input.database.runAsync(
     `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason='CACHE_INVALID',updated_at=?
-     WHERE company_id=? AND principal_id=? AND facility_id=?
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?
        AND tombstone=0${input.localId ? ' AND local_id=?' : ''}`,
-    new Date().toISOString(), input.companyId, input.principalId, input.facilityId,
+    new Date().toISOString(), input.companyId, input.principalId, input.authzVersion, input.facilityId,
     ...(input.localId ? [input.localId] : []),
   );
 }
@@ -146,21 +150,23 @@ export async function loadCachedAssignedWork(input: {
   database: SqlDatabase;
   companyId: string;
   principalId: string;
+  authzVersion: number;
   facilityId: string;
 }): Promise<CachedAssignedWork[]> {
   const rows = await input.database.getAllAsync<{ local_id: string; payload_json: string }>(
     `SELECT local_id,payload_json FROM work_item
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND tombstone=0
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND tombstone=0
        AND (sync_state NOT IN ('QUARANTINED','FROZEN')
          OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
            AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))
      ORDER BY updated_at DESC`,
-    input.companyId, input.principalId, input.facilityId,
+    input.companyId, input.principalId, input.authzVersion, input.facilityId,
   );
   const result: CachedAssignedWork[] = [];
   for (const row of rows) {
     const parsed = parseWorkPayload(row.payload_json);
     if (parsed && parsed.cached.companyId === input.companyId && parsed.cached.principalId === input.principalId
+      && parsed.cached.authzVersion === input.authzVersion
       && parsed.cached.facilityId === input.facilityId) result.push(parsed.cached);
     else await quarantineInvalidCachedWork({ ...input, localId: row.local_id });
   }
@@ -169,15 +175,15 @@ export async function loadCachedAssignedWork(input: {
 
 async function persistWorkDraftMutation(database: SqlDatabase, draft: WorkExecutionDraft): Promise<void> {
   const persisted = await database.runAsync(
-    `INSERT INTO work_item(company_id,principal_id,facility_id,local_id,server_id,base_version,server_version,
+    `INSERT INTO work_item(company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
       tombstone,sync_state,quarantine_reason,payload_json,updated_at)
-     VALUES (?,?,?,?,?,?,NULL,0,?,?,?,?)
-     ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
+     VALUES (?,?,?,?,?,?,?,NULL,0,?,?,?,?)
+     ON CONFLICT(company_id,principal_id,authz_version,facility_id,local_id) DO UPDATE SET
        base_version=excluded.base_version,sync_state=excluded.sync_state,
        quarantine_reason=excluded.quarantine_reason,payload_json=excluded.payload_json,updated_at=excluded.updated_at
      WHERE work_item.tombstone=0
        AND work_item.sync_state NOT IN ('FROZEN','QUARANTINED')`,
-    draft.companyId, draft.principalId, draft.facilityId, draft.localId, draft.workOrderId,
+    draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, draft.workOrderId,
     draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
     JSON.stringify(draft), draft.updatedAt,
   );
@@ -206,25 +212,61 @@ export async function restoreWorkDraft(input: {
   database: SqlDatabase;
   companyId: string;
   principalId: string;
+  authzVersion: number;
   facilityId: string;
   localId: string;
 }): Promise<WorkExecutionDraft | null> {
   const row = await input.database.getFirstAsync<{ payload_json: string }>(
     `SELECT payload_json FROM work_item
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND tombstone=0
        AND (sync_state NOT IN ('QUARANTINED','FROZEN')
          OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
            AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))`,
-    input.companyId, input.principalId, input.facilityId, input.localId,
+    input.companyId, input.principalId, input.authzVersion, input.facilityId, input.localId,
   );
   if (!row) return null;
   const parsed = parseWorkPayload(row.payload_json);
   if (!parsed || parsed.cached.companyId !== input.companyId || parsed.cached.principalId !== input.principalId
+    || parsed.cached.authzVersion !== input.authzVersion
     || parsed.cached.facilityId !== input.facilityId || parsed.cached.localId !== input.localId) {
     await quarantineInvalidCachedWork({ ...input });
     return null;
   }
   return parsed.draft;
+}
+
+export async function loadDurableWorkDrafts(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+  facilityId: string;
+}): Promise<WorkExecutionDraft[]> {
+  const rows = await input.database.getAllAsync<{ local_id: string; payload_json: string }>(
+    `SELECT local_id,payload_json FROM work_item
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND tombstone=0
+       AND sync_state<>'CACHED'
+       AND (sync_state NOT IN ('QUARANTINED','FROZEN')
+         OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
+           AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))
+     ORDER BY updated_at ASC,local_id ASC`,
+    input.companyId, input.principalId, input.authzVersion, input.facilityId,
+  );
+  const result: WorkExecutionDraft[] = [];
+  for (const row of rows) {
+    const parsed = parseWorkPayload(row.payload_json);
+    if (parsed?.draft
+      && parsed.draft.companyId === input.companyId
+      && parsed.draft.principalId === input.principalId
+      && parsed.draft.authzVersion === input.authzVersion
+      && parsed.draft.facilityId === input.facilityId
+      && parsed.draft.localId === row.local_id) {
+      result.push(parsed.draft);
+    } else {
+      await quarantineInvalidCachedWork({ ...input, localId: row.local_id });
+    }
+  }
+  return result;
 }
 
 export async function readWorkReceiptState(input: {

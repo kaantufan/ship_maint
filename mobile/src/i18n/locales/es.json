@@ -148,6 +148,17 @@
       "description": "El registro local está íntegro y listo para continuar."
     }
   },
+  "assignedWorkList": {
+    "title": "Trabajo asignado",
+    "loading": "Cargando trabajo asignado…",
+    "empty": "No hay trabajo asignado a esta instalación.",
+    "stale": "No se pudo actualizar el trabajo asignado. Vuelve a conectarte antes de confiar en esta lista.",
+    "choose": "Elige un trabajo para verlo o continuarlo.",
+    "open": "Abrir",
+    "selected": "Seleccionado",
+    "openHint": "Selecciona este trabajo exacto sin iniciarlo",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "Desbloquear trabajo sin conexión",

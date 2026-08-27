@@ -32,6 +32,7 @@ import {
 } from '@/evidence';
 import {
   loadCachedAssignedWork,
+  loadDurableWorkDrafts,
   advanceQueuedWorkForSync,
   persistWorkDraft,
   queueWorkDraftOffline,
@@ -72,7 +73,12 @@ import {
   type MobileLogoutResult,
   type MobileLogoutRetryStep,
 } from '@/auth/logoutCoordinator';
-import { AssignedWorkPuller } from './assignedWork';
+import {
+  AssignedWorkPuller,
+  commitWorkSelection,
+  readWorkSelection,
+  resolveWorkSelection,
+} from './assignedWork';
 import { HttpAttachmentTransport } from './attachmentTransport';
 import {
   assertMeBootstrapCoherent,
@@ -139,6 +145,10 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   principal: MobilePrincipalSnapshot | null;
   activeFacility: { id: string; name: string; manifest?: FacilityCapabilityManifest } | null;
   facilitySelection: FacilitySelectionState;
+  workItems: readonly CachedAssignedWork[];
+  selectedWorkLocalId: string | null;
+  workSelectionRevision: number | null;
+  /** Selected-work compatibility alias. Never grants selection authority by itself. */
   cachedWork: CachedAssignedWork | null;
   draft: WorkExecutionDraft | null;
   lastSuccessfulSync: string | null;
@@ -182,6 +192,9 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   facilitySelection: {
     status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
   },
+  workItems: [],
+  selectedWorkLocalId: null,
+  workSelectionRevision: null,
   cachedWork: null,
   draft: null,
   lastSuccessfulSync: null,
@@ -409,6 +422,7 @@ export class ProductionMobileRuntime {
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
   private foreground = true;
   private uploadFlights = new Map<string, Promise<void>>();
+  private receiptFlights = new Map<string, Promise<void>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private loginDeviceId: string | null = null;
   private queryScopeCleaner: () => Promise<void> | void = () => undefined;
@@ -416,6 +430,8 @@ export class ProductionMobileRuntime {
     facilityId: string;
     flight: Promise<FacilitySwitchReceipt>;
   }> | null = null;
+  private workSelectionGeneration = 0;
+  private workSelectionFlights = new Map<string, Promise<void>>();
   private authorityRefreshRequired: Readonly<{
     generation: number;
     eventType: MobileAuthoritySecurityEvent;
@@ -1506,6 +1522,7 @@ export class ProductionMobileRuntime {
         facilitySelection: {
           status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
         },
+        workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
         draft: null,
         lastSuccessfulSync: null,
@@ -1631,6 +1648,7 @@ export class ProductionMobileRuntime {
         facilitySelection: {
           status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
         },
+        workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
         draft: null,
         writeAuthority: 'FROZEN',
@@ -1650,6 +1668,7 @@ export class ProductionMobileRuntime {
           status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null,
           revision: resolution.revision,
         },
+        workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
         draft: null,
         writeAuthority: 'FROZEN',
@@ -1808,6 +1827,9 @@ export class ProductionMobileRuntime {
           status: 'SELECTED', selectedFacilityId: facility.id, pendingFacilityId: null,
           revision: committed.revision,
         },
+        workItems: stagedView.workItems,
+        selectedWorkLocalId: stagedView.selectedWorkLocalId,
+        workSelectionRevision: stagedView.workSelectionRevision,
         cachedWork: stagedView.cachedWork,
         draft: stagedView.draft,
         phase: stagedView.phase,
@@ -1918,6 +1940,7 @@ export class ProductionMobileRuntime {
         }
         this.publish({
           phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+          workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
           cachedWork: null,
           draft: null,
           ...(accountAccess && accountAccessRevision ? { accountAccess, accountAccessRevision } : {}),
@@ -2169,6 +2192,7 @@ export class ProductionMobileRuntime {
     this.vault = null;
     this.publish({
       phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+      workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
       cachedWork: null,
       draft: null,
       writeAuthority: this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
@@ -2593,6 +2617,7 @@ export class ProductionMobileRuntime {
           pendingFacilityId: null,
           revision: this.snapshot.facilitySelection.revision,
         },
+        workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
         draft: null,
         writeAuthority: 'FROZEN',
@@ -2611,30 +2636,47 @@ export class ProductionMobileRuntime {
     facilityId: string,
     online: boolean,
     projectionUnavailable = false,
-  ): Promise<Pick<MobileRuntimeSnapshot, 'cachedWork' | 'draft' | 'phase' | 'errorCode'>> {
-    const work = await loadCachedAssignedWork({
+  ): Promise<Pick<MobileRuntimeSnapshot,
+    'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'phase' | 'errorCode'>> {
+    const workItems = await loadCachedAssignedWork({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
       principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
       facilityId,
     });
-    const cachedWork = work[0] ?? null;
+    const selection = await resolveWorkSelection({
+      database: vault.database,
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId,
+      workItems,
+      now: () => new Date(this.wallNow()).toISOString(),
+    });
+    const cachedWork = selection.selectedWorkLocalId === null
+      ? null
+      : workItems.find((work) => work.localId === selection.selectedWorkLocalId) ?? null;
     const draft = cachedWork ? await restoreWorkDraft({
       database: vault.database,
       companyId: cachedWork.companyId,
       principalId: cachedWork.principalId,
+      authzVersion: cachedWork.authzVersion,
       facilityId: cachedWork.facilityId,
       localId: cachedWork.localId,
     }) : null;
     return {
+      workItems,
+      selectedWorkLocalId: cachedWork?.localId ?? null,
+      workSelectionRevision: selection.revision,
       cachedWork,
       draft: draft && 'status' in draft ? draft : null,
-      phase: cachedWork
+      phase: workItems.length > 0
         ? online ? 'READY' : 'OFFLINE_READY'
         : online
           ? projectionUnavailable ? 'ASSIGNED_WORK_UNAVAILABLE' : 'READY'
           : 'OFFLINE_NO_CACHE',
-      errorCode: cachedWork || (online && !projectionUnavailable)
+      errorCode: workItems.length > 0 || (online && !projectionUnavailable)
         ? null
         : online ? 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' : 'OFFLINE_NO_CACHE',
     };
@@ -2701,8 +2743,105 @@ export class ProductionMobileRuntime {
     };
   }
 
+  selectWork(localId: string): Promise<void> {
+    const bootstrap = this.bootstrap;
+    const vault = this.vault;
+    const session = this.session;
+    const facilityId = this.snapshot.activeFacility?.id;
+    if (this.logoutFenced || !bootstrap || !vault || !facilityId
+      || (this.snapshot.phase !== 'READY' && this.snapshot.phase !== 'OFFLINE_READY')) {
+      return Promise.reject(new Error('MOBILE_WORK_SELECTION_UNAVAILABLE'));
+    }
+    const target = this.snapshot.workItems.find((work) => work.localId === localId
+      && work.companyId === bootstrap.principal.companyId
+      && work.principalId === bootstrap.principal.principalId
+      && work.authzVersion === bootstrap.principal.authzVersion
+      && work.facilityId === facilityId);
+    if (!target) return Promise.reject(new Error('MOBILE_WORK_SELECTION_TARGET_INVALID'));
+    if (this.snapshot.selectedWorkLocalId === localId) return Promise.resolve();
+    const scopeKey = `${target.companyId}:${target.principalId}:${target.authzVersion}:${target.facilityId}:${localId}`;
+    const active = this.workSelectionFlights.get(scopeKey);
+    if (active) return active;
+    const selectionGeneration = ++this.workSelectionGeneration;
+    const runtimeGeneration = this.runtimeGeneration;
+    const isCurrent = () => selectionGeneration === this.workSelectionGeneration
+      && this.isRuntimeGenerationCurrent(runtimeGeneration, vault, session)
+      && this.snapshot.activeFacility?.id === facilityId;
+    const execute = async () => {
+      let persisted = await readWorkSelection({
+        database: vault.database,
+        companyId: target.companyId,
+        principalId: target.principalId,
+        authzVersion: target.authzVersion,
+        facilityId: target.facilityId,
+      });
+      if (!isCurrent()) return;
+      let committed: Awaited<ReturnType<typeof commitWorkSelection>>;
+      try {
+        committed = await commitWorkSelection({
+          database: vault.database,
+          companyId: target.companyId,
+          principalId: target.principalId,
+          authzVersion: target.authzVersion,
+          facilityId: target.facilityId,
+          selectedWorkLocalId: target.localId,
+          expectedRevision: persisted?.revision ?? null,
+          now: () => new Date(this.wallNow()).toISOString(),
+        });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'MOBILE_WORK_SELECTION_CAS_CONFLICT' || !isCurrent()) {
+          throw error;
+        }
+        persisted = await readWorkSelection({
+          database: vault.database,
+          companyId: target.companyId,
+          principalId: target.principalId,
+          authzVersion: target.authzVersion,
+          facilityId: target.facilityId,
+        });
+        if (!isCurrent()) return;
+        committed = await commitWorkSelection({
+          database: vault.database,
+          companyId: target.companyId,
+          principalId: target.principalId,
+          authzVersion: target.authzVersion,
+          facilityId: target.facilityId,
+          selectedWorkLocalId: target.localId,
+          expectedRevision: persisted?.revision ?? null,
+          now: () => new Date(this.wallNow()).toISOString(),
+        });
+      }
+      if (!isCurrent()) return;
+      const draft = await restoreWorkDraft({
+        database: vault.database,
+        companyId: target.companyId,
+        principalId: target.principalId,
+        authzVersion: target.authzVersion,
+        facilityId: target.facilityId,
+        localId: target.localId,
+      });
+      if (!isCurrent()) return;
+      this.publish({
+        selectedWorkLocalId: target.localId,
+        workSelectionRevision: committed.revision,
+        cachedWork: target,
+        draft,
+        errorCode: null,
+      });
+    };
+    const flight = execute().finally(() => {
+      if (this.workSelectionFlights.get(scopeKey) === flight) this.workSelectionFlights.delete(scopeKey);
+    });
+    this.workSelectionFlights.set(scopeKey, flight);
+    return flight;
+  }
+
   async persistDraft(draft: WorkExecutionDraft): Promise<void> {
     const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
+    if (this.snapshot.selectedWorkLocalId !== draft.localId
+      || draft.authzVersion !== this.bootstrap?.principal.authzVersion) {
+      throw new Error('WORK_EXECUTION_SELECTION_STALE');
+    }
     if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
     await persistWorkDraft(
       vault.database,
@@ -2757,6 +2896,10 @@ export class ProductionMobileRuntime {
 
   async queueWork(draft: WorkExecutionDraft): Promise<WorkExecutionDraft> {
     const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
+    if (this.snapshot.selectedWorkLocalId !== draft.localId
+      || draft.authzVersion !== this.bootstrap?.principal.authzVersion) {
+      throw new Error('WORK_EXECUTION_SELECTION_STALE');
+    }
     if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
     const queued = await queueWorkDraftOffline(
       vault.database,
@@ -2864,8 +3007,27 @@ export class ProductionMobileRuntime {
   }
 
   private async resumePendingEvidence(): Promise<void> {
-    const draft = this.snapshot.draft;
-    if (this.logoutFenced || !draft || draft.status !== 'PENDING_EVIDENCE' || !draft.evidence || !this.vault || !this.api
+    if (this.logoutFenced || !this.vault || !this.api || !this.bootstrap || !this.authorization || !this.signer
+      || !this.snapshot.activeFacility) return;
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const generation = this.runtimeGeneration;
+    const session = this.session;
+    const drafts = await loadDurableWorkDrafts({
+      database: vault.database,
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId: this.snapshot.activeFacility.id,
+    });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    await Promise.all(drafts
+      .filter((draft) => draft.status === 'PENDING_EVIDENCE' && draft.evidence)
+      .map((draft) => this.resumePendingEvidenceDraft(draft)));
+  }
+
+  private async resumePendingEvidenceDraft(draft: WorkExecutionDraft): Promise<void> {
+    if (this.logoutFenced || draft.status !== 'PENDING_EVIDENCE' || !draft.evidence || !this.vault || !this.api
       || !this.bootstrap || !this.authorization || !this.signer) return;
     const mutation = this.assertWorkMutationAuthorized(draft);
     const { vault, generation, session } = mutation;
@@ -2919,7 +3081,10 @@ export class ProductionMobileRuntime {
               && this.snapshot.writeAuthority === 'FULL',
           );
           if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
-            this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+            this.publish({
+              ...(this.snapshot.selectedWorkLocalId === draft.localId ? { draft: terminal } : {}),
+              errorCode: `ATTACHMENT_${receipt.state}`,
+            });
           }
           return;
         }
@@ -2942,7 +3107,7 @@ export class ProductionMobileRuntime {
           && this.snapshot.writeAuthority === 'FULL',
       }, draft, receipt);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      this.publish({ draft: sealed });
+      if (this.snapshot.selectedWorkLocalId === draft.localId) this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
       await this.refreshDraftReceipt();
       this.scheduleSyncProgress();
@@ -2972,9 +3137,33 @@ export class ProductionMobileRuntime {
   }
 
   private async refreshDraftReceipt(): Promise<void> {
-    if (this.logoutFenced) return;
-    const draft = this.snapshot.draft;
-    if (!draft?.batchId || !this.vault) return;
+    if (this.logoutFenced || !this.vault || !this.bootstrap || !this.snapshot.activeFacility) return;
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const generation = this.runtimeGeneration;
+    const session = this.session;
+    const drafts = await loadDurableWorkDrafts({
+      database: vault.database,
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId: this.snapshot.activeFacility.id,
+    });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    await Promise.all(drafts.filter((draft) => draft.batchId).map((draft) => {
+      const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
+      const existing = this.receiptFlights.get(key);
+      if (existing) return existing;
+      const flight = this.refreshOneDraftReceipt(draft).finally(() => {
+        if (this.receiptFlights.get(key) === flight) this.receiptFlights.delete(key);
+      });
+      this.receiptFlights.set(key, flight);
+      return flight;
+    }));
+  }
+
+  private async refreshOneDraftReceipt(draft: WorkExecutionDraft): Promise<void> {
+    if (!draft.batchId || this.logoutFenced) return;
     const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
     const status = await readWorkReceiptState({ database: vault.database, batchId: draft.batchId });
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
@@ -2995,11 +3184,11 @@ export class ProductionMobileRuntime {
           && this.snapshot.writeAuthority === 'FULL',
       }, updated);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      this.publish({ draft: updated });
+      if (this.snapshot.selectedWorkLocalId === draft.localId) this.publish({ draft: updated });
       if (this.isRuntimeGenerationCurrent(generation, vault, session)
         && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
-        await this.refreshDraftReceipt();
+        await this.refreshOneDraftReceipt(updated);
       }
       return;
     }
@@ -3010,7 +3199,7 @@ export class ProductionMobileRuntime {
         && this.snapshot.writeAuthority === 'FULL',
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-    this.publish({ draft: updated });
+    if (this.snapshot.selectedWorkLocalId === draft.localId) this.publish({ draft: updated });
   }
 
   private beginLogoutFence(): void {
@@ -3039,7 +3228,7 @@ export class ProductionMobileRuntime {
 
   private async settleLogoutFlights(): Promise<void> {
     while (true) {
-      const flights: Promise<unknown>[] = [...this.uploadFlights.values()];
+      const flights: Promise<unknown>[] = [...this.uploadFlights.values(), ...this.receiptFlights.values()];
       flights.push(...this.authorityFlights);
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
       if (this.onlineFlight) flights.push(this.onlineFlight);

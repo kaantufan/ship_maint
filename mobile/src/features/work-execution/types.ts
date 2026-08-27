@@ -17,6 +17,7 @@ export type ChecklistAnswer = 'YES' | 'NO' | null;
 export type WorkExecutionDraft = {
   companyId: string;
   principalId: string;
+  authzVersion: number;
   facilityId: string;
   localId: string;
   workOrderId: string;
@@ -55,7 +56,7 @@ export type WorkExecutionDraft = {
 
 export type CachedAssignedWork = Pick<
   WorkExecutionDraft,
-  'companyId' | 'principalId' | 'facilityId' | 'localId' | 'workOrderId' | 'baseVersion' | 'title' | 'assetName'
+  'companyId' | 'principalId' | 'authzVersion' | 'facilityId' | 'localId' | 'workOrderId' | 'baseVersion' | 'title' | 'assetName'
 > & {
   checklistItems: readonly { id: string; description: string; expectedCompleted: boolean }[];
   meteredPartId: string | null;

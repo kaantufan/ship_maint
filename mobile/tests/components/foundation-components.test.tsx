@@ -117,7 +117,8 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
     facilitySelection: {
       status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
     },
-    cachedWork: null,
+  workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
+  cachedWork: null,
     draft: null,
     lastSuccessfulSync: null,
     errorCode: null,

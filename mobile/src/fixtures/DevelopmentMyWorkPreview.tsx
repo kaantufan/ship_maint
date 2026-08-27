@@ -17,6 +17,7 @@ export function DevelopmentMyWorkPreview() {
   const { palette } = useAppTheme();
   const previewWork: CachedAssignedWork = {
     ...IDS,
+    authzVersion: 1,
     checklistItems: IDS.checklist.map((id, index) => ({
       id,
       description: t(`workExecution.checklist.item${index + 1}`),

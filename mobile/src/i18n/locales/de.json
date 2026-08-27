@@ -148,6 +148,17 @@
       "description": "Der lokale Datensatz ist intakt und kann fortgesetzt werden."
     }
   },
+  "assignedWorkList": {
+    "title": "Zugewiesene Arbeiten",
+    "loading": "Zugewiesene Arbeiten werden geladen…",
+    "empty": "Dieser Anlage sind keine Arbeiten zugewiesen.",
+    "stale": "Zugewiesene Arbeiten konnten nicht aktualisiert werden. Stelle die Verbindung wieder her, bevor du dich auf diese Liste verlässt.",
+    "choose": "Wähle eine Arbeit aus, um sie anzusehen oder fortzusetzen.",
+    "open": "Öffnen",
+    "selected": "Ausgewählt",
+    "openHint": "Wählt genau diese Arbeit aus, ohne sie zu starten",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "Offline-Arbeit entsperren",

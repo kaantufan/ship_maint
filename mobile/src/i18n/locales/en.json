@@ -148,6 +148,17 @@
       "description": "The local record is healthy and ready to continue."
     }
   },
+  "assignedWorkList": {
+    "title": "Assigned work",
+    "loading": "Loading assigned work…",
+    "empty": "No work is assigned to this facility.",
+    "stale": "Assigned work could not be refreshed. Reconnect before relying on this list.",
+    "choose": "Choose a work item to view or continue it.",
+    "open": "Open",
+    "selected": "Selected",
+    "openHint": "Selects this exact work item without starting it",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "Unlock offline work",

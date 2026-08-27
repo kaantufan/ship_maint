@@ -37,6 +37,7 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   facilitySelection: {
     status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
   },
+  workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
   cachedWork: null,
   draft: null,
   lastSuccessfulSync: null,

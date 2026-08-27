@@ -80,7 +80,8 @@ function requiredSnapshot(): MobileRuntimeSnapshot {
     facilitySelection: {
       status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null, revision: null,
     },
-    cachedWork: null,
+  workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
+  cachedWork: null,
     draft: null,
     lastSuccessfulSync: null,
     errorCode: null,

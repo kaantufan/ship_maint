@@ -145,7 +145,8 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
     facilitySelection: {
       status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
     },
-    cachedWork: null,
+  workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
+  cachedWork: null,
     draft: null,
     lastSuccessfulSync: null,
     errorCode: null,

@@ -101,15 +101,15 @@ async function persistSubmissionPlan(
 ): Promise<void> {
   await database.runAsync(
     `DELETE FROM work_submission_stage
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
-    draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+    draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId,
   );
   assertCurrent();
   for (let stage = 0; stage < submissionStageCount(draft.checklist.length); stage += 1) {
     await database.runAsync(
-      `INSERT INTO work_submission_stage(company_id,principal_id,facility_id,local_id,stage_index,state,
-        operation_ids_json,batch_id,updated_at) VALUES (?,?,?,?,?,'QUEUED',?,NULL,?)`,
-      draft.companyId, draft.principalId, draft.facilityId, draft.localId, stage,
+      `INSERT INTO work_submission_stage(company_id,principal_id,authz_version,facility_id,local_id,stage_index,state,
+        operation_ids_json,batch_id,updated_at) VALUES (?,?,?,?,?,?,'QUEUED',?,NULL,?)`,
+      draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, stage,
       JSON.stringify(stageOperationIds(draft.checklist.length, operationIds, stage)), now,
     );
     assertCurrent();
@@ -181,6 +181,8 @@ export async function sealQueuedWorkForSync(
   if (!canExecuteAssignedWork(context.role)) throw new Error('WORK_EXECUTION_FORBIDDEN');
   if (draft.companyId !== context.authorization.principal.companyId
     || draft.principalId !== context.authorization.principal.principalId
+    || draft.authzVersion !== context.authzVersion
+    || draft.authzVersion !== context.authorization.principal.authzVersion
     || draft.facilityId !== context.authorization.lease.facilityId) {
     throw new Error('WORK_EXECUTION_SCOPE_MISMATCH');
   }
@@ -270,8 +272,9 @@ export async function sealQueuedWorkForSync(
     batch_id: string | null;
   }>(
     `SELECT state,operation_ids_json,batch_id FROM work_submission_stage
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?`,
-    prepared.companyId, prepared.principalId, prepared.facilityId, prepared.localId, currentStage,
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND stage_index=?`,
+    prepared.companyId, prepared.principalId, prepared.authzVersion,
+    prepared.facilityId, prepared.localId, currentStage,
   );
   assertRuntimeCurrent(context);
   let plannedIds: unknown;
@@ -282,8 +285,10 @@ export async function sealQueuedWorkForSync(
   }
   const recoveredRows = await context.database.getAllAsync<{ op_id: string; batch_id: string }>(
     `SELECT op_id,batch_id FROM operation_envelope
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND op_id IN (${currentOperationIds.map(() => '?').join(',')})`,
-    prepared.companyId, prepared.principalId, prepared.facilityId, ...currentOperationIds,
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?
+       AND op_id IN (${currentOperationIds.map(() => '?').join(',')})`,
+    prepared.companyId, prepared.principalId, prepared.authzVersion,
+    prepared.facilityId, ...currentOperationIds,
   );
   assertRuntimeCurrent(context);
   if (recoveredRows.length > 0) {
@@ -303,9 +308,10 @@ export async function sealQueuedWorkForSync(
     await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
       const stageUpdate = await transaction.runAsync(
         `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state IN ('QUEUED','SEALED')`,
-        recoveredBatchId, now, recovered.companyId, recovered.principalId, recovered.facilityId,
-        recovered.localId, currentStage,
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+           AND stage_index=? AND state IN ('QUEUED','SEALED')`,
+        recoveredBatchId, now, recovered.companyId, recovered.principalId, recovered.authzVersion,
+        recovered.facilityId, recovered.localId, currentStage,
       );
       assertCurrent();
       if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
@@ -401,8 +407,10 @@ export async function sealQueuedWorkForSync(
   await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
     const stageUpdate = await transaction.runAsync(
       `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state='QUEUED'`,
-      batch.batchId, now, sealed.companyId, sealed.principalId, sealed.facilityId, sealed.localId, currentStage,
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+         AND stage_index=? AND state='QUEUED'`,
+      batch.batchId, now, sealed.companyId, sealed.principalId, sealed.authzVersion,
+      sealed.facilityId, sealed.localId, currentStage,
     );
     assertCurrent();
     if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
@@ -428,9 +436,9 @@ export async function advanceQueuedWorkForSync(
     await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
       const stageUpdate = await transaction.runAsync(
         `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND stage_index=?
            AND state='SEALED' AND batch_id=?`,
-        now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+        now, draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId,
         draft.submissionStage!, draft.batchId!,
       );
       assertCurrent();
@@ -451,9 +459,9 @@ export async function advanceQueuedWorkForSync(
   await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
     const stageUpdate = await transaction.runAsync(
       `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND stage_index=?
          AND state='SEALED' AND batch_id=?`,
-      now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+      now, draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId,
       draft.submissionStage!, draft.batchId!,
     );
     assertCurrent();

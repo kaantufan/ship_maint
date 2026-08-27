@@ -335,6 +335,119 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        ON facility_selection(company_id, principal_id, authz_version, facility_id, revision)`,
     ],
   },
+  {
+    id: 10,
+    statements: [
+      `ALTER TABLE work_submission_stage RENAME TO work_submission_stage_v9`,
+      `ALTER TABLE work_item RENAME TO work_item_v9`,
+      `DROP INDEX work_submission_stage_batch_idx`,
+      `DROP INDEX work_item_server_scope_idx`,
+      `CREATE TABLE work_item (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version >= 0),
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        server_id TEXT,
+        base_version TEXT,
+        server_version TEXT,
+        tombstone INTEGER NOT NULL DEFAULT 0 CHECK (tombstone IN (0, 1)),
+        sync_state TEXT NOT NULL,
+        quarantine_reason TEXT,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, authz_version, facility_id, local_id)
+      ) STRICT`,
+      `INSERT INTO work_item(
+        company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
+        tombstone,sync_state,quarantine_reason,payload_json,updated_at
+      )
+      SELECT w.company_id,w.principal_id,
+        CASE WHEN w.sync_state='CACHED'
+          AND a.authz_version IS NOT NULL
+          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
+          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
+          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
+          THEN a.authz_version ELSE 0 END,
+        w.facility_id,w.local_id,w.server_id,w.base_version,w.server_version,w.tombstone,
+        CASE WHEN w.sync_state='CACHED'
+          AND a.authz_version IS NOT NULL
+          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
+          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
+          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
+          THEN 'CACHED' ELSE 'FROZEN' END,
+        CASE WHEN w.sync_state='CACHED'
+          AND a.authz_version IS NOT NULL
+          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
+          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
+          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
+          THEN NULL ELSE 'AUTHORIZATION_MIGRATION_REQUIRED' END,
+        CASE WHEN w.sync_state='CACHED'
+          AND a.authz_version IS NOT NULL
+          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
+          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
+          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
+          THEN json_set(w.payload_json,'$.authzVersion',a.authz_version) ELSE w.payload_json END,
+        w.updated_at
+      FROM work_item_v9 w
+      LEFT JOIN authorization_snapshot a
+        ON a.company_id=w.company_id AND a.principal_id=w.principal_id`,
+      `CREATE INDEX work_item_server_scope_idx
+       ON work_item(company_id, principal_id, authz_version, facility_id, server_id)`,
+      `CREATE TABLE work_submission_stage (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version >= 0),
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        stage_index INTEGER NOT NULL CHECK (stage_index >= 0),
+        state TEXT NOT NULL CHECK (state IN ('QUEUED','SEALED','APPLIED','QUARANTINED')),
+        operation_ids_json TEXT NOT NULL,
+        batch_id TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, authz_version, facility_id, local_id, stage_index),
+        FOREIGN KEY (company_id, principal_id, authz_version, facility_id, local_id)
+          REFERENCES work_item(company_id, principal_id, authz_version, facility_id, local_id) ON DELETE CASCADE
+      ) STRICT`,
+      `INSERT INTO work_submission_stage(
+        company_id,principal_id,authz_version,facility_id,local_id,stage_index,state,
+        operation_ids_json,batch_id,updated_at
+      )
+      SELECT s.company_id,s.principal_id,w.authz_version,s.facility_id,s.local_id,s.stage_index,
+        CASE WHEN w.authz_version=0 AND s.state IN ('QUEUED','SEALED') THEN 'QUARANTINED' ELSE s.state END,
+        s.operation_ids_json,s.batch_id,s.updated_at
+      FROM work_submission_stage_v9 s
+      JOIN work_item w ON w.company_id=s.company_id AND w.principal_id=s.principal_id
+        AND w.facility_id=s.facility_id AND w.local_id=s.local_id`,
+      `CREATE UNIQUE INDEX work_submission_stage_batch_idx
+       ON work_submission_stage(company_id,principal_id,authz_version,facility_id,batch_id)
+       WHERE batch_id IS NOT NULL`,
+      `CREATE TRIGGER work_item_monotonic_authority_guard
+       BEFORE UPDATE OF authz_version,sync_state ON work_item
+       WHEN NEW.authz_version<>OLD.authz_version
+         OR (OLD.sync_state IN ('FROZEN','QUARANTINED') AND NEW.sync_state<>OLD.sync_state)
+       BEGIN SELECT RAISE(ABORT, 'work authority is immutable'); END`,
+      `CREATE TRIGGER work_submission_stage_monotonic_authority_guard
+       BEFORE UPDATE OF authz_version,state ON work_submission_stage
+       WHEN NEW.authz_version<>OLD.authz_version
+         OR (OLD.state='QUARANTINED' AND NEW.state<>'QUARANTINED')
+       BEGIN SELECT RAISE(ABORT, 'work submission authority is immutable'); END`,
+      `CREATE TABLE work_selection (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        selected_work_local_id TEXT,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, authz_version, facility_id)
+      ) STRICT`,
+      `CREATE INDEX work_selection_target_idx
+       ON work_selection(company_id,principal_id,authz_version,facility_id,selected_work_local_id,revision)`,
+      `DROP TABLE work_submission_stage_v9`,
+      `DROP TABLE work_item_v9`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

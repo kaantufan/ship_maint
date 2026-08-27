@@ -32,7 +32,7 @@ class AssignedWorkDatabase implements SqlDatabase {
     if (sql.includes('INSERT INTO work_item') && this.blockQuarantinedWorkPersistence) {
       return { changes: 0, lastInsertRowId: 0 };
     }
-    if (sql.includes('INSERT INTO work_item')) this.cachedPayload = JSON.parse(params[7]);
+    if (sql.includes('INSERT INTO work_item')) this.cachedPayload = JSON.parse(params[8]);
     if (sql.includes('INSERT INTO my_work_cursor')) this.cursor = params[3];
     return { changes: 1, lastInsertRowId: 0 };
   }
@@ -40,7 +40,7 @@ class AssignedWorkDatabase implements SqlDatabase {
     this.reads.push({ sql, params });
     if (sql.includes('FROM my_work_cursor')) return (this.cursor === null ? null : { cursor: this.cursor }) as T | null;
     if (sql.includes('FROM work_item')) {
-      const row = this.cachedRows.find(({ local_id }) => local_id === params[3]);
+      const row = this.cachedRows.find(({ local_id }) => local_id === params[4]);
       if (row) {
         const terminalEvidence = row.sync_state === 'QUARANTINED'
           && row.quarantine_reason === 'WORK_TERMINAL'
@@ -93,6 +93,7 @@ class AssignedWorkDatabase implements SqlDatabase {
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 9,
   facilityId: '00000000-0000-4000-8000-000000000003',
   workOrderId: '00000000-0000-4000-8000-000000000004',
   changeId: '00000000-0000-4000-8000-000000000005',
@@ -151,8 +152,8 @@ describe('assigned-work production projection cache', () => {
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
-      authzVersion: 9,
       page: page(),
       isRuntimeCurrent: () => current,
     });
@@ -251,6 +252,7 @@ describe('assigned-work production projection cache', () => {
       ...startDraft({
         companyId: ids.companyId,
         principalId: ids.principalId,
+        authzVersion: ids.authzVersion,
         facilityId: ids.facilityId,
         localId: ids.workOrderId,
         workOrderId: ids.workOrderId,
@@ -283,6 +285,7 @@ describe('assigned-work production projection cache', () => {
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
     })).resolves.toEqual([expect.objectContaining({ localId: ids.workOrderId })]);
     expect(database.reads.find(({ sql }) => sql.includes('ORDER BY updated_at'))?.sql)
@@ -291,6 +294,7 @@ describe('assigned-work production projection cache', () => {
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
       localId: ids.workOrderId,
     })).resolves.toMatchObject({ status: 'QUARANTINED', title: 'Terminal evidence work' });
@@ -298,6 +302,7 @@ describe('assigned-work production projection cache', () => {
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
       localId: authzQuarantinedId,
     })).resolves.toBeNull();
@@ -309,6 +314,7 @@ describe('assigned-work production projection cache', () => {
     const staleDraft = startDraft({
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
       localId: ids.workOrderId,
       workOrderId: ids.workOrderId,
@@ -338,12 +344,14 @@ describe('assigned-work production projection cache', () => {
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
     })).resolves.toEqual([]);
     await expect(restoreWorkDraft({
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
       localId: ids.workOrderId,
     })).resolves.toBeNull();
@@ -420,6 +428,7 @@ describe('assigned-work production projection cache', () => {
       database,
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
     })).resolves.toEqual([]);
     expect(database.writes.some(({ sql, params }) => sql.includes("sync_state='QUARANTINED'")

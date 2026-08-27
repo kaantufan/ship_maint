@@ -7,15 +7,19 @@ import { useMobileRuntime } from '@/runtime/context';
 import { useWorkDetail } from '@/field/queries';
 import { WorkBoard } from './WorkBoard';
 import { SubscriptionStatusCard } from './SubscriptionStatusCard';
+import { AssignedWorkList } from './AssignedWorkList';
 
 export function ProductionMyWork() {
   const { t } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
-  const detail = useWorkDetail(snapshot.cachedWork?.workOrderId ?? null);
+  const selectedWork = snapshot.selectedWorkLocalId === null
+    ? null
+    : snapshot.workItems.find((work) => work.localId === snapshot.selectedWorkLocalId) ?? null;
+  const detail = useWorkDetail(selectedWork?.workOrderId ?? null);
   const unavailable = snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE';
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
-  const empty = snapshot.phase === 'READY' && !snapshot.cachedWork && !snapshot.draft;
+  const empty = snapshot.phase === 'READY' && snapshot.workItems.length === 0;
   const requester = snapshot.principal?.role === 'REQUESTER';
   const writeEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
@@ -45,23 +49,26 @@ export function ProductionMyWork() {
               {t('runtime.offlineCachedWork')}
             </Text>
           ) : null}
-          <WorkExecutionRunner
-            {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
-            cachedWork={snapshot.cachedWork}
-            initialDraft={snapshot.draft}
-            inventoryItems={detail.query.data?.inventoryItems ?? []}
-            onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
-            onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
-            onDraftChange={(draft) => runtime.persistDraft(draft)}
-            onProtectPhoto={(uri) => {
-              const work = snapshot.draft ?? snapshot.cachedWork;
-              if (!work) throw new Error('ASSIGNED_WORK_PROJECTION_UNAVAILABLE');
-              return runtime.protectPhoto(uri, work.workOrderId, work.facilityId);
-            }}
-            onQueue={(draft) => runtime.queueWork(draft)}
-            role={(snapshot.principal?.role ?? 'VIEWER')}
-            writeEnabled={writeEnabled}
+          <AssignedWorkList
+            onSelect={(localId) => runtime.selectWork(localId)}
+            selectedWorkLocalId={snapshot.selectedWorkLocalId}
+            workItems={snapshot.workItems}
           />
+          {selectedWork ? (
+            <WorkExecutionRunner
+              {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
+              cachedWork={selectedWork}
+              initialDraft={snapshot.draft}
+              inventoryItems={detail.query.data?.inventoryItems ?? []}
+              onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
+              onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
+              onDraftChange={(draft) => runtime.persistDraft(draft)}
+              onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
+              onQueue={(draft) => runtime.queueWork(draft)}
+              role={(snapshot.principal?.role ?? 'VIEWER')}
+              writeEnabled={writeEnabled}
+            />
+          ) : null}
         </>
       )}
     </>

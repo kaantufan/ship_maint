@@ -148,6 +148,17 @@
       "description": "Yerel kayıt sağlam ve devam etmeye hazır."
     }
   },
+  "assignedWorkList": {
+    "title": "Atanan işler",
+    "loading": "Atanan işler yükleniyor…",
+    "empty": "Bu tesise atanmış iş yok.",
+    "stale": "Atanan işler yenilenemedi. Bu listeye güvenmeden önce yeniden bağlan.",
+    "choose": "Görüntülemek veya devam etmek için bir iş seç.",
+    "open": "Aç",
+    "selected": "Seçili",
+    "openHint": "İşi başlatmadan yalnızca bu işi seçer",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "Çevrimdışı işleri aç",

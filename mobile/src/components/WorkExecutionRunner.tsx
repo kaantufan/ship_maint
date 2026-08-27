@@ -21,19 +21,7 @@ const CHECKLIST_ANSWER_PRESENTATION_IDS = {
   NO: 'negative',
 } as const;
 
-export function WorkExecutionRunner({
-  cachedWork,
-  initialDraft = null,
-  role,
-  onDraftChange,
-  onDiscardEvidence,
-  onCaptureCleanupFailure,
-  onProtectPhoto,
-  onQueue,
-  inventoryItems = [],
-  captureOverride,
-  writeEnabled = true,
-}: {
+type WorkExecutionRunnerProps = {
   cachedWork: CachedAssignedWork | null;
   initialDraft?: WorkExecutionDraft | null;
   role: WorkExecutionRole;
@@ -51,7 +39,29 @@ export function WorkExecutionRunner({
     version: number;
     unit: string;
   }[];
-}) {
+};
+
+export function WorkExecutionRunner(props: WorkExecutionRunnerProps) {
+  const work = props.initialDraft ?? props.cachedWork;
+  const executionKey = work
+    ? `${work.companyId}:${work.principalId}:${work.authzVersion}:${work.facilityId}:${work.localId}`
+    : 'no-selected-work';
+  return <WorkExecutionRunnerSession key={executionKey} {...props} />;
+}
+
+function WorkExecutionRunnerSession({
+  cachedWork,
+  initialDraft = null,
+  role,
+  onDraftChange,
+  onDiscardEvidence,
+  onCaptureCleanupFailure,
+  onProtectPhoto,
+  onQueue,
+  inventoryItems = [],
+  captureOverride,
+  writeEnabled = true,
+}: WorkExecutionRunnerProps) {
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();

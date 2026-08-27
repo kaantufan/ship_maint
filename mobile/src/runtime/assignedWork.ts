@@ -27,6 +27,7 @@ function toExecutableWork(
   return {
     companyId: projection.companyId,
     principalId: projection.principalId,
+    authzVersion: projection.authzVersion,
     facilityId: projection.facilityId,
     localId: projection.workOrderId,
     workOrderId: projection.workOrderId,
@@ -77,8 +78,9 @@ export async function applyAssignedWorkPage(input: {
       if (change.tombstone) {
         await transaction.runAsync(
           `UPDATE work_item SET tombstone=1,sync_state='QUARANTINED',quarantine_reason='SERVER_TOMBSTONE',updated_at=?
-           WHERE company_id=? AND principal_id=? AND facility_id=? AND server_id=?`,
-          change.changedAt, input.companyId, input.principalId, input.facilityId, change.entityId,
+           WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND server_id=?`,
+          change.changedAt, input.companyId, input.principalId, input.authzVersion,
+          input.facilityId, change.entityId,
         );
         assertCurrent();
         continue;
@@ -98,17 +100,17 @@ export async function applyAssignedWorkPage(input: {
         continue;
       }
       await transaction.runAsync(
-        `INSERT INTO work_item(company_id,principal_id,facility_id,local_id,server_id,base_version,server_version,
+        `INSERT INTO work_item(company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
           tombstone,sync_state,payload_json,updated_at)
-         VALUES (?,?,?,?,?,?,?,0,'CACHED',?,?)
-         ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
+         VALUES (?,?,?,?,?,?,?,?,0,'CACHED',?,?)
+         ON CONFLICT(company_id,principal_id,authz_version,facility_id,local_id) DO UPDATE SET
           server_id=excluded.server_id,server_version=excluded.server_version,tombstone=0,
           base_version=CASE WHEN work_item.sync_state='CACHED' THEN excluded.base_version ELSE work_item.base_version END,
           sync_state=CASE WHEN work_item.sync_state='CACHED' THEN excluded.sync_state ELSE work_item.sync_state END,
           quarantine_reason=CASE WHEN work_item.sync_state='CACHED' THEN NULL ELSE work_item.quarantine_reason END,
           payload_json=CASE WHEN work_item.sync_state='CACHED' THEN excluded.payload_json ELSE work_item.payload_json END,
           updated_at=CASE WHEN work_item.sync_state='CACHED' THEN excluded.updated_at ELSE work_item.updated_at END`,
-        work.companyId, work.principalId, work.facilityId, work.localId, work.workOrderId,
+        work.companyId, work.principalId, work.authzVersion, work.facilityId, work.localId, work.workOrderId,
         work.baseVersion, change.serverVersion, JSON.stringify(work), work.updatedAt,
       );
       assertCurrent();
@@ -140,7 +142,7 @@ export class AssignedWorkPuller {
     authzVersion: number;
     isRuntimeCurrent?: () => boolean;
   }): Promise<AssignedWorkCacheResult> {
-    const key = `${input.companyId}:${input.principalId}:${input.facilityId}`;
+    const key = `${input.companyId}:${input.principalId}:${input.authzVersion}:${input.facilityId}`;
     const active = this.flights.get(key);
     if (active) return active;
     const flight = this.execute(input).finally(() => {
@@ -189,5 +191,163 @@ export class AssignedWorkPuller {
       if (!page.hasMore) return { cached, unavailable, nextCursor: cursor };
     }
     throw new Error('MY_WORK_PAGE_LIMIT_EXCEEDED');
+  }
+}
+
+type WorkSelectionScope = Readonly<{
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+  facilityId: string;
+}>;
+
+type WorkSelectionRow = Readonly<{
+  company_id: string;
+  principal_id: string;
+  authz_version: number;
+  facility_id: string;
+  selected_work_local_id: string | null;
+  revision: number;
+  updated_at: string;
+}>;
+
+export type WorkSelectionResolution = Readonly<{
+  selectedWorkLocalId: string | null;
+  revision: number | null;
+  clearedInvalidSelection: boolean;
+}>;
+
+function assertWorkSelectionScope(input: Omit<WorkSelectionScope, 'database'>): void {
+  if (!input.companyId || !input.principalId || !input.facilityId
+    || !Number.isSafeInteger(input.authzVersion) || input.authzVersion <= 0) {
+    throw new Error('MOBILE_WORK_SELECTION_SCOPE_INVALID');
+  }
+}
+
+export async function readWorkSelection(input: WorkSelectionScope): Promise<WorkSelectionRow | null> {
+  assertWorkSelectionScope(input);
+  const row = await input.database.getFirstAsync<WorkSelectionRow>(
+    `SELECT company_id,principal_id,authz_version,facility_id,selected_work_local_id,revision,updated_at
+     FROM work_selection
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?`,
+    input.companyId, input.principalId, input.authzVersion, input.facilityId,
+  );
+  if (!row) return null;
+  if (row.company_id !== input.companyId || row.principal_id !== input.principalId
+    || row.authz_version !== input.authzVersion || row.facility_id !== input.facilityId
+    || (row.selected_work_local_id !== null && !row.selected_work_local_id)
+    || !Number.isSafeInteger(row.revision) || row.revision <= 0
+    || !Number.isFinite(Date.parse(row.updated_at))) {
+    throw new Error('MOBILE_WORK_SELECTION_CORRUPT');
+  }
+  return row;
+}
+
+export async function commitWorkSelection(input: WorkSelectionScope & {
+  selectedWorkLocalId: string | null;
+  expectedRevision: number | null;
+  now?: () => string;
+}): Promise<Readonly<{ selectedWorkLocalId: string | null; revision: number }>> {
+  assertWorkSelectionScope(input);
+  if (input.expectedRevision !== null
+    && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision <= 0)) {
+    throw new Error('MOBILE_WORK_SELECTION_REVISION_INVALID');
+  }
+  if (input.selectedWorkLocalId !== null && !input.selectedWorkLocalId) {
+    throw new Error('MOBILE_WORK_SELECTION_TARGET_INVALID');
+  }
+  const revision = (input.expectedRevision ?? 0) + 1;
+  if (!Number.isSafeInteger(revision)) throw new Error('MOBILE_WORK_SELECTION_REVISION_INVALID');
+  const updatedAt = (input.now ?? (() => new Date().toISOString()))();
+  if (!Number.isFinite(Date.parse(updatedAt))) throw new Error('MOBILE_WORK_SELECTION_TIME_INVALID');
+
+  await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    const authority = await transaction.getFirstAsync<{ authz_version: number }>(
+      `SELECT authz_version FROM authorization_snapshot
+       WHERE company_id=? AND principal_id=? AND authz_version=?`,
+      input.companyId, input.principalId, input.authzVersion,
+    );
+    if (authority?.authz_version !== input.authzVersion) {
+      throw new Error('MOBILE_WORK_SELECTION_AUTHORITY_STALE');
+    }
+    if (input.selectedWorkLocalId !== null) {
+      const work = await transaction.getFirstAsync<{ local_id: string }>(
+        `SELECT local_id FROM work_item
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+           AND tombstone=0 AND sync_state NOT IN ('FROZEN','QUARANTINED')`,
+        input.companyId, input.principalId, input.authzVersion, input.facilityId,
+        input.selectedWorkLocalId,
+      );
+      if (work?.local_id !== input.selectedWorkLocalId) {
+        throw new Error('MOBILE_WORK_SELECTION_TARGET_INVALID');
+      }
+    }
+    const result = input.expectedRevision === null
+      ? await transaction.runAsync(
+        `INSERT INTO work_selection(
+          company_id,principal_id,authz_version,facility_id,selected_work_local_id,revision,updated_at
+        ) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (
+          SELECT 1 FROM work_selection
+          WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?
+        )`,
+        input.companyId, input.principalId, input.authzVersion, input.facilityId,
+        input.selectedWorkLocalId, revision, updatedAt,
+        input.companyId, input.principalId, input.authzVersion, input.facilityId,
+      )
+      : await transaction.runAsync(
+        `UPDATE work_selection SET selected_work_local_id=?,revision=?,updated_at=?
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND revision=?`,
+        input.selectedWorkLocalId, revision, updatedAt,
+        input.companyId, input.principalId, input.authzVersion, input.facilityId,
+        input.expectedRevision,
+      );
+    if (result.changes !== 1) throw new Error('MOBILE_WORK_SELECTION_CAS_CONFLICT');
+  });
+  return Object.freeze({ selectedWorkLocalId: input.selectedWorkLocalId, revision });
+}
+
+export async function resolveWorkSelection(input: WorkSelectionScope & {
+  workItems: readonly CachedAssignedWork[];
+  now?: () => string;
+}): Promise<WorkSelectionResolution> {
+  assertWorkSelectionScope(input);
+  const validIds = new Set(input.workItems.filter((work) => work.companyId === input.companyId
+    && work.principalId === input.principalId && work.authzVersion === input.authzVersion
+    && work.facilityId === input.facilityId).map((work) => work.localId));
+  const persisted = await readWorkSelection(input);
+  if (!persisted) {
+    return Object.freeze({ selectedWorkLocalId: null, revision: null, clearedInvalidSelection: false });
+  }
+  if (persisted.selected_work_local_id === null || validIds.has(persisted.selected_work_local_id)) {
+    return Object.freeze({
+      selectedWorkLocalId: persisted.selected_work_local_id,
+      revision: persisted.revision,
+      clearedInvalidSelection: false,
+    });
+  }
+  try {
+    const cleared = await commitWorkSelection({
+      ...input,
+      selectedWorkLocalId: null,
+      expectedRevision: persisted.revision,
+      ...(input.now ? { now: input.now } : {}),
+    });
+    return Object.freeze({ ...cleared, clearedInvalidSelection: true });
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'MOBILE_WORK_SELECTION_CAS_CONFLICT') throw error;
+    const raced = await readWorkSelection(input);
+    if (!raced || raced.selected_work_local_id === null || !validIds.has(raced.selected_work_local_id)) {
+      return Object.freeze({
+        selectedWorkLocalId: null,
+        revision: raced?.revision ?? null,
+        clearedInvalidSelection: true,
+      });
+    }
+    return Object.freeze({
+      selectedWorkLocalId: raced.selected_work_local_id,
+      revision: raced.revision,
+      clearedInvalidSelection: false,
+    });
   }
 }

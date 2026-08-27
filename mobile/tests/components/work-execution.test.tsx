@@ -19,7 +19,7 @@ const ids = {
     { id: '00000000-0000-4000-8000-000000000009', description: 'Guards refitted', expectedCompleted: false },
   ] as const,
 };
-const work: CachedAssignedWork = { ...ids, meterExpectedVersion: 2, baseVersion: '7', title: 'Assigned work', assetName: 'Pump', updatedAt: '2026-08-05T00:00:00.000Z' };
+const work: CachedAssignedWork = { ...ids, authzVersion: 7, meterExpectedVersion: 2, baseVersion: '7', title: 'Assigned work', assetName: 'Pump', updatedAt: '2026-08-05T00:00:00.000Z' };
 const evidence: EvidenceRecord = {
   companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId, workOrderId: ids.workOrderId,
   localId: ids.localId, clientEvidenceId: ids.localId, idempotencyKey: ids.localId,

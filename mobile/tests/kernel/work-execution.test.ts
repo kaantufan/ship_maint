@@ -50,21 +50,21 @@ class WorkDatabase implements SqlDatabase {
       await deferred.release;
     }
     this.runs.push({ sql, params });
-    if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[8];
+    if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[9];
     if (sql.includes('INSERT INTO operation_envelope')) {
       this.operationRows.push({ op_id: params[0], batch_id: params[1] });
     }
     if (sql.includes('DELETE FROM work_submission_stage')) this.stages.clear();
     if (sql.includes('INSERT INTO work_submission_stage')) {
-      this.stages.set(params[4], { state: 'QUEUED', operation_ids_json: params[5], batch_id: null });
+      this.stages.set(params[5], { state: 'QUEUED', operation_ids_json: params[6], batch_id: null });
     }
     if (sql.includes("UPDATE work_submission_stage SET state='SEALED'")) {
-      const stage = this.stages.get(params[6]);
-      if (stage) this.stages.set(params[6], { ...stage, state: 'SEALED', batch_id: params[0] });
+      const stage = this.stages.get(params[7]);
+      if (stage) this.stages.set(params[7], { ...stage, state: 'SEALED', batch_id: params[0] });
     }
     if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) {
-      const stage = this.stages.get(params[5]);
-      if (stage) this.stages.set(params[5], { ...stage, state: 'APPLIED' });
+      const stage = this.stages.get(params[6]);
+      if (stage) this.stages.set(params[6], { ...stage, state: 'APPLIED' });
     }
     return { changes: 1, lastInsertRowId: 0 };
   }
@@ -72,14 +72,14 @@ class WorkDatabase implements SqlDatabase {
     if (sql.includes('FROM evidence_metadata')) return this.durableEvidence as T;
     if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
     if (sql.includes('FROM work_submission_stage')) {
-      return (this.stages.get(params[4]) ?? null) as T | null;
+      return (this.stages.get(params[5]) ?? null) as T | null;
     }
     if (sql.includes('FROM work_item') && this.storedPayload) return { payload_json: this.storedPayload } as T;
     return null;
   }
   async getAllAsync<T>(sql: string, ...params: any[]) {
     if (sql.includes('FROM operation_envelope')) {
-      const requested = new Set(params.slice(3));
+      const requested = new Set(params.slice(4));
       return this.operationRows.filter((row) => requested.has(row.op_id)) as T[];
     }
     return [] as T[];
@@ -111,6 +111,7 @@ class WorkDatabase implements SqlDatabase {
 
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001', principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
   facilityId: '00000000-0000-4000-8000-000000000003', deviceId: '00000000-0000-4000-8000-000000000004',
   workOrderId: '00000000-0000-4000-8000-000000000005', localId: '00000000-0000-4000-8000-000000000006',
   partId: '00000000-0000-4000-8000-000000000007', attachmentId: '00000000-0000-4000-8000-000000000008',

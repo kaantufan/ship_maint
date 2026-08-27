@@ -148,6 +148,17 @@
       "description": "O registro local está íntegro e pronto para continuar."
     }
   },
+  "assignedWorkList": {
+    "title": "Trabalho atribuído",
+    "loading": "A carregar trabalho atribuído…",
+    "empty": "Não há trabalho atribuído a esta instalação.",
+    "stale": "Não foi possível atualizar o trabalho atribuído. Volte a ligar antes de confiar nesta lista.",
+    "choose": "Escolha um trabalho para o ver ou continuar.",
+    "open": "Abrir",
+    "selected": "Selecionado",
+    "openHint": "Seleciona este trabalho exato sem o iniciar",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "Desbloquear trabalho offline",

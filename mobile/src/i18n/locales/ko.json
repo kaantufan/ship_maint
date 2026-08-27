@@ -148,6 +148,17 @@
       "description": "로컬 기록이 정상이며 계속할 수 있습니다."
     }
   },
+  "assignedWorkList": {
+    "title": "할당된 작업",
+    "loading": "할당된 작업을 불러오는 중…",
+    "empty": "이 시설에 할당된 작업이 없습니다.",
+    "stale": "할당된 작업을 새로 고칠 수 없습니다. 이 목록을 사용하기 전에 다시 연결하세요.",
+    "choose": "보거나 계속할 작업을 선택하세요.",
+    "open": "열기",
+    "selected": "선택됨",
+    "openHint": "작업을 시작하지 않고 이 작업만 선택합니다",
+    "itemLabel": "{{title}}, {{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "오프라인 작업 잠금 해제",

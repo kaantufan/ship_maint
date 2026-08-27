@@ -148,6 +148,17 @@
       "description": "本地记录正常，可以继续。"
     }
   },
+  "assignedWorkList": {
+    "title": "已分配工作",
+    "loading": "正在加载已分配工作…",
+    "empty": "此设施没有已分配的工作。",
+    "stale": "无法刷新已分配工作。请重新连接后再使用此列表。",
+    "choose": "选择要查看或继续的工作。",
+    "open": "打开",
+    "selected": "已选择",
+    "openHint": "仅选择此工作，不会启动它",
+    "itemLabel": "{{title}}，{{asset}}"
+  },
   "workExecution": {
     "unlock": {
       "title": "解锁离线工作",

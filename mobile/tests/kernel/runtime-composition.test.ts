@@ -221,6 +221,7 @@ describe('production biometric settings authority', () => {
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
   facilityId: '00000000-0000-4000-8000-000000000003',
   leaseId: '00000000-0000-4000-8000-000000000004',
   deviceId: '00000000-0000-4000-8000-000000000005',
@@ -589,6 +590,7 @@ function pendingEvidenceDraft(): WorkExecutionDraft {
     ...startDraft({
       companyId: ids.companyId,
       principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
       localId,
       workOrderId: localId,
@@ -4362,12 +4364,14 @@ describe('production mobile runtime cold start', () => {
           database,
           companyId: ids.companyId,
           principalId: ids.principalId,
+          authzVersion: ids.authzVersion,
           facilityId: ids.facilityId,
         });
         const restored = await restoreWorkDraft({
           database,
           companyId: ids.companyId,
           principalId: ids.principalId,
+          authzVersion: ids.authzVersion,
           facilityId: ids.facilityId,
           localId: cached[0]!.localId,
         });
