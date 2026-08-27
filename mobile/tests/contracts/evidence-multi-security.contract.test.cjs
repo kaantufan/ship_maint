@@ -31,13 +31,14 @@ test('document picker bytes cross a preflighted bounded app-owned copy boundary'
   assert.match(native, /export function sweepOwnedEvidenceTransients/);
   assert.match(native, /sweepOwnedTransientPlaintext\(files\)/);
   assert.match(composition, /sweepEvidencePlaintext: sweepOwnedEvidenceTransients/);
-  assert.match(composition, /await this\.dependencies\.sweepEvidencePlaintext\?\.\(\)/);
+  assert.match(composition, /private ensureEvidencePlaintextCleanup\(\): Promise<void>/);
+  assert.match(composition, /evidencePlaintextCleanupConfirmed/);
   const coldStart = composition.slice(
     composition.indexOf('private async executeStart()'),
     composition.indexOf('async signIn('),
   );
   assert.ok(
-    coldStart.indexOf('await this.dependencies.sweepEvidencePlaintext?.()')
+    coldStart.indexOf('await this.ensureEvidencePlaintextCleanup()')
       < coldStart.indexOf('loadActiveVaultSlot(this.secrets)'),
     'persistent evidence plaintext must be swept before the first vault locator read',
   );

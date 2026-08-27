@@ -411,6 +411,8 @@ export class ProductionMobileRuntime {
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
   private startFlight: Promise<void> | null = null;
+  private evidencePlaintextCleanupConfirmed = false;
+  private evidencePlaintextCleanupFlight: Promise<void> | null = null;
   private biometricSettingsFlight: Promise<void> | null = null;
   private passwordSessionMayClearOfflineDeny = false;
   private passwordAuthentication: {
@@ -447,6 +449,7 @@ export class ProductionMobileRuntime {
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
     this.biometricVault = dependencies.biometricVault ?? null;
+    this.evidencePlaintextCleanupConfirmed = dependencies.sweepEvidencePlaintext === undefined;
     this.secrets = this.biometricVault ?? dependencies.secretStore ?? expoSecureSecretStore;
     this.wallNow = dependencies.wallNow ?? Date.now;
     this.monotonicNow = dependencies.monotonicNow
@@ -1184,6 +1187,21 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
+  private ensureEvidencePlaintextCleanup(): Promise<void> {
+    if (this.evidencePlaintextCleanupConfirmed) return Promise.resolve();
+    if (this.evidencePlaintextCleanupFlight) return this.evidencePlaintextCleanupFlight;
+    let tracked!: Promise<void>;
+    tracked = Promise.resolve()
+      .then(() => this.dependencies.sweepEvidencePlaintext?.())
+      .then(() => { this.evidencePlaintextCleanupConfirmed = true; })
+      .catch(() => { throw new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED'); })
+      .finally(() => {
+        if (this.evidencePlaintextCleanupFlight === tracked) this.evidencePlaintextCleanupFlight = null;
+      });
+    this.evidencePlaintextCleanupFlight = tracked;
+    return tracked;
+  }
+
   private async executeStart(): Promise<void> {
     if (this.refreshTerminalLatched) {
       await this.terminalRefreshFlight;
@@ -1194,21 +1212,27 @@ export class ProductionMobileRuntime {
     if (!isStartCurrent()) return;
     const pendingLogout = await this.readLogoutIntentFence();
     if (!isStartCurrent()) return;
+    let plaintextCleanupFailed = false;
+    try {
+      await this.ensureEvidencePlaintextCleanup();
+    } catch {
+      plaintextCleanupFailed = true;
+    }
+    if (!isStartCurrent()) return;
     if (pendingLogout.status === 'FAILED') {
       // An unreadable, corrupt, or timed-out native fence is ambiguous. Do not
       // inspect SecureStore until retry owns a canonical durable intent.
       this.enterColdStartLogoutRecovery(null);
+      if (plaintextCleanupFailed) this.publish({ errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
       return;
     }
     if (pendingLogout.receipt) {
       this.enterColdStartLogoutRecovery(pendingLogout.receipt);
+      if (plaintextCleanupFailed) this.publish({ errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
       return;
     }
-    try {
-      await this.dependencies.sweepEvidencePlaintext?.();
-    } catch {
-      if (!isStartCurrent()) return;
-      this.publish({ phase: 'SIGNED_OUT', errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+    if (plaintextCleanupFailed) {
+      this.publish({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN', errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
       return;
     }
     if (!isStartCurrent()) return;
@@ -1328,6 +1352,12 @@ export class ProductionMobileRuntime {
       || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED'
       || this.snapshot.phase === 'SIGNING_OUT') {
       throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+    }
+    try {
+      await this.ensureEvidencePlaintextCleanup();
+    } catch {
+      this.publish({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN', errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+      throw new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
     }
     const authorityRefreshAtSignIn = this.authorityRefreshRequired;
     const signInAttempt = ++this.signInAttempt;
@@ -1928,6 +1958,7 @@ export class ProductionMobileRuntime {
   }
 
   async deliveryAccessToken(forceRefresh = false): Promise<string> {
+    if (!this.evidencePlaintextCleanupConfirmed) throw new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
     if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
     if (!this.session) throw new Error('SIGN_IN_REQUIRED');
     if (forceRefresh || !this.session.currentAccessToken()) return this.session.refresh();
@@ -1935,6 +1966,7 @@ export class ProductionMobileRuntime {
   }
 
   async unlock(prompt: BiometricPromptCopy | null = null): Promise<PrincipalVaultSession> {
+    if (!this.evidencePlaintextCleanupConfirmed) throw new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
     if (this.refreshTerminalLatched && !this.passwordSessionMayClearOfflineDeny) {
       throw new Error('REAUTHENTICATION_REQUIRED');
     }
@@ -2489,7 +2521,9 @@ export class ProductionMobileRuntime {
   }
 
   resumeOnline(): Promise<void> {
-    if (this.logoutFenced || this.refreshTerminalLatched) return Promise.resolve();
+    if (!this.evidencePlaintextCleanupConfirmed || this.logoutFenced || this.refreshTerminalLatched) {
+      return Promise.resolve();
+    }
     if (this.facilitySwitchFlight) {
       if (!this.authorityRefreshRequired) return this.facilitySwitchFlight.flight.then(() => undefined);
       const switching = this.facilitySwitchFlight.flight;
@@ -3694,6 +3728,14 @@ export class ProductionMobileRuntime {
   }
 
   private async finishLocalLogout(): Promise<void> {
+    try {
+      await this.ensureEvidencePlaintextCleanup();
+    } catch {
+      this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+      this.publishLogoutDurableFenceRecovery();
+      this.publish({ errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+      return;
+    }
     if (!await this.clearLogoutIntentFence()) {
       this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
       this.publishLogoutDurableFenceRecovery();

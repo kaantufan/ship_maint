@@ -2896,14 +2896,17 @@ describe('production mobile runtime cold start', () => {
     expect(first.getSnapshot().phase).toBe('SIGNING_OUT');
     expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
     credentialReads.length = 0;
+    const sweepEvidencePlaintext = jest.fn(async () => undefined);
 
     const relaunched = new ProductionMobileRuntime({
       ...dependencies({ secretStore, refresh }).dependencies,
       logoutIntentFence: nativeFence,
+      sweepEvidencePlaintext,
     } as never);
     await relaunched.start();
 
     expect(nativeFence.read).toHaveBeenCalled();
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(1);
     expect(credentialReads).toEqual([]);
     expect(refresh).not.toHaveBeenCalled();
     expect(relaunched.getSnapshot()).toMatchObject({
@@ -2945,20 +2948,78 @@ describe('production mobile runtime cold start', () => {
       read: async () => { throw new Error('PRIVATE_CORRUPT_NATIVE_STATE'); },
       clear: async () => undefined,
     };
+    const sweepEvidencePlaintext = jest.fn(async () => undefined);
     const runtime = new ProductionMobileRuntime({
       ...dependencies({ secretStore, refresh }).dependencies,
       logoutIntentFence: nativeFence,
+      sweepEvidencePlaintext,
     });
 
     await runtime.start();
 
     expect(credentialReads).toEqual([]);
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(1);
     expect(refresh).not.toHaveBeenCalled();
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'LOGOUT_RECOVERY_REQUIRED',
       logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
     });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_CORRUPT_NATIVE_STATE');
+  });
+
+  it('keeps pending logout recovery fenced until evidence plaintext cleanup is confirmed', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({
+        version: 2, slot: null, slots: [], offlineDeny: null,
+      })],
+    ]);
+    const credentialRead = jest.fn(async (key: string) => secrets.get(key) ?? null);
+    const nativeFence = logoutIntentFenceFixture();
+    await nativeFence.begin();
+    let cleanupFails = true;
+    const sweepEvidencePlaintext = jest.fn(async () => {
+      if (cleanupFails) throw new Error('private filesystem detail');
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({
+        secretStore: {
+          get: credentialRead,
+          set: async (key, value) => { secrets.set(key, value); },
+          remove: async (key) => { secrets.delete(key); },
+        },
+      }).dependencies,
+      logoutIntentFence: nativeFence,
+      sweepEvidencePlaintext,
+    } as never);
+
+    await runtime.start();
+
+    expect(credentialRead).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      writeAuthority: 'FROZEN',
+      errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED',
+    });
+
+    await runtime.retryLogoutRecovery();
+
+    expect(nativeFence.clear).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNING_OUT',
+      writeAuthority: 'FROZEN',
+      errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED',
+    });
+
+    cleanupFails = false;
+    await runtime.retryLogoutRecovery();
+
+    expect(nativeFence.clear).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(3);
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('private filesystem detail');
   });
 
   it('sweeps owned evidence plaintext before reading credentials on relaunch', async () => {
@@ -2984,6 +3045,10 @@ describe('production mobile runtime cold start', () => {
 
   it('fails closed without credential access when evidence plaintext cleanup cannot be confirmed', async () => {
     const credentialRead = jest.fn(async () => 'refresh-old');
+    let cleanupFails = true;
+    const sweepEvidencePlaintext = jest.fn(async () => {
+      if (cleanupFails) throw new Error('private filesystem detail');
+    });
     const refresh = jest.fn(async () => ({
       accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
       accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
@@ -2997,7 +3062,7 @@ describe('production mobile runtime cold start', () => {
           remove: async () => undefined,
         },
       }).dependencies,
-      sweepEvidencePlaintext: async () => { throw new Error('private filesystem detail'); },
+      sweepEvidencePlaintext,
     });
 
     await runtime.start();
@@ -3006,10 +3071,22 @@ describe('production mobile runtime cold start', () => {
     expect(refresh).not.toHaveBeenCalled();
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'SIGNED_OUT',
-      writeAuthority: 'UNKNOWN',
+      writeAuthority: 'FROZEN',
       errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED',
     });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('private filesystem detail');
+
+    await expect(runtime.signIn({
+      workspace: 'acme', identifier: 'tech@example.com', password: 'password',
+    })).rejects.toThrow('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+    expect(credentialRead).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+
+    cleanupFails = false;
+    await runtime.start();
+
+    expect(sweepEvidencePlaintext).toHaveBeenCalledTimes(3);
+    expect(credentialRead).toHaveBeenCalled();
   });
 
   it('does not read credentials or refresh when logout begins after the startup fence read', async () => {
