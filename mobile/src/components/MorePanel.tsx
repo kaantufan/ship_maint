@@ -105,7 +105,13 @@ export function MorePanel() {
         </View>
       </FieldRecordCard>
       <FieldRecordCard detail={t('field.more.accessibilityDescription')} testID="accessibility-settings" title={t('field.more.accessibilityTitle')} />
-      <FieldRecordCard detail={t('field.more.deviceRecoveryDescription')} testID="device-recovery-guidance" title={t('field.more.deviceRecoveryTitle')} />
+      <FieldRecordCard
+        actionLabel={t('field.more.manageDevices')}
+        detail={t('field.more.deviceRecoveryDescription')}
+        onPress={() => router.push('/(tabs)/devices')}
+        testID="device-recovery-guidance"
+        title={t('field.more.deviceRecoveryTitle')}
+      />
       <FieldRecordCard
         detail={t(`field.more.biometric.${snapshot.biometricState.toLowerCase()}Description`)}
         status={snapshot.biometricState === 'INVALIDATED' ? t('states.needsAction.label') : undefined}

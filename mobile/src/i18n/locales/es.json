@@ -64,7 +64,9 @@
     "inboxTitle": "Bandeja",
     "inboxSubtitle": "Actualizaciones operativas que requieren atención",
     "moreTitle": "Más",
-    "moreSubtitle": "Preferencias y estados base"
+    "moreSubtitle": "Preferencias y estados base",
+    "devicesTitle": "Dispositivos",
+    "devicesSubtitle": "Verificar el acceso y recuperar con seguridad"
   },
   "actions": {
     "open": "Abrir",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "Se respetan el escalado de texto del sistema, los lectores de pantalla, el control por interruptor, el movimiento reducido y el contraste alto.",
       "deviceRecoveryTitle": "Límites de recuperación sin conexión",
       "deviceRecoveryDescription": "El trabajo guardado después de la última sincronización correcta existe solo en este dispositivo. Si el dispositivo se pierde o queda inutilizable mientras está totalmente sin conexión, ese trabajo sin sincronizar no se puede recuperar.",
+      "manageDevices": "Gestionar dispositivos de confianza",
       "lowStorageTitle": "Poco espacio en el dispositivo",
       "lowStorageDescription": "Libera espacio antes de capturar o sincronizar más pruebas. El trabajo local existente permanece en este dispositivo; no borres los datos de la aplicación.",
       "actionFailed": "No se pudo completar la acción. No se eliminó ningún dato local sin avisar.",
@@ -529,6 +532,46 @@
       "zh": "Chino",
       "ar": "Árabe"
     }
+  },
+  "devices": {
+    "recoveryTitle": "Recuperación del dispositivo y sin conexión",
+    "leaseExpiresAt": "El acceso sin conexión caduca el {{time}}",
+    "leaseUnavailable": "No hay una fecha de caducidad verificada para el acceso sin conexión.",
+    "leaseState": "Estado del acceso sin conexión: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Sin permiso sin conexión",
+      "VERIFYING": "Verificando",
+      "VALID": "Válido",
+      "EXPIRED": "Caducado",
+      "AMBIGUOUS": "No se pudo verificar",
+      "REVOKED": "Revocado"
+    },
+    "lostWarning": "El trabajo sin sincronizar solo existe en la caja cifrada de este dispositivo. Si se pierde o queda inutilizable sin conexión, ese trabajo no se puede recuperar.",
+    "loading": "Cargando tus dispositivos",
+    "offline": "Conéctate para verificar y gestionar dispositivos. No se pueden revocar sin conexión, y el trabajo sin sincronizar de un dispositivo perdido no se puede recuperar.",
+    "error": "No se pudieron verificar los dispositivos. No se cambió ningún acceso.",
+    "empty": "No se devolvieron dispositivos activos. Vuelve a conectarte antes de confiar en esta lista.",
+    "retry": "Volver a verificar los dispositivos",
+    "registeredAt": "Registrado: {{time}}",
+    "current": "Este dispositivo",
+    "other": "Otro dispositivo",
+    "lastVerifiedAt": "Última verificación: {{time}}",
+    "neverVerified": "No hay una hora de última verificación. Esto no significa que el dispositivo esté conectado.",
+    "platform": "Plataforma: {{platform}}",
+    "confirmCurrent": "Revocar este dispositivo cerrará tu sesión, bloqueará su caja local y detendrá las sincronizaciones pendientes. Puede que debas recuperar el trabajo sin sincronizar antes de continuar.",
+    "confirmOther": "Este dispositivo perderá el acceso a Neryth cuando el servidor acepte la revocación. La última verificación no demuestra que esté conectado ahora.",
+    "revoking": "Revocando dispositivo",
+    "confirmRevoke": "Confirmar revocación del dispositivo",
+    "revokeCurrent": "Revocar este dispositivo",
+    "revokeOther": "Revocar dispositivo",
+    "actionFailed": "La acción del dispositivo no se confirmó. No se eliminó ningún dato local de forma silenciosa."
+  },
+  "deliveryNotice": {
+    "invalid": "Este enlace de Neryth no es válido y no se abrió.",
+    "offline": "Conéctate antes de abrir este enlace para que Neryth verifique tu acceso actual.",
+    "denied": "El enlace no se abrió porque no se pudo verificar el acceso actual.",
+    "unavailable": "No se pudo verificar la entrega. No se abrió ninguna pantalla.",
+    "dismiss": "Cerrar"
   },
   "errors": {
     "signInFailed": "No se pudo iniciar sesión. Comprueba tus datos e inténtalo de nuevo.",

@@ -53,7 +53,7 @@ test('facility authority is explicit, durable, CAS-bound, and query cleanup is o
   assert.match(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]*epoch: number;[\s\S]*eventType: MobileAuthoritySecurityEvent/);
   assert.doesNotMatch(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]{0,120}generation: number/);
   assert.match(runtime, /if \(this\.authorityRefreshRequired\) \{[\s\S]*writeAuthority: 'VERIFYING'[\s\S]*return true/);
-  assert.match(delivery, /payload\.eventType !== 'RECORD_CHANGED'[\s\S]*runtime\.requireAuthorityRefresh\(payload\.eventType\)[\s\S]*await runtime\.resumeOnline\(\)[\s\S]*return;/);
+  assert.match(delivery, /payload\.eventType !== 'RECORD_CHANGED'[\s\S]*await runtime\.handleAuthorityEvent\(payload\.eventType\)[\s\S]*return;/);
   assert.match(gate, /<SafeAreaView[\s\S]*<KeyboardAvoidingView[\s\S]*<ScrollView/);
   assert.match(gate, /<\/ScrollView>[\s\S]*testID="facility-selection-confirm"/);
 });

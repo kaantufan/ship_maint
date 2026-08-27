@@ -64,7 +64,9 @@
     "inboxTitle": "收件箱",
     "inboxSubtitle": "需要处理的运营更新",
     "moreTitle": "更多",
-    "moreSubtitle": "偏好设置和基础状态"
+    "moreSubtitle": "偏好设置和基础状态",
+    "devicesTitle": "设备",
+    "devicesSubtitle": "验证访问并安全恢复"
   },
   "actions": {
     "open": "打开",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "支持系统文字缩放、屏幕阅读器、切换控制、减少动态效果和高对比度。",
       "deviceRecoveryTitle": "离线恢复限制",
       "deviceRecoveryDescription": "上次成功同步后保存的工作仅存在于此设备。如果设备在完全离线时丢失或无法使用，则无法恢复这些未同步的工作。",
+      "manageDevices": "管理受信任设备",
       "lowStorageTitle": "设备存储空间不足",
       "lowStorageDescription": "请先释放设备空间，再拍摄或同步更多证据。现有本地工作仍保存在此设备上；请勿删除应用数据。",
       "actionFailed": "无法完成此操作。本地数据未在无提示的情况下移除。",
@@ -529,6 +532,46 @@
       "zh": "中文",
       "ar": "阿拉伯语"
     }
+  },
+  "devices": {
+    "recoveryTitle": "设备与离线恢复",
+    "leaseExpiresAt": "离线访问将于 {{time}} 到期",
+    "leaseUnavailable": "没有可用的已验证离线访问到期时间。",
+    "leaseState": "离线访问状态：{{state}}",
+    "leaseStates": {
+      "NO_LEASE": "无离线权限",
+      "VERIFYING": "正在验证",
+      "VALID": "有效",
+      "EXPIRED": "已过期",
+      "AMBIGUOUS": "无法验证",
+      "REVOKED": "已撤销"
+    },
+    "lostWarning": "未同步的工作仅存在于此设备的加密保险库中。如果设备在离线时丢失或无法使用，这些工作将无法恢复。",
+    "loading": "正在加载你的设备",
+    "offline": "请连接网络以验证和管理设备。离线时无法撤销设备，丢失设备中的未同步工作也无法恢复。",
+    "error": "无法验证设备。访问权限未发生变化。",
+    "empty": "未返回任何活动设备。请重新连接后再依赖此列表。",
+    "retry": "重新验证设备",
+    "registeredAt": "注册时间：{{time}}",
+    "current": "此设备",
+    "other": "其他设备",
+    "lastVerifiedAt": "上次验证：{{time}}",
+    "neverVerified": "没有上次验证时间。这并不表示设备当前在线。",
+    "platform": "平台：{{platform}}",
+    "confirmCurrent": "撤销此设备会将你退出登录、锁定设备保险库并停止待处理的同步。继续前可能需要恢复未同步的工作。",
+    "confirmOther": "服务器接受撤销后，此设备将失去 Neryth 访问权限。上次验证时间不能证明它当前在线。",
+    "revoking": "正在撤销设备",
+    "confirmRevoke": "确认撤销设备",
+    "revokeCurrent": "撤销此设备",
+    "revokeOther": "撤销设备",
+    "actionFailed": "设备操作未得到确认。本地数据未被静默删除。"
+  },
+  "deliveryNotice": {
+    "invalid": "此 Neryth 链接无效，未打开。",
+    "offline": "打开链接前请先连接网络，以便 Neryth 验证你当前的访问权限。",
+    "denied": "无法验证当前访问权限，因此未打开此链接。",
+    "unavailable": "无法验证投递内容。未打开任何页面。",
+    "dismiss": "关闭"
   },
   "errors": {
     "signInFailed": "无法完成登录。请检查输入信息后重试。",

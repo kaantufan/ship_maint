@@ -85,6 +85,8 @@ function requiredSnapshot(): MobileRuntimeSnapshot {
     draft: null,
     lastSuccessfulSync: null,
     errorCode: null,
+    leaseState: 'NO_LEASE', leaseExpiresAt: null,
+    devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null,
     accountAccess: {
       state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
       dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },

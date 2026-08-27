@@ -64,7 +64,9 @@
     "inboxTitle": "Boîte de réception",
     "inboxSubtitle": "Mises à jour opérationnelles à traiter",
     "moreTitle": "Plus",
-    "moreSubtitle": "Préférences et états de base"
+    "moreSubtitle": "Préférences et états de base",
+    "devicesTitle": "Appareils",
+    "devicesSubtitle": "Vérifier l’accès et récupérer en sécurité"
   },
   "actions": {
     "open": "Ouvrir",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "La mise à l’échelle du texte système, les lecteurs d’écran, le contrôle par contacteur, la réduction des animations et le contraste élevé sont respectés.",
       "deviceRecoveryTitle": "Limites de récupération hors ligne",
       "deviceRecoveryDescription": "Les travaux enregistrés après la dernière synchronisation réussie existent uniquement sur cet appareil. Si l’appareil est perdu ou devient inutilisable alors qu’il est totalement hors ligne, ces travaux non synchronisés ne peuvent pas être récupérés.",
+      "manageDevices": "Gérer les appareils de confiance",
       "lowStorageTitle": "Espace de stockage faible",
       "lowStorageDescription": "Libérez de l’espace avant de capturer ou synchroniser d’autres preuves. Le travail local existant reste sur cet appareil ; ne supprimez pas les données de l’application.",
       "actionFailed": "L’action n’a pas pu être effectuée. Aucune donnée locale n’a été supprimée silencieusement.",
@@ -529,6 +532,46 @@
       "zh": "Chinois",
       "ar": "Arabe"
     }
+  },
+  "devices": {
+    "recoveryTitle": "Récupération de l’appareil et hors ligne",
+    "leaseExpiresAt": "L’accès hors ligne expire le {{time}}",
+    "leaseUnavailable": "Aucune échéance vérifiée d’accès hors ligne n’est disponible.",
+    "leaseState": "État de l’accès hors ligne : {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Aucune autorisation hors ligne",
+      "VERIFYING": "Vérification en cours",
+      "VALID": "Valide",
+      "EXPIRED": "Expiré",
+      "AMBIGUOUS": "Impossible à vérifier",
+      "REVOKED": "Révoqué"
+    },
+    "lostWarning": "Le travail non synchronisé existe uniquement dans le coffre chiffré de cet appareil. Si l’appareil est perdu ou inutilisable hors ligne, ce travail ne peut pas être récupéré.",
+    "loading": "Chargement de vos appareils",
+    "offline": "Connectez-vous pour vérifier et gérer les appareils. La révocation est impossible hors ligne et le travail non synchronisé d’un appareil perdu ne peut pas être récupéré.",
+    "error": "Les appareils n’ont pas pu être vérifiés. Aucun accès n’a été modifié.",
+    "empty": "Aucun appareil actif n’a été renvoyé. Reconnectez-vous avant de vous fier à cette liste.",
+    "retry": "Réessayer la vérification des appareils",
+    "registeredAt": "Enregistré : {{time}}",
+    "current": "Cet appareil",
+    "other": "Autre appareil",
+    "lastVerifiedAt": "Dernière vérification : {{time}}",
+    "neverVerified": "Aucune date de dernière vérification n’est disponible. Cela ne signifie pas que l’appareil est en ligne.",
+    "platform": "Plateforme : {{platform}}",
+    "confirmCurrent": "La révocation de cet appareil vous déconnectera, verrouillera son coffre local et arrêtera les synchronisations en attente. Le travail non synchronisé devra peut-être être récupéré.",
+    "confirmOther": "Cet appareil perdra l’accès à Neryth après acceptation de la révocation par le serveur. Sa dernière vérification ne prouve pas qu’il est actuellement en ligne.",
+    "revoking": "Révocation de l’appareil",
+    "confirmRevoke": "Confirmer la révocation de l’appareil",
+    "revokeCurrent": "Révoquer cet appareil",
+    "revokeOther": "Révoquer l’appareil",
+    "actionFailed": "L’action sur l’appareil n’a pas été confirmée. Aucune donnée locale n’a été supprimée silencieusement."
+  },
+  "deliveryNotice": {
+    "invalid": "Ce lien Neryth est invalide et n’a pas été ouvert.",
+    "offline": "Connectez-vous avant d’ouvrir ce lien afin que Neryth vérifie votre accès actuel.",
+    "denied": "Ce lien n’a pas été ouvert, car l’accès actuel n’a pas pu être vérifié.",
+    "unavailable": "La livraison n’a pas pu être vérifiée. Aucun écran n’a été ouvert.",
+    "dismiss": "Fermer"
   },
   "errors": {
     "signInFailed": "La connexion n’a pas pu aboutir. Vérifiez vos informations et réessayez.",

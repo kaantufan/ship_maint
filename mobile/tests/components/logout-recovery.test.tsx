@@ -32,6 +32,8 @@ const snapshot = (phase: MobileRuntimeSnapshot['phase']): MobileRuntimeSnapshot 
   draft: null,
   lastSuccessfulSync: null,
   errorCode: null,
+  leaseState: 'NO_LEASE', leaseExpiresAt: null,
+  devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null,
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'FROZEN',

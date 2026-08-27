@@ -10,6 +10,38 @@ import i18n from '@/i18n';
 import { resolveAccountAccessPresentation } from '@/presentation/accountAccess';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
 
+let mockSegments: string[] = ['sign-in'];
+const mockBack = jest.fn();
+const mockPush = jest.fn();
+
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ back: mockBack, push: mockPush }),
+  useSegments: () => mockSegments,
+}));
+
+jest.mock('@/components/SecureUnlockGate', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const Native = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => React.createElement(
+      Native.View, { testID: 'read-only-secure-gate' }, children,
+    ),
+  };
+});
+
+jest.mock('@/components/DeviceRecoveryPanel', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const Native = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    DeviceRecoveryPanel: ({ onBack }: { onBack?(): void }) => React.createElement(
+      Native.View,
+      { testID: 'read-only-device-recovery' },
+      React.createElement(Native.Pressable, { onPress: onBack, testID: 'read-only-device-back' }),
+      React.createElement(Native.Pressable, { onPress: mockRuntime.logout, testID: 'read-only-device-sign-out' }),
+    ),
+  };
+});
+
 const ACCESS_REVISION = 'a'.repeat(64);
 const dates = { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null };
 const support = { email: null, url: null };
@@ -42,6 +74,8 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   draft: null,
   lastSuccessfulSync: null,
   errorCode: null,
+  leaseState: 'NO_LEASE', leaseExpiresAt: null,
+  devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null,
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
@@ -61,7 +95,72 @@ const blocked = (state: Extract<MobileAccountAccess, { mode: 'BLOCKED' }>['state
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   mockSnapshot = signedOut();
+  mockSegments = ['sign-in'];
   jest.clearAllMocks();
+});
+
+const readOnlyAccess = (): MobileAccountAccess => ({
+  state: 'READ_ONLY_GRACE',
+  mode: 'READ_ONLY',
+  checkoutEnabled: false,
+  dates: { ...dates, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' },
+  support,
+});
+
+test('offers trusted-device recovery only for read-only access and keeps the route vault-gated', async () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'ACCOUNT_ACTION_REQUIRED',
+    accountAccess: readOnlyAccess(),
+    accountAccessRevision: ACCESS_REVISION,
+    writeAuthority: 'FROZEN',
+  };
+  const boundary = () => <AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>;
+  const view = render(boundary());
+
+  fireEvent.press(view.getByTestId('account-manage-devices'));
+  expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
+
+  mockSegments = ['(tabs)', 'devices'];
+  view.rerender(boundary());
+  expect(view.getByTestId('read-only-secure-gate')).toBeOnTheScreen();
+  expect(view.getByTestId('read-only-device-recovery')).toBeOnTheScreen();
+  expect(view.queryByTestId('account-access-panel')).toBeNull();
+  fireEvent.press(view.getByTestId('read-only-device-back'));
+  expect(mockBack).toHaveBeenCalledTimes(1);
+  fireEvent.press(view.getByTestId('read-only-device-sign-out'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
+});
+
+test.each([
+  ['EMAIL_UNVERIFIED', 'BLOCKED'],
+  ['PENDING_ADMIN_APPROVAL', 'BLOCKED'],
+  ['TRIAL_ENDED', 'BLOCKED'],
+  ['SUSPENDED', 'BLOCKED'],
+  ['USER_INACTIVE', 'BLOCKED'],
+  ['PRIVACY_STATUS_ONLY', 'PRIVACY'],
+] as const)('does not expose device recovery for restricted state %s', (state, kind) => {
+  mockSegments = ['(tabs)', 'devices'];
+  mockSnapshot = kind === 'PRIVACY'
+    ? {
+      ...signedOut(),
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: {
+        access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z',
+        requestState: 'READY', deletionRequestStatus: null,
+      },
+    }
+    : {
+      ...signedOut(),
+      phase: 'ACCOUNT_ACTION_REQUIRED',
+      accountAccess: blocked(state),
+      accountAccessRevision: ACCESS_REVISION,
+      writeAuthority: 'FROZEN',
+    };
+  const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
+  expect(view.queryByTestId('account-manage-devices')).toBeNull();
+  expect(view.queryByTestId('read-only-device-recovery')).toBeNull();
+  expect(view.queryByTestId('read-only-secure-gate')).toBeNull();
 });
 
 afterEach(() => jest.restoreAllMocks());

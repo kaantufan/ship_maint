@@ -27,8 +27,9 @@ function safeSupportTarget(access: MobileAccountAccess): string | null {
   return access.support.email ? `mailto:${access.support.email}` : null;
 }
 
-export function AccountAccessPanel({ access, onSignOut }: {
+export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
   access: MobileAccountAccess | null;
+  onManageDevices?(): Promise<void> | void;
   onSignOut(): Promise<void> | void;
 }) {
   const { t } = useTranslation();
@@ -81,7 +82,27 @@ export function AccountAccessPanel({ access, onSignOut }: {
           }]}
           testID="account-support-action"
         >
-          <Text style={[styles.actionLabel, { color: palette.text }]}>{t('accountAccess.actions.contactSupport')}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.text }]}>
+            {t('accountAccess.actions.contactSupport')}
+          </Text>
+        </Pressable>
+      ) : null}
+      {onManageDevices ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ busy, disabled: busy }}
+          disabled={busy}
+          onPress={() => void execute(onManageDevices)}
+          style={[styles.secondary, {
+            borderColor: palette.border,
+            minHeight: tokens.size.minimumTouchTarget,
+            opacity: busy ? 0.55 : 1,
+          }]}
+          testID="account-manage-devices"
+        >
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.text }]}>
+            {t('field.more.manageDevices')}
+          </Text>
         </Pressable>
       ) : null}
       <Pressable
@@ -96,7 +117,9 @@ export function AccountAccessPanel({ access, onSignOut }: {
         }]}
         testID="account-use-another"
       >
-        <Text style={[styles.actionLabel, { color: palette.onAction }]}>{t('accountAccess.actions.useAnotherAccount')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.onAction }]}>
+          {t('accountAccess.actions.useAnotherAccount')}
+        </Text>
       </Pressable>
       {failed ? (
         <Text accessibilityLiveRegion="assertive" accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="account-action-error">

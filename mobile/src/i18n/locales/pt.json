@@ -64,7 +64,9 @@
     "inboxTitle": "Caixa de entrada",
     "inboxSubtitle": "Atualizações operacionais que exigem atenção",
     "moreTitle": "Mais",
-    "moreSubtitle": "Preferências e estados básicos"
+    "moreSubtitle": "Preferências e estados básicos",
+    "devicesTitle": "Dispositivos",
+    "devicesSubtitle": "Verificar acesso e recuperar com segurança"
   },
   "actions": {
     "open": "Abrir",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "O dimensionamento de texto do sistema, leitores de tela, controle por acionador, redução de movimento e alto contraste são respeitados.",
       "deviceRecoveryTitle": "Limites da recuperação offline",
       "deviceRecoveryDescription": "O trabalho guardado após a última sincronização bem-sucedida existe apenas neste dispositivo. Se o dispositivo for perdido ou ficar inutilizável enquanto estiver totalmente offline, esse trabalho não sincronizado não poderá ser recuperado.",
+      "manageDevices": "Gerir dispositivos confiáveis",
       "lowStorageTitle": "Pouco espaço no dispositivo",
       "lowStorageDescription": "Liberte espaço antes de captar ou sincronizar mais evidências. O trabalho local existente permanece neste dispositivo; não elimine os dados da aplicação.",
       "actionFailed": "Não foi possível concluir a ação. Nenhum dado local foi removido sem aviso.",
@@ -529,6 +532,46 @@
       "zh": "Chinês",
       "ar": "Árabe"
     }
+  },
+  "devices": {
+    "recoveryTitle": "Recuperação do dispositivo e offline",
+    "leaseExpiresAt": "O acesso offline expira em {{time}}",
+    "leaseUnavailable": "Não existe uma validade verificada para o acesso offline.",
+    "leaseState": "Estado do acesso offline: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Sem permissão offline",
+      "VERIFYING": "A verificar",
+      "VALID": "Válido",
+      "EXPIRED": "Expirado",
+      "AMBIGUOUS": "Não foi possível verificar",
+      "REVOKED": "Revogado"
+    },
+    "lostWarning": "O trabalho não sincronizado existe apenas no cofre encriptado deste dispositivo. Se o dispositivo se perder ou ficar inutilizável offline, esse trabalho não poderá ser recuperado.",
+    "loading": "A carregar os seus dispositivos",
+    "offline": "Ligue-se para verificar e gerir dispositivos. A revogação não está disponível offline e o trabalho não sincronizado num dispositivo perdido não pode ser recuperado.",
+    "error": "Não foi possível verificar os dispositivos. Nenhum acesso foi alterado.",
+    "empty": "Não foram devolvidos dispositivos ativos. Volte a ligar-se antes de confiar nesta lista.",
+    "retry": "Tentar novamente a verificação dos dispositivos",
+    "registeredAt": "Registado: {{time}}",
+    "current": "Este dispositivo",
+    "other": "Outro dispositivo",
+    "lastVerifiedAt": "Última verificação: {{time}}",
+    "neverVerified": "Não existe uma hora da última verificação. Isto não significa que o dispositivo esteja online.",
+    "platform": "Plataforma: {{platform}}",
+    "confirmCurrent": "Revogar este dispositivo terminará a sua sessão, bloqueará o cofre local e interromperá sincronizações pendentes. Poderá ser necessário recuperar o trabalho não sincronizado.",
+    "confirmOther": "Este dispositivo perderá o acesso ao Neryth quando o servidor aceitar a revogação. A última verificação não prova que esteja atualmente online.",
+    "revoking": "A revogar dispositivo",
+    "confirmRevoke": "Confirmar revogação do dispositivo",
+    "revokeCurrent": "Revogar este dispositivo",
+    "revokeOther": "Revogar dispositivo",
+    "actionFailed": "A ação do dispositivo não foi confirmada. Nenhum dado local foi removido silenciosamente."
+  },
+  "deliveryNotice": {
+    "invalid": "Esta ligação do Neryth é inválida e não foi aberta.",
+    "offline": "Ligue-se antes de abrir esta ligação para que o Neryth verifique o seu acesso atual.",
+    "denied": "A ligação não foi aberta porque não foi possível verificar o acesso atual.",
+    "unavailable": "Não foi possível verificar a entrega. Nenhum ecrã foi aberto.",
+    "dismiss": "Fechar"
   },
   "errors": {
     "signInFailed": "Não foi possível concluir o início de sessão. Verifique os seus dados e tente novamente.",

@@ -9,6 +9,7 @@ import { useMobileRuntime } from '@/runtime/context';
 import { fieldAuthorizationFingerprint } from '@/field/projectionCache';
 import { fieldProjectionScope } from '@/runtime/fieldOperations';
 import { useDeliveryStore } from '@/store/deliveryStore';
+import { DeliveryNotice } from '@/components/DeliveryNotice';
 import {
   addDirectPushListeners,
   addDirectPushTokenRegistrationListener,
@@ -16,7 +17,11 @@ import {
   registerDirectPushIfAlreadyGranted,
 } from './notifications';
 import { MobileRealtimeClient } from './realtime';
-import { navigationTargetFromPush, parseNativeDeepLink, type AuthorizedNavigationTarget } from './deepLinks';
+import {
+  navigationTargetFromPush,
+  parseNativeDeepLinkAttempt,
+  type AuthorizedNavigationTarget,
+} from './deepLinks';
 
 const HANDLED_EVENT_LIMIT = 500;
 
@@ -100,6 +105,10 @@ export function DeliveryBridge() {
   }, [runtime]);
 
   const authorizeAndNavigate = useCallback(async (target: AuthorizedNavigationTarget) => {
+    if (!hasAuthoritativeNavigationScope()) {
+      useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_OFFLINE');
+      return;
+    }
     try {
       await runtime.field.authorizeDeepLink(target);
       if (!hasAuthoritativeNavigationScope()) throw new Error('MOBILE_DELIVERY_SCOPE_STALE');
@@ -108,8 +117,20 @@ export function DeliveryBridge() {
       else router.push({ pathname: '/(tabs)/work', params: { recordId: target.recordId!, kind: target.target } });
     } catch {
       useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
+      useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_DENIED');
     }
   }, [hasAuthoritativeNavigationScope, router, runtime]);
+
+  const handleNativeUrl = useCallback((value: string) => {
+    const attempt = parseNativeDeepLinkAttempt(value);
+    if (!attempt.ok) {
+      if (attempt.code === 'MOBILE_DEEP_LINK_INVALID') {
+        useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_INVALID');
+      }
+      return;
+    }
+    void authorizeAndNavigate(attempt.target);
+  }, [authorizeAndNavigate]);
 
   const onPayload = useCallback(async (payload: MobilePushPayload) => {
     if (handledEvents.current.has(payload.eventId)) return;
@@ -120,9 +141,8 @@ export function DeliveryBridge() {
     }
     useDeliveryStore.getState().recordEvent(new Date().toISOString());
     if (payload.eventType !== 'RECORD_CHANGED') {
-      runtime.requireAuthorityRefresh(payload.eventType);
       try {
-        await runtime.resumeOnline();
+        await runtime.handleAuthorityEvent(payload.eventType);
       } catch {
         useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_AUTHORIZATION_REFRESH_REQUIRED');
       }
@@ -205,18 +225,16 @@ export function DeliveryBridge() {
     void Linking.getInitialURL()
       .then((value) => {
         if (!live || !value) return;
-        const target = parseNativeDeepLink(value);
-        if (target) void authorizeAndNavigate(target);
+        handleNativeUrl(value);
       })
       .catch(() => {
         if (live) useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
       });
     const listener = Linking.addEventListener('url', ({ url }) => {
-      const target = parseNativeDeepLink(url);
-      if (target) void authorizeAndNavigate(target);
+      handleNativeUrl(url);
     });
     return () => { live = false; listener.remove(); };
-  }, [authorizeAndNavigate, onDirectPushPayload]);
+  }, [handleNativeUrl, onDirectPushPayload]);
 
   useEffect(() => {
     const context = runtime.field.context();
@@ -240,11 +258,13 @@ export function DeliveryBridge() {
         return facilityId ? { facilityId, topic: 'INBOX' } : null;
       },
       onPayload: onRealtimePayload,
+      onAuthorityEvent: (eventType) => {
+        void runtime.handleAuthorityEvent(eventType).catch(() => {
+          useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_AUTHORIZATION_REFRESH_REQUIRED');
+        });
+      },
       onStatus: (status, errorCode) => {
         useDeliveryStore.getState().setRealtime(status, errorCode);
-        if (status === 'needsAction' && errorCode === 'MOBILE_REALTIME_UNAUTHORIZED') {
-          void runtime.resumeOnline().catch(() => undefined);
-        }
       },
     });
     realtime.current = client;
@@ -255,5 +275,5 @@ export function DeliveryBridge() {
     };
   }, [facilitySelectionReady, onRealtimePayload, runtime, snapshot.activeFacility?.id, snapshot.online, snapshot.phase, snapshot.principal?.authzVersion]);
 
-  return null;
+  return <DeliveryNotice />;
 }

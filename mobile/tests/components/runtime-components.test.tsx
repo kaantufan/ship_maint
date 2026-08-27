@@ -7,9 +7,12 @@ import { RequestComposer } from '@/components/RequestComposer';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
 import i18n from '@/i18n';
+import { useDeliveryStore } from '@/store/deliveryStore';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn() };
 let mockNotificationReceived: ((notification: any) => void | Promise<void>) | null = null;
+let mockLinkListener: ((event: { url: string }) => void) | null = null;
+let mockInitialUrl: string | null = null;
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({}),
@@ -28,8 +31,11 @@ jest.mock('expo-notifications', () => ({
 }));
 
 jest.mock('expo-linking', () => ({
-  addEventListener: () => ({ remove: jest.fn() }),
-  getInitialURL: jest.fn(async () => null),
+  addEventListener: (_event: string, listener: (event: { url: string }) => void) => {
+    mockLinkListener = listener;
+    return { remove: jest.fn() };
+  },
+  getInitialURL: jest.fn(async () => mockInitialUrl),
 }));
 
 const mockRuntime = {
@@ -51,6 +57,7 @@ const mockRuntime = {
   lockVault: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
   requireAuthorityRefresh: jest.fn(),
+  handleAuthorityEvent: jest.fn(async () => undefined),
   registerQueryScopeCleaner: jest.fn(() => jest.fn()),
   getSnapshot: jest.fn(() => mockSnapshot),
   deliveryAccessToken: jest.fn(async () => 'mobile-access-token'),
@@ -92,6 +99,8 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   draft: null,
   lastSuccessfulSync: null,
   errorCode: null,
+  leaseState: 'NO_LEASE', leaseExpiresAt: null,
+  devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null,
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
@@ -104,6 +113,10 @@ beforeEach(async () => {
   mockSnapshot = signedOut();
   jest.clearAllMocks();
   mockNotificationReceived = null;
+  mockLinkListener = null;
+  mockInitialUrl = null;
+  mockRuntime.field.authorizeDeepLink.mockReset().mockResolvedValue({ authorized: true, path: '/inbox' });
+  useDeliveryStore.getState().reset();
   await i18n.changeLanguage('en');
 });
 
@@ -242,7 +255,7 @@ test('system delivery events refresh authority and refuse navigation after acces
       status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
     },
   };
-  mockRuntime.resumeOnline.mockImplementationOnce(async () => {
+  mockRuntime.handleAuthorityEvent.mockImplementationOnce(async () => {
     mockSnapshot = { ...mockSnapshot, phase: 'ACCESS_DISABLED' };
   });
   renderWithQuery(<DeliveryBridge />);
@@ -257,10 +270,51 @@ test('system delivery events refresh authority and refuse navigation after acces
     } } } });
   });
 
-  await waitFor(() => expect(mockRuntime.requireAuthorityRefresh).toHaveBeenCalledWith('DEVICE_REVOKED'));
-  await waitFor(() => expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mockRuntime.handleAuthorityEvent).toHaveBeenCalledWith('DEVICE_REVOKED'));
+  expect(mockRuntime.requireAuthorityRefresh).not.toHaveBeenCalled();
+  expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
   expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
   expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test('shows a localized denial only for owned malformed, offline, or server-denied deep links', async () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
+  };
+  const { view } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+
+  act(() => mockLinkListener!({ url: 'https://example.com/work' }));
+  expect(view.queryByTestId('delivery-notice')).toBeNull();
+  act(() => mockLinkListener!({ url: 'neryth://work/not-a-uuid' }));
+  await waitFor(() => expect(view.getByText('This Neryth link is invalid and was not opened.')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('dismiss-delivery-notice'));
+
+  mockSnapshot = { ...mockSnapshot, phase: 'OFFLINE_READY', online: false };
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  await waitFor(() => expect(view.getByText(/Connect before opening this link/)).toBeOnTheScreen());
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  fireEvent.press(view.getByTestId('dismiss-delivery-notice'));
+
+  mockSnapshot = { ...mockSnapshot, phase: 'READY', online: true };
+  mockRuntime.field.authorizeDeepLink.mockRejectedValueOnce(new Error('safe deny'));
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  await waitFor(() => expect(view.getByText(/current access could not be verified/)).toBeOnTheScreen());
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  fireEvent.press(view.getByTestId('dismiss-delivery-notice'));
 });
 
 test.each([
@@ -302,8 +356,9 @@ test.each([
     } } } });
   });
 
-  await waitFor(() => expect(mockRuntime.requireAuthorityRefresh).toHaveBeenCalledWith(eventType));
-  expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(mockRuntime.handleAuthorityEvent).toHaveBeenCalledWith(eventType));
+  expect(mockRuntime.requireAuthorityRefresh).not.toHaveBeenCalled();
+  expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
   expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
   expect(mockRouter.push).not.toHaveBeenCalled();
 });

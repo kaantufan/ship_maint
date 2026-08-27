@@ -64,7 +64,9 @@
     "inboxTitle": "Gelen Kutusu",
     "inboxSubtitle": "İlgilenilmesi gereken operasyon güncellemeleri",
     "moreTitle": "Diğer",
-    "moreSubtitle": "Tercihler ve temel durumlar"
+    "moreSubtitle": "Tercihler ve temel durumlar",
+    "devicesTitle": "Cihazlar",
+    "devicesSubtitle": "Erişimi doğrula, güvenle kurtar"
   },
   "actions": {
     "open": "Aç",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "Sistem metin ölçeği, ekran okuyucular, anahtar denetimi, azaltılmış hareket ve yüksek kontrast desteklenir.",
       "deviceRecoveryTitle": "Çevrimdışı kurtarma sınırı",
       "deviceRecoveryDescription": "Son başarılı eşitlemeden sonra kaydedilen işler yalnızca bu cihazda bulunur. Cihaz tamamen çevrimdışıyken kaybolur veya kullanılamaz hâle gelirse eşitlenmemiş işler kurtarılamaz.",
+      "manageDevices": "Güvenilir cihazları yönet",
       "lowStorageTitle": "Cihaz depolama alanı az",
       "lowStorageDescription": "Daha fazla kanıt çekmeden veya eşitlemeden önce cihazda yer aç. Mevcut yerel işler bu cihazda kalır; uygulama verilerini silme.",
       "actionFailed": "İşlem tamamlanamadı. Hiçbir yerel veri sessizce kaldırılmadı.",
@@ -529,6 +532,46 @@
       "zh": "Çince",
       "ar": "Arapça"
     }
+  },
+  "devices": {
+    "recoveryTitle": "Cihaz ve çevrimdışı kurtarma",
+    "leaseExpiresAt": "Çevrimdışı erişim {{time}} tarihinde sona erer",
+    "leaseUnavailable": "Doğrulanmış çevrimdışı erişim bitiş zamanı yok.",
+    "leaseState": "Çevrimdışı erişim durumu: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Çevrimdışı erişim izni yok",
+      "VERIFYING": "Doğrulanıyor",
+      "VALID": "Geçerli",
+      "EXPIRED": "Süresi doldu",
+      "AMBIGUOUS": "Doğrulanamadı",
+      "REVOKED": "İptal edildi"
+    },
+    "lostWarning": "Eşitlenmemiş işler yalnızca bu cihazdaki şifreli kasada tutulur. Cihaz çevrimdışıyken kaybolur ya da kullanılamaz hâle gelirse bu işler kurtarılamaz.",
+    "loading": "Cihazlar yükleniyor",
+    "offline": "Cihazlarını doğrulamak ve yönetmek için internete bağlan. Çevrimdışıyken cihaz erişimi kaldırılamaz; kayıp cihazdaki eşitlenmemiş işler kurtarılamaz.",
+    "error": "Cihazlar doğrulanamadı. Hiçbir cihazın erişimi değiştirilmedi.",
+    "empty": "Etkin cihaz bulunamadı. Bu listeye güvenmeden önce yeniden bağlan.",
+    "retry": "Cihaz doğrulamasını yeniden dene",
+    "registeredAt": "Kayıt tarihi: {{time}}",
+    "current": "Bu cihaz",
+    "other": "Diğer cihaz",
+    "lastVerifiedAt": "Son doğrulama: {{time}}",
+    "neverVerified": "Son doğrulama zamanı yok. Bu, cihazın çevrimiçi olduğu anlamına gelmez.",
+    "platform": "İşletim platformu: {{platform}}",
+    "confirmCurrent": "Bu cihazın erişimini kaldırırsan oturumun kapanır, cihaz kasası kilitlenir ve bekleyen eşitleme durur. Devam etmeden önce eşitlenmemiş işleri kurtarman gerekebilir.",
+    "confirmOther": "Sunucu işlemi kabul ettikten sonra bu cihazın Neryth erişimi kaldırılır. Son doğrulama zamanı, cihazın şu anda çevrimiçi olduğunu kanıtlamaz.",
+    "revoking": "Cihaz erişimi kaldırılıyor",
+    "confirmRevoke": "Cihaz erişimini kaldırmayı onayla",
+    "revokeCurrent": "Bu cihazın erişimini kaldır",
+    "revokeOther": "Cihaz erişimini kaldır",
+    "actionFailed": "Cihaz işlemi doğrulanamadı. Yerel veriler sessizce silinmedi."
+  },
+  "deliveryNotice": {
+    "invalid": "Bu Neryth bağlantısı geçersiz; hiçbir ekran açılmadı.",
+    "offline": "Bu bağlantıyı açmadan önce bağlan; Neryth güncel erişimini doğrulasın.",
+    "denied": "Güncel erişim doğrulanamadığı için bu bağlantı açılmadı.",
+    "unavailable": "İleti doğrulanamadı. Hiçbir ekran açılmadı.",
+    "dismiss": "Kapat"
   },
   "errors": {
     "signInFailed": "Oturum açılamadı. Bilgilerini kontrol edip yeniden dene.",

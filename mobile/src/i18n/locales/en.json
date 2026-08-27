@@ -64,7 +64,9 @@
     "inboxTitle": "Inbox",
     "inboxSubtitle": "Operational updates that need attention",
     "moreTitle": "More",
-    "moreSubtitle": "Preferences and foundation states"
+    "moreSubtitle": "Preferences and foundation states",
+    "devicesTitle": "Devices",
+    "devicesSubtitle": "Verify access and recover safely"
   },
   "actions": {
     "open": "Open",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "System text scaling, screen readers, switch control, reduced motion and high contrast are respected.",
       "deviceRecoveryTitle": "Offline recovery limits",
       "deviceRecoveryDescription": "Work saved after the last successful sync exists only on this device. If the device is lost or becomes unusable while fully offline, that unsynced work cannot be recovered.",
+      "manageDevices": "Manage trusted devices",
       "lowStorageTitle": "Low device storage",
       "lowStorageDescription": "Free device storage before capturing or syncing more evidence. Existing local work remains on this device; do not delete app data.",
       "actionFailed": "The action could not be completed. No local data was silently removed.",
@@ -529,6 +532,46 @@
       "zh": "Chinese",
       "ar": "Arabic"
     }
+  },
+  "devices": {
+    "recoveryTitle": "Device and offline recovery",
+    "leaseExpiresAt": "Offline access expires {{time}}",
+    "leaseUnavailable": "No verified offline access expiry is available.",
+    "leaseState": "Offline access state: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "No offline permission",
+      "VERIFYING": "Verifying",
+      "VALID": "Valid",
+      "EXPIRED": "Expired",
+      "AMBIGUOUS": "Could not be verified",
+      "REVOKED": "Revoked"
+    },
+    "lostWarning": "Unsynced work exists only in this encrypted device vault. If the device is lost or unusable while offline, that work cannot be recovered.",
+    "loading": "Loading your devices",
+    "offline": "Connect to verify and manage devices. Offline revocation is unavailable, and unsynced work cannot be recovered from a lost device.",
+    "error": "Devices could not be verified. No access was changed.",
+    "empty": "No active devices were returned. Reconnect before relying on this list.",
+    "retry": "Try device verification again",
+    "registeredAt": "Registered: {{time}}",
+    "current": "This device",
+    "other": "Other device",
+    "lastVerifiedAt": "Last verified: {{time}}",
+    "neverVerified": "No last verification time is available. This does not mean the device is online.",
+    "platform": "Platform: {{platform}}",
+    "confirmCurrent": "Revoking this device will sign you out, lock this device vault, and stop pending sync. Unsynced work may need recovery before you continue.",
+    "confirmOther": "This device will lose Neryth access after the server accepts the revocation. Its last verification time does not prove it is currently online.",
+    "revoking": "Revoking device",
+    "confirmRevoke": "Confirm device revocation",
+    "revokeCurrent": "Revoke this device",
+    "revokeOther": "Revoke device",
+    "actionFailed": "The device action was not confirmed. No local data was silently removed."
+  },
+  "deliveryNotice": {
+    "invalid": "This Neryth link is invalid and was not opened.",
+    "offline": "Connect before opening this link so Neryth can verify your current access.",
+    "denied": "This link was not opened because current access could not be verified.",
+    "unavailable": "The delivery could not be verified. No screen was opened.",
+    "dismiss": "Dismiss"
   },
   "errors": {
     "signInFailed": "Sign-in could not be completed. Check your details and try again.",

@@ -73,3 +73,27 @@ test('ships localized supervisor review controls, receipt time, and safe failure
     }
   }
 });
+
+test('ships real localized device recovery and delivery denial copy without English fallbacks', () => {
+  const resources = Object.fromEntries(localeCodes.map((locale) => [
+    locale,
+    JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8')),
+  ]));
+  const english = Object.fromEntries([
+    ...flatten(resources.en.devices, 'devices'),
+    ...flatten(resources.en.deliveryNotice, 'deliveryNotice'),
+  ]);
+  for (const locale of localeCodes.filter((code) => code !== 'en')) {
+    const candidate = Object.fromEntries([
+      ...flatten(resources[locale].devices, 'devices'),
+      ...flatten(resources[locale].deliveryNotice, 'deliveryNotice'),
+    ]);
+    assert.deepEqual(Object.keys(candidate), Object.keys(english), `${locale} device copy key parity`);
+    for (const [key, value] of Object.entries(candidate)) {
+      assert.ok(value.trim().length > 0, `${locale}:${key} is empty`);
+      assert.notEqual(value, english[key], `${locale}:${key} copied the English fallback`);
+      assert.notEqual(value.toLowerCase(), key.toLowerCase(), `${locale}:${key} echoed its key`);
+      assert.deepEqual(placeholders(value), placeholders(english[key]), `${locale}:${key} placeholder parity`);
+    }
+  }
+});

@@ -64,7 +64,9 @@
     "inboxTitle": "Posteingang",
     "inboxSubtitle": "Betriebliche Aktualisierungen mit Handlungsbedarf",
     "moreTitle": "Mehr",
-    "moreSubtitle": "Einstellungen und Grundzustände"
+    "moreSubtitle": "Einstellungen und Grundzustände",
+    "devicesTitle": "Geräte",
+    "devicesSubtitle": "Zugriff prüfen und sicher wiederherstellen"
   },
   "actions": {
     "open": "Öffnen",
@@ -483,6 +485,7 @@
       "accessibilityDescription": "Systemschriftgröße, Screenreader, Schaltersteuerung, reduzierte Bewegung und hoher Kontrast werden unterstützt.",
       "deviceRecoveryTitle": "Grenzen der Offline-Wiederherstellung",
       "deviceRecoveryDescription": "Nach der letzten erfolgreichen Synchronisierung gespeicherte Arbeit befindet sich nur auf diesem Gerät. Geht das vollständig offline befindliche Gerät verloren oder wird unbrauchbar, kann diese nicht synchronisierte Arbeit nicht wiederhergestellt werden.",
+      "manageDevices": "Vertrauenswürdige Geräte verwalten",
       "lowStorageTitle": "Wenig Gerätespeicher",
       "lowStorageDescription": "Geben Sie Speicher frei, bevor Sie weitere Nachweise erfassen oder synchronisieren. Vorhandene lokale Arbeit bleibt auf diesem Gerät; löschen Sie keine App-Daten.",
       "actionFailed": "Die Aktion konnte nicht abgeschlossen werden. Lokale Daten wurden nicht unbemerkt entfernt.",
@@ -529,6 +532,46 @@
       "zh": "Chinesisch",
       "ar": "Arabisch"
     }
+  },
+  "devices": {
+    "recoveryTitle": "Geräte- und Offline-Wiederherstellung",
+    "leaseExpiresAt": "Der Offlinezugriff läuft am {{time}} ab",
+    "leaseUnavailable": "Es ist kein geprüftes Ablaufdatum für den Offlinezugriff verfügbar.",
+    "leaseState": "Status des Offlinezugriffs: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Keine Offlineberechtigung",
+      "VERIFYING": "Wird geprüft",
+      "VALID": "Gültig",
+      "EXPIRED": "Abgelaufen",
+      "AMBIGUOUS": "Nicht prüfbar",
+      "REVOKED": "Gesperrt"
+    },
+    "lostWarning": "Nicht synchronisierte Arbeit befindet sich nur im verschlüsselten Tresor dieses Geräts. Geht das Gerät offline verloren oder wird unbrauchbar, kann diese Arbeit nicht wiederhergestellt werden.",
+    "loading": "Ihre Geräte werden geladen",
+    "offline": "Stellen Sie eine Verbindung her, um Geräte zu prüfen und zu verwalten. Eine Sperrung ist offline nicht möglich; nicht synchronisierte Arbeit auf einem verlorenen Gerät kann nicht wiederhergestellt werden.",
+    "error": "Die Geräte konnten nicht geprüft werden. Es wurde kein Zugriff geändert.",
+    "empty": "Es wurden keine aktiven Geräte zurückgegeben. Stellen Sie erneut eine Verbindung her, bevor Sie sich auf diese Liste verlassen.",
+    "retry": "Geräteprüfung erneut versuchen",
+    "registeredAt": "Registriert: {{time}}",
+    "current": "Dieses Gerät",
+    "other": "Anderes Gerät",
+    "lastVerifiedAt": "Zuletzt geprüft: {{time}}",
+    "neverVerified": "Es ist kein letzter Prüfzeitpunkt verfügbar. Das bedeutet nicht, dass das Gerät online ist.",
+    "platform": "Plattform: {{platform}}",
+    "confirmCurrent": "Wenn Sie dieses Gerät sperren, werden Sie abgemeldet, der Gerätetresor wird gesperrt und ausstehende Synchronisierungen werden angehalten. Nicht synchronisierte Arbeit muss eventuell wiederhergestellt werden.",
+    "confirmOther": "Dieses Gerät verliert den Neryth-Zugriff, sobald der Server die Sperrung bestätigt. Der letzte Prüfzeitpunkt beweist nicht, dass es derzeit online ist.",
+    "revoking": "Gerät wird gesperrt",
+    "confirmRevoke": "Gerätesperrung bestätigen",
+    "revokeCurrent": "Dieses Gerät sperren",
+    "revokeOther": "Gerät sperren",
+    "actionFailed": "Die Geräteaktion wurde nicht bestätigt. Lokale Daten wurden nicht unbemerkt entfernt."
+  },
+  "deliveryNotice": {
+    "invalid": "Dieser Neryth-Link ist ungültig und wurde nicht geöffnet.",
+    "offline": "Stellen Sie vor dem Öffnen dieses Links eine Verbindung her, damit Neryth Ihren aktuellen Zugriff prüfen kann.",
+    "denied": "Dieser Link wurde nicht geöffnet, weil der aktuelle Zugriff nicht geprüft werden konnte.",
+    "unavailable": "Die Zustellung konnte nicht geprüft werden. Es wurde keine Ansicht geöffnet.",
+    "dismiss": "Schließen"
   },
   "errors": {
     "signInFailed": "Die Anmeldung konnte nicht abgeschlossen werden. Prüfen Sie Ihre Angaben und versuchen Sie es erneut.",

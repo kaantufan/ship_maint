@@ -1,0 +1,13 @@
+import { useRouter } from 'expo-router';
+
+import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
+import { RuntimeScaffold } from '@/components/RuntimeScaffold';
+
+export default function DevicesRoute() {
+  const router = useRouter();
+  return (
+    <RuntimeScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+      <DeviceRecoveryPanel onBack={() => router.back()} />
+    </RuntimeScaffold>
+  );
+}
