@@ -2876,6 +2876,20 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
+  private isSelectedWorkScopeCurrent(work: Pick<WorkExecutionDraft,
+    'companyId' | 'principalId' | 'authzVersion' | 'facilityId' | 'localId' | 'workOrderId'>): boolean {
+    const selected = this.snapshot.cachedWork;
+    return selected !== null
+      && this.snapshot.selectedWorkLocalId === work.localId
+      && this.snapshot.activeFacility?.id === work.facilityId
+      && selected.companyId === work.companyId
+      && selected.principalId === work.principalId
+      && selected.authzVersion === work.authzVersion
+      && selected.facilityId === work.facilityId
+      && selected.localId === work.localId
+      && selected.workOrderId === work.workOrderId;
+  }
+
   async persistDraft(draft: WorkExecutionDraft): Promise<void> {
     const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
     if (this.snapshot.selectedWorkLocalId !== draft.localId
@@ -2890,7 +2904,7 @@ export class ProductionMobileRuntime {
         && this.snapshot.writeAuthority === 'FULL',
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-    this.publish({ draft });
+    if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft });
   }
 
   async protectPhoto(sourceUri: string, workOrderId: string, facilityId: string): Promise<EvidenceRecord> {
@@ -2950,9 +2964,9 @@ export class ProductionMobileRuntime {
         && this.snapshot.writeAuthority === 'FULL',
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-    this.publish({ draft: queued });
+    if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: queued });
     if (this.snapshot.online) void this.resumePendingEvidence().catch((error) => {
-      this.publish({ errorCode: errorCode(error) });
+      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
     });
     this.scheduleSyncProgress();
     return queued;
@@ -3120,9 +3134,10 @@ export class ProductionMobileRuntime {
             () => this.isRuntimeGenerationCurrent(generation, vault, session)
               && this.snapshot.writeAuthority === 'FULL',
           );
-          if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+          if (this.isRuntimeGenerationCurrent(generation, vault, session)
+            && this.isSelectedWorkScopeCurrent(draft)) {
             this.publish({
-              ...(this.snapshot.selectedWorkLocalId === draft.localId ? { draft: terminal } : {}),
+              draft: terminal,
               errorCode: `ATTACHMENT_${receipt.state}`,
             });
           }
@@ -3147,7 +3162,7 @@ export class ProductionMobileRuntime {
           && this.snapshot.writeAuthority === 'FULL',
       }, draft, receipt);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      if (this.snapshot.selectedWorkLocalId === draft.localId) this.publish({ draft: sealed });
+      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
       await this.refreshDraftReceipt();
       this.scheduleSyncProgress();
@@ -3169,7 +3184,7 @@ export class ProductionMobileRuntime {
       }
       if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
         this.scheduleEvidenceRetry(key, vault, retryAt);
-        this.publish({ errorCode: errorCode(error) });
+        if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
       }
     }).finally(() => { this.uploadFlights.delete(key); });
     this.uploadFlights.set(key, flight);
@@ -3224,7 +3239,7 @@ export class ProductionMobileRuntime {
           && this.snapshot.writeAuthority === 'FULL',
       }, updated);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      if (this.snapshot.selectedWorkLocalId === draft.localId) this.publish({ draft: updated });
+      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
       if (this.isRuntimeGenerationCurrent(generation, vault, session)
         && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
@@ -3239,7 +3254,7 @@ export class ProductionMobileRuntime {
         && this.snapshot.writeAuthority === 'FULL',
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-    if (this.snapshot.selectedWorkLocalId === draft.localId) this.publish({ draft: updated });
+    if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
   }
 
   private beginLogoutFence(): void {

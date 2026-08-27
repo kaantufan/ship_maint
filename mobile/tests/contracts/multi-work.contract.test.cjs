@@ -38,7 +38,8 @@ test('all durable drafts progress independently while only the selected draft is
   assert.match(runtime, /loadDurableWorkDrafts/);
   assert.match(runtime, /\.map\(\(draft\) => this\.resumePendingEvidenceDraft\(draft\)\)/);
   assert.match(runtime, /receiptFlights = new Map<string, Promise<void>>/);
-  assert.match(runtime, /this\.snapshot\.selectedWorkLocalId === draft\.localId/);
+  assert.match(runtime, /isSelectedWorkScopeCurrent/);
+  assert.match(runtime, /if \(this\.isSelectedWorkScopeCurrent\(draft\)\) this\.publish/);
 });
 
 test('runner identity contains company, principal, authorization, facility and local work ID', () => {

@@ -932,7 +932,10 @@ async function armWorkSelectionRuntime(
     scope: { companyId: ids.companyId, principalId: ids.principalId },
     lock: jest.fn(async () => undefined),
   };
-  const session = {};
+  const session = {
+    currentAccountAccess: () => fullAccess,
+    currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+  };
   Object.assign(runtime as unknown as Record<string, unknown>, {
     snapshot: readySnapshot(runtime, {
       principal: me.principal,
@@ -946,6 +949,13 @@ async function armWorkSelectionRuntime(
     vault,
     bootstrap,
     session,
+    authorization: {
+      principal: bootstrap.principal,
+      lease: bootstrap.leases[0]!.lease,
+      deviceId: ids.deviceId,
+      leaseToken: 'signed-lease',
+      clock: { permits: () => true },
+    },
   });
   return { session, vault, workItems };
 }
@@ -4661,7 +4671,7 @@ describe('production mobile runtime cold start', () => {
     },
   );
 
-  it('resumes every scoped durable evidence draft with independent local flights and publishes only the selection', async () => {
+  it('resumes every scoped durable evidence draft without publishing a sibling terminal error over the selection', async () => {
     const database = new RuntimeEvidenceDatabase();
     const selected = pendingEvidenceDraft();
     const siblingLocalId = '00000000-0000-4000-8000-000000000025';
@@ -4692,15 +4702,21 @@ describe('production mobile runtime cold start', () => {
     });
     jest.mocked(evidenceRuntime.readProtectedEvidence)
       .mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
-    let uploadCount = 0;
-    let markBothStarted!: () => void;
-    let releaseUploads!: () => void;
-    const bothStarted = new Promise<void>((resolve) => { markBothStarted = resolve; });
-    const uploadsReleased = new Promise<void>((resolve) => { releaseUploads = resolve; });
-    jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockImplementation(async () => {
-      uploadCount += 1;
-      if (uploadCount === 2) markBothStarted();
-      await uploadsReleased;
+    let markSiblingStarted!: () => void;
+    let releaseSibling!: () => void;
+    const siblingStarted = new Promise<void>((resolve) => { markSiblingStarted = resolve; });
+    const siblingReleased = new Promise<void>((resolve) => { releaseSibling = resolve; });
+    jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockImplementation(async (input) => {
+      if (input.evidence.localId === sibling.evidence!.localId) {
+        markSiblingStarted();
+        await siblingReleased;
+        return {
+          attachmentId: '00000000-0000-4000-8000-000000000027',
+          state: 'QUARANTINED',
+          scannerStatus: 'UNAVAILABLE',
+          available: false,
+        };
+      }
       return {
         attachmentId: '00000000-0000-4000-8000-000000000027',
         state: 'REJECTED',
@@ -4711,20 +4727,25 @@ describe('production mobile runtime cold start', () => {
 
     try {
       const first = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
-      await bothStarted;
+      await siblingStarted;
+      for (let attempt = 0; attempt < 20 && runtime.getSnapshot().errorCode === null; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect(runtime.getSnapshot().errorCode).toBe('ATTACHMENT_REJECTED');
       const concurrent = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
-      releaseUploads();
+      releaseSibling();
       await Promise.all([first, concurrent]);
 
       expect(evidenceRuntime.uploadSanitizedEvidence).toHaveBeenCalledTimes(2);
       expect(runtime.getSnapshot()).toMatchObject({
         selectedWorkLocalId: selected.localId,
         draft: { localId: selected.localId, status: 'REJECTED' },
+        errorCode: 'ATTACHMENT_REJECTED',
       });
       await expect(restoreWorkDraft({
         database, companyId: ids.companyId, principalId: ids.principalId,
         authzVersion: ids.authzVersion, facilityId: ids.facilityId, localId: sibling.localId,
-      })).resolves.toMatchObject({ localId: sibling.localId, status: 'REJECTED' });
+      })).resolves.toMatchObject({ localId: sibling.localId, status: 'QUARANTINED' });
     } finally {
       jest.resetAllMocks();
     }
@@ -5244,6 +5265,70 @@ describe('production mobile runtime cold start', () => {
       draft: { localId: draft.localId },
     });
     expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a newer work selection published when an older draft persistence completes late', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draftA = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const, comment: 'Late A update' };
+    const localB = '00000000-0000-4000-8000-000000000128';
+    const draftB: WorkExecutionDraft = {
+      ...draftA, localId: localB, workOrderId: localB, title: 'Selected work B', comment: '',
+      evidence: draftA.evidence ? { ...draftA.evidence, workOrderId: localB } : null,
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [draftA, draftB]);
+    await runtime.selectWork(draftA.localId);
+    const lateWrite = database.deferNextRun(/INSERT INTO work_item/);
+
+    const savingA = runtime.persistDraft(draftA);
+    await lateWrite.started;
+    await runtime.selectWork(draftB.localId);
+    lateWrite.release();
+    await savingA;
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: draftB.localId,
+      cachedWork: { localId: draftB.localId },
+      draft: { localId: draftB.localId },
+      errorCode: null,
+    });
+    await expect(restoreWorkDraft({
+      database, companyId: draftA.companyId, principalId: draftA.principalId,
+      authzVersion: draftA.authzVersion, facilityId: draftA.facilityId, localId: draftA.localId,
+    })).resolves.toMatchObject({ localId: draftA.localId, comment: 'Late A update' });
+  });
+
+  it('keeps a newer work selection published when an older queue transaction completes late', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const base = pendingEvidenceDraft();
+    const draftA: WorkExecutionDraft = {
+      ...base,
+      status: 'LOCAL_DRAFT',
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: base.meter ? { ...base.meter, value: '12' } : null,
+    };
+    const localB = '00000000-0000-4000-8000-000000000129';
+    const draftB: WorkExecutionDraft = {
+      ...draftA, localId: localB, workOrderId: localB, title: 'Selected work B',
+      evidence: draftA.evidence ? { ...draftA.evidence, workOrderId: localB } : null,
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [draftA, draftB]);
+    await runtime.selectWork(draftA.localId);
+    const lateWrite = database.deferNextRun(/INSERT INTO work_item/);
+
+    const queueingA = runtime.queueWork(draftA);
+    await lateWrite.started;
+    await runtime.selectWork(draftB.localId);
+    lateWrite.release();
+    await expect(queueingA).resolves.toMatchObject({ localId: draftA.localId, status: 'PENDING_EVIDENCE' });
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: draftB.localId,
+      cachedWork: { localId: draftB.localId },
+      draft: { localId: draftB.localId },
+      errorCode: null,
+    });
   });
 
   it('keeps a selected work flight in logout quiescence and fences its late publication', async () => {

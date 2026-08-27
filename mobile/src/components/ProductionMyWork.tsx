@@ -19,7 +19,8 @@ export function ProductionMyWork() {
   const detail = useWorkDetail(selectedWork?.workOrderId ?? null);
   const unavailable = snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE';
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
-  const empty = snapshot.phase === 'READY' && snapshot.workItems.length === 0;
+  const loading = snapshot.phase === 'STARTING' || snapshot.phase === 'UNLOCKING';
+  const stale = snapshot.phase === 'OFFLINE_NO_CACHE';
   const requester = snapshot.principal?.role === 'REQUESTER';
   const writeEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
@@ -40,8 +41,6 @@ export function ProductionMyWork() {
           titleKey="runtime.authorizationBlocked.title"
           testID="runtime-authorization-blocked"
         />
-      ) : empty ? (
-        <FoundationPanel descriptionKey="states.empty.description" titleKey="states.empty.title" testID="assigned-work-empty" />
       ) : (
         <>
           {snapshot.phase === 'OFFLINE_READY' ? (
@@ -50,8 +49,10 @@ export function ProductionMyWork() {
             </Text>
           ) : null}
           <AssignedWorkList
+            loading={loading}
             onSelect={(localId) => runtime.selectWork(localId)}
             selectedWorkLocalId={snapshot.selectedWorkLocalId}
+            stale={stale}
             workItems={snapshot.workItems}
           />
           {selectedWork ? (

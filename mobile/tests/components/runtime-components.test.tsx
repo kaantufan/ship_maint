@@ -126,7 +126,9 @@ test('production sign-in validates and submits workspace credentials without per
 
 test.each([
   ['ASSIGNED_WORK_UNAVAILABLE', 'assigned-work-unavailable', 'Assigned work unavailable'],
-  ['READY', 'assigned-work-empty', 'Nothing assigned'],
+  ['STARTING', 'assigned-work-list-loading', 'Loading assigned work…'],
+  ['READY', 'assigned-work-list-empty', 'No work is assigned to this facility.'],
+  ['OFFLINE_NO_CACHE', 'assigned-work-list-stale', 'Assigned work could not be refreshed. Reconnect before relying on this list.'],
 ] as const)('production My Work renders honest %s state inside the global vault boundary', async (phase, testID, text) => {
   const facilityId = '00000000-0000-4000-8000-000000000003';
   mockSnapshot = phase === 'READY' ? {
