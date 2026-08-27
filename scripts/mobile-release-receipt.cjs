@@ -11,8 +11,8 @@ const ROOT = path.resolve(__dirname, '..');
 const COMMIT = /^[0-9a-f]{40}$/;
 const COMMANDS = Object.freeze([
   { command: 'npm run typecheck --prefix mobile', total: 1 }, { command: 'npm run lint --prefix mobile', total: 1 },
-  { command: 'npm run test:unit --prefix mobile', total: 2, suites: 0 }, { command: 'npm run test:kernel --prefix mobile', total: 231, suites: 14 },
-  { command: 'npm run test:component --prefix mobile', total: 55, suites: 6 }, { command: 'npm run test:contract --prefix mobile', total: 69, suites: 0 },
+  { command: 'npm run test:unit --prefix mobile', total: 2, suites: 0 }, { command: 'npm run test:kernel --prefix mobile', total: 698, suites: 30 },
+  { command: 'npm run test:component --prefix mobile', total: 167, suites: 14 }, { command: 'npm run test:contract --prefix mobile', total: 117, suites: 0 },
   { command: 'node scripts/check-mobile-protocol-boundary.cjs', total: 1 },
 ]);
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }

@@ -33,10 +33,19 @@ function validReceipt(sourceBoundary = boundary) {
     shared: globalThis.structuredClone(sourceBoundary.shared),
     migrations: globalThis.structuredClone(sourceBoundary.migrations),
     lockfile: { mobile: { path: mobileLock.path, sha256: mobileLock.sha256 }, shared: { path: sharedLock.path, sha256: sharedLock.sha256 } },
-    node: { version: process.versions.node, family: '22.13.x' }, test_commands: commandResults(),
+    node: { version: '22.13.1', family: '22.13.x' }, test_commands: commandResults(),
     external_gates: Object.fromEntries(['device', 'artifact', 'signing', 'store'].map((gate) => [gate, { status: 'BLOCKED_EXTERNAL_INPUT' }])),
   };
 }
+
+test('receipt pins the reviewed full mobile suite counts', () => {
+  assert.deepEqual(receipt.COMMANDS.slice(2, 6), [
+    { command: 'npm run test:unit --prefix mobile', total: 2, suites: 0 },
+    { command: 'npm run test:kernel --prefix mobile', total: 698, suites: 30 },
+    { command: 'npm run test:component --prefix mobile', total: 167, suites: 14 },
+    { command: 'npm run test:contract --prefix mobile', total: 117, suites: 0 },
+  ]);
+});
 
 test('receipt binds immutable evidence and is never release-allowed', () => {
   const value = validReceipt();
@@ -111,9 +120,9 @@ test('receipt rejects exit-zero malformed TAP and Jest evidence', () => {
     [unit, '# tests 2\n# pass 2\n# fail 0\n# cancelled 1\n# skipped 0\n# todo 0'],
     [unit, '# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 1'],
     [unit, '# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0'],
-    [kernel, 'Test Suites: 13 passed, 13 total\nTests: 231 passed, 231 total'],
-    [kernel, 'Test Suites: 14 passed, 14 total\nTests: 230 passed, 230 total'],
-    [kernel, 'Test Suites: 1 failed, 13 passed, 14 total\nTests: 231 passed, 231 total'],
+    [kernel, 'Test Suites: 29 passed, 29 total\nTests: 698 passed, 698 total'],
+    [kernel, 'Test Suites: 30 passed, 30 total\nTests: 697 passed, 697 total'],
+    [kernel, 'Test Suites: 1 failed, 29 passed, 30 total\nTests: 698 passed, 698 total'],
     [kernel, 'malformed output'],
   ];
   for (const [command, output] of samples) {
@@ -128,17 +137,23 @@ test('receipt rejects runner mutation after tests in a committed fixture', () =>
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-receipt-fixture-'));
   try {
     fs.rmSync(fixture, { recursive: true, force: true });
-    execFileSync('git', ['clone', '-q', root, fixture]);
+    execFileSync('git', ['clone', '--shared', '-q', root, fixture], { timeout: 30_000 });
     const fixtureSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fixture, encoding: 'utf8' }).trim();
     let calls = 0;
-    assert.throws(() => receipt.buildReceipt({ root: fixture, expectedSha: fixtureSha, runner: (command) => {
-      calls += 1;
-      if (calls === receipt.COMMANDS.length) fs.appendFileSync(path.join(fixture, 'mobile/src/api/client.ts'), '\n// mutation\n');
-      if (command.includes('test:unit')) return { status: 0, stdout: '# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
-      if (command.includes('test:contract')) return { status: 0, stdout: '# tests 69\n# pass 69\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
-      if (command.includes('test:kernel')) return { status: 0, stdout: 'Test Suites: 14 passed, 14 total\nTests: 231 passed, 231 total', stderr: '' };
-      if (command.includes('test:component')) return { status: 0, stdout: 'Test Suites: 6 passed, 6 total\nTests: 55 passed, 55 total', stderr: '' };
-      return { status: 0, stdout: JSON.stringify({ status: 'LOCAL_STATIC_CONVERGENCE_PASS' }), stderr: '' };
-    } }), /clean committed worktree|changed during test execution/);
+    const nodeDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'node');
+    try {
+      Object.defineProperty(process.versions, 'node', { ...nodeDescriptor, value: '22.13.1' });
+      assert.throws(() => receipt.buildReceipt({ root: fixture, expectedSha: fixtureSha, runner: (command) => {
+        calls += 1;
+        if (calls === receipt.COMMANDS.length) fs.appendFileSync(path.join(fixture, 'mobile/src/api/client.ts'), '\n// mutation\n');
+        if (command.includes('test:unit')) return { status: 0, stdout: '# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
+        if (command.includes('test:contract')) return { status: 0, stdout: '# tests 117\n# pass 117\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
+        if (command.includes('test:kernel')) return { status: 0, stdout: 'Test Suites: 30 passed, 30 total\nTests: 698 passed, 698 total', stderr: '' };
+        if (command.includes('test:component')) return { status: 0, stdout: 'Test Suites: 14 passed, 14 total\nTests: 167 passed, 167 total', stderr: '' };
+        return { status: 0, stdout: JSON.stringify({ status: 'LOCAL_STATIC_CONVERGENCE_PASS' }), stderr: '' };
+      } }), /clean committed worktree|changed during test execution/);
+    } finally {
+      Object.defineProperty(process.versions, 'node', nodeDescriptor);
+    }
   } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
 });
