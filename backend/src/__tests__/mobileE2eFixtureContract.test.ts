@@ -21,6 +21,10 @@ import {
     buildMobileE2eReadOnlyAccountFixture,
     deterministicMobileE2eUuid,
 } from '../testing/mobileE2eAccountContract';
+import { computeCanonicalPayloadHash } from '../services/mobileSyncProtocol';
+import type { CanonicalJsonValue } from '@neryth/shared/mobile';
+
+const FIXTURE_MODULE_PATH = '../../prisma/mobile-e2e-fixture';
 
 function uuid(runNonce: string) {
     return deterministicMobileE2eUuid(runNonce, 'company');
@@ -440,5 +444,152 @@ describe('mobile E2E fixture environment contract', () => {
             { expectedSha256: zero, observedSha256: actual, nativePlatform: 'IOS_SIMULATOR', discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' },
             { expectedSha256: 'b'.repeat(64), observedSha256: actual, nativePlatform: 'ANDROID_EMULATOR' },
         ]) expect(() => validateNativeAttachmentHash(input)).toThrow(/not pinned|does not match/);
+    });
+
+    it('rejects native batch evidence with scope, hash, order, protocol, completion, or extra-run drift', async () => {
+        const { assertExactNativeBatchEvidence: assertFixtureNativeBatchEvidence } = await import(FIXTURE_MODULE_PATH);
+        const expectation = {
+            companyId: '00000000-0000-4000-8000-000000000001',
+            principalId: '00000000-0000-4000-8000-000000000002',
+            facilityId: '00000000-0000-4000-8000-000000000003',
+            workOrderId: '00000000-0000-4000-8000-000000000004',
+            assetId: '00000000-0000-4000-8000-000000000005',
+            checklistItemIds: [],
+            completedBatchCount: 1,
+            operationSet: [{
+                entityId: '00000000-0000-4000-8000-000000000004',
+                operationType: 'WORK_ORDER_START', status: 'APPLIED', errorCode: null,
+            }],
+            receiptSet: { recovery: [], review: [] },
+        };
+        const payload = { workOrderId: expectation.workOrderId, expectedVersion: 1 };
+        const operation = {
+            id: '00000000-0000-4000-8000-000000000010',
+            opId: '00000000-0000-4000-8000-000000000011',
+            batchId: '00000000-0000-4000-8000-000000000012',
+            companyId: expectation.companyId,
+            facilityId: expectation.facilityId,
+            userId: expectation.principalId,
+            deviceId: '00000000-0000-4000-8000-000000000013',
+            idempotencyKey: '00000000-0000-4000-8000-000000000014',
+            payload,
+            payloadHash: computeCanonicalPayloadHash(payload as CanonicalJsonValue),
+            batchOrder: 0,
+            entityId: expectation.workOrderId,
+            operationType: 'WORK_ORDER_START',
+            status: 'APPLIED',
+            errorCode: null,
+        };
+        const batch = {
+            id: operation.batchId,
+            companyId: expectation.companyId,
+            facilityId: expectation.facilityId,
+            userId: expectation.principalId,
+            deviceId: operation.deviceId,
+            protocolVersion: 2,
+            schemaVersion: 1,
+            payloadHash: 'a'.repeat(64),
+            operationOrder: [operation.opId],
+            status: 'COMPLETED',
+            completedAt: new Date('2026-08-27T12:00:00.000Z'),
+        };
+
+        expect(() => assertFixtureNativeBatchEvidence([operation], [batch], expectation)).not.toThrow();
+        const invalid = [
+            [{ ...operation, companyId: crypto.randomUUID() }],
+            [{ ...operation, facilityId: crypto.randomUUID() }],
+            [{ ...operation, userId: crypto.randomUUID() }],
+            [{ ...operation, deviceId: crypto.randomUUID() }],
+            [{ ...operation, payload: { arbitrary: true } }],
+            [{ ...operation, payloadHash: 'f'.repeat(64) }],
+            [{ ...operation, batchOrder: 2 }],
+        ];
+        for (const operations of invalid) {
+            expect(() => assertFixtureNativeBatchEvidence(operations, [batch], expectation)).toThrow(/batch evidence/);
+        }
+        for (const changed of [
+            { ...batch, companyId: crypto.randomUUID() },
+            { ...batch, facilityId: crypto.randomUUID() },
+            { ...batch, userId: crypto.randomUUID() },
+            { ...batch, deviceId: crypto.randomUUID() },
+            { ...batch, protocolVersion: 1 },
+            { ...batch, schemaVersion: 2 },
+            { ...batch, payloadHash: 'not-a-hash' },
+            { ...batch, operationOrder: ['foreign-op'] },
+            { ...batch, status: 'ACCEPTED' },
+            { ...batch, completedAt: null },
+        ]) expect(() => assertFixtureNativeBatchEvidence([operation], [changed], expectation)).toThrow(/batch evidence/);
+        expect(() => assertFixtureNativeBatchEvidence(
+            [operation], [batch, { ...batch, id: crypto.randomUUID(), operationOrder: [] }], expectation,
+        )).toThrow(/batch evidence/);
+    });
+
+    it('rejects native approval receipts unless every scope and canonical response field is cross-bound', async () => {
+        const { assertExactNativeReviewReceiptEvidence: assertFixtureNativeReviewReceiptEvidence } = await import(FIXTURE_MODULE_PATH);
+        const approval = {
+            companyId: '00000000-0000-4000-8000-000000000001',
+            principalId: '00000000-0000-4000-8000-000000000002',
+            facilityId: '00000000-0000-4000-8000-000000000003',
+            workOrderId: '00000000-0000-4000-8000-000000000004',
+            maintenanceRecordId: '00000000-0000-4000-8000-000000000005',
+            expectedVersion: 7,
+            command: 'APPROVE',
+            expectedReviewStatus: 'APPROVED',
+        };
+        const reviewedAt = new Date('2026-08-27T12:00:00.000Z');
+        const receipt = {
+            id: '00000000-0000-4000-8000-000000000010',
+            companyId: approval.companyId,
+            facilityId: approval.facilityId,
+            workOrderId: approval.workOrderId,
+            maintenanceRecordId: approval.maintenanceRecordId,
+            userId: approval.principalId,
+            deviceId: '00000000-0000-4000-8000-000000000011',
+            idempotencyKey: '00000000-0000-4000-8000-000000000012',
+            command: 'APPROVE',
+            reviewStatus: 'APPROVED',
+            expectedVersion: approval.expectedVersion,
+            reviewedAt,
+            response: {
+                review: {
+                    workOrderId: approval.workOrderId,
+                    recordId: approval.maintenanceRecordId,
+                    command: 'APPROVE',
+                    status: 'APPROVED',
+                    expectedVersion: approval.expectedVersion,
+                    reviewedAt: reviewedAt.toISOString(),
+                },
+                replayed: false,
+            },
+            requestHash: '',
+            responseHash: '',
+        };
+        receipt.requestHash = computeCanonicalPayloadHash({
+            workOrderId: approval.workOrderId,
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: approval.facilityId,
+            command: 'APPROVE',
+            expectedVersion: approval.expectedVersion,
+            idempotencyKey: receipt.idempotencyKey,
+        } as CanonicalJsonValue);
+        receipt.responseHash = computeCanonicalPayloadHash(receipt.response as CanonicalJsonValue);
+
+        expect(() => assertFixtureNativeReviewReceiptEvidence([receipt], approval)).not.toThrow();
+        const hostile = [
+            { ...receipt, maintenanceRecordId: crypto.randomUUID() },
+            { ...receipt, expectedVersion: 999 },
+            { ...receipt, responseHash: 'f'.repeat(64) },
+            { ...receipt, reviewedAt: new Date('2026-08-27T12:00:01.000Z') },
+            { ...receipt, idempotencyKey: crypto.randomUUID() },
+            { ...receipt, deviceId: 'not-a-device-id' },
+            { ...receipt, companyId: crypto.randomUUID() },
+            { ...receipt, facilityId: crypto.randomUUID() },
+            { ...receipt, userId: crypto.randomUUID() },
+            { ...receipt, response: { ...receipt.response, replayed: true } },
+        ];
+        for (const candidate of hostile) {
+            expect(() => assertFixtureNativeReviewReceiptEvidence([candidate], approval)).toThrow(/review receipt evidence/);
+        }
     });
 });

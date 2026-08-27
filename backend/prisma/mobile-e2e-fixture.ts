@@ -21,6 +21,27 @@ const prisma = new PrismaClient();
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
 const AUDIT_SENTINEL = 'NERYTH_DISPOSABLE_AUDIT';
 const DATABASE_PREFIX = 'neryth_mobile_push_race_';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
+type CanonicalJsonValue = null | boolean | number | string | CanonicalJsonValue[]
+    | { [key: string]: CanonicalJsonValue };
+
+function canonicalMobileJson(value: CanonicalJsonValue): string {
+    if (value === null || typeof value !== 'object') {
+        const encoded = JSON.stringify(value);
+        if (encoded === undefined) throw new TypeError('Unsupported canonical JSON scalar');
+        return encoded;
+    }
+    if (Array.isArray(value)) return `[${value.map(canonicalMobileJson).join(',')}]`;
+    const entries = Object.keys(value).sort()
+        .map((key) => `${JSON.stringify(key)}:${canonicalMobileJson(value[key]!)}`);
+    return `{${entries.join(',')}}`;
+}
+
+function computeFixtureCanonicalPayloadHash(value: CanonicalJsonValue): string {
+    return crypto.createHash('sha256').update(canonicalMobileJson(value), 'utf8').digest('hex');
+}
 
 type FixtureEnvironment = {
     runNonce: string;
@@ -54,8 +75,10 @@ type NativeRecoveryReceiptExpectation = {
 
 type NativeReviewReceiptExpectation = {
     workOrderId: string;
+    maintenanceRecordId: string;
     command: string;
     reviewStatus: string;
+    expectedVersion: number;
 };
 
 type NativeScenarioExpectation = {
@@ -101,6 +124,8 @@ type OwnedFixtureManifestV2 = {
                 maintenanceRecordId?: string;
                 expectedVersion?: number;
                 expectedInitialReviewStatus?: string;
+                command?: string;
+                expectedReviewStatus?: string;
             };
             nativeVerification?: Record<string, NativeScenarioExpectation>;
         };
@@ -903,6 +928,13 @@ async function create(config: FixtureEnvironment) {
                     principalId: technician.id,
                     facilityId: secondaryFacility.id,
                     workOrderIds: [secondaryWorkOrders[0].id, secondaryWorkOrders[1].id],
+                    workGraphs: secondaryWorkOrders.slice(0, 2).map((candidate) => ({
+                        workOrderId: candidate.id,
+                        checklistItemIds: [],
+                        assetId: secondaryPart.id,
+                        workOrderVersion: 1,
+                        expectedVersion: 1,
+                    })),
                 },
                 multipartConflict: {
                     companyId: config.companyId,
@@ -922,6 +954,8 @@ async function create(config: FixtureEnvironment) {
                     maintenanceRecordId: approvalMaintenanceRecord.id,
                     expectedVersion: 7,
                     expectedInitialReviewStatus: 'PENDING',
+                    command: 'APPROVE',
+                    expectedReviewStatus: 'APPROVED',
                 },
                 deviceRevocation: {
                     companyId: config.companyId,
@@ -975,7 +1009,13 @@ async function create(config: FixtureEnvironment) {
                         operationSet: [],
                         receiptSet: {
                             recovery: [],
-                            review: [{ workOrderId: approvalWorkOrder.id, command: 'APPROVE', reviewStatus: 'APPROVED' }],
+                            review: [{
+                                workOrderId: approvalWorkOrder.id,
+                                maintenanceRecordId: approvalMaintenanceRecord.id,
+                                command: 'APPROVE',
+                                reviewStatus: 'APPROVED',
+                                expectedVersion: 7,
+                            }],
                         },
                     },
                 },
@@ -1121,12 +1161,189 @@ function canonicalNativeSet<T>(values: T[], select: (value: T) => Record<string,
         .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
 }
 
+type NativeBatchOperationEvidence = {
+    id: string;
+    opId: string;
+    batchId: string;
+    companyId: string;
+    facilityId: string;
+    userId: string;
+    deviceId: string;
+    idempotencyKey: string;
+    payload: unknown;
+    payloadHash: string;
+    batchOrder: number;
+    entityId: string;
+    operationType: string;
+    status: string;
+    errorCode: string | null;
+};
+
+type NativeBatchEvidence = {
+    id: string;
+    companyId: string;
+    facilityId: string;
+    userId: string;
+    deviceId: string;
+    protocolVersion: number;
+    schemaVersion: number;
+    payloadHash: string;
+    operationOrder: unknown;
+    status: string;
+    completedAt: Date | null;
+};
+
+export function assertExactNativeBatchEvidence(
+    operations: NativeBatchOperationEvidence[],
+    batches: NativeBatchEvidence[],
+    expectation: NativeScenarioExpectation,
+): void {
+    const expectedOperations = canonicalNativeSet(expectation.operationSet, (value) => ({
+        entityId: value.entityId,
+        operationType: value.operationType,
+        status: value.status,
+        errorCode: value.errorCode,
+    }));
+    const observedOperations = canonicalNativeSet(operations, (value) => ({
+        entityId: value.entityId,
+        operationType: value.operationType,
+        status: value.status,
+        errorCode: value.errorCode,
+    }));
+    const batchIds = new Set(batches.map(({ id }) => id));
+    if (batches.length !== expectation.completedBatchCount
+        || batchIds.size !== batches.length
+        || operations.length !== expectation.operationSet.length
+        || observedOperations !== expectedOperations
+        || operations.some((operation) => !UUID_PATTERN.test(operation.id)
+            || !UUID_PATTERN.test(operation.opId)
+            || !UUID_PATTERN.test(operation.idempotencyKey)
+            || operation.companyId !== expectation.companyId
+            || operation.facilityId !== expectation.facilityId
+            || operation.userId !== expectation.principalId
+            || !UUID_PATTERN.test(operation.deviceId)
+            || !batchIds.has(operation.batchId)
+            || !SHA256_PATTERN.test(operation.payloadHash)
+            || operation.payloadHash === '0'.repeat(64)
+            || computeFixtureCanonicalPayloadHash(operation.payload as CanonicalJsonValue) !== operation.payloadHash)
+        || batches.some((batch) => {
+            const batchOperations = operations.filter((operation) => operation.batchId === batch.id)
+                .sort((left, right) => left.batchOrder - right.batchOrder);
+            const orderedOpIds = batchOperations.map(({ opId }) => opId);
+            return !UUID_PATTERN.test(batch.id)
+                || batch.companyId !== expectation.companyId
+                || batch.facilityId !== expectation.facilityId
+                || batch.userId !== expectation.principalId
+                || !UUID_PATTERN.test(batch.deviceId)
+                || batch.protocolVersion !== 2
+                || batch.schemaVersion !== 1
+                || !SHA256_PATTERN.test(batch.payloadHash)
+                || batch.payloadHash === '0'.repeat(64)
+                || batch.status !== 'COMPLETED'
+                || !(batch.completedAt instanceof Date)
+                || !Number.isFinite(batch.completedAt.getTime())
+                || batchOperations.length < 1
+                || batchOperations.some((operation, index) => operation.deviceId !== batch.deviceId
+                    || operation.batchOrder !== index)
+                || !Array.isArray(batch.operationOrder)
+                || JSON.stringify(batch.operationOrder) !== JSON.stringify(orderedOpIds);
+        })) {
+        throw new Error('Native batch evidence is not exact');
+    }
+}
+
+type NativeApprovalScenario = {
+    companyId?: string;
+    principalId?: string;
+    facilityId?: string;
+    workOrderId?: string;
+    maintenanceRecordId?: string;
+    expectedVersion?: number;
+    command?: string;
+    expectedReviewStatus?: string;
+};
+
+type NativeReviewReceiptEvidence = {
+    id: string;
+    companyId: string;
+    facilityId: string;
+    workOrderId: string;
+    maintenanceRecordId: string;
+    userId: string;
+    deviceId: string;
+    idempotencyKey: string;
+    requestHash: string;
+    command: string;
+    reviewStatus: string;
+    expectedVersion: number;
+    response: unknown;
+    responseHash: string;
+    reviewedAt: Date;
+};
+
+export function assertExactNativeReviewReceiptEvidence(
+    receipts: NativeReviewReceiptEvidence[],
+    scenario: NativeApprovalScenario,
+): void {
+    const receipt = receipts[0];
+    const response = receipt && isRecord(receipt.response)
+        && Object.keys(receipt.response).sort().join(',') === 'replayed,review'
+        && receipt.response.replayed === false
+        && isRecord(receipt.response.review)
+        && Object.keys(receipt.response.review).sort().join(',')
+            === 'command,expectedVersion,recordId,reviewedAt,status,workOrderId'
+        ? receipt.response as {
+            replayed: false;
+            review: {
+                workOrderId: unknown; recordId: unknown; command: unknown; status: unknown;
+                expectedVersion: unknown; reviewedAt: unknown;
+            };
+        }
+        : null;
+    const reviewedAt = receipt?.reviewedAt instanceof Date && Number.isFinite(receipt.reviewedAt.getTime())
+        ? receipt.reviewedAt.toISOString()
+        : null;
+    const request = receipt ? {
+        workOrderId: scenario.workOrderId,
+        protocolVersion: 2,
+        schemaVersion: 1,
+        facilityId: scenario.facilityId,
+        command: scenario.command,
+        expectedVersion: scenario.expectedVersion,
+        idempotencyKey: receipt.idempotencyKey,
+    } : null;
+    if (receipts.length !== 1 || !receipt || !response || !request
+        || !UUID_PATTERN.test(receipt.id)
+        || !UUID_PATTERN.test(receipt.deviceId)
+        || !UUID_PATTERN.test(receipt.idempotencyKey)
+        || receipt.companyId !== scenario.companyId
+        || receipt.facilityId !== scenario.facilityId
+        || receipt.workOrderId !== scenario.workOrderId
+        || receipt.maintenanceRecordId !== scenario.maintenanceRecordId
+        || receipt.userId !== scenario.principalId
+        || receipt.command !== scenario.command
+        || receipt.reviewStatus !== scenario.expectedReviewStatus
+        || receipt.expectedVersion !== scenario.expectedVersion
+        || receipt.requestHash !== computeFixtureCanonicalPayloadHash(request as CanonicalJsonValue)
+        || receipt.responseHash !== computeFixtureCanonicalPayloadHash(response as CanonicalJsonValue)
+        || reviewedAt === null
+        || response.replayed !== false
+        || response.review.workOrderId !== scenario.workOrderId
+        || response.review.recordId !== scenario.maintenanceRecordId
+        || response.review.command !== scenario.command
+        || response.review.status !== scenario.expectedReviewStatus
+        || response.review.expectedVersion !== scenario.expectedVersion
+        || response.review.reviewedAt !== reviewedAt) {
+        throw new Error('Native review receipt evidence is not exact');
+    }
+}
+
 function assertNativeScenarioEvidence(
     operations: Array<{ entityId: string; operationType: string; status: string; errorCode: string | null }>,
     recoveryReceipts: Array<{
         originalOperationId: string; successorOperationId: string | null; action: string; outcome: string;
     }>,
-    reviewReceipts: Array<{ workOrderId: string; command: string; reviewStatus: string }>,
+    reviewReceipts: NativeReviewReceiptExpectation[],
     completedBatchCount: number,
     expectation: NativeScenarioExpectation,
 ): void {
@@ -1138,7 +1355,8 @@ function assertNativeScenarioEvidence(
         action: value.action, outcome: value.outcome,
     });
     const reviewShape = (value: NativeReviewReceiptExpectation) => ({
-        workOrderId: value.workOrderId, command: value.command, reviewStatus: value.reviewStatus,
+        workOrderId: value.workOrderId, maintenanceRecordId: value.maintenanceRecordId,
+        command: value.command, reviewStatus: value.reviewStatus, expectedVersion: value.expectedVersion,
     });
     if (canonicalNativeSet(operations, operationShape) !== canonicalNativeSet(expectation.operationSet, operationShape)) {
         throw new Error('Native scenario operation set is not exact');
@@ -1191,8 +1409,10 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             || typeof entry.action !== 'string' || entry.action.length === 0
             || typeof entry.outcome !== 'string' || entry.outcome.length === 0)
         || expectation.receiptSet.review.some((entry) => entry?.workOrderId !== expectation.workOrderId
+            || typeof entry.maintenanceRecordId !== 'string' || entry.maintenanceRecordId.length === 0
             || typeof entry.command !== 'string' || entry.command.length === 0
-            || typeof entry.reviewStatus !== 'string' || entry.reviewStatus.length === 0)
+            || typeof entry.reviewStatus !== 'string' || entry.reviewStatus.length === 0
+            || !Number.isSafeInteger(entry.expectedVersion) || entry.expectedVersion < 1)
         || !Number.isSafeInteger(expectation.completedBatchCount) || expectation.completedBatchCount < 0) {
         throw new Error('Native convergence fixture manifest is incomplete');
     }
@@ -1211,12 +1431,14 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         throw new Error('Native sync operation convergence is not exact');
     }
     const batches = await prisma.mobileSyncBatch.findMany({
-        where: { id: { in: [...new Set(operations.map(({ batchId }) => batchId))] } },
-        include: { operations: { select: { id: true } } },
+        where: {
+            companyId: config.companyId,
+            facilityId: expectation.facilityId,
+            userId: expectation.principalId,
+            acceptedAt: { gte: startedAt },
+        },
     });
-    if (batches.some((batch) => batch.status !== 'COMPLETED' || batch.operations.length < 1)) {
-        throw new Error('Native staged batch convergence is not exact');
-    }
+    assertExactNativeBatchEvidence(operations, batches, expectation);
     const [recoveryReceipts, reviewReceipts] = await Promise.all([
         prisma.mobileSyncRecoveryReceipt.findMany({
             where: {
@@ -1236,13 +1458,18 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
                 userId: expectation.principalId,
                 createdAt: { gte: startedAt },
             },
-            select: { workOrderId: true, command: true, reviewStatus: true },
         }),
     ]);
     assertNativeScenarioEvidence(
         operations.map(({ entityId, operationType, status, errorCode }) => ({ entityId, operationType, status, errorCode })),
         recoveryReceipts,
-        reviewReceipts,
+        reviewReceipts.map((receipt) => ({
+            workOrderId: receipt.workOrderId,
+            maintenanceRecordId: receipt.maintenanceRecordId,
+            command: receipt.command,
+            reviewStatus: receipt.reviewStatus,
+            expectedVersion: receipt.expectedVersion,
+        })),
         batches.length,
         expectation,
     );
@@ -1258,6 +1485,7 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         }
         if (scenarioName === 'approval') {
             const approval = fixture.scenarios?.approval;
+            assertExactNativeReviewReceiptEvidence(reviewReceipts, approval ?? {});
             const reviewed = approval?.workOrderId && approval.maintenanceRecordId
                 ? await prisma.workOrder.findFirst({
                     where: {

@@ -29,27 +29,70 @@ function exactSortedStrings(actual, expected) {
     && JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
 }
 
+function scenarioWorkGraphs(manifest, scenarioName, scenario) {
+  if (scenarioName === 'baseline') {
+    return [{
+      workOrderId: manifest.fixture.workOrderId,
+      checklistItemIds: manifest.fixture.checklistItemIds,
+      assetId: manifest.fixture.assetId,
+      workOrderVersion: 1,
+      expectedVersion: manifest.fixture.meter.expectedVersion,
+    }];
+  }
+  if (scenarioName === 'multipartConflict') {
+    return [{
+      workOrderId: scenario.workOrderId,
+      checklistItemIds: scenario.checklistItemIds,
+      assetId: scenario.assetId,
+      workOrderVersion: scenario.expectedVersion,
+      expectedVersion: scenario.expectedVersion,
+    }];
+  }
+  return scenario.workGraphs;
+}
+
+function exactScenarioProjection(change, scenario, graph) {
+  return change?.entityType === 'WorkOrder'
+    && change.entityId === graph.workOrderId
+    && change.payload?.companyId === scenario.companyId
+    && change.payload?.principalId === scenario.principalId
+    && change.payload?.facilityId === scenario.facilityId
+    && change.payload?.workOrderId === graph.workOrderId
+    && change.payload?.projection === 'ASSIGNED_WORK'
+    && change.payload?.baseVersion === String(graph.workOrderVersion)
+    && Array.isArray(change.payload?.checklistItems)
+    && JSON.stringify(change.payload.checklistItems.map((item) => item?.id))
+      === JSON.stringify(graph.checklistItemIds)
+    && change.payload?.meteredPartId === graph.assetId
+    && change.payload?.expectedVersion === graph.expectedVersion;
+}
+
 export function assertExactScenarioProjectionSet(changes, manifest, scenarioName) {
   const scenario = manifest?.fixture?.scenarios?.[scenarioName];
   const expectedWorkOrderIds = Array.isArray(scenario?.workOrderIds)
     ? scenario.workOrderIds
     : typeof scenario?.workOrderId === 'string' ? [scenario.workOrderId] : null;
+  const workGraphs = scenario ? scenarioWorkGraphs(manifest, scenarioName, scenario) : null;
   if (manifest?.schemaVersion !== 2 || !scenario
       || typeof scenario.companyId !== 'string'
       || typeof scenario.principalId !== 'string'
       || typeof scenario.facilityId !== 'string'
       || !expectedWorkOrderIds || expectedWorkOrderIds.length < 1
+      || !Array.isArray(workGraphs) || workGraphs.length !== expectedWorkOrderIds.length
+      || !exactSortedStrings(workGraphs.map((graph) => graph?.workOrderId), expectedWorkOrderIds)
+      || workGraphs.some((graph) => !graph
+        || !Array.isArray(graph.checklistItemIds)
+        || graph.checklistItemIds.some((id) => typeof id !== 'string')
+        || typeof graph.assetId !== 'string'
+        || !Number.isSafeInteger(graph.workOrderVersion)
+        || !Number.isSafeInteger(graph.expectedVersion))
       || !Array.isArray(changes) || !exactSortedStrings(
         changes.map((change) => change?.entityId), expectedWorkOrderIds,
       )
-      || changes.some((change) => change?.entityType !== 'WorkOrder'
-        || change.payload?.companyId !== scenario.companyId
-        || change.payload?.principalId !== scenario.principalId
-        || change.payload?.facilityId !== scenario.facilityId
-        || change.payload?.workOrderId !== change.entityId
-        || change.payload?.projection !== 'ASSIGNED_WORK'
-        || !Array.isArray(change.payload?.checklistItems)
-        || ((change.payload?.meteredPartId === null) !== (change.payload?.expectedVersion === null)))) {
+      || changes.some((change) => {
+        const graph = workGraphs.find((candidate) => candidate.workOrderId === change?.entityId);
+        return !graph || !exactScenarioProjection(change, scenario, graph);
+      })) {
     throw new Error('Mobile E2E scenario projection set is not exact');
   }
   return { status: 'PASS', count: changes.length, facilityId: scenario.facilityId };
@@ -69,8 +112,10 @@ const recoveryShape = (value) => ({
 });
 const reviewShape = (value) => ({
   workOrderId: value?.workOrderId,
+  maintenanceRecordId: value?.maintenanceRecordId,
   command: value?.command,
   reviewStatus: value?.reviewStatus,
+  expectedVersion: value?.expectedVersion,
 });
 const canonicalSet = (values, shape) => JSON.stringify(values.map(shape)
   .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
@@ -98,8 +143,10 @@ export function resolveNativeScenarioExpectation(manifest, scenarioName) {
   const reviewValid = Array.isArray(expectation.receiptSet?.review)
     && expectation.receiptSet.review.every((entry) => entry
       && entry.workOrderId === expectation.workOrderId
+      && typeof entry.maintenanceRecordId === 'string' && entry.maintenanceRecordId.length > 0
       && typeof entry.command === 'string' && entry.command.length > 0
-      && typeof entry.reviewStatus === 'string' && entry.reviewStatus.length > 0);
+      && typeof entry.reviewStatus === 'string' && entry.reviewStatus.length > 0
+      && Number.isSafeInteger(entry.expectedVersion) && entry.expectedVersion > 0);
   if (typeof expectation.companyId !== 'string' || typeof expectation.principalId !== 'string'
       || typeof expectation.facilityId !== 'string' || typeof expectation.workOrderId !== 'string'
       || typeof expectation.assetId !== 'string'

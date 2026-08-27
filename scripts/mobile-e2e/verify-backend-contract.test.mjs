@@ -34,12 +34,31 @@ const manifest = {
         principalId: ids.technician,
         facilityId: ids.facility,
         workOrderIds: [ids.workOrder, '00000000-0000-4000-8000-000000000009'],
+        workGraphs: [
+          {
+            workOrderId: ids.workOrder,
+            checklistItemIds: [ids.checklist1, ids.checklist2, ids.checklist3],
+            assetId: ids.part,
+            workOrderVersion: 1,
+            expectedVersion: 1,
+          },
+          {
+            workOrderId: '00000000-0000-4000-8000-000000000009',
+            checklistItemIds: [],
+            assetId: ids.part,
+            workOrderVersion: 1,
+            expectedVersion: 1,
+          },
+        ],
       },
       multipartConflict: {
         companyId: ids.company,
         principalId: ids.technician,
         facilityId: ids.facility,
         workOrderId: ids.workOrder,
+        checklistItemIds: [ids.checklist1, ids.checklist2, ids.checklist3],
+        assetId: ids.part,
+        expectedVersion: 1,
       },
       nativeVerification: {
         baseline: {
@@ -70,6 +89,7 @@ function projection(overrides = {}) {
       facilityId: ids.facility,
       workOrderId: ids.workOrder,
       projection: 'ASSIGNED_WORK',
+      baseVersion: '1',
       checklistItems: [ids.checklist1, ids.checklist2, ids.checklist3]
         .map((id, sortOrder) => ({ id, description: `Step ${sortOrder + 1}`, isCompleted: false, sortOrder })),
       meteredPartId: ids.part,
@@ -111,9 +131,7 @@ test('requires an exact scenario projection set without cross-facility or princi
     payload: {
       ...value.payload,
       workOrderId: manifest.fixture.scenarios.multiWork.workOrderIds[index],
-      meteredPartId: null,
-      expectedVersion: null,
-      checklistItems: [],
+      checklistItems: index === 0 ? value.payload.checklistItems : [],
     },
   }));
   assert.deepEqual(assertExactScenarioProjectionSet(changes, manifest, 'multiWork'), {
@@ -129,6 +147,21 @@ test('requires an exact scenario projection set without cross-facility or princi
     ], manifest, 'multiWork'),
     /scenario projection set is not exact/,
   );
+  for (const invalid of [
+    { ...changes[0], payload: { ...changes[0].payload, checklistItems: [
+      ...changes[0].payload.checklistItems.slice(0, 2),
+      { ...changes[0].payload.checklistItems[2], id: '00000000-0000-4000-8000-000000000099' },
+    ] } },
+    { ...changes[0], payload: { ...changes[0].payload, checklistItems: [...changes[0].payload.checklistItems].reverse() } },
+    { ...changes[0], payload: { ...changes[0].payload, meteredPartId: '00000000-0000-4000-8000-000000000099' } },
+    { ...changes[0], payload: { ...changes[0].payload, expectedVersion: 99 } },
+    { ...changes[0], payload: { ...changes[0].payload, baseVersion: '99' } },
+  ]) {
+    assert.throws(
+      () => assertExactScenarioProjectionSet([invalid, changes[1]], manifest, 'multiWork'),
+      /scenario projection set is not exact/,
+    );
+  }
   assert.deepEqual(assertExactScenarioProjectionSet([projection()], manifest, 'multipartConflict'), {
     status: 'PASS', count: 1, facilityId: ids.facility,
   });
