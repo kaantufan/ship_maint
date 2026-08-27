@@ -346,6 +346,77 @@ function sameWorkDraftScope(left: WorkExecutionDraft, right: WorkExecutionDraft)
     && left.workOrderId === right.workOrderId;
 }
 
+function workDraftRevisionFingerprint(draft: WorkExecutionDraft): string {
+  return JSON.stringify([
+    draft.companyId,
+    draft.principalId,
+    draft.authzVersion,
+    draft.facilityId,
+    draft.localId,
+    draft.workOrderId,
+    draft.baseVersion,
+    draft.title,
+    draft.assetName,
+    draft.checklist.map((item) => [item.id, item.description, item.expectedCompleted, item.answer]),
+    draft.meter ? [draft.meter.partId, draft.meter.expectedVersion, draft.meter.value] : null,
+    draft.comment,
+    draft.captureTimeEntry,
+    draft.inventoryConsumptions.map((item) => [
+      item.inventoryItemId, item.name, item.quantity, item.expectedVersion,
+    ]),
+    workDraftEvidenceItems(draft).map((item) => [
+      item.companyId,
+      item.principalId,
+      item.authzVersion,
+      item.facilityId,
+      item.workOrderId,
+      item.localId,
+      item.clientEvidenceId,
+      item.idempotencyKey,
+      item.opaqueFileName,
+      item.mimeType,
+      item.kind ?? null,
+      item.displayName ?? null,
+      item.protectionVersion ?? null,
+      item.metadataProtection ?? null,
+      item.plaintextSha256,
+      item.plaintextByteSize,
+      item.ciphertextByteSize,
+      item.state,
+      item.createdAt,
+    ]),
+    draft.startedAt,
+    draft.activeSegmentStartedAt,
+    draft.pausedAt,
+    draft.elapsedSeconds,
+    draft.status,
+    draft.batchId,
+    draft.submissionOperationIds,
+    draft.submissionBatchIds,
+    draft.submissionStage,
+    draft.remoteAttachmentId,
+    draft.remoteAttachmentIds?.map((item) => [item.evidenceLocalId, item.attachmentId]) ?? null,
+    draft.correctionForOpId,
+    draft.updatedAt,
+  ]);
+}
+
+function sameWorkDraftRevision(left: WorkExecutionDraft, right: WorkExecutionDraft): boolean {
+  return sameWorkDraftScope(left, right)
+    && workDraftRevisionFingerprint(left) === workDraftRevisionFingerprint(right);
+}
+
+function workDraftScopeKey(draft: WorkExecutionDraft): string {
+  return JSON.stringify([
+    draft.companyId,
+    draft.principalId,
+    draft.authzVersion,
+    draft.facilityId,
+    draft.localId,
+    draft.workOrderId,
+  ]);
+}
+
 function assertSessionAuthorityCoherent(
   session: MemoryAccessSession,
   me: MobileMeV2Response,
@@ -451,6 +522,10 @@ export class ProductionMobileRuntime {
   }> | null = null;
   private workSelectionGeneration = 0;
   private workSelectionFlights = new Map<string, Promise<void>>();
+  private workQueueFlights = new Map<string, Readonly<{
+    sourceRevision: string;
+    flight: Promise<WorkExecutionDraft>;
+  }>>();
   private authorityRefreshEpoch = 0;
   private authorityRefreshRequired: Readonly<{
     epoch: number;
@@ -3108,28 +3183,68 @@ export class ProductionMobileRuntime {
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
   }
 
-  async queueWork(draft: WorkExecutionDraft): Promise<WorkExecutionDraft> {
-    const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
-    if (this.snapshot.selectedWorkLocalId !== draft.localId
-      || draft.authzVersion !== this.bootstrap?.principal.authzVersion) {
-      throw new Error('WORK_EXECUTION_SELECTION_STALE');
+  queueWork(draft: WorkExecutionDraft): Promise<WorkExecutionDraft> {
+    let authorized: ReturnType<ProductionMobileRuntime['assertWorkMutationAuthorized']>;
+    try {
+      authorized = this.assertWorkMutationAuthorized(draft);
+      if (this.snapshot.selectedWorkLocalId !== draft.localId
+        || draft.authzVersion !== this.bootstrap?.principal.authzVersion) {
+        throw new Error('WORK_EXECUTION_SELECTION_STALE');
+      }
+      if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
+      if (!this.snapshot.draft || !sameWorkDraftRevision(this.snapshot.draft, draft)) {
+        throw new Error('WORK_DRAFT_MUTATION_STALE');
+      }
+    } catch (error) {
+      return Promise.reject(error);
     }
-    if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
-    const queued = await queueWorkDraftOffline(
-      vault.database,
-      draft,
-      new Date(this.wallNow()),
-      this.randomId,
-      () => this.isRuntimeGenerationCurrent(generation, vault, session)
-        && this.snapshot.writeAuthority === 'FULL',
-    );
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-    if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: queued });
-    if (this.snapshot.online) void this.resumePendingEvidence().catch((error) => {
-      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
+    const { vault, generation, session } = authorized;
+    const scopeKey = workDraftScopeKey(draft);
+    const sourceRevision = workDraftRevisionFingerprint(draft);
+    const active = this.workQueueFlights.get(scopeKey);
+    if (active) {
+      return active.sourceRevision === sourceRevision
+        ? active.flight
+        : Promise.reject(new Error('WORK_QUEUE_FLIGHT_CONFLICT'));
+    }
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.snapshot.writeAuthority === 'FULL';
+    const execute = async (): Promise<WorkExecutionDraft> => {
+      const durable = await restoreWorkDraft({
+        database: vault.database,
+        companyId: draft.companyId,
+        principalId: draft.principalId,
+        authzVersion: draft.authzVersion,
+        facilityId: draft.facilityId,
+        localId: draft.localId,
+      });
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (!durable || !sameWorkDraftRevision(durable, draft)
+        || !this.snapshot.draft || !sameWorkDraftRevision(this.snapshot.draft, draft)
+        || !this.isSelectedWorkScopeCurrent(draft)) {
+        throw new Error('WORK_DRAFT_MUTATION_STALE');
+      }
+      const queued = await queueWorkDraftOffline(
+        vault.database,
+        draft,
+        new Date(this.wallNow()),
+        this.randomId,
+        isCurrent,
+      );
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: queued });
+      if (this.snapshot.online) void this.resumePendingEvidence().catch((error) => {
+        if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
+      });
+      this.scheduleSyncProgress();
+      return queued;
+    };
+    let flight!: Promise<WorkExecutionDraft>;
+    flight = execute().finally(() => {
+      if (this.workQueueFlights.get(scopeKey)?.flight === flight) this.workQueueFlights.delete(scopeKey);
     });
-    this.scheduleSyncProgress();
-    return queued;
+    this.workQueueFlights.set(scopeKey, { sourceRevision, flight });
+    return flight;
   }
 
   private stopSyncProgress(): void {
@@ -3495,6 +3610,7 @@ export class ProductionMobileRuntime {
         ...this.uploadFlights.values(),
         ...this.receiptFlights.values(),
         ...this.workSelectionFlights.values(),
+        ...[...this.workQueueFlights.values()].map(({ flight }) => flight),
         ...this.evidenceCaptureFlights,
       ];
       flights.push(...this.authorityFlights);

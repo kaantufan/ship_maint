@@ -54,6 +54,7 @@ class WorkDatabase implements SqlDatabase {
       await deferred.release;
     }
     this.runs.push({ sql, params });
+    if (sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')) this.storedPayload = params[3];
     if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[9];
     if (sql.includes('INSERT INTO operation_envelope')) {
       this.operationRows.push({ op_id: params[0], batch_id: params[1] });
@@ -588,9 +589,17 @@ describe('P0 work execution adapter', () => {
     const database = new WorkDatabase();
     const conflicted = { ...completeDraft(), status: 'CONFLICT' as const, batchId: 'old-batch' };
     const corrected = await submitConflictCorrection(context(database), conflicted, '00000000-0000-4000-8000-000000000099', availableAttachment);
+    const draftTransitions = database.runs.filter(({ sql }) => (
+      sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')
+    ));
     expect(corrected.batchId).not.toBe('old-batch');
     expect(corrected.correctionForOpId).toBe('00000000-0000-4000-8000-000000000099');
     expect(corrected.submissionOperationIds).toHaveLength(7);
+    expect(draftTransitions.slice(0, 2).map(({ params }) => ({ target: params[1], source: params[11] })))
+      .toEqual([
+        { target: 'LOCAL_DRAFT', source: 'CONFLICT' },
+        { target: 'PENDING_EVIDENCE', source: 'LOCAL_DRAFT' },
+      ]);
     expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(1);
   });
 

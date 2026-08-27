@@ -33,6 +33,20 @@ test('work, draft and submission storage is authorization-version scoped and mon
   assert.match(coordinator, /work_submission_stage\(company_id,principal_id,authz_version,facility_id,local_id/);
 });
 
+test('queue ownership is runtime-single-flight and durable source-transition CAS bound', () => {
+  const runtime = read('src/runtime/composition.ts');
+  const repository = read('src/features/work-execution/repository.ts');
+  const coordinator = read('src/features/work-execution/coordinator.ts');
+  assert.match(runtime, /workQueueFlights = new Map<string/);
+  assert.match(runtime, /sameWorkDraftRevision\(this\.snapshot\.draft, draft\)/);
+  assert.match(runtime, /restoreWorkDraft\([\s\S]*sameWorkDraftRevision\(durable, draft\)/);
+  assert.match(runtime, /active\.sourceRevision === sourceRevision[\s\S]*active\.flight/);
+  assert.match(repository, /draft\.status === 'PENDING_EVIDENCE' && expected\.syncState === 'LOCAL_DRAFT'/);
+  assert.match(repository, /sync_state=\? AND base_version=\? AND updated_at=\?/);
+  assert.match(coordinator, /persistWorkDraft\(transaction, queued, undefined,[\s\S]*syncState: 'LOCAL_DRAFT'/);
+  assert.match(coordinator, /syncState: 'CONFLICT'[\s\S]*queueWorkDraftOffline/);
+});
+
 test('all durable drafts progress independently while only the selected draft is published', () => {
   const runtime = read('src/runtime/composition.ts');
   assert.match(runtime, /loadDurableWorkDrafts/);

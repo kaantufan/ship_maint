@@ -5,9 +5,11 @@ import { commitWorkSelection, readWorkSelection, resolveWorkSelection } from '@/
 import {
   loadCachedAssignedWork,
   persistWorkDraft,
+  queueWorkDraftOffline,
   restoreWorkDraft,
   startDraft,
   type CachedAssignedWork,
+  type WorkExecutionDraft,
 } from '@/features/work-execution';
 
 class RealSqliteDatabase implements SqlDatabase {
@@ -154,6 +156,95 @@ describe('multi-work authority and draft isolation on real SQLite', () => {
        WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
       scope.companyId, scope.principalId, scope.authzVersion, facilityA, localA,
     )).resolves.toEqual({ sync_state: 'PENDING_EVIDENCE' });
+  });
+
+  it('keeps the winning queue payload and submission plan immutable against a stale remount', async () => {
+    const cached = work(localA);
+    await insertCached(database, cached);
+    const evidenceLocalId = '00000000-0000-4000-8000-000000000021';
+    const local: WorkExecutionDraft = {
+      ...startDraft(cached, '2026-08-27T10:01:00.000Z'),
+      evidenceItems: [{
+        companyId: cached.companyId,
+        principalId: cached.principalId,
+        authzVersion: cached.authzVersion,
+        facilityId: cached.facilityId,
+        workOrderId: cached.workOrderId,
+        localId: evidenceLocalId,
+        clientEvidenceId: evidenceLocalId,
+        idempotencyKey: evidenceLocalId,
+        opaqueFileName: `${evidenceLocalId}.bin`,
+        mimeType: 'image/jpeg',
+        plaintextSha256: 'a'.repeat(64),
+        plaintextByteSize: 4,
+        ciphertextByteSize: 32,
+        state: 'READY',
+        createdAt: '2026-08-27T10:01:00.000Z',
+      }],
+    };
+    await persistWorkDraft(database, local, undefined, {
+      syncState: 'CACHED', baseVersion: cached.baseVersion, updatedAt: cached.updatedAt,
+    });
+    let nextId = 100;
+    const randomId = () => `40000000-0000-4000-8000-${(nextId++).toString(16).padStart(12, '0')}`;
+    await queueWorkDraftOffline(database, local, new Date('2026-08-27T10:02:00.000Z'), randomId);
+    const winningRow = await database.getFirstAsync<{ payload_json: string; sync_state: string }>(
+      `SELECT payload_json,sync_state FROM work_item
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    );
+    const winningPlan = await database.getAllAsync<{ stage_index: number; operation_ids_json: string }>(
+      `SELECT stage_index,operation_ids_json FROM work_submission_stage
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+       ORDER BY stage_index`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    );
+
+    await expect(queueWorkDraftOffline(
+      database, local, new Date('2026-08-27T10:03:00.000Z'), randomId,
+    )).rejects.toThrow('WORK_DRAFT_PERSISTENCE_STALE');
+    await expect(database.getFirstAsync<{ payload_json: string; sync_state: string }>(
+      `SELECT payload_json,sync_state FROM work_item
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    )).resolves.toEqual(winningRow);
+    await expect(database.getAllAsync<{ stage_index: number; operation_ids_json: string }>(
+      `SELECT stage_index,operation_ids_json FROM work_submission_stage
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+       ORDER BY stage_index`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    )).resolves.toEqual(winningPlan);
+    expect(winningRow).toMatchObject({ sync_state: 'PENDING_EVIDENCE' });
+
+    const batchId = '00000000-0000-4000-8000-000000000022';
+    const queued: WorkExecutionDraft = {
+      ...(JSON.parse(winningRow!.payload_json) as WorkExecutionDraft),
+      status: 'QUEUED',
+      batchId,
+      submissionBatchIds: [batchId],
+      updatedAt: '2026-08-27T10:04:00.000Z',
+    };
+    await persistWorkDraft(database, queued);
+    const queuedRow = await database.getFirstAsync<{ payload_json: string; sync_state: string }>(
+      `SELECT payload_json,sync_state FROM work_item
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    );
+    await expect(queueWorkDraftOffline(
+      database, local, new Date('2026-08-27T10:05:00.000Z'), randomId,
+    )).rejects.toThrow('WORK_DRAFT_PERSISTENCE_STALE');
+    await expect(database.getFirstAsync<{ payload_json: string; sync_state: string }>(
+      `SELECT payload_json,sync_state FROM work_item
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    )).resolves.toEqual(queuedRow);
+    await expect(database.getAllAsync<{ stage_index: number; operation_ids_json: string }>(
+      `SELECT stage_index,operation_ids_json FROM work_submission_stage
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+       ORDER BY stage_index`,
+      cached.companyId, cached.principalId, cached.authzVersion, cached.facilityId, cached.localId,
+    )).resolves.toEqual(winningPlan);
+    expect(queuedRow).toMatchObject({ sync_state: 'QUEUED' });
   });
 
   it('clears a tombstoned persisted selection without authorizing a replacement', async () => {

@@ -550,11 +550,11 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       };
       return { changes: 1, lastInsertRowId: 0 };
     }
-    if (sql.includes("UPDATE work_item SET base_version=?") && sql.includes("sync_state='LOCAL_DRAFT'")) {
-      const localId = params[7] as string;
-      const expectedSyncState = params[9] as string;
-      const expectedBaseVersion = params[10] as string;
-      const expectedUpdatedAt = params[11] as string;
+    if (sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')) {
+      const localId = params[9] as string;
+      const expectedSyncState = params[11] as string;
+      const expectedBaseVersion = params[12] as string;
+      const expectedUpdatedAt = params[13] as string;
       let primaryLocalId: string | null = null;
       let primaryPayload: { localId?: string; baseVersion?: string; updatedAt?: string } | null = null;
       try {
@@ -571,7 +571,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
           || parsed?.baseVersion !== expectedBaseVersion
           || parsed.updatedAt !== expectedUpdatedAt) return { changes: 0, lastInsertRowId: 0 };
       }
-      const next = { payload: params[1], syncState: 'LOCAL_DRAFT', quarantineReason: null };
+      const next = { payload: params[3], syncState: params[1], quarantineReason: params[2] };
       if (!existing || primaryLocalId === localId) {
         this.workPayload = next.payload;
         this.workSyncState = next.syncState;
@@ -5552,7 +5552,7 @@ describe('production mobile runtime cold start', () => {
     })).resolves.toMatchObject({ localId: draftA.localId, comment: 'Late A update' });
   });
 
-  it('keeps a newer work selection published when an older queue transaction completes late', async () => {
+  it('allows different draft queue flights while keeping the newer selection published', async () => {
     const database = new RuntimeEvidenceDatabase();
     const base = pendingEvidenceDraft();
     const draftA: WorkExecutionDraft = {
@@ -5569,11 +5569,16 @@ describe('production mobile runtime cold start', () => {
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
     await armWorkSelectionRuntime(runtime, database, [draftA, draftB]);
     await runtime.selectWork(draftA.localId);
-    const lateWrite = database.deferNextRun(/INSERT INTO work_item/);
+    const currentA = runtime.getSnapshot().draft!;
+    const lateWrite = database.deferNextTransaction();
 
-    const queueingA = runtime.queueWork(draftA);
+    const queueingA = runtime.queueWork(currentA);
     await lateWrite.started;
     await runtime.selectWork(draftB.localId);
+    const currentB = runtime.getSnapshot().draft!;
+    const queueingB = runtime.queueWork(currentB);
+    expect(queueingB).not.toBe(queueingA);
+    await expect(queueingB).resolves.toMatchObject({ localId: draftB.localId, status: 'PENDING_EVIDENCE' });
     lateWrite.release();
     await expect(queueingA).resolves.toMatchObject({ localId: draftA.localId, status: 'PENDING_EVIDENCE' });
 
@@ -5583,6 +5588,112 @@ describe('production mobile runtime cold start', () => {
       draft: { localId: draftB.localId },
       errorCode: null,
     });
+  });
+
+  it('single-flights an exact duplicate queue request across runner remounts', async () => {
+    const base = pendingEvidenceDraft();
+    const local: WorkExecutionDraft = {
+      ...base,
+      status: 'LOCAL_DRAFT',
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: base.meter ? { ...base.meter, value: '12' } : null,
+    };
+    const database = new RuntimeEvidenceDatabase();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [local]);
+    await runtime.selectWork(local.localId);
+    const current = runtime.getSnapshot().draft!;
+    const gate = database.deferNextTransaction();
+
+    const first = runtime.queueWork(current);
+    await gate.started;
+    const duplicate = runtime.queueWork(current);
+    const sharesFlight = duplicate === first;
+    gate.release();
+    await Promise.allSettled([first, duplicate]);
+
+    expect(sharesFlight).toBe(true);
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO work_submission_stage'))).toHaveLength(3);
+  });
+
+  it('rejects a stale remounted queue request without replacing the winning plan', async () => {
+    const base = pendingEvidenceDraft();
+    const local: WorkExecutionDraft = {
+      ...base,
+      status: 'LOCAL_DRAFT',
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: base.meter ? { ...base.meter, value: '12' } : null,
+    };
+    const database = new RuntimeEvidenceDatabase();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [local]);
+    await runtime.selectWork(local.localId);
+    const stale = runtime.getSnapshot().draft!;
+    const writesBeforeForgedRevision = database.runs.length;
+    await expect(runtime.queueWork({ ...stale, comment: 'Forged same-token payload' }))
+      .rejects.toThrow('WORK_DRAFT_MUTATION_STALE');
+    expect(database.runs).toHaveLength(writesBeforeForgedRevision);
+    const queued = await runtime.queueWork(stale);
+    const writesAfterWinner = database.runs.length;
+
+    await expect(runtime.queueWork(stale)).rejects.toThrow('WORK_DRAFT_MUTATION_STALE');
+    expect(database.runs).toHaveLength(writesAfterWinner);
+    expect(runtime.getSnapshot().draft).toEqual(queued);
+  });
+
+  it('rejects a queue source whose exact durable revision advanced outside this runtime', async () => {
+    const base = pendingEvidenceDraft();
+    const local: WorkExecutionDraft = {
+      ...base,
+      status: 'LOCAL_DRAFT',
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: base.meter ? { ...base.meter, value: '12' } : null,
+    };
+    const database = new RuntimeEvidenceDatabase();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [local]);
+    await runtime.selectWork(local.localId);
+    const stale = runtime.getSnapshot().draft!;
+    database.workPayload = JSON.stringify({
+      ...stale,
+      comment: 'Newer durable edit',
+      updatedAt: new Date(Date.parse(stale.updatedAt) + 1).toISOString(),
+    });
+    database.workSyncState = 'LOCAL_DRAFT';
+    const writesBeforeQueue = database.runs.length;
+
+    await expect(runtime.queueWork(stale)).rejects.toThrow('WORK_DRAFT_MUTATION_STALE');
+    expect(database.runs).toHaveLength(writesBeforeQueue);
+  });
+
+  it('keeps a queue flight inside logout quiescence until its transaction settles', async () => {
+    const base = pendingEvidenceDraft();
+    const local: WorkExecutionDraft = {
+      ...base,
+      status: 'LOCAL_DRAFT',
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: base.meter ? { ...base.meter, value: '12' } : null,
+    };
+    const database = new RuntimeEvidenceDatabase();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [local]);
+    await runtime.selectWork(local.localId);
+    Object.assign(runtime as unknown as { snapshot: Record<string, unknown> }, {
+      snapshot: { ...runtime.getSnapshot(), online: false },
+    });
+    const gate = database.deferNextTransaction();
+    const queue = runtime.queueWork(runtime.getSnapshot().draft!);
+    await gate.started;
+    let settled = false;
+    const settling = (runtime as unknown as { settleLogoutFlights(): Promise<void> })
+      .settleLogoutFlights().then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    gate.release();
+    await expect(queue).resolves.toMatchObject({ status: 'PENDING_EVIDENCE' });
+    await settling;
+    expect(settled).toBe(true);
   });
 
   it('keeps a selected work flight in logout quiescence and fences its late publication', async () => {

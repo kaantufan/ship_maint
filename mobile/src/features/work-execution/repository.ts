@@ -143,7 +143,7 @@ type ParsedWorkPayload = {
 };
 
 export type WorkDraftPersistenceExpectation = {
-  syncState: 'CACHED' | 'LOCAL_DRAFT';
+  syncState: 'CACHED' | 'LOCAL_DRAFT' | 'CONFLICT';
   baseVersion: string;
   updatedAt: string;
 };
@@ -254,13 +254,18 @@ async function persistWorkDraftMutation(
     draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
     JSON.stringify(canonicalPayload), draft.updatedAt,
   ];
-  if (draft.status === 'LOCAL_DRAFT' && expected) {
+  if (expected) {
+    const transitionAllowed = draft.status === 'LOCAL_DRAFT'
+      ? expected.syncState === 'CACHED' || expected.syncState === 'LOCAL_DRAFT' || expected.syncState === 'CONFLICT'
+      : draft.status === 'PENDING_EVIDENCE' && expected.syncState === 'LOCAL_DRAFT';
+    if (!transitionAllowed) throw new Error('WORK_DRAFT_TRANSITION_INVALID');
     const persisted = await database.runAsync(
-      `UPDATE work_item SET base_version=?,sync_state='LOCAL_DRAFT',quarantine_reason=NULL,payload_json=?,updated_at=?
+      `UPDATE work_item SET base_version=?,sync_state=?,quarantine_reason=?,payload_json=?,updated_at=?
        WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND server_id=?
          AND tombstone=0 AND sync_state=? AND base_version=? AND updated_at=?
          AND sync_state NOT IN ('FROZEN','QUARANTINED')`,
-      draft.baseVersion, JSON.stringify(canonicalPayload), draft.updatedAt,
+      draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
+      JSON.stringify(canonicalPayload), draft.updatedAt,
       draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, draft.workOrderId,
       expected.syncState, expected.baseVersion, expected.updatedAt,
     );

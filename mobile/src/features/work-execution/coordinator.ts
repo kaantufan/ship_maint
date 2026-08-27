@@ -145,6 +145,7 @@ export async function queueWorkDraftOffline(
     if (isRuntimeCurrent && !isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
   };
   assertCurrent();
+  if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
   workOrderVersion(draft);
   const queuedAt = now.toISOString();
   const completed: WorkExecutionDraft = {
@@ -166,7 +167,11 @@ export async function queueWorkDraftOffline(
   };
   await database.withExclusiveTransactionAsync(async (transaction) => {
     assertCurrent();
-    await persistWorkDraft(transaction, queued);
+    await persistWorkDraft(transaction, queued, undefined, {
+      syncState: 'LOCAL_DRAFT',
+      baseVersion: draft.baseVersion,
+      updatedAt: draft.updatedAt,
+    });
     assertCurrent();
     await persistSubmissionPlan(transaction, queued, operationIds, queuedAt);
     assertCurrent();
@@ -530,7 +535,8 @@ export async function submitConflictCorrection(
   availableAttachment: AvailableAttachmentReceipt,
 ): Promise<WorkExecutionDraft> {
   if (draft.status !== 'CONFLICT') throw new Error('CORRECTION_NOT_REQUIRED');
-  const queued = await queueWorkDraftOffline(context.database, {
+  const correctionAt = (context.now?.() ?? new Date()).toISOString();
+  const correction: WorkExecutionDraft = {
     ...draft,
     batchId: null,
     submissionOperationIds: null,
@@ -540,7 +546,22 @@ export async function submitConflictCorrection(
     remoteAttachmentIds: null,
     correctionForOpId: conflictedOpId,
     status: 'LOCAL_DRAFT',
-    updatedAt: (context.now?.() ?? new Date()).toISOString(),
+    updatedAt: correctionAt,
+  };
+  await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+    await persistWorkDraft(transaction, correction, undefined, {
+      syncState: 'CONFLICT',
+      baseVersion: draft.baseVersion,
+      updatedAt: draft.updatedAt,
+    });
+    assertCurrent();
   });
+  const queued = await queueWorkDraftOffline(
+    context.database,
+    correction,
+    new Date(correctionAt),
+    context.randomId ?? Crypto.randomUUID,
+    context.isRuntimeCurrent,
+  );
   return sealQueuedWorkForSync(context, queued, availableAttachment);
 }
