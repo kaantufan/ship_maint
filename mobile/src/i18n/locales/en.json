@@ -587,7 +587,7 @@
     "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
     "profile": {
       "title": "Profile",
-      "verifiedDescription": "Identity details from the latest verified account snapshot.",
+      "verifiedDescription": "Identity details from the account snapshot verified at the time shown below.",
       "cachedDescription": "Offline cached identity details. They do not grant new access.",
       "name": "Name",
       "email": "Email",
@@ -595,14 +595,14 @@
       "facility": "Active facility"
     },
     "subscription": {
-      "activeTitle": "Account access active",
-      "activeDescription": "Operational account access is active. Mobile account management is not available.",
-      "trialTitle": "Trial access",
-      "trialDescription": "These are the verified trial dates for this account.",
+      "activeTitle": "Full access snapshot",
+      "activeDescription": "This account snapshot recorded full operational access at the verification time shown below.",
+      "trialTitle": "Trial access snapshot",
+      "trialDescription": "These trial dates were recorded in the account snapshot verified at the time shown below.",
       "trialStarted": "Trial started: {{date}}",
       "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only account access",
-      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
+      "readOnlyTitle": "Read-only access snapshot",
+      "readOnlyDescription": "This account snapshot recorded read-only access at the verification time shown below.",
       "readOnlyEnds": "Read-only access ends: {{date}}"
     },
     "settings": {

@@ -499,10 +499,10 @@
       "openPrivacy": "Datenschutzrichtlinie öffnen",
       "requestDeletion": "Kontolöschung beantragen",
       "deletionWarning": "Dies widerruft Konto- und Gerätezugriff. Vertraglich nötige Wartungsprüfungen können pseudonymisiert aufbewahrt werden.",
-      "currentPassword": "Current password",
-      "deletionReason": "Reason (optional)",
+      "currentPassword": "Aktuelles Passwort",
+      "deletionReason": "Grund (optional)",
       "confirmDeletion": "Löschantrag bestätigen",
-      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
+      "deletionAccepted": "Ihr Löschantrag wurde sicher angenommen. Folgen Sie für Aktualisierungen dem eingeschränkten Datenschutzstatus.",
       "deletionFailed": "Löschantrag wurde nicht angenommen. Lokale Daten wurden nicht unbemerkt entfernt.",
       "signOut": "Abmelden",
       "biometric": {
@@ -581,38 +581,52 @@
     "accountActionFailed": "Die Kontoaktion konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
   },
   "accountDetails": {
-    "lastVerified": "Last verified",
-    "lastVerifiedValue": "Last verified: {{date}}",
-    "cachedStatus": "Cached account snapshot",
-    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "lastVerified": "Letzte Überprüfung",
+    "lastVerifiedValue": "Zuletzt überprüft: {{date}}",
+    "cachedStatus": "Zwischengespeichertes Kontoabbild",
+    "roles": {
+      "superAdmin": "Hauptverwaltung",
+      "admin": "Kontoverwaltung",
+      "manager": "Betriebsleitung",
+      "technician": "Techniker",
+      "viewer": "Nur-Lese-Nutzer",
+      "requester": "Anforderer"
+    },
     "profile": {
-      "title": "Profile",
-      "verifiedDescription": "Identity details from the latest verified account snapshot.",
-      "cachedDescription": "Offline cached identity details. They do not grant new access.",
-      "name": "Name",
-      "email": "Email",
-      "role": "Role",
-      "facility": "Active facility"
+      "title": "Profil",
+      "verifiedDescription": "Identitätsdaten aus dem Kontoabbild, das zum unten angegebenen Zeitpunkt überprüft wurde.",
+      "cachedDescription": "Offline zwischengespeicherte Identitätsdaten. Sie gewähren keinen neuen Zugriff.",
+      "name": "Vollständiger Name",
+      "email": "E-Mail-Adresse",
+      "role": "Benutzerrolle",
+      "facility": "Aktive Anlage"
     },
     "subscription": {
-      "activeTitle": "Account access active",
-      "activeDescription": "Operational account access is active. Mobile account management is not available.",
-      "trialTitle": "Trial access",
-      "trialDescription": "These are the verified trial dates for this account.",
-      "trialStarted": "Trial started: {{date}}",
-      "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only account access",
-      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
-      "readOnlyEnds": "Read-only access ends: {{date}}"
+      "activeTitle": "Abbild mit Vollzugriff",
+      "activeDescription": "Dieses Kontoabbild dokumentiert den vollständigen betrieblichen Zugriff zum unten angegebenen Überprüfungszeitpunkt.",
+      "trialTitle": "Abbild des Testzugriffs",
+      "trialDescription": "Diese Testzeiträume wurden in dem zum unten angegebenen Zeitpunkt überprüften Kontoabbild dokumentiert.",
+      "trialStarted": "Testzugriff begann: {{date}}",
+      "trialEnds": "Testzugriff endet: {{date}}",
+      "readOnlyTitle": "Abbild mit Lesezugriff",
+      "readOnlyDescription": "Dieses Kontoabbild dokumentiert den Lesezugriff zum unten angegebenen Überprüfungszeitpunkt.",
+      "readOnlyEnds": "Lesezugriff endet: {{date}}"
     },
     "settings": {
-      "title": "Interface settings",
-      "description": "These choices are stored on this device and applied again after restart.",
-      "language": "Language",
-      "theme": "Color theme",
-      "motion": "Motion",
-      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
-      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+      "title": "Oberflächeneinstellungen",
+      "description": "Diese Auswahl wird auf diesem Gerät gespeichert und nach einem Neustart erneut angewendet.",
+      "language": "Sprache",
+      "theme": "Farbschema",
+      "motion": "Bewegung",
+      "themeOptions": {
+        "system": "Geräteeinstellung verwenden",
+        "light": "Hell",
+        "dark": "Dunkel"
+      },
+      "motionOptions": {
+        "system": "Geräteeinstellung verwenden",
+        "reduce": "Bewegung reduzieren"
+      }
     }
   },
   "accountAccess": {
@@ -625,8 +639,8 @@
       "description": "Diese eingeschränkte Sitzung ist von Betriebsdaten und sicherem Gerätespeicher getrennt.",
       "guidance": "Betriebsbildschirme sind in dieser Sitzung nicht verfügbar. Fahren Sie nur über den speziellen Datenschutzstatus fort, sobald dieser verfügbar ist.",
       "expiresAt": "Der eingeschränkte Zugriff endet am {{expiresAt}}.",
-      "lastVerified": "Last verified: {{date}}",
-      "requestedAt": "Deletion requested: {{date}}",
+      "lastVerified": "Zuletzt überprüft: {{date}}",
+      "requestedAt": "Löschung beantragt: {{date}}",
       "retry": "Erneut versuchen",
       "status": {
         "loadingTitle": "Status des Löschantrags wird geprüft",
@@ -643,8 +657,8 @@
         "rejectedBody": "Der Antrag wurde nicht abgeschlossen. Beenden Sie diese eingeschränkte Sitzung, um den verfügbaren Wiederherstellungsweg zu nutzen.",
         "unavailableTitle": "Status vorübergehend nicht verfügbar",
         "unavailableBody": "Der Antragsstatus konnte nicht geladen werden. Versuchen Sie es erneut; Betriebsdaten bleiben nicht verfügbar.",
-        "recoveryTitle": "Status recovery required",
-        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
+        "recoveryTitle": "Statuswiederherstellung erforderlich",
+        "recoveryBody": "Dies ist der letzte überprüfte Beleg, der auf diesem Gerät gespeichert wurde. Authentifizieren Sie sich erneut oder wiederholen Sie die Abfrage, bevor Sie ihn als aktuell ansehen."
       },
       "exit": "Eingeschränkte Sitzung beenden"
     },

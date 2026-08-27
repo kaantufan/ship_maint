@@ -499,10 +499,10 @@
       "openPrivacy": "Abrir política de privacidade",
       "requestDeletion": "Solicitar exclusão da conta",
       "deletionWarning": "Isso revoga o acesso da conta e do dispositivo. Registros de auditoria de manutenção exigidos por contrato podem ser pseudonimizados e mantidos.",
-      "currentPassword": "Current password",
-      "deletionReason": "Reason (optional)",
+      "currentPassword": "Palavra-passe atual",
+      "deletionReason": "Motivo (opcional)",
       "confirmDeletion": "Confirmar solicitação de exclusão",
-      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
+      "deletionAccepted": "O seu pedido de eliminação foi aceite de forma segura. Consulte o fluxo limitado do estado de privacidade para acompanhar as atualizações.",
       "deletionFailed": "A solicitação de exclusão não foi aceita. Nenhum dado local foi removido silenciosamente.",
       "signOut": "Sair",
       "biometric": {
@@ -581,38 +581,52 @@
     "accountActionFailed": "Não foi possível concluir a ação da conta. Tente novamente com segurança."
   },
   "accountDetails": {
-    "lastVerified": "Last verified",
-    "lastVerifiedValue": "Last verified: {{date}}",
-    "cachedStatus": "Cached account snapshot",
-    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "lastVerified": "Última verificação",
+    "lastVerifiedValue": "Última verificação: {{date}}",
+    "cachedStatus": "Instantâneo da conta em cache",
+    "roles": {
+      "superAdmin": "Superadministrador",
+      "admin": "Administrador da conta",
+      "manager": "Gestor",
+      "technician": "Técnico",
+      "viewer": "Utilizador de consulta",
+      "requester": "Solicitante"
+    },
     "profile": {
-      "title": "Profile",
-      "verifiedDescription": "Identity details from the latest verified account snapshot.",
-      "cachedDescription": "Offline cached identity details. They do not grant new access.",
-      "name": "Name",
-      "email": "Email",
-      "role": "Role",
-      "facility": "Active facility"
+      "title": "Perfil",
+      "verifiedDescription": "Dados de identidade do instantâneo da conta verificado no horário indicado abaixo.",
+      "cachedDescription": "Dados de identidade guardados offline. Eles não concedem novo acesso.",
+      "name": "Nome completo",
+      "email": "E-mail",
+      "role": "Função",
+      "facility": "Instalação ativa"
     },
     "subscription": {
-      "activeTitle": "Account access active",
-      "activeDescription": "Operational account access is active. Mobile account management is not available.",
-      "trialTitle": "Trial access",
-      "trialDescription": "These are the verified trial dates for this account.",
-      "trialStarted": "Trial started: {{date}}",
-      "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only account access",
-      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
-      "readOnlyEnds": "Read-only access ends: {{date}}"
+      "activeTitle": "Instantâneo de acesso completo",
+      "activeDescription": "Este instantâneo da conta registou acesso operacional completo no horário de verificação indicado abaixo.",
+      "trialTitle": "Instantâneo do acesso de avaliação",
+      "trialDescription": "Estas datas de avaliação foram registadas no instantâneo da conta verificado no horário indicado abaixo.",
+      "trialStarted": "Início da avaliação: {{date}}",
+      "trialEnds": "Fim da avaliação: {{date}}",
+      "readOnlyTitle": "Instantâneo de acesso apenas para leitura",
+      "readOnlyDescription": "Este instantâneo da conta registou acesso apenas para leitura no horário de verificação indicado abaixo.",
+      "readOnlyEnds": "O acesso apenas para leitura termina em: {{date}}"
     },
     "settings": {
-      "title": "Interface settings",
-      "description": "These choices are stored on this device and applied again after restart.",
-      "language": "Language",
-      "theme": "Color theme",
-      "motion": "Motion",
-      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
-      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+      "title": "Definições da interface",
+      "description": "Estas escolhas são guardadas neste dispositivo e aplicadas novamente após reiniciar.",
+      "language": "Idioma",
+      "theme": "Tema de cores",
+      "motion": "Movimento",
+      "themeOptions": {
+        "system": "Usar definição do dispositivo",
+        "light": "Claro",
+        "dark": "Escuro"
+      },
+      "motionOptions": {
+        "system": "Usar definição do dispositivo",
+        "reduce": "Reduzir movimento"
+      }
     }
   },
   "accountAccess": {
@@ -625,8 +639,8 @@
       "description": "Esta sessão limitada está isolada dos dados operacionais e do armazenamento seguro do dispositivo.",
       "guidance": "Os ecrãs operacionais não estão disponíveis nesta sessão. Continue apenas pelo fluxo específico de privacidade quando estiver disponível.",
       "expiresAt": "O acesso limitado expira em {{expiresAt}}.",
-      "lastVerified": "Last verified: {{date}}",
-      "requestedAt": "Deletion requested: {{date}}",
+      "lastVerified": "Última verificação: {{date}}",
+      "requestedAt": "Eliminação pedida: {{date}}",
       "retry": "Tentar novamente",
       "status": {
         "loadingTitle": "A verificar o estado do pedido de eliminação",
@@ -643,8 +657,8 @@
         "rejectedBody": "O pedido não foi concluído. Saia desta sessão limitada para utilizar o processo de recuperação disponível.",
         "unavailableTitle": "Estado temporariamente indisponível",
         "unavailableBody": "Não foi possível carregar o estado do pedido. Tente novamente; os dados operacionais continuam indisponíveis.",
-        "recoveryTitle": "Status recovery required",
-        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
+        "recoveryTitle": "É necessário recuperar o estado",
+        "recoveryBody": "Este é o último comprovativo verificado guardado neste dispositivo. Volte a autenticar-se ou tente novamente antes de o considerar atual."
       },
       "exit": "Sair da sessão limitada"
     },

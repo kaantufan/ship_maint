@@ -301,6 +301,21 @@ test('More renders only the reviewed profile fields and marks an offline snapsho
   view.unmount();
 });
 
+test('reconnect-equivalent online presentation keeps issuedAt provenance without claiming latest authority', () => {
+  mockSnapshot = {
+    ...mockSnapshot,
+    online: true,
+    principal: { ...mockSnapshot.principal!, issuedAt: '2026-01-02T03:04:05.000Z' },
+  };
+  const view = renderWithQuery(<MorePanel />);
+  const profile = within(view.getByTestId('account-profile-card'));
+
+  expect(profile.getByTestId('account-profile-verified')).toBeOnTheScreen();
+  expect(profile.queryByText(/latest|current/i)).toBeNull();
+  expect(profile.queryByText(/offline cached/i)).toBeNull();
+  view.unmount();
+});
+
 test.each([
   ['TRIAL', {
     state: 'TRIAL', mode: 'FULL', checkoutEnabled: false,

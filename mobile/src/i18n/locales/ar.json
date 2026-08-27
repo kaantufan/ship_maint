@@ -499,10 +499,10 @@
       "openPrivacy": "فتح سياسة الخصوصية",
       "requestDeletion": "طلب حذف الحساب",
       "deletionWarning": "يلغي هذا وصول الحساب والجهاز. قد تُخفى هوية سجلات تدقيق الصيانة المطلوب الاحتفاظ بها تعاقدياً وتُحفظ.",
-      "currentPassword": "Current password",
-      "deletionReason": "Reason (optional)",
+      "currentPassword": "كلمة المرور الحالية",
+      "deletionReason": "السبب (اختياري)",
       "confirmDeletion": "تأكيد طلب الحذف",
-      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
+      "deletionAccepted": "تم قبول طلب الحذف بأمان. تابع مسار حالة الخصوصية المحدود للاطلاع على التحديثات.",
       "deletionFailed": "لم يُقبل طلب الحذف. لم تُحذف أي بيانات محلية بصمت.",
       "signOut": "تسجيل الخروج",
       "biometric": {
@@ -581,38 +581,52 @@
     "accountActionFailed": "تعذّر إكمال إجراء الحساب. حاول مرة أخرى بأمان."
   },
   "accountDetails": {
-    "lastVerified": "Last verified",
-    "lastVerifiedValue": "Last verified: {{date}}",
-    "cachedStatus": "Cached account snapshot",
-    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "lastVerified": "آخر تحقق",
+    "lastVerifiedValue": "آخر تحقق: {{date}}",
+    "cachedStatus": "لقطة حساب مخزنة مؤقتًا",
+    "roles": {
+      "superAdmin": "المسؤول الأعلى",
+      "admin": "المسؤول",
+      "manager": "المدير",
+      "technician": "الفني",
+      "viewer": "مستخدم للعرض فقط",
+      "requester": "مقدم الطلب"
+    },
     "profile": {
-      "title": "Profile",
-      "verifiedDescription": "Identity details from the latest verified account snapshot.",
-      "cachedDescription": "Offline cached identity details. They do not grant new access.",
-      "name": "Name",
-      "email": "Email",
-      "role": "Role",
-      "facility": "Active facility"
+      "title": "الملف الشخصي",
+      "verifiedDescription": "بيانات الهوية من لقطة الحساب التي تم التحقق منها في الوقت الموضح أدناه.",
+      "cachedDescription": "بيانات هوية مخزنة مؤقتًا للعمل دون اتصال. لا تمنح وصولًا جديدًا.",
+      "name": "الاسم",
+      "email": "البريد الإلكتروني",
+      "role": "الدور",
+      "facility": "المنشأة النشطة"
     },
     "subscription": {
-      "activeTitle": "Account access active",
-      "activeDescription": "Operational account access is active. Mobile account management is not available.",
-      "trialTitle": "Trial access",
-      "trialDescription": "These are the verified trial dates for this account.",
-      "trialStarted": "Trial started: {{date}}",
-      "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only account access",
-      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
-      "readOnlyEnds": "Read-only access ends: {{date}}"
+      "activeTitle": "لقطة وصول كامل",
+      "activeDescription": "سجلت لقطة الحساب هذه وصولًا تشغيليًا كاملًا في وقت التحقق الموضح أدناه.",
+      "trialTitle": "لقطة الوصول التجريبي",
+      "trialDescription": "سُجلت تواريخ التجربة هذه في لقطة الحساب التي تم التحقق منها في الوقت الموضح أدناه.",
+      "trialStarted": "بدء التجربة: {{date}}",
+      "trialEnds": "انتهاء التجربة: {{date}}",
+      "readOnlyTitle": "لقطة وصول للقراءة فقط",
+      "readOnlyDescription": "سجلت لقطة الحساب هذه وصولًا للقراءة فقط في وقت التحقق الموضح أدناه.",
+      "readOnlyEnds": "ينتهي وصول القراءة فقط في: {{date}}"
     },
     "settings": {
-      "title": "Interface settings",
-      "description": "These choices are stored on this device and applied again after restart.",
-      "language": "Language",
-      "theme": "Color theme",
-      "motion": "Motion",
-      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
-      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+      "title": "إعدادات الواجهة",
+      "description": "تُحفظ هذه الخيارات على هذا الجهاز وتُطبق مرة أخرى بعد إعادة التشغيل.",
+      "language": "اللغة",
+      "theme": "سمة الألوان",
+      "motion": "الحركة",
+      "themeOptions": {
+        "system": "استخدام إعداد الجهاز",
+        "light": "فاتح",
+        "dark": "داكن"
+      },
+      "motionOptions": {
+        "system": "استخدام إعداد الجهاز",
+        "reduce": "تقليل الحركة"
+      }
     }
   },
   "accountAccess": {
@@ -625,8 +639,8 @@
       "description": "هذه الجلسة المحدودة معزولة عن البيانات التشغيلية والتخزين الآمن على الجهاز.",
       "guidance": "الشاشات التشغيلية غير متاحة في هذه الجلسة. تابع فقط عبر مسار حالة الخصوصية المخصص عندما يصبح متاحًا.",
       "expiresAt": "تنتهي صلاحية الوصول المحدود في {{expiresAt}}.",
-      "lastVerified": "Last verified: {{date}}",
-      "requestedAt": "Deletion requested: {{date}}",
+      "lastVerified": "آخر تحقق: {{date}}",
+      "requestedAt": "تاريخ طلب الحذف: {{date}}",
       "retry": "إعادة المحاولة",
       "status": {
         "loadingTitle": "جارٍ التحقق من حالة طلب الحذف",
@@ -643,8 +657,8 @@
         "rejectedBody": "لم يكتمل الطلب. اخرج من هذه الجلسة المحدودة لاستخدام مسار استرداد الحساب المتاح.",
         "unavailableTitle": "الحالة غير متاحة مؤقتًا",
         "unavailableBody": "تعذر تحميل حالة الطلب. أعد المحاولة؛ تظل البيانات التشغيلية غير متاحة.",
-        "recoveryTitle": "Status recovery required",
-        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
+        "recoveryTitle": "يلزم استرداد الحالة",
+        "recoveryBody": "هذا هو آخر إيصال تم التحقق منه ومحفوظ على هذا الجهاز. أعد المصادقة أو حاول مرة أخرى قبل اعتباره محدثًا."
       },
       "exit": "إنهاء الجلسة المحدودة"
     },

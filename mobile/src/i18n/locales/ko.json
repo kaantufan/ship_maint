@@ -499,10 +499,10 @@
       "openPrivacy": "개인정보 처리방침 열기",
       "requestDeletion": "계정 삭제 요청",
       "deletionWarning": "계정 및 기기 접근이 취소됩니다. 계약상 필요한 유지보수 감사 기록은 가명 처리 후 보관될 수 있습니다.",
-      "currentPassword": "Current password",
-      "deletionReason": "Reason (optional)",
+      "currentPassword": "현재 비밀번호",
+      "deletionReason": "사유 (선택 사항)",
       "confirmDeletion": "삭제 요청 확인",
-      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
+      "deletionAccepted": "삭제 요청이 안전하게 접수되었습니다. 업데이트는 제한된 개인정보 상태 화면에서 확인하세요.",
       "deletionFailed": "삭제 요청이 수락되지 않았습니다. 로컬 데이터는 알림 없이 삭제되지 않았습니다.",
       "signOut": "로그아웃",
       "biometric": {
@@ -581,38 +581,52 @@
     "accountActionFailed": "계정 작업을 완료할 수 없습니다. 안전하게 다시 시도하세요."
   },
   "accountDetails": {
-    "lastVerified": "Last verified",
-    "lastVerifiedValue": "Last verified: {{date}}",
-    "cachedStatus": "Cached account snapshot",
-    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "lastVerified": "마지막 확인",
+    "lastVerifiedValue": "마지막 확인: {{date}}",
+    "cachedStatus": "캐시된 계정 스냅샷",
+    "roles": {
+      "superAdmin": "최고 관리자",
+      "admin": "관리자",
+      "manager": "운영 책임자",
+      "technician": "기술 담당자",
+      "viewer": "조회 사용자",
+      "requester": "요청자"
+    },
     "profile": {
-      "title": "Profile",
-      "verifiedDescription": "Identity details from the latest verified account snapshot.",
-      "cachedDescription": "Offline cached identity details. They do not grant new access.",
-      "name": "Name",
-      "email": "Email",
-      "role": "Role",
-      "facility": "Active facility"
+      "title": "프로필",
+      "verifiedDescription": "아래 표시된 시각에 확인된 계정 스냅샷의 신원 정보입니다.",
+      "cachedDescription": "오프라인으로 캐시된 신원 정보이며 새로운 접근 권한을 부여하지 않습니다.",
+      "name": "이름",
+      "email": "이메일 주소",
+      "role": "역할",
+      "facility": "현재 시설"
     },
     "subscription": {
-      "activeTitle": "Account access active",
-      "activeDescription": "Operational account access is active. Mobile account management is not available.",
-      "trialTitle": "Trial access",
-      "trialDescription": "These are the verified trial dates for this account.",
-      "trialStarted": "Trial started: {{date}}",
-      "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only account access",
-      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
-      "readOnlyEnds": "Read-only access ends: {{date}}"
+      "activeTitle": "전체 접근 스냅샷",
+      "activeDescription": "이 계정 스냅샷에는 아래 확인 시각의 전체 운영 접근 권한이 기록되어 있습니다.",
+      "trialTitle": "체험 접근 스냅샷",
+      "trialDescription": "이 체험 기간은 아래 표시된 시각에 확인된 계정 스냅샷에 기록되어 있습니다.",
+      "trialStarted": "체험 시작: {{date}}",
+      "trialEnds": "체험 종료: {{date}}",
+      "readOnlyTitle": "읽기 전용 접근 스냅샷",
+      "readOnlyDescription": "이 계정 스냅샷에는 아래 확인 시각의 읽기 전용 접근 권한이 기록되어 있습니다.",
+      "readOnlyEnds": "읽기 전용 접근 종료: {{date}}"
     },
     "settings": {
-      "title": "Interface settings",
-      "description": "These choices are stored on this device and applied again after restart.",
-      "language": "Language",
-      "theme": "Color theme",
-      "motion": "Motion",
-      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
-      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+      "title": "인터페이스 설정",
+      "description": "이 선택 사항은 이 기기에 저장되며 앱을 다시 시작한 뒤 다시 적용됩니다.",
+      "language": "언어",
+      "theme": "색상 테마",
+      "motion": "동작 효과",
+      "themeOptions": {
+        "system": "기기 설정 사용",
+        "light": "밝게",
+        "dark": "어둡게"
+      },
+      "motionOptions": {
+        "system": "기기 설정 사용",
+        "reduce": "동작 줄이기"
+      }
     }
   },
   "accountAccess": {
@@ -625,8 +639,8 @@
       "description": "이 제한 세션은 운영 데이터와 기기의 보안 저장소에서 분리되어 있습니다.",
       "guidance": "이 세션에서는 운영 화면을 사용할 수 없습니다. 전용 개인정보 상태 흐름이 제공된 후에만 해당 경로를 이용하세요.",
       "expiresAt": "제한된 접근은 {{expiresAt}}에 만료됩니다.",
-      "lastVerified": "Last verified: {{date}}",
-      "requestedAt": "Deletion requested: {{date}}",
+      "lastVerified": "마지막 확인: {{date}}",
+      "requestedAt": "삭제 요청 시각: {{date}}",
       "retry": "다시 시도",
       "status": {
         "loadingTitle": "삭제 요청 상태 확인 중",
@@ -643,8 +657,8 @@
         "rejectedBody": "요청이 완료되지 않았습니다. 사용 가능한 계정 복구 절차를 이용하려면 이 제한 세션을 종료하세요.",
         "unavailableTitle": "상태를 일시적으로 확인할 수 없음",
         "unavailableBody": "요청 상태를 불러오지 못했습니다. 다시 시도하세요. 운영 데이터는 계속 사용할 수 없습니다.",
-        "recoveryTitle": "Status recovery required",
-        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
+        "recoveryTitle": "상태 복구 필요",
+        "recoveryBody": "이것은 이 기기에 저장된 마지막 확인 영수증입니다. 최신 상태로 간주하기 전에 다시 인증하거나 재시도하세요."
       },
       "exit": "제한 세션 종료"
     },

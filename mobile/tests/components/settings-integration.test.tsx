@@ -120,6 +120,44 @@ test('does not change language or native direction when locale persistence fails
   expect(forceRTL).not.toHaveBeenCalled();
 });
 
+test('rolls durable locale and native direction back when direction preparation fails', async () => {
+  await act(async () => i18nModule.changeAppLocale('en'));
+  mockStorageSetItemSync.mockClear();
+  // A durable locale can differ from the active native direction until restart.
+  // Rollback must restore the process direction instead of inferring it from locale.
+  jest.replaceProperty(I18nManager, 'isRTL', true);
+  jest.spyOn(I18nManager, 'allowRTL').mockImplementation();
+  const forceRTL = jest.spyOn(I18nManager, 'forceRTL')
+    .mockImplementationOnce(() => { throw new Error('native direction rejected'); })
+    .mockImplementation();
+
+  await expect(i18nModule.changeAppLocale('ar')).rejects.toThrow('native direction rejected');
+
+  const persistedLocales = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw).locale);
+  expect(persistedLocales).toEqual(['ar', 'en']);
+  expect(forceRTL).toHaveBeenLastCalledWith(true);
+  expect(i18nModule.default.language).toBe('en');
+});
+
+test('rolls durable locale, direction, and language back when i18n change rejects', async () => {
+  await act(async () => i18nModule.changeAppLocale('en'));
+  mockStorageSetItemSync.mockClear();
+  jest.replaceProperty(I18nManager, 'isRTL', false);
+  jest.spyOn(I18nManager, 'allowRTL').mockImplementation();
+  const forceRTL = jest.spyOn(I18nManager, 'forceRTL').mockImplementation();
+  const changeLanguage = jest.spyOn(i18nModule.default, 'changeLanguage')
+    .mockRejectedValueOnce(new Error('i18n activation rejected'));
+
+  await expect(i18nModule.changeAppLocale('ar')).rejects.toThrow('i18n activation rejected');
+
+  const persistedLocales = mockStorageSetItemSync.mock.calls.map(([, raw]) => JSON.parse(raw).locale);
+  expect(persistedLocales).toEqual(['ar', 'en']);
+  expect(forceRTL).toHaveBeenNthCalledWith(1, true);
+  expect(forceRTL).toHaveBeenLastCalledWith(false);
+  expect(changeLanguage).toHaveBeenLastCalledWith('en');
+  expect(i18nModule.default.language).toBe('en');
+});
+
 test('reports AR to LTR and LTR to AR native restart requirements honestly', () => {
   expect(i18nModule.getLocaleDirectionStatus('ar', false).requiresRestart).toBe(true);
   expect(i18nModule.getLocaleDirectionStatus('en', true).requiresRestart).toBe(true);

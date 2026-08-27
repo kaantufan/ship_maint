@@ -499,10 +499,10 @@
       "openPrivacy": "プライバシーポリシーを開く",
       "requestDeletion": "アカウント削除を依頼",
       "deletionWarning": "アカウントと端末のアクセスが取り消されます。契約上必要な保守監査記録は仮名化して保持される場合があります。",
-      "currentPassword": "Current password",
-      "deletionReason": "Reason (optional)",
+      "currentPassword": "現在のパスワード",
+      "deletionReason": "理由（任意）",
       "confirmDeletion": "削除依頼を確定",
-      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
+      "deletionAccepted": "削除リクエストは安全に受け付けられました。更新内容は制限付きプライバシーステータス画面で確認してください。",
       "deletionFailed": "削除依頼は受理されませんでした。ローカルデータが無断で削除されることはありません。",
       "signOut": "ログアウト",
       "biometric": {
@@ -581,38 +581,52 @@
     "accountActionFailed": "アカウント操作を完了できませんでした。安全にもう一度お試しください。"
   },
   "accountDetails": {
-    "lastVerified": "Last verified",
-    "lastVerifiedValue": "Last verified: {{date}}",
-    "cachedStatus": "Cached account snapshot",
-    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "lastVerified": "最終確認",
+    "lastVerifiedValue": "最終確認：{{date}}",
+    "cachedStatus": "キャッシュ済みのアカウント情報",
+    "roles": {
+      "superAdmin": "最高管理者",
+      "admin": "管理者",
+      "manager": "責任者",
+      "technician": "技術担当者",
+      "viewer": "閲覧者",
+      "requester": "依頼者"
+    },
     "profile": {
-      "title": "Profile",
-      "verifiedDescription": "Identity details from the latest verified account snapshot.",
-      "cachedDescription": "Offline cached identity details. They do not grant new access.",
-      "name": "Name",
-      "email": "Email",
-      "role": "Role",
-      "facility": "Active facility"
+      "title": "プロフィール",
+      "verifiedDescription": "下記の時刻に確認されたアカウント情報の本人情報です。",
+      "cachedDescription": "オフライン用にキャッシュされた本人情報です。新たなアクセス権は付与しません。",
+      "name": "氏名",
+      "email": "メールアドレス",
+      "role": "役割",
+      "facility": "利用中の施設"
     },
     "subscription": {
-      "activeTitle": "Account access active",
-      "activeDescription": "Operational account access is active. Mobile account management is not available.",
-      "trialTitle": "Trial access",
-      "trialDescription": "These are the verified trial dates for this account.",
-      "trialStarted": "Trial started: {{date}}",
-      "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only account access",
-      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
-      "readOnlyEnds": "Read-only access ends: {{date}}"
+      "activeTitle": "完全アクセスの記録",
+      "activeDescription": "このアカウント情報には、下記の確認時刻に完全な業務アクセスが記録されています。",
+      "trialTitle": "トライアルアクセスの記録",
+      "trialDescription": "これらのトライアル期間は、下記の時刻に確認されたアカウント情報に記録されています。",
+      "trialStarted": "トライアル開始：{{date}}",
+      "trialEnds": "トライアル終了：{{date}}",
+      "readOnlyTitle": "閲覧専用アクセスの記録",
+      "readOnlyDescription": "このアカウント情報には、下記の確認時刻に閲覧専用アクセスが記録されています。",
+      "readOnlyEnds": "閲覧専用アクセス終了：{{date}}"
     },
     "settings": {
-      "title": "Interface settings",
-      "description": "These choices are stored on this device and applied again after restart.",
-      "language": "Language",
-      "theme": "Color theme",
-      "motion": "Motion",
-      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
-      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+      "title": "画面設定",
+      "description": "これらの選択内容はこの端末に保存され、再起動後に再適用されます。",
+      "language": "言語",
+      "theme": "カラーテーマ",
+      "motion": "アニメーション",
+      "themeOptions": {
+        "system": "端末の設定を使用",
+        "light": "ライト表示",
+        "dark": "ダーク表示"
+      },
+      "motionOptions": {
+        "system": "端末の設定を使用",
+        "reduce": "アニメーションを減らす"
+      }
     }
   },
   "accountAccess": {
@@ -625,8 +639,8 @@
       "description": "この制限付きセッションは、運用データと端末の安全なストレージから分離されています。",
       "guidance": "このセッションでは運用画面を利用できません。専用のプライバシーステータス機能が利用可能になってから、その経路だけを使用してください。",
       "expiresAt": "制限付きアクセスは{{expiresAt}}に期限切れになります。",
-      "lastVerified": "Last verified: {{date}}",
-      "requestedAt": "Deletion requested: {{date}}",
+      "lastVerified": "最終確認：{{date}}",
+      "requestedAt": "削除リクエスト日時：{{date}}",
       "retry": "再試行",
       "status": {
         "loadingTitle": "削除リクエストの状態を確認中",
@@ -643,8 +657,8 @@
         "rejectedBody": "リクエストは完了しませんでした。利用可能なアカウント復旧手順に進むには、この制限付きセッションを終了してください。",
         "unavailableTitle": "状態を一時的に確認できません",
         "unavailableBody": "リクエストの状態を読み込めませんでした。再試行してください。運用データは引き続き利用できません。",
-        "recoveryTitle": "Status recovery required",
-        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
+        "recoveryTitle": "ステータスの復旧が必要です",
+        "recoveryBody": "これはこの端末に保存された最後に確認済みの受付記録です。最新の状態として扱う前に、再認証するか再試行してください。"
       },
       "exit": "制限付きセッションを終了"
     },

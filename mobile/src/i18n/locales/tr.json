@@ -587,7 +587,7 @@
     "roles": { "superAdmin": "Süper yönetici", "admin": "Yönetici", "manager": "Müdür", "technician": "Teknisyen", "viewer": "Görüntüleyici", "requester": "Talep sahibi" },
     "profile": {
       "title": "Profil",
-      "verifiedDescription": "En son doğrulanmış hesap özetindeki kimlik bilgileri.",
+      "verifiedDescription": "Aşağıda gösterilen zamanda doğrulanmış hesap özetindeki kimlik bilgileri.",
       "cachedDescription": "Çevrimdışı önbelleğe alınmış kimlik bilgileri. Yeni erişim yetkisi vermez.",
       "name": "Ad",
       "email": "E-posta",
@@ -595,14 +595,14 @@
       "facility": "Etkin tesis"
     },
     "subscription": {
-      "activeTitle": "Hesap erişimi etkin",
-      "activeDescription": "Operasyonel hesap erişimi etkin. Mobil hesap yönetimi kullanılamaz.",
-      "trialTitle": "Deneme erişimi",
-      "trialDescription": "Bunlar bu hesap için doğrulanmış deneme tarihleridir.",
+      "activeTitle": "Tam erişim özeti",
+      "activeDescription": "Bu hesap özeti, aşağıda gösterilen doğrulama zamanında tam operasyonel erişim kaydetmiştir.",
+      "trialTitle": "Deneme erişimi özeti",
+      "trialDescription": "Bu deneme tarihleri, aşağıda gösterilen zamanda doğrulanmış hesap özetine kaydedilmiştir.",
       "trialStarted": "Deneme başlangıcı: {{date}}",
       "trialEnds": "Deneme bitişi: {{date}}",
-      "readOnlyTitle": "Salt okunur hesap erişimi",
-      "readOnlyDescription": "Kayıtlı bilgiler kullanılabilir; operasyonel değişiklikler duraklatılmıştır.",
+      "readOnlyTitle": "Salt okunur erişim özeti",
+      "readOnlyDescription": "Bu hesap özeti, aşağıda gösterilen doğrulama zamanında salt okunur erişim kaydetmiştir.",
       "readOnlyEnds": "Salt okunur erişim bitişi: {{date}}"
     },
     "settings": {

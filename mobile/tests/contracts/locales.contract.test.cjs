@@ -97,3 +97,33 @@ test('ships real localized device recovery and delivery denial copy without Engl
     }
   }
 });
+
+test('ships real localized account and privacy recovery copy without English fallbacks', () => {
+  const resources = Object.fromEntries(localeCodes.map((locale) => [
+    locale,
+    JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8')),
+  ]));
+  const criticalEntries = (resource) => Object.fromEntries([
+    ...flatten(resource.accountDetails, 'accountDetails'),
+    ...['currentPassword', 'deletionReason', 'deletionAccepted'].map((key) => [
+      `field.more.${key}`, resource.field.more[key],
+    ]),
+    ...['lastVerified', 'requestedAt'].map((key) => [
+      `accountAccess.privacy.${key}`, resource.accountAccess.privacy[key],
+    ]),
+    ...['recoveryTitle', 'recoveryBody'].map((key) => [
+      `accountAccess.privacy.status.${key}`, resource.accountAccess.privacy.status[key],
+    ]),
+  ]);
+  const english = criticalEntries(resources.en);
+
+  for (const locale of localeCodes.filter((code) => code !== 'en')) {
+    const candidate = criticalEntries(resources[locale]);
+    assert.deepEqual(Object.keys(candidate), Object.keys(english), `${locale} account copy key parity`);
+    for (const [key, value] of Object.entries(candidate)) {
+      assert.ok(value.trim().length > 0, `${locale}:${key} is empty`);
+      assert.notEqual(value, english[key], `${locale}:${key} copied the English fallback`);
+      assert.deepEqual(placeholders(value), placeholders(english[key]), `${locale}:${key} placeholder parity`);
+    }
+  }
+});

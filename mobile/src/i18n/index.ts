@@ -14,6 +14,7 @@ import ru from './locales/ru.json';
 import tr from './locales/tr.json';
 import zh from './locales/zh.json';
 import {
+  getSettingsSnapshot,
   initialSettingsLoad,
   normalizeLocale,
   persistLocale,
@@ -63,14 +64,37 @@ export const prepareNativeDirection = (languageTag: string): LocaleDirectionStat
 
 export const changeAppLocale = async (languageTag: string): Promise<LocaleDirectionStatus> => {
   const locale = normalizeLocale(languageTag);
+  const previousLocale = getSettingsSnapshot().locale;
+  const previousLanguage = normalizeLocale(i18n.resolvedLanguage ?? i18n.language ?? previousLocale);
+  const previousNativeRTL = I18nManager.isRTL;
   const persistence = persistLocale(locale);
   if (!persistence.ok) throw new SettingsPersistenceError(persistence.error);
 
-  const status = prepareNativeDirection(locale);
-  // The application-wide instance owns locale changes and reports restart requirements.
-  // eslint-disable-next-line import/no-named-as-default-member
-  await i18n.changeLanguage(status.locale);
-  return status;
+  try {
+    const status = prepareNativeDirection(locale);
+    // The application-wide instance owns locale changes and reports restart requirements.
+    // eslint-disable-next-line import/no-named-as-default-member
+    await i18n.changeLanguage(status.locale);
+    return status;
+  } catch (activationError) {
+    let rollbackError: unknown = null;
+    const durableRollback = persistLocale(previousLocale);
+    if (!durableRollback.ok) rollbackError = new SettingsPersistenceError(durableRollback.error);
+    try {
+      I18nManager.allowRTL(previousNativeRTL);
+      I18nManager.forceRTL(previousNativeRTL);
+      I18nManager.swapLeftAndRightInRTL(true);
+    } catch (error) {
+      rollbackError ??= error;
+    }
+    try {
+      // eslint-disable-next-line import/no-named-as-default-member
+      await i18n.changeLanguage(previousLanguage);
+    } catch (error) {
+      rollbackError ??= error;
+    }
+    throw rollbackError ?? activationError;
+  }
 };
 
 const initialLocale = initialSettingsLoad.settings.locale;
