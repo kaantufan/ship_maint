@@ -36,6 +36,15 @@ import {
     type MobileAccountAuthorityTransactionDb,
 } from './mobileAccountAuthorityService';
 
+const CORRECTABLE_MOBILE_OPERATION_TYPES = new Set([
+    'WORK_ORDER_START',
+    'WORK_ORDER_PAUSE',
+    'WORK_ORDER_COMPLETION_SUBMIT',
+    'CHECKLIST_ITEM_CAS',
+    'MEASUREMENT_APPEND',
+    'INVENTORY_CONSUMPTION_APPEND',
+]);
+
 type RequestContext = { ipAddress: string; requestId?: string };
 type TenantDb = TenantPrismaClient;
 
@@ -551,6 +560,7 @@ export function createMobileSyncService(dependencies: {
                     currentAuth.user.role,
                     getFacilityCapabilities(currentAuth.user, facility),
                 ));
+                const correctionTargets = new Set<string>();
                 for (const operation of batch.operations) {
                     assertSupportedMobileProtocol(operation.protocolVersion);
                     if (computeCanonicalPayloadHash(operation.payload) !== operation.payloadHash) {
@@ -577,6 +587,69 @@ export function createMobileSyncService(dependencies: {
                                 'Operation type does not match its authoritative entity type',
                             ),
                         };
+                    }
+                    if (operation.correctionForOperationId) {
+                        if (!CORRECTABLE_MOBILE_OPERATION_TYPES.has(operation.operationType)
+                            || correctionTargets.has(operation.correctionForOperationId)) {
+                            return {
+                                error: new MobileApiError(
+                                    409,
+                                    'MOBILE_CORRECTION_LINEAGE_INVALID',
+                                    'Correction successor lineage is invalid',
+                                ),
+                            };
+                        }
+                        correctionTargets.add(operation.correctionForOperationId);
+                        const original = await tx.mobileSyncOperation.findFirst({
+                            where: {
+                                opId: operation.correctionForOperationId,
+                                facilityId: batch.facilityId,
+                                userId: currentAuth.user.id,
+                                deviceId: currentAuth.device.id,
+                            },
+                            select: {
+                                id: true,
+                                operationType: true,
+                                entityType: true,
+                                entityId: true,
+                                status: true,
+                                errorCode: true,
+                            },
+                        });
+                        if (!original
+                            || !['CONFLICT', 'REJECTED'].includes(original.status)
+                            || original.errorCode === 'MOBILE_OPERATION_OMITTED'
+                            || original.operationType !== operation.operationType
+                            || original.entityType !== operation.entityType
+                            || original.entityId !== operation.entityId) {
+                            return {
+                                error: new MobileApiError(
+                                    409,
+                                    'MOBILE_CORRECTION_LINEAGE_INVALID',
+                                    'Correction successor does not match a correctable terminal operation',
+                                ),
+                            };
+                        }
+                        const correctionIntent = await tx.mobileSyncRecoveryReceipt.findFirst({
+                            where: {
+                                facilityId: batch.facilityId,
+                                userId: currentAuth.user.id,
+                                deviceId: currentAuth.device.id,
+                                originalOperationId: original.id,
+                                action: 'CORRECT',
+                                outcome: 'CORRECTION_REQUIRED',
+                            },
+                            select: { id: true },
+                        });
+                        if (!correctionIntent) {
+                            return {
+                                error: new MobileApiError(
+                                    409,
+                                    'MOBILE_CORRECTION_INTENT_REQUIRED',
+                                    'A current recovery correction intent is required',
+                                ),
+                            };
+                        }
                     }
                 }
 
@@ -646,6 +719,7 @@ export function createMobileSyncService(dependencies: {
                             operationType: operation.operationType,
                             entityType: operation.entityType,
                             entityId: operation.entityId,
+                            correctionForOperationId: operation.correctionForOperationId ?? null,
                             baseVersion: operation.baseVersion,
                             batchOrder,
                             dependencyIds: operation.dependencyIds,

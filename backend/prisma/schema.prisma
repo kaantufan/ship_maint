@@ -519,6 +519,7 @@ model Company {
   mobilePushTokens            MobilePushToken[]
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
+  mobileSyncRecoveryReceipts  MobileSyncRecoveryReceipt[]
   mobileChangeEvents          MobileChangeEvent[]
   mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
@@ -837,6 +838,7 @@ model User {
   mobilePushTokens           MobilePushToken[]
   mobileSyncBatches          MobileSyncBatch[]        @relation("MobileSyncBatchUser")
   mobileSyncOperations       MobileSyncOperation[]    @relation("MobileSyncOperationUser")
+  mobileSyncRecoveryReceipts MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoveryReceiptUser")
   mobileAttachmentUploads    MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
   mobileDeletionRequests     MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
   mobileChangeAudienceEvents MobileChangeEvent[]      @relation("MobileChangeAudienceUser")
@@ -964,6 +966,7 @@ model Facility {
   documentEmbeddings          DocumentEmbedding[]
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
+  mobileSyncRecoveryReceipts  MobileSyncRecoveryReceipt[]
   mobileChangeEvents          MobileChangeEvent[]
   mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
@@ -3023,6 +3026,7 @@ model MobileDevice {
   pushTokens        MobilePushToken[]
   syncBatches       MobileSyncBatch[]
   syncOperations    MobileSyncOperation[]
+  syncRecoveryReceipts MobileSyncRecoveryReceipt[]
   attachmentUploads MobileAttachmentUpload[]
   deletionRequests  MobileDeletionRequest[]
 
@@ -3070,6 +3074,20 @@ enum MobileSyncOperationStatus {
   CONFLICT
   REJECTED
   QUARANTINED
+}
+
+enum MobileSyncRecoveryAction {
+  RETRY
+  DEFER
+  CORRECT
+  OMIT
+}
+
+enum MobileSyncRecoveryOutcome {
+  REQUEUED
+  DEFERRED
+  CORRECTION_REQUIRED
+  OMITTED
 }
 
 enum MobileAttachmentUploadState {
@@ -3140,6 +3158,7 @@ model MobileSyncOperation {
   operationType     String
   entityType        String
   entityId          String
+  correctionForOperationId String?
   baseVersion       String?
   batchOrder        Int
   dependencyIds     Json
@@ -3164,13 +3183,50 @@ model MobileSyncOperation {
   device       MobileDevice        @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
   batch        MobileSyncBatch     @relation(fields: [batchId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
   changeEvents MobileChangeEvent[]
+  correctionFor             MobileSyncOperation?        @relation("MobileSyncOperationCorrection", fields: [correctionForOperationId, companyId, facilityId, userId, deviceId], references: [opId, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+  correctionSuccessor       MobileSyncOperation?        @relation("MobileSyncOperationCorrection")
+  originalRecoveryReceipts  MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoveryOriginalOperation")
+  successorRecoveryReceipts MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoverySuccessorOperation")
 
   @@unique([companyId, idempotencyKey])
   @@unique([id, companyId, facilityId])
+  @@unique([id, companyId, facilityId, userId, deviceId])
+  @@unique([opId, companyId, facilityId, userId, deviceId])
+  @@unique([correctionForOperationId, companyId, facilityId, userId, deviceId])
   @@index([companyId, facilityId, status, availableAt])
   @@index([companyId, batchId, createdAt])
   @@index([companyId, entityType, entityId, createdAt])
   @@map("mobile_sync_operations")
+}
+
+model MobileSyncRecoveryReceipt {
+  id                   String                    @id @default(uuid())
+  companyId            String
+  facilityId           String
+  userId               String
+  deviceId             String
+  idempotencyKey       String
+  requestHash          String
+  action               MobileSyncRecoveryAction
+  outcome              MobileSyncRecoveryOutcome
+  originalOperationId  String
+  successorOperationId String?
+  response             Json
+  responseHash         String
+  createdAt            DateTime                  @default(now())
+  resolvedAt           DateTime
+
+  company            Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility           Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user               User                 @relation("MobileSyncRecoveryReceiptUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device             MobileDevice         @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+  originalOperation  MobileSyncOperation  @relation("MobileSyncRecoveryOriginalOperation", fields: [originalOperationId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+  successorOperation MobileSyncOperation? @relation("MobileSyncRecoverySuccessorOperation", fields: [successorOperationId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([companyId, userId, deviceId, idempotencyKey])
+  @@index([companyId, facilityId, originalOperationId, createdAt])
+  @@index([companyId, successorOperationId])
+  @@map("mobile_sync_recovery_receipts")
 }
 
 model MobileChangeEvent {

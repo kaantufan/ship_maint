@@ -569,6 +569,7 @@ export const MobileOperationEnvelopeSchema = z.object({
   operationType: NonEmptyStringSchema.max(128),
   entityType: NonEmptyStringSchema.max(128),
   entityId: UUIDSchema,
+  correctionForOperationId: UUIDSchema.optional(),
   baseVersion: BaseVersionSchema,
   clientTimestamp: IsoTimestampSchema,
   payloadHash: SHA256Schema,
@@ -1379,7 +1380,7 @@ export const MobileInboxResponseSchema = z.object({
 export const MobileSyncRecoveryCommandResponseSchema = z.object({
   operationId: UUIDSchema,
   action: MobileSyncRecoveryActionSchema,
-  outcome: z.enum(['REQUEUED', 'DEFERRED', 'CORRECTED', 'OMITTED']),
+  outcome: z.enum(['REQUEUED', 'DEFERRED', 'CORRECTION_REQUIRED', 'OMITTED']),
   state: z.enum(['ACCEPTED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
   baseVersion: BaseVersionSchema,
   availableAt: IsoTimestampSchema,

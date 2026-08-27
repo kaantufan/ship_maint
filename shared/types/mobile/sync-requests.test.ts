@@ -144,6 +144,16 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ baseVersion: 'v'.repeat(257) })).success).toBe(false);
   });
 
+  it('binds a correction successor to the original operation inside the signed strict envelope', () => {
+    const originalOperationId = '99999999-9999-4999-8999-999999999999';
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      correctionForOperationId: originalOperationId,
+    })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      correctionForOperationId: 'not-a-uuid',
+    })).success).toBe(false);
+  });
+
   it('requires exact outer/operation scope and batch consistency', () => {
     expect(MobileSyncBatchRequestSchema.safeParse(batch()).success).toBe(true);
     expect(MobileSyncBatchRequestSchema.safeParse(batch({

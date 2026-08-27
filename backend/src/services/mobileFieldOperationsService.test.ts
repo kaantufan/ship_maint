@@ -108,6 +108,8 @@ const facility: MobileAuthorizedFacility = {
 function serviceFixture() {
     const mobileSyncOperationFindFirst = vi.fn();
     const mobileSyncOperationUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const mobileSyncRecoveryReceiptFindFirst = vi.fn().mockResolvedValue(null);
+    const mobileSyncRecoveryReceiptCreate = vi.fn().mockImplementation(async ({ data }) => ({ id: 'recovery-receipt-id', ...data }));
     const db = {
         part: { findFirst: vi.fn() },
         workOrder: {
@@ -133,6 +135,10 @@ function serviceFixture() {
             findFirst: mobileSyncOperationFindFirst,
             updateMany: mobileSyncOperationUpdateMany,
         },
+        mobileSyncRecoveryReceipt: {
+            findFirst: mobileSyncRecoveryReceiptFindFirst,
+            create: mobileSyncRecoveryReceiptCreate,
+        },
         mobileSyncBatch: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         activityLog: {
             findFirst: vi.fn().mockResolvedValue(null),
@@ -151,7 +157,15 @@ function serviceFixture() {
     ) => facility);
     return {
         db,
-        mocks: { mobileSyncOperationFindFirst, mobileSyncOperationUpdateMany, tenantDb, resolveFacilityMock, transactionDb },
+        mocks: {
+            mobileSyncOperationFindFirst,
+            mobileSyncOperationUpdateMany,
+            mobileSyncRecoveryReceiptFindFirst,
+            mobileSyncRecoveryReceiptCreate,
+            tenantDb,
+            resolveFacilityMock,
+            transactionDb,
+        },
         service: createMobileFieldOperationsService({
             tenantDb,
             resolveFacility: resolveFacilityMock as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
@@ -617,6 +631,40 @@ describe('mobile field request boundary', () => {
             .rejects.toMatchObject({ code: 'MOBILE_ASSET_NOT_FOUND' });
     });
 
+    it.each([
+        ['REJECTED', 'OMIT', 'OMITTED'],
+        ['CONFLICT', 'CORRECT', 'CORRECTION_REQUIRED'],
+    ] as const)(
+        'records %s %s recovery append-only without mutating the terminal original',
+        async (expectedState, action, outcome) => {
+            const { service, mocks } = serviceFixture();
+            const operationId = '55555555-5555-4555-8555-555555555555';
+            mocks.mobileSyncOperationFindFirst.mockResolvedValue({
+                id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+                userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
+                status: expectedState, baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
+                availableAt: DATABASE_NOW, errorCode: 'MOBILE_VERSION_CONFLICT',
+            });
+
+            await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+                protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, operationId,
+                action, expectedState, expectedBaseVersion: '3',
+                idempotencyKey: `append-only-${action.toLowerCase()}-0001`,
+            })).resolves.toMatchObject({ operationId, action, outcome, state: expectedState });
+
+            expect(mocks.mobileSyncOperationUpdateMany).not.toHaveBeenCalled();
+            expect(mocks.mobileSyncRecoveryReceiptCreate).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    originalOperationId: 'operation-row-id',
+                    requestHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+                    responseHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+                    action,
+                    outcome,
+                }),
+            }));
+        },
+    );
+
     it('requeues only the caller-owned retryable operation with a state-and-version CAS', async () => {
         const { service, mocks } = serviceFixture();
         const operationId = '55555555-5555-4555-8555-555555555555';
@@ -646,7 +694,7 @@ describe('mobile field request boundary', () => {
             expectedState: 'RETRYABLE',
             expectedBaseVersion: '3',
             idempotencyKey: 'recovery-command-0001',
-        })).resolves.toMatchObject({ operationId, action: 'RETRY', outcome: 'REQUEUED', state: 'ACCEPTED' });
+        })).resolves.toMatchObject({ operationId, action: 'RETRY', outcome: 'REQUEUED', state: 'RETRYABLE' });
 
         expect(mocks.mobileSyncOperationUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
@@ -657,7 +705,9 @@ describe('mobile field request boundary', () => {
                 status: 'RETRYABLE',
                 baseVersion: '3',
             }),
+            data: { availableAt: DATABASE_NOW },
         }));
+        expect(mocks.mobileSyncRecoveryReceiptCreate).toHaveBeenCalledTimes(1);
     });
 
     it('fails closed when a defer request reaches an ineligible stored operation state', async () => {
@@ -721,13 +771,12 @@ describe('mobile field request boundary', () => {
             protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, operationId,
             action: 'OMIT', expectedState: 'REJECTED', expectedBaseVersion: '3', idempotencyKey: 'omit-operation-1',
         })).resolves.toMatchObject({ action: 'OMIT', outcome: 'OMITTED', state: 'REJECTED', terminal: true });
-        expect(mocks.mobileSyncOperationUpdateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ status: 'REJECTED', errorCode: 'MOBILE_OPERATION_OMITTED' }),
-        }));
+        expect(mocks.mobileSyncOperationUpdateMany).toHaveBeenCalledTimes(1);
+        expect(mocks.mobileSyncRecoveryReceiptCreate).toHaveBeenCalledTimes(2);
     });
 
     it('replays a validated recovery receipt without mutating the durable operation again', async () => {
-        const { service, db, mocks } = serviceFixture();
+        const { service, mocks } = serviceFixture();
         const operationId = '55555555-5555-4555-8555-555555555555';
         const command = {
             protocolVersion: 2 as const,
@@ -745,23 +794,22 @@ describe('mobile field request boundary', () => {
             status: 'RETRYABLE', baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
             availableAt: new Date('2026-08-12T10:00:00Z'), errorCode: 'MOBILE_TRANSIENT_FAILURE',
         });
-        vi.mocked(db.activityLog.findFirst).mockResolvedValue({
-            metadata: {
-                idempotencyKey: command.idempotencyKey,
-                requestHash: computeCanonicalPayloadHash(command as never),
-                response: {
-                    operationId,
-                    action: 'RETRY',
-                    outcome: 'REQUEUED',
-                    state: 'ACCEPTED',
-                    baseVersion: '3',
-                    availableAt: '2026-08-12T10:00:00.000Z',
-                    processedAt: '2026-08-12T10:00:00.000Z',
-                    terminal: false,
-                    replayed: false,
-                },
-            },
-        } as never);
+        const response = {
+            operationId,
+            action: 'RETRY' as const,
+            outcome: 'REQUEUED' as const,
+            state: 'RETRYABLE' as const,
+            baseVersion: '3',
+            availableAt: '2026-08-12T10:00:00.000Z',
+            processedAt: '2026-08-12T10:00:00.000Z',
+            terminal: false,
+            replayed: false,
+        };
+        mocks.mobileSyncRecoveryReceiptFindFirst.mockResolvedValue({
+            requestHash: computeCanonicalPayloadHash(command as never),
+            responseHash: computeCanonicalPayloadHash(response as never),
+            response,
+        });
         await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command)).resolves.toMatchObject({
             operationId, outcome: 'REQUEUED', replayed: true,
         });
@@ -775,7 +823,7 @@ describe('mobile field request boundary', () => {
             action: 'RETRY' as const, expectedState: 'RETRYABLE' as const, expectedBaseVersion: '3',
             idempotencyKey: 'recovery-negative-0001',
         };
-        const { service, db, mocks } = serviceFixture();
+        const { service, mocks } = serviceFixture();
         const stored = {
             id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
             userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
@@ -783,13 +831,13 @@ describe('mobile field request boundary', () => {
             availableAt: new Date('2026-08-12T10:00:00Z'), errorCode: 'MOBILE_TRANSIENT_FAILURE',
         };
         mocks.mobileSyncOperationFindFirst.mockResolvedValue(stored);
-        vi.mocked(db.activityLog.findFirst).mockResolvedValueOnce({
-            metadata: { idempotencyKey: command.idempotencyKey, requestHash: 'different', response: {} },
-        } as never);
+        mocks.mobileSyncRecoveryReceiptFindFirst.mockResolvedValueOnce({
+            requestHash: 'different', responseHash: 'a'.repeat(64), response: {},
+        });
         await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command))
             .rejects.toMatchObject({ code: 'IDEMPOTENCY_MISMATCH' });
 
-        vi.mocked(db.activityLog.findFirst).mockResolvedValue(null);
+        mocks.mobileSyncRecoveryReceiptFindFirst.mockResolvedValue(null);
         await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
             ...command,
             action: 'DEFER',
@@ -810,7 +858,7 @@ describe('mobile field request boundary', () => {
             action: 'CORRECT' as const, expectedState: 'QUARANTINED' as const, expectedBaseVersion: '3',
             idempotencyKey: 'recovery-denial-0001',
         };
-        const { service, db, mocks } = serviceFixture();
+        const { service, mocks } = serviceFixture();
         vi.mocked(assertMobileDomainMutationAllowed)
             .mockResolvedValueOnce(fullAuthority(DATABASE_NOW, livePrincipal(UserRole.REQUESTER)))
             .mockResolvedValueOnce(fullAuthority(DATABASE_NOW, livePrincipal(UserRole.TECHNICIAN)))
@@ -826,96 +874,13 @@ describe('mobile field request boundary', () => {
             .rejects.toMatchObject({ code: 'MOBILE_RECOVERY_FORBIDDEN' });
         await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command))
             .rejects.toMatchObject({ code: 'MOBILE_RECOVERY_ACTION_FORBIDDEN' });
-        vi.mocked(db.activityLog.findFirst).mockResolvedValueOnce({ metadata: {} } as never);
+        mocks.mobileSyncRecoveryReceiptFindFirst.mockResolvedValueOnce({
+            requestHash: computeCanonicalPayloadHash(command as never),
+            responseHash: 'a'.repeat(64),
+            response: {},
+        });
         await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command))
             .rejects.toMatchObject({ code: 'MOBILE_RECOVERY_RECEIPT_INVALID' });
-    });
-
-    it.each([
-        {
-            operationType: 'WORK_ORDER_START',
-            entityId: REQUEST_ID,
-            payload: { expectedVersion: 1 },
-            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
-                db.workOrder.findFirst.mockResolvedValue({ id: REQUEST_ID, version: 5, status: 'OPEN' });
-            },
-            expectedBaseVersion: '5',
-        },
-        {
-            operationType: 'MEASUREMENT_APPEND',
-            entityId: '77777777-7777-4777-8777-777777777777',
-            payload: { reading: 150, notes: 'Meter checked', expectedVersion: 1 },
-            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
-                db.part.findFirst.mockResolvedValue({ id: 'part', version: 4, currentRunningHours: 120, runningHoursEnabled: true });
-            },
-            expectedBaseVersion: '4',
-        },
-        {
-            operationType: 'CHECKLIST_ITEM_CAS',
-            entityId: '88888888-8888-4888-8888-888888888888',
-            payload: { workOrderId: REQUEST_ID, expectedCompleted: false, newCompleted: true },
-            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
-                db.workOrderChecklist.findFirst.mockResolvedValue({ id: 'check', isCompleted: true });
-            },
-            expectedBaseVersion: null,
-        },
-        {
-            operationType: 'INVENTORY_CONSUMPTION_APPEND',
-            entityId: REQUEST_ID,
-            payload: { items: [{ inventoryItemId: '99999999-9999-4999-8999-999999999999', quantity: '2.5', expectedVersion: 1 }], reason: 'Repair' },
-            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
-                db.workOrder.findFirst.mockResolvedValue({ id: REQUEST_ID, status: 'IN_PROGRESS' });
-                db.inventoryItem.findFirst.mockResolvedValue({ id: 'stock', version: 7 });
-            },
-            expectedBaseVersion: '1',
-        },
-    ])('corrects current $operationType state under a serializable owner/device CAS', async ({ operationType, entityId, payload, setup, expectedBaseVersion }) => {
-        const operationId = '55555555-5555-4555-8555-555555555555';
-        const db = {
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: 'device-id' }) },
-            mobileSyncOperation: {
-                findFirst: vi.fn().mockResolvedValue({
-                    id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
-                    userId: USER_ID, deviceId: 'device-id', operationType, entityId, status: 'CONFLICT',
-                    baseVersion: '1', payload, payloadHash: 'a'.repeat(64), availableAt: new Date('2026-08-12T10:00:00Z'),
-                    errorCode: 'MOBILE_VERSION_CONFLICT',
-                }),
-                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-            },
-            mobileSyncBatch: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
-            activityLog: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({}) },
-            workOrder: { findFirst: vi.fn() },
-            part: { findFirst: vi.fn() },
-            workOrderChecklist: { findFirst: vi.fn() },
-            inventoryItem: { findFirst: vi.fn() },
-            $queryRaw: vi.fn().mockResolvedValue([{ id: 'device-id' }]),
-            $transaction: vi.fn(),
-        } as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>> & TenantPrismaClient;
-        (db.$transaction as ReturnType<typeof vi.fn>).mockImplementation(async (work: (tx: TenantPrismaClient) => Promise<unknown>) => work(db));
-        setup(db);
-        const fullFacility: MobileAuthorizedFacility = {
-            ...facility,
-            capabilities: { ...capabilities, 'maintenance.write': true, 'inventory.write': true },
-        };
-        const service = createMobileFieldOperationsService({
-            tenantDb: () => db,
-            resolveFacility: (async () => fullFacility) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
-            now: () => new Date('2026-08-12T10:00:00Z'),
-        });
-        const response = await service.recoverSyncOperation(mobileAuth(UserRole.ADMIN), {
-            protocolVersion: 2,
-            schemaVersion: 1,
-            facilityId: FACILITY_ID,
-            operationId,
-            action: 'CORRECT',
-            expectedState: 'CONFLICT',
-            expectedBaseVersion: '1',
-            idempotencyKey: `correct-${operationType.toLowerCase()}`,
-        } as never);
-        expect(response).toMatchObject({ action: 'CORRECT', outcome: 'CORRECTED', state: 'ACCEPTED', baseVersion: expectedBaseVersion });
-        expect(db.mobileSyncOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ status: 'ACCEPTED', payloadHash: expect.stringMatching(/^[a-f0-9]{64}$/) }),
-        }));
     });
 
     it('projects requests, assets, QR records, assigned work, inbox and operational state from server scope', async () => {

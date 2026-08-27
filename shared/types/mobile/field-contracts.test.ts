@@ -191,9 +191,9 @@ describe('mobile field workflow contracts', () => {
     expect(MobileSyncRecoveryCommandResponseSchema.safeParse({
       operationId: RECORD_ID,
       action: 'CORRECT',
-      outcome: 'CORRECTED',
-      state: 'ACCEPTED',
-      baseVersion: '8',
+      outcome: 'CORRECTION_REQUIRED',
+      state: 'CONFLICT',
+      baseVersion: '7',
       availableAt: '2026-08-05T09:00:00.000Z',
       processedAt: '2026-08-05T09:00:00.000Z',
       terminal: false,

@@ -157,7 +157,12 @@ function buildBatch(
     accountAccessRevision = 'b'.repeat(64),
     leaseIssuedAt = NOW,
     leaseExpiresAt = new Date(leaseIssuedAt.getTime() + 3_600_000),
-): { batch: MobileSyncBatchRequest; publicKey: string; tokenService: ReturnType<typeof createMobileTokenService> } {
+): {
+    batch: MobileSyncBatchRequest;
+    publicKey: string;
+    privateKey: crypto.KeyObject;
+    tokenService: ReturnType<typeof createMobileTokenService>;
+} {
     const keys = crypto.generateKeyPairSync('ed25519');
     const publicKey = keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
     const tokenService = createMobileTokenService('mobile-sync-service-test-secret-that-is-long-enough');
@@ -199,6 +204,7 @@ function buildBatch(
     operation.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(operation), keys.privateKey).toString('base64url');
     return {
         publicKey,
+        privateKey: keys.privateKey,
         tokenService,
         batch: {
             protocolVersion,
@@ -221,7 +227,12 @@ function record(input: unknown): Record<string, unknown> {
     return input as Record<string, unknown>;
 }
 
-function database(publicKey: string, options: { assigned?: boolean; failCreate?: boolean } = {}) {
+function database(publicKey: string, options: {
+    assigned?: boolean;
+    failCreate?: boolean;
+    originalOperation?: Record<string, unknown> | null;
+    correctionIntent?: boolean;
+} = {}) {
     const batches: StoredBatch[] = [];
     const operations: StoredOperation[] = [];
     const audit = vi.fn().mockResolvedValue({});
@@ -242,6 +253,7 @@ function database(publicKey: string, options: { assigned?: boolean; failCreate?:
         }),
     };
     const operationModel = {
+        findFirst: vi.fn().mockImplementation(async () => options.originalOperation ?? null),
         findMany: vi.fn(async (input: unknown) => {
             const where = record(record(input).where);
             const opIdFilter = record(where.opId).in;
@@ -262,6 +274,9 @@ function database(publicKey: string, options: { assigned?: boolean; failCreate?:
         mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: ids.device, publicKey, sessionId: ids.session, authzFingerprint: FINGERPRINT }) },
         mobileSyncBatch: batchModel,
         mobileSyncOperation: operationModel,
+        mobileSyncRecoveryReceipt: {
+            findFirst: vi.fn().mockResolvedValue(options.correctionIntent ? { id: 'correction-intent-id' } : null),
+        },
         activityLog: { create: audit },
     });
     db.$queryRaw = vi.fn(async (query: unknown) => {
@@ -372,6 +387,59 @@ function changesDatabase(options: {
 }
 
 describe('mobile durable-sync batch acceptance', () => {
+    it('accepts a signed successor only with exact terminal lineage and a prior correction intent', async () => {
+        const originalOperationId = '00000000-0000-4000-8000-000000000030';
+        const fixture = buildBatch();
+        const successor = fixture.batch.operations[0] as unknown as Record<string, unknown>;
+        successor.operationType = 'WORK_ORDER_START';
+        successor.entityType = 'WorkOrder';
+        successor.entityId = ids.workOrder;
+        successor.baseVersion = '4';
+        successor.correctionForOperationId = originalOperationId;
+        successor.payload = { expectedVersion: 4 };
+        successor.payloadHash = computeCanonicalPayloadHash(successor.payload as never);
+        successor.deviceSignature = '';
+        successor.deviceSignature = crypto.sign(
+            null,
+            mobileOperationSigningBytes(successor),
+            fixture.privateKey,
+        ).toString('base64url');
+        const original = {
+            id: 'original-row-id',
+            opId: originalOperationId,
+            operationType: 'WORK_ORDER_START',
+            entityType: 'WorkOrder',
+            entityId: ids.workOrder,
+            status: 'CONFLICT',
+            errorCode: 'MOBILE_VERSION_CONFLICT',
+        };
+        const state = database(fixture.publicKey, { originalOperation: original, correctionIntent: true });
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .resolves.toMatchObject({ replayed: false });
+        expect(state.operationModel.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ correctionForOperationId: originalOperationId }),
+        }));
+
+        const missingIntent = database(fixture.publicKey, { originalOperation: original, correctionIntent: false });
+        const denied = createMobileSyncService({
+            tenantDb: () => missingIntent.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(denied.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ code: 'MOBILE_CORRECTION_INTENT_REQUIRED' });
+        expect(missingIntent.batchModel.create).not.toHaveBeenCalled();
+        expect(missingIntent.operationModel.create).not.toHaveBeenCalled();
+    });
+
     it('locks live FULL account authority before any replay, device, lease, facility or ledger access', async () => {
         const fixture = buildBatch();
         const state = database(fixture.publicKey);

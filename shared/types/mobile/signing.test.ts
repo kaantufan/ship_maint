@@ -26,6 +26,13 @@ describe('mobile signing golden vectors', () => {
     );
   });
 
+  it('keeps correction lineage inside the canonical signed scope', () => {
+    expect(mobileOperationSigningText({
+      ...GOLDEN_OPERATION,
+      correctionForOperationId: '99999999-9999-4999-8999-999999999999',
+    })).toContain('"correctionForOperationId":"99999999-9999-4999-8999-999999999999"');
+  });
+
   it('encodes raw bytes as canonical unpadded base64url', () => {
     expect(bytesToUnpaddedBase64Url(Uint8Array.from([0xfb, 0xff, 0xef, 0x01]))).toBe('-__vAQ');
   });
