@@ -20,7 +20,7 @@ describe('localized formatters', () => {
     expect(formatLocalizedNumber(1234.5, locale)).toBe(expected);
   });
 
-  test.each([-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+  test.each([-1, -0, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
     'fails closed for the invalid number %s',
     (value) => expect(formatLocalizedNumber(value, 'en-US')).toBe(INVALID_LOCALIZED_VALUE),
   );
@@ -46,21 +46,22 @@ describe('localized formatters', () => {
   test.each([
     [0, '0 B'],
     [1023, '1,023 B'],
-    [1024, '1 KB'],
-    [1536, '1.5 KB'],
-    [10 * 1024 * 1024, '10 MB'],
+    [1024, '1 KiB'],
+    [1536, '1.5 KiB'],
+    [10 * 1024 * 1024, '10 MiB'],
+    [Number.MAX_SAFE_INTEGER, '8 PiB'],
   ] as const)('formats %d bytes at binary thresholds', (bytes, expected) => {
     expect(formatLocalizedFileSize(bytes, 'en-US')).toBe(expected);
   });
 
   test('localizes the numeric portion of file sizes for Turkish and Arabic', () => {
-    expect(formatLocalizedFileSize(1536, 'tr-TR')).toBe('1,5 KB');
+    expect(formatLocalizedFileSize(1536, 'tr-TR')).toBe('1,5 KiB');
     expect(formatLocalizedFileSize(1536, 'ar')).toBe(`${new Intl.NumberFormat('ar', {
       maximumFractionDigits: 1,
-    }).format(1.5)} KB`);
+    }).format(1.5)} KiB`);
   });
 
-  test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])(
+  test.each([-1, -0, Number.NaN, Number.POSITIVE_INFINITY])(
     'fails closed for invalid byte count %s',
     (value) => expect(formatLocalizedFileSize(value, 'en-US')).toBe(INVALID_LOCALIZED_VALUE),
   );

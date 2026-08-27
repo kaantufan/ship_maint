@@ -1,6 +1,6 @@
 export const INVALID_LOCALIZED_VALUE = '—';
 
-const FILE_SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+const FILE_SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
 const STRICT_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
 function isStrictInstant(value: string): boolean {
@@ -30,7 +30,9 @@ export function formatLocalizedNumber(
   locale: string,
   options?: Intl.NumberFormatOptions,
 ): string {
-  if (!Number.isFinite(value) || value < 0) return INVALID_LOCALIZED_VALUE;
+  if (!Number.isFinite(value) || value < 0 || Object.is(value, -0)) {
+    return INVALID_LOCALIZED_VALUE;
+  }
   try {
     return new Intl.NumberFormat(locale, options).format(value);
   } catch {
@@ -54,7 +56,9 @@ export function formatLocalizedDateTime(
 }
 
 export function formatLocalizedFileSize(bytes: number, locale: string): string {
-  if (!Number.isSafeInteger(bytes) || bytes < 0) return INVALID_LOCALIZED_VALUE;
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || Object.is(bytes, -0)) {
+    return INVALID_LOCALIZED_VALUE;
+  }
   let unitIndex = 0;
   let value = bytes;
   while (value >= 1024 && unitIndex < FILE_SIZE_UNITS.length - 1) {

@@ -1,13 +1,11 @@
-import { AccessibilityInfo, findNodeHandle, type Text } from 'react-native';
+import { AccessibilityInfo, type Text } from 'react-native';
 
 export type AccessibilityFocusTarget = Text | null | undefined;
 
 export function focusAccessibilityTarget(target: AccessibilityFocusTarget): boolean {
   if (!target) return false;
   try {
-    const node = findNodeHandle(target);
-    if (node === null) return false;
-    AccessibilityInfo.setAccessibilityFocus(node);
+    AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
     return true;
   } catch {
     return false;

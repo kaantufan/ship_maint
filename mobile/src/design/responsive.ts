@@ -64,6 +64,7 @@ export function resolveCaptureFrame(
   kind: 'photo' | 'qr',
 ): Readonly<{ width: number; height: number }> {
   assertViewport(metrics);
+  if (kind !== 'photo' && kind !== 'qr') throw new TypeError('Invalid capture kind');
   const { contentWidth } = resolveResponsiveLayout(metrics);
   const boundedFontScale = Math.min(Math.max(metrics.fontScale, 1), 2);
   const availableHeight = Math.floor(

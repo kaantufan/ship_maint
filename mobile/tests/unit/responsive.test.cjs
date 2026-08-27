@@ -80,4 +80,8 @@ test('rejects non-finite and non-positive viewport metrics', () => {
   assert.throws(() => resolveResponsiveLayout({ width: -1, height: 800, fontScale: 1 }), /viewport/i);
   assert.throws(() => resolveResponsiveLayout({ width: 360, height: NaN, fontScale: 1 }), /viewport/i);
   assert.throws(() => resolveCaptureFrame({ width: 360, height: 800, fontScale: 0 }, 'qr'), /viewport/i);
+  assert.throws(
+    () => resolveCaptureFrame({ width: 360, height: 800, fontScale: 1 }, 'video'),
+    /capture kind/i,
+  );
 });

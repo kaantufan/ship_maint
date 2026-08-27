@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '@/design/theme';
 
@@ -26,12 +27,32 @@ export function AccessibleStateMessage({
   tone,
 }: AccessibleStateMessageProps) {
   const { palette, tokens } = useAppTheme();
+  const spokenMessage = `${title}. ${message}`;
+  const lastSpokenMessage = useRef<string | null>(null);
   const accent = tone === 'critical'
     ? palette.critical
     : tone === 'warning' ? palette.warning : palette.action;
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || lastSpokenMessage.current === spokenMessage) return;
+    lastSpokenMessage.current = spokenMessage;
+    try {
+      if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === 'function') {
+        AccessibilityInfo.announceForAccessibilityWithOptions(spokenMessage, {
+          priority: announcement === 'assertive' ? 'high' : 'default',
+          queue: announcement === 'polite',
+        });
+      } else {
+        AccessibilityInfo.announceForAccessibility(spokenMessage);
+      }
+    } catch {
+      // The visual and semantic live-region state remains available if native announcement fails.
+    }
+  }, [announcement, spokenMessage]);
+
   return (
     <View
-      accessibilityLabel={`${title}. ${message}`}
+      accessibilityLabel={spokenMessage}
       accessibilityLiveRegion={announcement}
       accessibilityRole={announcement === 'assertive' ? 'alert' : 'summary'}
       accessible
@@ -40,8 +61,9 @@ export function AccessibleStateMessage({
     >
       <Text
         accessibilityElementsHidden
+        allowFontScaling={false}
         importantForAccessibility="no"
-        maxFontSizeMultiplier={tokens.type.maximumScale}
+        maxFontSizeMultiplier={1}
         style={[styles.icon, { borderColor: accent, color: accent }]}
         testID={`${testID}-icon`}
       >

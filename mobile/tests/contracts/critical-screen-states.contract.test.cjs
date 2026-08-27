@@ -24,7 +24,7 @@ test('accessibility primitive requires caller-localized copy and non-color seman
   assert.match(source, /accessibilityRole/);
   assert.match(source, /borderWidth:\s*2/);
   assert.match(source, /-icon/);
-  assert.doesNotMatch(source, /useTranslation|t\(/);
+  assert.doesNotMatch(source, /useTranslation|\bt\s*\(/);
 });
 
 test('responsive capture policy has explicit photo, QR, text-scale, and width bounds', () => {
@@ -34,4 +34,12 @@ test('responsive capture policy has explicit photo, QR, text-scale, and width bo
   assert.match(source, /fontScale/);
   assert.match(source, /contentMaximum/);
   assert.match(source, /resolveCaptureFrame/);
+  assert.match(source, /Invalid capture kind/);
+});
+
+test('formatters use bounded IEC byte units and reject negative zero', () => {
+  const source = read('src/presentation/localizedFormatters.ts');
+  assert.match(source, /'B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'/);
+  assert.match(source, /Object\.is\(value, -0\)/);
+  assert.match(source, /Object\.is\(bytes, -0\)/);
 });
