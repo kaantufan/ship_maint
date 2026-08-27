@@ -6,6 +6,13 @@ import { getTenantPrisma } from '../../config/tenantPrisma';
 import type { MobileAuthContext } from '../../services/mobileAuthService';
 import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
 import { createMobileFieldOperationsService } from '../../services/mobileFieldOperationsService';
+import {
+    addWorkOrderChecklistItem,
+    BusinessRuleError,
+    deleteWorkOrderChecklistItem,
+    toggleWorkOrderChecklistItem,
+} from '../../services/workOrderService';
+import { reviewMaintenanceRecordInTransaction } from '../../services/maintenanceService';
 import { buildUserAuthorizationVersion, USER_AUTHORIZATION_STATE_SELECT } from '../../utils/userAuthorizationVersion';
 import {
     deterministicHostileUuid,
@@ -225,6 +232,95 @@ integrationDescribe.sequential('mobile supervisor review receipts on real dispos
             data: { responseHash: 'f'.repeat(64) },
         })).rejects.toThrow();
         await expect(prisma.mobileWorkOrderReviewReceipt.delete({ where: { id: receipt.id } })).rejects.toThrow();
+
+        const executionActor = { id: userId, companyId: environment.companyId, role: UserRole.MANAGER };
+        for (const mutation of ['add', 'toggle', 'delete'] as const) {
+            const target = await seedPendingReview(`lock-order-${mutation}`);
+            const checklist = await prisma.workOrderChecklist.create({
+                data: {
+                    companyId: environment.companyId,
+                    workOrderId: target.workOrderId,
+                    description: `Disposable ${mutation} lock-order step`,
+                },
+            });
+            const command = {
+                ...exactCommand,
+                expectedVersion: target.version,
+                idempotencyKey: `review-${environment.runNonce}-lock-order-${mutation}`,
+            };
+            let markReviewReady!: () => void;
+            let releaseReview!: () => void;
+            const reviewReady = new Promise<void>((resolve) => { markReviewReady = resolve; });
+            const release = new Promise<void>((resolve) => { releaseReview = resolve; });
+            const interleavingService = createMobileFieldOperationsService({
+                tenantDb: getTenantPrisma,
+                reviewMaintenanceRecord: async (...args) => {
+                    markReviewReady();
+                    await release;
+                    return reviewMaintenanceRecordInTransaction(...args);
+                },
+            });
+            const reviewOutcome = interleavingService.commandWorkOrder(auth, target.workOrderId, command).then(
+                (value) => ({ status: 'fulfilled' as const, value }),
+                (reason: unknown) => ({ status: 'rejected' as const, reason }),
+            );
+            await reviewReady;
+            const executionPromise = mutation === 'add'
+                ? addWorkOrderChecklistItem(
+                    getTenantPrisma(environment.companyId),
+                    target.workOrderId,
+                    'Concurrent required step',
+                    executionActor,
+                )
+                : mutation === 'toggle'
+                    ? toggleWorkOrderChecklistItem(
+                        getTenantPrisma(environment.companyId),
+                        target.workOrderId,
+                        checklist.id,
+                        executionActor,
+                    )
+                    : deleteWorkOrderChecklistItem(
+                        getTenantPrisma(environment.companyId),
+                        target.workOrderId,
+                        checklist.id,
+                        executionActor,
+                    );
+            const executionOutcome = executionPromise.then(
+                (value) => ({ status: 'fulfilled' as const, value }),
+                (reason: unknown) => ({ status: 'rejected' as const, reason }),
+            );
+            const earlyExecution = await Promise.race([
+                executionOutcome.then(() => 'settled' as const),
+                new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 100)),
+            ]);
+            releaseReview();
+            const [reviewResult, executionResult] = await Promise.all([reviewOutcome, executionOutcome]);
+
+            expect(earlyExecution).toBe('pending');
+            expect(reviewResult.status).toBe('fulfilled');
+            expect(executionResult).toMatchObject({
+                status: 'rejected',
+                reason: expect.any(BusinessRuleError),
+            });
+            expect(String(executionResult.status === 'rejected' ? executionResult.reason : ''))
+                .not.toMatch(/40P01|P2034|MOBILE_INTERNAL_ERROR/);
+            expect(await prisma.mobileWorkOrderReviewReceipt.count({
+                where: {
+                    companyId: environment.companyId,
+                    workOrderId: target.workOrderId,
+                    idempotencyKey: command.idempotencyKey,
+                },
+            })).toBe(1);
+            expect(await prisma.activityLog.count({
+                where: {
+                    companyId: environment.companyId,
+                    facilityId: environment.facilityId,
+                    entityId: target.workOrderId,
+                    category: 'MOBILE_WORK_REVIEW',
+                    eventCode: 'MOBILE_WORK_ORDER_APPROVED',
+                },
+            })).toBe(1);
+        }
 
         await prisma.user.update({ where: { id: userId }, data: { role: UserRole.TECHNICIAN } });
         await expect(service.commandWorkOrder(auth, exact.workOrderId, exactCommand))

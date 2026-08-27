@@ -1107,6 +1107,27 @@ describe('mobile field request boundary', () => {
         },
     );
 
+    it('denies read-only review authority before device, advisory, idempotency or domain access', async () => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValueOnce(
+            new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only'),
+        );
+
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            command: 'APPROVE', expectedVersion: 7, idempotencyKey: 'review-read-only-0001',
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+
+        expect(db.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        expect(mocks.mobileWorkOrderReviewReceiptFindFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(mocks.reviewMaintenanceRecordMock).not.toHaveBeenCalled();
+        expect(mocks.mobileWorkOrderReviewReceiptCreate).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
     it('denies a manager after the exact facility assignment is revoked at the lock boundary', async () => {
         const { db, service, mocks } = serviceFixture();
         vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValue(fullAuthority(
@@ -1154,6 +1175,13 @@ describe('mobile field request boundary', () => {
         };
         mocks.mobileWorkOrderReviewReceiptFindFirst.mockResolvedValue({
             requestHash: computeCanonicalPayloadHash({ workOrderId: REQUEST_ID, ...command } as never),
+            facilityId: FACILITY_ID,
+            workOrderId: REQUEST_ID,
+            maintenanceRecordId: MAINTENANCE_RECORD_ID,
+            command: 'APPROVE',
+            reviewStatus: 'APPROVED',
+            expectedVersion: 7,
+            reviewedAt: DATABASE_NOW,
             response,
             responseHash: computeCanonicalPayloadHash(response as never),
         });
@@ -1167,6 +1195,8 @@ describe('mobile field request boundary', () => {
             queryText(query).includes('pg_advisory_xact_lock')
         ));
         expect(advisoryCall).toBeGreaterThanOrEqual(0);
+        expect(vi.mocked(assertMobileDomainMutationAllowed).mock.invocationCallOrder[0])
+            .toBeLessThan(vi.mocked(db.$queryRaw).mock.invocationCallOrder[advisoryCall]!);
         expect(vi.mocked(db.$queryRaw).mock.invocationCallOrder[advisoryCall])
             .toBeLessThan(mocks.mobileWorkOrderReviewReceiptFindFirst.mock.invocationCallOrder[0]!);
     });
@@ -1213,6 +1243,120 @@ describe('mobile field request boundary', () => {
             .rejects.toMatchObject({ statusCode: 500, code: 'MOBILE_WORK_REVIEW_RECEIPT_INVALID' });
         expect(mocks.reviewMaintenanceRecordMock).not.toHaveBeenCalled();
         expect(mocks.mobileWorkOrderReviewReceiptCreate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['facilityId', (receipt: Record<string, unknown>) => { receipt.facilityId = '66666666-6666-4666-8666-666666666666'; }],
+        ['workOrderId', (receipt: Record<string, unknown>) => { receipt.workOrderId = '66666666-6666-4666-8666-666666666666'; }],
+        ['maintenanceRecordId', (receipt: Record<string, unknown>) => { receipt.maintenanceRecordId = '66666666-6666-4666-8666-666666666666'; }],
+        ['command', (receipt: Record<string, unknown>) => { receipt.command = 'REQUEST_CORRECTION'; }],
+        ['reviewStatus', (receipt: Record<string, unknown>) => { receipt.reviewStatus = 'REJECTED'; }],
+        ['expectedVersion', (receipt: Record<string, unknown>) => { receipt.expectedVersion = 8; }],
+        ['reviewedAt', (receipt: Record<string, unknown>) => { receipt.reviewedAt = new Date('2026-08-12T10:00:01.000Z'); }],
+    ])('rejects a hash-valid review receipt with corrupt relational %s', async (_field, corrupt) => {
+        const { service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValue(fullAuthority(
+            DATABASE_NOW,
+            livePrincipal(UserRole.ADMIN),
+        ));
+        const command = {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            command: 'APPROVE' as const, expectedVersion: 7, idempotencyKey: 'review-corrupt-column-0001',
+        };
+        const response = {
+            review: {
+                workOrderId: REQUEST_ID,
+                recordId: MAINTENANCE_RECORD_ID,
+                command: 'APPROVE' as const,
+                status: 'APPROVED' as const,
+                expectedVersion: 7,
+                reviewedAt: DATABASE_NOW.toISOString(),
+            },
+            replayed: false,
+        };
+        const receipt: Record<string, unknown> = {
+            requestHash: computeCanonicalPayloadHash({ workOrderId: REQUEST_ID, ...command } as never),
+            facilityId: FACILITY_ID,
+            workOrderId: REQUEST_ID,
+            maintenanceRecordId: MAINTENANCE_RECORD_ID,
+            command: 'APPROVE',
+            reviewStatus: 'APPROVED',
+            expectedVersion: 7,
+            reviewedAt: DATABASE_NOW,
+            response,
+            responseHash: computeCanonicalPayloadHash(response as never),
+        };
+        corrupt(receipt);
+        mocks.mobileWorkOrderReviewReceiptFindFirst.mockResolvedValue(receipt);
+
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
+            .rejects.toMatchObject({ statusCode: 500, code: 'MOBILE_WORK_REVIEW_RECEIPT_INVALID' });
+        expect(mocks.reviewMaintenanceRecordMock).not.toHaveBeenCalled();
+        expect(mocks.mobileWorkOrderReviewReceiptCreate).not.toHaveBeenCalled();
+        expect(mocks.transactionDb.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['persisted replay flag', 500, 'MOBILE_WORK_REVIEW_RECEIPT_INVALID', (receipt: Record<string, unknown>) => {
+            const response = { ...(receipt.response as Record<string, unknown>), replayed: true };
+            receipt.response = response;
+            receipt.responseHash = computeCanonicalPayloadHash(response as never);
+        }],
+        ['response hash', 500, 'MOBILE_WORK_REVIEW_RECEIPT_INVALID', (receipt: Record<string, unknown>) => {
+            receipt.responseHash = 'f'.repeat(64);
+        }],
+        ['idempotency key body', 409, 'IDEMPOTENCY_MISMATCH', (receipt: Record<string, unknown>) => {
+            receipt.requestHash = computeCanonicalPayloadHash({
+                workOrderId: REQUEST_ID,
+                protocolVersion: 2,
+                schemaVersion: 1,
+                facilityId: FACILITY_ID,
+                command: 'APPROVE',
+                expectedVersion: 8,
+                idempotencyKey: 'review-integrity-boundary-0001',
+            } as never);
+        }],
+    ])('rejects corrupt review receipt %s without effects', async (_scenario, statusCode, code, corrupt) => {
+        const { service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValue(fullAuthority(
+            DATABASE_NOW,
+            livePrincipal(UserRole.ADMIN),
+        ));
+        const command = {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            command: 'APPROVE' as const, expectedVersion: 7, idempotencyKey: 'review-integrity-boundary-0001',
+        };
+        const response = {
+            review: {
+                workOrderId: REQUEST_ID,
+                recordId: MAINTENANCE_RECORD_ID,
+                command: 'APPROVE' as const,
+                status: 'APPROVED' as const,
+                expectedVersion: 7,
+                reviewedAt: DATABASE_NOW.toISOString(),
+            },
+            replayed: false,
+        };
+        const receipt: Record<string, unknown> = {
+            requestHash: computeCanonicalPayloadHash({ workOrderId: REQUEST_ID, ...command } as never),
+            facilityId: FACILITY_ID,
+            workOrderId: REQUEST_ID,
+            maintenanceRecordId: MAINTENANCE_RECORD_ID,
+            command: 'APPROVE',
+            reviewStatus: 'APPROVED',
+            expectedVersion: 7,
+            reviewedAt: DATABASE_NOW,
+            response,
+            responseHash: computeCanonicalPayloadHash(response as never),
+        };
+        corrupt(receipt);
+        mocks.mobileWorkOrderReviewReceiptFindFirst.mockResolvedValue(receipt);
+
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
+            .rejects.toMatchObject({ statusCode, code });
+        expect(mocks.reviewMaintenanceRecordMock).not.toHaveBeenCalled();
+        expect(mocks.mobileWorkOrderReviewReceiptCreate).not.toHaveBeenCalled();
+        expect(mocks.transactionDb.activityLog.create).not.toHaveBeenCalled();
     });
 
     it.each([

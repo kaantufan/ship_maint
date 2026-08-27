@@ -849,16 +849,40 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                         deviceId: currentAuth.device.id,
                         idempotencyKey: command.idempotencyKey,
                     },
-                    select: { requestHash: true, responseHash: true, response: true },
+                    select: {
+                        requestHash: true,
+                        responseHash: true,
+                        response: true,
+                        facilityId: true,
+                        workOrderId: true,
+                        maintenanceRecordId: true,
+                        command: true,
+                        reviewStatus: true,
+                        expectedVersion: true,
+                        reviewedAt: true,
+                    },
                 });
                 if (receipt) {
                     if (receipt.requestHash !== requestHash) {
                         throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Review idempotency key was already used with different content');
                     }
                     const replay = MobileWorkOrderCommandResponseSchema.safeParse(receipt.response);
+                    const expectedReviewStatus = command.command === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+                    const receiptReviewedAt = asIso(receipt.reviewedAt);
                     if (!replay.success
                         || !('review' in replay.data)
                         || replay.data.replayed !== false
+                        || receipt.facilityId !== command.facilityId
+                        || receipt.workOrderId !== workOrderId
+                        || receipt.maintenanceRecordId !== replay.data.review.recordId
+                        || receipt.command !== command.command
+                        || receipt.command !== replay.data.review.command
+                        || receipt.reviewStatus !== expectedReviewStatus
+                        || receipt.reviewStatus !== replay.data.review.status
+                        || receipt.expectedVersion !== command.expectedVersion
+                        || receipt.expectedVersion !== replay.data.review.expectedVersion
+                        || !receiptReviewedAt
+                        || receiptReviewedAt !== replay.data.review.reviewedAt
                         || replay.data.review.workOrderId !== workOrderId
                         || replay.data.review.command !== command.command
                         || replay.data.review.expectedVersion !== command.expectedVersion

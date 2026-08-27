@@ -21,7 +21,7 @@ import {
     CompleteWorkOrderInput,
     addWorkOrderChecklistItem,
 } from './workOrderService';
-import { buildWorkOrder } from '../__tests__/helpers/factories';
+import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
 
 // Mock logger
@@ -34,7 +34,19 @@ vi.mock('../utils/notifications', () => ({
     createNotification: vi.fn().mockResolvedValue(undefined),
 }));
 
+function buildWorkOrder(overrides: Record<string, any> = {}) {
+    return { ...buildWorkOrderFixture(overrides), deletedAt: null };
+}
+
 // ─── Helper: create a mock db ─────────────────────────────────────────
+
+function queryText(query: unknown): string {
+    if (Array.isArray(query) && 'raw' in query) return query.join(' ');
+    if (query && typeof query === 'object' && 'strings' in query) {
+        return String((query as { strings?: readonly string[] }).strings?.join(' '));
+    }
+    return String(query);
+}
 
 function createMockDb() {
     const db: any = {
@@ -88,6 +100,27 @@ function createMockDb() {
         $queryRaw: vi.fn().mockResolvedValue([]),
         $transaction: vi.fn().mockImplementation(async (fn: any) => fn(db)),
     };
+    db.$queryRaw.mockImplementation(async (query: unknown, ...values: unknown[]) => {
+        const sql = queryText(query);
+        if (sql.includes('pg_advisory_xact_lock')) return [{ lock: '1' }];
+        if (sql.includes('FROM "users"')) return [{ id: values[0] }];
+        if (sql.includes('FROM "facilities"')) return [{ id: values[0] }];
+        if (sql.includes('FROM "facility_assignments"')) return [{ id: 'assignment-lock' }];
+        if (sql.includes('FROM "work_orders"')) {
+            const latestRead = db.workOrder.findFirst.mock.results.at(-1)?.value;
+            const row = latestRead ? await latestRead : null;
+            return row ? [{
+                id: values[0],
+                companyId: values[1],
+                facilityId: row.facilityId ?? null,
+                deletedAt: row.deletedAt ?? null,
+                version: row.version,
+                status: row.status,
+                assignedToId: row.assignedToId ?? null,
+            }] : [];
+        }
+        return [];
+    });
     return db;
 }
 
@@ -795,6 +828,7 @@ describe('completeWorkOrder', () => {
         db.workOrder.findFirst
             .mockResolvedValueOnce(existing)
             .mockResolvedValueOnce({ ...existing, checklist: [] })
+            .mockResolvedValueOnce({ ...existing, checklist: [] })
             .mockResolvedValueOnce({ ...existing, status: 'COMPLETED', actualHours: 6, version: 3 });
 
         const result = await completeWorkOrder(
@@ -899,6 +933,7 @@ describe('completeWorkOrder', () => {
     it('reports a stale concurrent completion as an optimistic lock conflict', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: null });
         db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
             .mockResolvedValueOnce(existing)
             .mockResolvedValueOnce({ ...existing, status: 'COMPLETED', version: 2, checklist: [] });
 
