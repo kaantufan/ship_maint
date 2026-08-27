@@ -1193,10 +1193,12 @@ type NativeBatchEvidence = {
     completedAt: Date | null;
 };
 
+type NativeRunScenarioExpectation = NativeScenarioExpectation & { deviceId: string };
+
 export function assertExactNativeBatchEvidence(
     operations: NativeBatchOperationEvidence[],
     batches: NativeBatchEvidence[],
-    expectation: NativeScenarioExpectation,
+    expectation: NativeRunScenarioExpectation,
 ): void {
     const expectedOperations = canonicalNativeSet(expectation.operationSet, (value) => ({
         entityId: value.entityId,
@@ -1221,7 +1223,7 @@ export function assertExactNativeBatchEvidence(
             || operation.companyId !== expectation.companyId
             || operation.facilityId !== expectation.facilityId
             || operation.userId !== expectation.principalId
-            || !UUID_PATTERN.test(operation.deviceId)
+            || operation.deviceId !== expectation.deviceId
             || !batchIds.has(operation.batchId)
             || !SHA256_PATTERN.test(operation.payloadHash)
             || operation.payloadHash === '0'.repeat(64)
@@ -1234,9 +1236,13 @@ export function assertExactNativeBatchEvidence(
                 || batch.companyId !== expectation.companyId
                 || batch.facilityId !== expectation.facilityId
                 || batch.userId !== expectation.principalId
-                || !UUID_PATTERN.test(batch.deviceId)
+                || batch.deviceId !== expectation.deviceId
                 || batch.protocolVersion !== 2
                 || batch.schemaVersion !== 1
+                // This persisted value attests the full wire batch accepted by
+                // mobileSyncService. It cannot be independently reconstructed
+                // here because lease tokens and device signatures are purposely
+                // not stored; operation payload hashes remain recomputed above.
                 || !SHA256_PATTERN.test(batch.payloadHash)
                 || batch.payloadHash === '0'.repeat(64)
                 || batch.status !== 'COMPLETED'
@@ -1255,6 +1261,7 @@ export function assertExactNativeBatchEvidence(
 type NativeApprovalScenario = {
     companyId?: string;
     principalId?: string;
+    deviceId?: string;
     facilityId?: string;
     workOrderId?: string;
     maintenanceRecordId?: string;
@@ -1314,7 +1321,7 @@ export function assertExactNativeReviewReceiptEvidence(
     } : null;
     if (receipts.length !== 1 || !receipt || !response || !request
         || !UUID_PATTERN.test(receipt.id)
-        || !UUID_PATTERN.test(receipt.deviceId)
+        || receipt.deviceId !== scenario.deviceId
         || !UUID_PATTERN.test(receipt.idempotencyKey)
         || receipt.companyId !== scenario.companyId
         || receipt.facilityId !== scenario.facilityId
@@ -1438,7 +1445,6 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             acceptedAt: { gte: startedAt },
         },
     });
-    assertExactNativeBatchEvidence(operations, batches, expectation);
     const [recoveryReceipts, reviewReceipts] = await Promise.all([
         prisma.mobileSyncRecoveryReceipt.findMany({
             where: {
@@ -1460,6 +1466,35 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             },
         }),
     ]);
+    const observedDeviceIds = new Set([
+        ...operations.map(({ deviceId }) => deviceId),
+        ...batches.map(({ deviceId }) => deviceId),
+        ...reviewReceipts.map(({ deviceId }) => deviceId),
+    ]);
+    const expectedPlatform = process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'IOS_SIMULATOR'
+        ? 'IOS'
+        : process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'ANDROID_EMULATOR'
+            ? 'ANDROID'
+            : null;
+    const observedDeviceId = observedDeviceIds.size === 1 ? [...observedDeviceIds][0] : null;
+    const runDevice = observedDeviceId ? await prisma.mobileDevice.findFirst({
+        where: {
+            id: observedDeviceId,
+            companyId: config.companyId,
+            userId: expectation.principalId,
+            createdAt: { gte: startedAt },
+        },
+        select: { id: true, platform: true, isActive: true, revokedAt: true },
+    }) : null;
+    if (!expectedPlatform || !runDevice || runDevice.platform !== expectedPlatform
+        || runDevice.isActive !== true || runDevice.revokedAt !== null) {
+        throw new Error('Native run device identity is not exact');
+    }
+    const runExpectation: NativeRunScenarioExpectation = {
+        ...expectation,
+        deviceId: runDevice.id,
+    };
+    assertExactNativeBatchEvidence(operations, batches, runExpectation);
     assertNativeScenarioEvidence(
         operations.map(({ entityId, operationType, status, errorCode }) => ({ entityId, operationType, status, errorCode })),
         recoveryReceipts,
@@ -1485,7 +1520,10 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         }
         if (scenarioName === 'approval') {
             const approval = fixture.scenarios?.approval;
-            assertExactNativeReviewReceiptEvidence(reviewReceipts, approval ?? {});
+            assertExactNativeReviewReceiptEvidence(reviewReceipts, {
+                ...(approval ?? {}),
+                deviceId: runExpectation.deviceId,
+            });
             const reviewed = approval?.workOrderId && approval.maintenanceRecordId
                 ? await prisma.workOrder.findFirst({
                     where: {

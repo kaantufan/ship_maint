@@ -783,7 +783,7 @@ describe('mobile durable-sync batch acceptance', () => {
         expect(state.batches[0]?.protocolVersion).toBe(1);
     });
 
-    it('writes a complete signed ledger atomically and returns the original receipt on retry', async () => {
+    it('stores the full accepted wire-batch hash and exact operation order before replay', async () => {
         const fixture = buildBatch();
         const state = database(fixture.publicKey);
         const wakeBatch = vi.fn().mockResolvedValue(undefined);
@@ -803,6 +803,8 @@ describe('mobile durable-sync batch acceptance', () => {
         expect(retried.operations[0].receiptId).toBe(first.operations[0].receiptId);
         expect(state.batches).toHaveLength(1);
         expect(state.operations).toHaveLength(1);
+        expect(state.batches[0]?.payloadHash).toBe(computeCanonicalPayloadHash(fixture.batch as never));
+        expect(state.batches[0]?.operationOrder).toEqual(fixture.batch.operations.map(({ opId }) => opId));
         expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ eventCode: 'MOBILE_SYNC_BATCH_ACCEPTED', companyId: ids.company, facilityId: ids.facility }),
         }));

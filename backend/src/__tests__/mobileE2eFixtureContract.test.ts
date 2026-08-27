@@ -451,6 +451,7 @@ describe('mobile E2E fixture environment contract', () => {
         const expectation = {
             companyId: '00000000-0000-4000-8000-000000000001',
             principalId: '00000000-0000-4000-8000-000000000002',
+            deviceId: '00000000-0000-4000-8000-000000000013',
             facilityId: '00000000-0000-4000-8000-000000000003',
             workOrderId: '00000000-0000-4000-8000-000000000004',
             assetId: '00000000-0000-4000-8000-000000000005',
@@ -470,7 +471,7 @@ describe('mobile E2E fixture environment contract', () => {
             companyId: expectation.companyId,
             facilityId: expectation.facilityId,
             userId: expectation.principalId,
-            deviceId: '00000000-0000-4000-8000-000000000013',
+            deviceId: expectation.deviceId,
             idempotencyKey: '00000000-0000-4000-8000-000000000014',
             payload,
             payloadHash: computeCanonicalPayloadHash(payload as CanonicalJsonValue),
@@ -520,6 +521,11 @@ describe('mobile E2E fixture environment contract', () => {
             { ...batch, completedAt: null },
         ]) expect(() => assertFixtureNativeBatchEvidence([operation], [changed], expectation)).toThrow(/batch evidence/);
         expect(() => assertFixtureNativeBatchEvidence(
+            [{ ...operation, deviceId: crypto.randomUUID() }],
+            [{ ...batch, deviceId: crypto.randomUUID() }],
+            expectation,
+        )).toThrow(/batch evidence/);
+        expect(() => assertFixtureNativeBatchEvidence(
             [operation], [batch, { ...batch, id: crypto.randomUUID(), operationOrder: [] }], expectation,
         )).toThrow(/batch evidence/);
     });
@@ -529,6 +535,7 @@ describe('mobile E2E fixture environment contract', () => {
         const approval = {
             companyId: '00000000-0000-4000-8000-000000000001',
             principalId: '00000000-0000-4000-8000-000000000002',
+            deviceId: '00000000-0000-4000-8000-000000000011',
             facilityId: '00000000-0000-4000-8000-000000000003',
             workOrderId: '00000000-0000-4000-8000-000000000004',
             maintenanceRecordId: '00000000-0000-4000-8000-000000000005',
@@ -544,7 +551,7 @@ describe('mobile E2E fixture environment contract', () => {
             workOrderId: approval.workOrderId,
             maintenanceRecordId: approval.maintenanceRecordId,
             userId: approval.principalId,
-            deviceId: '00000000-0000-4000-8000-000000000011',
+            deviceId: approval.deviceId,
             idempotencyKey: '00000000-0000-4000-8000-000000000012',
             command: 'APPROVE',
             reviewStatus: 'APPROVED',
@@ -586,6 +593,7 @@ describe('mobile E2E fixture environment contract', () => {
             { ...receipt, companyId: crypto.randomUUID() },
             { ...receipt, facilityId: crypto.randomUUID() },
             { ...receipt, userId: crypto.randomUUID() },
+            { ...receipt, deviceId: crypto.randomUUID() },
             { ...receipt, response: { ...receipt.response, replayed: true } },
         ];
         for (const candidate of hostile) {
