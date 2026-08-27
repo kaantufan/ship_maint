@@ -27,6 +27,13 @@ test('accessibility primitive requires caller-localized copy and non-color seman
   assert.doesNotMatch(source, /useTranslation|\bt\s*\(/);
 });
 
+test('focus dispatch helpers never expose a false native-delivery success contract', () => {
+  const source = read('src/accessibility/focus.ts');
+  assert.match(source, /sendAccessibilityEvent\(target, 'focus'\)/);
+  assert.doesNotMatch(source, /\):\s*boolean|return\s+(?:true|false)/);
+  assert.doesNotMatch(source, /setAccessibilityFocus|findNodeHandle/);
+});
+
 test('responsive capture policy has explicit photo, QR, text-scale, and width bounds', () => {
   const source = read('src/design/responsive.ts');
   assert.match(source, /photoMaximumWidth/);

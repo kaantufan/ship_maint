@@ -72,27 +72,27 @@ test('uses visible icon, border, title, and message so meaning is not color-only
   });
 });
 
-test('uses the RN 0.86 host-ref focus event on Android and reports delivery truthfully', () => {
+test('dispatches the RN 0.86 host-ref focus event without claiming native delivery', () => {
   (Platform as { OS: string }).OS = 'android';
   const target = {} as Text;
-  expect(focusAccessibilityTarget(target)).toBe(true);
+  expect(focusAccessibilityTarget(target)).toBeUndefined();
   expect(mockSendAccessibilityEvent).toHaveBeenCalledWith(target, 'focus');
 
-  expect(focusAccessibilityTarget(null)).toBe(false);
+  expect(focusAccessibilityTarget(null)).toBeUndefined();
   expect(mockSendAccessibilityEvent).toHaveBeenCalledTimes(1);
 
   mockSendAccessibilityEvent.mockImplementationOnce(() => { throw new Error('unmounted'); });
-  expect(focusAccessibilityTarget(target)).toBe(false);
+  expect(() => focusAccessibilityTarget(target)).not.toThrow();
   expect(mockSendAccessibilityEvent).toHaveBeenCalledTimes(2);
 });
 
-test('focuses only the first target whose native focus event is accepted', () => {
+test('dispatches only to the first non-null target without interpreting void as success', () => {
   const first = {} as Text;
   const second = {} as Text;
   mockSendAccessibilityEvent.mockImplementationOnce(() => { throw new Error('detached'); });
-  expect(focusFirstAccessibilityTarget([first, second])).toBe(true);
-  expect(mockSendAccessibilityEvent).toHaveBeenNthCalledWith(1, first, 'focus');
-  expect(mockSendAccessibilityEvent).toHaveBeenNthCalledWith(2, second, 'focus');
+  expect(focusFirstAccessibilityTarget([null, first, second])).toBeUndefined();
+  expect(mockSendAccessibilityEvent).toHaveBeenCalledTimes(1);
+  expect(mockSendAccessibilityEvent).toHaveBeenCalledWith(first, 'focus');
 });
 
 test('announces each changed iOS message once and ignores identical rerenders', async () => {

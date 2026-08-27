@@ -2,21 +2,21 @@ import { AccessibilityInfo, type Text } from 'react-native';
 
 export type AccessibilityFocusTarget = Text | null | undefined;
 
-export function focusAccessibilityTarget(target: AccessibilityFocusTarget): boolean {
-  if (!target) return false;
+export function focusAccessibilityTarget(target: AccessibilityFocusTarget): void {
+  if (!target) return;
   try {
     AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-    return true;
   } catch {
-    return false;
+    // A detached host ref is non-fatal; RN does not expose native delivery acknowledgement.
   }
 }
 
 export function focusFirstAccessibilityTarget(
   targets: readonly AccessibilityFocusTarget[],
-): boolean {
+): void {
   for (const target of targets) {
-    if (focusAccessibilityTarget(target)) return true;
+    if (!target) continue;
+    focusAccessibilityTarget(target);
+    return;
   }
-  return false;
 }
