@@ -341,6 +341,40 @@ describe('mobile API schema boundary', () => {
     expect(() => parseMobileMeResponse({ ...value, facilities: [] })).toThrow(MobileProtocolError);
   });
 
+  it('strictly lists current-principal devices and parses exact revoke receipts', async () => {
+    const currentDevice = {
+      deviceId: '00000000-0000-4000-8000-000000000005',
+      deviceName: 'Bridge iPhone',
+      platform: 'IOS',
+      osVersion: '18.0',
+      appVersion: '2.0.0',
+      registeredAt: '2026-08-20T10:00:00.000Z',
+      lastSeenAt: '2026-08-27T10:00:00.000Z',
+      isCurrent: true,
+      status: 'ACTIVE',
+    };
+    const fetcher = jest.fn()
+      .mockResolvedValueOnce(mobileResponse({ devices: [currentDevice] }))
+      .mockResolvedValueOnce(mobileResponse({ revoked: true }));
+    const session = {
+      currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn(),
+    };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+
+    await expect(client.listDevices()).resolves.toEqual({ devices: [currentDevice] });
+    await expect(client.revokeDevice(currentDevice.deviceId)).resolves.toEqual({ revoked: true });
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['https://api.neryth.test/api/v1/mobile/devices', 'GET'],
+      [`https://api.neryth.test/api/v1/mobile/devices/${currentDevice.deviceId}`, 'DELETE'],
+    ]);
+
+    const malformed = new MobileApiClient(
+      'https://api.neryth.test', session as never,
+      jest.fn(async () => mobileResponse({ devices: [{ ...currentDevice, publicKey: 'secret' }] })) as typeof fetch,
+    );
+    await expect(malformed.listDevices()).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
   it('keeps the strict legacy bootstrap parser as a separate compatibility boundary', () => {
     const lease = {
       protocolVersion: 2, schemaVersion: 1,

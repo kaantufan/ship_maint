@@ -32,6 +32,7 @@ import {
 import { MobilePublicAuthGateway } from '@/runtime/authGateway';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
+import { TrustedClock } from '@/sync/trustedClock';
 
 jest.mock('@/evidence', () => {
   const actual = jest.requireActual('@/evidence');
@@ -368,6 +369,8 @@ function dependencies(input: {
       }) as never,
       platform: 'IOS' as const,
       deviceName: 'Test iPhone',
+      wallNow: () => Date.parse('2026-08-05T00:00:00.000Z'),
+      monotonicNow: () => 1_000,
     },
   };
 }
@@ -513,6 +516,23 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       this.authorizationPrincipal = JSON.parse(params[4]);
       this.authorizationRevision = params[8];
       this.authorizationMode = params[7];
+    }
+    if (sql.includes('INSERT INTO offline_lease')) {
+      const persistedLease = {
+        protocolVersion: this.authorizationPrincipal.protocolVersion,
+        schemaVersion: this.authorizationPrincipal.schemaVersion,
+        leaseId: params[0],
+        companyId: params[1],
+        principalId: params[2],
+        facilityId: params[3],
+        deviceId: params[4],
+        authzVersion: params[5],
+        issuedAt: params[6],
+        expiresAt: params[7],
+        allowedOperationTypes: JSON.parse(params[9]),
+      } as typeof bootstrap.leases[0]['lease'];
+      this.leaseFixture = persistedLease;
+      this.leaseFixtures.set(persistedLease.facilityId, persistedLease);
     }
     if (this.facilitySelectionFail && sql.includes('facility_selection')) {
       throw new Error('SIMULATED_FACILITY_SELECTION_CAS_FAILURE');
@@ -881,7 +901,12 @@ function armScopedLogoutRuntime(runtime: ProductionMobileRuntime) {
   const clearQueryScope = jest.fn(async () => undefined);
   const lock = jest.fn(async () => undefined);
   Object.assign(runtime as unknown as Record<string, unknown>, {
-    snapshot: readySnapshot(runtime, { principal: me.principal }),
+    snapshot: readySnapshot(runtime, {
+      principal: me.principal,
+      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      leaseState: 'VALID',
+      leaseExpiresAt: bootstrap.leases[0]!.lease.expiresAt,
+    }),
     vault: {
       database,
       databaseName: 'neryth-logout.db',
@@ -890,7 +915,20 @@ function armScopedLogoutRuntime(runtime: ProductionMobileRuntime) {
       lock,
     },
     bootstrap,
+    loginDeviceId: ids.deviceId,
+    authorization: {
+      principal: bootstrap.principal,
+      lease: bootstrap.leases[0]!.lease,
+      leaseToken: 'signed-lease',
+      deviceId: ids.deviceId,
+      clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
+      killSwitches: bootstrap.killSwitches,
+    },
     session: {
+      currentState: () => 'AUTHENTICATED',
+      currentAccessToken: () => 'mobile-access-token',
+      currentAccountAccess: () => fullAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
       captureGeneration: () => 1,
       isGenerationCurrent: () => true,
       logoutIfGeneration: jest.fn(async () => true),
@@ -932,6 +970,7 @@ function armEvidenceRuntime(
     vault,
     api: {},
     bootstrap,
+    loginDeviceId: ids.deviceId,
     session: {
       currentAccountAccess: () => fullAccess,
       currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
@@ -941,7 +980,7 @@ function armEvidenceRuntime(
       lease: bootstrap.leases[0]!.lease,
       deviceId: ids.deviceId,
       leaseToken: 'signed-lease',
-      clock: { permits: () => true },
+      clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
     },
     signer: { destroy: jest.fn() },
   });
@@ -1004,13 +1043,14 @@ async function armWorkSelectionRuntime(
     }),
     vault,
     bootstrap,
+    loginDeviceId: ids.deviceId,
     session,
     authorization: {
       principal: bootstrap.principal,
       lease: bootstrap.leases[0]!.lease,
       deviceId: ids.deviceId,
       leaseToken: 'signed-lease',
-      clock: { permits: () => true },
+      clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
     },
   });
   return { session, vault, workItems };
@@ -1088,6 +1128,7 @@ const multiFacilityBootstrap = {
 function armFacilitySwitchRuntime(input: {
   database?: RuntimeEvidenceDatabase;
   queryCleaner?: () => Promise<void>;
+  refreshLease?: jest.Mock;
 } = {}) {
   const database = input.database ?? new RuntimeEvidenceDatabase();
   database.authorizationFixture = true;
@@ -1115,9 +1156,12 @@ function armFacilitySwitchRuntime(input: {
   const authoritativeBootstrap = jest.fn<Promise<MobileBootstrapV2Response>, []>(async () => bootstrap);
   const runtime = new ProductionMobileRuntime({
     ...runtimeDependencies,
+    wallNow: () => Date.parse('2026-08-05T00:00:00.000Z'),
+    monotonicNow: () => 1_000,
     createApi: () => ({
       me: authoritativeMe,
       bootstrap: authoritativeBootstrap,
+      ...(input.refreshLease ? { refreshLease: input.refreshLease } : {}),
       myWork: async (_facilityId: string, cursor: string | null) => ({
         protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
       }),
@@ -1159,7 +1203,7 @@ function armFacilitySwitchRuntime(input: {
       lease: bootstrap.leases[0]!.lease,
       leaseToken: 'signed-lease',
       deviceId: ids.deviceId,
-      clock: { permits: () => true },
+      clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
       killSwitches: bootstrap.killSwitches,
     },
     signer,
@@ -2423,6 +2467,9 @@ describe('production mobile runtime cold start', () => {
       if (path === '/api/v1/mobile/bootstrap') {
         return mobileResponse(authorization === 'Bearer access-refreshed' ? refreshedBootstrap : bootstrap);
       }
+      if (path === '/api/v1/mobile/offline-lease/refresh') {
+        return mobileResponse(refreshedBootstrap.leases[0]);
+      }
       if (path === '/api/v1/mobile/field/my-work') {
         return mobileResponse({ protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: null, changes: [] });
       }
@@ -2461,6 +2508,8 @@ describe('production mobile runtime cold start', () => {
       createApi: (session) => new MobileApiClient('https://api.neryth.test', session, fetcher as typeof fetch),
       platform: 'IOS',
       deviceName: 'Test iPhone',
+      wallNow: () => Date.parse('2026-08-05T00:00:00.000Z'),
+      monotonicNow: () => 1_000,
     });
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     await runtime.start();
@@ -4706,7 +4755,8 @@ describe('production mobile runtime cold start', () => {
     await runtime.resumeOnline();
 
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_DEVICE_NOT_AUTHORIZED',
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
+      leaseState: 'REVOKED', writeAuthority: 'FROZEN',
     });
     expect(database.runs.some(({ sql }) => sql.includes("sync_state='FROZEN'"))).toBe(true);
   });
@@ -4782,7 +4832,7 @@ describe('production mobile runtime cold start', () => {
         lease: bootstrap.leases[0]!.lease,
         leaseToken: 'signed-lease',
         deviceId: ids.deviceId,
-        clock: { permits: () => true },
+        clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
         killSwitches: bootstrap.killSwitches,
       } : null,
     });
@@ -5382,7 +5432,7 @@ describe('production mobile runtime cold start', () => {
           lease: bootstrap.leases[0]!.lease,
           leaseToken: 'signed-lease',
           deviceId: ids.deviceId,
-          clock: { permits: () => true },
+          clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
         },
         signer: { destroy: jest.fn() },
         session,
@@ -5468,7 +5518,7 @@ describe('production mobile runtime cold start', () => {
           lease: bootstrap.leases[0]!.lease,
           leaseToken: 'signed-lease',
           deviceId: ids.deviceId,
-          clock: { permits: () => true },
+          clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
         },
         signer: { destroy: jest.fn() },
         session,
@@ -6446,5 +6496,471 @@ describe('production mobile runtime cold start', () => {
     expect((armed.runtime as unknown as { authorityRefreshRequired: unknown }).authorityRefreshRequired).toBeNull();
     expect(armed.runtime.getSnapshot().writeAuthority).toBe('FULL');
     signerLoad.mockRestore();
+  });
+});
+
+describe('production device and lease lifecycle', () => {
+  const currentDevice = {
+    deviceId: ids.deviceId,
+    deviceName: 'Bridge iPhone',
+    platform: 'IOS' as const,
+    osVersion: '18.0',
+    appVersion: '2.0.0',
+    registeredAt: '2026-08-20T10:00:00.000Z',
+    lastSeenAt: '2026-08-27T10:00:00.000Z',
+    isCurrent: true,
+    status: 'ACTIVE' as const,
+  };
+  const otherDevice = {
+    ...currentDevice,
+    deviceId: '00000000-0000-4000-8000-000000000099',
+    deviceName: 'Engine Room iPad',
+    isCurrent: false,
+  };
+
+  it('freezes an expired or ambiguous lease synchronously on foreground before any write', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const createRequest = jest.fn();
+    const expiredAt = Date.parse(bootstrap.leases[0]!.lease.expiresAt);
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      api: { createRequest },
+      authorization: {
+        principal: bootstrap.principal,
+        lease: bootstrap.leases[0]!.lease,
+        leaseToken: 'signed-lease',
+        deviceId: ids.deviceId,
+        clock: new TrustedClock(expiredAt, 1_000, () => 1_000, () => expiredAt),
+        killSwitches: bootstrap.killSwitches,
+      },
+    });
+
+    armed.runtime.setForeground(false);
+    armed.runtime.setForeground(true);
+
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      leaseState: 'EXPIRED', writeAuthority: 'FROZEN',
+    });
+    await expect(armed.runtime.field.createRequest({} as never))
+      .rejects.toThrow('MOBILE_WRITE_AUTHORITY_REQUIRED');
+    expect(createRequest).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the exact active-facility lease with authority on reconnect before FULL returns', async () => {
+    const refreshedLease = {
+      ...bootstrap.leases[0]!,
+      lease: {
+        ...bootstrap.leases[0]!.lease,
+        leaseId: '00000000-0000-4000-8000-000000000088',
+        expiresAt: '2026-08-13T00:00:00.000Z',
+      },
+    };
+    const refreshLease = jest.fn(async () => refreshedLease);
+    const armed = armFacilitySwitchRuntime({ refreshLease });
+    const loadedSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+
+    armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    await armed.runtime.resumeOnline();
+
+    expect(refreshLease).toHaveBeenCalledTimes(1);
+    expect(refreshLease).toHaveBeenCalledWith(ids.facilityId);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      leaseState: 'VALID',
+      leaseExpiresAt: refreshedLease.lease.expiresAt,
+      writeAuthority: 'FULL',
+    });
+    signerLoad.mockRestore();
+  });
+
+  it('lists strict current-principal devices and same-flights a remote revoke through refresh', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const listDevices = jest.fn()
+      .mockResolvedValueOnce({ devices: [currentDevice, otherDevice] })
+      .mockResolvedValueOnce({ devices: [currentDevice] });
+    let release!: () => void;
+    const revokeDevice = jest.fn(() => new Promise<{ revoked: true }>((resolve) => {
+      release = () => resolve({ revoked: true });
+    }));
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      api: { listDevices, revokeDevice },
+    });
+
+    await expect(armed.runtime.listDevices()).resolves.toEqual([currentDevice, otherDevice]);
+    const first = armed.runtime.revokeDevice(otherDevice.deviceId);
+    const duplicate = armed.runtime.revokeDevice(otherDevice.deviceId);
+    expect(duplicate).toBe(first);
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    expect(revokeDevice).toHaveBeenCalledTimes(1);
+    release();
+    await expect(first).resolves.toBeUndefined();
+
+    expect(listDevices).toHaveBeenCalledTimes(2);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      devices: [currentDevice], deviceListState: 'READY', deviceActionDeviceId: null,
+    });
+  });
+
+  it.each([
+    ['READ_ONLY', { accountAccess: readOnlyAccess, writeAuthority: 'FROZEN', leaseState: 'NO_LEASE' }],
+    ['EXPIRED', { accountAccess: fullAccess, writeAuthority: 'FROZEN', leaseState: 'EXPIRED' }],
+    ['AMBIGUOUS', { accountAccess: fullAccess, writeAuthority: 'FROZEN', leaseState: 'AMBIGUOUS' }],
+    ['ACCESS_DISABLED', { accountAccess: fullAccess, writeAuthority: 'FROZEN', leaseState: 'NO_LEASE' }],
+  ] as const)('keeps online principal-scoped device recovery available in %s state', async (phase, patch) => {
+    const armed = armFacilitySwitchRuntime();
+    const listDevices = jest.fn(async () => ({ devices: [currentDevice] }));
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: { listDevices } });
+    (armed.runtime as unknown as { publish(value: unknown): void }).publish({
+      ...patch,
+      phase: phase === 'READ_ONLY'
+        ? 'ACCOUNT_ACTION_REQUIRED'
+        : phase === 'ACCESS_DISABLED' ? 'ACCESS_DISABLED' : 'READY',
+      activeFacility: null,
+      facilitySelection: {
+        status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null, revision: 1,
+      },
+    });
+
+    await expect(armed.runtime.listDevices()).resolves.toEqual([currentDevice]);
+
+    expect(listDevices).toHaveBeenCalledTimes(1);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      devices: [currentDevice], deviceListState: 'READY',
+    });
+  });
+
+  it('allows remote revocation while account writes are read-only and current revocation while the lease is expired', async () => {
+    const remote = armFacilitySwitchRuntime();
+    const revokeRemote = jest.fn(async () => ({ revoked: true }));
+    const listDevices = jest.fn(async () => ({ devices: [currentDevice] }));
+    Object.assign(remote.runtime as unknown as Record<string, unknown>, {
+      api: { revokeDevice: revokeRemote, listDevices },
+    });
+    (remote.runtime as unknown as { publish(value: unknown): void }).publish({
+      accountAccess: readOnlyAccess,
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+      devices: [currentDevice, otherDevice],
+    });
+
+    await expect(remote.runtime.revokeDevice(otherDevice.deviceId)).resolves.toBeUndefined();
+    expect(revokeRemote).toHaveBeenCalledWith(otherDevice.deviceId);
+
+    const current = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { serverLogout } = armScopedLogoutRuntime(current);
+    const directRevoke = jest.fn(async () => ({ revoked: true }));
+    Object.assign((current as unknown as { api: object }).api, { revokeDevice: directRevoke });
+    (current as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice], writeAuthority: 'FROZEN', leaseState: 'EXPIRED',
+    });
+
+    await current.revokeDevice(currentDevice.deviceId);
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+  });
+
+  it('rejects offline or stale-principal device operations before any API call or publication', async () => {
+    const offline = armFacilitySwitchRuntime();
+    const offlineList = jest.fn();
+    const offlineRevoke = jest.fn();
+    Object.assign(offline.runtime as unknown as Record<string, unknown>, {
+      api: { listDevices: offlineList, revokeDevice: offlineRevoke },
+    });
+    (offline.runtime as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice, otherDevice], deviceListState: 'READY',
+    });
+    offline.runtime.setOnline(false);
+
+    await expect(offline.runtime.listDevices()).rejects.toThrow('MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+    await expect(offline.runtime.revokeDevice(otherDevice.deviceId))
+      .rejects.toThrow('MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+    expect(offlineList).not.toHaveBeenCalled();
+    expect(offlineRevoke).not.toHaveBeenCalled();
+
+    const stale = armFacilitySwitchRuntime();
+    const staleList = jest.fn();
+    Object.assign(stale.runtime as unknown as Record<string, unknown>, { api: { listDevices: staleList } });
+    (stale.runtime as unknown as { publish(value: unknown): void }).publish({
+      principal: { ...me.principal, authzVersion: me.principal.authzVersion + 1 },
+      devices: [currentDevice], deviceListState: 'READY',
+    });
+
+    await expect(stale.runtime.listDevices()).rejects.toThrow('MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+    expect(staleList).not.toHaveBeenCalled();
+    expect(stale.runtime.getSnapshot()).toMatchObject({ devices: [currentDevice], deviceListState: 'READY' });
+  });
+
+  it('same-flights current-device DELETE under a kill switch, then closes locally without a second revoke', async () => {
+    const fixture = dependencies({});
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    const { serverLogout } = armScopedLogoutRuntime(runtime);
+    let release!: () => void;
+    const directRevoke = jest.fn(() => new Promise<{ revoked: true }>((resolve) => {
+      release = () => resolve({ revoked: true });
+    }));
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      bootstrap: {
+        ...bootstrap,
+        killSwitches: { ...bootstrap.killSwitches, mobileAccessDisabled: true },
+      },
+      api: { logout: serverLogout, revokeDevice: directRevoke },
+    });
+    (runtime as unknown as { publish(value: unknown): void }).publish({
+      phase: 'ACCESS_DISABLED',
+      devices: [currentDevice], deviceListState: 'READY', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+    });
+
+    const first = runtime.revokeDevice(currentDevice.deviceId);
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNING_OUT', writeAuthority: 'FROZEN' });
+    expect(fixture.dependencies.logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+    const duplicate = runtime.revokeDevice(currentDevice.deviceId);
+    expect(duplicate).toBe(first);
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    release();
+    await first;
+
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    const nativeBegin = fixture.dependencies.logoutIntentFence.begin as jest.Mock;
+    expect(nativeBegin).toHaveBeenCalledTimes(1);
+    expect(nativeBegin.mock.invocationCallOrder[0]).toBeLessThan(directRevoke.mock.invocationCallOrder[0]!);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT', devices: [], leaseState: 'NO_LEASE', writeAuthority: 'FROZEN',
+    });
+  });
+
+  it('durably closes on ambiguous current DELETE and retries the exact DELETE until 404 confirms revocation', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { database, lock, serverLogout } = armScopedLogoutRuntime(runtime);
+    const directRevoke = jest.fn()
+      .mockRejectedValueOnce(new MobileTransportError())
+      .mockRejectedValueOnce(new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'not found detail', null));
+    Object.assign((runtime as unknown as { api: object }).api, { revokeDevice: directRevoke });
+    (runtime as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice], deviceListState: 'READY',
+    });
+
+    await expect(runtime.revokeDevice(currentDevice.deviceId)).resolves.toBeUndefined();
+
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(database.runs.some(({ sql }) => sql.includes("sync_batch_runtime SET state='FROZEN'"))).toBe(true);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SERVER_REVOKE_UNCONFIRMED', writeAuthority: 'FROZEN',
+      errorCode: 'MOBILE_SERVER_REVOKE_UNCONFIRMED',
+      logout: { state: 'SERVER_UNCONFIRMED', pendingPreserved: true, serverStatus: 'REJECTED' },
+    });
+    expect(runtime.getSnapshot().errorCode).not.toContain('transport is unavailable');
+
+    await runtime.retryLogoutRecovery();
+    expect(directRevoke).toHaveBeenCalledTimes(2);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+  });
+
+  it('terminally closes on a current-device revoked 401 even without a realtime event', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { clearQueryScope, lock, serverLogout } = armScopedLogoutRuntime(runtime);
+    const directRevoke = jest.fn(async () => {
+      throw new MobileApiError(401, 'MOBILE_DEVICE_REVOKED', 'raw backend detail', null);
+    });
+    Object.assign((runtime as unknown as { api: object }).api, { revokeDevice: directRevoke });
+    (runtime as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice], deviceListState: 'READY',
+    });
+
+    await expect(runtime.revokeDevice(currentDevice.deviceId)).resolves.toBeUndefined();
+
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(clearQueryScope).toHaveBeenCalledTimes(1);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT', errorCode: null, leaseState: 'NO_LEASE', writeAuthority: 'FROZEN',
+    });
+    expect(runtime.getSnapshot().errorCode).toBeNull();
+  });
+
+  it('keeps server-confirmed current revocation across local-closure recovery without repeating DELETE', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { lock, serverLogout } = armScopedLogoutRuntime(runtime);
+    lock.mockRejectedValueOnce(new Error('native lock diagnostic')).mockResolvedValueOnce(undefined);
+    const directRevoke = jest.fn(async () => ({ revoked: true }));
+    Object.assign((runtime as unknown as { api: object }).api, { revokeDevice: directRevoke });
+    (runtime as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice], deviceListState: 'READY',
+    });
+
+    await runtime.revokeDevice(currentDevice.deviceId);
+    expect(runtime.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+
+    await runtime.retryLogoutRecovery();
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledTimes(2);
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+  });
+
+  it('coalesces a realtime revoke racing current DELETE into one local terminal closure', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { clearQueryScope, lock, serverLogout } = armScopedLogoutRuntime(runtime);
+    let release!: () => void;
+    const directRevoke = jest.fn(() => new Promise<{ revoked: true }>((resolve) => {
+      release = () => resolve({ revoked: true });
+    }));
+    Object.assign((runtime as unknown as { api: object }).api, { revokeDevice: directRevoke });
+    (runtime as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice], deviceListState: 'READY',
+    });
+
+    const currentRevoke = runtime.revokeDevice(currentDevice.deviceId);
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    const realtime = runtime.handleAuthorityEvent('DEVICE_REVOKED');
+    release();
+    await Promise.all([currentRevoke, realtime]);
+
+    expect(directRevoke).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(clearQueryScope).toHaveBeenCalledTimes(1);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT', leaseState: 'NO_LEASE', writeAuthority: 'FROZEN',
+    });
+  });
+
+  it('rejects a late list after an authority generation fence without publishing it', async () => {
+    const armed = armFacilitySwitchRuntime();
+    let release!: () => void;
+    const listDevices = jest.fn(() => new Promise<{ devices: typeof currentDevice[] }>((resolve) => {
+      release = () => resolve({ devices: [currentDevice] });
+    }));
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: { listDevices } });
+
+    const pending = armed.runtime.listDevices();
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    release();
+
+    await expect(pending).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(armed.runtime.getSnapshot().devices).toEqual([]);
+  });
+
+  it('drops a late principal device result across a facility-switch generation fence', async () => {
+    const armed = armFacilitySwitchRuntime();
+    let release!: () => void;
+    const listDevices = jest.fn(() => new Promise<{ devices: typeof currentDevice[] }>((resolve) => {
+      release = () => resolve({ devices: [currentDevice] });
+    }));
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: { listDevices } });
+
+    const pending = armed.runtime.listDevices();
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    const switching = armed.runtime.switchFacility(facilityBId);
+    release();
+
+    await expect(pending).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    await switching;
+    expect(armed.runtime.getSnapshot()).toMatchObject({ devices: [], deviceListState: 'IDLE' });
+  });
+
+  it('turns a revoked-device 401 into durable queue freeze, cache clearing, and vault lock', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const listDevices = jest.fn(async () => {
+      throw new MobileApiError(401, 'MOBILE_DEVICE_REVOKED', 'safe', null);
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: { listDevices } });
+
+    await expect(armed.runtime.listDevices()).rejects.toMatchObject({ code: 'MOBILE_DEVICE_REVOKED' });
+    await settleAuthorityFlights(armed.runtime);
+
+    expect(armed.vault.lock).toHaveBeenCalledTimes(1);
+    expect(armed.queryCleaner).toHaveBeenCalledTimes(1);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      devices: [],
+      leaseState: 'REVOKED',
+      writeAuthority: 'FROZEN',
+    });
+    expect(armed.database.runs.some(({ sql }) => (
+      sql.includes("UPDATE operation_status SET state='QUARANTINED'")
+    ))).toBe(true);
+  });
+
+  it.each(['DEVICE_REVOKED', 'SESSION_REVOKED'] as const)(
+    'same-flights %s into local terminal closure without another server revoke',
+    async (eventType) => {
+      const armed = armFacilitySwitchRuntime();
+      const logout = jest.fn();
+      const revokeDevice = jest.fn();
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: { logout, revokeDevice } });
+      const generationBefore = (armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+
+      const first = armed.runtime.handleAuthorityEvent(eventType);
+      const duplicate = armed.runtime.handleAuthorityEvent(eventType);
+
+      expect(duplicate).toBe(first);
+      expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
+        .toBe(generationBefore + 1);
+      expect(armed.runtime.getSnapshot().writeAuthority).toBe('VERIFYING');
+      await expect(first).resolves.toBeUndefined();
+      expect(logout).not.toHaveBeenCalled();
+      expect(revokeDevice).not.toHaveBeenCalled();
+      expect(armed.queryCleaner).toHaveBeenCalledTimes(1);
+      expect(armed.vault.lock).toHaveBeenCalledTimes(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'REAUTHENTICATION_REQUIRED', leaseState: 'REVOKED', writeAuthority: 'FROZEN',
+      });
+    },
+  );
+
+  it('same-flights repeated authorization events through one generation-fenced refresh', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const loadedSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+    let release!: () => void;
+    let started!: () => void;
+    const observed = new Promise<void>((resolve) => { started = resolve; });
+    armed.authoritativeMe.mockImplementationOnce(async () => {
+      started();
+      await new Promise<void>((resolve) => { release = resolve; });
+      return me;
+    });
+
+    const first = armed.runtime.handleAuthorityEvent('AUTHORIZATION_CHANGED');
+    const duplicate = armed.runtime.handleAuthorityEvent('AUTHORIZATION_CHANGED');
+    expect(duplicate).toBe(first);
+    await observed;
+    expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+    release();
+    await first;
+
+    expect(armed.runtime.getSnapshot().writeAuthority).toBe('FULL');
+    signerLoad.mockRestore();
+  });
+
+  it('routes token expiry to bounded terminal reauthentication and ignores late authority events after logout fencing', async () => {
+    const expired = armFacilitySwitchRuntime();
+    await expired.runtime.handleAuthorityEvent('TOKEN_EXPIRED');
+    expect(expired.runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', leaseState: 'NO_LEASE', writeAuthority: 'FROZEN',
+    });
+
+    const loggingOut = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { serverLogout } = armScopedLogoutRuntime(loggingOut);
+    let release!: () => void;
+    serverLogout.mockImplementationOnce(() => new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined);
+    }));
+    const logout = loggingOut.logout();
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    const event = loggingOut.handleAuthorityEvent('DEVICE_REVOKED');
+    release();
+
+    await expect(Promise.all([logout, event])).resolves.toEqual([undefined, undefined]);
+    expect(serverLogout).toHaveBeenCalledTimes(1);
+    expect(loggingOut.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', leaseState: 'NO_LEASE' });
   });
 });

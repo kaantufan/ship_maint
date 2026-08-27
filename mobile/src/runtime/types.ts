@@ -9,10 +9,23 @@ export type ReturnTypeOfBootstrap = MobileBootstrapV2Response;
 
 export type MobileWriteAuthority = 'UNKNOWN' | 'VERIFYING' | 'FULL' | 'FROZEN';
 
+export type MobileDeviceLeaseState =
+  | 'NO_LEASE'
+  | 'VERIFYING'
+  | 'VALID'
+  | 'EXPIRED'
+  | 'AMBIGUOUS'
+  | 'REVOKED';
+
 export type MobileAuthoritySecurityEvent =
   | 'AUTHORIZATION_CHANGED'
   | 'DEVICE_REVOKED'
   | 'KILL_SWITCH_CHANGED';
+
+export type MobileRuntimeAuthorityEvent =
+  | MobileAuthoritySecurityEvent
+  | 'SESSION_REVOKED'
+  | 'TOKEN_EXPIRED';
 
 export type FacilitySelectionState =
   | Readonly<{

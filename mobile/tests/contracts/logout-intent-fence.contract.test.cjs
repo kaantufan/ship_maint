@@ -57,7 +57,7 @@ test('runtime reads the native intent before credential bootstrap and commits it
     source.indexOf('private enterColdStartLogoutRecovery'),
   );
   const start = source.indexOf('private async executeStart(): Promise<void>');
-  const logout = source.indexOf('private async executeLogout(): Promise<void>');
+  const logout = source.indexOf('private async executeLogout(');
   assert.ok(start >= 0 && logout > start);
   const startBody = source.slice(start, logout);
   assert.match(readHelper, /logoutIntentFence\.read\(\)/);
@@ -68,8 +68,17 @@ test('runtime reads the native intent before credential bootstrap and commits it
 
   const logoutBody = source.slice(logout, source.indexOf('private async completeScopedLogout', logout));
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') >= 0);
-  assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('apiAtIntent.logout()'));
+  assert.match(logoutBody, /pendingDurableLogoutContinuation = \(\) => this\.executeLogout\(serverRevocation\)/);
+  assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('serverLogoutTask()'));
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('this.session = null'));
+
+  const currentRevoke = source.slice(
+    source.indexOf('private revokeCurrentDeviceAndClose('),
+    source.indexOf('private async executeLogout(', source.indexOf('private revokeCurrentDeviceAndClose(')),
+  );
+  assert.ok(currentRevoke.indexOf('beginLogoutFence()') >= 0);
+  assert.ok(currentRevoke.indexOf('beginLogoutFence()') < currentRevoke.indexOf('executeLogout(revokeCurrent)'));
+  assert.doesNotMatch(currentRevoke, /\.logout\(/);
 });
 
 test('native begin never overwrites a corrupt or unreadable existing intent', () => {

@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import type {
   FacilityCapabilityManifest,
   MobileAccountAccess,
+  MobileCurrentPrincipalDevice,
   MobileInboxItem,
   MobileMeV2Response,
   MobilePrincipalSnapshot,
@@ -127,6 +128,8 @@ import type {
   MobilePrivacyStatusSession,
   MobileLogoutPresentation,
   MobileLogoutPresentationStep,
+  MobileDeviceLeaseState,
+  MobileRuntimeAuthorityEvent,
   MobileRuntimeAccountAuthority,
   ReturnTypeOfBootstrap,
 } from './types';
@@ -140,8 +143,15 @@ import {
   type MobileClientSyncRecoveryCommand,
   type MobileFieldContext,
 } from './fieldOperations';
+import {
+  DeviceLeaseManager,
+  type DeviceLeaseEvaluation,
+  type DevicePrincipalScope,
+  type DeviceLeaseScope,
+} from './deviceLeaseManager';
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
+type MobileServerRevocationTask = (signal?: AbortSignal) => Promise<unknown>;
 
 export type MobileRuntimePhase =
   | 'STARTING'
@@ -179,6 +189,11 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   draft: WorkExecutionDraft | null;
   lastSuccessfulSync: string | null;
   errorCode: string | null;
+  leaseState: MobileDeviceLeaseState;
+  leaseExpiresAt: string | null;
+  devices: readonly MobileCurrentPrincipalDevice[];
+  deviceListState: 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
+  deviceActionDeviceId: string | null;
   privacyStatus: MobilePrivacyStatusSession | null;
   logout: MobileLogoutPresentation | null;
 };
@@ -230,6 +245,11 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
   biometricState: 'OFF',
+  leaseState: 'NO_LEASE',
+  leaseExpiresAt: null,
+  devices: [],
+  deviceListState: 'IDLE',
+  deviceActionDeviceId: null,
   privacyStatus: null,
   logout: null,
 };
@@ -314,6 +334,16 @@ function biometricSettingsErrorCode(error: unknown): string {
     'BIOMETRIC_DISABLE_CONTEXT_STALE',
     'BIOMETRIC_SETTINGS_BUSY',
   ].includes(code) ? code : 'BIOMETRIC_SETTINGS_FAILED';
+}
+
+function deviceOperationErrorCode(error: unknown): string {
+  if (error instanceof MobileApiError || error instanceof MobileTransportError) return error.code;
+  const code = errorCode(error);
+  return [
+    'MOBILE_DEVICE_LIST_SCOPE_INVALID',
+    'MOBILE_DEVICE_REVOCATION_UNCONFIRMED',
+    'MOBILE_RUNTIME_GENERATION_STALE',
+  ].includes(code) ? code : 'MOBILE_DEVICE_OPERATION_FAILED';
 }
 
 function isRetryableEvidenceUploadError(error: unknown): boolean {
@@ -543,6 +573,7 @@ export class ProductionMobileRuntime {
   private pendingVaultLock: PrincipalVaultSession | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
   private foreground = true;
+  private readonly deviceLeaseManager: DeviceLeaseManager;
   private uploadFlights = new Map<string, Promise<void>>();
   private receiptFlights = new Map<string, Promise<void>>();
   private readonly evidenceCaptureFlights = new Set<Promise<unknown>>();
@@ -570,6 +601,8 @@ export class ProductionMobileRuntime {
     epoch: number;
     runtimeGeneration: number;
   }> | null = null;
+  private readonly authorityEventFlights = new Map<string, Promise<void>>();
+  private currentDeviceRevocationFlight: Readonly<{ deviceId: string; promise: Promise<void> }> | null = null;
   readonly field: MobileFieldOperationsRuntime;
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
@@ -586,6 +619,9 @@ export class ProductionMobileRuntime {
     if (!Number.isFinite(this.logoutQuiescenceTimeoutMs) || this.logoutQuiescenceTimeoutMs <= 0) {
       throw new TypeError('Mobile logout quiescence timeout must be positive');
     }
+    this.deviceLeaseManager = new DeviceLeaseManager({
+      onInvalidLease: (reason) => this.freezeInvalidDeviceLease(reason),
+    });
     this.field = new MobileFieldOperationsRuntime({
       getApi: () => this.api,
       getContext: () => this.fieldContext(),
@@ -680,6 +716,95 @@ export class ProductionMobileRuntime {
       && session === this.session;
   }
 
+  private currentDeviceLeaseScope(
+    authorization: MobileOfflineAuthorizationContext | null = this.authorization,
+  ): DeviceLeaseScope | null {
+    const bootstrap = this.bootstrap;
+    const facilityId = this.snapshot.activeFacility?.id;
+    const deviceId = this.loginDeviceId ?? authorization?.deviceId ?? null;
+    if (!authorization || !bootstrap || !facilityId || !deviceId
+      || authorization.principal.companyId !== bootstrap.principal.companyId
+      || authorization.principal.principalId !== bootstrap.principal.principalId
+      || authorization.principal.authzVersion !== bootstrap.principal.authzVersion
+      || authorization.deviceId !== deviceId) return null;
+    return Object.freeze({
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId,
+      deviceId,
+    });
+  }
+
+  private freezeInvalidDeviceLease(reason: Exclude<DeviceLeaseEvaluation, 'VALID'>): void {
+    if (this.logoutFenced || this.refreshTerminalLatched || !this.authorization || !this.vault) return;
+    const expiresAt = this.authorization.lease.expiresAt;
+    const leaseState: MobileDeviceLeaseState = reason === 'EXPIRED' ? 'EXPIRED' : 'AMBIGUOUS';
+    if (!this.authorityRefreshRequired) this.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    this.publish({
+      leaseState,
+      leaseExpiresAt: expiresAt,
+      writeAuthority: 'FROZEN',
+      errorCode: reason === 'EXPIRED'
+        ? 'MOBILE_OFFLINE_LEASE_EXPIRED'
+        : 'MOBILE_TRUSTED_CLOCK_AMBIGUOUS',
+    });
+  }
+
+  private deviceLeaseIsValidNow(): boolean {
+    const authorization = this.authorization;
+    const scope = this.currentDeviceLeaseScope(authorization);
+    return Boolean(scope && authorization
+      && this.deviceLeaseManager.status(scope, authorization) === 'VALID');
+  }
+
+  private activateDeviceLeaseLifecycle(expectedGeneration = this.runtimeGeneration): boolean {
+    const authorization = this.authorization;
+    const scope = this.currentDeviceLeaseScope(authorization);
+    const vault = this.vault;
+    const session = this.session;
+    if (!authorization || !scope || !vault
+      || !this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+      this.deviceLeaseManager.disarm();
+      return false;
+    }
+    const leaseStatus = this.deviceLeaseManager.status(scope, authorization);
+    if (leaseStatus !== 'VALID') {
+      if (this.snapshot.writeAuthority === 'FULL') {
+        this.deviceLeaseManager.evaluate(scope, authorization);
+      } else {
+        this.publish({
+          writeAuthority: 'FROZEN',
+          leaseState: leaseStatus === 'EXPIRED' ? 'EXPIRED' : 'AMBIGUOUS',
+          leaseExpiresAt: authorization.lease.expiresAt,
+          errorCode: leaseStatus === 'EXPIRED'
+            ? 'MOBILE_OFFLINE_LEASE_EXPIRED'
+            : 'MOBILE_TRUSTED_CLOCK_AMBIGUOUS',
+        });
+      }
+      return false;
+    }
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      || this.authorization !== authorization) return false;
+    this.publish({
+      leaseState: 'VALID',
+      leaseExpiresAt: authorization.lease.expiresAt,
+    });
+    this.deviceLeaseManager.arm({
+      scope,
+      authorization,
+      isCurrent: () => this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+        && this.authorization === authorization
+        && this.snapshot.activeFacility?.id === scope.facilityId,
+      online: () => this.snapshot.online && this.foreground,
+      refresh: () => {
+        if (!this.authorityRefreshRequired) this.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+        return this.resumeOnline();
+      },
+    });
+    return true;
+  }
+
   private sessionAuthorityMatchesBootstrap(session: MemoryAccessSession): boolean {
     const bootstrap = this.bootstrap;
     const accountAccess = session.currentAccountAccess();
@@ -691,6 +816,7 @@ export class ProductionMobileRuntime {
 
   private fenceWriteRuntime(): number {
     const generation = ++this.runtimeGeneration;
+    this.deviceLeaseManager.disarm();
     this.clearPrivacyStatusCredentials();
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
@@ -698,7 +824,14 @@ export class ProductionMobileRuntime {
     this.syncEngine = null;
     this.signer?.destroy();
     this.signer = null;
-    this.publish({ writeAuthority: 'VERIFYING' });
+    this.publish({
+      writeAuthority: 'VERIFYING',
+      leaseState: 'VERIFYING',
+      leaseExpiresAt: null,
+      devices: [],
+      deviceListState: 'IDLE',
+      deviceActionDeviceId: null,
+    });
     return generation;
   }
 
@@ -1080,6 +1213,7 @@ export class ProductionMobileRuntime {
   private enterTerminalRefreshState(
     knownLocator?: ActiveVaultSlot | null,
     reason: 'EXPLICIT_AUTH_REJECTION' | 'TERMINAL_REFRESH' = 'TERMINAL_REFRESH',
+    leaseState: MobileDeviceLeaseState = 'NO_LEASE',
   ): Promise<void> {
     this.refreshTerminalLatched = true;
     this.offlineDenyLatched = true;
@@ -1094,6 +1228,11 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
+    const queryScopeCleaner = this.queryScopeCleaner;
+    if (vault) this.pendingVaultLock = vault;
+    this.pendingQueryScopeCleanup = queryScopeCleaner;
+    this.vault = null;
+    this.queryScopeCleaner = () => undefined;
     this.unbindAuthoritySession();
     this.api = null;
     this.privacyStatusToken = null;
@@ -1122,6 +1261,16 @@ export class ProductionMobileRuntime {
           );
         } catch { /* Durable SecureStore fencing still prevents the next unlock. */ }
       }
+      try {
+        await queryScopeCleaner();
+        if (this.pendingQueryScopeCleanup === queryScopeCleaner) this.pendingQueryScopeCleanup = null;
+      } catch { /* The next sign-in retries the exact captured cleaner. */ }
+      if (vault) {
+        try {
+          await vault.lock();
+          if (this.pendingVaultLock === vault) this.pendingVaultLock = null;
+        } catch { /* The next sign-in retries the exact captured vault lock. */ }
+      }
       if (session === this.session) {
         if (session && typeof session.requireSignIn === 'function') session.requireSignIn();
         this.session = null;
@@ -1134,6 +1283,8 @@ export class ProductionMobileRuntime {
         phase: 'REAUTHENTICATION_REQUIRED',
         online: this.snapshot.online,
         writeAuthority: 'FROZEN',
+        leaseState,
+        leaseExpiresAt: null,
         errorCode: markerCommitted || refreshRemoved
           ? 'REAUTHENTICATION_REQUIRED'
           : 'MOBILE_REFRESH_FENCE_PERSISTENCE_FAILED',
@@ -1773,7 +1924,7 @@ export class ProductionMobileRuntime {
     this.api = api;
     this.bootstrap = bootstrap;
     this.authorityBootstrapRefreshRequired = false;
-    this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? null;
+    this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? this.loginDeviceId;
     this.publishIdentity(bootstrap);
   }
 
@@ -1795,12 +1946,15 @@ export class ProductionMobileRuntime {
 
   private fieldContext(): MobileFieldContext {
     const activeFacility = this.bootstrap?.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id) ?? null;
+    const writeAuthority = this.snapshot.writeAuthority === 'FULL' && !this.deviceLeaseIsValidNow()
+      ? 'FROZEN'
+      : this.snapshot.writeAuthority;
     return {
       online: this.snapshot.online,
       phase: this.snapshot.phase,
       accountAccessMode: this.snapshot.accountAccess?.mode ?? null,
       accountAccessRevision: this.snapshot.accountAccessRevision,
-      writeAuthority: this.snapshot.writeAuthority,
+      writeAuthority,
       deviceId: this.loginDeviceId,
       principal: this.bootstrap?.principal ?? null,
       facility: activeFacility ? { id: activeFacility.id, name: activeFacility.name, manifest: activeFacility.manifest } : null,
@@ -1839,6 +1993,8 @@ export class ProductionMobileRuntime {
         cachedWork: null,
         draft: null,
         writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
         errorCode: 'MOBILE_NO_FACILITY_ACCESS',
       });
       return false;
@@ -1859,6 +2015,8 @@ export class ProductionMobileRuntime {
         cachedWork: null,
         draft: null,
         writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
         errorCode: null,
       });
       return false;
@@ -1920,6 +2078,7 @@ export class ProductionMobileRuntime {
     const previousFacilityId = previousSnapshot.activeFacility?.id ?? null;
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
+    this.deviceLeaseManager.disarm();
     const generation = ++this.runtimeGeneration;
     this.authorization = null;
     this.syncEngine = null;
@@ -1929,6 +2088,10 @@ export class ProductionMobileRuntime {
         revision: previousSnapshot.facilitySelection.revision,
       },
       writeAuthority: 'VERIFYING',
+      leaseState: 'VERIFYING',
+      leaseExpiresAt: null,
+      deviceListState: 'IDLE',
+      deviceActionDeviceId: null,
       errorCode: null,
     });
     let stagedSigner: DeviceSigningKey | null = previousSigner;
@@ -1950,6 +2113,16 @@ export class ProductionMobileRuntime {
             wallNow: this.wallNow,
           });
         } catch {
+          throw new Error('MOBILE_FACILITY_TARGET_AUTHORIZATION_UNAVAILABLE');
+        }
+        const stagedScope: DeviceLeaseScope = Object.freeze({
+          companyId: principal.companyId,
+          principalId: principal.principalId,
+          authzVersion: principal.authzVersion,
+          facilityId: facility.id,
+          deviceId,
+        });
+        if (this.deviceLeaseManager.status(stagedScope, stagedAuthorization) !== 'VALID') {
           throw new Error('MOBILE_FACILITY_TARGET_AUTHORIZATION_UNAVAILABLE');
         }
         if (!stagedSigner) {
@@ -2025,11 +2198,16 @@ export class ProductionMobileRuntime {
         writeAuthority: fullAuthorityAllowed
           ? 'FULL'
           : bootstrap.accountAccess.mode === 'FULL' ? 'VERIFYING' : 'FROZEN',
+        leaseState: fullAuthorityAllowed ? 'VALID' : 'VERIFYING',
+        leaseExpiresAt: stagedAuthorization?.lease.expiresAt ?? null,
         errorCode: this.authorityRefreshRequired
           ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED'
           : stagedView.errorCode,
       });
-      if (fullAuthorityAllowed) this.scheduleSyncProgress();
+      if (fullAuthorityAllowed) {
+        this.activateDeviceLeaseLifecycle(generation);
+        this.scheduleSyncProgress();
+      }
       return Object.freeze({
         outcome: 'SWITCHED', previousFacilityId, facilityId: facility.id, revision: committed.revision,
       });
@@ -2086,6 +2264,172 @@ export class ProductionMobileRuntime {
 
   availableFacilities(): readonly { id: string; name: string; manifest: FacilityCapabilityManifest }[] {
     return this.bootstrap?.facilities ?? [];
+  }
+
+  private captureDeviceOperationContext(): {
+    api: MobileApiClient;
+    scope: DevicePrincipalScope;
+    vault: PrincipalVaultSession;
+    session: MemoryAccessSession;
+    bootstrap: ReturnTypeOfBootstrap;
+    generation: number;
+    isCurrent: () => boolean;
+  } {
+    const api = this.api;
+    const vault = this.vault;
+    const session = this.session;
+    const bootstrap = this.bootstrap;
+    const principal = bootstrap?.principal;
+    const presentedPrincipal = this.snapshot.principal;
+    const deviceId = this.loginDeviceId;
+    if (this.logoutFenced || this.refreshTerminalLatched || !this.foreground
+      || !this.snapshot.online || !api || !vault || !session || !bootstrap || !principal
+      || !presentedPrincipal || !deviceId || session.currentState() !== 'AUTHENTICATED'
+      || vault.scope.companyId !== principal.companyId
+      || vault.scope.principalId !== principal.principalId
+      || presentedPrincipal.companyId !== principal.companyId
+      || presentedPrincipal.principalId !== principal.principalId
+      || presentedPrincipal.authzVersion !== principal.authzVersion) {
+      throw new Error('MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+    }
+    const scope: DevicePrincipalScope = Object.freeze({
+      companyId: principal.companyId,
+      principalId: principal.principalId,
+      authzVersion: principal.authzVersion,
+      deviceId,
+    });
+    const generation = this.runtimeGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.api === api
+      && this.bootstrap === bootstrap
+      && this.loginDeviceId === scope.deviceId
+      && this.snapshot.principal?.companyId === scope.companyId
+      && this.snapshot.principal?.principalId === scope.principalId
+      && this.snapshot.principal?.authzVersion === scope.authzVersion
+      && this.snapshot.online
+      && this.foreground
+      && session.currentState() === 'AUTHENTICATED';
+    return { api, scope, vault, session, bootstrap, generation, isCurrent };
+  }
+
+  private validateCurrentDeviceList(
+    devices: readonly MobileCurrentPrincipalDevice[],
+    currentDeviceId: string,
+  ): readonly MobileCurrentPrincipalDevice[] {
+    const current = devices.filter((device) => device.isCurrent);
+    if (current.length !== 1 || current[0]?.deviceId !== currentDeviceId) {
+      throw new Error('MOBILE_DEVICE_LIST_SCOPE_INVALID');
+    }
+    return Object.freeze(devices.map((device) => Object.freeze({ ...device })));
+  }
+
+  private async handleDeviceOperationFailure(error: unknown): Promise<void> {
+    if (error instanceof MobileApiError
+      && (error.status === 401 || error.code === 'MOBILE_DEVICE_REVOKED')) {
+      await this.enterTerminalRefreshState(undefined, 'EXPLICIT_AUTH_REJECTION', 'REVOKED');
+    }
+  }
+
+  listDevices(): Promise<readonly MobileCurrentPrincipalDevice[]> {
+    let context: ReturnType<ProductionMobileRuntime['captureDeviceOperationContext']>;
+    try { context = this.captureDeviceOperationContext(); } catch (error) { return Promise.reject(error); }
+    return this.deviceLeaseManager.runScoped({
+      scope: context.scope,
+      kind: 'LIST_DEVICES',
+      requestIdentity: 'CURRENT_PRINCIPAL_DEVICES',
+      isCurrent: context.isCurrent,
+      operation: async () => {
+        if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        this.publish({ deviceListState: 'LOADING', deviceActionDeviceId: null, errorCode: null });
+        try {
+          const response = await context.api.listDevices();
+          if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+          const devices = this.validateCurrentDeviceList(response.devices, context.scope.deviceId);
+          this.publish({ devices, deviceListState: 'READY', errorCode: null });
+          return devices;
+        } catch (error) {
+          await this.handleDeviceOperationFailure(error);
+          if (context.isCurrent()) this.publish({
+            deviceListState: 'ERROR', errorCode: deviceOperationErrorCode(error),
+          });
+          throw error;
+        }
+      },
+    });
+  }
+
+  revokeDevice(deviceId: string): Promise<void> {
+    const activeCurrentRevocation = this.currentDeviceRevocationFlight;
+    if (activeCurrentRevocation) {
+      return activeCurrentRevocation.deviceId === deviceId
+        ? activeCurrentRevocation.promise
+        : Promise.reject(new Error('MOBILE_DEVICE_OPERATION_IN_FLIGHT'));
+    }
+    let context: ReturnType<ProductionMobileRuntime['captureDeviceOperationContext']>;
+    try { context = this.captureDeviceOperationContext(); } catch (error) { return Promise.reject(error); }
+    const target = this.snapshot.devices.find((device) => device.deviceId === deviceId);
+    if (!target) return Promise.reject(new Error('MOBILE_DEVICE_TARGET_INVALID'));
+    if (target.isCurrent) {
+      if (target.deviceId !== context.scope.deviceId) {
+        return Promise.reject(new Error('MOBILE_DEVICE_LIST_SCOPE_INVALID'));
+      }
+      const operation = this.deviceLeaseManager.runScoped({
+        scope: context.scope,
+        kind: 'REVOKE_DEVICE',
+        targetId: deviceId,
+        requestIdentity: deviceId,
+        isCurrent: context.isCurrent,
+        validateCurrentAfter: false,
+        operation: async () => {
+          if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+          await this.revokeCurrentDeviceAndClose(context.api, deviceId);
+        },
+      });
+      const tracked = Object.freeze({ deviceId, promise: operation });
+      this.currentDeviceRevocationFlight = tracked;
+      void operation.then(
+        () => { if (this.currentDeviceRevocationFlight === tracked) this.currentDeviceRevocationFlight = null; },
+        () => { if (this.currentDeviceRevocationFlight === tracked) this.currentDeviceRevocationFlight = null; },
+      );
+      return operation;
+    }
+    return this.deviceLeaseManager.runScoped({
+      scope: context.scope,
+      kind: 'REVOKE_DEVICE',
+      targetId: deviceId,
+      requestIdentity: deviceId,
+      isCurrent: context.isCurrent,
+      operation: async () => {
+        if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        this.publish({ deviceActionDeviceId: deviceId, errorCode: null });
+        try {
+          await context.api.revokeDevice(deviceId);
+          if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+          const response = await context.api.listDevices();
+          if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+          const devices = this.validateCurrentDeviceList(response.devices, context.scope.deviceId);
+          if (devices.some((device) => device.deviceId === deviceId)) {
+            throw new Error('MOBILE_DEVICE_REVOCATION_UNCONFIRMED');
+          }
+          this.publish({
+            devices,
+            deviceListState: 'READY',
+            deviceActionDeviceId: null,
+            errorCode: null,
+          });
+        } catch (error) {
+          await this.handleDeviceOperationFailure(error);
+          if (context.isCurrent()) {
+            this.publish({
+              deviceListState: 'ERROR',
+              deviceActionDeviceId: null,
+              errorCode: deviceOperationErrorCode(error),
+            });
+          }
+          throw error;
+        }
+      },
+    });
   }
 
   registerQueryScopeCleaner(cleaner: () => Promise<void> | void): () => void {
@@ -2395,6 +2739,8 @@ export class ProductionMobileRuntime {
       writeAuthority: this.authorityRefreshRequired
         ? 'VERIFYING'
         : this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+      leaseExpiresAt: null,
       errorCode: this.authorityRefreshRequired ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED' : null,
     });
     this.biometricVault?.clearBinding();
@@ -2414,7 +2760,10 @@ export class ProductionMobileRuntime {
     if (bootstrap.killSwitches.mobileAccessDisabled) {
       await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, 'MOBILE_ACCESS_DISABLED');
       if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
-      this.publish({ phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN', errorCode: 'MOBILE_ACCESS_DISABLED' });
+      this.publish({
+        phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null,
+        errorCode: 'MOBILE_ACCESS_DISABLED',
+      });
       return false;
     }
     if (bootstrap.accountAccess.mode !== 'FULL') {
@@ -2422,7 +2771,7 @@ export class ProductionMobileRuntime {
       this.syncEngine = null;
       this.signer?.destroy();
       this.signer = null;
-      this.publish({ writeAuthority: 'FROZEN' });
+      this.publish({ writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null });
       return false;
     }
     const sessionAccess = session?.currentAccountAccess() ?? null;
@@ -2440,7 +2789,7 @@ export class ProductionMobileRuntime {
       this.syncEngine = null;
       this.signer?.destroy();
       this.signer = null;
-      this.publish({ writeAuthority: 'FROZEN' });
+      this.publish({ writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null });
       return false;
     }
     const deviceId = this.loginDeviceId ?? bootstrap.leases[0]?.lease.deviceId;
@@ -2462,7 +2811,17 @@ export class ProductionMobileRuntime {
     }
     if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
     if (!this.authorization) {
-      this.publish({ writeAuthority: 'FROZEN', errorCode: 'OFFLINE_AUTHORIZATION_CACHE_MISSING' });
+      this.publish({
+        writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null,
+        errorCode: 'OFFLINE_AUTHORIZATION_CACHE_MISSING',
+      });
+      return false;
+    }
+    this.loginDeviceId ??= this.authorization.deviceId;
+    if (!this.activateDeviceLeaseLifecycle(expectedGeneration)) {
+      if (this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+        this.publish({ writeAuthority: 'FROZEN' });
+      }
       return false;
     }
     const loadedSigner = await DeviceSigningKey.loadOrCreate({
@@ -2490,7 +2849,12 @@ export class ProductionMobileRuntime {
       this.publish({ writeAuthority: 'VERIFYING', errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED' });
       return true;
     }
-    this.publish({ writeAuthority: 'FULL', errorCode: null });
+    this.publish({
+      writeAuthority: 'FULL',
+      leaseState: 'VALID',
+      leaseExpiresAt: this.authorization.lease.expiresAt,
+      errorCode: null,
+    });
     this.scheduleSyncProgress();
     return true;
   }
@@ -2623,8 +2987,15 @@ export class ProductionMobileRuntime {
   }
 
   setOnline(online: boolean): void {
-    this.publish({ online });
-    if (online && this.vault && this.foreground && !this.logoutFenced && !this.refreshTerminalLatched) void this.resumeOnline();
+    this.publish({
+      online,
+      deviceListState: 'IDLE',
+      deviceActionDeviceId: null,
+    });
+    if (online && this.vault && this.foreground && !this.logoutFenced && !this.refreshTerminalLatched) {
+      this.activateDeviceLeaseLifecycle();
+      void this.resumeOnline();
+    }
     if (!online) {
       this.stopSyncProgress();
       if (this.snapshot.phase === 'READY') this.publish({ phase: 'OFFLINE_READY' });
@@ -2636,6 +3007,7 @@ export class ProductionMobileRuntime {
     this.foreground = foreground;
     if (!foreground) {
       this.stopSyncProgress();
+      this.deviceLeaseManager.disarm();
       if (!this.biometricSettingsFlight) this.biometricVault?.clearBinding();
       return;
     }
@@ -2651,6 +3023,9 @@ export class ProductionMobileRuntime {
         });
       }
       return;
+    }
+    if (this.vault && !this.logoutFenced && !this.refreshTerminalLatched) {
+      this.activateDeviceLeaseLifecycle();
     }
     if (this.snapshot.online && this.vault && !this.refreshTerminalLatched) {
       void this.resumeOnline();
@@ -2692,6 +3067,70 @@ export class ProductionMobileRuntime {
     this.publish({ writeAuthority: 'VERIFYING', errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED' });
   }
 
+  handleAuthorityEvent(eventType: MobileRuntimeAuthorityEvent): Promise<void> {
+    if (this.logoutFenced) return this.logoutFlight ?? Promise.resolve();
+    if (eventType === 'DEVICE_REVOKED' || eventType === 'SESSION_REVOKED') {
+      return this.enterTerminalRefreshState(undefined, 'EXPLICIT_AUTH_REJECTION', 'REVOKED');
+    }
+    if (eventType === 'TOKEN_EXPIRED') {
+      return this.enterTerminalRefreshState(undefined, 'TERMINAL_REFRESH', 'NO_LEASE');
+    }
+    if (this.refreshTerminalLatched) return this.terminalRefreshFlight ?? Promise.resolve();
+    const bootstrap = this.bootstrap;
+    const key = JSON.stringify([
+      eventType,
+      bootstrap?.principal.companyId ?? null,
+      bootstrap?.principal.principalId ?? null,
+      bootstrap?.principal.authzVersion ?? null,
+      this.snapshot.activeFacility?.id ?? null,
+      this.loginDeviceId,
+    ]);
+    const existing = this.authorityEventFlights.get(key);
+    if (existing) return existing;
+    this.requireAuthorityRefresh(eventType);
+    const operation = this.resumeOnline();
+    let tracked!: Promise<void>;
+    tracked = operation.finally(() => {
+      if (this.authorityEventFlights.get(key) === tracked) this.authorityEventFlights.delete(key);
+    });
+    this.authorityEventFlights.set(key, tracked);
+    return tracked;
+  }
+
+  private async refreshActiveDeviceLease(expectedGeneration: number): Promise<boolean> {
+    const api = this.api;
+    const bootstrap = this.bootstrap;
+    const vault = this.vault;
+    const session = this.session;
+    const facilityId = this.snapshot.activeFacility?.id;
+    const deviceId = this.loginDeviceId;
+    if (!api || typeof api.refreshLease !== 'function' || !bootstrap || !vault || !facilityId || !deviceId
+      || bootstrap.accountAccess.mode !== 'FULL') return false;
+    const response = await api.refreshLease(facilityId);
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      || this.bootstrap !== bootstrap || this.snapshot.activeFacility?.id !== facilityId) return false;
+    if (response.lease.companyId !== bootstrap.principal.companyId
+      || response.lease.principalId !== bootstrap.principal.principalId
+      || response.lease.authzVersion !== bootstrap.principal.authzVersion
+      || response.lease.facilityId !== facilityId
+      || response.lease.deviceId !== deviceId
+      || response.authorizationRevision !== bootstrap.authorizationRevision
+      || response.accountAccessRevision !== bootstrap.accountAccessRevision
+      || !sameAccountAccess(response.accountAccess, bootstrap.accountAccess)) {
+      throw new Error('MOBILE_DEVICE_LEASE_SCOPE_MISMATCH');
+    }
+    this.bootstrap = {
+      ...bootstrap,
+      leases: [
+        ...bootstrap.leases.filter(({ lease }) => (
+          lease.facilityId !== facilityId || lease.deviceId !== deviceId
+        )),
+        response,
+      ],
+    };
+    return true;
+  }
+
   private async executeOnline(): Promise<void> {
     if (this.logoutFenced || this.refreshTerminalLatched
       || !this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
@@ -2717,6 +3156,17 @@ export class ProductionMobileRuntime {
       const facilitySelected = await this.resolveActiveFacility(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       if (!facilitySelected) return;
+      const leaseRefreshed = await this.refreshActiveDeviceLease(generation);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (leaseRefreshed) {
+        if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
+        await persistBootstrapCache({
+          database: vault.database,
+          bootstrap: this.bootstrap,
+          receivedMonotonicMs: this.monotonicNow(),
+        });
+        if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      }
       const fullAuthorityInstalled = await this.configureUnlockedRuntime(generation);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       if (authorityRefresh) {
@@ -2766,6 +3216,10 @@ export class ProductionMobileRuntime {
       if (isOrdinaryTransportOutage(error)) {
         this.publish({ online: false });
         await this.hydrateWork(false);
+        return;
+      }
+      if (error instanceof MobileApiError && error.status === 401) {
+        await this.enterTerminalRefreshState(undefined, 'EXPLICIT_AUTH_REJECTION', 'REVOKED');
         return;
       }
       if (isExplicitAuthorizationRejection(error)) {
@@ -2940,6 +3394,9 @@ export class ProductionMobileRuntime {
       || authorization.principal.role !== principal.role) {
       throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
     }
+    const leaseScope = this.currentDeviceLeaseScope(authorization);
+    if (!leaseScope) throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
+    this.deviceLeaseManager.assertOperationAllowed(leaseScope, authorization, 'WORK_ORDER_START');
     assertOfflineAuthorized({
       principal: authorization.principal,
       lease: authorization.lease,
@@ -3908,7 +4365,37 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
-  private async executeLogout(): Promise<void> {
+  private revokeCurrentDeviceAndClose(api: MobileApiClient, deviceId: string): Promise<void> {
+    if (this.terminalRefreshFlight) return this.terminalRefreshFlight;
+    if (this.refreshTerminalLatched) return Promise.resolve();
+    if (this.logoutFlight) return this.logoutFlight;
+    if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
+    if (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+      || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED') {
+      return this.retryLogoutRecovery();
+    }
+    if (this.snapshot.phase === 'SIGNING_OUT' && this.logoutFenced) return Promise.resolve();
+    const revokeCurrent: MobileServerRevocationTask = async (signal) => {
+      try {
+        return await api.revokeDevice(deviceId, signal);
+      } catch (error) {
+        if (error instanceof MobileApiError
+          && ((error.status === 404 && error.code === 'MOBILE_DEVICE_NOT_FOUND')
+            || (error.status === 401 && error.code === 'MOBILE_DEVICE_REVOKED'))) {
+          return Object.freeze({ revoked: true as const });
+        }
+        throw error;
+      }
+    };
+    this.beginLogoutFence();
+    const flight = this.executeLogout(revokeCurrent).finally(() => {
+      if (this.logoutFlight === flight) this.logoutFlight = null;
+    });
+    this.logoutFlight = flight;
+    return flight;
+  }
+
+  private async executeLogout(serverRevocation?: MobileServerRevocationTask): Promise<void> {
     const apiAtIntent = this.api;
     const sessionAtIntent = this.session;
     const vaultAtIntent = this.vault;
@@ -3916,13 +4403,15 @@ export class ProductionMobileRuntime {
     const signerAtIntent = this.signer;
     const queryScopeCleanerAtIntent = this.queryScopeCleaner;
     if (!await this.ensureLogoutIntentFence()) {
-      this.pendingDurableLogoutContinuation = () => this.executeLogout();
+      this.pendingDurableLogoutContinuation = () => this.executeLogout(serverRevocation);
       this.publishLogoutDurableFenceRecovery();
       return;
     }
+    const serverLogoutTask = serverRevocation
+      ?? (apiAtIntent ? (signal?: AbortSignal) => apiAtIntent.logout(signal) : null);
     let serverLogoutFlight: Promise<unknown> | null = null;
-    if (apiAtIntent) {
-      try { serverLogoutFlight = Promise.resolve(apiAtIntent.logout()); } catch (error) {
+    if (serverLogoutTask) {
+      try { serverLogoutFlight = Promise.resolve(serverLogoutTask()); } catch (error) {
         serverLogoutFlight = Promise.reject(error);
       }
     }
@@ -3951,6 +4440,7 @@ export class ProductionMobileRuntime {
         api: apiAtIntent,
         bootstrap: bootstrapAtIntent,
         queryScopeCleaner: queryScopeCleanerAtIntent,
+        serverLogoutTask: serverLogoutTask!,
         serverLogoutFlight,
         session: sessionAtIntent,
         signer: signerAtIntent,
@@ -3960,6 +4450,7 @@ export class ProductionMobileRuntime {
         api: apiAtIntent,
         bootstrap: bootstrapAtIntent,
         queryScopeCleaner: queryScopeCleanerAtIntent,
+        serverLogoutTask,
         serverLogoutFlight,
         session: sessionAtIntent,
         signer: signerAtIntent,
@@ -4006,6 +4497,7 @@ export class ProductionMobileRuntime {
     api: MobileApiClient;
     bootstrap: ReturnTypeOfBootstrap;
     queryScopeCleaner: () => Promise<void> | void;
+    serverLogoutTask: MobileServerRevocationTask;
     serverLogoutFlight: Promise<unknown> | null;
     session: MemoryAccessSession;
     signer: DeviceSigningKey;
@@ -4027,7 +4519,7 @@ export class ProductionMobileRuntime {
       serverLogout: (signal) => {
         const initialFlight = initialServerLogoutFlight;
         initialServerLogoutFlight = null;
-        return initialFlight ?? input.api.logout(signal);
+        return initialFlight ?? input.serverLogoutTask(signal);
       },
       lockVault: async (fence) => {
         await input.vault.lock();
@@ -4054,6 +4546,7 @@ export class ProductionMobileRuntime {
     api: MobileApiClient | null;
     bootstrap: ReturnTypeOfBootstrap | null;
     queryScopeCleaner: () => Promise<void> | void;
+    serverLogoutTask: MobileServerRevocationTask | null;
     serverLogoutFlight: Promise<unknown> | null;
     session: MemoryAccessSession | null;
     signer: DeviceSigningKey | null;
@@ -4096,10 +4589,10 @@ export class ProductionMobileRuntime {
       if (input.signer) this.sparseLogoutSteps.set('SIGNING_KEY', async () => input.signer!.destroy());
       this.sparseLogoutSteps.set('QUERY_SCOPE', () => Promise.resolve(input.queryScopeCleaner()));
       if (input.vault) this.sparseLogoutSteps.set('VAULT', () => input.vault!.lock());
-      if (input.api) {
+      if (input.serverLogoutTask) {
         this.sparseLogoutSteps.set(
           'SERVER',
-          this.createSparseServerLogoutTask(input.api, input.serverLogoutFlight),
+          this.createSparseServerLogoutTask(input.serverLogoutTask, input.serverLogoutFlight),
         );
       }
     }
@@ -4107,7 +4600,7 @@ export class ProductionMobileRuntime {
   }
 
   private createSparseServerLogoutTask(
-    api: MobileApiClient,
+    serverLogoutTask: MobileServerRevocationTask,
     initialFlight: Promise<unknown> | null,
   ): () => Promise<void> {
     type Attempt = {
@@ -4137,7 +4630,7 @@ export class ProductionMobileRuntime {
       }
       if (!attempt) {
         const controller = new AbortController();
-        const flight = Promise.resolve().then(() => api.logout(controller.signal));
+        const flight = Promise.resolve().then(() => serverLogoutTask(controller.signal));
         attempt = observe(flight, controller);
       }
       const current = attempt;

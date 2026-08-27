@@ -21,6 +21,8 @@ import {
   MobileDeletionRequestCreateResponseSchema,
   MobileDeletionRequestCreateSchema,
   MobileDeletionRequestCurrentResponseSchema,
+  MobileDeviceListResponseSchema,
+  MobileDeviceRevocationResponseSchema,
   MobileFieldRequestCreateSchema,
   MobileFieldRequestListResponseSchema,
   MobileFieldRequestSchema,
@@ -60,6 +62,7 @@ export { MobileMeResponseSchema } from '@neryth/shared/mobile';
 export { MOBILE_CURRENT_CONTRACT_VERSION, MOBILE_CURRENT_PROTOCOL_VERSION, MOBILE_MINIMUM_PROTOCOL_VERSION };
 export const MOBILE_SUPPORTED_SCHEMA_VERSION = MOBILE_SCHEMA_VERSION;
 export const MOBILE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const MOBILE_DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function parseBatchReceipt(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
@@ -337,6 +340,23 @@ export class MobileApiClient {
         method: 'POST',
         body: JSON.stringify({ facilityId, ...(requestedDays === undefined ? {} : { requestedDays }) }),
       }, deadlineSignal)).body, this.protocolVersion));
+  }
+  async listDevices(signal?: AbortSignal) {
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      '/api/v1/mobile/devices',
+      { method: 'GET' },
+      deadlineSignal,
+      MobileDeviceListResponseSchema,
+    ));
+  }
+  async revokeDevice(deviceId: string, signal?: AbortSignal) {
+    if (!MOBILE_DEVICE_ID_PATTERN.test(deviceId)) throw new MobileProtocolError();
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      `/api/v1/mobile/devices/${encodeURIComponent(deviceId)}`,
+      { method: 'DELETE' },
+      deadlineSignal,
+      MobileDeviceRevocationResponseSchema,
+    ));
   }
   async logout(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>

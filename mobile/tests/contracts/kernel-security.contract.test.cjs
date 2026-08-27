@@ -17,7 +17,12 @@ test('does not expose automatic device public-key replacement after login', () =
   const api = fs.readFileSync(path.join(root, 'src/api/client.ts'), 'utf8');
   const pushTokenEndpoint = /`\/api\/v1\/mobile\/devices\/\$\{encodeURIComponent\(registration\.deviceId\)\}\/push-token`/g;
   assert.match(api, pushTokenEndpoint);
-  assert.doesNotMatch(api.replace(pushTokenEndpoint, ''), /\/api\/v1\/mobile\/devices|publicKey|SIGNING_KEY/);
+  const list = api.slice(api.indexOf('  async listDevices('), api.indexOf('  async revokeDevice('));
+  const revoke = api.slice(api.indexOf('  async revokeDevice('), api.indexOf('  async logout('));
+  assert.match(list, /'\/api\/v1\/mobile\/devices',[\s\S]*method: 'GET'[\s\S]*MobileDeviceListResponseSchema/);
+  assert.match(revoke, /MOBILE_DEVICE_ID_PATTERN\.test\(deviceId\)/);
+  assert.match(revoke, /`\/api\/v1\/mobile\/devices\/\$\{encodeURIComponent\(deviceId\)\}`,[\s\S]*method: 'DELETE'[\s\S]*MobileDeviceRevocationResponseSchema/);
+  assert.doesNotMatch(api, /publicKey|SIGNING_KEY|replaceDeviceKey|rotateDeviceKey/);
   const signing = fs.readFileSync(path.join(root, 'src/security/deviceSigning.ts'), 'utf8');
   assert.match(signing, /allowCreate: boolean/);
   assert.match(signing, /if \(!input\.allowCreate\) throw new Error\('SIGNING_KEY_MISSING'\)/);
