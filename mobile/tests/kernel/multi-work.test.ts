@@ -138,10 +138,32 @@ test('migration 10 preserves unknown-authority drafts frozen while permitting a 
       `INSERT INTO my_work_cursor(company_id,principal_id,facility_id,cursor,updated_at) VALUES (?,?,?,?,?)`,
       scope.companyId, scope.principalId, facilityA, 'legacy-opaque-cursor', legacy.updatedAt,
     );
+    await database.runAsync(
+      `INSERT INTO work_submission_stage(company_id,principal_id,facility_id,local_id,stage_index,state,
+        operation_ids_json,batch_id,updated_at) VALUES (?,?,?,?,0,'QUEUED','[]',NULL,?)`,
+      scope.companyId, scope.principalId, facilityA, localA, legacy.updatedAt,
+    );
+    await database.runAsync(
+      `INSERT INTO work_item(company_id,principal_id,facility_id,local_id,server_id,base_version,server_version,
+        tombstone,sync_state,quarantine_reason,payload_json,updated_at) VALUES (?,?,?,?,?,?,?,0,'CACHED',NULL,?,?)`,
+      scope.companyId, scope.principalId, facilityA, localB, localB, '1', '1', '{corrupt-json', legacy.updatedAt,
+    );
     for (const statement of VAULT_MIGRATIONS[9]!.statements) await database.execAsync(statement);
     await expect(database.getFirstAsync<{ authz_version: number; sync_state: string; quarantine_reason: string }>(
       'SELECT authz_version,sync_state,quarantine_reason FROM work_item WHERE local_id=?', localA,
     )).resolves.toEqual({ authz_version: 0, sync_state: 'FROZEN', quarantine_reason: 'AUTHORIZATION_MIGRATION_REQUIRED' });
+    await expect(database.getFirstAsync<{ authz_version: number; sync_state: string; quarantine_reason: string }>(
+      'SELECT authz_version,sync_state,quarantine_reason FROM work_item WHERE local_id=?', localB,
+    )).resolves.toEqual({ authz_version: 0, sync_state: 'FROZEN', quarantine_reason: 'AUTHORIZATION_MIGRATION_REQUIRED' });
+    await expect(database.getFirstAsync<{ authz_version: number; state: string }>(
+      'SELECT authz_version,state FROM work_submission_stage WHERE local_id=?', localA,
+    )).resolves.toEqual({ authz_version: 0, state: 'QUARANTINED' });
+    await expect(database.runAsync(
+      'DELETE FROM work_submission_stage WHERE authz_version=0 AND local_id=?', localA,
+    )).rejects.toThrow('work submission authority is immutable');
+    await expect(database.runAsync(
+      'DELETE FROM work_item WHERE authz_version=0 AND local_id=?', localA,
+    )).rejects.toThrow('work authority is immutable');
     await insertCached(database, work(localA, facilityA, 7));
     await database.runAsync(
       `INSERT INTO my_work_cursor(company_id,principal_id,authz_version,facility_id,cursor,updated_at)

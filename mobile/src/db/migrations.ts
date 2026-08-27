@@ -363,36 +363,28 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
         company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
         tombstone,sync_state,quarantine_reason,payload_json,updated_at
       )
-      SELECT w.company_id,w.principal_id,
-        CASE WHEN w.sync_state='CACHED'
-          AND a.authz_version IS NOT NULL
-          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
-          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
-          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
-          THEN a.authz_version ELSE 0 END,
-        w.facility_id,w.local_id,w.server_id,w.base_version,w.server_version,w.tombstone,
-        CASE WHEN w.sync_state='CACHED'
-          AND a.authz_version IS NOT NULL
-          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
-          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
-          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
-          THEN 'CACHED' ELSE 'FROZEN' END,
-        CASE WHEN w.sync_state='CACHED'
-          AND a.authz_version IS NOT NULL
-          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
-          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
-          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
+      SELECT company_id,principal_id,
+        CASE WHEN sync_state='CACHED' AND authority_exact=1 THEN current_authz_version ELSE 0 END,
+        facility_id,local_id,server_id,base_version,server_version,tombstone,
+        CASE WHEN sync_state='CACHED' AND authority_exact=1 THEN 'CACHED' ELSE 'FROZEN' END,
+        CASE WHEN sync_state='CACHED' AND authority_exact=1
           THEN NULL ELSE 'AUTHORIZATION_MIGRATION_REQUIRED' END,
-        CASE WHEN w.sync_state='CACHED'
-          AND a.authz_version IS NOT NULL
-          AND json_extract(a.snapshot_json,'$.companyId')=w.company_id
-          AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
-          AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
-          THEN json_set(w.payload_json,'$.authzVersion',a.authz_version) ELSE w.payload_json END,
-        w.updated_at
-      FROM work_item_v9 w
-      LEFT JOIN authorization_snapshot a
-        ON a.company_id=w.company_id AND a.principal_id=w.principal_id`,
+        CASE WHEN sync_state='CACHED' AND authority_exact=1
+          THEN json_set(payload_json,'$.authzVersion',current_authz_version) ELSE payload_json END,
+        updated_at
+      FROM (
+        SELECT w.*,a.authz_version AS current_authz_version,
+          CASE WHEN a.authz_version IS NOT NULL AND json_valid(w.payload_json)=1
+            AND CASE WHEN json_valid(a.snapshot_json)=1 THEN
+              json_extract(a.snapshot_json,'$.companyId')=w.company_id
+              AND json_extract(a.snapshot_json,'$.principalId')=w.principal_id
+              AND json_extract(a.snapshot_json,'$.authzVersion')=a.authz_version
+            ELSE 0 END
+          THEN 1 ELSE 0 END AS authority_exact
+        FROM work_item_v9 w
+        LEFT JOIN authorization_snapshot a
+          ON a.company_id=w.company_id AND a.principal_id=w.principal_id
+      )`,
       `CREATE INDEX work_item_server_scope_idx
        ON work_item(company_id, principal_id, authz_version, facility_id, server_id)`,
       `CREATE TABLE work_submission_stage (
@@ -428,10 +420,18 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        WHEN NEW.authz_version<>OLD.authz_version
          OR (OLD.sync_state IN ('FROZEN','QUARANTINED') AND NEW.sync_state<>OLD.sync_state)
        BEGIN SELECT RAISE(ABORT, 'work authority is immutable'); END`,
+      `CREATE TRIGGER work_item_monotonic_authority_delete_guard
+       BEFORE DELETE ON work_item
+       WHEN OLD.authz_version=0 OR OLD.sync_state IN ('FROZEN','QUARANTINED')
+       BEGIN SELECT RAISE(ABORT, 'work authority is immutable'); END`,
       `CREATE TRIGGER work_submission_stage_monotonic_authority_guard
        BEFORE UPDATE OF authz_version,state ON work_submission_stage
        WHEN NEW.authz_version<>OLD.authz_version
          OR (OLD.state='QUARANTINED' AND NEW.state<>'QUARANTINED')
+       BEGIN SELECT RAISE(ABORT, 'work submission authority is immutable'); END`,
+      `CREATE TRIGGER work_submission_stage_monotonic_authority_delete_guard
+       BEFORE DELETE ON work_submission_stage
+       WHEN OLD.authz_version=0 OR OLD.state='QUARANTINED'
        BEGIN SELECT RAISE(ABORT, 'work submission authority is immutable'); END`,
       `CREATE TABLE work_selection (
         company_id TEXT NOT NULL,
