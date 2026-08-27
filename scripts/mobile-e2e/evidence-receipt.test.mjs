@@ -799,6 +799,7 @@ test('self-hashed FAILED receipt preserves primary and cleanup diagnosis before 
   const state = fixture();
   try {
     fs.rmSync(path.join(state.root, 'postgres-race.json'));
+    fs.rmSync(path.join(state.root, 'verification.json'));
     const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
     metadata.status = 'FAILED';
     metadata.primaryPhase = 'runtime-ready';
@@ -810,6 +811,7 @@ test('self-hashed FAILED receipt preserves primary and cleanup diagnosis before 
     assert.equal(receipt.status, 'FAILED');
     assert.equal(receipt.primaryPhase, 'runtime-ready');
     assert.equal(receipt.cleanupPhase, 'complete');
+    assert.equal(receipt.artifacts['verification.json'], undefined);
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /not PASS/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });

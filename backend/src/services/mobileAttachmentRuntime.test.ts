@@ -18,7 +18,7 @@ function fixtureEnvironment() {
     fs.writeFileSync(secret, 's'.repeat(64), { mode: 0o600 });
     const uploadOrigin = 'https://neryth-runtime.local:3443/';
     fs.writeFileSync(manifest, JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         runNonce: 'a'.repeat(32),
         uploadHostname: 'neryth-runtime.local',
         uploadOrigin,
@@ -66,6 +66,12 @@ describe('mobile attachment runtime composition boundary', () => {
         fs.symlinkSync(valid.NERYTH_MOBILE_E2E_STORAGE_ROOT, storageLink);
         expect(() => createMobileAttachmentRuntime({ ...valid, NERYTH_MOBILE_E2E_STORAGE_ROOT: storageLink })).toThrow('non-symlink');
         fs.unlinkSync(storageLink);
+
+        const legacy = fixtureEnvironment();
+        const legacyManifest = JSON.parse(fs.readFileSync(legacy.NERYTH_MOBILE_E2E_MANIFEST!, 'utf8'));
+        legacyManifest.schemaVersion = 1;
+        fs.writeFileSync(legacy.NERYTH_MOBILE_E2E_MANIFEST!, JSON.stringify(legacyManifest), { mode: 0o600 });
+        expect(() => createMobileAttachmentRuntime(legacy)).toThrow('manifest');
     });
 
     it('rejects unsafe file modes, ownership, storage placement, origins, manifests and short secrets', () => {

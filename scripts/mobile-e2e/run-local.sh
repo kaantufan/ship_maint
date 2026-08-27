@@ -160,9 +160,11 @@ cleanup() {
     (cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:scope-state >"$scope_after" 2>>"$backend_log")
     scope_status="$?"
     if [[ "$scope_status" -eq 0 ]] && ! cmp -s "$scope_before" "$scope_after"; then scope_status=1; fi
-    if [[ "$scope_status" -eq 0 ]]; then
+    if [[ "$scope_status" -eq 0 && -s "$verification_log" ]]; then
       node "$script_dir/evidence-receipt.mjs" finalize-scope --verification "$verification_log" \
         >>"$backend_log" 2>&1 || scope_status=1
+    elif [[ "$scope_status" -eq 0 && "$primary_phase" == 'complete' ]]; then
+      scope_status=1
     fi
     (cd "$repository_root" && npm --prefix backend run mobile:e2e:fixture:cleanup >/dev/null 2>>"$backend_log")
     fixture_cleanup_status="$?"
@@ -231,7 +233,8 @@ cleanup() {
       "$manifest_path:manifest.json" "$config_path:config.json" "$scope_before:scope-before.json" "$scope_after:scope-after.json" \
       "$postgres_race_summary:postgres-race.json"; do
       local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
-      if [[ "$target_name" == 'manifest.json' && -f "$source_file" && ! -L "$source_file" \
+      if [[ ( "$target_name" == 'manifest.json' || "$target_name" == 'verification.json' ) \
+          && -f "$source_file" && ! -L "$source_file" \
           && ! -s "$source_file" && "$primary_phase" != 'complete' ]]; then
         continue
       fi

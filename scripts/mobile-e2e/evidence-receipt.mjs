@@ -1017,8 +1017,8 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
 }
 
 function validateBoundArtifacts(receipt, artifactDirectory) {
-  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json', 'verification.json'];
-  if (receipt.status === 'PASS') required.push('postgres-race.json');
+  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json'];
+  if (receipt.status === 'PASS') required.push('verification.json', 'postgres-race.json');
   for (const name of required) {
     const file = path.join(artifactDirectory, name);
     const stat = fs.lstatSync(file);
@@ -1072,9 +1072,12 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   if (!scopeBefore.equals(scopeAfter) || sha256(scopeBefore) !== receipt.scopeDigestSha256) {
     throw new Error('Receipt cross-scope state digest changed during verification');
   }
-  const verification = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'verification.json'), 'utf8'));
-  if (receipt.status === 'PASS' && verification?.isolation?.unchangedScopeDigest !== 'PASS') {
-    throw new Error('Receipt cross-scope verification was not finalized after the unchanged-state proof');
+  const verificationPath = path.join(artifactDirectory, 'verification.json');
+  if (fs.existsSync(verificationPath)) {
+    const verification = JSON.parse(fs.readFileSync(verificationPath, 'utf8'));
+    if (receipt.status === 'PASS' && verification?.isolation?.unchangedScopeDigest !== 'PASS') {
+      throw new Error('Receipt cross-scope verification was not finalized after the unchanged-state proof');
+    }
   }
   const source = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'source-inventory.json'), 'utf8'));
   if (source.commit !== receipt.commit || source.tree !== receipt.tree

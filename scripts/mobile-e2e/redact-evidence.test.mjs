@@ -348,7 +348,7 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
     fs.writeFileSync(configInput, JSON.stringify({
       schemaVersion: 1, runNonce, commit, tree, gatewayPort: 41001, backendPort: 41002,
       databaseName: `neryth_mobile_push_race_${runNonce.slice(0, 12)}`,
-      uploadHostname: `neryth-mobile-e2e-${runNonce.slice(0, 12)}.local`,
+      uploadHostname: 'Kaans-Mac.local',
       apiOrigin: 'https://127.0.0.1:41001/',
       nativePlatform: null, deviceProfile: null,
     }), { mode: 0o600 });

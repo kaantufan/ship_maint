@@ -17,7 +17,7 @@ const E2E_KEYS = [
 ] as const;
 
 type RuntimeManifest = {
-    schemaVersion: 1;
+    schemaVersion: 2;
     runNonce: string;
     uploadHostname: string;
     uploadOrigin: string;
@@ -88,7 +88,7 @@ export function createMobileAttachmentRuntime(
         || uploadOrigin.pathname !== '/' || uploadOrigin.search || uploadOrigin.hash) {
         throw new Error('Mobile E2E upload origin must be a clean allowlisted HTTPS .local origin');
     }
-    if (manifest.schemaVersion !== 1 || manifest.runNonce !== runNonce
+    if (manifest.schemaVersion !== 2 || manifest.runNonce !== runNonce
         || manifest.uploadHostname !== uploadHostname || manifest.uploadOrigin !== uploadOrigin.toString()
         || fs.realpathSync(manifest.storageRoot) !== storageRoot) {
         throw new Error('Mobile E2E manifest does not match the active run');

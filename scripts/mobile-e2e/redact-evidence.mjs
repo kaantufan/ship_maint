@@ -275,7 +275,7 @@ function validatedArtifactContext(inputPath, input) {
     ]) || value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
         || typeof value.gatewayPort !== 'number' || typeof value.backendPort !== 'number'
         || !/^neryth_mobile_push_race_[0-9a-f]{12}$/.test(value.databaseName ?? '')
-        || !/^neryth-mobile-e2e-[0-9a-f]{12}\.local$/.test(value.uploadHostname ?? '')
+        || !/^[A-Za-z0-9-]{1,63}\.local$/.test(value.uploadHostname ?? '')
         || value.apiOrigin !== `https://127.0.0.1:${value.gatewayPort}/`
         || ![null, 'IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(value.nativePlatform)
         || ![null, 'phone', 'tablet'].includes(value.deviceProfile)

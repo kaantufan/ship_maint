@@ -200,10 +200,8 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
 
 test('early parent failures preserve their primary error without redacting an uninitialized manifest', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
-  assert.match(
-    runner,
-    /if \[\[ "\$target_name" == 'manifest\.json' && -f "\$source_file" && ! -L "\$source_file" \\\n\s+&& ! -s "\$source_file" && "\$primary_phase" != 'complete' \]\]; then\s+continue\s+fi/,
-  );
+  assert.match(runner, /"\$target_name" == 'manifest\.json' \|\| "\$target_name" == 'verification\.json'/);
+  assert.match(runner, /! -s "\$source_file" && "\$primary_phase" != 'complete'/);
 });
 
 test('Android failure evidence survives an absent application PID with only a bounded crash buffer', (t) => {
