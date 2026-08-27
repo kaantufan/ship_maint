@@ -22,6 +22,8 @@ import { buildUserAuthorizationVersion } from '../../utils/userAuthorizationVers
 const integrationUrl = process.env.NERYTH_MOBILE_PUSH_RACE_TEST_DATABASE_URL;
 const integrationDescribe = integrationUrl ? describe : describe.skip;
 const NOW = new Date('2026-08-09T12:00:00.000Z');
+const SESSION_EXPIRES_AT = new Date('2099-01-01T00:00:00.000Z');
+const SESSION_EXP_SECONDS = Math.floor(SESSION_EXPIRES_AT.getTime() / 1_000);
 type MobileAuthDataClient = ReturnType<Parameters<typeof createMobileAuthService>[0]['tenantDb']>;
 
 function assertDisposableDatabase(urlValue: string): void {
@@ -90,6 +92,34 @@ function pauseAfterRegistrationDeviceLock(db: PrismaClient) {
     return { client, observed: observed.promise, release: release.resolve };
 }
 
+function failAuditWrites(db: PrismaClient): PrismaClient {
+    return new Proxy(db, {
+        get(target, property) {
+            if (property === '$transaction') {
+                return (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => target.$transaction(async (tx) => callback(new Proxy(tx, {
+                    get(txTarget, txProperty) {
+                        if (txProperty === 'activityLog') {
+                            return new Proxy(txTarget.activityLog, {
+                                get(delegate, operation) {
+                                    if (operation === 'create') {
+                                        return async () => { throw new Error('forced audit failure'); };
+                                    }
+                                    const value = Reflect.get(delegate, operation);
+                                    return typeof value === 'function' ? value.bind(delegate) : value;
+                                },
+                            });
+                        }
+                        const value = Reflect.get(txTarget, txProperty);
+                        return typeof value === 'function' ? value.bind(txTarget) : value;
+                    },
+                })));
+            }
+            const value = Reflect.get(target, property);
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+}
+
 function service(db: PrismaClient) {
     return createMobileAuthService({
         workspaceDiscoveryDb: { company: db.company },
@@ -151,6 +181,7 @@ integrationDescribe('mobile push registration and revocation serialization on Po
                 deviceName: 'Integration iPhone',
                 platform: 'IOS',
                 sessionId,
+                refreshExpiresAt: SESSION_EXPIRES_AT,
                 isActive: true,
             },
         });
@@ -181,7 +212,7 @@ integrationDescribe('mobile push registration and revocation serialization on Po
                 authzVersion: authzFingerprint,
                 authzWireVersion: 1,
                 iat: 0,
-                exp: 1,
+                exp: SESSION_EXP_SECONDS,
             },
             accessToken: 'integration-access-token',
             authzFingerprint,
@@ -392,11 +423,17 @@ integrationDescribe('mobile push registration and revocation serialization on Po
                 platform: 'IOS',
                 sessionId: revokedFirstSessionId,
                 authzFingerprint: auth.authzFingerprint,
+                refreshExpiresAt: SESSION_EXPIRES_AT,
                 isActive: true,
             },
         });
         const revokedFirstAuth: MobileAuthContext = {
             ...auth,
+            claims: {
+                ...auth.claims,
+                deviceId: revokedFirstDeviceId,
+                deviceSessionId: revokedFirstSessionId,
+            },
             device: {
                 ...auth.device,
                 id: revokedFirstDeviceId,
@@ -457,6 +494,7 @@ integrationDescribe('mobile push registration and revocation serialization on Po
                 platform: 'IOS',
                 sessionId: raceSessionId,
                 authzFingerprint: raceFingerprint,
+                refreshExpiresAt: SESSION_EXPIRES_AT,
                 isActive: true,
             }, {
                 id: raceTargetDeviceId,
@@ -485,6 +523,7 @@ integrationDescribe('mobile push registration and revocation serialization on Po
             claims: {
                 ...auth.claims,
                 userId: raceUserId,
+                email: raceAuthority.principal.email,
                 deviceId: raceCurrentDeviceId,
                 deviceSessionId: raceSessionId,
                 authzVersion: raceFingerprint,
@@ -533,6 +572,228 @@ integrationDescribe('mobile push registration and revocation serialization on Po
         })).resolves.toHaveLength(1);
         await expect(setupDb.activityLog.count({
             where: { companyId, entityId: raceTargetDeviceId, eventCode: 'MOBILE_DEVICE_REVOKED' },
+        })).resolves.toBe(0);
+    });
+
+    it('serializes opposite-device revocations without deadlock and emits one audit', async () => {
+        const crossUserId = crypto.randomUUID();
+        const deviceAId = crypto.randomUUID();
+        const deviceBId = crypto.randomUUID();
+        const sessionAId = crypto.randomUUID();
+        const sessionBId = crypto.randomUUID();
+        await setupDb.user.create({
+            data: {
+                id: crossUserId,
+                companyId,
+                email: `${suffix}-cross-revoke@example.test`,
+                passwordHash: 'integration-only',
+                name: 'Cross revoke principal',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+            },
+        });
+        const authority = await readMobileAccountAuthority(setupDb, {
+            companyId,
+            principalId: crossUserId,
+        });
+        if (authority.graphStatus !== 'SCOPED'
+            || authority.accountAccess.mode !== 'FULL'
+            || !authority.principal) throw new Error('Cross revoke authority was not scoped');
+        const fingerprint = buildUserAuthorizationVersion(authority.principal);
+        await setupDb.mobileDevice.createMany({
+            data: [deviceAId, deviceBId].map((id, index) => ({
+                id,
+                companyId,
+                userId: crossUserId,
+                installationId: crypto.randomUUID(),
+                deviceName: `Cross revoke ${index === 0 ? 'A' : 'B'}`,
+                platform: index === 0 ? 'IOS' : 'ANDROID',
+                sessionId: index === 0 ? sessionAId : sessionBId,
+                authzFingerprint: fingerprint,
+                refreshExpiresAt: SESSION_EXPIRES_AT,
+                isActive: true,
+            })),
+        });
+        await setupDb.mobilePushToken.createMany({
+            data: [deviceAId, deviceBId].map((id, index) => ({
+                companyId,
+                userId: crossUserId,
+                deviceId: id,
+                platform: index === 0 ? 'APNS' : 'FCM',
+                tokenCiphertext: `cross-revoke-${index}`,
+                tokenHash: crypto.createHash('sha256').update(`cross-revoke-${id}`).digest('hex'),
+                registeredAt: NOW,
+            })),
+        });
+        const authFor = (id: string, deviceSessionId: string, platform: 'IOS' | 'ANDROID'): MobileAuthContext => ({
+            ...auth,
+            authzFingerprint: fingerprint,
+            claims: {
+                ...auth.claims,
+                userId: crossUserId,
+                email: authority.principal!.email,
+                role: authority.principal!.role,
+                deviceId: id,
+                deviceSessionId,
+                authzVersion: fingerprint,
+                exp: SESSION_EXP_SECONDS,
+            },
+            device: { id, sessionId: deviceSessionId, userId: crossUserId, companyId, platform },
+            user: {
+                id: crossUserId,
+                companyId,
+                email: authority.principal!.email,
+                name: authority.principal!.name,
+                role: authority.principal!.role,
+                rank: authority.principal!.rank,
+            },
+        });
+        const operations = Promise.allSettled([
+            service(registrationDb).revokeDevice(
+                authFor(deviceAId, sessionAId, 'IOS'),
+                deviceBId,
+                { ipAddress: '127.0.0.1', userAgent: 'integration' },
+            ),
+            service(revocationDb).revokeDevice(
+                authFor(deviceBId, sessionBId, 'ANDROID'),
+                deviceAId,
+                { ipAddress: '127.0.0.1', userAgent: 'integration' },
+            ),
+        ]);
+        let deadlockTimer: ReturnType<typeof setTimeout> | undefined;
+        const deadlock = new Promise<never>((_resolve, reject) => {
+            deadlockTimer = setTimeout(() => reject(new Error('cross revoke deadlock')), 5_000);
+        });
+        let outcomes: Awaited<typeof operations>;
+        try {
+            outcomes = await Promise.race([operations, deadlock]);
+        } finally {
+            if (deadlockTimer) clearTimeout(deadlockTimer);
+        }
+
+        expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+        const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
+        expect(rejected).toMatchObject({
+            status: 'rejected',
+            reason: { statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' },
+        });
+        const persisted = await setupDb.mobileDevice.findMany({
+            where: { id: { in: [deviceAId, deviceBId] } },
+            select: { id: true, isActive: true, revokedAt: true },
+        });
+        expect(persisted.filter((device) => device.isActive && device.revokedAt === null)).toHaveLength(1);
+        expect(persisted.filter((device) => !device.isActive && device.revokedAt !== null)).toHaveLength(1);
+        await expect(setupDb.activityLog.count({
+            where: {
+                companyId,
+                userId: crossUserId,
+                eventCode: 'MOBILE_DEVICE_REVOKED',
+                entityId: { in: [deviceAId, deviceBId] },
+            },
+        })).resolves.toBe(1);
+    });
+
+    it('rolls back device and push revocation when the audit sink fails', async () => {
+        const rollbackUserId = crypto.randomUUID();
+        const rollbackCurrentId = crypto.randomUUID();
+        const rollbackTargetId = crypto.randomUUID();
+        const rollbackSessionId = crypto.randomUUID();
+        await setupDb.user.create({
+            data: {
+                id: rollbackUserId,
+                companyId,
+                email: `${suffix}-audit-rollback@example.test`,
+                passwordHash: 'integration-only',
+                name: 'Audit rollback principal',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+            },
+        });
+        const authority = await readMobileAccountAuthority(setupDb, {
+            companyId,
+            principalId: rollbackUserId,
+        });
+        if (authority.graphStatus !== 'SCOPED'
+            || authority.accountAccess.mode !== 'FULL'
+            || !authority.principal) throw new Error('Audit rollback authority was not scoped');
+        const fingerprint = buildUserAuthorizationVersion(authority.principal);
+        await setupDb.mobileDevice.createMany({ data: [{
+            id: rollbackCurrentId,
+            companyId,
+            userId: rollbackUserId,
+            installationId: crypto.randomUUID(),
+            deviceName: 'Audit rollback current',
+            platform: 'IOS',
+            sessionId: rollbackSessionId,
+            authzFingerprint: fingerprint,
+            refreshExpiresAt: SESSION_EXPIRES_AT,
+            isActive: true,
+        }, {
+            id: rollbackTargetId,
+            companyId,
+            userId: rollbackUserId,
+            installationId: crypto.randomUUID(),
+            deviceName: 'Audit rollback target',
+            platform: 'ANDROID',
+            isActive: true,
+        }] });
+        await setupDb.mobilePushToken.create({
+            data: {
+                companyId,
+                userId: rollbackUserId,
+                deviceId: rollbackTargetId,
+                platform: 'FCM',
+                tokenCiphertext: 'audit-rollback-ciphertext',
+                tokenHash: crypto.createHash('sha256').update(rollbackTargetId).digest('hex'),
+                registeredAt: NOW,
+            },
+        });
+        const rollbackAuth: MobileAuthContext = {
+            ...auth,
+            authzFingerprint: fingerprint,
+            claims: {
+                ...auth.claims,
+                userId: rollbackUserId,
+                email: authority.principal.email,
+                role: authority.principal.role,
+                deviceId: rollbackCurrentId,
+                deviceSessionId: rollbackSessionId,
+                authzVersion: fingerprint,
+                exp: SESSION_EXP_SECONDS,
+            },
+            device: {
+                id: rollbackCurrentId,
+                sessionId: rollbackSessionId,
+                userId: rollbackUserId,
+                companyId,
+                platform: 'IOS',
+            },
+            user: {
+                id: rollbackUserId,
+                companyId,
+                email: authority.principal.email,
+                name: authority.principal.name,
+                role: authority.principal.role,
+                rank: authority.principal.rank,
+            },
+        };
+
+        await expect(service(failAuditWrites(revocationDb)).revokeDevice(
+            rollbackAuth,
+            rollbackTargetId,
+            { ipAddress: '127.0.0.1', userAgent: 'integration' },
+        )).rejects.toThrow('forced audit failure');
+        await expect(setupDb.mobileDevice.findUnique({ where: { id: rollbackTargetId } }))
+            .resolves.toMatchObject({ isActive: true, revokedAt: null });
+        await expect(setupDb.mobilePushToken.count({
+            where: { deviceId: rollbackTargetId, revokedAt: null },
+        })).resolves.toBe(1);
+        await expect(setupDb.activityLog.count({
+            where: { companyId, userId: rollbackUserId, entityId: rollbackTargetId },
         })).resolves.toBe(0);
     });
 });

@@ -16,13 +16,17 @@ const NOW = new Date('2026-08-12T10:00:00.000Z');
 const SECRET = 'mobile-auth-hardening-test-secret-that-is-long-enough-for-contracts';
 
 function auth(): MobileAuthContext {
+    const principal = eligibleUser();
+    const authzFingerprint = buildUserAuthorizationVersion(principal);
     return {
         claims: {
             type: 'mobile_access', clientType: 'MOBILE', companyId: COMPANY_ID, userId: USER_ID, email: 'crew@example.com', role: UserRole.TECHNICIAN,
-            deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion: 'a'.repeat(64), authzWireVersion: 1, iat: 0, exp: 1,
+            deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion: authzFingerprint, authzWireVersion: 1,
+            iat: Math.floor(NOW.getTime() / 1_000) - 60,
+            exp: Math.floor(NOW.getTime() / 1_000) + 900,
         } satisfies MobileAccessClaims,
         accessToken: 'access',
-        authzFingerprint: 'a'.repeat(64),
+        authzFingerprint,
         contractVersion: 1,
         accountAccessRevision: 'b'.repeat(64),
         accountAccess: {

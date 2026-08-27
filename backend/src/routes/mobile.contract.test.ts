@@ -296,6 +296,10 @@ describe('mobile route contract', () => {
         for (const routePath of ['/me', '/sync/batches/:batchId', '/sync/changes']) {
             expect(routeSource).toContain(`router.get('${routePath}', authenticateMobile`);
         }
+        expect(routeSource).toContain("router.get('/devices', authenticateMobileDeviceRecovery");
+        expect(routeSource).toContain("router.delete('/devices/:deviceId', authenticateMobileDeviceRecovery");
+        expect(routeSource).toContain("router.post('/devices', authenticateMobile");
+        expect(routeSource).toContain("router.put('/devices/:deviceId/push-token', authenticateMobile");
         expect(routeSource).toContain("router.post('/auth/refresh', mobileRefreshLimiter");
     });
 
@@ -849,7 +853,7 @@ describe('mobile route contract', () => {
 
     it('returns only the strict current-principal device wire and fails closed on secret fields', async () => {
         const auth = mobileAuth();
-        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticateDeviceRecovery').mockResolvedValue(auth);
         const safeResponse = safeDeviceListResponse();
         const listDevices = vi.spyOn(mobileAuthService, 'listDevices')
             .mockResolvedValueOnce(safeResponse)
@@ -875,7 +879,7 @@ describe('mobile route contract', () => {
 
     it('revokes current or other owned devices and disconnects only the exact successful target', async () => {
         const auth = mobileAuth();
-        vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        vi.spyOn(mobileAuthService, 'authenticateDeviceRecovery').mockResolvedValue(auth);
         const otherDeviceId = '00000000-0000-4000-8000-000000000008';
         const missingDeviceId = '00000000-0000-4000-8000-000000000009';
         const revokeDevice = vi.spyOn(mobileAuthService, 'revokeDevice')
@@ -906,9 +910,68 @@ describe('mobile route contract', () => {
         expect(disconnect).toHaveBeenNthCalledWith(2, 'company-1', 'user-1', otherDeviceId, 'DEVICE_REVOKED');
     });
 
+    it('uses recovery authentication only for device list and revoke while standard routes keep the kill switch', async () => {
+        const auth = mobileAuth('READ_ONLY', 1);
+        const standard = vi.spyOn(mobileAuthService, 'authenticate').mockRejectedValue(
+            new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled'),
+        );
+        const recovery = vi.spyOn(mobileAuthService, 'authenticateDeviceRecovery').mockResolvedValue(auth);
+        const listDevices = vi.spyOn(mobileAuthService, 'listDevices').mockResolvedValue(safeDeviceListResponse());
+        const revokeDevice = vi.spyOn(mobileAuthService, 'revokeDevice').mockResolvedValue({ revoked: true });
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot');
+        const register = vi.spyOn(mobileAuthService, 'registerCurrentDevice');
+        const baseUrl = await startMountedMobileRouter();
+        const headers = authenticatedHeaders(1);
+
+        const list = await fetch(`${baseUrl}/devices`, { headers });
+        const revoke = await fetch(`${baseUrl}/devices/device-1`, { method: 'DELETE', headers });
+        const me = await fetch(`${baseUrl}/me`, { headers });
+        const registerResult = await fetch(`${baseUrl}/devices`, {
+            method: 'POST', headers: authenticatedHeaders(2, 1), body: '{}',
+        });
+
+        expect(list.status).toBe(200);
+        expect(revoke.status).toBe(200);
+        expect(me.status).toBe(403);
+        expect(registerResult.status).toBe(403);
+        await expect(me.json()).resolves.toMatchObject({ error: { code: 'MOBILE_ACCESS_DISABLED' } });
+        await expect(registerResult.json()).resolves.toMatchObject({ error: { code: 'MOBILE_ACCESS_DISABLED' } });
+        expect(recovery).toHaveBeenCalledTimes(2);
+        expect(standard).toHaveBeenCalledTimes(2);
+        expect(listDevices).toHaveBeenCalledOnce();
+        expect(revokeDevice).toHaveBeenCalledOnce();
+        expect(snapshot).not.toHaveBeenCalled();
+        expect(register).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['blocked authority', new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted')],
+        ['malformed token', new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile access token is invalid or expired')],
+        ['stale authorization', new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again')],
+        ['expired session', new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized')],
+    ])('fails device recovery closed for %s before service or socket effects', async (_label, authError) => {
+        vi.spyOn(mobileAuthService, 'authenticateDeviceRecovery').mockRejectedValue(authError);
+        const listDevices = vi.spyOn(mobileAuthService, 'listDevices');
+        const revokeDevice = vi.spyOn(mobileAuthService, 'revokeDevice');
+        const disconnect = vi.spyOn(mobileRealtime, 'disconnectMobileDeviceSockets');
+        const baseUrl = await startMountedMobileRouter();
+
+        const list = await fetch(`${baseUrl}/devices`, { headers: authenticatedHeaders(2) });
+        const revoke = await fetch(`${baseUrl}/devices/device-1`, {
+            method: 'DELETE', headers: authenticatedHeaders(2),
+        });
+
+        expect(list.status).toBe(authError.statusCode);
+        expect(revoke.status).toBe(authError.statusCode);
+        expect(listDevices).not.toHaveBeenCalled();
+        expect(revokeDevice).not.toHaveBeenCalled();
+        expect(disconnect).not.toHaveBeenCalled();
+    });
+
     it('uses real Express middleware to allow only the protocol-v1 drain and safety allowlist', async () => {
         const auth = mobileAuth('FULL', 1);
         const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const authenticateRecovery = vi.spyOn(mobileAuthService, 'authenticateDeviceRecovery').mockResolvedValue(auth);
         const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never);
         const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({} as never);
         const getChanges = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as never);
@@ -941,7 +1004,8 @@ describe('mobile route contract', () => {
         expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1, 1);
         expect(listDevices).toHaveBeenCalledWith(auth);
         expect(revokeDevice).toHaveBeenCalledTimes(2);
-        expect(authenticate).toHaveBeenCalledTimes(8);
+        expect(authenticate).toHaveBeenCalledTimes(6);
+        expect(authenticateRecovery).toHaveBeenCalledTimes(2);
     });
 
     it('rejects every protocol-v1 current-only mutation before authentication or domain/provider work', async () => {
@@ -1111,6 +1175,7 @@ describe('mobile route contract', () => {
     it('keeps read-only-safe reads, authorization and self-service routes reachable', async () => {
         const auth = mobileAuth('READ_ONLY');
         vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        vi.spyOn(mobileAuthService, 'authenticateDeviceRecovery').mockResolvedValue(auth);
         const serviceSpies = [
             vi.spyOn(mobileAuthService, 'revokeDevice').mockResolvedValue({ revoked: true }),
             vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as never),

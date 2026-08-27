@@ -29,7 +29,13 @@ import {
     MobileSyncRecoveryCommandSchema,
     MobileWorkOrderCommandSchema,
 } from '@neryth/shared/mobile';
-import { authenticateMobile, getMobileBearerToken, mobileErrorBody, requireMobileDomainWrite } from '../middleware/mobileAuth';
+import {
+    authenticateMobile,
+    authenticateMobileDeviceRecovery,
+    getMobileBearerToken,
+    mobileErrorBody,
+    requireMobileDomainWrite,
+} from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
@@ -337,7 +343,7 @@ router.get('/me', authenticateMobile, requireMatchingMobileContract, route(async
     ));
 }));
 
-router.get('/devices', authenticateMobile, requireMatchingMobileContract, route(async (req, res) => {
+router.get('/devices', authenticateMobileDeviceRecovery, requireMatchingMobileContract, route(async (req, res) => {
     res.json(MobileDeviceListResponseSchema.parse(
         await mobileAuthService.listDevices(req.mobileAuth!),
     ));
@@ -353,7 +359,7 @@ router.post('/devices', authenticateMobile, requireMatchingMobileContract, requi
     }, requestContext(req)));
 }));
 
-router.delete('/devices/:deviceId', authenticateMobile, requireMatchingMobileContract, route(async (req, res) => {
+router.delete('/devices/:deviceId', authenticateMobileDeviceRecovery, requireMatchingMobileContract, route(async (req, res) => {
     const auth = req.mobileAuth!;
     const result = MobileDeviceRevocationResponseSchema.parse(
         await mobileAuthService.revokeDevice(auth, req.params.deviceId, requestContext(req)),

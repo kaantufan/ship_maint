@@ -622,7 +622,10 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             : sessionResponse;
     }
 
-    async function authenticate(accessToken: string): Promise<MobileAuthContext> {
+    async function authenticateWithPolicy(
+        accessToken: string,
+        policy: 'STANDARD' | 'DEVICE_RECOVERY',
+    ): Promise<MobileAuthContext> {
         let claims: MobileAccessClaims;
         try { claims = tokenService.verifyAccessToken(accessToken, Math.floor(now().getTime() / 1_000)); } catch { throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile access token is invalid or expired'); }
         const db = dependencies.tenantDb(claims.companyId);
@@ -641,12 +644,14 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         if (authority.accountAccess.mode === 'BLOCKED') {
             throw new MobileApiError(403, 'MOBILE_ACCOUNT_ACCESS_RESTRICTED', 'Mobile account access is restricted');
         }
-        if (authority.accountAccess.mode === 'READ_ONLY' && contractVersion !== 2) {
+        if (authority.accountAccess.mode === 'READ_ONLY'
+            && contractVersion !== 2
+            && policy === 'STANDARD') {
             throw new MobileApiError(401, 'MOBILE_AUTH_FAILED', GENERIC_AUTH_MESSAGE);
         }
         assertIdentityEligible(user);
         const accountAccess = authority.accountAccess;
-        assertMobileAccessEnabled(user);
+        if (policy === 'STANDARD') assertMobileAccessEnabled(user);
         const authzFingerprint = buildUserAuthorizationVersion(user);
         if (!safeEqual(claims.authzVersion, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'Authorization changed; sign in again');
         const device = await db.mobileDevice.findFirst({
@@ -660,6 +665,14 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             device: { id: device.id, sessionId: device.sessionId, userId: device.userId, companyId: device.companyId, platform: device.platform },
             user: { id: user.id, companyId: user.companyId, email: user.email, name: user.name, role: user.role, rank: user.rank },
         };
+    }
+
+    async function authenticate(accessToken: string): Promise<MobileAuthContext> {
+        return authenticateWithPolicy(accessToken, 'STANDARD');
+    }
+
+    async function authenticateDeviceRecovery(accessToken: string): Promise<MobileAuthContext> {
+        return authenticateWithPolicy(accessToken, 'DEVICE_RECOVERY');
     }
 
     async function refresh(refreshToken: string, context: RequestContext, requestedContractVersion: 1 | 2) {
@@ -793,12 +806,49 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 'Mobile account access is restricted',
             );
         }
-        return { principal: authority.principal, databaseNow: authority.databaseNow };
+        const principal = authority.principal;
+        const liveFingerprint = buildUserAuthorizationVersion(principal);
+        const claims = auth.claims;
+        const exactIdentity = claims.type === 'mobile_access'
+            && claims.clientType === 'MOBILE'
+            && claims.companyId === principal.companyId
+            && claims.userId === principal.id
+            && claims.email === principal.email
+            && claims.role === principal.role
+            && claims.deviceId === auth.device.id
+            && claims.deviceSessionId === auth.device.sessionId
+            && auth.user.companyId === principal.companyId
+            && auth.user.id === principal.id
+            && auth.user.email === principal.email
+            && auth.user.role === principal.role
+            && auth.device.companyId === principal.companyId
+            && auth.device.userId === principal.id;
+        if (!exactIdentity
+            || !safeEqual(claims.authzVersion, liveFingerprint)
+            || !safeEqual(auth.authzFingerprint, liveFingerprint)) {
+            throw new MobileApiError(
+                401,
+                'MOBILE_AUTHORIZATION_CHANGED',
+                'Authorization changed; sign in again',
+            );
+        }
+        const expiresAtMs = claims.exp * 1_000;
+        if (!Number.isSafeInteger(claims.exp)
+            || !Number.isSafeInteger(expiresAtMs)
+            || expiresAtMs <= authority.databaseNow.getTime()) {
+            throw new MobileApiError(
+                401,
+                'MOBILE_TOKEN_INVALID',
+                'Mobile access token is invalid or expired',
+            );
+        }
+        return { principal, databaseNow: authority.databaseNow };
     }
 
     async function lockExactCurrentDevice(
         db: MobileDataClient,
         auth: MobileAuthContext,
+        databaseNow: Date,
     ): Promise<boolean> {
         const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
             SELECT "id"
@@ -808,6 +858,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
               AND "id" = ${auth.device.id}
               AND "sessionId" = ${auth.device.sessionId}
               AND "authzFingerprint" = ${auth.authzFingerprint}
+              AND "refreshExpiresAt" > ${databaseNow}
               AND "isActive" = true
               AND "revokedAt" IS NULL
             FOR UPDATE
@@ -838,8 +889,8 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(auth.user.companyId);
         return db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
-            const { principal } = await lockLiveMobilePrincipal(tenantTx, auth);
-            if (!await lockExactCurrentDevice(tenantTx, auth)) {
+            const { principal, databaseNow } = await lockLiveMobilePrincipal(tenantTx, auth);
+            if (!await lockExactCurrentDevice(tenantTx, auth, databaseNow)) {
                 throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
             }
             const select = {
@@ -858,6 +909,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                     userId: principal.id,
                     sessionId: auth.device.sessionId,
                     authzFingerprint: auth.authzFingerprint,
+                    refreshExpiresAt: { gt: databaseNow },
                     isActive: true,
                     revokedAt: null,
                     platform: { in: ['IOS', 'ANDROID'] },
@@ -900,7 +952,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const revoked = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
             const { principal, databaseNow } = await lockLiveMobilePrincipal(tenantTx, auth);
-            if (!await lockExactCurrentDevice(tenantTx, auth)
+            if (!await lockExactCurrentDevice(tenantTx, auth, databaseNow)
                 || !await lockOwnedActiveDevice(tenantTx, auth, deviceId)) return false;
             const result = await tx.mobileDevice.updateMany({
                 where: {
@@ -1037,7 +1089,19 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
     }
 
-    return { tokenService, discoverWorkspace, issueChallenge, login, authenticate, refresh, listDevices, revokeDevice, registerCurrentDevice, registerPushToken };
+    return {
+        tokenService,
+        discoverWorkspace,
+        issueChallenge,
+        login,
+        authenticate,
+        authenticateDeviceRecovery,
+        refresh,
+        listDevices,
+        revokeDevice,
+        registerCurrentDevice,
+        registerPushToken,
+    };
 }
 
 export const mobileAuthService = createMobileAuthService({

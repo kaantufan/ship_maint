@@ -14,6 +14,7 @@ const SUBSCRIPTION_ID = '00000000-0000-4000-8000-000000000006';
 const ENROLLMENT_ID = '00000000-0000-4000-8000-000000000007';
 const SECRET = 'mobile-auth-test-secret-that-is-long-enough-for-safe-contracts';
 const NOW = new Date('2026-08-12T10:00:00.000Z');
+const MANAGEMENT_PASSWORD_HASH = bcrypt.hashSync('management-password', 4);
 
 function user(passwordHash: string) {
     return {
@@ -237,26 +238,42 @@ async function issueLoginChallenge(service: ReturnType<typeof createMobileAuthSe
 }
 
 describe('mobile auth service hostile boundaries', () => {
-    function authenticatedContext(): MobileAuthContext {
+    function authenticatedContext(
+        principal: ReturnType<typeof user> | ReturnType<typeof accountGraph> = user(MANAGEMENT_PASSWORD_HASH),
+    ): MobileAuthContext {
+        const authzFingerprint = buildUserAuthorizationVersion(principal);
+        const sessionId = '00000000-0000-4000-8000-000000000005';
         return {
-            claims: {} as MobileAuthContext['claims'],
+            claims: {
+                type: 'mobile_access',
+                clientType: 'MOBILE',
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                email: principal.email,
+                role: principal.role,
+                deviceId: DEVICE_ID,
+                deviceSessionId: sessionId,
+                authzVersion: authzFingerprint,
+                authzWireVersion: 1,
+                iat: Math.floor(NOW.getTime() / 1_000) - 60,
+                exp: Math.floor(NOW.getTime() / 1_000) + 900,
+            },
             accessToken: 'access',
-            authzFingerprint: 'a'.repeat(64),
-            contractVersion: 1,
+            authzFingerprint,
+            contractVersion: 2,
             accountAccessRevision: 'b'.repeat(64),
             accountAccess: {
                 state: 'ACTIVE', mode: 'FULL',
                 dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
                 support: { email: null, url: null }, checkoutEnabled: false,
             },
-            device: { id: DEVICE_ID, sessionId: '00000000-0000-4000-8000-000000000005', userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
-            user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.com', name: 'Crew Member', role: UserRole.TECHNICIAN, rank: null },
+            device: { id: DEVICE_ID, sessionId, userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
+            user: { id: USER_ID, companyId: COMPANY_ID, email: principal.email, name: principal.name, role: principal.role, rank: principal.rank },
         };
     }
 
     function managementService(overrides: Record<string, unknown> = {}) {
-        const passwordHash = bcrypt.hashSync('password', 4);
-        const userDelegate = { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) };
+        const userDelegate = { findFirst: vi.fn().mockResolvedValue(user(MANAGEMENT_PASSWORD_HASH)) };
         const tx = {
             user: userDelegate,
             mobileDevice: {
@@ -1159,6 +1176,123 @@ describe('mobile auth service hostile boundaries', () => {
         });
     });
 
+    it('allows only device recovery authentication through read-only and the mobile kill switch', async () => {
+        const principal = accountGraph(MANAGEMENT_PASSWORD_HASH, 'READ_ONLY_GRACE');
+        const disabledPrincipal = {
+            ...principal,
+            company: {
+                ...principal.company,
+                features: { mobileAccessDisabled: true },
+            },
+        };
+        const { service, tx } = managementService({
+            user: { findFirst: vi.fn().mockResolvedValue(disabledPrincipal) },
+        });
+        const authzFingerprint = buildUserAuthorizationVersion(disabledPrincipal);
+        const sessionId = '00000000-0000-4000-8000-000000000005';
+        tx.mobileDevice.findFirst.mockResolvedValue({
+            id: DEVICE_ID,
+            sessionId,
+            userId: USER_ID,
+            companyId: COMPANY_ID,
+            platform: 'IOS',
+            authzFingerprint,
+        });
+        const recoveryToken = service.tokenService.issueAccessToken({
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            email: disabledPrincipal.email,
+            role: disabledPrincipal.role,
+            deviceId: DEVICE_ID,
+            deviceSessionId: sessionId,
+            authzVersion: authzFingerprint,
+        }, Math.floor(NOW.getTime() / 1_000));
+
+        await expect(service.authenticate(recoveryToken)).rejects.toMatchObject({
+            statusCode: 401,
+            code: 'MOBILE_AUTH_FAILED',
+        });
+        await expect(service.authenticateDeviceRecovery(recoveryToken)).resolves.toMatchObject({
+            contractVersion: 1,
+            accountAccess: { mode: 'READ_ONLY' },
+            authzFingerprint,
+        });
+    });
+
+    it.each([
+        ['blocked account', (principal: ReturnType<typeof user>) => accountGraph(principal.passwordHash, 'SUSPENDED'), 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'],
+        ['inactive principal', (principal: ReturnType<typeof user>) => ({ ...principal, isActive: false }), 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'],
+        ['deleted principal', (principal: ReturnType<typeof user>) => ({ ...principal, deletedAt: NOW }), 'MOBILE_ACCOUNT_ACCESS_RESTRICTED'],
+        ['stale authorization', (principal: ReturnType<typeof user>) => ({ ...principal, securityVersion: principal.securityVersion + 1 }), 'MOBILE_AUTHORIZATION_CHANGED'],
+    ])('keeps recovery authentication closed for %s', async (_label, mutate, expectedCode) => {
+        const tokenPrincipal = user(MANAGEMENT_PASSWORD_HASH);
+        const livePrincipal = mutate(tokenPrincipal);
+        const { service, tx } = managementService({
+            user: { findFirst: vi.fn().mockResolvedValue(livePrincipal) },
+        });
+        const authzFingerprint = buildUserAuthorizationVersion(tokenPrincipal);
+        const sessionId = '00000000-0000-4000-8000-000000000005';
+        tx.mobileDevice.findFirst.mockResolvedValue({
+            id: DEVICE_ID,
+            sessionId,
+            userId: USER_ID,
+            companyId: COMPANY_ID,
+            platform: 'IOS',
+            authzFingerprint,
+        });
+        const token = service.tokenService.issueAccessToken({
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            email: tokenPrincipal.email,
+            role: tokenPrincipal.role,
+            deviceId: DEVICE_ID,
+            deviceSessionId: sessionId,
+            authzVersion: authzFingerprint,
+            contractVersion: 2,
+            accountAccess: 'FULL',
+            accountAccessRevision: 'c'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+
+        await expect(service.authenticateDeviceRecovery(token)).rejects.toMatchObject({
+            code: expectedCode,
+        });
+    });
+
+    it('rejects malformed, expired and expired-device recovery credentials', async () => {
+        const principal = user(MANAGEMENT_PASSWORD_HASH);
+        const { service, tx } = managementService();
+        const authzFingerprint = buildUserAuthorizationVersion(principal);
+        const sessionId = '00000000-0000-4000-8000-000000000005';
+        const tokenInput = {
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            email: principal.email,
+            role: principal.role,
+            deviceId: DEVICE_ID,
+            deviceSessionId: sessionId,
+            authzVersion: authzFingerprint,
+            contractVersion: 2 as const,
+            accountAccess: 'FULL' as const,
+            accountAccessRevision: 'c'.repeat(64),
+        };
+        const expired = service.tokenService.issueAccessToken(
+            tokenInput,
+            Math.floor(NOW.getTime() / 1_000) - 901,
+        );
+        await expect(service.authenticateDeviceRecovery('not-a-token')).rejects.toMatchObject({
+            code: 'MOBILE_TOKEN_INVALID',
+        });
+        await expect(service.authenticateDeviceRecovery(expired)).rejects.toMatchObject({
+            code: 'MOBILE_TOKEN_INVALID',
+        });
+
+        const valid = service.tokenService.issueAccessToken(tokenInput, Math.floor(NOW.getTime() / 1_000));
+        tx.mobileDevice.findFirst.mockResolvedValue(null);
+        await expect(service.authenticateDeviceRecovery(valid)).rejects.toMatchObject({
+            code: 'MOBILE_DEVICE_NOT_AUTHORIZED',
+        });
+    });
+
     it('lists only active devices for the live principal with exact current-first deterministic ordering', async () => {
         const { service, tx, tenantDb } = managementService();
         tx.mobileDevice.findFirst.mockResolvedValue({
@@ -1304,11 +1438,12 @@ describe('mobile auth service hostile boundaries', () => {
                 lastSeenAt: NOW,
             });
 
-            await expect(harness.service.listDevices(authenticatedContext())).resolves.toMatchObject({
+            const auth = authenticatedContext(principal);
+            await expect(harness.service.listDevices(auth)).resolves.toMatchObject({
                 devices: [{ deviceId: DEVICE_ID, isCurrent: true, status: 'ACTIVE' }],
             });
             await expect(harness.service.revokeDevice(
-                authenticatedContext(),
+                auth,
                 OTHER_DEVICE_ID,
                 { ipAddress: '127.0.0.1', userAgent: 'test' },
             )).resolves.toEqual({ revoked: true });
@@ -1320,6 +1455,87 @@ describe('mobile auth service hostile boundaries', () => {
                 }),
             }));
         }
+    });
+
+    it.each([
+        ['role', (principal: ReturnType<typeof user>) => ({ ...principal, role: UserRole.MANAGER })],
+        ['security version', (principal: ReturnType<typeof user>) => ({ ...principal, securityVersion: principal.securityVersion + 1 })],
+    ])('rejects %s drift after the principal lock without device or audit effects', async (_label, drift) => {
+        const stalePrincipal = user(MANAGEMENT_PASSWORD_HASH);
+        const livePrincipal = drift(stalePrincipal);
+        const harness = managementService({
+            user: { findFirst: vi.fn().mockResolvedValue(livePrincipal) },
+        });
+
+        await expect(harness.service.revokeDevice(
+            authenticatedContext(stalePrincipal),
+            OTHER_DEVICE_ID,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+        )).rejects.toMatchObject({
+            statusCode: 401,
+            code: 'MOBILE_AUTHORIZATION_CHANGED',
+        });
+        expect(harness.tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.mobilePushToken.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['bearer fingerprint', (auth: MobileAuthContext) => {
+            auth.claims.authzVersion = `v2:${'f'.repeat(64)}`;
+        }],
+        ['bearer role', (auth: MobileAuthContext) => {
+            auth.claims.role = UserRole.MANAGER;
+        }],
+        ['bearer principal', (auth: MobileAuthContext) => {
+            auth.claims.userId = '00000000-0000-4000-8000-000000000099';
+        }],
+        ['bearer device session', (auth: MobileAuthContext) => {
+            auth.claims.deviceSessionId = '00000000-0000-4000-8000-000000000099';
+        }],
+        ['expired bearer', (auth: MobileAuthContext) => {
+            auth.claims.exp = Math.floor(NOW.getTime() / 1_000);
+        }],
+    ])('rejects a stale %s after the principal lock without listing data', async (_label, mutate) => {
+        const harness = managementService();
+        const auth = authenticatedContext();
+        mutate(auth);
+
+        await expect(harness.service.listDevices(auth)).rejects.toMatchObject({
+            statusCode: 401,
+        });
+        expect(harness.tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(harness.tx.mobileDevice.findMany).not.toHaveBeenCalled();
+        expect(harness.tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.mobilePushToken.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('binds the current device lock to the exact session, fingerprint and unexpired refresh lease', async () => {
+        const harness = managementService();
+        const baseQuery = authorityQuery(SUBSCRIPTION_ID, () => harness.tx.user.findFirst());
+        let deviceLockSql = '';
+        harness.tx.$queryRaw.mockImplementation(async (query: unknown) => {
+            const candidate = query as { strings?: string[] };
+            const sql = candidate.strings?.join(' ') ?? '';
+            if (sql.includes('FROM "mobile_devices"')) {
+                deviceLockSql = sql;
+                return [];
+            }
+            return baseQuery(query);
+        });
+
+        await expect(harness.service.revokeDevice(
+            authenticatedContext(),
+            OTHER_DEVICE_ID,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+        )).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        expect(deviceLockSql).toContain('"sessionId" =');
+        expect(deviceLockSql).toContain('"authzFingerprint" =');
+        expect(deviceLockSql).toContain('"refreshExpiresAt" >');
+        expect(harness.tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.mobilePushToken.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('revokes current and other owned devices atomically but hides foreign devices as not found', async () => {
