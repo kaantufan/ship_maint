@@ -49,6 +49,10 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileRefreshResponseSchema;
     export const MobileRefreshV2ResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileRefreshV2ResponseSchema;
+    export const MobileDeviceListResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeviceListResponseSchema;
+    export const MobileDeviceRevocationResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeviceRevocationResponseSchema;
     export const MobileMeResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileMeResponseSchema;
     export const MobileMeV2ResponseSchema:
@@ -121,6 +125,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobilePushPayloadSchema;
     export const MobileRealtimeAuthRefreshSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeAuthRefreshSchema;
+    export const MobileRealtimeRevocationEnvelopeSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeRevocationEnvelopeSchema;
     export const MobileRealtimeSubscriptionSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscriptionSchema;
     export type MobileSyncBatchRequest =
@@ -185,4 +191,6 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobilePushPayload;
     export type MobileRealtimeSubscription =
         import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscription;
+    export type MobileRealtimeRevocationCause =
+        import('../../../shared/dist/types/mobile/index').MobileRealtimeRevocationCause;
 }

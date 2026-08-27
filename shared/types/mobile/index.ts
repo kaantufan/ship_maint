@@ -240,6 +240,38 @@ export const MobileDeviceRevocationResponseSchema = z.object({
   revoked: z.literal(true),
 }).strict();
 
+export const MobileCurrentPrincipalDeviceSchema = z.object({
+  deviceId: UUIDSchema,
+  deviceName: NonEmptyStringSchema.max(160),
+  platform: z.enum(['IOS', 'ANDROID']),
+  osVersion: NonEmptyStringSchema.max(80).nullable(),
+  appVersion: NonEmptyStringSchema.max(80).nullable(),
+  registeredAt: IsoTimestampSchema,
+  lastSeenAt: IsoTimestampSchema.nullable(),
+  isCurrent: z.boolean(),
+  status: z.literal('ACTIVE'),
+}).strict();
+
+export const MobileDeviceListResponseSchema = z.object({
+  devices: z.array(MobileCurrentPrincipalDeviceSchema).max(50),
+}).strict().superRefine((response, context) => {
+  const ids = new Set(response.devices.map((device) => device.deviceId));
+  if (ids.size !== response.devices.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['devices'],
+      message: 'Mobile device identities must be unique',
+    });
+  }
+  if (response.devices.filter((device) => device.isCurrent).length !== 1) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['devices'],
+      message: 'Exactly one mobile device must be current',
+    });
+  }
+});
+
 export const MobileAccountAccessStateSchema = z.enum([
   'ACTIVE',
   'TRIAL',
@@ -1236,6 +1268,17 @@ export const MobileRealtimeAuthRefreshSchema = z.object({
   accessToken: z.string().min(32).max(16_384).regex(/^\S+$/, 'Access token must not contain whitespace'),
 }).strict();
 
+export const MobileRealtimeRevocationCauseSchema = z.enum([
+  'DEVICE_REVOKED',
+  'AUTHORIZATION_CHANGED',
+  'TOKEN_EXPIRED',
+  'SESSION_REVOKED',
+]);
+
+export const MobileRealtimeRevocationEnvelopeSchema = z.object({
+  cause: MobileRealtimeRevocationCauseSchema,
+}).strict();
+
 export const MobileRealtimeSubscriptionSchema = z.object({
   facilityId: UUIDSchema,
   topic: z.enum(['INBOX', 'WORK_ORDER']),
@@ -1503,6 +1546,8 @@ export type MobileRefreshResponse = z.infer<typeof MobileRefreshResponseSchema>;
 export type MobileRefreshV2Response = z.infer<typeof MobileRefreshV2ResponseSchema>;
 export type MobileDeviceRegistrationResponse = z.infer<typeof MobileDeviceRegistrationResponseSchema>;
 export type MobileDeviceRevocationResponse = z.infer<typeof MobileDeviceRevocationResponseSchema>;
+export type MobileCurrentPrincipalDevice = z.infer<typeof MobileCurrentPrincipalDeviceSchema>;
+export type MobileDeviceListResponse = z.infer<typeof MobileDeviceListResponseSchema>;
 export type OfflineAuthorizationLease = z.infer<typeof OfflineAuthorizationLeaseSchema>;
 export type MobileFacilityEntry = z.infer<typeof MobileFacilityEntrySchema>;
 export type MobileMeResponse = z.infer<typeof MobileMeResponseSchema>;
@@ -1544,6 +1589,8 @@ export type MobileWorkOrderCommand = z.infer<typeof MobileWorkOrderCommandSchema
 export type MobileDeepLinkAuthorizationRequest = z.infer<typeof MobileDeepLinkAuthorizationRequestSchema>;
 export type MobilePushPayload = z.infer<typeof MobilePushPayloadSchema>;
 export type MobileRealtimeAuthRefresh = z.infer<typeof MobileRealtimeAuthRefreshSchema>;
+export type MobileRealtimeRevocationCause = z.infer<typeof MobileRealtimeRevocationCauseSchema>;
+export type MobileRealtimeRevocationEnvelope = z.infer<typeof MobileRealtimeRevocationEnvelopeSchema>;
 export type MobileRealtimeSubscription = z.infer<typeof MobileRealtimeSubscriptionSchema>;
 export type MobileFieldRequest = z.infer<typeof MobileFieldRequestSchema>;
 export type MobileFieldRequestListResponse = z.infer<typeof MobileFieldRequestListResponseSchema>;

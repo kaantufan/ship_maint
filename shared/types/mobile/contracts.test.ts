@@ -15,6 +15,7 @@ import {
   MobileAttachmentInitResponseSchema,
   MobileAttachmentState,
   MobileAttachmentResponseStateSchema,
+  MobileAssetListResponseSchema,
   MobileAccountAccessModeSchema,
   MobileAccountAccessRevisionSchema,
   MobileAccountAccessSchema,
@@ -22,9 +23,12 @@ import {
   MobileBootstrapResponseSchema,
   MobileBootstrapV2ResponseSchema,
   MobileChallengeResponseSchema,
+  MobileDeviceListResponseSchema,
   MobileChangePageSchema,
   MobileDeviceRegistrationResponseSchema,
   MobileDeviceRevocationResponseSchema,
+  MobileFieldRequestListResponseSchema,
+  MobileInboxResponseSchema,
   MobileLeaseResponseSchema,
   MobileLeaseV2ResponseSchema,
   MobileLoginResponseSchema,
@@ -40,6 +44,8 @@ import {
   MobilePushRegistrationSchema,
   MobileRefreshResponseSchema,
   MobileRefreshV2ResponseSchema,
+  MobileRealtimeRevocationCauseSchema,
+  MobileRealtimeRevocationEnvelopeSchema,
   MobileTokenResponseSchema,
   MobileSyncBatchReceiptResponseSchema,
   MobileSyncBatchRequestSchema,
@@ -374,6 +380,146 @@ describe('mobile runtime contracts', () => {
     expect(MobileDeviceRegistrationResponseSchema.safeParse({ deviceId: IDS.deviceId, status: 'ACTIVE' }).success).toBe(true);
     expect(MobileDeviceRevocationResponseSchema.safeParse({ revoked: true }).success).toBe(true);
     expect(MobileDeviceRevocationResponseSchema.safeParse({ revoked: false }).success).toBe(false);
+    const deviceList = {
+      devices: [{
+        deviceId: IDS.deviceId,
+        deviceName: 'Bridge iPad',
+        platform: 'IOS',
+        osVersion: '18.0',
+        appVersion: null,
+        registeredAt: TIMESTAMP,
+        lastSeenAt: TIMESTAMP,
+        isCurrent: true,
+        status: 'ACTIVE',
+      }],
+    };
+    expect(MobileDeviceListResponseSchema.safeParse(deviceList).success).toBe(true);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      ...deviceList,
+      devices: [{ ...deviceList.devices[0], installationId: IDS.deviceId2 }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      ...deviceList,
+      devices: [{ ...deviceList.devices[0], publicKey: 'secret' }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      ...deviceList,
+      devices: [{ ...deviceList.devices[0], refreshTokenHash: SHA256 }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      ...deviceList,
+      devices: [{ ...deviceList.devices[0], riskLevel: 'TRUSTED' }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      ...deviceList,
+      devices: [{ ...deviceList.devices[0], osVersion: 'x'.repeat(81) }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      ...deviceList,
+      devices: [{ ...deviceList.devices[0], platform: 'WEB' }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({ ...deviceList, internalCursor: 'secret' }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({ devices: [] }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      devices: [deviceList.devices[0], { ...deviceList.devices[0], isCurrent: false }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      devices: [deviceList.devices[0], {
+        ...deviceList.devices[0],
+        deviceId: IDS.deviceId2,
+        isCurrent: true,
+      }],
+    }).success).toBe(false);
+    expect(MobileDeviceListResponseSchema.safeParse({
+      devices: Array.from({ length: 51 }, (_, index) => ({
+        ...deviceList.devices[0],
+        deviceId: `55555555-5555-4555-8555-${String(index).padStart(12, '0')}`,
+        isCurrent: index === 0,
+      })),
+    }).success).toBe(false);
+  });
+
+  it('exports a strict typed realtime revocation envelope without backend reason leakage', () => {
+    for (const cause of [
+      'DEVICE_REVOKED',
+      'AUTHORIZATION_CHANGED',
+      'TOKEN_EXPIRED',
+      'SESSION_REVOKED',
+    ] as const) {
+      expect(MobileRealtimeRevocationCauseSchema.safeParse(cause).success).toBe(true);
+      expect(MobileRealtimeRevocationEnvelopeSchema.safeParse({ cause }).success).toBe(true);
+    }
+    expect(MobileRealtimeRevocationCauseSchema.safeParse('authorization-changed').success).toBe(false);
+    expect(MobileRealtimeRevocationEnvelopeSchema.safeParse({
+      cause: 'DEVICE_REVOKED',
+      reason: 'database-row-was-revoked-by-admin',
+    }).success).toBe(false);
+    expect(MobileRealtimeRevocationEnvelopeSchema.safeParse({
+      cause: 'SESSION_REVOKED',
+      refreshTokenHash: SHA256,
+    }).success).toBe(false);
+  });
+
+  it('rejects top-level and nested PII keys from strict field response contracts', () => {
+    const requestList = {
+      requests: [{
+        id: IDS.opId,
+        title: 'Hydraulic leak',
+        description: null,
+        priority: 'HIGH',
+        status: 'OPEN',
+        assetId: null,
+        assetName: null,
+        version: 1,
+        createdAt: TIMESTAMP,
+        updatedAt: TIMESTAMP,
+      }],
+    };
+    const assetList = {
+      assets: [{
+        id: IDS.opId,
+        name: 'Main engine',
+        partNumber: null,
+        criticality: 'HIGH',
+        runningHoursEnabled: true,
+        currentRunningHours: 1200,
+        version: 1,
+        updatedAt: TIMESTAMP,
+        system: { id: IDS.facilityId, name: 'Propulsion' },
+      }],
+    };
+    const inbox = {
+      items: [{
+        kind: 'WORK_ORDER',
+        recordId: IDS.opId,
+        title: 'Inspect pump',
+        state: 'OPEN',
+        priority: 'HIGH',
+        updatedAt: TIMESTAMP,
+        allowedActions: ['OPEN'],
+      }],
+    };
+    for (const [schema, value, topLevel, nested] of [
+      [MobileFieldRequestListResponseSchema, requestList, { email: 'crew@example.test' }, { reporterPhone: '+905551112233' }],
+      [MobileAssetListResponseSchema, assetList, { phone: '+905551112233' }, { custodianEmail: 'crew@example.test' }],
+      [MobileInboxResponseSchema, inbox, { principalEmail: 'crew@example.test' }, { assigneePhone: '+905551112233' }],
+    ] as const) {
+      expect(schema.safeParse(value).success).toBe(true);
+      expect(schema.safeParse({ ...value, ...topLevel }).success).toBe(false);
+      const collectionKey = Object.keys(value)[0] as keyof typeof value;
+      const collection = value[collectionKey] as ReadonlyArray<Record<string, unknown>>;
+      expect(schema.safeParse({
+        ...value,
+        [collectionKey]: [{ ...collection[0], ...nested }],
+      }).success).toBe(false);
+    }
+    expect(MobileAssetListResponseSchema.safeParse({
+      ...assetList,
+      assets: [{
+        ...assetList.assets[0],
+        system: { ...assetList.assets[0].system, contactEmail: 'chief@example.test' },
+      }],
+    }).success).toBe(false);
   });
 
   it('exports strict me, bootstrap, lease, attachment and batch receipt responses', () => {

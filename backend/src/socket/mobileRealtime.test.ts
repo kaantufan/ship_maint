@@ -135,7 +135,7 @@ describe('mobile realtime namespace', () => {
         expect(io.of).toHaveBeenCalledWith('/mobile');
         expect(use).toHaveBeenCalledOnce();
         expect(on).toHaveBeenCalledWith('connection', expect.any(Function));
-        expect(disconnectMobileDeviceSockets('company-1', 'user-1', 'device-1', 'revoked')).toBe(0);
+        expect(disconnectMobileDeviceSockets('company-1', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(0);
         expect(disconnectMobilePrincipalSockets('company-1', 'user-1', 'deleted')).toBe(0);
         await expect(publishMobileRealtimeEvent('mobile:empty', {
             protocolVersion: 2,
@@ -500,7 +500,7 @@ describe('mobile realtime namespace', () => {
         })).resolves.toEqual({ delivered: 0, removed: 0 });
 
         await disconnected.handlers.get('disconnect')!();
-        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'revoked')).toBe(0);
+        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(0);
     });
 
     it('removes a stale work-order room when refresh detects reassignment', async () => {
@@ -539,7 +539,7 @@ describe('mobile realtime namespace', () => {
 
         await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, vi.fn());
 
-        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'authorization-changed' });
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
     });
 
@@ -565,7 +565,7 @@ describe('mobile realtime namespace', () => {
             error: { code: 'MOBILE_REALTIME_UNAUTHORIZED', message: expect.any(String) },
         }));
         expect(candidate.emit).toHaveBeenCalledTimes(1);
-        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'authorization-changed' });
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
         expect(candidate.disconnect).toHaveBeenCalledTimes(1);
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
         expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
@@ -725,9 +725,9 @@ describe('mobile realtime namespace', () => {
             topic: 'WORK_ORDER',
             recordId: '55555555-5555-4555-8555-555555555555',
         }, vi.fn());
-        expect(h.registry.disconnectDevice('other-company', 'user-1', 'device-1', 'revoked')).toBe(0);
-        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'revoked')).toBe(1);
-        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'revoked' });
+        expect(h.registry.disconnectDevice('other-company', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(0);
+        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(1);
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'DEVICE_REVOKED' });
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
         await expect(h.registry.publish('mobile:company-1:facility-1:work:record-1', {
             protocolVersion: 2,
@@ -749,6 +749,9 @@ describe('mobile realtime namespace', () => {
 
         expect(h.registry.disconnectPrincipal('other-company', 'user-1', 'account-deleted')).toBe(0);
         expect(h.registry.disconnectPrincipal('company-1', 'user-1', 'account-deleted')).toBe(2);
+        expect(first.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
+        expect(second.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
+        expect(JSON.stringify(first.emit.mock.calls)).not.toContain('account-deleted');
         expect(first.disconnect).toHaveBeenCalledWith(true);
         expect(second.disconnect).toHaveBeenCalledWith(true);
     });

@@ -11,6 +11,8 @@ import {
     MobileAssetSearchQuerySchema,
     MobileContextualQrRequestSchema,
     MobileDeepLinkAuthorizationRequestSchema,
+    MobileDeviceListResponseSchema,
+    MobileDeviceRevocationResponseSchema,
     MobileFieldListQuerySchema,
     MobileFieldRequestCreateSchema,
     MobileInboxQuerySchema,
@@ -54,6 +56,7 @@ type MobileRouteProtocolPolicy = 'SUPPORTED' | 'CURRENT_ONLY';
 const DRAIN_ONLY_ROUTE_ALLOWLIST: ReadonlyArray<{ method: string; path: RegExp }> = [
     { method: 'POST', path: /^\/auth\/(?:workspace|challenge|login|refresh|logout)$/ },
     { method: 'GET', path: /^\/me$/ },
+    { method: 'GET', path: /^\/devices$/ },
     { method: 'DELETE', path: /^\/devices\/[^/]+$/ },
     { method: 'POST', path: /^\/bootstrap$/ },
     { method: 'GET', path: /^\/field\/requests(?:\/[^/]+)?$/ },
@@ -322,7 +325,7 @@ router.post('/auth/refresh', mobileRefreshLimiter, route(async (req, res) => {
 router.post('/auth/logout', authenticateMobile, requireMatchingMobileContract, route(async (req, res) => {
     const auth = req.mobileAuth!;
     const result = await mobileAuthService.revokeDevice(auth, auth.device.id, requestContext(req), 'LOGOUT');
-    disconnectMobileDeviceSockets(auth.user.companyId, auth.user.id, auth.device.id, 'logout');
+    disconnectMobileDeviceSockets(auth.user.companyId, auth.user.id, auth.device.id, 'SESSION_REVOKED');
     res.json(result);
 }));
 
@@ -331,6 +334,12 @@ router.get('/me', authenticateMobile, requireMatchingMobileContract, route(async
         req.mobileAuth!,
         requestedMobileProtocolVersion(req),
         requestedMobileContractVersion(req),
+    ));
+}));
+
+router.get('/devices', authenticateMobile, requireMatchingMobileContract, route(async (req, res) => {
+    res.json(MobileDeviceListResponseSchema.parse(
+        await mobileAuthService.listDevices(req.mobileAuth!),
     ));
 }));
 
@@ -346,8 +355,10 @@ router.post('/devices', authenticateMobile, requireMatchingMobileContract, requi
 
 router.delete('/devices/:deviceId', authenticateMobile, requireMatchingMobileContract, route(async (req, res) => {
     const auth = req.mobileAuth!;
-    const result = await mobileAuthService.revokeDevice(auth, req.params.deviceId, requestContext(req));
-    disconnectMobileDeviceSockets(auth.user.companyId, auth.user.id, req.params.deviceId, 'device-revoked');
+    const result = MobileDeviceRevocationResponseSchema.parse(
+        await mobileAuthService.revokeDevice(auth, req.params.deviceId, requestContext(req)),
+    );
+    disconnectMobileDeviceSockets(auth.user.companyId, auth.user.id, req.params.deviceId, 'DEVICE_REVOKED');
     res.json(result);
 }));
 

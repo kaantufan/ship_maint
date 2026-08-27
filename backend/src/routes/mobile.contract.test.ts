@@ -12,6 +12,7 @@ import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileDeletionService } from '../services/mobileDeletionService';
 import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
 import { mobileAuthService, MobileApiError, type MobileAuthContext } from '../services/mobileAuthService';
+import * as mobileRealtime from '../socket/mobileRealtime';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -75,6 +76,22 @@ function mobileAuth(
         accountAccessRevision: 'b'.repeat(64),
         device: { id: 'device-1', sessionId: 'session-1', userId: 'user-1', companyId: 'company-1', platform: 'IOS' },
         user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
+    };
+}
+
+function safeDeviceListResponse() {
+    return {
+        devices: [{
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            deviceName: 'Bridge iPad',
+            platform: 'IOS' as const,
+            osVersion: '18.0',
+            appVersion: null,
+            registeredAt: '2026-08-20T08:00:00.000Z',
+            lastSeenAt: '2026-08-27T08:00:00.000Z',
+            isCurrent: true,
+            status: 'ACTIVE' as const,
+        }],
     };
 }
 
@@ -237,6 +254,7 @@ describe('mobile route contract', () => {
             'POST /auth/refresh',
             'POST /auth/logout',
             'GET /me',
+            'GET /devices',
             'POST /devices',
             'DELETE /devices/:deviceId',
             'PUT /devices/:deviceId/push-token',
@@ -829,6 +847,65 @@ describe('mobile route contract', () => {
         expect(listRequests).not.toHaveBeenCalled();
     });
 
+    it('returns only the strict current-principal device wire and fails closed on secret fields', async () => {
+        const auth = mobileAuth();
+        const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const safeResponse = safeDeviceListResponse();
+        const listDevices = vi.spyOn(mobileAuthService, 'listDevices')
+            .mockResolvedValueOnce(safeResponse)
+            .mockResolvedValueOnce({
+                devices: [{ ...safeResponse.devices[0], installationId: 'secret-installation' }],
+            } as never);
+        const baseUrl = await startMountedMobileRouter();
+
+        const listed = await fetch(`${baseUrl}/devices`, { headers: authenticatedHeaders(2) });
+        expect(listed.status).toBe(200);
+        await expect(listed.json()).resolves.toStrictEqual(safeResponse);
+        expect(listDevices).toHaveBeenCalledWith(auth);
+
+        const corrupt = await fetch(`${baseUrl}/devices`, { headers: authenticatedHeaders(2) });
+        expect(corrupt.status).toBe(500);
+        const corruptBody = await corrupt.json();
+        expect(corruptBody).toStrictEqual({
+            error: { code: 'MOBILE_INTERNAL_ERROR', message: 'Mobile request could not be completed' },
+        });
+        expect(JSON.stringify(corruptBody)).not.toContain('secret-installation');
+        expect(authenticate).toHaveBeenCalledTimes(2);
+    });
+
+    it('revokes current or other owned devices and disconnects only the exact successful target', async () => {
+        const auth = mobileAuth();
+        vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const otherDeviceId = '00000000-0000-4000-8000-000000000008';
+        const missingDeviceId = '00000000-0000-4000-8000-000000000009';
+        const revokeDevice = vi.spyOn(mobileAuthService, 'revokeDevice')
+            .mockResolvedValueOnce({ revoked: true })
+            .mockResolvedValueOnce({ revoked: true })
+            .mockRejectedValueOnce(new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found'));
+        const disconnect = vi.spyOn(mobileRealtime, 'disconnectMobileDeviceSockets');
+        const baseUrl = await startMountedMobileRouter();
+        const headers = authenticatedHeaders(2);
+
+        for (const target of [auth.device.id, otherDeviceId]) {
+            const result = await fetch(`${baseUrl}/devices/${target}`, { method: 'DELETE', headers });
+            expect(result.status).toBe(200);
+            await expect(result.json()).resolves.toStrictEqual({ revoked: true });
+        }
+        const missing = await fetch(`${baseUrl}/devices/${missingDeviceId}`, { method: 'DELETE', headers });
+        expect(missing.status).toBe(404);
+        await expect(missing.json()).resolves.toStrictEqual({
+            error: { code: 'MOBILE_DEVICE_NOT_FOUND', message: 'Mobile device not found' },
+        });
+        expect(revokeDevice.mock.calls.map((call) => call[1])).toStrictEqual([
+            auth.device.id,
+            otherDeviceId,
+            missingDeviceId,
+        ]);
+        expect(disconnect).toHaveBeenCalledTimes(2);
+        expect(disconnect).toHaveBeenNthCalledWith(1, 'company-1', 'user-1', auth.device.id, 'DEVICE_REVOKED');
+        expect(disconnect).toHaveBeenNthCalledWith(2, 'company-1', 'user-1', otherDeviceId, 'DEVICE_REVOKED');
+    });
+
     it('uses real Express middleware to allow only the protocol-v1 drain and safety allowlist', async () => {
         const auth = mobileAuth('FULL', 1);
         const authenticate = vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
@@ -838,6 +915,7 @@ describe('mobile route contract', () => {
         const authorizeQr = vi.spyOn(mobileFieldOperationsService, 'authorizeQr').mockResolvedValue({} as never);
         const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({ leases: [] } as never);
         const revokeDevice = vi.spyOn(mobileAuthService, 'revokeDevice').mockResolvedValue({ revoked: true });
+        const listDevices = vi.spyOn(mobileAuthService, 'listDevices').mockResolvedValue(safeDeviceListResponse());
         const baseUrl = await startMountedMobileRouter();
         const fixture = protocolMutationFixtures(1);
         const headers = authenticatedHeaders(1);
@@ -851,17 +929,19 @@ describe('mobile route contract', () => {
             fetch(`${baseUrl}/field/qr/authorize`, { method: 'POST', headers, body: JSON.stringify(fixture.qr) }),
             fetch(`${baseUrl}/bootstrap`, { method: 'POST', headers, body: '{}' }),
             fetch(`${baseUrl}/auth/logout`, { method: 'POST', headers, body: '{}' }),
+            fetch(`${baseUrl}/devices`, { method: 'GET', headers }),
             fetch(`${baseUrl}/devices/device-1`, { method: 'DELETE', headers }),
         ]);
 
-        expect(responses.map(({ status }) => status)).toEqual([202, 200, 200, 200, 200, 200, 200]);
+        expect(responses.map(({ status }) => status)).toEqual([202, 200, 200, 200, 200, 200, 200, 200]);
         expect(acceptBatch).toHaveBeenCalledOnce();
         expect(getBatch).toHaveBeenCalledOnce();
         expect(getChanges).toHaveBeenCalledOnce();
         expect(authorizeQr).toHaveBeenCalledOnce();
         expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1, 1);
+        expect(listDevices).toHaveBeenCalledWith(auth);
         expect(revokeDevice).toHaveBeenCalledTimes(2);
-        expect(authenticate).toHaveBeenCalledTimes(7);
+        expect(authenticate).toHaveBeenCalledTimes(8);
     });
 
     it('rejects every protocol-v1 current-only mutation before authentication or domain/provider work', async () => {
@@ -1040,6 +1120,7 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
         ];
         const readSpies = [
+            vi.spyOn(mobileAuthService, 'listDevices').mockResolvedValue(safeDeviceListResponse()),
             vi.spyOn(mobileFieldOperationsService, 'listRequests').mockResolvedValue({} as never),
             vi.spyOn(mobileFieldOperationsService, 'getRequest').mockResolvedValue({} as never),
             vi.spyOn(mobileSyncService, 'getMyWork').mockResolvedValue({} as never),
@@ -1059,6 +1140,7 @@ describe('mobile route contract', () => {
             ['POST', '/auth/logout', {}],
             ['DELETE', '/devices/device-1'],
             ['GET', '/me'],
+            ['GET', '/devices'],
             ['POST', '/bootstrap', {}],
             ['POST', '/field/qr/authorize', fixture.qr],
             ['POST', '/deep-links/authorize', fixture.deepLink],

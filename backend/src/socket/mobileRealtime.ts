@@ -2,8 +2,10 @@ import type { Server as SocketIOServer } from 'socket.io';
 import {
     MobilePushPayloadSchema,
     MobileRealtimeAuthRefreshSchema,
+    MobileRealtimeRevocationEnvelopeSchema,
     MobileRealtimeSubscriptionSchema,
     type MobilePushPayload,
+    type MobileRealtimeRevocationCause,
     type MobileRealtimeSubscription,
 } from '@neryth/shared/mobile';
 
@@ -152,9 +154,9 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         delete socket.data.mobileDeviceKey;
     }
 
-    function revoke(socket: MobileRealtimeSocket, reason: string): void {
+    function revoke(socket: MobileRealtimeSocket, cause: MobileRealtimeRevocationCause): void {
         untrack(socket);
-        socket.emit('auth:revoked', { reason });
+        socket.emit('auth:revoked', MobileRealtimeRevocationEnvelopeSchema.parse({ cause }));
         socket.disconnect(true);
     }
 
@@ -185,7 +187,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                 socketId: socket.id,
                 code: (error as { code?: string })?.code,
             });
-            revoke(socket, 'authorization-changed');
+            revoke(socket, 'AUTHORIZATION_CHANGED');
             return false;
         }
         try {
@@ -277,7 +279,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
             const scheduleExpiry = (): void => {
                 if (expiryTimer) clearTimeout(expiryTimer);
                 const expiryDelay = Math.max(0, auth.claims.exp * 1_000 - now());
-                expiryTimer = setTimeout(() => revoke(socket, 'token-expired'), expiryDelay);
+                expiryTimer = setTimeout(() => revoke(socket, 'TOKEN_EXPIRED'), expiryDelay);
                 expiryTimer.unref?.();
             };
             scheduleExpiry();
@@ -300,7 +302,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                     const refreshed = await dependencies.authService.authenticate(parsed.data.accessToken);
                     if (!sameBoundSession(auth, refreshed)) {
                         acknowledge(canonicalError('MOBILE_REALTIME_REAUTH_MISMATCH', 'Realtime reauthentication does not match this device session'));
-                        revoke(socket, 'reauthentication-mismatch');
+                        revoke(socket, 'SESSION_REVOKED');
                         return;
                     }
                     const liveRefreshed = await dependencies.fieldService.assertRealtimeEnabled(refreshed);
@@ -324,7 +326,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                 } catch {
                     acknowledge(canonicalError('MOBILE_REALTIME_UNAUTHORIZED', 'Mobile realtime authorization is no longer valid'));
                     if (socketStates.get(socket) === state && !socketIsDisconnected(socket)) {
-                        revoke(socket, 'authorization-changed');
+                        revoke(socket, 'AUTHORIZATION_CHANGED');
                     }
                 }
             });
@@ -360,7 +362,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                         code: (error as { code?: string })?.code,
                     });
                     acknowledge(canonicalError('MOBILE_REALTIME_UNAUTHORIZED', 'Mobile realtime authorization is no longer valid'));
-                    revoke(socket, 'authorization-changed');
+                    revoke(socket, 'AUTHORIZATION_CHANGED');
                     return;
                 }
                 try {
@@ -400,10 +402,15 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         });
     }
 
-    function disconnectDevice(companyId: string, userId: string, mobileDeviceId: string, reason: string): number {
+    function disconnectDevice(
+        companyId: string,
+        userId: string,
+        mobileDeviceId: string,
+        cause: MobileRealtimeRevocationCause,
+    ): number {
         const key = `${companyId}\u0000${userId}\u0000${mobileDeviceId}`;
         const sockets = [...(deviceSockets.get(key) ?? [])];
-        for (const socket of sockets) revoke(socket, reason);
+        for (const socket of sockets) revoke(socket, cause);
         return sockets.length;
     }
 
@@ -412,7 +419,9 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         const sockets = [...deviceSockets.entries()]
             .filter(([key]) => key.startsWith(keyPrefix))
             .flatMap(([, registered]) => [...registered]);
-        for (const socket of sockets) revoke(socket, reason);
+        const parsedCause = MobileRealtimeRevocationEnvelopeSchema.shape.cause.safeParse(reason);
+        const cause = parsedCause.success ? parsedCause.data : 'AUTHORIZATION_CHANGED';
+        for (const socket of sockets) revoke(socket, cause);
         return sockets.length;
     }
 
@@ -464,9 +473,9 @@ export function disconnectMobileDeviceSockets(
     companyId: string,
     userId: string,
     deviceId: string,
-    reason: string,
+    cause: MobileRealtimeRevocationCause,
 ): number {
-    return mobileRealtimeRegistry.disconnectDevice(companyId, userId, deviceId, reason);
+    return mobileRealtimeRegistry.disconnectDevice(companyId, userId, deviceId, cause);
 }
 
 export function disconnectMobilePrincipalSockets(companyId: string, userId: string, reason: string): number {

@@ -776,25 +776,149 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         return outcome;
     }
 
+    async function lockLiveMobilePrincipal(
+        db: MobileDataClient,
+        auth: MobileAuthContext,
+    ): Promise<{ principal: MobileUser; databaseNow: Date }> {
+        const authority = await lockMobileAccountAuthority(
+            db as unknown as MobileAccountAuthorityTransactionDb,
+            { companyId: auth.user.companyId, principalId: auth.user.id },
+        );
+        if (authority.graphStatus !== 'SCOPED'
+            || authority.accountAccess.mode === 'BLOCKED'
+            || !authority.principal) {
+            throw new MobileApiError(
+                403,
+                'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+                'Mobile account access is restricted',
+            );
+        }
+        return { principal: authority.principal, databaseNow: authority.databaseNow };
+    }
+
+    async function lockExactCurrentDevice(
+        db: MobileDataClient,
+        auth: MobileAuthContext,
+    ): Promise<boolean> {
+        const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "mobile_devices"
+            WHERE "companyId" = ${auth.user.companyId}
+              AND "userId" = ${auth.user.id}
+              AND "id" = ${auth.device.id}
+              AND "sessionId" = ${auth.device.sessionId}
+              AND "authzFingerprint" = ${auth.authzFingerprint}
+              AND "isActive" = true
+              AND "revokedAt" IS NULL
+            FOR UPDATE
+        `);
+        return rows.length === 1 && rows[0]?.id === auth.device.id;
+    }
+
+    async function lockOwnedActiveDevice(
+        db: MobileDataClient,
+        auth: MobileAuthContext,
+        deviceId: string,
+    ): Promise<boolean> {
+        if (deviceId === auth.device.id) return true;
+        const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "mobile_devices"
+            WHERE "companyId" = ${auth.user.companyId}
+              AND "userId" = ${auth.user.id}
+              AND "id" = ${deviceId}
+              AND "isActive" = true
+              AND "revokedAt" IS NULL
+            FOR UPDATE
+        `);
+        return rows.length === 1 && rows[0]?.id === deviceId;
+    }
+
+    async function listDevices(auth: MobileAuthContext) {
+        const db = dependencies.tenantDb(auth.user.companyId);
+        return db.$transaction(async (tx) => {
+            const tenantTx = tx as unknown as TenantPrismaClient;
+            const { principal } = await lockLiveMobilePrincipal(tenantTx, auth);
+            if (!await lockExactCurrentDevice(tenantTx, auth)) {
+                throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
+            }
+            const select = {
+                id: true,
+                deviceName: true,
+                platform: true,
+                osVersion: true,
+                appVersion: true,
+                createdAt: true,
+                lastSeenAt: true,
+            } as const;
+            const current = await tx.mobileDevice.findFirst({
+                where: {
+                    id: auth.device.id,
+                    companyId: principal.companyId,
+                    userId: principal.id,
+                    sessionId: auth.device.sessionId,
+                    authzFingerprint: auth.authzFingerprint,
+                    isActive: true,
+                    revokedAt: null,
+                    platform: { in: ['IOS', 'ANDROID'] },
+                },
+                select,
+            });
+            if (!current) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
+            const others = await tx.mobileDevice.findMany({
+                where: {
+                    companyId: principal.companyId,
+                    userId: principal.id,
+                    id: { not: auth.device.id },
+                    isActive: true,
+                    revokedAt: null,
+                    platform: { in: ['IOS', 'ANDROID'] },
+                },
+                orderBy: [{ lastSeenAt: 'desc' }, { id: 'asc' }],
+                select,
+                take: 49,
+            });
+            return {
+                devices: [current, ...others].map((device, index) => ({
+                    deviceId: device.id,
+                    deviceName: device.deviceName,
+                    platform: device.platform as 'IOS' | 'ANDROID',
+                    osVersion: device.osVersion,
+                    appVersion: device.appVersion,
+                    registeredAt: device.createdAt.toISOString(),
+                    lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
+                    isCurrent: index === 0,
+                    status: 'ACTIVE' as const,
+                })),
+            };
+        });
+    }
+
     async function revokeDevice(auth: MobileAuthContext, deviceId: string, context: RequestContext, reason = 'USER_REVOKED') {
         assertUuid(deviceId, 'deviceId');
         const db = dependencies.tenantDb(auth.user.companyId);
         const revoked = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
+            const { principal, databaseNow } = await lockLiveMobilePrincipal(tenantTx, auth);
+            if (!await lockExactCurrentDevice(tenantTx, auth)
+                || !await lockOwnedActiveDevice(tenantTx, auth, deviceId)) return false;
             const result = await tx.mobileDevice.updateMany({
                 where: {
                     id: deviceId,
-                    companyId: auth.user.companyId,
-                    userId: auth.user.id,
+                    companyId: principal.companyId,
+                    userId: principal.id,
                     ...(deviceId === auth.device.id ? { sessionId: auth.device.sessionId } : {}),
                     isActive: true,
                     revokedAt: null,
                 },
-                data: { isActive: false, revokedAt: now(), revokeReason: reason, refreshTokenHash: null, previousRefreshTokenHash: null, refreshExpiresAt: null },
+                data: { isActive: false, revokedAt: databaseNow, revokeReason: reason, refreshTokenHash: null, previousRefreshTokenHash: null, refreshExpiresAt: null },
             });
             if (result.count !== 1) return false;
-            await tx.mobilePushToken.updateMany({ where: { deviceId, companyId: auth.user.companyId, userId: auth.user.id, revokedAt: null }, data: { revokedAt: now() } });
-            await writeAudit(tenantTx, auth.user, reason === 'LOGOUT' ? LogAction.LOGOUT : LogAction.DELETE, reason === 'LOGOUT' ? 'MOBILE_LOGOUT' : 'MOBILE_DEVICE_REVOKED', deviceId, context);
+            await tx.mobilePushToken.updateMany({
+                where: { deviceId, companyId: principal.companyId, userId: principal.id, revokedAt: null },
+                data: { revokedAt: databaseNow },
+            });
+            await writeAudit(tenantTx, principal, reason === 'LOGOUT' ? LogAction.LOGOUT : LogAction.DELETE, reason === 'LOGOUT' ? 'MOBILE_LOGOUT' : 'MOBILE_DEVICE_REVOKED', deviceId, context);
             return true;
         });
         if (!revoked) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
@@ -913,7 +1037,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         }
     }
 
-    return { tokenService, discoverWorkspace, issueChallenge, login, authenticate, refresh, revokeDevice, registerCurrentDevice, registerPushToken };
+    return { tokenService, discoverWorkspace, issueChallenge, login, authenticate, refresh, listDevices, revokeDevice, registerCurrentDevice, registerPushToken };
 }
 
 export const mobileAuthService = createMobileAuthService({

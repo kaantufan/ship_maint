@@ -9,6 +9,7 @@ import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
 const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
+const OTHER_DEVICE_ID = '00000000-0000-4000-8000-000000000008';
 const SUBSCRIPTION_ID = '00000000-0000-4000-8000-000000000006';
 const ENROLLMENT_ID = '00000000-0000-4000-8000-000000000007';
 const SECRET = 'mobile-auth-test-secret-that-is-long-enough-for-safe-contracts';
@@ -137,10 +138,14 @@ function challengeStore(): MobileChallengeStore {
 
 function authorityQuery(lockId: string, principalSource: () => unknown | Promise<unknown> = () => null) {
     return vi.fn(async (query: unknown) => {
-        const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
+        const candidate = query as { strings?: string[]; values?: unknown[] };
+        const sql = candidate.strings?.join(' ') ?? '';
         const principal = await principalSource();
         if (sql.includes('snapshot_clock AS MATERIALIZED')) {
             return [{ databaseNow: NOW, principal }];
+        }
+        if (sql.includes('FROM "mobile_devices"')) {
+            return [{ id: candidate.values?.[2] }];
         }
         if (sql.includes('SELECT enrollment."id"')) {
             const enrollmentId = (
@@ -256,6 +261,7 @@ describe('mobile auth service hostile boundaries', () => {
             user: userDelegate,
             mobileDevice: {
                 findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: null, platform: 'IOS' }),
+                findMany: vi.fn().mockResolvedValue([]),
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             },
             mobilePushToken: {
@@ -1153,11 +1159,202 @@ describe('mobile auth service hostile boundaries', () => {
         });
     });
 
-    it('revokes, updates and pushes only the authenticated current device', async () => {
+    it('lists only active devices for the live principal with exact current-first deterministic ordering', async () => {
+        const { service, tx, tenantDb } = managementService();
+        tx.mobileDevice.findFirst.mockResolvedValue({
+            id: DEVICE_ID,
+            deviceName: 'Bridge iPad',
+            platform: 'IOS',
+            osVersion: '18.0',
+            appVersion: null,
+            createdAt: new Date('2026-08-01T10:00:00.000Z'),
+            lastSeenAt: new Date('2026-08-12T10:00:00.000Z'),
+        });
+        tx.mobileDevice.findMany.mockResolvedValue([
+            {
+                id: OTHER_DEVICE_ID,
+                deviceName: 'Engine Android',
+                platform: 'ANDROID',
+                osVersion: null,
+                appVersion: '2.0.0',
+                createdAt: new Date('2026-08-02T10:00:00.000Z'),
+                lastSeenAt: new Date('2026-08-12T11:00:00.000Z'),
+                installationId: 'must-not-leak',
+                publicKey: 'must-not-leak',
+                refreshTokenHash: 'must-not-leak',
+                riskLevel: 'must-not-leak',
+            },
+            {
+                id: '00000000-0000-4000-8000-000000000009',
+                deviceName: 'Spare iPad',
+                platform: 'IOS',
+                osVersion: null,
+                appVersion: null,
+                createdAt: new Date('2026-08-03T10:00:00.000Z'),
+                lastSeenAt: null,
+            },
+        ]);
+
+        await expect(service.listDevices(authenticatedContext())).resolves.toStrictEqual({
+            devices: [
+                {
+                    deviceId: DEVICE_ID,
+                    deviceName: 'Bridge iPad',
+                    platform: 'IOS',
+                    osVersion: '18.0',
+                    appVersion: null,
+                    registeredAt: '2026-08-01T10:00:00.000Z',
+                    lastSeenAt: '2026-08-12T10:00:00.000Z',
+                    isCurrent: true,
+                    status: 'ACTIVE',
+                },
+                {
+                    deviceId: OTHER_DEVICE_ID,
+                    deviceName: 'Engine Android',
+                    platform: 'ANDROID',
+                    osVersion: null,
+                    appVersion: '2.0.0',
+                    registeredAt: '2026-08-02T10:00:00.000Z',
+                    lastSeenAt: '2026-08-12T11:00:00.000Z',
+                    isCurrent: false,
+                    status: 'ACTIVE',
+                },
+                {
+                    deviceId: '00000000-0000-4000-8000-000000000009',
+                    deviceName: 'Spare iPad',
+                    platform: 'IOS',
+                    osVersion: null,
+                    appVersion: null,
+                    registeredAt: '2026-08-03T10:00:00.000Z',
+                    lastSeenAt: null,
+                    isCurrent: false,
+                    status: 'ACTIVE',
+                },
+            ],
+        });
+        expect(tenantDb).toHaveBeenCalledWith(COMPANY_ID);
+        expect(tx.mobileDevice.findMany).toHaveBeenCalledWith({
+            where: {
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                id: { not: DEVICE_ID },
+                isActive: true,
+                revokedAt: null,
+                platform: { in: ['IOS', 'ANDROID'] },
+            },
+            orderBy: [{ lastSeenAt: 'desc' }, { id: 'asc' }],
+            select: {
+                id: true,
+                deviceName: true,
+                platform: true,
+                osVersion: true,
+                appVersion: true,
+                createdAt: true,
+                lastSeenAt: true,
+            },
+            take: 49,
+        });
+    });
+
+    it('fails device listing closed when live authority or the exact current device is gone', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const blocked = managementService({
+            user: { findFirst: vi.fn().mockResolvedValue(accountGraph(passwordHash, 'SUSPENDED')) },
+        });
+        await expect(blocked.service.listDevices(authenticatedContext())).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+        expect(blocked.tx.mobileDevice.findMany).not.toHaveBeenCalled();
+
+        const lost = managementService();
+        const baseQuery = authorityQuery(SUBSCRIPTION_ID, () => lost.tx.user.findFirst());
+        lost.tx.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
+            if (sql.includes('FROM "mobile_devices"')) return [];
+            return baseQuery(query);
+        });
+        await expect(lost.service.listDevices(authenticatedContext())).rejects.toMatchObject({
+            statusCode: 404,
+            code: 'MOBILE_DEVICE_NOT_FOUND',
+        });
+        expect(lost.tx.mobileDevice.findMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps list and revoke recovery available during read-only and mobile kill-switch states', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const readOnly = accountGraph(passwordHash, 'READ_ONLY_GRACE');
+        const active = accountGraph(passwordHash, 'ACTIVE');
+        const mobileDisabled = {
+            ...active,
+            company: { ...active.company, features: { mobileAccessDisabled: true } },
+        };
+
+        for (const principal of [readOnly, mobileDisabled]) {
+            const harness = managementService({
+                user: { findFirst: vi.fn().mockResolvedValue(principal) },
+            });
+            harness.tx.mobileDevice.findFirst.mockResolvedValue({
+                id: DEVICE_ID,
+                deviceName: 'Bridge iPad',
+                platform: 'IOS',
+                osVersion: null,
+                appVersion: null,
+                createdAt: new Date('2026-08-01T10:00:00.000Z'),
+                lastSeenAt: NOW,
+            });
+
+            await expect(harness.service.listDevices(authenticatedContext())).resolves.toMatchObject({
+                devices: [{ deviceId: DEVICE_ID, isCurrent: true, status: 'ACTIVE' }],
+            });
+            await expect(harness.service.revokeDevice(
+                authenticatedContext(),
+                OTHER_DEVICE_ID,
+                { ipAddress: '127.0.0.1', userAgent: 'test' },
+            )).resolves.toEqual({ revoked: true });
+            expect(harness.tx.mobilePushToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: COMPANY_ID,
+                    userId: USER_ID,
+                    deviceId: OTHER_DEVICE_ID,
+                }),
+            }));
+        }
+    });
+
+    it('revokes current and other owned devices atomically but hides foreign devices as not found', async () => {
         const { service, tx } = managementService();
         const auth = authenticatedContext();
         await expect(service.revokeDevice(auth, DEVICE_ID, { ipAddress: '127.0.0.1', userAgent: 'test' }, 'LOGOUT')).resolves.toEqual({ revoked: true });
         expect(tx.mobilePushToken.updateMany).toHaveBeenCalled();
+        await expect(service.revokeDevice(auth, OTHER_DEVICE_ID, { ipAddress: '127.0.0.1', userAgent: 'test' })).resolves.toEqual({ revoked: true });
+        expect(tx.mobileDevice.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: OTHER_DEVICE_ID,
+                companyId: COMPANY_ID,
+                userId: USER_ID,
+                isActive: true,
+                revokedAt: null,
+            }),
+        }));
+
+        const foreign = managementService();
+        const baseQuery = authorityQuery(SUBSCRIPTION_ID, () => foreign.tx.user.findFirst());
+        foreign.tx.$queryRaw.mockImplementation(async (query: unknown) => {
+            const candidate = query as { strings?: string[]; values?: unknown[] };
+            const sql = candidate.strings?.join(' ') ?? '';
+            if (sql.includes('FROM "mobile_devices"') && candidate.values?.[2] === OTHER_DEVICE_ID) return [];
+            return baseQuery(query);
+        });
+        await expect(foreign.service.revokeDevice(
+            auth,
+            OTHER_DEVICE_ID,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+        )).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        expect(foreign.tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(foreign.tx.mobilePushToken.updateMany).not.toHaveBeenCalled();
+        expect(foreign.tx.activityLog.create).not.toHaveBeenCalled();
+
         auth.user.name = 'Stale cached name';
 
         await expect(service.registerCurrentDevice(auth, {
@@ -1277,6 +1474,26 @@ describe('mobile auth service hostile boundaries', () => {
         expect(tx.mobilePushToken.findFirst).not.toHaveBeenCalled();
         expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
         expect(tx.mobilePushToken.update).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('denies revocation before device or audit effects when live principal authority is revoked', async () => {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const blockedPrincipal = accountGraph(passwordHash, 'USER_INACTIVE');
+        const { service, tx } = managementService({
+            user: { findFirst: vi.fn().mockResolvedValue(blockedPrincipal) },
+        });
+
+        await expect(service.revokeDevice(
+            authenticatedContext(),
+            OTHER_DEVICE_ID,
+            { ipAddress: '127.0.0.1', userAgent: 'test' },
+        )).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+        expect(tx.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.updateMany).not.toHaveBeenCalled();
         expect(tx.activityLog.create).not.toHaveBeenCalled();
     });
 

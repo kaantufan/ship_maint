@@ -106,10 +106,11 @@ function readOnlyUser() {
 
 function accountAuthorityQuery(principal: unknown = eligibleUser(), databaseNow = NOW) {
     return vi.fn(async (query: unknown) => {
-        const sql = (query as { strings?: string[] }).strings?.join(' ') ?? '';
-        return sql.includes('snapshot_clock AS MATERIALIZED')
-            ? [{ databaseNow, principal }]
-            : [{ id: SUBSCRIPTION_ID }];
+        const candidate = query as { strings?: string[]; values?: unknown[] };
+        const sql = candidate.strings?.join(' ') ?? '';
+        if (sql.includes('snapshot_clock AS MATERIALIZED')) return [{ databaseNow, principal }];
+        if (sql.includes('FROM "mobile_devices"')) return [{ id: candidate.values?.[2] }];
+        return [{ id: SUBSCRIPTION_ID }];
     });
 }
 
@@ -120,6 +121,7 @@ describe('mobile device hardening', () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 0 });
         const db = {
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                $queryRaw: accountAuthorityQuery(),
                 mobileDevice: { updateMany }, mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn() },
             }),
         };
@@ -459,6 +461,7 @@ describe('mobile device hardening', () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 0 });
         const db = {
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                $queryRaw: accountAuthorityQuery(),
                 mobileDevice: { updateMany },
                 mobilePushToken: { updateMany: vi.fn() },
                 activityLog: { create: vi.fn() },

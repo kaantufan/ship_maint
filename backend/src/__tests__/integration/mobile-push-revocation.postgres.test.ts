@@ -208,6 +208,149 @@ integrationDescribe('mobile push registration and revocation serialization on Po
         }
     });
 
+    it('lists only safe current-principal devices and hides foreign principal or tenant targets as not found', async () => {
+        const recentDeviceId = crypto.randomUUID();
+        const olderDeviceId = crypto.randomUUID();
+        const foreignUserId = crypto.randomUUID();
+        const foreignDeviceId = crypto.randomUUID();
+        const foreignCompanyId = crypto.randomUUID();
+        const foreignTenantUserId = crypto.randomUUID();
+        const foreignTenantDeviceId = crypto.randomUUID();
+        await setupDb.mobileDevice.createMany({
+            data: [{
+                id: recentDeviceId,
+                companyId,
+                userId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Recent Android',
+                platform: 'ANDROID',
+                osVersion: '15',
+                appVersion: '2.0.0',
+                isActive: true,
+                lastSeenAt: new Date('2026-08-09T11:00:00.000Z'),
+            }, {
+                id: olderDeviceId,
+                companyId,
+                userId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Older iPad',
+                platform: 'IOS',
+                isActive: true,
+                lastSeenAt: new Date('2026-08-08T11:00:00.000Z'),
+            }],
+        });
+        await setupDb.user.create({
+            data: {
+                id: foreignUserId,
+                companyId,
+                email: `${suffix}-foreign@example.test`,
+                passwordHash: 'integration-only',
+                name: 'Foreign principal',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+            },
+        });
+        await setupDb.mobileDevice.create({
+            data: {
+                id: foreignDeviceId,
+                companyId,
+                userId: foreignUserId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Foreign principal device',
+                platform: 'IOS',
+                isActive: true,
+            },
+        });
+        await setupDb.company.create({
+            data: { id: foreignCompanyId, name: 'Foreign mobile tenant', subdomain: `${suffix}-foreign-tenant` },
+        });
+        await setupDb.user.create({
+            data: {
+                id: foreignTenantUserId,
+                companyId: foreignCompanyId,
+                email: `${suffix}-foreign-tenant@example.test`,
+                passwordHash: 'integration-only',
+                name: 'Foreign tenant principal',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+            },
+        });
+        await setupDb.mobileDevice.create({
+            data: {
+                id: foreignTenantDeviceId,
+                companyId: foreignCompanyId,
+                userId: foreignTenantUserId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Foreign tenant device',
+                platform: 'ANDROID',
+                isActive: true,
+            },
+        });
+        await setupDb.mobilePushToken.create({
+            data: {
+                companyId,
+                userId,
+                deviceId: recentDeviceId,
+                platform: 'FCM',
+                tokenCiphertext: 'integration-ciphertext',
+                tokenHash: crypto.createHash('sha256').update(recentDeviceId).digest('hex'),
+                registeredAt: NOW,
+            },
+        });
+
+        const listed = await service(registrationDb).listDevices(auth);
+        expect(listed.devices.map((device) => device.deviceId)).toStrictEqual([
+            deviceId,
+            recentDeviceId,
+            olderDeviceId,
+        ]);
+        expect(listed.devices.map((device) => device.isCurrent)).toStrictEqual([true, false, false]);
+        for (const device of listed.devices) {
+            expect(Object.keys(device).sort()).toStrictEqual([
+                'appVersion',
+                'deviceId',
+                'deviceName',
+                'isCurrent',
+                'lastSeenAt',
+                'osVersion',
+                'platform',
+                'registeredAt',
+                'status',
+            ]);
+        }
+        expect(JSON.stringify(listed)).not.toMatch(/installation|publicKey|token|hash|risk/i);
+
+        const principalFailure = service(revocationDb).revokeDevice(
+            auth,
+            foreignDeviceId,
+            { ipAddress: '127.0.0.1', userAgent: 'integration' },
+        );
+        const tenantFailure = service(revocationDb).revokeDevice(
+            auth,
+            foreignTenantDeviceId,
+            { ipAddress: '127.0.0.1', userAgent: 'integration' },
+        );
+        await expect(principalFailure).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        await expect(tenantFailure).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+
+        await expect(service(revocationDb).revokeDevice(
+            auth,
+            recentDeviceId,
+            { ipAddress: '127.0.0.1', userAgent: 'integration' },
+        )).resolves.toEqual({ revoked: true });
+        await expect(setupDb.mobilePushToken.findMany({ where: { deviceId: recentDeviceId, revokedAt: null } }))
+            .resolves.toEqual([]);
+        await expect(setupDb.mobileDevice.findUnique({ where: { id: foreignDeviceId } }))
+            .resolves.toMatchObject({ isActive: true, revokedAt: null });
+        await expect(setupDb.mobileDevice.findUnique({ where: { id: foreignTenantDeviceId } }))
+            .resolves.toMatchObject({ isActive: true, revokedAt: null });
+        await setupDb.company.delete({ where: { id: foreignCompanyId } });
+    });
+
     it('leaves no active token when revocation races after registration acquires the device row lock', async () => {
         const paused = pauseAfterRegistrationDeviceLock(registrationDb);
         const registration = service(paused.client).registerPushToken(auth, {
@@ -248,6 +391,7 @@ integrationDescribe('mobile push registration and revocation serialization on Po
                 deviceName: 'Revoked-first integration iPhone',
                 platform: 'IOS',
                 sessionId: revokedFirstSessionId,
+                authzFingerprint: auth.authzFingerprint,
                 isActive: true,
             },
         });
@@ -275,5 +419,120 @@ integrationDescribe('mobile push registration and revocation serialization on Po
             .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
         await expect(setupDb.mobilePushToken.findMany({ where: { deviceId: revokedFirstDeviceId, revokedAt: null } }))
             .resolves.toEqual([]);
+    });
+
+    it('serializes live authority revocation before device effects and leaves the target untouched', async () => {
+        const raceUserId = crypto.randomUUID();
+        const raceCurrentDeviceId = crypto.randomUUID();
+        const raceTargetDeviceId = crypto.randomUUID();
+        const raceSessionId = crypto.randomUUID();
+        await setupDb.user.create({
+            data: {
+                id: raceUserId,
+                companyId,
+                email: `${suffix}-authority-race@example.test`,
+                passwordHash: 'integration-only',
+                name: 'Authority race principal',
+                role: UserRole.TECHNICIAN,
+                status: UserStatus.APPROVED,
+                isActive: true,
+                emailVerified: true,
+            },
+        });
+        const raceAuthority = await readMobileAccountAuthority(setupDb, {
+            companyId,
+            principalId: raceUserId,
+        });
+        if (raceAuthority.graphStatus !== 'SCOPED'
+            || raceAuthority.accountAccess.mode !== 'FULL'
+            || !raceAuthority.principal) throw new Error('Race principal authority was not scoped');
+        const raceFingerprint = buildUserAuthorizationVersion(raceAuthority.principal);
+        await setupDb.mobileDevice.createMany({
+            data: [{
+                id: raceCurrentDeviceId,
+                companyId,
+                userId: raceUserId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Authority race current',
+                platform: 'IOS',
+                sessionId: raceSessionId,
+                authzFingerprint: raceFingerprint,
+                isActive: true,
+            }, {
+                id: raceTargetDeviceId,
+                companyId,
+                userId: raceUserId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Authority race target',
+                platform: 'ANDROID',
+                isActive: true,
+            }],
+        });
+        await setupDb.mobilePushToken.create({
+            data: {
+                companyId,
+                userId: raceUserId,
+                deviceId: raceTargetDeviceId,
+                platform: 'FCM',
+                tokenCiphertext: 'authority-race-ciphertext',
+                tokenHash: crypto.createHash('sha256').update(raceTargetDeviceId).digest('hex'),
+                registeredAt: NOW,
+            },
+        });
+        const raceAuth: MobileAuthContext = {
+            ...auth,
+            authzFingerprint: raceFingerprint,
+            claims: {
+                ...auth.claims,
+                userId: raceUserId,
+                deviceId: raceCurrentDeviceId,
+                deviceSessionId: raceSessionId,
+                authzVersion: raceFingerprint,
+            },
+            device: {
+                id: raceCurrentDeviceId,
+                sessionId: raceSessionId,
+                userId: raceUserId,
+                companyId,
+                platform: 'IOS',
+            },
+            user: {
+                id: raceUserId,
+                companyId,
+                email: raceAuthority.principal.email,
+                name: raceAuthority.principal.name,
+                role: raceAuthority.principal.role,
+                rank: raceAuthority.principal.rank,
+            },
+        };
+        const authorityUpdated = deferred();
+        const releaseAuthority = deferred();
+        const authorityRevocation = setupDb.$transaction(async (tx) => {
+            await tx.user.update({ where: { id: raceUserId }, data: { isActive: false } });
+            authorityUpdated.resolve();
+            await releaseAuthority.promise;
+        });
+        await authorityUpdated.promise;
+
+        const revocation = service(revocationDb).revokeDevice(
+            raceAuth,
+            raceTargetDeviceId,
+            { ipAddress: '127.0.0.1', userAgent: 'integration' },
+        );
+        await expectStillPending(revocation);
+        releaseAuthority.resolve();
+        await authorityRevocation;
+        await expect(revocation).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+        });
+        await expect(setupDb.mobileDevice.findUnique({ where: { id: raceTargetDeviceId } }))
+            .resolves.toMatchObject({ isActive: true, revokedAt: null });
+        await expect(setupDb.mobilePushToken.findMany({
+            where: { deviceId: raceTargetDeviceId, revokedAt: null },
+        })).resolves.toHaveLength(1);
+        await expect(setupDb.activityLog.count({
+            where: { companyId, entityId: raceTargetDeviceId, eventCode: 'MOBILE_DEVICE_REVOKED' },
+        })).resolves.toBe(0);
     });
 });
