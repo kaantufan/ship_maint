@@ -14,7 +14,7 @@ import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
-import type { ViewportMetrics } from '@/design/responsive';
+import { resolveResponsiveLayout, type ViewportMetrics } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import designTokens from '@/design/tokens.json';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
@@ -109,6 +109,7 @@ export default function TabLayout() {
   const { width, height, fontScale } = useWindowDimensions();
   const { bottom: bottomInset } = useSafeAreaInsets();
   const tabBarLayout = resolveTabBarLayout({ width, height, fontScale }, bottomInset);
+  const responsiveLayout = resolveResponsiveLayout({ width, height, fontScale }).layout;
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
@@ -158,7 +159,7 @@ export default function TabLayout() {
           <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/devices')} />
         </AppScaffold>
       ) : (
-        <View style={styles.tabBoundary}>
+        <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
           <FacilitySelectionGate>
             <Tabs
               backBehavior="history"

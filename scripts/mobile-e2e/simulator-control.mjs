@@ -17,7 +17,10 @@ function run(args, options = {}) {
 
 function readIdentity(file) {
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw new Error('Simulator identity file is unsafe');
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096
+      || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o600) {
+    throw new Error('Simulator identity file is unsafe');
+  }
   const value = JSON.parse(fs.readFileSync(file, 'utf8'));
   const exactKeys = JSON.stringify(Object.keys(value).sort()) === JSON.stringify([
     'deviceProfile', 'deviceType', 'name', 'runNonce', 'runtime', 'schemaVersion', 'udid',
@@ -29,6 +32,21 @@ function readIdentity(file) {
       || value.deviceType !== DEVICE_TYPES[value.deviceProfile]
       || typeof value.runtime !== 'string' || !value.runtime.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-')) {
     throw new Error('Simulator identity is invalid');
+  }
+  const expectedPath = `/private/tmp/neryth-mobile-e2e.${value.runNonce}/native/simulator.json`;
+  const absolutePath = path.resolve(file);
+  if (absolutePath !== expectedPath || fs.realpathSync.native(file) !== expectedPath) {
+    throw new Error('Simulator identity path is not owned by the exact disposable run');
+  }
+  const runRoot = path.dirname(path.dirname(expectedPath));
+  const nativeRoot = path.dirname(expectedPath);
+  const runRootStat = fs.lstatSync(runRoot);
+  const nativeRootStat = fs.lstatSync(nativeRoot);
+  if (!runRootStat.isDirectory() || runRootStat.isSymbolicLink()
+      || !nativeRootStat.isDirectory() || nativeRootStat.isSymbolicLink()
+      || runRootStat.uid !== process.getuid() || nativeRootStat.uid !== process.getuid()
+      || (runRootStat.mode & 0o777) !== 0o700 || (nativeRootStat.mode & 0o777) !== 0o700) {
+    throw new Error('Simulator identity path is not owned by the exact disposable run');
   }
   return value;
 }

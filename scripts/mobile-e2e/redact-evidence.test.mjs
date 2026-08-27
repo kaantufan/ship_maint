@@ -347,6 +347,9 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
     const configOutput = path.join(root, 'config.redacted.json');
     fs.writeFileSync(configInput, JSON.stringify({
       schemaVersion: 1, runNonce, commit, tree, gatewayPort: 41001, backendPort: 41002,
+      databaseName: `neryth_mobile_push_race_${runNonce.slice(0, 12)}`,
+      uploadHostname: `neryth-mobile-e2e-${runNonce.slice(0, 12)}.local`,
+      apiOrigin: 'https://127.0.0.1:41001/',
       nativePlatform: null, deviceProfile: null,
     }), { mode: 0o600 });
     redactEvidenceFile(configInput, configOutput);
@@ -354,6 +357,27 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('conflict injection artifact is strict and redacts its exact work order identity', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-conflict-'));
+  try {
+    const workOrderId = '00000000-0000-4000-8000-000000000123';
+    const input = path.join(root, 'conflict-injection.json');
+    const output = path.join(root, 'redacted.json');
+    const value = {
+      schemaVersion: 1, status: 'INJECTED', scenario: 'multipartConflict',
+      workOrderId, fromVersion: 1, toVersion: 2,
+    };
+    fs.writeFileSync(input, JSON.stringify(value), { mode: 0o600 });
+    redactEvidenceFile(input, output);
+    const redacted = fs.readFileSync(output, 'utf8');
+    assert.doesNotMatch(redacted, new RegExp(workOrderId));
+    assert.match(redacted, /REDACTED_ID/);
+    fs.rmSync(output);
+    fs.writeFileSync(input, JSON.stringify({ ...value, extra: true }), { mode: 0o600 });
+    assert.throws(() => redactEvidenceFile(input, output), /Conflict injection evidence/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('Android diagnostic evidence preserves only exact platform-bound artifact hashes', () => {

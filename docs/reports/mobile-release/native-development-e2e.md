@@ -45,7 +45,7 @@ Both native runners execute the same ordered set. Scenario 06 has two serial che
 | 06b | `multipart-conflict` | `06b-relaunch-conflict.yaml` | P1 multipart relaunch and conflict recovery | Relaunch, version-conflict injection, truthful Sync Center conflict/correction handling |
 | 07 | `approval` | `07-supervisor-approval.yaml` | P1 supervisor operational approval | Manager sign-in, exact approval command and bounded durable review receipt |
 | 08 | `device-delivery` | `08-device-deep-link-push.yaml` | P1 device deep link and push recovery | Development-only push/deep-link input, current-principal device revoke and locked recovery |
-| 09 | `accessibility` | `09-a11y-rtl-tablet.yaml` | P1 accessibility RTL and tablet layout | Arabic locale, logical tab order, dark theme and tablet/profile checkpoints |
+| 09 | `accessibility` | `09-a11y-rtl-tablet.yaml` | P1 accessibility RTL and responsive layout | Arabic locale, logical tab order, dark theme and exact phone/tablet profile checkpoints |
 
 After 06a succeeds, the parent runner invokes the fixture's guarded version-conflict injection and verifies its exact run-owned target before 06b starts. That host action is receipt-bound but is not a substitute or an additional Maestro scenario.
 

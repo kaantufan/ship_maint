@@ -37,17 +37,27 @@ name: P1 multi work and facility isolation
     visible:
       id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
     timeout: 60000
+- assertNotVisible:
+    id: facility-selection-option-${MAESTRO_E2E_UNAUTHORIZED_FACILITY_ID}
 - tapOn:
     id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
 - tapOn:
     id: facility-selection-confirm
 - extendedWaitUntil:
     visible:
-      id: assigned-work-item-0
+      id: assigned-work-item-${MAESTRO_E2E_MULTI_WORK_ORDER_1_ID}
     timeout: 60000
 - assertVisible:
-    id: assigned-work-item-1
+    id: assigned-work-item-${MAESTRO_E2E_MULTI_WORK_ORDER_2_ID}
+- assertNotVisible:
+    id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}
+- assertNotVisible:
+    id: assigned-work-item-${MAESTRO_E2E_UNAUTHORIZED_WORK_ORDER_ID}
+- assertNotVisible:
+    id: assigned-work-item-${MAESTRO_E2E_OTHER_PRINCIPAL_WORK_ORDER_ID}
+- assertNotVisible:
+    id: assigned-work-item-${MAESTRO_E2E_DECOY_WORK_ORDER_ID}
 - tapOn:
-    id: assigned-work-item-1
+    id: assigned-work-item-${MAESTRO_E2E_MULTI_WORK_ORDER_2_ID}
 - assertVisible:
     id: assigned-work-card

@@ -51,7 +51,7 @@ export function AssignedWorkList({
           {t('assignedWorkList.selectionError')}
         </Text>
       ) : null}
-      {workItems.map((work, index) => {
+      {workItems.map((work) => {
         const selected = work.localId === selectedWorkLocalId;
         return (
           <Pressable
@@ -73,7 +73,7 @@ export function AssignedWorkList({
               borderColor: selected ? palette.action : palette.border,
               minHeight: Math.max(48, tokens.size.minimumTouchTarget),
             }]}
-            testID={`assigned-work-item-${index}`}
+            testID={`assigned-work-item-${work.workOrderId}`}
           >
             <View style={styles.copy}>
               <Text maxFontSizeMultiplier={tokens.type.maximumScale}

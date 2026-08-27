@@ -56,13 +56,15 @@ export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
       style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.critical }]}
       testID="account-access-panel"
     >
-      <AccountStateFocusHeading
-        focusKey={resolved.id}
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.title, { color: palette.text }]}
-      >
-        {t(resolved.titleKey)}
-      </AccountStateFocusHeading>
+      <View testID={`account-access-state-${resolved.id}`}>
+        <AccountStateFocusHeading
+          focusKey={resolved.id}
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.title, { color: palette.text }]}
+        >
+          {t(resolved.titleKey)}
+        </AccountStateFocusHeading>
+      </View>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
         {t(resolved.descriptionKey)}
       </Text>

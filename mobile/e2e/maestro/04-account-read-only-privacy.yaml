@@ -32,7 +32,7 @@ name: P1 account read-only privacy recovery
       id: account-access-panel
     timeout: 60000
 - assertVisible:
-    id: account-access-panel
+    id: account-access-state-readOnlyAccess
 - tapOn:
     id: account-use-another
 - extendedWaitUntil:
@@ -55,8 +55,12 @@ name: P1 account read-only privacy recovery
     id: sign-in-submit
 - extendedWaitUntil:
     visible:
-      id: privacy-status-result
+      id: privacy-deletion-status-PSEUDONYMIZATION_PENDING
     timeout: 60000
+- assertVisible:
+    id: privacy-deletion-request-${MAESTRO_E2E_PRIVACY_DELETION_REQUEST_ID}
+- assertVisible:
+    id: privacy-last-verified
 - assertNotVisible:
     id: privacy-status-error
 - tapOn:

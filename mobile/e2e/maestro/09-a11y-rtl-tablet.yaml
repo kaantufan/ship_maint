@@ -1,6 +1,18 @@
 appId: com.neryth.cmms
-name: P1 accessibility RTL and tablet layout
+name: P1 accessibility RTL and responsive layout
 ---
+- runFlow:
+    when:
+      true: ${MAESTRO_E2E_DEVICE_PROFILE == 'phone'}
+    commands:
+      - assertVisible:
+          id: tab-layout-phone
+- runFlow:
+    when:
+      true: ${MAESTRO_E2E_DEVICE_PROFILE == 'tablet'}
+    commands:
+      - assertVisible:
+          id: tab-layout-tablet
 - tapOn:
     id: device-recovery-back
 - tapOn:

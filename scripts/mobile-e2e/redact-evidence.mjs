@@ -269,8 +269,14 @@ function validatedArtifactContext(inputPath, input) {
 
   if (artifactName === 'config.json') {
     const value = parseJsonObject(input, 'Run configuration');
-    if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+    if (!exactKeys(value, [
+      'schemaVersion', 'runNonce', 'commit', 'tree', 'databaseName', 'uploadHostname',
+      'gatewayPort', 'backendPort', 'apiOrigin', 'nativePlatform', 'deviceProfile',
+    ]) || value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
         || typeof value.gatewayPort !== 'number' || typeof value.backendPort !== 'number'
+        || !/^neryth_mobile_push_race_[0-9a-f]{12}$/.test(value.databaseName ?? '')
+        || !/^neryth-mobile-e2e-[0-9a-f]{12}\.local$/.test(value.uploadHostname ?? '')
+        || value.apiOrigin !== `https://127.0.0.1:${value.gatewayPort}/`
         || ![null, 'IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(value.nativePlatform)
         || ![null, 'phone', 'tablet'].includes(value.deviceProfile)
         || (value.nativePlatform === null) !== (value.deviceProfile === null)) {
@@ -447,6 +453,21 @@ function validatedArtifactContext(inputPath, input) {
     return context;
   }
 
+  if (artifactName === 'conflict-injection.json') {
+    const value = parseJsonObject(input, 'Conflict injection');
+    if (!exactKeys(value, [
+      'schemaVersion', 'status', 'scenario', 'workOrderId', 'fromVersion', 'toVersion',
+    ]) || value.schemaVersion !== 1 || value.status !== 'INJECTED'
+        || value.scenario !== 'multipartConflict'
+        || typeof value.workOrderId !== 'string'
+        || !Number.isSafeInteger(value.fromVersion) || value.fromVersion < 1
+        || !Number.isSafeInteger(value.toVersion) || value.toVersion !== value.fromVersion + 1) {
+      throw new Error('Conflict injection evidence failed its schema boundary');
+    }
+    addSemanticIdentifier(context.identifiers, value.workOrderId, artifactName);
+    return context;
+  }
+
   const maestro = /^maestro-(offline|relaunch|reconnect|account|multi-work|multipart-checkpoint|multipart-conflict|approval|device-delivery|accessibility)-summary\.json$/.exec(artifactName);
   if (maestro) {
     const value = parseJsonObject(input, 'Maestro summary');
@@ -460,7 +481,7 @@ function validatedArtifactContext(inputPath, input) {
       'multipart-conflict': 'P1 multipart relaunch and conflict recovery',
       approval: 'P1 supervisor operational approval',
       'device-delivery': 'P1 device deep link and push recovery',
-      accessibility: 'P1 accessibility RTL and tablet layout',
+      accessibility: 'P1 accessibility RTL and responsive layout',
     };
     if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.expectedFlow !== flows[maestro[1]]
         || !Number.isSafeInteger(value.tests) || value.tests < 1

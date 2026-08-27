@@ -99,7 +99,7 @@ native_stage_flows=(
   'P1 multipart relaunch and conflict recovery'
   'P1 supervisor operational approval'
   'P1 device deep link and push recovery'
-  'P1 accessibility RTL and tablet layout'
+  'P1 accessibility RTL and responsive layout'
 )
 
 mkdir -m 700 "$run_root"
@@ -253,6 +253,7 @@ cleanup() {
     if [[ "$native_platform" == 'IOS_SIMULATOR' ]]; then
       for copy_spec in \
         "$native_summary:native-summary.json" "$native_db_verification:native-db-verification.json" \
+        "$native_dir/conflict-injection.json:conflict-injection.json" \
         "$simulator_identity:simulator.json" "$simulator_cleanup:simulator-cleanup.json" \
         "$generated_ios_cleanup:generated-ios-cleanup.json" \
         "$native_dir/xcode-build-settings.log:xcode-build-settings.redacted.log" \
@@ -287,6 +288,7 @@ cleanup() {
     elif [[ "$native_platform" == 'ANDROID_EMULATOR' ]]; then
       for copy_spec in \
         "$native_summary:native-summary.json" "$native_db_verification:native-db-verification.json" \
+        "$native_dir/conflict-injection.json:conflict-injection.json" \
         "$android_emulator_identity:android-emulator.json" \
         "$android_emulator_cleanup:android-emulator-cleanup.json" \
         "$generated_android_cleanup:generated-android-cleanup.json" \
@@ -503,6 +505,7 @@ mobile_e2e_failpoint after-postgres
 
 docker run -d --name "$redis_name" \
   --label "com.neryth.mobile-e2e.run=$run_nonce" \
+  --tmpfs /data:rw,noexec,nosuid,size=256m \
   -p 127.0.0.1::6379 "$redis_image_id" redis-server --save '' --appendonly no >/dev/null
 mobile_e2e_assert_container_owned "$redis_name" "$run_nonce"
 phase='redis-started'

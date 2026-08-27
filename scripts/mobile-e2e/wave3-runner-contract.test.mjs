@@ -18,7 +18,7 @@ const expectedFlows = Object.freeze([
   ['multipart-conflict', '06b-relaunch-conflict.yaml', 'P1 multipart relaunch and conflict recovery'],
   ['approval', '07-supervisor-approval.yaml', 'P1 supervisor operational approval'],
   ['device-delivery', '08-device-deep-link-push.yaml', 'P1 device deep link and push recovery'],
-  ['accessibility', '09-a11y-rtl-tablet.yaml', 'P1 accessibility RTL and tablet layout'],
+  ['accessibility', '09-a11y-rtl-tablet.yaml', 'P1 accessibility RTL and responsive layout'],
 ]);
 
 test('native runners bind the complete ordered Wave 3 Maestro stage set', () => {
@@ -37,6 +37,11 @@ test('native runners bind the complete ordered Wave 3 Maestro stage set', () => 
     }
     assert.ok(receipt.includes(`['${stage}', '${flow}']`), `${stage} must be receipt-bound`);
   }
+  for (const runner of [iosRunner, androidRunner]) {
+    const observed = [...runner.matchAll(/^run_maestro (\S+) (\S+) '([^']+)'$/gm)]
+      .map((match) => match.slice(1));
+    assert.deepEqual(observed, expectedFlows, 'native stage execution must be exact, ordered and duplicate-free');
+  }
 });
 
 test('native runs are profile-bound and never imply physical-device or store evidence', () => {
@@ -53,6 +58,13 @@ test('native runs are profile-bound and never imply physical-device or store evi
   assert.match(receipt, /physicalDeviceClaimed/);
   assert.match(receipt, /storeReleaseClaimed/);
   assert.doesNotMatch(receipt, /physicalDeviceClaimed:\s*true|storeReleaseClaimed:\s*true/);
+  for (const runner of [iosRunner, androidRunner]) {
+    assert.match(runner, /MAESTRO_E2E_DEVICE_PROFILE:\s*process\.env\.NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
+  }
+  const accessibility = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
+  assert.match(accessibility, /MAESTRO_E2E_DEVICE_PROFILE/);
+  assert.match(accessibility, /tab-layout-phone/);
+  assert.match(accessibility, /tab-layout-tablet/);
 });
 
 test('fixture v2, scenario verification and cleanup are mandatory receipt evidence', () => {
@@ -69,8 +81,11 @@ test('fixture v2, scenario verification and cleanup are mandatory receipt eviden
     const inject = runner.indexOf('mobile:e2e:fixture:inject-version-conflict');
     const recovery = runner.indexOf('run_maestro multipart-conflict 06b-relaunch-conflict.yaml');
     assert.ok(checkpoint >= 0 && checkpoint < inject && inject < recovery, 'host injection must be ordered between 06a and 06b');
-    assert.match(runner.slice(inject, recovery), /status!=="INJECTED"/);
+    assert.match(runner.slice(inject, recovery), /evidence-receipt\.mjs" conflict-injection/);
+    assert.match(runner.slice(inject, recovery), /--manifest "\$NERYTH_MOBILE_E2E_MANIFEST"/);
   }
+  assert.match(parent, /conflict-injection\.json:conflict-injection\.json/);
+  assert.match(receipt, /'conflict-injection\.json'/);
   assert.match(receipt, /schemaVersion:\s*2/);
   assert.match(receipt, /scenarioVerification/);
   assert.match(receipt, /fixtureCleanup/);
@@ -89,11 +104,19 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 
   assert.match(account, /MAESTRO_E2E_READ_ONLY_/);
   assert.match(account, /MAESTRO_E2E_PRIVACY_/);
-  assert.match(account, /account-access-panel/);
+  assert.match(account, /account-access-state-readOnlyAccess/);
+  assert.match(account, /privacy-deletion-status-PSEUDONYMIZATION_PENDING/);
   assert.match(account, /privacy-status-(?:result|error)/);
 
-  assert.match(multiWork, /facility-selection-option-/);
-  assert.match(multiWork, /assigned-work-item-/);
+  assert.match(multiWork, /facility-selection-option-\$\{MAESTRO_E2E_SECONDARY_FACILITY_ID\}/);
+  assert.match(multiWork, /assigned-work-item-\$\{MAESTRO_E2E_MULTI_WORK_ORDER_1_ID\}/);
+  assert.match(multiWork, /assigned-work-item-\$\{MAESTRO_E2E_MULTI_WORK_ORDER_2_ID\}/);
+  for (const forbidden of [
+    'MAESTRO_E2E_BASELINE_WORK_ORDER_ID',
+    'MAESTRO_E2E_UNAUTHORIZED_WORK_ORDER_ID',
+    'MAESTRO_E2E_DECOY_WORK_ORDER_ID',
+    'MAESTRO_E2E_UNAUTHORIZED_FACILITY_ID',
+  ]) assert.match(multiWork, new RegExp(`assertNotVisible:[\\s\\S]{0,80}${forbidden}`));
 
   assert.match(multipartStart, /add-document-evidence/);
   assert.match(multipartStart, /evidence-ready/);

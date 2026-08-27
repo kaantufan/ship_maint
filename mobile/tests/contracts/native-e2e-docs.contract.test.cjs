@@ -25,7 +25,7 @@ const nativeFlows = Object.freeze([
   ['06b-relaunch-conflict.yaml', 'P1 multipart relaunch and conflict recovery'],
   ['07-supervisor-approval.yaml', 'P1 supervisor operational approval'],
   ['08-device-deep-link-push.yaml', 'P1 device deep link and push recovery'],
-  ['09-a11y-rtl-tablet.yaml', 'P1 accessibility RTL and tablet layout'],
+  ['09-a11y-rtl-tablet.yaml', 'P1 accessibility RTL and responsive layout'],
 ]);
 
 test('mobile README describes the implemented runtime without a full-offline or store claim', () => {

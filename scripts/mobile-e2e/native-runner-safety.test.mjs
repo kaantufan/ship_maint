@@ -75,9 +75,41 @@ test('parent lifecycle owns exact simulator and generated CNG cleanup before run
     'after-offline-submit', 'after-relaunch', 'after-native-attachment',
   ]) assert.match(read('scripts/mobile-e2e/run-ios-simulator.sh'), new RegExp(failpoint));
   assert.match(read('scripts/mobile-e2e/simulator-control.mjs'), /Neryth-Mobile-E2E-/);
+  assert.match(read('scripts/mobile-e2e/simulator-control.mjs'), /stat\.uid !== process\.getuid\(\)/);
+  assert.match(read('scripts/mobile-e2e/simulator-control.mjs'), /\(stat\.mode & 0o777\) !== 0o600/);
+  assert.match(read('scripts/mobile-e2e/simulator-control.mjs'), /\/private\/tmp\/neryth-mobile-e2e\.\$\{value\.runNonce\}\/native\/simulator\.json/);
   assert.doesNotMatch(read('scripts/mobile-e2e/simulator-control.mjs'), /delete unavailable|delete all|erase all/);
   assert.match(read('scripts/mobile-e2e/run-ios-simulator.sh'), /tail -c 4194304 .*xcodebuild\.log/);
   assert.match(runner, /xcodebuild-tail\.log:xcodebuild-tail\.redacted\.log/);
+});
+
+test('simulator cleanup rejects a forged absolute identity before any simctl side effect', () => {
+  const root = fs.mkdtempSync('/private/tmp/neryth-simulator-forgery-');
+  try {
+    fs.chmodSync(root, 0o700);
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(bin, { mode: 0o700 });
+    const calls = path.join(root, 'xcrun.calls');
+    const xcrun = path.join(bin, 'xcrun');
+    fs.writeFileSync(xcrun, `#!/bin/sh\nprintf '%s\\n' "$*" >>'${calls}'\nexit 0\n`, { mode: 0o700 });
+    const runNonce = 'f'.repeat(32);
+    const identity = path.join(root, 'simulator.json');
+    fs.writeFileSync(identity, JSON.stringify({
+      schemaVersion: 2,
+      runNonce,
+      deviceProfile: 'phone',
+      deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
+      udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
+      name: `Neryth-Mobile-E2E-phone-${runNonce.slice(0, 12)}`,
+      runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-1',
+    }), { mode: 0o600 });
+    const result = spawnSync(process.execPath, [
+      path.join(repository, 'scripts/mobile-e2e/simulator-control.mjs'), 'cleanup', identity,
+    ], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /identity path is not owned/);
+    assert.equal(fs.existsSync(calls), false, 'forged identity must not reach xcrun simctl');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('parent rebuilds Android Maestro summaries from the redacted JUnit artifacts', () => {
@@ -86,7 +118,10 @@ test('parent rebuilds Android Maestro summaries from the redacted JUnit artifact
     runner,
     /native_stage_ids=\(offline relaunch reconnect account multi-work multipart-checkpoint multipart-conflict approval device-delivery accessibility\)/,
   );
-  assert.match(runner, /native_stage_flows=\([\s\S]*?'P0 offline submit'[\s\S]*?'P1 accessibility RTL and tablet layout'[\s\S]*?\)/);
+  assert.match(runner, /native_stage_flows=\([\s\S]*?'P0 offline submit'[\s\S]*?'P1 accessibility RTL and responsive layout'[\s\S]*?\)/);
+  assert.match(runner, /--tmpfs \/var\/lib\/postgresql\/data:rw,noexec,nosuid,size=2g/);
+  assert.match(runner, /--tmpfs \/data:rw,noexec,nosuid,size=256m/);
+  assert.match(read('scripts/mobile-e2e/lib.sh'), /docker rm --force --volumes/);
   assert.match(runner, /for stage_index in "\$\{!native_stage_ids\[@\]\}"/);
   assert.match(runner, /maestro_stage="\$\{native_stage_ids\[\$stage_index\]\}"/);
   assert.match(runner, /expected_flow="\$\{native_stage_flows\[\$stage_index\]\}"/);

@@ -133,13 +133,21 @@ const values = {
   MAESTRO_E2E_READ_ONLY_IDENTIFIER: fixture.accounts.readOnly.email,
   MAESTRO_E2E_PRIVACY_WORKSPACE: fixture.accounts.privacy.companyId,
   MAESTRO_E2E_PRIVACY_IDENTIFIER: fixture.accounts.privacy.email,
+  MAESTRO_E2E_PRIVACY_DELETION_REQUEST_ID: fixture.accounts.privacy.deletionRequestId,
   MAESTRO_E2E_CONFLICT_IDENTIFIER: fixture.emails.otherTechnician,
   MAESTRO_E2E_MANAGER_IDENTIFIER: fixture.emails.manager,
   MAESTRO_E2E_BASELINE_FACILITY_ID: fixture.facilityId,
   MAESTRO_E2E_SECONDARY_FACILITY_ID: scenarios.multiWork.facilityId,
+  MAESTRO_E2E_UNAUTHORIZED_FACILITY_ID: fixture.scope.unauthorizedFacilityId,
   MAESTRO_E2E_BASELINE_WORK_ORDER_ID: fixture.workOrderId,
+  MAESTRO_E2E_MULTI_WORK_ORDER_1_ID: scenarios.multiWork.workOrderIds[0],
+  MAESTRO_E2E_MULTI_WORK_ORDER_2_ID: scenarios.multiWork.workOrderIds[1],
+  MAESTRO_E2E_UNAUTHORIZED_WORK_ORDER_ID: fixture.scope.unauthorizedFacilityWorkOrderId,
+  MAESTRO_E2E_OTHER_PRINCIPAL_WORK_ORDER_ID: fixture.scope.otherPrincipalWorkOrderId,
+  MAESTRO_E2E_DECOY_WORK_ORDER_ID: fixture.scope.decoyWorkOrderId,
   MAESTRO_E2E_APPROVAL_WORK_ORDER_ID: scenarios.approval.workOrderId,
   MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID: scenarios.deviceRevocation.targetDeviceId,
+  MAESTRO_E2E_DEVICE_PROFILE: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
   MAESTRO_E2E_ANDROID_PUSH_LINK: `neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=${payload}`,
 };
 const safe = /^[A-Za-z0-9@._:+%?=&\/-]+$/;
@@ -177,13 +185,15 @@ run_maestro multi-work 05-multi-work-facility.yaml 'P1 multi work and facility i
 run_maestro multipart-checkpoint 06a-multipart-checkpoint.yaml 'P1 multipart checkpoint before relaunch'
 (cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:inject-version-conflict) \
   >"$native_dir/conflict-injection.json"
-node -e 'const v=require(process.argv[1]);if(v.schemaVersion!==1||v.status!=="INJECTED"||v.scenario!=="multipartConflict")process.exit(2)' \
-  "$native_dir/conflict-injection.json" || mobile_e2e_die 'guarded conflict injection receipt is invalid'
+node "$script_dir/evidence-receipt.mjs" conflict-injection \
+  --input "$native_dir/conflict-injection.json" \
+  --manifest "$NERYTH_MOBILE_E2E_MANIFEST" \
+  || mobile_e2e_die 'guarded conflict injection receipt is invalid'
 run_maestro multipart-conflict 06b-relaunch-conflict.yaml 'P1 multipart relaunch and conflict recovery'
 run_maestro approval 07-supervisor-approval.yaml 'P1 supervisor operational approval'
 run_maestro device-delivery 08-device-deep-link-push.yaml 'P1 device deep link and push recovery'
 xcrun simctl ui "$simulator_udid" content_size accessibility-extra-extra-extra-large
-run_maestro accessibility 09-a11y-rtl-tablet.yaml 'P1 accessibility RTL and tablet layout'
+run_maestro accessibility 09-a11y-rtl-tablet.yaml 'P1 accessibility RTL and responsive layout'
 xcrun simctl io "$simulator_udid" screenshot "$native_dir/ios-final.png" >/dev/null
 phase_failpoint after-native-attachment
 
@@ -231,7 +241,7 @@ const value = {
     ['multipart-conflict', 'P1 multipart relaunch and conflict recovery'],
     ['approval', 'P1 supervisor operational approval'],
     ['device-delivery', 'P1 device deep link and push recovery'],
-    ['accessibility', 'P1 accessibility RTL and tablet layout'],
+    ['accessibility', 'P1 accessibility RTL and responsive layout'],
   ].map(([stage, flow]) => ({ stage, flow, status: 'PASS' })),
   accessibility: { fontScale: 2, locales: ['en', 'tr', 'ar'], rtl: true, lightDark: true },
   boundaries: {

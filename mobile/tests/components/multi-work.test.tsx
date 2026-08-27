@@ -35,7 +35,7 @@ test('second and third assigned work items remain individually accessible with n
   expect(view.getAllByRole('button')).toHaveLength(3);
   expect(view.getByText('Assigned work 2')).toBeOnTheScreen();
   expect(view.getByText('Assigned work 3')).toBeOnTheScreen();
-  await act(async () => fireEvent.press(view.getByTestId('assigned-work-item-2')));
+  await act(async () => fireEvent.press(view.getByTestId(`assigned-work-item-${items[2]!.workOrderId}`)));
   expect(onSelect).toHaveBeenCalledWith(items[2]!.localId);
 });
 
@@ -69,7 +69,7 @@ test('selection failures are contained and announced without an unhandled press 
     selectedWorkLocalId={null}
     workItems={[work(1)]}
   />);
-  await act(async () => fireEvent.press(view.getByTestId('assigned-work-item-0')));
+  await act(async () => fireEvent.press(view.getByTestId(`assigned-work-item-${work(1).workOrderId}`)));
   await waitFor(() => expect(view.getByTestId('assigned-work-selection-error')).toBeOnTheScreen());
-  expect(view.getByTestId('assigned-work-item-0')).not.toBeDisabled();
+  expect(view.getByTestId(`assigned-work-item-${work(1).workOrderId}`)).not.toBeDisabled();
 });

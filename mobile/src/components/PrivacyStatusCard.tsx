@@ -125,13 +125,15 @@ export function PrivacyStatusCard({
       style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
       testID="privacy-access-panel"
     >
-      <AccountStateFocusHeading
-        focusKey="privacyStatus"
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.title, { color: palette.text }]}
-      >
-        {t('accountAccess.privacy.title')}
-      </AccountStateFocusHeading>
+      <View testID={`privacy-deletion-status-${status?.deletionRequestStatus ?? 'NONE'}`}>
+        <AccountStateFocusHeading
+          focusKey="privacyStatus"
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.title, { color: palette.text }]}
+        >
+          {t('accountAccess.privacy.title')}
+        </AccountStateFocusHeading>
+      </View>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
         {t('accountAccess.privacy.description')}
       </Text>
@@ -163,9 +165,12 @@ export function PrivacyStatusCard({
         </Text>
       ) : null}
       {requestedAt ? (
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="privacy-requested-at">
-          {t('accountAccess.privacy.requestedAt', { date: requestedAt })}
-        </Text>
+        <View testID={`privacy-deletion-request-${status?.deletionRequestId ?? 'NONE'}`}>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}
+            testID="privacy-requested-at">
+            {t('accountAccess.privacy.requestedAt', { date: requestedAt })}
+          </Text>
+        </View>
       ) : null}
       {expiry ? (
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>

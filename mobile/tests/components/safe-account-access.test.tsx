@@ -312,6 +312,8 @@ test('privacy status recovery shows the stale verified receipt and never falls t
   expect(view.getByText(/last verified receipt saved on this device/i)).toBeOnTheScreen();
   expect(view.getByTestId('privacy-last-verified')).toHaveTextContent(/Last verified:/);
   expect(view.getByTestId('privacy-requested-at')).toHaveTextContent(/Deletion requested:/);
+  expect(view.getByTestId('privacy-deletion-status-PROCESSING')).toBeOnTheScreen();
+  expect(view.getByTestId('privacy-deletion-request-deletion-request-1')).toBeOnTheScreen();
   expect(view.getByTestId('privacy-retry-action')).toBeEnabled();
   expect(view.queryByText('No active deletion request')).toBeNull();
   expect(view.queryByText('STATUS_RECOVERY_REQUIRED')).toBeNull();
@@ -423,6 +425,9 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
     expect(view.getByTestId('account-state-heading')).not.toHaveProp('accessibilityLiveRegion');
     expect(view.getByTestId(phase === 'ACCOUNT_ACTION_REQUIRED' ? 'account-access-panel' : 'privacy-access-panel'))
       .not.toHaveProp('accessibilityLiveRegion');
+    if (phase === 'ACCOUNT_ACTION_REQUIRED') {
+      expect(view.getByTestId('account-access-state-accountSuspended')).toBeOnTheScreen();
+    }
     expect(view.queryAllByRole('alert')).toHaveLength(0);
   },
 );

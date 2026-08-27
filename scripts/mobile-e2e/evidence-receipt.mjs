@@ -29,7 +29,32 @@ export const NATIVE_MAESTRO_STAGES = Object.freeze([
   ['multipart-conflict', 'P1 multipart relaunch and conflict recovery'],
   ['approval', 'P1 supervisor operational approval'],
   ['device-delivery', 'P1 device deep link and push recovery'],
-  ['accessibility', 'P1 accessibility RTL and tablet layout'],
+  ['accessibility', 'P1 accessibility RTL and responsive layout'],
+]);
+const RUN_METADATA_KEYS = Object.freeze([
+  'cleanupPhase', 'cleanupStatuses', 'commit', 'configSha256', 'manifestSha256',
+  'native', 'pgImage', 'postgresRace', 'primaryPhase', 'redactionValidated',
+  'redisImage', 'runNonce', 'scopeDigestSha256', 'sourceSha256', 'sourceVerified',
+  'status', 'tree',
+]);
+const RECEIPT_V2_KEYS = Object.freeze([
+  ...RUN_METADATA_KEYS, 'artifacts', 'claims', 'deviceProfile', 'fixtureCleanup',
+  'receiptSha256', 'scenarioVerification', 'schemaVersion', 'stages',
+]);
+export const FIXTURE_ZERO_COUNT_KEYS = Object.freeze([
+  'companies', 'users', 'facilityTypes', 'facilities', 'assignments', 'systems',
+  'parts', 'workOrders', 'checklistItems', 'maintenanceRecords', 'runningHoursLogs',
+  'activityLogs', 'devices', 'pushTokens', 'syncBatches', 'syncOperations',
+  'syncRecoveryReceipts', 'workOrderReviewReceipts', 'changeEvents', 'snapshots',
+  'attachments', 'deletionRequests', 'subscriptions', 'selfServiceEnrollments',
+  'subscriptionEvents', 'subscriptionUsageSnapshots',
+]);
+const RUN_CONFIG_KEYS = Object.freeze([
+  'apiOrigin', 'backendPort', 'commit', 'databaseName', 'deviceProfile', 'gatewayPort',
+  'nativePlatform', 'runNonce', 'schemaVersion', 'tree', 'uploadHostname',
+]);
+const CONFLICT_INJECTION_KEYS = Object.freeze([
+  'fromVersion', 'scenario', 'schemaVersion', 'status', 'toVersion', 'workOrderId',
 ]);
 export const SOURCE_INPUT_REGISTRY = Object.freeze({
   files: Object.freeze([
@@ -75,7 +100,7 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'backend.redacted.log', 'gateway.redacted.log', 'verification.json', 'cleanup.json',
   'source-inventory.json', 'manifest.json', 'config.json', 'scope-before.json',
   'scope-after.json', 'postgres-race.json', 'process-identity.json', 'run-metadata.json',
-  'native-summary.json', 'native-db-verification.json',
+  'native-summary.json', 'native-db-verification.json', 'conflict-injection.json',
   'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
   'xcode-build-settings.redacted.log', 'xcodebuild-tail.redacted.log',
   'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
@@ -104,6 +129,13 @@ function canonical(value) {
     return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
   }
   return JSON.stringify(value);
+}
+
+function assertExactObjectKeys(value, expectedKeys, message) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || canonical(Object.keys(value).sort()) !== canonical([...expectedKeys].sort())) {
+    throw new Error(message);
+  }
 }
 
 function sha256(value) {
@@ -441,6 +473,10 @@ function assertNativeMetadata(native) {
   if (!native || typeof native !== 'object' || Array.isArray(native)) {
     throw new Error('Receipt native platform schema is invalid');
   }
+  assertExactObjectKeys(
+    native, ['deviceProfile', 'platform', 'requested', 'status'],
+    'Receipt native platform schema is invalid',
+  );
   if (native.requested === false) {
     if (native.platform !== null || native.deviceProfile !== null || native.status !== 'NOT_REQUESTED') {
       throw new Error('Receipt native platform schema is invalid');
@@ -621,6 +657,7 @@ function validateIosNativeEvidence(receipt, artifactDirectory, summary, database
       || summary.simulator?.udid !== simulator.udid || summary.simulator?.name !== simulator.name
       || summary.simulator?.deviceProfile !== receipt.deviceProfile
       || simulator.schemaVersion !== 2 || simulator.deviceProfile !== receipt.deviceProfile
+      || simulator.runNonce !== receipt.runNonce || simulatorCleanup.runNonce !== receipt.runNonce
       || summary.boundaries?.airplaneModeClaimed !== false
       || summary.boundaries?.biometricAuthenticationClaimed !== false
       || summary.boundaries?.plaintextCameraCacheEmpty !== true
@@ -823,6 +860,21 @@ function nativeScenarioExpectation(manifest, name) {
   };
 }
 
+export function validateConflictInjection(inputPath, manifestPath) {
+  const value = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const expected = manifest?.fixture?.scenarios?.multipartConflict;
+  assertExactObjectKeys(value, CONFLICT_INJECTION_KEYS, 'Conflict injection evidence schema is invalid');
+  if (value.schemaVersion !== 1 || value.status !== 'INJECTED'
+      || value.scenario !== 'multipartConflict'
+      || !expected || value.workOrderId !== expected.workOrderId
+      || value.fromVersion !== expected.expectedVersion
+      || value.toVersion !== expected.injectedVersion) {
+    throw new Error('Conflict injection evidence is not bound to the fixture scenario');
+  }
+  return value;
+}
+
 function receiptScenarioVerification(manifest, artifactDirectory, native) {
   if (!native?.requested) return null;
   const databasePath = path.join(artifactDirectory, 'native-db-verification.json');
@@ -863,7 +915,7 @@ function receiptFixtureCleanup(metadata, artifactDirectory) {
     } catch { /* rejected below for PASS */ }
   }
   const zeroExact = counts && typeof counts === 'object' && !Array.isArray(counts)
-    && Object.keys(counts).length >= 20
+    && canonical(Object.keys(counts).sort()) === canonical([...FIXTURE_ZERO_COUNT_KEYS].sort())
     && Object.values(counts).every((value) => value === 0);
   return {
     cleanup: metadata.cleanupStatuses?.fixture === 0 ? 'PASS' : 'FAILED',
@@ -874,6 +926,7 @@ function receiptFixtureCleanup(metadata, artifactDirectory) {
 
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {
   const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  assertExactObjectKeys(metadata, RUN_METADATA_KEYS, 'Receipt metadata schema is invalid');
   const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256', 'scopeDigestSha256'];
   if (!COMMIT_PATTERN.test(metadata.commit) || !COMMIT_PATTERN.test(metadata.tree)
       || requiredHashes.slice(2).some((key) => !SHA256_PATTERN.test(metadata[key]))
@@ -881,6 +934,10 @@ export function createReceipt(metadataPath, artifactDirectory, outputPath) {
     throw new Error('Receipt metadata identity is invalid');
   }
   assertCleanupStatusSchema(metadata.cleanupStatuses);
+  assertExactObjectKeys(
+    metadata.postgresRace, ['failed', 'passed', 'total'],
+    'Receipt PostgreSQL metadata schema is invalid',
+  );
   assertNativeMetadata(metadata.native);
   if (metadata.native.platform === 'ANDROID_EMULATOR') {
     validateAndroidCleanupArtifact({ ...metadata, deviceProfile: metadata.native.deviceProfile }, artifactDirectory);
@@ -925,11 +982,16 @@ export function createReceipt(metadataPath, artifactDirectory, outputPath) {
 
 export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, requirePass = false) {
   const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  assertExactObjectKeys(receipt, RECEIPT_V2_KEYS, 'Receipt v2 schema is invalid');
   const { receiptSha256, artifacts, ...body } = receipt;
   if (!SHA256_PATTERN.test(receiptSha256) || sha256(canonical({ ...body, artifacts })) !== receiptSha256) {
     throw new Error('Receipt self-hash is invalid');
   }
   assertCleanupStatusSchema(receipt.cleanupStatuses);
+  assertExactObjectKeys(
+    receipt.postgresRace, ['failed', 'passed', 'total'],
+    'Receipt PostgreSQL metadata schema is invalid',
+  );
   assertNativeMetadata(receipt.native);
   if (receipt.schemaVersion !== 2 || receipt.deviceProfile !== receipt.native.deviceProfile
       || canonical(receipt.claims) !== canonical({
@@ -967,7 +1029,10 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
     throw new Error('Receipt manifest or configuration hash is not bound to its artifact');
   }
   const runConfig = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
-  if (runConfig.nativePlatform !== receipt.native.platform) {
+  assertExactObjectKeys(runConfig, RUN_CONFIG_KEYS, 'Receipt run configuration schema is invalid');
+  if (runConfig.schemaVersion !== 1 || runConfig.runNonce !== receipt.runNonce
+      || runConfig.commit !== receipt.commit || runConfig.tree !== receipt.tree
+      || runConfig.nativePlatform !== receipt.native.platform) {
     throw new Error('Receipt native platform is not bound to its run configuration');
   }
   if (runConfig.deviceProfile !== receipt.deviceProfile
@@ -977,6 +1042,14 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
     throw new Error('Receipt native profile or ordered stage set is not bound');
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'manifest.json'), 'utf8'));
+  if (receipt.native?.requested === true
+      && (receipt.native.status === 'PASS' || receipt.status === 'PASS')) {
+    requireNativeArtifacts(artifactDirectory, ['conflict-injection.json']);
+    validateConflictInjection(
+      path.join(artifactDirectory, 'conflict-injection.json'),
+      path.join(artifactDirectory, 'manifest.json'),
+    );
+  }
   const expectedScenarioVerification = receiptScenarioVerification(
     manifest, artifactDirectory, receipt.native,
   );
@@ -1086,6 +1159,10 @@ if (isMain) {
         multipartConflict: option(arguments_, '--multipart-conflict'),
         approval: option(arguments_, '--approval'), output: option(arguments_, '--output'),
       });
+    } else if (command === 'conflict-injection') {
+      validateConflictInjection(
+        option(arguments_, '--input'), option(arguments_, '--manifest'),
+      );
     } else if (command === 'maestro-junit') {
       writeMaestroJunitSummary(
         option(arguments_, '--input'), option(arguments_, '--output'), option(arguments_, '--expected-flow'),
