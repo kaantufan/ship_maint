@@ -138,6 +138,7 @@ import type {
   MobileDeviceLeaseState,
   MobileRuntimeAuthorityEvent,
   MobileRuntimeAccountAuthority,
+  MobileWorkDraftOrigin,
   ReturnTypeOfBootstrap,
 } from './types';
 import {
@@ -194,6 +195,8 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   /** Selected-work compatibility alias. Never grants selection authority by itself. */
   cachedWork: CachedAssignedWork | null;
   draft: WorkExecutionDraft | null;
+  /** Runtime-owned provenance. Never infer interruption from a mounted draft alone. */
+  draftOrigin: MobileWorkDraftOrigin;
   lastSuccessfulSync: string | null;
   errorCode: string | null;
   leaseState: MobileDeviceLeaseState;
@@ -247,6 +250,7 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   workSelectionRevision: null,
   cachedWork: null,
   draft: null,
+  draftOrigin: 'NONE',
   lastSuccessfulSync: null,
   errorCode: null,
   accountAccess: null,
@@ -613,6 +617,7 @@ export class ProductionMobileRuntime {
     flight: Promise<FacilitySwitchReceipt>;
   }> | null = null;
   private workSelectionGeneration = 0;
+  private readonly currentRuntimeDraftScopes = new Set<string>();
   private workSelectionFlights = new Map<string, Promise<void>>();
   private workQueueFlights = new Map<string, Readonly<{
     sourceRevision: string;
@@ -724,8 +729,30 @@ export class ProductionMobileRuntime {
   }
 
   private publish(patch: Partial<MobileRuntimeSnapshot>): void {
-    this.snapshot = { ...this.snapshot, ...patch };
+    let normalized = patch;
+    if (Object.prototype.hasOwnProperty.call(patch, 'draft')) {
+      if (patch.draft === null) {
+        normalized = { ...patch, draftOrigin: 'NONE' };
+      } else if (patch.draft && patch.draftOrigin === undefined) {
+        this.markDraftCurrent(patch.draft);
+        normalized = { ...patch, draftOrigin: 'CURRENT' };
+      }
+    }
+    this.snapshot = { ...this.snapshot, ...normalized };
     for (const listener of this.listeners) listener();
+  }
+
+  private draftOriginFor(draft: WorkExecutionDraft | null): MobileWorkDraftOrigin {
+    if (!draft) return 'NONE';
+    return this.currentRuntimeDraftScopes.has(workDraftScopeKey(draft)) ? 'CURRENT' : 'RESTORED';
+  }
+
+  private markDraftCurrent(draft: WorkExecutionDraft): void {
+    this.currentRuntimeDraftScopes.add(workDraftScopeKey(draft));
+  }
+
+  private clearDraftOrigins(): void {
+    this.currentRuntimeDraftScopes.clear();
   }
 
   private requestSessionRefresh(refreshToken: string): Promise<unknown> {
@@ -846,6 +873,7 @@ export class ProductionMobileRuntime {
 
   private fenceWriteRuntime(): number {
     const generation = ++this.runtimeGeneration;
+    this.clearDraftOrigins();
     this.deviceLeaseManager.disarm();
     this.clearPrivacyStatusCredentials();
     this.stopSyncProgress();
@@ -861,6 +889,7 @@ export class ProductionMobileRuntime {
       devices: [],
       deviceListState: 'IDLE',
       deviceActionDeviceId: null,
+      draftOrigin: 'NONE',
     });
     return generation;
   }
@@ -2401,6 +2430,7 @@ export class ProductionMobileRuntime {
     });
     if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
     if (resolution.status === 'UNAVAILABLE') {
+      this.clearDraftOrigins();
       this.authorization = null;
       this.syncEngine = null;
       this.signer?.destroy();
@@ -2422,6 +2452,7 @@ export class ProductionMobileRuntime {
       return false;
     }
     if (resolution.status === 'REQUIRED') {
+      this.clearDraftOrigins();
       this.authorization = null;
       this.syncEngine = null;
       this.signer?.destroy();
@@ -2605,6 +2636,7 @@ export class ProductionMobileRuntime {
       ownsStagedSigner = false;
       const fullAuthorityAllowed = bootstrap.accountAccess.mode === 'FULL'
         && this.authorityRefreshRequired === null;
+      this.clearDraftOrigins();
       this.publish({
         activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest },
         facilitySelection: {
@@ -2616,6 +2648,7 @@ export class ProductionMobileRuntime {
         workSelectionRevision: stagedView.workSelectionRevision,
         cachedWork: stagedView.cachedWork,
         draft: stagedView.draft,
+        draftOrigin: this.draftOriginFor(stagedView.draft),
         phase: stagedView.phase,
         writeAuthority: fullAuthorityAllowed
           ? 'FULL'
@@ -3146,6 +3179,8 @@ export class ProductionMobileRuntime {
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
     const active = this.vault;
     if (!active) {
+      this.clearDraftOrigins();
+      this.publish({ draftOrigin: 'NONE' });
       this.biometricVault?.clearBinding();
       if (expectedSession) await expectedSession.lock();
       return;
@@ -3210,6 +3245,7 @@ export class ProductionMobileRuntime {
     const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id
       && principal.assignedFacilityIds.includes(entry.id));
     if (!facility) {
+      this.clearDraftOrigins();
       this.authorization = null;
       this.syncEngine = null;
       this.signer?.destroy();
@@ -3733,7 +3769,7 @@ export class ProductionMobileRuntime {
     online: boolean,
     projectionUnavailable = false,
   ): Promise<Pick<MobileRuntimeSnapshot,
-    'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'phase' | 'errorCode'>> {
+    'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'draftOrigin' | 'phase' | 'errorCode'>> {
     const workItems = await loadCachedAssignedWork({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -3767,6 +3803,7 @@ export class ProductionMobileRuntime {
       workSelectionRevision: selection.revision,
       cachedWork,
       draft: draft && 'status' in draft ? draft : null,
+      draftOrigin: this.draftOriginFor(draft && 'status' in draft ? draft : null),
       phase: workItems.length > 0
         ? online ? 'READY' : 'OFFLINE_READY'
         : online
@@ -3924,6 +3961,7 @@ export class ProductionMobileRuntime {
         workSelectionRevision: committed.revision,
         cachedWork: target,
         draft,
+        draftOrigin: this.draftOriginFor(draft),
         errorCode: null,
       });
     };
@@ -3991,6 +4029,7 @@ export class ProductionMobileRuntime {
       persistenceExpectation,
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    this.markDraftCurrent(draft);
     if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft });
   }
 
@@ -4049,6 +4088,7 @@ export class ProductionMobileRuntime {
       }
       if (!this.isSelectedWorkScopeCurrent(durable)) throw new Error('WORK_CORRECTION_SELECTION_STALE');
       if (durable.status === 'LOCAL_DRAFT' && durable.correctionForOpId === operationId) {
+        this.markDraftCurrent(durable);
         if (this.isSelectedWorkScopeCurrent(durable)) this.publish({ draft: durable, errorCode: null });
         return durable;
       }
@@ -4073,6 +4113,7 @@ export class ProductionMobileRuntime {
         isRuntimeCurrent: isCurrent,
       }, durable, operationId, expectedState, correctionProjection(detail));
       if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      this.markDraftCurrent(corrected);
       if (this.isSelectedWorkScopeCurrent(corrected)) this.publish({ draft: corrected, errorCode: null });
       return corrected;
     };
@@ -4360,6 +4401,7 @@ export class ProductionMobileRuntime {
         isCurrent,
       );
       if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      this.markDraftCurrent(queued);
       if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: queued });
       if (this.snapshot.online) void this.resumePendingEvidence().catch((error) => {
         if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
@@ -4493,9 +4535,11 @@ export class ProductionMobileRuntime {
       }
       return;
     }
-    if (this.isRuntimeGenerationCurrent(generation, vault, session)
-      && this.isSelectedWorkScopeCurrent(draft)) {
-      this.publish({ draft: terminal, errorCode: 'WORK_EVIDENCE_INVALID' });
+    if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+      this.markDraftCurrent(terminal);
+      if (this.isSelectedWorkScopeCurrent(draft)) {
+        this.publish({ draft: terminal, errorCode: 'WORK_EVIDENCE_INVALID' });
+      }
     }
   }
 
@@ -4586,9 +4630,11 @@ export class ProductionMobileRuntime {
               () => this.isRuntimeGenerationCurrent(generation, vault, session)
                 && this.snapshot.writeAuthority === 'FULL',
             );
-            if (this.isRuntimeGenerationCurrent(generation, vault, session)
-              && this.isSelectedWorkScopeCurrent(draft)) {
-              this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+            if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+              this.markDraftCurrent(terminal);
+              if (this.isSelectedWorkScopeCurrent(draft)) {
+                this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+              }
             }
             return;
           }
@@ -4613,6 +4659,7 @@ export class ProductionMobileRuntime {
           && this.snapshot.writeAuthority === 'FULL',
       }, draft, receipts);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      this.markDraftCurrent(sealed);
       if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
       await this.refreshDraftReceipt();
@@ -4690,6 +4737,7 @@ export class ProductionMobileRuntime {
           && this.snapshot.writeAuthority === 'FULL',
       }, updated);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      this.markDraftCurrent(updated);
       if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
       if (this.isRuntimeGenerationCurrent(generation, vault, session)
         && updated.status === 'QUEUED' && updated.batchId) {
@@ -4705,11 +4753,13 @@ export class ProductionMobileRuntime {
         && this.snapshot.writeAuthority === 'FULL',
     );
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    this.markDraftCurrent(updated);
     if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
   }
 
   private beginLogoutFence(deletionClosureMarker: DurableDeletionClosureMarker | null = null): void {
     this.logoutFenced = true;
+    this.clearDraftOrigins();
     this.signInAttempt += 1;
     this.runtimeGeneration += 1;
     this.clearPrivacyStatusCredentials();

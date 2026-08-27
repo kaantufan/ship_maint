@@ -9,6 +9,8 @@ export type ReturnTypeOfBootstrap = MobileBootstrapV2Response;
 
 export type MobileWriteAuthority = 'UNKNOWN' | 'VERIFYING' | 'FULL' | 'FROZEN';
 
+export type MobileWorkDraftOrigin = 'NONE' | 'CURRENT' | 'RESTORED';
+
 export type MobileDeviceLeaseState =
   | 'NO_LEASE'
   | 'VERIFYING'

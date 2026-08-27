@@ -8,6 +8,7 @@ import { useWorkDetail } from '@/field/queries';
 import { WorkBoard } from './WorkBoard';
 import { SubscriptionStatusCard } from './SubscriptionStatusCard';
 import { AssignedWorkList } from './AssignedWorkList';
+import { FieldStatePanel } from './FieldStatePanel';
 
 export function ProductionMyWork() {
   const { t } = useTranslation();
@@ -56,21 +57,26 @@ export function ProductionMyWork() {
             workItems={snapshot.workItems}
           />
           {selectedWork ? (
-            <WorkExecutionRunner
-              {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
-              cachedWork={selectedWork}
-              initialDraft={snapshot.draft}
-              inventoryItems={detail.query.data?.inventoryItems ?? []}
-              onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
-              onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
-              onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
-              onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
-              onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
-              onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}
-              onQueue={(draft) => runtime.queueWork(draft)}
-              role={(snapshot.principal?.role ?? 'VIEWER')}
-              writeEnabled={writeEnabled}
-            />
+            <>
+              {snapshot.draft && snapshot.draftOrigin === 'RESTORED' ? (
+                <FieldStatePanel state="interruptedDraft" testID="work-interrupted-draft" />
+              ) : null}
+              <WorkExecutionRunner
+                {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
+                cachedWork={selectedWork}
+                initialDraft={snapshot.draft}
+                inventoryItems={detail.query.data?.inventoryItems ?? []}
+                onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
+                onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
+                onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
+                onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
+                onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
+                onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}
+                onQueue={(draft) => runtime.queueWork(draft)}
+                role={(snapshot.principal?.role ?? 'VIEWER')}
+                writeEnabled={writeEnabled}
+              />
+            </>
           ) : null}
         </>
       )}

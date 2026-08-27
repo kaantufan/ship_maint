@@ -83,6 +83,7 @@ function requiredSnapshot(): MobileRuntimeSnapshot {
   workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
   cachedWork: null,
     draft: null,
+    draftOrigin: 'NONE',
     lastSuccessfulSync: null,
     errorCode: null,
     leaseState: 'NO_LEASE', leaseExpiresAt: null,

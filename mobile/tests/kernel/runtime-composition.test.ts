@@ -6691,6 +6691,152 @@ describe('production mobile runtime cold start', () => {
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
+  it('marks a cold restored draft as interrupted until its first successful local persist', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draftA: WorkExecutionDraft = {
+      ...pendingEvidenceDraft(),
+      status: 'LOCAL_DRAFT',
+    };
+    const localB = '00000000-0000-4000-8000-000000000127';
+    const draftB: WorkExecutionDraft = {
+      ...draftA,
+      localId: localB,
+      workOrderId: localB,
+      title: 'Restored work B',
+      evidence: draftA.evidence ? { ...draftA.evidence, workOrderId: localB } : null,
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [draftA, draftB]);
+    database.workSelection = {
+      company_id: draftA.companyId,
+      principal_id: draftA.principalId,
+      authz_version: draftA.authzVersion,
+      facility_id: draftA.facilityId,
+      selected_work_local_id: draftA.localId,
+      revision: 1,
+      updated_at: draftA.updatedAt,
+    };
+
+    await (runtime as unknown as { hydrateWork(online: boolean): Promise<void> }).hydrateWork(true);
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: draftA.localId,
+      draft: { localId: draftA.localId },
+      draftOrigin: 'RESTORED',
+    });
+
+    const restored = runtime.getSnapshot().draft!;
+    const edited = {
+      ...restored,
+      comment: 'Acknowledged after relaunch',
+      updatedAt: new Date(Date.parse(restored.updatedAt) + 1).toISOString(),
+    };
+    await runtime.persistDraft(edited, restored);
+    expect(runtime.getSnapshot()).toMatchObject({
+      draft: { localId: draftA.localId, comment: 'Acknowledged after relaunch' },
+      draftOrigin: 'CURRENT',
+    });
+
+    await runtime.selectWork(draftB.localId);
+    expect(runtime.getSnapshot()).toMatchObject({
+      draft: { localId: draftB.localId },
+      draftOrigin: 'RESTORED',
+    });
+    await runtime.selectWork(draftA.localId);
+    expect(runtime.getSnapshot()).toMatchObject({
+      draft: { localId: draftA.localId },
+      draftOrigin: 'CURRENT',
+    });
+  });
+
+  it('marks a draft created in the current runtime as current on its first durable persist', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft: WorkExecutionDraft = {
+      ...pendingEvidenceDraft(),
+      status: 'LOCAL_DRAFT',
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { workItems } = await armWorkSelectionRuntime(runtime, database, [draft]);
+    const cachedWork = workItems[0]!;
+    database.workPayload = JSON.stringify(cachedWork);
+    database.workSyncState = 'CACHED';
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        selectedWorkLocalId: cachedWork.localId,
+        workSelectionRevision: 1,
+        cachedWork,
+        workItems,
+        draft: null,
+        draftOrigin: 'NONE',
+      }),
+    });
+
+    await runtime.persistDraft(draft, null);
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      draft: { localId: draft.localId },
+      draftOrigin: 'CURRENT',
+    });
+  });
+
+  it('clears interrupted draft provenance at authorization, facility, lock, and logout boundaries', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft: WorkExecutionDraft = {
+      ...pendingEvidenceDraft(),
+      status: 'LOCAL_DRAFT',
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { vault } = await armWorkSelectionRuntime(runtime, database, [draft]);
+    await runtime.selectWork(draft.localId);
+    expect(runtime.getSnapshot().draftOrigin).toBe('RESTORED');
+
+    (runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+    expect(runtime.getSnapshot().draftOrigin).toBe('NONE');
+
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      vault,
+      snapshot: {
+        ...readySnapshot(runtime, { principal: me.principal, draft }),
+        draftOrigin: 'RESTORED',
+      },
+    });
+    await runtime.lockVault(vault);
+    expect(runtime.getSnapshot()).toMatchObject({ draft: null, draftOrigin: 'NONE' });
+
+    const facility = armFacilitySwitchRuntime();
+    Object.assign(facility.runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...facility.runtime.getSnapshot(),
+        cachedWork: draft,
+        draft,
+        draftOrigin: 'CURRENT',
+      },
+    });
+    await facility.runtime.switchFacility(facilityBId);
+    expect(facility.runtime.getSnapshot()).toMatchObject({
+      activeFacility: { id: facilityBId },
+      draft: null,
+      draftOrigin: 'NONE',
+    });
+
+    const loggingOut = new ProductionMobileRuntime(dependencies({}).dependencies);
+    armScopedLogoutRuntime(loggingOut);
+    Object.assign(loggingOut as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...loggingOut.getSnapshot(),
+        cachedWork: draft,
+        draft,
+        draftOrigin: 'RESTORED',
+      },
+    });
+    await loggingOut.logout();
+    expect(loggingOut.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT',
+      draft: null,
+      draftOrigin: 'NONE',
+    });
+  });
+
   it('keeps a newer work selection published when an older draft persistence completes late', async () => {
     const database = new RuntimeEvidenceDatabase();
     const draftA = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const, comment: 'Late A update' };
