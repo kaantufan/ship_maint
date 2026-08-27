@@ -360,6 +360,10 @@ function isExplicitAuthorizationRejection(error: unknown): error is MobileApiErr
   return error instanceof MobileApiError && (error.status === 401 || error.status === 403);
 }
 
+function isExplicitDeviceRevocation(error: unknown): error is MobileApiError {
+  return error instanceof MobileApiError && error.code === 'MOBILE_DEVICE_REVOKED';
+}
+
 function isOrdinaryTransportOutage(error: unknown): boolean {
   return error instanceof MobileTransportError || errorCode(error) === 'MOBILE_TRANSPORT_UNAVAILABLE';
 }
@@ -2324,9 +2328,12 @@ export class ProductionMobileRuntime {
   }
 
   private async handleDeviceOperationFailure(error: unknown): Promise<void> {
-    if (error instanceof MobileApiError
-      && (error.status === 401 || error.code === 'MOBILE_DEVICE_REVOKED')) {
+    if (isExplicitDeviceRevocation(error)) {
       await this.enterTerminalRefreshState(undefined, 'EXPLICIT_AUTH_REJECTION', 'REVOKED');
+      return;
+    }
+    if (error instanceof MobileApiError && error.status === 401) {
+      await this.enterTerminalRefreshState(undefined, 'EXPLICIT_AUTH_REJECTION', 'NO_LEASE');
     }
   }
 
@@ -3219,7 +3226,11 @@ export class ProductionMobileRuntime {
         return;
       }
       if (error instanceof MobileApiError && error.status === 401) {
-        await this.enterTerminalRefreshState(undefined, 'EXPLICIT_AUTH_REJECTION', 'REVOKED');
+        await this.enterTerminalRefreshState(
+          undefined,
+          'EXPLICIT_AUTH_REJECTION',
+          isExplicitDeviceRevocation(error) ? 'REVOKED' : 'NO_LEASE',
+        );
         return;
       }
       if (isExplicitAuthorizationRejection(error)) {

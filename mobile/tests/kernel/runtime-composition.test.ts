@@ -4726,7 +4726,7 @@ describe('production mobile runtime cold start', () => {
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
   });
 
-  it('quarantines cached authorization when an unlocked device session is revoked online', async () => {
+  it('quarantines cached authorization without claiming revocation when a device session is unauthorized online', async () => {
     const database = new RuntimeEvidenceDatabase();
     const fixture = dependencies({});
     const runtime = new ProductionMobileRuntime({
@@ -4756,7 +4756,7 @@ describe('production mobile runtime cold start', () => {
 
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
-      leaseState: 'REVOKED', writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE', writeAuthority: 'FROZEN',
     });
     expect(database.runs.some(({ sql }) => sql.includes("sync_state='FROZEN'"))).toBe(true);
   });
@@ -6884,6 +6884,57 @@ describe('production device and lease lifecycle', () => {
       leaseState: 'REVOKED',
       writeAuthority: 'FROZEN',
     });
+    expect(armed.database.runs.some(({ sql }) => (
+      sql.includes("UPDATE operation_status SET state='QUARANTINED'")
+    ))).toBe(true);
+  });
+
+  it('fails a generic device-operation 401 closed without claiming the device was revoked', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const listDevices = jest.fn(async () => {
+      throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'private backend detail', null);
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: { listDevices } });
+
+    await expect(armed.runtime.listDevices()).rejects.toMatchObject({ code: 'MOBILE_TOKEN_INVALID' });
+    await settleAuthorityFlights(armed.runtime);
+
+    expect(armed.vault.lock).toHaveBeenCalledTimes(1);
+    expect(armed.queryCleaner).toHaveBeenCalledTimes(1);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      devices: [],
+      leaseState: 'NO_LEASE',
+      writeAuthority: 'FROZEN',
+      errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(armed.runtime.getSnapshot().errorCode).not.toContain('private backend detail');
+    expect(armed.database.runs.some(({ sql }) => (
+      sql.includes("UPDATE operation_status SET state='QUARANTINED'")
+    ))).toBe(true);
+  });
+
+  it('fails a generic executeOnline 401 closed without claiming the device was revoked', async () => {
+    const armed = armFacilitySwitchRuntime();
+    armed.authoritativeMe.mockRejectedValueOnce(
+      new MobileApiError(401, 'MOBILE_AUTH_FAILED', 'private online detail', null),
+    );
+
+    armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    await expect(armed.runtime.resumeOnline()).resolves.toBeUndefined();
+    await settleAuthorityFlights(armed.runtime);
+
+    expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(armed.vault.lock).toHaveBeenCalledTimes(1);
+    expect(armed.queryCleaner).toHaveBeenCalledTimes(1);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      devices: [],
+      leaseState: 'NO_LEASE',
+      writeAuthority: 'FROZEN',
+      errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(armed.runtime.getSnapshot().errorCode).not.toContain('private online detail');
     expect(armed.database.runs.some(({ sql }) => (
       sql.includes("UPDATE operation_status SET state='QUARANTINED'")
     ))).toBe(true);
