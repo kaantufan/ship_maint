@@ -8,7 +8,7 @@ import {
   parseAttachmentCompletionReceipt,
   type AvailableAttachmentReceipt,
 } from '@/evidence/upload';
-import { persistWorkDraft } from './repository';
+import { loadDurableWorkDrafts, persistWorkDraft } from './repository';
 import {
   MAX_WORK_SUBMISSION_OPERATION_IDS,
   canExecuteAssignedWork,
@@ -75,7 +75,8 @@ function workOrderVersion(draft: WorkExecutionDraft): number {
   return version;
 }
 
-function submissionStageCount(checklistCount: number): number {
+function submissionStageCount(checklistCount: number, correction = false): number {
+  if (correction) return 1;
   return Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE) + 2;
 }
 
@@ -83,7 +84,12 @@ function stageOperationIds(
   checklistCount: number,
   operationIds: readonly string[],
   stage: number,
+  correction = false,
 ): readonly string[] {
+  if (correction) {
+    if (stage !== 0 || operationIds.length !== 1) throw new Error('WORK_SUBMISSION_STAGE_INVALID');
+    return operationIds;
+  }
   const checklistStages = Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE);
   if (stage === 0) return operationIds.slice(0, 1);
   if (stage <= checklistStages) {
@@ -107,12 +113,13 @@ async function persistSubmissionPlan(
     draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId,
   );
   assertCurrent();
-  for (let stage = 0; stage < submissionStageCount(draft.checklist.length); stage += 1) {
+  const correction = draft.correctionForOpId !== null;
+  for (let stage = 0; stage < submissionStageCount(draft.checklist.length, correction); stage += 1) {
     await database.runAsync(
       `INSERT INTO work_submission_stage(company_id,principal_id,authz_version,facility_id,local_id,stage_index,state,
         operation_ids_json,batch_id,updated_at) VALUES (?,?,?,?,?,?,'QUEUED',?,NULL,?)`,
       draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId, draft.localId, stage,
-      JSON.stringify(stageOperationIds(draft.checklist.length, operationIds, stage)), now,
+      JSON.stringify(stageOperationIds(draft.checklist.length, operationIds, stage, correction)), now,
     );
     assertCurrent();
   }
@@ -131,6 +138,136 @@ function operation(
   return {
     opId: randomId(), operationType, entityType, entityId: draft.workOrderId,
     baseVersion, payload, dependencyIds, clientTimestamp: now,
+  };
+}
+
+type DurableCorrectionSource = {
+  op_id: string;
+  batch_id: string;
+  operation_type: string;
+  entity_type: string;
+  entity_id: string;
+  base_version: string | null;
+  payload_json: string;
+  state: string;
+};
+
+export type WorkCorrectionExpectedState = 'CONFLICT' | 'REJECTED';
+
+export type WorkCorrectionProjection = Readonly<{
+  baseVersion: string;
+  checklistExpectedCompleted: Readonly<Record<string, boolean>>;
+  meterExpectedVersion: number | null;
+  inventoryExpectedVersions: Readonly<Record<string, number>>;
+}>;
+
+async function readCorrectionSource(
+  database: SqlDatabase,
+  draft: Pick<WorkExecutionDraft, 'companyId' | 'principalId' | 'authzVersion' | 'facilityId'>,
+  operationId: string,
+): Promise<DurableCorrectionSource | null> {
+  return database.getFirstAsync<DurableCorrectionSource>(
+    `SELECT e.op_id,e.batch_id,e.operation_type,e.entity_type,e.entity_id,e.base_version,e.payload_json,s.state
+     FROM operation_envelope e JOIN operation_status s ON s.op_id=e.op_id
+     WHERE e.op_id=? AND e.company_id=? AND e.principal_id=? AND e.authz_version=? AND e.facility_id=?`,
+    operationId, draft.companyId, draft.principalId, draft.authzVersion, draft.facilityId,
+  );
+}
+
+function draftOwnsCorrectionSource(draft: WorkExecutionDraft, source: DurableCorrectionSource): boolean {
+  return draft.correctionForOpId === source.op_id
+    || draft.batchId === source.batch_id
+    || draft.submissionBatchIds?.includes(source.batch_id) === true;
+}
+
+export async function loadWorkCorrectionDraft(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+  facilityId: string;
+  operationId: string;
+  expectedState: WorkCorrectionExpectedState;
+}): Promise<WorkExecutionDraft> {
+  const scope = {
+    companyId: input.companyId,
+    principalId: input.principalId,
+    authzVersion: input.authzVersion,
+    facilityId: input.facilityId,
+  };
+  const source = await readCorrectionSource(input.database, scope, input.operationId);
+  if (!source || source.op_id !== input.operationId || source.state !== input.expectedState) {
+    throw new Error('WORK_CORRECTION_SOURCE_INVALID');
+  }
+  const drafts = await loadDurableWorkDrafts({ database: input.database, ...scope });
+  const candidates = drafts.filter((draft) => draftOwnsCorrectionSource(draft, source)
+    && ((draft.status === 'CONFLICT' || draft.status === 'REJECTED')
+      || (draft.status === 'LOCAL_DRAFT' && draft.correctionForOpId === input.operationId)));
+  if (candidates.length !== 1) throw new Error('WORK_CORRECTION_DRAFT_INVALID');
+  return candidates[0]!;
+}
+
+async function correctionOperation(
+  context: WorkSubmissionContext,
+  draft: WorkExecutionDraft,
+  successorOpId: string,
+  now: string,
+): Promise<OperationDraft> {
+  if (!draft.correctionForOpId) throw new Error('CORRECTION_NOT_REQUIRED');
+  const source = await readCorrectionSource(context.database, draft, draft.correctionForOpId);
+  assertRuntimeCurrent(context);
+  if (!source || source.op_id !== draft.correctionForOpId
+    || !['CONFLICT', 'REJECTED'].includes(source.state)) {
+    throw new Error('WORK_CORRECTION_SOURCE_INVALID');
+  }
+  const version = workOrderVersion(draft);
+  let payload: OperationDraft['payload'];
+  let baseVersion = source.base_version;
+  if ((source.operation_type === 'WORK_ORDER_START' || source.operation_type === 'WORK_ORDER_PAUSE')
+    && source.entity_type === 'WorkOrder' && source.entity_id === draft.workOrderId) {
+    payload = { expectedVersion: version };
+    baseVersion = String(version);
+  } else if (source.operation_type === 'WORK_ORDER_COMPLETION_SUBMIT'
+    && source.entity_type === 'WorkOrder' && source.entity_id === draft.workOrderId) {
+    payload = { expectedVersion: version, actualHours: Math.max(0, draft.elapsedSeconds / 3600) };
+    baseVersion = String(version);
+  } else if (source.operation_type === 'CHECKLIST_ITEM_CAS'
+    && source.entity_type === 'WorkOrderChecklist') {
+    const item = draft.checklist.find((candidate) => candidate.id === source.entity_id);
+    if (!item || item.answer === null) throw new Error('WORK_CORRECTION_PAYLOAD_INVALID');
+    payload = {
+      workOrderId: draft.workOrderId,
+      expectedCompleted: item.expectedCompleted,
+      newCompleted: item.answer === 'YES',
+    };
+  } else if (source.operation_type === 'MEASUREMENT_APPEND'
+    && source.entity_type === 'Part' && draft.meter?.partId === source.entity_id) {
+    const reading = Number(draft.meter.value.replace(',', '.'));
+    if (!Number.isFinite(reading) || reading < 0) throw new Error('WORK_CORRECTION_PAYLOAD_INVALID');
+    payload = { reading, expectedVersion: draft.meter.expectedVersion };
+    baseVersion = String(draft.meter.expectedVersion);
+  } else if (source.operation_type === 'INVENTORY_CONSUMPTION_APPEND'
+    && source.entity_type === 'WorkOrder' && source.entity_id === draft.workOrderId
+    && draft.inventoryConsumptions.length > 0) {
+    payload = {
+      items: draft.inventoryConsumptions.map(({ inventoryItemId, quantity, expectedVersion }) => ({
+        inventoryItemId, quantity, expectedVersion,
+      })),
+      reason: 'Work order field consumption',
+    };
+  } else {
+    throw new Error('WORK_CORRECTION_TYPE_UNSUPPORTED');
+  }
+  return {
+    opId: successorOpId,
+    correctionForOperationId: source.op_id,
+    operationType: source.operation_type,
+    entityType: source.entity_type,
+    entityId: source.entity_id,
+    baseVersion,
+    payload,
+    dependencyIds: [],
+    clientTimestamp: now,
   };
 }
 
@@ -156,7 +293,9 @@ export async function queueWorkDraftOffline(
     updatedAt: queuedAt,
   };
   validateCompletionDraft(completed);
-  const operationCount = completed.checklist.length + 1 + finalOperationCount(completed);
+  const operationCount = completed.correctionForOpId
+    ? 1
+    : completed.checklist.length + 1 + finalOperationCount(completed);
   if (operationCount > MAX_WORK_SUBMISSION_OPERATION_IDS) throw new Error('WORK_OPERATION_IDS_INVALID');
   const operationIds = Array.from({ length: operationCount }, () => randomId());
   if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
@@ -259,15 +398,16 @@ export async function sealQueuedWorkForSync(
   const randomId = context.randomId ?? Crypto.randomUUID;
   const now = (context.now?.() ?? new Date()).toISOString();
   const startingWorkOrderVersion = workOrderVersion(draft);
-  const expectedOperationCount = draft.checklist.length + 1 + finalOperationCount(draft);
+  const correction = draft.correctionForOpId !== null;
+  const expectedOperationCount = correction ? 1 : draft.checklist.length + 1 + finalOperationCount(draft);
   if (expectedOperationCount > MAX_WORK_SUBMISSION_OPERATION_IDS) throw new Error('WORK_OPERATION_IDS_INVALID');
   const operationIds = draft.submissionOperationIds ?? Array.from({ length: expectedOperationCount }, () => randomId());
   if (operationIds.length !== expectedOperationCount
     || new Set(operationIds).size !== expectedOperationCount) throw new Error('WORK_OPERATION_IDS_INVALID');
   const currentStage = draft.submissionStage ?? 0;
-  const totalStages = submissionStageCount(draft.checklist.length);
+  const totalStages = submissionStageCount(draft.checklist.length, correction);
   if (currentStage < 0 || currentStage >= totalStages) throw new Error('WORK_SUBMISSION_STAGE_INVALID');
-  const currentOperationIds = stageOperationIds(draft.checklist.length, operationIds, currentStage);
+  const currentOperationIds = stageOperationIds(draft.checklist.length, operationIds, currentStage, correction);
   if (draft.remoteAttachmentIds
     && JSON.stringify(draft.remoteAttachmentIds) !== JSON.stringify(attachmentBindings)) {
     throw new Error('WORK_ATTACHMENT_ID_MISMATCH');
@@ -356,7 +496,9 @@ export async function sealQueuedWorkForSync(
   }
   const checklistStages = Math.ceil(draft.checklist.length / CHECKLIST_OPERATIONS_PER_STAGE);
   let operations: OperationDraft[];
-  if (currentStage === 0) {
+  if (correction) {
+    operations = [await correctionOperation(context, prepared, currentOperationIds[0]!, now)];
+  } else if (currentStage === 0) {
     operations = [operation(() => currentOperationIds[0]!, now, prepared, 'WORK_ORDER_START', 'WorkOrder', {
       expectedVersion: startingWorkOrderVersion,
     }, [])];
@@ -469,7 +611,7 @@ export async function advanceQueuedWorkForSync(
     || !draft.submissionOperationIds || !draft.submissionBatchIds) {
     throw new Error('WORK_SUBMISSION_ADVANCE_INVALID');
   }
-  const totalStages = submissionStageCount(draft.checklist.length);
+  const totalStages = submissionStageCount(draft.checklist.length, draft.correctionForOpId !== null);
   const now = (context.now?.() ?? new Date()).toISOString();
   if (draft.submissionStage === totalStages - 1) {
     await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
@@ -528,16 +670,53 @@ export async function advanceQueuedWorkForSync(
   );
 }
 
-export async function submitConflictCorrection(
+export async function prepareConflictCorrectionDraft(
   context: WorkSubmissionContext,
   draft: WorkExecutionDraft,
   conflictedOpId: string,
-  availableAttachment: AvailableAttachmentReceipt,
+  expectedState: WorkCorrectionExpectedState,
+  projection: WorkCorrectionProjection,
 ): Promise<WorkExecutionDraft> {
-  if (draft.status !== 'CONFLICT') throw new Error('CORRECTION_NOT_REQUIRED');
+  if (draft.status === 'LOCAL_DRAFT' && draft.correctionForOpId === conflictedOpId) return draft;
+  if (draft.status !== 'CONFLICT' && draft.status !== 'REJECTED') throw new Error('CORRECTION_NOT_REQUIRED');
+  const terminalState = draft.status;
   const correctionAt = (context.now?.() ?? new Date()).toISOString();
+  const source = await readCorrectionSource(context.database, draft, conflictedOpId);
+  assertRuntimeCurrent(context);
+  if (!source || source.op_id !== conflictedOpId || source.state !== expectedState
+    || !draftOwnsCorrectionSource(draft, source)) {
+    throw new Error('WORK_CORRECTION_SOURCE_INVALID');
+  }
+  const checklist = draft.checklist.map((item) => {
+    const expectedCompleted = projection.checklistExpectedCompleted[item.id];
+    return expectedCompleted === undefined ? item : { ...item, expectedCompleted };
+  });
+  const meter = draft.meter && projection.meterExpectedVersion !== null
+    ? { ...draft.meter, expectedVersion: projection.meterExpectedVersion }
+    : draft.meter;
+  const inventoryConsumptions = draft.inventoryConsumptions.map((item) => {
+    const expectedVersion = projection.inventoryExpectedVersions[item.inventoryItemId];
+    return expectedVersion === undefined ? item : { ...item, expectedVersion };
+  });
+  if (source.operation_type === 'CHECKLIST_ITEM_CAS'
+    && !Object.prototype.hasOwnProperty.call(projection.checklistExpectedCompleted, source.entity_id)) {
+    throw new Error('WORK_CORRECTION_PROJECTION_STALE');
+  }
+  if (source.operation_type === 'MEASUREMENT_APPEND' && projection.meterExpectedVersion === null) {
+    throw new Error('WORK_CORRECTION_PROJECTION_STALE');
+  }
+  if (source.operation_type === 'INVENTORY_CONSUMPTION_APPEND'
+    && draft.inventoryConsumptions.some((item) => (
+      !Object.prototype.hasOwnProperty.call(projection.inventoryExpectedVersions, item.inventoryItemId)
+    ))) {
+    throw new Error('WORK_CORRECTION_PROJECTION_STALE');
+  }
   const correction: WorkExecutionDraft = {
     ...draft,
+    baseVersion: projection.baseVersion,
+    checklist,
+    meter,
+    inventoryConsumptions,
     batchId: null,
     submissionOperationIds: null,
     submissionBatchIds: null,
@@ -548,20 +727,15 @@ export async function submitConflictCorrection(
     status: 'LOCAL_DRAFT',
     updatedAt: correctionAt,
   };
+  await correctionOperation(context, correction, conflictedOpId, correctionAt);
+  assertRuntimeCurrent(context);
   await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
     await persistWorkDraft(transaction, correction, undefined, {
-      syncState: 'CONFLICT',
+      syncState: terminalState,
       baseVersion: draft.baseVersion,
       updatedAt: draft.updatedAt,
     });
     assertCurrent();
   });
-  const queued = await queueWorkDraftOffline(
-    context.database,
-    correction,
-    new Date(correctionAt),
-    context.randomId ?? Crypto.randomUUID,
-    context.isRuntimeCurrent,
-  );
-  return sealQueuedWorkForSync(context, queued, availableAttachment);
+  return correction;
 }

@@ -4,6 +4,7 @@ import type {
   MobileAccountAccess,
   MobileMeV2Response,
   MobilePrincipalSnapshot,
+  MobileWorkOrderDetailResponse,
 } from '@neryth/shared/mobile';
 import type { MemoryAccessSession } from '@/auth/session';
 import { MemoryAccessSession as AccessSession } from '@/auth/session';
@@ -37,7 +38,9 @@ import {
 import {
   loadCachedAssignedWork,
   loadDurableWorkDrafts,
+  loadWorkCorrectionDraft,
   advanceQueuedWorkForSync,
+  prepareConflictCorrectionDraft,
   persistWorkDraft,
   queueWorkDraftOffline,
   readWorkReceiptState,
@@ -49,6 +52,7 @@ import {
   type WorkDraftPersistenceExpectation,
   type WorkExecutionDraft,
   type WorkExecutionRole,
+  type WorkCorrectionExpectedState,
 } from '@/features/work-execution';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import type { SecureSecretStore } from '@/security/secureStore';
@@ -417,6 +421,19 @@ function workDraftScopeKey(draft: WorkExecutionDraft): string {
   ]);
 }
 
+function correctionProjection(detail: MobileWorkOrderDetailResponse) {
+  return {
+    baseVersion: String(detail.workOrder.version),
+    checklistExpectedCompleted: Object.fromEntries(
+      detail.workOrder.checklistItems.map((item) => [item.id, item.isCompleted]),
+    ),
+    meterExpectedVersion: detail.workOrder.asset?.expectedVersion ?? null,
+    inventoryExpectedVersions: Object.fromEntries(
+      detail.inventoryItems.map((item) => [item.id, item.version]),
+    ),
+  };
+}
+
 function assertSessionAuthorityCoherent(
   session: MemoryAccessSession,
   me: MobileMeV2Response,
@@ -526,6 +543,7 @@ export class ProductionMobileRuntime {
     sourceRevision: string;
     flight: Promise<WorkExecutionDraft>;
   }>>();
+  private workCorrectionFlights = new Map<string, Promise<WorkExecutionDraft>>();
   private authorityRefreshEpoch = 0;
   private authorityRefreshRequired: Readonly<{
     epoch: number;
@@ -3061,6 +3079,98 @@ export class ProductionMobileRuntime {
     if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft });
   }
 
+  prepareSyncCorrection(
+    operationId: string,
+    expectedState: WorkCorrectionExpectedState,
+  ): Promise<WorkExecutionDraft> {
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    const facilityId = this.snapshot.activeFacility?.id;
+    if (this.logoutFenced || !vault || !bootstrap || !facilityId || !this.snapshot.online
+      || !this.signer || !this.authorization
+      || !['READY', 'OFFLINE_READY'].includes(this.snapshot.phase)) {
+      return Promise.reject(new Error('WORK_CORRECTION_UNAVAILABLE'));
+    }
+    const correctionKey = JSON.stringify([
+      bootstrap.principal.companyId,
+      bootstrap.principal.principalId,
+      bootstrap.principal.authzVersion,
+      facilityId,
+      this.authorization.deviceId,
+      operationId,
+      expectedState,
+    ]);
+    const active = this.workCorrectionFlights.get(correctionKey);
+    if (active) return active;
+    const generation = this.runtimeGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.snapshot.writeAuthority === 'FULL'
+      && this.snapshot.activeFacility?.id === facilityId;
+    const execute = async (): Promise<WorkExecutionDraft> => {
+      const candidate = await loadWorkCorrectionDraft({
+        database: vault.database,
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        authzVersion: bootstrap.principal.authzVersion,
+        facilityId,
+        operationId,
+        expectedState,
+      });
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      this.assertWorkMutationAuthorized(candidate);
+      await this.selectWork(candidate.localId);
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      const durable = await restoreWorkDraft({
+        database: vault.database,
+        companyId: candidate.companyId,
+        principalId: candidate.principalId,
+        authzVersion: candidate.authzVersion,
+        facilityId: candidate.facilityId,
+        localId: candidate.localId,
+      });
+      if (!durable || !sameWorkDraftRevision(durable, candidate)) {
+        throw new Error('WORK_CORRECTION_DRAFT_STALE');
+      }
+      if (!this.isSelectedWorkScopeCurrent(durable)) throw new Error('WORK_CORRECTION_SELECTION_STALE');
+      if (durable.status === 'LOCAL_DRAFT' && durable.correctionForOpId === operationId) {
+        if (this.isSelectedWorkScopeCurrent(durable)) this.publish({ draft: durable, errorCode: null });
+        return durable;
+      }
+      const detail = await this.field.getWorkOrder(durable.workOrderId);
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (!this.isSelectedWorkScopeCurrent(durable)) throw new Error('WORK_CORRECTION_SELECTION_STALE');
+      if (detail.workOrder.id !== durable.workOrderId
+        || (detail.workOrder.facility && detail.workOrder.facility.id !== durable.facilityId)) {
+        throw new Error('WORK_CORRECTION_PROJECTION_SCOPE_MISMATCH');
+      }
+      const corrected = await prepareConflictCorrectionDraft({
+        database: vault.database,
+        signer: this.signer!,
+        authorization: this.authorization!,
+        protocolVersion: 2,
+        schemaVersion: 1,
+        deviceId: this.authorization!.deviceId,
+        authzVersion: bootstrap.principal.authzVersion,
+        offlineLeaseToken: this.authorization!.leaseToken,
+        role: bootstrap.principal.role as WorkExecutionRole,
+        now: () => new Date(this.wallNow()),
+        isRuntimeCurrent: isCurrent,
+      }, durable, operationId, expectedState, correctionProjection(detail));
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (this.isSelectedWorkScopeCurrent(corrected)) this.publish({ draft: corrected, errorCode: null });
+      return corrected;
+    };
+    let flight!: Promise<WorkExecutionDraft>;
+    flight = execute().finally(() => {
+      if (this.workCorrectionFlights.get(correctionKey) === flight) {
+        this.workCorrectionFlights.delete(correctionKey);
+      }
+    });
+    this.workCorrectionFlights.set(correctionKey, flight);
+    return flight;
+  }
+
   async protectPhoto(sourceUri: string, workOrderId: string, facilityId: string): Promise<EvidenceRecord> {
     if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
     const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
@@ -3611,6 +3721,7 @@ export class ProductionMobileRuntime {
         ...this.receiptFlights.values(),
         ...this.workSelectionFlights.values(),
         ...[...this.workQueueFlights.values()].map(({ flight }) => flight),
+        ...this.workCorrectionFlights.values(),
         ...this.evidenceCaptureFlights,
       ];
       flights.push(...this.authorityFlights);

@@ -9,7 +9,7 @@ import {
   restoreWorkDraft,
   sealQueuedWorkForSync,
   startDraft,
-  submitConflictCorrection,
+  prepareConflictCorrectionDraft,
   type CachedAssignedWork,
   type WorkExecutionDraft,
 } from '@/features/work-execution';
@@ -22,7 +22,11 @@ class WorkDatabase implements SqlDatabase {
   storedPayload: string | null = null;
   receipt: { state: string; change_state: string | null } | null = null;
   committed = false;
-  operationRows: { op_id: string; batch_id: string }[] = [];
+  operationRows: {
+    op_id: string; batch_id: string; company_id: string; principal_id: string; authz_version: number;
+    facility_id: string; operation_type: string; entity_type: string; entity_id: string;
+    base_version: string | null; payload_json: string; state: string;
+  }[] = [];
   stages = new Map<number, { state: string; operation_ids_json: string; batch_id: string | null }>();
   durableEvidence: { server_id: string | null; sync_state: string; payload_json: string } | null = {
     server_id: ids.attachmentId,
@@ -57,7 +61,11 @@ class WorkDatabase implements SqlDatabase {
     if (sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')) this.storedPayload = params[3];
     if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[9];
     if (sql.includes('INSERT INTO operation_envelope')) {
-      this.operationRows.push({ op_id: params[0], batch_id: params[1] });
+      this.operationRows.push({
+        op_id: params[0], batch_id: params[1], principal_id: params[3], company_id: params[4],
+        facility_id: params[5], authz_version: params[6], operation_type: params[9], entity_type: params[10],
+        entity_id: params[11], base_version: params[12], payload_json: params[17], state: 'QUEUED',
+      });
     }
     if (sql.includes('DELETE FROM work_submission_stage')) this.stages.clear();
     if (sql.includes('INSERT INTO work_submission_stage')) {
@@ -81,6 +89,11 @@ class WorkDatabase implements SqlDatabase {
     if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
     if (sql.includes('FROM work_submission_stage')) {
       return (this.stages.get(params[5]) ?? null) as T | null;
+    }
+    if (sql.includes('FROM operation_envelope e') && sql.includes('JOIN operation_status')) {
+      return (this.operationRows.find((row) => row.op_id === params[0]
+        && row.company_id === params[1] && row.principal_id === params[2]
+        && row.authz_version === params[3] && row.facility_id === params[4]) ?? null) as T | null;
     }
     if (sql.includes('FROM work_item') && this.storedPayload) return { payload_json: this.storedPayload } as T;
     return null;
@@ -587,20 +600,55 @@ describe('P0 work execution adapter', () => {
 
   it('creates a new immutable operation set for conflict correction', async () => {
     const database = new WorkDatabase();
-    const conflicted = { ...completeDraft(), status: 'CONFLICT' as const, batchId: 'old-batch' };
-    const corrected = await submitConflictCorrection(context(database), conflicted, '00000000-0000-4000-8000-000000000099', availableAttachment);
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    const original = await sealQueuedWorkForSync(context(database), pending, availableAttachment);
+    const originalOperation = database.operationRows[0]!;
+    originalOperation.state = 'CONFLICT';
+    const conflicted = { ...original, status: 'CONFLICT' as const, updatedAt: '2026-08-05T00:30:00.000Z' };
+    database.storedPayload = JSON.stringify(conflicted);
+    const originalWire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!.params[3];
+    const editable = await prepareConflictCorrectionDraft(
+      context(database),
+      conflicted,
+      originalOperation.op_id,
+      'CONFLICT',
+      {
+        baseVersion: '8',
+        checklistExpectedCompleted: {},
+        meterExpectedVersion: null,
+        inventoryExpectedVersions: {},
+      },
+    );
+    const correctionPending = await queueWorkDraftOffline(database, editable);
+    const corrected = await sealQueuedWorkForSync(context(database), correctionPending, availableAttachment);
     const draftTransitions = database.runs.filter(({ sql }) => (
       sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')
     ));
-    expect(corrected.batchId).not.toBe('old-batch');
-    expect(corrected.correctionForOpId).toBe('00000000-0000-4000-8000-000000000099');
-    expect(corrected.submissionOperationIds).toHaveLength(7);
-    expect(draftTransitions.slice(0, 2).map(({ params }) => ({ target: params[1], source: params[11] })))
+    const wires = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]));
+    const successor = wires.at(-1).operations;
+    expect(corrected.batchId).not.toBe(original.batchId);
+    expect(corrected.correctionForOpId).toBe(originalOperation.op_id);
+    expect(corrected.submissionOperationIds).toHaveLength(1);
+    expect(successor).toHaveLength(1);
+    expect(successor[0]).toMatchObject({
+      operationType: originalOperation.operation_type,
+      entityType: originalOperation.entity_type,
+      entityId: originalOperation.entity_id,
+      correctionForOperationId: originalOperation.op_id,
+    });
+    expect(successor[0].opId).not.toBe(originalOperation.op_id);
+    expect(successor[0].payloadHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(successor[0].payloadHash).not.toBe(JSON.parse(originalWire).operations[0].payloadHash);
+    expect(database.runs.find(({ params }) => params[3] === originalWire)).toBeDefined();
+    expect(database.runs.some(({ sql }) => sql.includes('UPDATE operation_envelope'))).toBe(false);
+    expect(draftTransitions.slice(-2).map(({ params }) => ({ target: params[1], source: params[11] })))
       .toEqual([
         { target: 'LOCAL_DRAFT', source: 'CONFLICT' },
         { target: 'PENDING_EVIDENCE', source: 'LOCAL_DRAFT' },
       ]);
-    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(1);
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(2);
   });
 
   it('rolls back a stage transition that resolves after its runtime generation is fenced', async () => {

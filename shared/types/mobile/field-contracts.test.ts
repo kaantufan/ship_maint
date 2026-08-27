@@ -185,9 +185,33 @@ describe('mobile field workflow contracts', () => {
       state: 'CONFLICT',
       baseVersion: '7',
       errorCode: 'WORK_ORDER_STATE_CONFLICT',
+      retryAt: null,
       updatedAt: '2026-08-05T09:00:00.000Z',
       allowedActions: ['CORRECT', 'OMIT'],
     }] }).success).toBe(true);
+    expect(MobileInboxResponseSchema.safeParse({ items: [{
+      kind: 'SYNC_ATTENTION',
+      recordId: RECORD_ID,
+      entityType: 'WorkOrder',
+      entityId: RECORD_ID,
+      state: 'RETRYABLE',
+      baseVersion: '7',
+      errorCode: null,
+      retryAt: '2026-08-05T09:05:00.000Z',
+      updatedAt: '2026-08-05T09:00:00.000Z',
+      allowedActions: ['RETRY', 'DEFER'],
+    }] }).success).toBe(true);
+    expect(MobileInboxResponseSchema.safeParse({ items: [{
+      kind: 'SYNC_ATTENTION',
+      recordId: RECORD_ID,
+      entityType: 'WorkOrder',
+      entityId: RECORD_ID,
+      state: 'RETRYABLE',
+      baseVersion: '7',
+      errorCode: null,
+      updatedAt: '2026-08-05T09:00:00.000Z',
+      allowedActions: ['RETRY', 'DEFER'],
+    }] }).success).toBe(false);
     expect(MobileSyncRecoveryCommandResponseSchema.safeParse({
       operationId: RECORD_ID,
       action: 'CORRECT',

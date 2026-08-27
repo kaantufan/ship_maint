@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useInbox } from '@/field/queries';
@@ -9,9 +9,11 @@ import { canReadInbox } from '@/runtime/fieldOperations';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldStatePanel } from './FieldStatePanel';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
+import { useAppTheme } from '@/design/theme';
 
 export function InboxBoard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const { palette } = useAppTheme();
   const router = useRouter();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
@@ -43,8 +45,20 @@ export function InboxBoard() {
           testID={`inbox-${item.recordId}`}
           title={item.kind === 'SYNC_ATTENTION' ? t('field.inbox.syncAttention') : item.title}
         >
-          {item.kind === 'SYNC_ATTENTION' && item.allowedActions.length > 0
-            ? <RecoveryActionButtons item={item} />
+          {item.kind === 'SYNC_ATTENTION'
+            ? <>
+              {item.retryAt ? (
+                <Text style={[styles.meta, { color: palette.mutedText }]} testID={`inbox-retry-at-${item.recordId}`}>
+                  {t('workExecution.sync.retryAt', { time: new Date(item.retryAt).toLocaleString(i18n.language) })}
+                </Text>
+              ) : null}
+              {item.allowedActions.length > 0 ? <RecoveryActionButtons
+                item={item}
+                onRecovered={(receipt) => {
+                  if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
+                }}
+              /> : null}
+            </>
             : null}
           </FieldRecordCard>
         );
@@ -54,5 +68,6 @@ export function InboxBoard() {
 }
 
 const styles = StyleSheet.create({
+  meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   stack: { gap: 12 },
 });

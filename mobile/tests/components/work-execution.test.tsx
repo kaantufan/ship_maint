@@ -445,6 +445,33 @@ test('non-metered work omits irrelevant controls and exposes an accessible compl
   expect(view.getByTestId('review-completion').props.accessibilityState).toEqual({ disabled: false, busy: false });
 });
 
+test('completion review summarizes elapsed time and every protected evidence item', () => {
+  const first = evidenceAt(41);
+  const second = evidenceAt(42, 'SIGNATURE');
+  const initial: WorkExecutionDraft = {
+    ...startForTest(),
+    checklist: startForTest().checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+    meter: { ...startForTest().meter!, value: '901.5' },
+    activeSegmentStartedAt: null,
+    elapsedSeconds: 3_661,
+    evidenceItems: [first, second],
+  };
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={initial}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={jest.fn()}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+
+  fireEvent.press(view.getByTestId('review-completion'));
+  expect(view.getByTestId('review-elapsed-summary')).toHaveTextContent('Elapsed: 1 h 1 min');
+  expect(view.getByTestId('review-evidence-summary')).toHaveTextContent('Protected evidence: 2');
+});
+
 test('normalizes a locale decimal comma before persisting inventory consumption', async () => {
   const inventoryId = '00000000-0000-4000-8000-000000000031';
   const drafts: WorkExecutionDraft[] = [];

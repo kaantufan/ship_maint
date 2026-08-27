@@ -1,10 +1,18 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { StatusLabel } from './StatusLabel';
+import type {
+  MobileInboxItem,
+  MobileSyncRecoveryCommandResponse,
+} from '@neryth/shared/mobile';
+
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
-import type { MobileInboxItem } from '@neryth/shared/mobile';
 import { useAppTheme } from '@/design/theme';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
+import { StatusLabel } from './StatusLabel';
+
+type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
+type SyncFilter = 'ALL' | SyncAttentionItem['state'] | 'RECOVERED';
 
 const tone = (state: WorkExecutionReceiptState) => {
   if (state === 'APPLIED') return 'success' as const;
@@ -26,22 +34,127 @@ const RECEIPT_PRESENTATION_IDS: Readonly<Record<WorkExecutionReceiptState, strin
   QUARANTINED: 'quarantined-work',
 };
 
-export function SyncCenter({ state, attention }: {
-  state: WorkExecutionReceiptState;
-  attention?: Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }> | undefined;
+const FILTERS: readonly SyncFilter[] = [
+  'ALL', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED', 'RECOVERED',
+];
+
+function filterPresentationId(filter: SyncFilter): string {
+  if (filter === 'ALL') return 'all';
+  if (filter === 'RECOVERED') return 'recovered';
+  return RECEIPT_PRESENTATION_IDS[filter];
+}
+
+export function SyncCenter({ state, attentions = [], recoveredReceipts = [], onRecovered }: {
+  state?: WorkExecutionReceiptState | undefined;
+  attentions?: readonly SyncAttentionItem[] | undefined;
+  recoveredReceipts?: readonly MobileSyncRecoveryCommandResponse[] | undefined;
+  onRecovered?(receipt: MobileSyncRecoveryCommandResponse): void | Promise<void>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const [filter, setFilter] = useState<SyncFilter>('ALL');
+  const visibleAttentions = filter === 'ALL'
+    ? attentions
+    : filter === 'RECOVERED' ? [] : attentions.filter((item) => item.state === filter);
+  const visibleReceipts = filter === 'ALL' || filter === 'RECOVERED' ? recoveredReceipts : [];
+  const empty = !state && visibleAttentions.length === 0 && visibleReceipts.length === 0;
   return (
     <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="sync-center">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
         {t('workExecution.sync.title')}
       </Text>
-      <StatusLabel label={t(`workExecution.receipts.${state}.label`)} tone={tone(state)} testID={`receipt-${RECEIPT_PRESENTATION_IDS[state]}`} />
-      <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="receipt-description">
-        {t(`workExecution.receipts.${state}.description`)}
-      </Text>
-      {attention && attention.allowedActions.length > 0 ? <RecoveryActionButtons item={attention} /> : null}
+      {state ? (
+        <>
+          <StatusLabel label={t(`workExecution.receipts.${state}.label`)} tone={tone(state)} testID={`receipt-${RECEIPT_PRESENTATION_IDS[state]}`} />
+          <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="receipt-description">
+            {t(`workExecution.receipts.${state}.description`)}
+          </Text>
+        </>
+      ) : null}
+      <View accessibilityRole="radiogroup" style={styles.filters}>
+        {FILTERS.map((candidate) => {
+          const selected = filter === candidate;
+          return (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              key={candidate}
+              onPress={() => setFilter(candidate)}
+              style={[styles.filter, {
+                backgroundColor: selected ? palette.action : palette.surface,
+                borderColor: selected ? palette.action : palette.border,
+                minHeight: tokens.size.minimumTouchTarget,
+              }]}
+              testID={`sync-filter-${filterPresentationId(candidate)}`}
+            >
+              <Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>
+                {t(`workExecution.sync.filters.${candidate}`)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {visibleAttentions.length > 0 ? (
+        <View accessibilityRole="list" style={styles.stack}>
+          {visibleAttentions.map((item) => (
+            <View
+              accessibilityRole="summary"
+              key={item.recordId}
+              style={[styles.item, { borderColor: palette.border }]}
+              testID={`sync-attention-${item.recordId}`}
+            >
+              <StatusLabel
+                label={t(`workExecution.receipts.${item.state}.label`)}
+                tone={tone(item.state)}
+                testID={`sync-attention-state-${item.recordId}`}
+              />
+              {item.retryAt ? (
+                <Text style={[styles.body, { color: palette.mutedText }]} testID={`sync-attention-retry-at-${item.recordId}`}>
+                  {t('workExecution.sync.retryAt', {
+                    time: new Date(item.retryAt).toLocaleString(i18n.language),
+                  })}
+                </Text>
+              ) : null}
+              {item.updatedAt ? (
+                <Text style={[styles.body, { color: palette.mutedText }]}>
+                  {t('field.inbox.updatedAt', { time: new Date(item.updatedAt).toLocaleString(i18n.language) })}
+                </Text>
+              ) : null}
+              {item.allowedActions.length > 0
+                ? <RecoveryActionButtons item={item} {...(onRecovered ? { onRecovered } : {})} />
+                : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {visibleReceipts.length > 0 ? (
+        <View accessibilityRole="list" style={styles.stack}>
+          {visibleReceipts.map((receipt) => (
+            <View
+              accessibilityRole="summary"
+              key={`${receipt.operationId}:${receipt.action}:${receipt.processedAt}`}
+              style={[styles.item, { borderColor: palette.border }]}
+              testID={`sync-receipt-${receipt.operationId}`}
+            >
+              <StatusLabel
+                label={t(`workExecution.sync.outcomes.${receipt.outcome}`)}
+                tone={receipt.outcome === 'CORRECTION_REQUIRED' ? 'warning' : 'success'}
+                testID={`sync-receipt-outcome-${receipt.operationId}`}
+              />
+              <Text style={[styles.body, { color: palette.mutedText }]}>
+                {t('workExecution.sync.receiptAt', {
+                  time: new Date(receipt.processedAt).toLocaleString(i18n.language),
+                })}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {empty ? (
+        <Text style={[styles.body, { color: palette.mutedText }]} testID="sync-center-empty">
+          {t('field.more.noPendingDescription')}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -49,5 +162,9 @@ export function SyncCenter({ state, attention }: {
 const styles = StyleSheet.create({
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   card: { borderRadius: 16, borderWidth: 1, gap: 12, padding: 16 },
+  filter: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  item: { borderRadius: 12, borderWidth: 1, gap: 10, padding: 12 },
+  stack: { gap: 10 },
   title: { fontSize: 18, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
 });

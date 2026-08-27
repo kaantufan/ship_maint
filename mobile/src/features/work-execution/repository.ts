@@ -143,7 +143,7 @@ type ParsedWorkPayload = {
 };
 
 export type WorkDraftPersistenceExpectation = {
-  syncState: 'CACHED' | 'LOCAL_DRAFT' | 'CONFLICT';
+  syncState: 'CACHED' | 'LOCAL_DRAFT' | 'CONFLICT' | 'REJECTED';
   baseVersion: string;
   updatedAt: string;
 };
@@ -256,7 +256,8 @@ async function persistWorkDraftMutation(
   ];
   if (expected) {
     const transitionAllowed = draft.status === 'LOCAL_DRAFT'
-      ? expected.syncState === 'CACHED' || expected.syncState === 'LOCAL_DRAFT' || expected.syncState === 'CONFLICT'
+      ? expected.syncState === 'CACHED' || expected.syncState === 'LOCAL_DRAFT'
+        || expected.syncState === 'CONFLICT' || expected.syncState === 'REJECTED'
       : draft.status === 'PENDING_EVIDENCE' && expected.syncState === 'LOCAL_DRAFT';
     if (!transitionAllowed) throw new Error('WORK_DRAFT_TRANSITION_INVALID');
     const persisted = await database.runAsync(

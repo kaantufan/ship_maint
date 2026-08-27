@@ -234,7 +234,9 @@
     "review": {
       "title": "Prüfen und senden",
       "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}",
-      "checklistSummary": "{{completed}} Checklistenpunkte abgeschlossen"
+      "checklistSummary": "{{completed}} Checklistenpunkte abgeschlossen",
+      "elapsedSummary": "Dauer: {{hours}} Std. {{minutes}} Min.",
+      "evidenceSummary": "Geschützte Nachweise: {{count}}"
     },
     "checklist": {
       "item1": "Sicherheitsisolierung bestätigt",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "Menge"
     },
     "sync": {
-      "title": "Sync-Center"
+      "title": "Sync-Center",
+      "filters": { "ALL": "Alle", "RETRYABLE": "Wiederholen", "CONFLICT": "Konflikt", "REJECTED": "Abgelehnt", "QUARANTINED": "Quarantäne", "RECOVERED": "Wiederhergestellt" },
+      "retryAt": "Wiederholen nach {{time}}",
+      "receiptAt": "Erfasst {{time}}",
+      "outcomes": { "REQUEUED": "Neu eingereiht", "DEFERRED": "Zurückgestellt", "CORRECTION_REQUIRED": "Korrektur bereit zum Bearbeiten", "OMITTED": "Ausgelassen" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

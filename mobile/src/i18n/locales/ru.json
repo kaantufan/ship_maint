@@ -234,7 +234,9 @@
     "review": {
       "title": "Проверить и отправить",
       "summary": "Выполнено пунктов: {{completed}} · счётчик {{meter}}",
-      "checklistSummary": "Выполнено пунктов списка: {{completed}}"
+      "checklistSummary": "Выполнено пунктов списка: {{completed}}",
+      "elapsedSummary": "Прошло: {{hours}} ч {{minutes}} мин",
+      "evidenceSummary": "Защищённые доказательства: {{count}}"
     },
     "checklist": {
       "item1": "Безопасная изоляция подтверждена",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "Центр синхронизации"
+      "title": "Центр синхронизации",
+      "filters": { "ALL": "Все", "RETRYABLE": "Повтор", "CONFLICT": "Конфликт", "REJECTED": "Отклонено", "QUARANTINED": "Карантин", "RECOVERED": "Восстановлено" },
+      "retryAt": "Повторить после {{time}}",
+      "receiptAt": "Записано {{time}}",
+      "outcomes": { "REQUEUED": "Снова в очереди", "DEFERRED": "Отложено", "CORRECTION_REQUIRED": "Исправление готово к редактированию", "OMITTED": "Пропущено" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

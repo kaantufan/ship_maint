@@ -900,8 +900,9 @@ describe('mobile field request boundary', () => {
             responseHash: computeCanonicalPayloadHash(response as never),
             response,
         });
-        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command)).resolves.toMatchObject({
-            operationId, outcome: 'REQUEUED', replayed: true,
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command)).resolves.toEqual({
+            ...response,
+            replayed: true,
         });
         expect(mocks.mobileSyncOperationUpdateMany).not.toHaveBeenCalled();
     });
@@ -1039,11 +1040,22 @@ describe('mobile field request boundary', () => {
                 count: vi.fn().mockResolvedValue(1),
             },
             mobileSyncOperation: {
-                findMany: vi.fn().mockResolvedValue([{
+                findMany: vi.fn().mockImplementation(async (input: { where: { deviceId: string } }) => ([{
                     id: 'sync-1', opId: '99999999-9999-4999-8999-999999999999', entityType: 'WorkOrder',
                     entityId: REQUEST_ID, operationType: 'WORK_ORDER_START', status: 'RETRYABLE', baseVersion: '3',
-                    errorCode: 'MOBILE_TRANSIENT_FAILURE', updatedAt: timestamp,
-                }]),
+                    errorCode: 'MOBILE_TRANSIENT_FAILURE', availableAt: timestamp, updatedAt: timestamp,
+                    deviceId: 'device-id',
+                }, {
+                    id: 'sync-2', opId: '88888888-9999-4999-8999-999999999999', entityType: 'WorkOrder',
+                    entityId: REQUEST_ID, operationType: 'WORK_ORDER_START', status: 'CONFLICT', baseVersion: '3',
+                    errorCode: 'MOBILE_VERSION_CONFLICT', availableAt: timestamp, updatedAt: timestamp,
+                    deviceId: 'device-id',
+                }, {
+                    id: 'sync-foreign-device', opId: '77777777-9999-4999-8999-999999999999', entityType: 'WorkOrder',
+                    entityId: REQUEST_ID, operationType: 'WORK_ORDER_START', status: 'RETRYABLE', baseVersion: '3',
+                    errorCode: 'MOBILE_TRANSIENT_FAILURE', availableAt: timestamp, updatedAt: timestamp,
+                    deviceId: 'other-device-id',
+                }].filter((row) => row.deviceId === input.where.deviceId))),
                 count: vi.fn().mockResolvedValue(2),
             },
             maintenanceRecord: { count: vi.fn().mockResolvedValue(1) },
@@ -1095,9 +1107,30 @@ describe('mobile field request boundary', () => {
             protocolVersion: 2, schemaVersion: 1,
             facilityId: FACILITY_ID, command: 'APPROVE', expectedVersion: 3,
         } as never)).rejects.toMatchObject({ code: 'MOBILE_APPROVAL_COMMAND_UNAVAILABLE' });
-        await expect(service.getInbox(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toMatchObject({
-            items: expect.arrayContaining([expect.objectContaining({ kind: 'SYNC_ATTENTION' }), expect.objectContaining({ kind: 'WORK_ORDER' })]),
+        const inbox = await service.getInbox(admin, { facilityId: FACILITY_ID, limit: 10 });
+        expect(inbox).toMatchObject({
+            items: expect.arrayContaining([
+                expect.objectContaining({ kind: 'SYNC_ATTENTION', retryAt: timestamp.toISOString() }),
+                expect.objectContaining({
+                    kind: 'SYNC_ATTENTION',
+                    recordId: '88888888-9999-4999-8999-999999999999',
+                    state: 'CONFLICT',
+                    retryAt: null,
+                }),
+                expect.objectContaining({ kind: 'WORK_ORDER' }),
+            ]),
         });
+        expect(inbox.items).not.toContainEqual(expect.objectContaining({
+            recordId: '77777777-9999-4999-8999-999999999999',
+        }));
+        expect(db.mobileSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                facilityId: FACILITY_ID,
+                userId: USER_ID,
+                deviceId: 'device-id',
+            }),
+            select: expect.objectContaining({ availableAt: true }),
+        }));
         await expect(service.getOperationalProjection(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toEqual({
             facilityId: FACILITY_ID,
             workByStatus: { OPEN: 2 },

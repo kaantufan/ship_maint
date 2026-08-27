@@ -234,7 +234,9 @@
     "review": {
       "title": "İncele ve gönder",
       "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}",
-      "checklistSummary": "{{completed}} kontrol maddesi tamam"
+      "checklistSummary": "{{completed}} kontrol maddesi tamam",
+      "elapsedSummary": "Geçen süre: {{hours}} sa {{minutes}} dk",
+      "evidenceSummary": "Korunan kanıt: {{count}}"
     },
     "checklist": {
       "item1": "Güvenlik izolasyonu doğrulandı",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "Miktar"
     },
     "sync": {
-      "title": "Eşitleme Merkezi"
+      "title": "Eşitleme Merkezi",
+      "filters": { "ALL": "Tümü", "RETRYABLE": "Yeniden denenecek", "CONFLICT": "Çakışma", "REJECTED": "Reddedildi", "QUARANTINED": "Karantinada", "RECOVERED": "Kurtarıldı" },
+      "retryAt": "{{time}} sonrasında yeniden denenecek",
+      "receiptAt": "{{time}} tarihinde kaydedildi",
+      "outcomes": { "REQUEUED": "Yeniden sıraya alındı", "DEFERRED": "Ertelendi", "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır", "OMITTED": "Atlandı" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

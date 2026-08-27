@@ -22,6 +22,7 @@ import {
 
 export type OperationDraft = {
   opId?: string;
+  correctionForOperationId?: string;
   operationType: string;
   entityType: string;
   entityId: string;
@@ -105,6 +106,9 @@ export async function sealQueuedBatch(input: {
       operationType: draft.operationType,
       entityType: draft.entityType,
       entityId: draft.entityId,
+      ...(draft.correctionForOperationId
+        ? { correctionForOperationId: draft.correctionForOperationId }
+        : {}),
       baseVersion: draft.baseVersion,
       clientTimestamp: draft.clientTimestamp,
       payloadHash: computeCanonicalPayloadHash(draft.payload),

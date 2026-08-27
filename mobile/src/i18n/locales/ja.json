@@ -234,7 +234,9 @@
     "review": {
       "title": "確認して送信",
       "summary": "チェック{{completed}}件完了・メーター{{meter}}",
-      "checklistSummary": "チェックリスト{{completed}}項目完了"
+      "checklistSummary": "チェックリスト{{completed}}項目完了",
+      "elapsedSummary": "経過時間：{{hours}}時間{{minutes}}分",
+      "evidenceSummary": "保護済み証跡：{{count}}件"
     },
     "checklist": {
       "item1": "安全隔離を確認",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "同期センター"
+      "title": "同期センター",
+      "filters": { "ALL": "すべて", "RETRYABLE": "再試行", "CONFLICT": "競合", "REJECTED": "拒否", "QUARANTINED": "隔離", "RECOVERED": "復旧済み" },
+      "retryAt": "{{time}}以降に再試行",
+      "receiptAt": "{{time}}に記録",
+      "outcomes": { "REQUEUED": "再キュー済み", "DEFERRED": "延期済み", "CORRECTION_REQUIRED": "修正を編集できます", "OMITTED": "省略済み" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

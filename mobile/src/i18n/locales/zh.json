@@ -234,7 +234,9 @@
     "review": {
       "title": "检查并提交",
       "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}",
-      "checklistSummary": "已完成 {{completed}} 个检查项"
+      "checklistSummary": "已完成 {{completed}} 个检查项",
+      "elapsedSummary": "已用时间：{{hours}} 小时 {{minutes}} 分钟",
+      "evidenceSummary": "受保护证据：{{count}} 项"
     },
     "checklist": {
       "item1": "已确认安全隔离",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "同步中心"
+      "title": "同步中心",
+      "filters": { "ALL": "全部", "RETRYABLE": "重试", "CONFLICT": "冲突", "REJECTED": "已拒绝", "QUARANTINED": "已隔离", "RECOVERED": "已恢复" },
+      "retryAt": "{{time}} 后重试",
+      "receiptAt": "记录于 {{time}}",
+      "outcomes": { "REQUEUED": "已重新排队", "DEFERRED": "已延后", "CORRECTION_REQUIRED": "修正内容可编辑", "OMITTED": "已省略" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

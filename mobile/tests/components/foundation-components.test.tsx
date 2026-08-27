@@ -41,6 +41,7 @@ const mockRuntime = {
   logout: jest.fn(async () => undefined),
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
+  prepareSyncCorrection: jest.fn(async () => undefined),
   switchFacility: jest.fn(async (selectedFacilityId: string) => ({
     outcome: 'SWITCHED', previousFacilityId: facilityId, facilityId: selectedFacilityId, revision: 2,
   })),
@@ -170,11 +171,19 @@ beforeEach(async () => {
   mockAssetTransport.inbox.mockReset().mockResolvedValue({ items: [] });
   mockAssetTransport.recoverSyncOperation.mockReset().mockResolvedValue({
     operationId: '00000000-0000-4000-8000-000000000012',
+    action: 'CORRECT',
     outcome: 'CORRECTION_REQUIRED',
+    state: 'CONFLICT',
+    baseVersion: '7',
+    availableAt: '2026-08-05T10:00:00.000Z',
+    processedAt: '2026-08-05T10:00:00.000Z',
+    terminal: false,
+    replayed: false,
   });
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
+  mockRuntime.prepareSyncCorrection.mockReset().mockResolvedValue(undefined);
   mockRuntime.switchFacility.mockReset().mockResolvedValue({
     outcome: 'UNCHANGED', previousFacilityId: facilityId, facilityId, revision: 1,
   });
@@ -329,6 +338,50 @@ test('More shows authoritative low-storage guidance and contains rejected action
   expect(view.getByTestId('more-action-error')).not.toHaveTextContent('hostile native detail');
 });
 
+test('Sync Center renders and filters every attention item with retry timing and recovered receipts', async () => {
+  const attention = (suffix: number, state: 'RETRYABLE' | 'CONFLICT' | 'REJECTED' | 'QUARANTINED') => ({
+    kind: 'SYNC_ATTENTION' as const,
+    recordId: `00000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`,
+    entityType: 'WorkOrder',
+    entityId: `10000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`,
+    state,
+    baseVersion: '7',
+    errorCode: 'PRIVATE_SERVER_DETAIL',
+    retryAt: state === 'RETRYABLE' ? '2026-08-05T11:00:00.000Z' : null,
+    updatedAt: '2026-08-05T10:00:00.000Z',
+    allowedActions: state === 'RETRYABLE' ? ['RETRY', 'DEFER'] as const : ['OMIT'] as const,
+  });
+  const items = [
+    attention(21, 'RETRYABLE'), attention(22, 'CONFLICT'),
+    attention(23, 'REJECTED'), attention(24, 'QUARANTINED'),
+  ];
+  mockAssetTransport.inbox.mockResolvedValue({ items } as never);
+  mockAssetTransport.recoverSyncOperation.mockResolvedValueOnce({
+    operationId: items[0]!.recordId,
+    action: 'RETRY', outcome: 'REQUEUED', state: 'RETRYABLE', baseVersion: '7',
+    availableAt: '2026-08-05T10:00:00.000Z', processedAt: '2026-08-05T10:00:00.000Z',
+    terminal: false, replayed: false,
+  });
+
+  const view = renderWithQuery(<MorePanel />);
+  for (const item of items) {
+    await waitFor(() => expect(view.getByTestId(`sync-attention-${item.recordId}`)).toBeOnTheScreen());
+  }
+  expect(view.getByTestId(`sync-attention-retry-at-${items[0]!.recordId}`)).toHaveTextContent(/Retry after/);
+  expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_SERVER_DETAIL');
+
+  fireEvent.press(view.getByTestId('sync-filter-review-conflict'));
+  expect(view.getByTestId(`sync-attention-${items[1]!.recordId}`)).toBeOnTheScreen();
+  expect(view.queryByTestId(`sync-attention-${items[0]!.recordId}`)).toBeNull();
+
+  fireEvent.press(view.getByTestId('sync-filter-all'));
+  fireEvent.press(view.getByTestId(`recovery-${items[0]!.recordId}-retry-local`));
+  await waitFor(() => expect(view.getByTestId(`sync-receipt-${items[0]!.recordId}`)).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('sync-filter-recovered'));
+  expect(view.getByTestId(`sync-receipt-${items[0]!.recordId}`)).toBeOnTheScreen();
+  expect(view.queryByTestId(`sync-attention-${items[1]!.recordId}`)).toBeNull();
+});
+
 test('read-only access keeps review and self-service available while every owned mutation control is fenced', async () => {
   setReadOnlyAccess();
   mockAssetTransport.inbox.mockResolvedValueOnce({ items: [{
@@ -339,6 +392,7 @@ test('read-only access keeps review and self-service available while every owned
     state: 'CONFLICT',
     baseVersion: '7',
     errorCode: 'SECRET_INTERNAL_SYNC_CODE',
+    retryAt: null,
     updatedAt: null,
     allowedActions: ['CORRECT', 'OMIT'],
   }] } as never);
@@ -350,7 +404,7 @@ test('read-only access keeps review and self-service available while every owned
   request.unmount();
 
   const more = renderWithQuery(<MorePanel />);
-  await waitFor(() => expect(more.getByTestId('receipt-review-conflict')).toBeOnTheScreen());
+  await waitFor(() => expect(more.getByTestId('sync-attention-state-00000000-0000-4000-8000-000000000012')).toBeOnTheScreen());
   expect(more.getByTestId('sync-now')).toBeDisabled();
   expect(more.getByTestId('enable-push')).toBeDisabled();
   expect(more.queryByTestId('recovery-00000000-0000-4000-8000-000000000012-correct-local')).toBeNull();
@@ -368,6 +422,7 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
     state: 'CONFLICT',
     baseVersion: '7',
     errorCode: 'SECRET_INTERNAL_SYNC_CODE',
+    retryAt: null,
     updatedAt: null,
     allowedActions: ['CORRECT', 'OMIT'],
   }] } as never);
@@ -392,30 +447,44 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
     expectedBaseVersion: '7',
     idempotencyKey: expect.stringMatching(/^recovery-/),
   }), undefined));
+  await waitFor(() => expect(mockRuntime.prepareSyncCorrection).toHaveBeenCalledWith(
+    '00000000-0000-4000-8000-000000000012',
+    'CONFLICT',
+  ));
+  expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/work');
 });
 
 test('Inbox reuses the exact defer payload and idempotency key after ambiguous transport loss', async () => {
   const operationId = '00000000-0000-4000-8000-000000000014';
-  mockAssetTransport.inbox.mockResolvedValueOnce({ items: [{
+  const inboxResponse = { items: [{
     kind: 'SYNC_ATTENTION',
     recordId: operationId,
     entityType: 'WorkOrder',
     entityId: '00000000-0000-4000-8000-000000000015',
-    state: 'QUARANTINED',
+    state: 'RETRYABLE',
     baseVersion: '7',
     errorCode: 'MOBILE_ATTACHMENT_NOT_CLEARED',
+    retryAt: '2026-08-05T10:00:00.000Z',
     updatedAt: null,
-    allowedActions: ['DEFER', 'OMIT'],
-  }] } as never);
+    allowedActions: ['RETRY', 'DEFER'],
+  }] } as never;
+  mockAssetTransport.inbox.mockResolvedValue(inboxResponse);
   mockAssetTransport.recoverSyncOperation
     .mockRejectedValueOnce(new Error('ambiguous transport loss'))
-    .mockResolvedValueOnce({ operationId, outcome: 'DEFERRED' });
+    .mockResolvedValueOnce({
+      operationId, action: 'DEFER', outcome: 'DEFERRED', state: 'RETRYABLE', baseVersion: '7',
+      availableAt: '2026-08-06T10:00:00.000Z', processedAt: '2026-08-05T10:00:00.000Z',
+      terminal: false, replayed: true,
+    });
   const view = renderWithQuery(<InboxBoard />);
   const action = await waitFor(() => view.getByTestId(`recovery-${operationId}-defer-local`));
 
   await act(async () => { fireEvent.press(action); });
   await waitFor(() => expect(view.getByTestId(`recovery-${operationId}-error`)).toBeOnTheScreen());
-  await act(async () => { fireEvent.press(action); });
+  view.unmount();
+  const remounted = renderWithQuery(<InboxBoard />);
+  const remountedAction = await waitFor(() => remounted.getByTestId(`recovery-${operationId}-defer-local`));
+  await act(async () => { fireEvent.press(remountedAction); });
   await waitFor(() => expect(mockAssetTransport.recoverSyncOperation).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1));
 
@@ -426,7 +495,7 @@ test('Inbox reuses the exact defer payload and idempotency key after ambiguous t
     deferUntil: expect.any(String),
     idempotencyKey: expect.stringMatching(/^recovery-/),
   }));
-  view.unmount();
+  remounted.unmount();
 });
 
 test('state gallery actions are independent focus targets with observable local results', () => {

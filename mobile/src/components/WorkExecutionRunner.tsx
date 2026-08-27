@@ -7,6 +7,7 @@ import { SyncCenter } from './SyncCenter';
 import { useAppTheme } from '@/design/theme';
 import {
   pauseOrResumeDraft,
+  activeElapsedSecondsAt,
   startDraft,
   workDraftEvidenceItems,
   type CachedAssignedWork,
@@ -363,6 +364,7 @@ function WorkExecutionRunnerSession({
     />;
   }
   if (reviewing) {
+    const elapsedSeconds = activeElapsedSecondsAt(draft, new Date().toISOString());
     return (
       <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="completion-review">
         <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
@@ -376,6 +378,15 @@ function WorkExecutionRunnerSession({
             completed: draft.checklist.filter((item) => item.answer !== null).length,
           })}</Text>
         ) : null}
+        <Text style={[styles.body, { color: palette.mutedText }]} testID="review-elapsed-summary">
+          {t('workExecution.review.elapsedSummary', {
+            hours: Math.floor(elapsedSeconds / 3_600),
+            minutes: Math.floor((elapsedSeconds % 3_600) / 60),
+          })}
+        </Text>
+        <Text style={[styles.body, { color: palette.mutedText }]} testID="review-evidence-summary">
+          {t('workExecution.review.evidenceSummary', { count: evidenceItems.length })}
+        </Text>
         <PrimaryAction
           busy={busy}
           disabled={evidenceBusy}

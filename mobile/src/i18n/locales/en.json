@@ -234,7 +234,9 @@
     "review": {
       "title": "Review and submit",
       "summary": "{{completed}} checklist items complete · meter {{meter}}",
-      "checklistSummary": "{{completed}} checklist items complete"
+      "checklistSummary": "{{completed}} checklist items complete",
+      "elapsedSummary": "Elapsed: {{hours}} h {{minutes}} min",
+      "evidenceSummary": "Protected evidence: {{count}}"
     },
     "checklist": {
       "item1": "Safety isolation confirmed",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "Quantity"
     },
     "sync": {
-      "title": "Sync Center"
+      "title": "Sync Center",
+      "filters": { "ALL": "All", "RETRYABLE": "Retry", "CONFLICT": "Conflict", "REJECTED": "Rejected", "QUARANTINED": "Quarantined", "RECOVERED": "Recovered" },
+      "retryAt": "Retry after {{time}}",
+      "receiptAt": "Recorded {{time}}",
+      "outcomes": { "REQUEUED": "Requeued", "DEFERRED": "Deferred", "CORRECTION_REQUIRED": "Correction ready to edit", "OMITTED": "Omitted" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

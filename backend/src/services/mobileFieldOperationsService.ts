@@ -843,6 +843,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             where: {
                 facilityId: query.facilityId,
                 userId: auth.user.id,
+                deviceId: auth.device.id,
                 status: { in: ['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'] },
                 availableAt: { lte: now() },
                 OR: [
@@ -856,7 +857,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             },
             select: {
                 id: true, opId: true, entityType: true, entityId: true, operationType: true,
-                status: true, baseVersion: true, errorCode: true, updatedAt: true,
+                status: true, baseVersion: true, errorCode: true, availableAt: true, updatedAt: true,
             },
             orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
             take: query.limit,
@@ -871,6 +872,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     state: row.status,
                     baseVersion: row.baseVersion ?? null,
                     errorCode: row.errorCode ?? null,
+                    retryAt: row.status === 'RETRYABLE' ? asIso(row.availableAt) : null,
                     updatedAt: asIso(row.updatedAt),
                     allowedActions: mobileAllowedOperationTypes(auth.user.role, facility.capabilities).includes(row.operationType)
                         ? recoveryActions(row.status, row.operationType, row.errorCode ?? null)

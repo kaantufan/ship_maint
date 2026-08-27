@@ -234,7 +234,9 @@
     "review": {
       "title": "Revisar e enviar",
       "summary": "{{completed}} itens concluídos · medidor {{meter}}",
-      "checklistSummary": "{{completed}} itens da lista concluídos"
+      "checklistSummary": "{{completed}} itens da lista concluídos",
+      "elapsedSummary": "Tempo decorrido: {{hours}} h {{minutes}} min",
+      "evidenceSummary": "Evidências protegidas: {{count}}"
     },
     "checklist": {
       "item1": "Isolamento de segurança confirmado",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "Central de sincronização"
+      "title": "Central de sincronização",
+      "filters": { "ALL": "Tudo", "RETRYABLE": "Nova tentativa", "CONFLICT": "Conflito", "REJECTED": "Rejeitado", "QUARANTINED": "Em quarentena", "RECOVERED": "Recuperado" },
+      "retryAt": "Tentar novamente após {{time}}",
+      "receiptAt": "Registrado em {{time}}",
+      "outcomes": { "REQUEUED": "Reenfileirado", "DEFERRED": "Adiado", "CORRECTION_REQUIRED": "Correção pronta para editar", "OMITTED": "Omitido" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

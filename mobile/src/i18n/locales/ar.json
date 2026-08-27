@@ -234,7 +234,9 @@
     "review": {
       "title": "مراجعة وإرسال",
       "summary": "اكتملت {{completed}} بنود · العداد {{meter}}",
-      "checklistSummary": "اكتمل {{completed}} من عناصر قائمة التحقق"
+      "checklistSummary": "اكتمل {{completed}} من عناصر قائمة التحقق",
+      "elapsedSummary": "الوقت المنقضي: {{hours}} س {{minutes}} د",
+      "evidenceSummary": "الأدلة المحمية: {{count}}"
     },
     "checklist": {
       "item1": "تأكيد عزل السلامة",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "الكمية"
     },
     "sync": {
-      "title": "مركز المزامنة"
+      "title": "مركز المزامنة",
+      "filters": { "ALL": "الكل", "RETRYABLE": "إعادة المحاولة", "CONFLICT": "تعارض", "REJECTED": "مرفوض", "QUARANTINED": "في الحجر", "RECOVERED": "تمت الاستعادة" },
+      "retryAt": "إعادة المحاولة بعد {{time}}",
+      "receiptAt": "سُجّل في {{time}}",
+      "outcomes": { "REQUEUED": "أُعيد إلى قائمة الانتظار", "DEFERRED": "مؤجل", "CORRECTION_REQUIRED": "التصحيح جاهز للتحرير", "OMITTED": "تم التجاوز" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

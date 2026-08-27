@@ -234,7 +234,9 @@
     "review": {
       "title": "검토 및 제출",
       "summary": "체크 {{completed}}개 완료 · 계기 {{meter}}",
-      "checklistSummary": "체크리스트 {{completed}}개 완료"
+      "checklistSummary": "체크리스트 {{completed}}개 완료",
+      "elapsedSummary": "경과 시간: {{hours}}시간 {{minutes}}분",
+      "evidenceSummary": "보호된 증거: {{count}}개"
     },
     "checklist": {
       "item1": "안전 격리 확인",
@@ -263,7 +265,11 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "동기화 센터"
+      "title": "동기화 센터",
+      "filters": { "ALL": "전체", "RETRYABLE": "재시도", "CONFLICT": "충돌", "REJECTED": "거부됨", "QUARANTINED": "격리됨", "RECOVERED": "복구됨" },
+      "retryAt": "{{time}} 이후 재시도",
+      "receiptAt": "{{time}}에 기록",
+      "outcomes": { "REQUEUED": "다시 대기열에 추가됨", "DEFERRED": "연기됨", "CORRECTION_REQUIRED": "수정 항목 편집 가능", "OMITTED": "생략됨" }
     },
     "receipts": {
       "LOCAL_DRAFT": {

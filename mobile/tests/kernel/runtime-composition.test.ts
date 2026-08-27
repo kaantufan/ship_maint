@@ -423,6 +423,16 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   syncReceipts = new Map<string, { state: string; change_state: string | null }>();
   syncReceiptReads: string[] = [];
   workStageState: 'SEALED' | 'APPLIED' = 'SEALED';
+  correctionSource: {
+    op_id: string;
+    batch_id: string;
+    operation_type: string;
+    entity_type: string;
+    entity_id: string;
+    base_version: string | null;
+    payload_json: string;
+    state: string;
+  } | null = null;
   bootstrapCacheFixture: {
     bootstrap_json: string;
     received_monotonic_ms: number;
@@ -620,6 +630,10 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       await deferred.release;
     }
     if (sql.includes('FROM facility_selection')) return this.facilitySelection as T | null;
+    if (sql.includes('FROM operation_envelope e') && sql.includes('JOIN operation_status')) {
+      const source = this.correctionSource;
+      return (source && source.op_id === params[0] ? source : null) as T | null;
+    }
     if (sql.includes('FROM work_selection')) return this.workSelection as T | null;
     if (sql.includes('FROM runtime_bootstrap_cache')) return this.bootstrapCacheFixture as T | null;
     if (this.authorizationFixture && sql.includes('FROM authorization_snapshot')) {
@@ -5614,6 +5628,116 @@ describe('production mobile runtime cold start', () => {
 
     expect(sharesFlight).toBe(true);
     expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO work_submission_stage'))).toHaveLength(3);
+  });
+
+  it('prepares an exact durable correction once, then queues the edited successor through the protected flight', async () => {
+    const sourceOperationId = '00000000-0000-4000-8000-000000000140';
+    const sourceBatchId = '00000000-0000-4000-8000-000000000141';
+    const base = pendingEvidenceDraft();
+    const terminal: WorkExecutionDraft = {
+      ...base,
+      status: 'CONFLICT',
+      batchId: sourceBatchId,
+      submissionOperationIds: [sourceOperationId],
+      submissionBatchIds: [sourceBatchId],
+      submissionStage: 0,
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: base.meter ? { ...base.meter, value: '12' } : null,
+    };
+    const database = new RuntimeEvidenceDatabase();
+    database.correctionSource = {
+      op_id: sourceOperationId,
+      batch_id: sourceBatchId,
+      operation_type: 'WORK_ORDER_START',
+      entity_type: 'WorkOrder',
+      entity_id: terminal.workOrderId,
+      base_version: '7',
+      payload_json: JSON.stringify({ expectedVersion: 7 }),
+      state: 'CONFLICT',
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [terminal]);
+    const projection = {
+      workOrder: {
+        id: terminal.workOrderId,
+        version: 8,
+        facility: { id: terminal.facilityId, name: 'Vessel A' },
+        asset: { id: terminal.meter!.partId, expectedVersion: 4 },
+        checklistItems: terminal.checklist.map((item) => ({
+          id: item.id, description: item.description, isCompleted: true, sortOrder: 0,
+        })),
+      },
+      timer: null,
+      inventoryItems: [],
+    };
+    let releaseProjection!: () => void;
+    const getWorkOrder = jest.fn(() => new Promise<typeof projection>((resolve) => {
+      releaseProjection = () => resolve(projection);
+    }));
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      api: { getWorkOrder },
+      signer: { destroy: jest.fn() },
+      bootstrap: {
+        ...bootstrap,
+        facilities: [{
+          ...bootstrap.facilities[0],
+          manifest: {
+            ...bootstrap.facilities[0]!.manifest,
+            capabilities: { 'work-orders.read': true, 'work-orders.write': true },
+          },
+        }],
+      },
+      snapshot: {
+        ...runtime.getSnapshot(),
+        activeFacility: { id: terminal.facilityId, name: 'Vessel A', manifest: me.facilities[0]!.manifest },
+      },
+    });
+
+    const first = runtime.prepareSyncCorrection(sourceOperationId, 'CONFLICT');
+    const duplicate = runtime.prepareSyncCorrection(sourceOperationId, 'CONFLICT');
+    expect(duplicate).toBe(first);
+    for (let attempt = 0; attempt < 20 && !releaseProjection; attempt += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    expect(releaseProjection).toBeDefined();
+    let quiesced = false;
+    const settling = (runtime as unknown as { settleLogoutFlights(): Promise<void> })
+      .settleLogoutFlights().then(() => { quiesced = true; });
+    await Promise.resolve();
+    expect(quiesced).toBe(false);
+    releaseProjection();
+    const editable = await first;
+    await settling;
+    expect(quiesced).toBe(true);
+    expect(editable).toMatchObject({
+      status: 'LOCAL_DRAFT',
+      correctionForOpId: sourceOperationId,
+      baseVersion: '8',
+      batchId: null,
+      submissionOperationIds: null,
+      submissionBatchIds: null,
+    });
+    await expect(runtime.prepareSyncCorrection(sourceOperationId, 'CONFLICT')).resolves.toEqual(editable);
+    expect(getWorkOrder).toHaveBeenCalledTimes(1);
+
+    const edited: WorkExecutionDraft = {
+      ...editable,
+      checklist: editable.checklist.map((item) => ({ ...item, answer: 'NO' as const })),
+      updatedAt: new Date(Date.parse(editable.updatedAt) + 1).toISOString(),
+    };
+    await runtime.persistDraft(edited, editable);
+    Object.assign(runtime as unknown as { snapshot: Record<string, unknown> }, {
+      snapshot: { ...runtime.getSnapshot(), online: false },
+    });
+    const queued = runtime.queueWork(edited);
+    const duplicateQueue = runtime.queueWork(edited);
+    expect(duplicateQueue).toBe(queued);
+    await expect(queued).resolves.toMatchObject({
+      status: 'PENDING_EVIDENCE',
+      correctionForOpId: sourceOperationId,
+      submissionOperationIds: [expect.any(String)],
+    });
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO work_submission_stage'))).toHaveLength(1);
   });
 
   it('rejects a stale remounted queue request without replacing the winning plan', async () => {

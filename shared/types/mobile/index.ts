@@ -1368,6 +1368,7 @@ export const MobileInboxItemSchema = z.discriminatedUnion('kind', [
     state: z.enum(['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
     baseVersion: BaseVersionSchema,
     errorCode: z.string().max(256).nullable(),
+    retryAt: NullableIsoTimestampSchema,
     updatedAt: NullableIsoTimestampSchema,
     allowedActions: z.array(z.enum(['RETRY', 'DEFER', 'CORRECT', 'OMIT'])).max(2),
   }).strict(),
