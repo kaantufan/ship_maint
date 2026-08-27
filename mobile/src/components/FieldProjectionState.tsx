@@ -1,8 +1,9 @@
 import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { MobileApiError, MobileProtocolError } from '@/api/client';
+import { useAppTheme } from '@/design/theme';
 import type { FieldProjectionStatus } from '@/field/projectionCache';
 import { resolveCriticalScreenIssue, type CriticalScreenIssue } from '@/presentation/criticalScreenStates';
 import { formatLocalizedNumber } from '@/presentation/localizedFormatters';
@@ -28,6 +29,7 @@ function RateLimitedProjection({
   testID: string;
 }>) {
   const { t, i18n } = useTranslation();
+  const { palette, tokens } = useAppTheme();
   const initialSeconds = retryAfterSeconds ?? 0;
   const [remainingSeconds, setRemainingSeconds] = useState(initialSeconds);
 
@@ -42,22 +44,38 @@ function RateLimitedProjection({
     return () => clearInterval(timer);
   }, [initialSeconds]);
 
-  const description = retryAfterSeconds === null
+  const visualCountdown = retryAfterSeconds === null
     ? undefined
     : t('states.rateLimited.retryAfter', {
       count: remainingSeconds,
       time: formatLocalizedNumber(remainingSeconds, i18n.resolvedLanguage ?? i18n.language),
     });
+  const stableDescription = retryAfterSeconds !== null && remainingSeconds === 0
+    ? t('states.rateLimited.retryAvailable')
+    : t('states.rateLimited.description');
   return (
-    <FieldStatePanel
-      {...(onRetry ? { onRetry } : {})}
-      announcement="polite"
-      {...(description ? { description } : {})}
-      retryDisabled={remainingSeconds > 0}
-      state="rateLimited"
-      testID={`${testID}-rate-limited`}
-      tone="warning"
-    />
+    <View style={{ gap: 10 }}>
+      <FieldStatePanel
+        {...(onRetry ? { onRetry } : {})}
+        announcement="polite"
+        description={stableDescription}
+        retryDisabled={remainingSeconds > 0}
+        state="rateLimited"
+        testID={`${testID}-rate-limited`}
+        tone="warning"
+      />
+      {visualCountdown ? (
+        <Text
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={{ color: palette.mutedText, fontSize: 15, lineHeight: 22 }}
+          testID={`${testID}-retry-countdown`}
+        >
+          {visualCountdown}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -129,6 +147,14 @@ export function FieldProjectionState({
       return renderIssue(issue ?? resolveCriticalScreenIssue({ online, error }));
     }
     return renderStaleProjection(testID, children, onRetry);
+  }
+  if (state === 'FRESH' && issue) {
+    return (
+      <View style={{ gap: 12 }}>
+        {renderIssue(issue)}
+        {children}
+      </View>
+    );
   }
   if (pending) return <FieldStatePanel state="loading" testID={`${testID}-loading`} />;
   if (state === undefined && issue) return renderIssue(issue);

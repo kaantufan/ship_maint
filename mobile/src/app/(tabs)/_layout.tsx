@@ -1,5 +1,12 @@
 import { Redirect, Tabs, useRouter, useSegments } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type ColorValue,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
@@ -7,10 +14,52 @@ import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
+import type { ViewportMetrics } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
+import designTokens from '@/design/tokens.json';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
+
+const TAB_BAR_BASE_HEIGHT = designTokens.size.minimumTouchTarget
+  + designTokens.space.lg
+  + designTokens.space.xs;
+const TAB_BAR_SCALE_ALLOWANCE = designTokens.type.body * 2;
+
+export function resolveTabBarHeight(metrics: ViewportMetrics): number {
+  if (!Number.isFinite(metrics.width)
+    || !Number.isFinite(metrics.height)
+    || !Number.isFinite(metrics.fontScale)
+    || metrics.width <= 0
+    || metrics.height <= 0
+    || metrics.fontScale <= 0) {
+    return TAB_BAR_BASE_HEIGHT;
+  }
+  const boundedScale = Math.min(metrics.fontScale, designTokens.type.maximumScale);
+  const scaledHeight = Math.ceil(
+    TAB_BAR_BASE_HEIGHT + Math.max(0, boundedScale - 1) * TAB_BAR_SCALE_ALLOWANCE,
+  );
+  return Math.min(scaledHeight, Math.max(TAB_BAR_BASE_HEIGHT, Math.floor(metrics.height / 4)));
+}
+
+export function LocalizedTabLabel({
+  color,
+  labelKey,
+  testID,
+}: Readonly<{ color: ColorValue; labelKey: string; testID: string }>) {
+  const { t } = useTranslation();
+  const { tokens } = useAppTheme();
+  return (
+    <Text
+      maxFontSizeMultiplier={tokens.type.maximumScale}
+      numberOfLines={2}
+      style={[styles.tabLabel, { color }]}
+      testID={testID}
+    >
+      {t(labelKey)}
+    </Text>
+  );
+}
 
 export function TabSelectionIndicator({
   selected,
@@ -34,6 +83,8 @@ export function TabSelectionIndicator({
 export default function TabLayout() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const tabBarHeight = resolveTabBarHeight({ width, height, fontScale });
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
@@ -95,10 +146,10 @@ export default function TabLayout() {
                   borderRadius: tokens.radius.sm,
                   minHeight: tokens.size.minimumTouchTarget,
                 },
-                tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
                 tabBarStyle: {
                   backgroundColor: palette.surface,
                   borderTopColor: palette.border,
+                  height: tabBarHeight,
                   minHeight: 68,
                   paddingBottom: 8,
                   paddingTop: 8,
@@ -116,6 +167,13 @@ export default function TabLayout() {
                       <TabSelectionIndicator
                         selected={focused}
                         testID={`tab-selection-${route.id}`}
+                      />
+                    ),
+                    tabBarLabel: ({ color }) => (
+                      <LocalizedTabLabel
+                        color={color}
+                        labelKey={route.labelKey}
+                        testID={`tab-label-${route.id}`}
                       />
                     ),
                     title: t(route.labelKey),
@@ -174,4 +232,14 @@ const styles = StyleSheet.create({
   recoverySafeArea: { paddingHorizontal: 16, paddingTop: 8 },
   tabBoundary: { flex: 1 },
   tabIndicator: { borderRadius: 999, height: 8, width: 24 },
+  tabLabel: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    includeFontPadding: false,
+    lineHeight: 16,
+    textAlign: 'center',
+    width: '100%',
+    writingDirection: 'auto',
+  },
 });

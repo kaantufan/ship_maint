@@ -142,7 +142,8 @@
       "retryAfter_two": "Réessayez dans {{time}} secondes.",
       "retryAfter_few": "Réessayez dans {{time}} secondes.",
       "retryAfter_many": "Réessayez dans {{time}} secondes.",
-      "retryAfter_other": "Réessayez dans {{time}} secondes."
+      "retryAfter_other": "Réessayez dans {{time}} secondes.",
+      "retryAvailable": "Vous pouvez réessayer maintenant."
     },
     "signInRequired": {
       "title": "Connexion requise",

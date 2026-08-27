@@ -142,7 +142,8 @@
       "retryAfter_two": "Повторите попытку через {{time}} секунды.",
       "retryAfter_few": "Повторите попытку через {{time}} секунды.",
       "retryAfter_many": "Повторите попытку через {{time}} секунд.",
-      "retryAfter_other": "Повторите попытку через {{time}} секунды."
+      "retryAfter_other": "Повторите попытку через {{time}} секунды.",
+      "retryAvailable": "Теперь можно повторить попытку."
     },
     "signInRequired": {
       "title": "Требуется вход",

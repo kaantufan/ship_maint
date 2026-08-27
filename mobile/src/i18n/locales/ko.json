@@ -142,7 +142,8 @@
       "retryAfter_two": "{{time}}초 후에 다시 시도하세요.",
       "retryAfter_few": "{{time}}초 후에 다시 시도하세요.",
       "retryAfter_many": "{{time}}초 후에 다시 시도하세요.",
-      "retryAfter_other": "{{time}}초 후에 다시 시도하세요."
+      "retryAfter_other": "{{time}}초 후에 다시 시도하세요.",
+      "retryAvailable": "이제 다시 시도할 수 있습니다."
     },
     "signInRequired": {
       "title": "로그인이 필요합니다",

@@ -142,7 +142,8 @@
       "retryAfter_two": "Tente novamente em {{time}} segundos.",
       "retryAfter_few": "Tente novamente em {{time}} segundos.",
       "retryAfter_many": "Tente novamente em {{time}} segundos.",
-      "retryAfter_other": "Tente novamente em {{time}} segundos."
+      "retryAfter_other": "Tente novamente em {{time}} segundos.",
+      "retryAvailable": "Já pode tentar novamente."
     },
     "signInRequired": {
       "title": "É necessário entrar",

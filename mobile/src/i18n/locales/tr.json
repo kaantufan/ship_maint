@@ -142,7 +142,8 @@
       "retryAfter_two": "{{time}} saniye sonra yeniden dene.",
       "retryAfter_few": "{{time}} saniye sonra yeniden dene.",
       "retryAfter_many": "{{time}} saniye sonra yeniden dene.",
-      "retryAfter_other": "{{time}} saniye sonra yeniden dene."
+      "retryAfter_other": "{{time}} saniye sonra yeniden dene.",
+      "retryAvailable": "Şimdi yeniden deneyebilirsin."
     },
     "signInRequired": {
       "title": "Yeniden giriş gerekli",

@@ -142,7 +142,8 @@
       "retryAfter_two": "أعد المحاولة بعد {{time}} ثانيتين.",
       "retryAfter_few": "أعد المحاولة بعد {{time}} ثوانٍ.",
       "retryAfter_many": "أعد المحاولة بعد {{time}} ثانية.",
-      "retryAfter_other": "أعد المحاولة بعد {{time}} ثانية."
+      "retryAfter_other": "أعد المحاولة بعد {{time}} ثانية.",
+      "retryAvailable": "يمكنك إعادة المحاولة الآن."
     },
     "signInRequired": {
       "title": "تسجيل الدخول مطلوب",

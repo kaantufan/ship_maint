@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Platform, Text } from 'react-native';
 
 import {
   MobileApiError,
@@ -12,6 +12,28 @@ import {
   resolveCriticalScreenIssue,
 } from '@/presentation/criticalScreenStates';
 import '@/i18n';
+
+const mockAnnounceForAccessibility = jest.fn();
+const mockAnnounceForAccessibilityWithOptions = jest.fn();
+
+jest.mock('react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo', () => {
+  const actual = jest.requireActual('react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo');
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      announceForAccessibility: (message: string) => mockAnnounceForAccessibility(message),
+      announceForAccessibilityWithOptions: (message: string, options: unknown) => (
+        mockAnnounceForAccessibilityWithOptions(message, options)
+      ),
+    },
+  };
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  (Platform as { OS: string }).OS = 'android';
+});
 
 test.each([
   [403, 'FACILITY_FORBIDDEN'],
@@ -60,42 +82,119 @@ test('classifies rate limiting with a bounded retry delay and polite announcemen
   const panel = view.getByTestId('critical-projection-rate-limited');
   expect(panel).toHaveProp('accessibilityLiveRegion', 'polite');
   expect(panel).toHaveProp('accessibilityRole', 'summary');
-  expect(view.getByText(/3,600/)).toBeOnTheScreen();
+  expect(view.getByTestId('critical-projection-retry-countdown', {
+    includeHiddenElements: true,
+  })).toHaveTextContent(/3,600/);
   expect(view.queryByText('private quota detail')).toBeNull();
 });
 
-test('time-gates rate-limit retry until the normalized countdown reaches zero', () => {
-  jest.useFakeTimers();
+test.each(['ios', 'android'] as const)(
+  'time-gates rate-limit retry without per-tick %s announcement flooding',
+  (platform) => {
+    jest.useFakeTimers();
+    (Platform as { OS: string }).OS = platform;
+    const retry = jest.fn();
+    try {
+      const view = render(
+        <FieldProjectionState
+          empty={false}
+          error={new MobileApiError(429, 'RATE_LIMITED', 'private quota detail', '2')}
+          onRetry={retry}
+          state={undefined}
+          testID="countdown-projection"
+        >
+          <Text>Must not render</Text>
+        </FieldProjectionState>,
+      );
+      const panel = view.getByTestId('countdown-projection-rate-limited');
+      const initialAccessibilityLabel = panel.props.accessibilityLabel;
+      const countdown = view.getByTestId('countdown-projection-retry-countdown', {
+        includeHiddenElements: true,
+      });
+      expect(countdown).toHaveTextContent(/2 seconds/);
+      expect(countdown).toHaveProp('accessibilityElementsHidden', true);
+      expect(countdown).toHaveProp('importantForAccessibility', 'no');
+      expect(countdown.props.accessibilityLiveRegion).toBeUndefined();
+      expect(view.getByRole('button')).toBeDisabled();
+      fireEvent.press(view.getByRole('button'));
+      expect(retry).not.toHaveBeenCalled();
+      mockAnnounceForAccessibility.mockClear();
+      mockAnnounceForAccessibilityWithOptions.mockClear();
+
+      act(() => jest.advanceTimersByTime(1_000));
+      expect(view.getByTestId('countdown-projection-retry-countdown', {
+        includeHiddenElements: true,
+      })).toHaveTextContent(/1 second/);
+      expect(view.getByTestId('countdown-projection-rate-limited'))
+        .toHaveProp('accessibilityLabel', initialAccessibilityLabel);
+      expect(mockAnnounceForAccessibilityWithOptions).not.toHaveBeenCalled();
+      expect(mockAnnounceForAccessibility).not.toHaveBeenCalled();
+      expect(view.getByRole('button')).toBeDisabled();
+
+      act(() => jest.advanceTimersByTime(1_000));
+      expect(view.getByTestId('countdown-projection-retry-countdown', {
+        includeHiddenElements: true,
+      })).toHaveTextContent(/0 seconds/);
+      expect(view.getByTestId('countdown-projection-rate-limited').props.accessibilityLabel)
+        .toContain('Retry is available now');
+      if (platform === 'ios') {
+        expect(mockAnnounceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
+        expect(mockAnnounceForAccessibilityWithOptions.mock.calls[0]?.[0])
+          .toContain('Retry is available now');
+      } else {
+        expect(mockAnnounceForAccessibilityWithOptions).not.toHaveBeenCalled();
+        expect(view.getByTestId('countdown-projection-rate-limited'))
+          .toHaveProp('accessibilityLiveRegion', 'polite');
+      }
+      expect(mockAnnounceForAccessibility).not.toHaveBeenCalled();
+      expect(view.getByRole('button')).toBeEnabled();
+      fireEvent.press(view.getByRole('button'));
+      expect(retry).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);
+
+test.each([
+  ['rate-limited', new MobileApiError(429, 'RATE_LIMITED', 'private quota detail', '2')],
+  ['server-error', new MobileApiError(500, 'PRIVATE_SERVER_CODE', 'private server detail', null)],
+  ['unavailable', new MobileTransportError()],
+] as const)('keeps verified FRESH data visible with a truthful %s refetch issue', (suffix, error) => {
   const retry = jest.fn();
-  try {
-    const view = render(
-      <FieldProjectionState
-        empty={false}
-        error={new MobileApiError(429, 'RATE_LIMITED', 'private quota detail', '2')}
-        onRetry={retry}
-        state={undefined}
-        testID="countdown-projection"
-      >
-        <Text>Must not render</Text>
-      </FieldProjectionState>,
-    );
-    expect(view.getByText(/2 seconds/)).toBeOnTheScreen();
-    expect(view.getByRole('button')).toBeDisabled();
-    fireEvent.press(view.getByRole('button'));
-    expect(retry).not.toHaveBeenCalled();
+  const view = render(
+    <FieldProjectionState
+      empty={false}
+      error={error}
+      onRetry={retry}
+      online
+      state="FRESH"
+      testID="fresh-refetch"
+    >
+      <Text>Verified fresh pump</Text>
+    </FieldProjectionState>,
+  );
 
-    act(() => jest.advanceTimersByTime(1_000));
-    expect(view.getByText(/1 second/)).toBeOnTheScreen();
-    expect(view.getByRole('button')).toBeDisabled();
+  expect(view.getByText('Verified fresh pump')).toBeOnTheScreen();
+  expect(view.getByTestId(`fresh-refetch-${suffix}`)).toBeOnTheScreen();
+  expect(view.getByRole('button')).toBeOnTheScreen();
+  if (suffix === 'rate-limited') expect(view.getByRole('button')).toBeDisabled();
+  expect(JSON.stringify(view.toJSON())).not.toContain('private');
+});
 
-    act(() => jest.advanceTimersByTime(1_000));
-    expect(view.getByText(/0 seconds/)).toBeOnTheScreen();
-    expect(view.getByRole('button')).toBeEnabled();
-    fireEvent.press(view.getByRole('button'));
-    expect(retry).toHaveBeenCalledTimes(1);
-  } finally {
-    jest.useRealTimers();
-  }
+test('still hides FRESH data on a terminal protocol failure', () => {
+  const view = render(
+    <FieldProjectionState
+      empty={false}
+      error={new MobileProtocolError()}
+      state="FRESH"
+      testID="fresh-protocol"
+    >
+      <Text>Must not survive protocol failure</Text>
+    </FieldProjectionState>,
+  );
+  expect(view.getByTestId('fresh-protocol-unavailable')).toBeOnTheScreen();
+  expect(view.queryByText('Must not survive protocol failure')).toBeNull();
 });
 
 test.each([500, 503] as const)('presents HTTP %s as a retryable server error without raw copy', (status) => {

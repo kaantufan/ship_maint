@@ -142,7 +142,8 @@
       "retryAfter_two": "Try again in {{time}} seconds.",
       "retryAfter_few": "Try again in {{time}} seconds.",
       "retryAfter_many": "Try again in {{time}} seconds.",
-      "retryAfter_other": "Try again in {{time}} seconds."
+      "retryAfter_other": "Try again in {{time}} seconds.",
+      "retryAvailable": "Retry is available now."
     },
     "signInRequired": {
       "title": "Sign in required",

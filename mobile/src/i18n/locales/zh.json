@@ -142,7 +142,8 @@
       "retryAfter_two": "请在{{time}}秒后重试。",
       "retryAfter_few": "请在{{time}}秒后重试。",
       "retryAfter_many": "请在{{time}}秒后重试。",
-      "retryAfter_other": "请在{{time}}秒后重试。"
+      "retryAfter_other": "请在{{time}}秒后重试。",
+      "retryAvailable": "现在可以重试。"
     },
     "signInRequired": {
       "title": "需要登录",

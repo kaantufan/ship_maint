@@ -142,7 +142,8 @@
       "retryAfter_two": "{{time}}秒後にもう一度お試しください。",
       "retryAfter_few": "{{time}}秒後にもう一度お試しください。",
       "retryAfter_many": "{{time}}秒後にもう一度お試しください。",
-      "retryAfter_other": "{{time}}秒後にもう一度お試しください。"
+      "retryAfter_other": "{{time}}秒後にもう一度お試しください。",
+      "retryAvailable": "もう一度お試しいただけます。"
     },
     "signInRequired": {
       "title": "ログインが必要です",
