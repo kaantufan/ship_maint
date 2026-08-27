@@ -276,6 +276,33 @@ test('privacy status transport failure exposes accessible retry and exit without
   await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
 });
 
+test('privacy status recovery shows the stale verified receipt and never falls through to no request', () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'PRIVACY_STATUS_ONLY',
+    writeAuthority: 'FROZEN',
+    privacyStatus: {
+      access: 'PRIVACY_STATUS_ONLY',
+      expiresAt: '2026-08-27T00:00:00.000Z',
+      requestState: 'STATUS_RECOVERY_REQUIRED',
+      deletionRequestStatus: 'PROCESSING',
+      requestedAt: '2026-08-05T10:00:00.000Z',
+      lastVerifiedAt: '2026-08-06T10:00:00.000Z',
+      stale: true,
+    },
+  };
+
+  const view = render(<AccountStateGate><>{'SECRET_TAB_SHELL'}</></AccountStateGate>);
+
+  expect(view.getByText('Status recovery required')).toHaveProp('accessibilityRole', 'alert');
+  expect(view.getByText(/last verified receipt saved on this device/i)).toBeOnTheScreen();
+  expect(view.getByTestId('privacy-last-verified')).toHaveTextContent(/Last verified:/);
+  expect(view.getByTestId('privacy-requested-at')).toHaveTextContent(/Deletion requested:/);
+  expect(view.getByTestId('privacy-retry-action')).toBeEnabled();
+  expect(view.queryByText('No active deletion request')).toBeNull();
+  expect(view.queryByText('STATUS_RECOVERY_REQUIRED')).toBeNull();
+});
+
 test('announces only a newly loaded privacy result through one polite region', () => {
   mockSnapshot = {
     ...signedOut(),

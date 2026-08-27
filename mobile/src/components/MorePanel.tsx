@@ -7,11 +7,15 @@ import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import { enableDirectPush } from '@/delivery';
-import { changeAppLocale, SUPPORTED_LOCALES, type SupportedLocale } from '@/i18n';
 import { sectorTranslationKey } from '@/i18n/fieldLabels';
+import { resolveAccountProfile } from '@/presentation/accountDetails';
 import { useMobileRuntime } from '@/runtime/context';
 import { useDeliveryStore } from '@/store/deliveryStore';
+import { AccountPrivacyControls } from './AccountPrivacyControls';
+import { AccountProfileCard } from './AccountProfileCard';
+import { AccountSettingsCard } from './AccountSettingsCard';
 import { FieldRecordCard } from './FieldRecordCard';
+import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
 import { SyncCenter } from './SyncCenter';
 import { useInbox, useSyncRecoveryReceipts } from '@/field/queries';
 import { workDraftEvidenceItems } from '@/features/work-execution';
@@ -25,7 +29,7 @@ function safeExternalUrl(value: string | undefined): string | null {
 }
 
 export function MorePanel() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
@@ -33,9 +37,6 @@ export function MorePanel() {
   const push = useDeliveryStore((state) => state.push);
   const realtime = useDeliveryStore((state) => state.realtime);
   const deliveryError = useDeliveryStore((state) => state.errorCode);
-  const [deletionArmed, setDeletionArmed] = useState(false);
-  const [deletionBusy, setDeletionBusy] = useState(false);
-  const [deletionError, setDeletionError] = useState(false);
   const [actionError, setActionError] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricError, setBiometricError] = useState(false);
@@ -49,6 +50,7 @@ export function MorePanel() {
   const syncState = snapshot.draft?.status;
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const canConfigureBiometrics = runtime.canConfigureBiometrics();
+  const accountProfile = resolveAccountProfile(snapshot.principal, snapshot.activeFacility, snapshot.online);
   const biometricPrompt = {
     promptMessage: t('workExecution.biometric.promptMessage'),
     promptDescription: t('workExecution.biometric.promptDescription'),
@@ -70,6 +72,8 @@ export function MorePanel() {
 
   return (
     <View style={styles.stack}>
+      <AccountProfileCard profile={accountProfile} />
+      <SubscriptionDetailsCard access={snapshot.accountAccess} issuedAt={snapshot.principal?.issuedAt ?? null} online={snapshot.online} />
       <SyncCenter
         attentions={attentions}
         recoveredReceipts={recoveryReceipts.query.data ?? []}
@@ -97,14 +101,7 @@ export function MorePanel() {
           ))}
         </View>
       </FieldRecordCard>
-      <FieldRecordCard detail={t('field.more.languageDescription')} testID="language-settings" title={t('field.more.languageTitle')}>
-        <View accessibilityRole="radiogroup" style={styles.wrap}>
-          {SUPPORTED_LOCALES.map((locale) => (
-            <Choice key={locale} label={t(`field.locales.${locale}`)} selected={i18n.language.startsWith(locale)} onError={() => setActionError(true)} onPress={() => changeAppLocale(locale as SupportedLocale)} />
-          ))}
-        </View>
-      </FieldRecordCard>
-      <FieldRecordCard detail={t('field.more.accessibilityDescription')} testID="accessibility-settings" title={t('field.more.accessibilityTitle')} />
+      <AccountSettingsCard />
       <FieldRecordCard
         actionLabel={t('field.more.manageDevices')}
         detail={t('field.more.deviceRecoveryDescription')}
@@ -162,20 +159,7 @@ export function MorePanel() {
       </FieldRecordCard>
       <FieldRecordCard detail={t('field.more.privacyDescription')} testID="privacy-settings" title={t('field.more.privacyTitle')}>
         <Action label={t('field.more.openPrivacy')} disabled={!privacyUrl} onError={() => setActionError(true)} onPress={() => privacyUrl ? Linking.openURL(privacyUrl) : undefined} testID="open-privacy" />
-        {!deletionArmed ? (
-          <Action label={t('field.more.requestDeletion')} disabled={!snapshot.online} onError={() => setActionError(true)} tone="critical" onPress={() => setDeletionArmed(true)} testID="arm-deletion" />
-        ) : (
-          <View style={[styles.warning, { borderColor: palette.critical }]}>
-            <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('field.more.deletionWarning')}</Text>
-            <Action label={t('field.more.confirmDeletion')} disabled={deletionBusy} onError={() => setActionError(true)} tone="critical" onPress={async () => {
-              setDeletionBusy(true);
-              setDeletionError(false);
-              try { await runtime.requestAccountDeletion(); } catch { setDeletionError(true); } finally { setDeletionBusy(false); }
-            }} testID="confirm-deletion" />
-            <Action label={t('actions.cancel')} onError={() => setActionError(true)} onPress={() => setDeletionArmed(false)} testID="cancel-deletion" />
-          </View>
-        )}
-        {deletionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('field.more.deletionFailed')}</Text> : null}
+        <AccountPrivacyControls online={snapshot.online} onRequestDeletion={(currentPassword, reason) => runtime.requestAccountDeletion(currentPassword, reason)} />
       </FieldRecordCard>
       {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}
       <Action label={t('field.more.signOut')} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out" />
@@ -189,7 +173,7 @@ function Choice({ label, selected, onPress, onError, disabled = false }: {
   const { palette, tokens } = useAppTheme();
   return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
-  }} style={[styles.choice, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]}><Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} style={[styles.choice, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 function Action({ label, onPress, onError, testID, disabled = false, tone = 'action' }: {
@@ -198,7 +182,7 @@ function Action({ label, onPress, onError, testID, disabled = false, tone = 'act
   const { palette, tokens } = useAppTheme();
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
-  }} style={[styles.button, { backgroundColor: tone === 'critical' ? palette.critical : palette.action, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]} testID={testID}><Text style={{ color: tone === 'critical' ? palette.surface : palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} style={[styles.button, { backgroundColor: tone === 'critical' ? palette.critical : palette.action, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: tone === 'critical' ? palette.surface : palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 const styles = StyleSheet.create({
@@ -206,6 +190,5 @@ const styles = StyleSheet.create({
   button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   choice: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
   stack: { gap: 12 },
-  warning: { borderRadius: 10, borderWidth: 1, gap: 10, padding: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

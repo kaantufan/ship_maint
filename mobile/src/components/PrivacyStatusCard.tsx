@@ -31,6 +31,12 @@ const READY_STATUS_COPY: Readonly<Record<
 };
 
 function privacyCopy(status: MobilePrivacyStatusSession | null): PrivacyCopy {
+  if (status?.requestState === 'STATUS_RECOVERY_REQUIRED' || status?.stale) {
+    return {
+      titleKey: 'accountAccess.privacy.status.recoveryTitle',
+      bodyKey: 'accountAccess.privacy.status.recoveryBody',
+    };
+  }
   if (!status || status.requestState === 'RETRYABLE_ERROR') {
     return {
       titleKey: 'accountAccess.privacy.status.unavailableTitle',
@@ -85,8 +91,15 @@ export function PrivacyStatusCard({
   }
   const announceResult = announcement.requestState === requestState && announcement.enabled;
   const copy = privacyCopy(status);
-  const retryable = !status || status.requestState === 'RETRYABLE_ERROR';
+  const recoveryRequired = status?.requestState === 'STATUS_RECOVERY_REQUIRED' || status?.stale === true;
+  const retryable = !status || status.requestState === 'RETRYABLE_ERROR' || recoveryRequired;
   const expiry = status ? formatExpiry(status.expiresAt, i18n.resolvedLanguage ?? i18n.language) : null;
+  const lastVerified = status?.lastVerifiedAt
+    ? formatExpiry(status.lastVerifiedAt, i18n.resolvedLanguage ?? i18n.language)
+    : null;
+  const requestedAt = status?.requestedAt
+    ? formatExpiry(status.requestedAt, i18n.resolvedLanguage ?? i18n.language)
+    : null;
 
   const invoke = (nextAction: 'EXIT' | 'RETRY', operation: () => Promise<void> | void) => {
     if (action) return;
@@ -132,6 +145,16 @@ export function PrivacyStatusCard({
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>
         {t(copy.bodyKey)}
       </Text>
+      {lastVerified ? (
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="privacy-last-verified">
+          {t('accountAccess.privacy.lastVerified', { date: lastVerified })}
+        </Text>
+      ) : null}
+      {requestedAt ? (
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="privacy-requested-at">
+          {t('accountAccess.privacy.requestedAt', { date: requestedAt })}
+        </Text>
+      ) : null}
       {expiry ? (
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
           {t('accountAccess.privacy.expiresAt', { expiresAt: expiry })}

@@ -497,9 +497,12 @@
       "privacyTitle": "Gizlilik ve hesap",
       "privacyDescription": "Gizlilik politikasını incele veya kimliği doğrulanmış hesap silme talebi gönder.",
       "openPrivacy": "Gizlilik politikasını aç",
-      "requestDeletion": "Hesap silme talebi oluştur",
-      "deletionWarning": "Bu işlem hesap ve cihaz erişimini iptal eder. Sözleşme gereği tutulması gereken bakım denetim kayıtları anonimleştirilerek saklanabilir.",
-      "confirmDeletion": "Silme talebini onayla",
+    "requestDeletion": "Hesap silme talebi oluştur",
+    "deletionWarning": "Bu işlem hesap ve cihaz erişimini iptal eder. Sözleşme gereği tutulması gereken bakım denetim kayıtları anonimleştirilerek saklanabilir.",
+    "currentPassword": "Mevcut parola",
+    "deletionReason": "Neden (isteğe bağlı)",
+    "confirmDeletion": "Silme talebini onayla",
+    "deletionAccepted": "Silme talebiniz güvenli biçimde alındı. Güncellemeler için sınırlı gizlilik durumu akışını izleyin.",
       "deletionFailed": "Silme talebi kabul edilmedi. Hiçbir yerel veri sessizce kaldırılmadı.",
       "signOut": "Çıkış yap",
       "biometric": {
@@ -577,6 +580,41 @@
     "signInFailed": "Oturum açılamadı. Bilgilerini kontrol edip yeniden dene.",
     "accountActionFailed": "Hesap işlemi tamamlanamadı. Güvenli biçimde yeniden dene."
   },
+  "accountDetails": {
+    "lastVerified": "Son doğrulama",
+    "lastVerifiedValue": "Son doğrulama: {{date}}",
+    "cachedStatus": "Önbelleğe alınmış hesap özeti",
+    "roles": { "superAdmin": "Süper yönetici", "admin": "Yönetici", "manager": "Müdür", "technician": "Teknisyen", "viewer": "Görüntüleyici", "requester": "Talep sahibi" },
+    "profile": {
+      "title": "Profil",
+      "verifiedDescription": "En son doğrulanmış hesap özetindeki kimlik bilgileri.",
+      "cachedDescription": "Çevrimdışı önbelleğe alınmış kimlik bilgileri. Yeni erişim yetkisi vermez.",
+      "name": "Ad",
+      "email": "E-posta",
+      "role": "Rol",
+      "facility": "Etkin tesis"
+    },
+    "subscription": {
+      "activeTitle": "Hesap erişimi etkin",
+      "activeDescription": "Operasyonel hesap erişimi etkin. Mobil hesap yönetimi kullanılamaz.",
+      "trialTitle": "Deneme erişimi",
+      "trialDescription": "Bunlar bu hesap için doğrulanmış deneme tarihleridir.",
+      "trialStarted": "Deneme başlangıcı: {{date}}",
+      "trialEnds": "Deneme bitişi: {{date}}",
+      "readOnlyTitle": "Salt okunur hesap erişimi",
+      "readOnlyDescription": "Kayıtlı bilgiler kullanılabilir; operasyonel değişiklikler duraklatılmıştır.",
+      "readOnlyEnds": "Salt okunur erişim bitişi: {{date}}"
+    },
+    "settings": {
+      "title": "Arayüz ayarları",
+      "description": "Bu tercihler cihazda saklanır ve uygulama yeniden açıldığında tekrar uygulanır.",
+      "language": "Dil",
+      "theme": "Renk teması",
+      "motion": "Hareket",
+      "themeOptions": { "system": "Cihaz ayarını kullan", "light": "Açık", "dark": "Koyu" },
+      "motionOptions": { "system": "Cihaz ayarını kullan", "reduce": "Hareketi azalt" }
+    }
+  },
   "accountAccess": {
     "shell": {
       "title": "Hesap erişimi",
@@ -587,6 +625,8 @@
       "description": "Bu sınırlı oturum operasyonel verilerden ve cihazdaki güvenli depolamadan yalıtılmıştır.",
       "guidance": "Bu oturumda operasyon ekranları kullanılamaz. Yalnızca özel gizlilik durumu akışı hazır olduğunda o akış üzerinden devam et.",
       "expiresAt": "Sınırlı erişimin süresi {{expiresAt}} tarihinde dolar.",
+      "lastVerified": "Son doğrulama: {{date}}",
+      "requestedAt": "Silme talebi tarihi: {{date}}",
       "retry": "Yeniden dene",
       "status": {
         "loadingTitle": "Silme isteği durumu kontrol ediliyor",
@@ -602,7 +642,9 @@
         "rejectedTitle": "Silme isteği için işlem gerekiyor",
         "rejectedBody": "İstek tamamlanamadı. Kullanılabilir hesap kurtarma yoluna geçmek için bu sınırlı oturumdan çık.",
         "unavailableTitle": "Durum geçici olarak kullanılamıyor",
-        "unavailableBody": "İstek durumu yüklenemedi. Yeniden dene; operasyonel veriler kullanılamaz durumda kalır."
+        "unavailableBody": "İstek durumu yüklenemedi. Yeniden dene; operasyonel veriler kullanılamaz durumda kalır.",
+        "recoveryTitle": "Durum kurtarma gerekiyor",
+        "recoveryBody": "Bu, cihazda saklanan son doğrulanmış makbuzdur. Güncel kabul etmeden önce yeniden kimlik doğrulayın veya tekrar deneyin."
       },
       "exit": "Sınırlı oturumdan çık"
     },

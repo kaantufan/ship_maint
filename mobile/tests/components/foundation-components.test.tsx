@@ -1,6 +1,6 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
 import { AppScaffold } from '@/components/AppScaffold';
@@ -168,7 +168,7 @@ function renderWithQuery(ui: React.ReactElement) {
 
 beforeEach(async () => {
   await i18n.changeLanguage('en');
-  useUIStore.setState({ themePreference: 'light' });
+  useUIStore.setState({ themePreference: 'light', motionPreference: 'system', settingsErrorCode: null });
   mockAssetTransport.searchAssets.mockClear();
   mockAssetTransport.getAsset.mockClear();
   mockAssetTransport.authorizeQr.mockClear();
@@ -281,6 +281,140 @@ test('runtime and facility settings show localized sectors and honest device rec
   expect(more.getByText('Vessel A · Maritime')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText('Offline recovery limits')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText(/cannot be recovered/)).toBeOnTheScreen();
+});
+
+test('More renders only the reviewed profile fields and marks an offline snapshot as cached', () => {
+  mockSnapshot = { ...mockSnapshot, online: false };
+  mockFieldContext = { ...mockFieldContext, online: false };
+  const view = renderWithQuery(<MorePanel />);
+  const card = within(view.getByTestId('account-profile-card'));
+
+  expect(card.getByText('Field User')).toBeOnTheScreen();
+  expect(card.getByText('field@example.com')).toBeOnTheScreen();
+  expect(card.getByText('Technician')).toBeOnTheScreen();
+  expect(card.getByText('Vessel A')).toBeOnTheScreen();
+  expect(card.getByText(/Offline cached identity details/)).toBeOnTheScreen();
+  const serialized = JSON.stringify(view.toJSON());
+  expect(serialized).not.toContain(companyId);
+  expect(serialized).not.toContain(principalId);
+  expect(serialized).not.toContain('TECHNICIAN');
+  view.unmount();
+});
+
+test.each([
+  ['TRIAL', {
+    state: 'TRIAL', mode: 'FULL', checkoutEnabled: false,
+    dates: { trialStartedAt: '2026-08-01T00:00:00.000Z', trialEndsAt: '2026-08-31T00:00:00.000Z', readOnlyEndsAt: null },
+    support: { email: null, url: null },
+  }, ['subscription-trial-start', 'subscription-trial-end']],
+  ['READ_ONLY_GRACE', {
+    state: 'READ_ONLY_GRACE', mode: 'READ_ONLY', checkoutEnabled: false,
+    dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-09-07T00:00:00.000Z' },
+    support: { email: null, url: null },
+  }, ['subscription-read-only-end']],
+] as const)('More shows honest %s dates without commercial actions', (_state, accountAccess, dateTestIds) => {
+  mockSnapshot = { ...mockSnapshot, accountAccess } as MobileRuntimeSnapshot;
+  const view = renderWithQuery(<MorePanel />);
+
+  for (const testID of dateTestIds) expect(view.getByTestId(testID)).toBeOnTheScreen();
+  const serialized = JSON.stringify(view.toJSON());
+  expect(serialized).not.toMatch(/checkout|purchase|price|renewal|subscribe/i);
+  view.unmount();
+});
+
+test('More deletion form requires the current password, clears secrets and fences double taps', async () => {
+  let resolveRequest: (() => void) | undefined;
+  mockRuntime.requestAccountDeletion.mockImplementationOnce(() => new Promise<undefined>((resolve) => {
+    resolveRequest = () => resolve(undefined);
+  }));
+  const view = renderWithQuery(<MorePanel />);
+
+  fireEvent.press(view.getByTestId('arm-deletion'));
+  expect(view.getByTestId('confirm-deletion')).toBeDisabled();
+  fireEvent.changeText(view.getByTestId('deletion-current-password'), 'private-password');
+  fireEvent.changeText(view.getByTestId('deletion-reason'), '  leaving vessel  ');
+  fireEvent.press(view.getByTestId('confirm-deletion'));
+  fireEvent.press(view.getByTestId('confirm-deletion'));
+
+  expect(mockRuntime.requestAccountDeletion).toHaveBeenCalledTimes(1);
+  expect(mockRuntime.requestAccountDeletion).toHaveBeenCalledWith('private-password', 'leaving vessel');
+  expect(view.getByTestId('deletion-current-password')).toHaveProp('value', '');
+  expect(view.getByTestId('deletion-reason')).toHaveProp('value', '');
+  expect(JSON.stringify(view.toJSON())).not.toContain('private-password');
+
+  await act(async () => resolveRequest?.());
+  await waitFor(() => expect(view.getByTestId('deletion-accepted')).toBeOnTheScreen());
+  view.unmount();
+});
+
+test('More binds accessible 200-percent-safe theme and motion radios to durable settings', () => {
+  const previous = useUIStore.getState();
+  const setThemePreference = jest.fn((themePreference: 'system' | 'light' | 'dark') => {
+    useUIStore.setState({ themePreference });
+    return { ok: true, settings: { locale: 'en', themePreference, motionPreference: useUIStore.getState().motionPreference } } as const;
+  });
+  const setMotionPreference = jest.fn((motionPreference: 'system' | 'reduce') => {
+    useUIStore.setState({ motionPreference });
+    return { ok: true, settings: { locale: 'en', themePreference: useUIStore.getState().themePreference, motionPreference } } as const;
+  });
+  useUIStore.setState({ setThemePreference, setMotionPreference });
+  let view: ReturnType<typeof renderWithQuery> | null = null;
+  try {
+    view = renderWithQuery(<MorePanel />);
+    const dark = view.getByTestId('settings-theme-dark');
+    const reduce = view.getByTestId('settings-motion-reduce');
+
+    expect(StyleSheet.flatten(dark.props.style).minHeight).toBeGreaterThanOrEqual(48);
+    expect(within(dark).getByText('Dark')).toHaveProp('maxFontSizeMultiplier', 2);
+    fireEvent.press(dark);
+    fireEvent.press(reduce);
+
+    expect(setThemePreference).toHaveBeenCalledWith('dark');
+    expect(setMotionPreference).toHaveBeenCalledWith('reduce');
+    expect(view.getByTestId('settings-theme-dark').props.accessibilityState).toEqual(
+      expect.objectContaining({ checked: true, disabled: false }),
+    );
+    expect(view.getByTestId('settings-motion-reduce').props.accessibilityState).toEqual(
+      expect.objectContaining({ checked: true, disabled: false }),
+    );
+  } finally {
+    view?.unmount();
+    act(() => {
+      useUIStore.setState({
+        setThemePreference: previous.setThemePreference,
+        setMotionPreference: previous.setMotionPreference,
+      });
+    });
+  }
+});
+
+test('More keeps requested theme and motion unpublished and alerts when either durable write fails', () => {
+  const previous = useUIStore.getState();
+  const failure = { ok: false, error: { code: 'SETTINGS_WRITE_FAILED', translationKey: 'field.more.actionFailed' } } as const;
+  const setThemePreference = jest.fn(() => failure);
+  const setMotionPreference = jest.fn(() => failure);
+  useUIStore.setState({ setThemePreference, setMotionPreference });
+  let view: ReturnType<typeof renderWithQuery> | null = null;
+  try {
+    view = renderWithQuery(<MorePanel />);
+    fireEvent.press(view.getByTestId('settings-theme-dark'));
+    expect(view.getByTestId('account-settings-error')).toHaveProp('accessibilityRole', 'alert');
+    expect(useUIStore.getState().themePreference).toBe('light');
+
+    fireEvent.press(view.getByTestId('settings-motion-reduce'));
+    expect(view.getByTestId('account-settings-error')).toBeOnTheScreen();
+    expect(useUIStore.getState().motionPreference).toBe('system');
+    expect(setThemePreference).toHaveBeenCalledWith('dark');
+    expect(setMotionPreference).toHaveBeenCalledWith('reduce');
+  } finally {
+    view?.unmount();
+    act(() => {
+      useUIStore.setState({
+        setThemePreference: previous.setThemePreference,
+        setMotionPreference: previous.setMotionPreference,
+      });
+    });
+  }
 });
 
 test('More routes facility choices through the atomic switch receipt and fences double taps', async () => {

@@ -499,7 +499,10 @@
       "openPrivacy": "Abrir política de privacidad",
       "requestDeletion": "Solicitar eliminación de la cuenta",
       "deletionWarning": "Esto revoca el acceso de la cuenta y del dispositivo. Los registros de auditoría de mantenimiento exigidos por contrato pueden seudonimizarse y conservarse.",
+      "currentPassword": "Current password",
+      "deletionReason": "Reason (optional)",
       "confirmDeletion": "Confirmar solicitud de eliminación",
+      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
       "deletionFailed": "No se aceptó la solicitud de eliminación. No se eliminó ningún dato local sin avisar.",
       "signOut": "Cerrar sesión",
       "biometric": {
@@ -577,6 +580,41 @@
     "signInFailed": "No se pudo iniciar sesión. Comprueba tus datos e inténtalo de nuevo.",
     "accountActionFailed": "No se pudo completar la acción de la cuenta. Inténtalo de nuevo de forma segura."
   },
+  "accountDetails": {
+    "lastVerified": "Last verified",
+    "lastVerifiedValue": "Last verified: {{date}}",
+    "cachedStatus": "Cached account snapshot",
+    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "profile": {
+      "title": "Profile",
+      "verifiedDescription": "Identity details from the latest verified account snapshot.",
+      "cachedDescription": "Offline cached identity details. They do not grant new access.",
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "facility": "Active facility"
+    },
+    "subscription": {
+      "activeTitle": "Account access active",
+      "activeDescription": "Operational account access is active. Mobile account management is not available.",
+      "trialTitle": "Trial access",
+      "trialDescription": "These are the verified trial dates for this account.",
+      "trialStarted": "Trial started: {{date}}",
+      "trialEnds": "Trial ends: {{date}}",
+      "readOnlyTitle": "Read-only account access",
+      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
+      "readOnlyEnds": "Read-only access ends: {{date}}"
+    },
+    "settings": {
+      "title": "Interface settings",
+      "description": "These choices are stored on this device and applied again after restart.",
+      "language": "Language",
+      "theme": "Color theme",
+      "motion": "Motion",
+      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
+      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+    }
+  },
   "accountAccess": {
     "shell": {
       "title": "Acceso a la cuenta",
@@ -587,6 +625,8 @@
       "description": "Esta sesión limitada está aislada de los datos operativos y del almacenamiento seguro del dispositivo.",
       "guidance": "Las pantallas operativas no están disponibles en esta sesión. Continúa únicamente mediante el flujo específico de privacidad cuando esté disponible.",
       "expiresAt": "El acceso limitado caduca el {{expiresAt}}.",
+      "lastVerified": "Last verified: {{date}}",
+      "requestedAt": "Deletion requested: {{date}}",
       "retry": "Volver a intentar",
       "status": {
         "loadingTitle": "Comprobando el estado de la solicitud de eliminación",
@@ -602,7 +642,9 @@
         "rejectedTitle": "La solicitud de eliminación requiere atención",
         "rejectedBody": "La solicitud no se completó. Sal de esta sesión limitada para utilizar la vía de recuperación disponible.",
         "unavailableTitle": "Estado no disponible temporalmente",
-        "unavailableBody": "No se pudo cargar el estado de la solicitud. Inténtalo de nuevo; los datos operativos siguen sin estar disponibles."
+        "unavailableBody": "No se pudo cargar el estado de la solicitud. Inténtalo de nuevo; los datos operativos siguen sin estar disponibles.",
+        "recoveryTitle": "Status recovery required",
+        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
       },
       "exit": "Salir de la sesión limitada"
     },

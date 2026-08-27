@@ -497,9 +497,12 @@
       "privacyTitle": "Privacy and account",
       "privacyDescription": "Review the privacy policy or submit an authenticated deletion request.",
       "openPrivacy": "Open privacy policy",
-      "requestDeletion": "Request account deletion",
-      "deletionWarning": "This revokes account and device access. Contractually required maintenance audit records may be pseudonymized and retained.",
-      "confirmDeletion": "Confirm deletion request",
+    "requestDeletion": "Request account deletion",
+    "deletionWarning": "This revokes account and device access. Contractually required maintenance audit records may be pseudonymized and retained.",
+    "currentPassword": "Current password",
+    "deletionReason": "Reason (optional)",
+    "confirmDeletion": "Confirm deletion request",
+    "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
       "deletionFailed": "The deletion request was not accepted. No local data was silently removed.",
       "signOut": "Sign out",
       "biometric": {
@@ -577,6 +580,41 @@
     "signInFailed": "Sign-in could not be completed. Check your details and try again.",
     "accountActionFailed": "The account action could not be completed. Try again safely."
   },
+  "accountDetails": {
+    "lastVerified": "Last verified",
+    "lastVerifiedValue": "Last verified: {{date}}",
+    "cachedStatus": "Cached account snapshot",
+    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "profile": {
+      "title": "Profile",
+      "verifiedDescription": "Identity details from the latest verified account snapshot.",
+      "cachedDescription": "Offline cached identity details. They do not grant new access.",
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "facility": "Active facility"
+    },
+    "subscription": {
+      "activeTitle": "Account access active",
+      "activeDescription": "Operational account access is active. Mobile account management is not available.",
+      "trialTitle": "Trial access",
+      "trialDescription": "These are the verified trial dates for this account.",
+      "trialStarted": "Trial started: {{date}}",
+      "trialEnds": "Trial ends: {{date}}",
+      "readOnlyTitle": "Read-only account access",
+      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
+      "readOnlyEnds": "Read-only access ends: {{date}}"
+    },
+    "settings": {
+      "title": "Interface settings",
+      "description": "These choices are stored on this device and applied again after restart.",
+      "language": "Language",
+      "theme": "Color theme",
+      "motion": "Motion",
+      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
+      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+    }
+  },
   "accountAccess": {
     "shell": {
       "title": "Account access",
@@ -587,6 +625,8 @@
       "description": "This limited session is isolated from operational data and device storage.",
       "guidance": "Operational screens are unavailable in this session. Continue only through the dedicated privacy status flow when it is available.",
       "expiresAt": "Limited access expires {{expiresAt}}.",
+      "lastVerified": "Last verified: {{date}}",
+      "requestedAt": "Deletion requested: {{date}}",
       "retry": "Try again",
       "status": {
         "loadingTitle": "Checking deletion request status",
@@ -602,7 +642,9 @@
         "rejectedTitle": "Deletion request needs attention",
         "rejectedBody": "The request did not complete. Exit this limited session to use the available account recovery path.",
         "unavailableTitle": "Status temporarily unavailable",
-        "unavailableBody": "The request status could not be loaded. Try again; operational data remains unavailable."
+        "unavailableBody": "The request status could not be loaded. Try again; operational data remains unavailable.",
+        "recoveryTitle": "Status recovery required",
+        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
       },
       "exit": "Exit limited session"
     },

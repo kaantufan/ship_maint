@@ -499,7 +499,10 @@
       "openPrivacy": "Открыть политику конфиденциальности",
       "requestDeletion": "Запросить удаление учётной записи",
       "deletionWarning": "Это отзовёт доступ учётной записи и устройства. Обязательные по договору журналы аудита обслуживания могут быть псевдонимизированы и сохранены.",
+      "currentPassword": "Current password",
+      "deletionReason": "Reason (optional)",
       "confirmDeletion": "Подтвердить запрос на удаление",
+      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
       "deletionFailed": "Запрос на удаление не принят. Локальные данные не удалялись без предупреждения.",
       "signOut": "Выйти",
       "biometric": {
@@ -577,6 +580,41 @@
     "signInFailed": "Не удалось выполнить вход. Проверьте данные и повторите попытку.",
     "accountActionFailed": "Не удалось выполнить действие с учётной записью. Безопасно повторите попытку."
   },
+  "accountDetails": {
+    "lastVerified": "Last verified",
+    "lastVerifiedValue": "Last verified: {{date}}",
+    "cachedStatus": "Cached account snapshot",
+    "roles": { "superAdmin": "Super administrator", "admin": "Administrator", "manager": "Manager", "technician": "Technician", "viewer": "Viewer", "requester": "Requester" },
+    "profile": {
+      "title": "Profile",
+      "verifiedDescription": "Identity details from the latest verified account snapshot.",
+      "cachedDescription": "Offline cached identity details. They do not grant new access.",
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "facility": "Active facility"
+    },
+    "subscription": {
+      "activeTitle": "Account access active",
+      "activeDescription": "Operational account access is active. Mobile account management is not available.",
+      "trialTitle": "Trial access",
+      "trialDescription": "These are the verified trial dates for this account.",
+      "trialStarted": "Trial started: {{date}}",
+      "trialEnds": "Trial ends: {{date}}",
+      "readOnlyTitle": "Read-only account access",
+      "readOnlyDescription": "Saved information remains available, but operational changes are paused.",
+      "readOnlyEnds": "Read-only access ends: {{date}}"
+    },
+    "settings": {
+      "title": "Interface settings",
+      "description": "These choices are stored on this device and applied again after restart.",
+      "language": "Language",
+      "theme": "Color theme",
+      "motion": "Motion",
+      "themeOptions": { "system": "Use device setting", "light": "Light", "dark": "Dark" },
+      "motionOptions": { "system": "Use device setting", "reduce": "Reduce motion" }
+    }
+  },
   "accountAccess": {
     "shell": {
       "title": "Доступ к учётной записи",
@@ -587,6 +625,8 @@
       "description": "Этот ограниченный сеанс изолирован от рабочих данных и защищённого хранилища устройства.",
       "guidance": "Рабочие экраны в этом сеансе недоступны. Используйте только специальный процесс проверки конфиденциальности, когда он станет доступен.",
       "expiresAt": "Ограниченный доступ истекает {{expiresAt}}.",
+      "lastVerified": "Last verified: {{date}}",
+      "requestedAt": "Deletion requested: {{date}}",
       "retry": "Повторить",
       "status": {
         "loadingTitle": "Проверка статуса запроса на удаление",
@@ -602,7 +642,9 @@
         "rejectedTitle": "Запрос на удаление требует внимания",
         "rejectedBody": "Запрос не был завершён. Завершите этот ограниченный сеанс, чтобы использовать доступный способ восстановления учётной записи.",
         "unavailableTitle": "Статус временно недоступен",
-        "unavailableBody": "Не удалось загрузить статус запроса. Повторите попытку; рабочие данные остаются недоступными."
+        "unavailableBody": "Не удалось загрузить статус запроса. Повторите попытку; рабочие данные остаются недоступными.",
+        "recoveryTitle": "Status recovery required",
+        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
       },
       "exit": "Завершить ограниченный сеанс"
     },
