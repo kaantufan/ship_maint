@@ -107,6 +107,7 @@ function WorkExecutionRunnerSession({
   const [evidenceMutationError, setEvidenceMutationError] = useState<EvidenceMutationError | null>(null);
   const evidenceBusyCount = useRef(0);
   const evidenceMutationTail = useRef<Promise<void>>(Promise.resolve());
+  const queueRequested = useRef(false);
   const draftRef = useRef<WorkExecutionDraft | null>(initialDraft);
   const isTablet = width >= tokens.breakpoint.tablet;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
@@ -167,9 +168,9 @@ function WorkExecutionRunnerSession({
     let protectedEvidence: EvidenceRecord | null = null;
     let discardAttempted = false;
     try {
-      protectedEvidence = await protect();
-      if (!protectedEvidence) return;
       await serializeEvidenceMutation(async () => {
+        protectedEvidence = await protect();
+        if (!protectedEvidence) return;
         const current = draftRef.current;
         if (!current || current.status !== 'LOCAL_DRAFT' || !evidenceMatchesDraft(protectedEvidence!, current)) {
           throw new Error('WORK_DRAFT_MUTATION_STALE');
@@ -225,6 +226,28 @@ function WorkExecutionRunnerSession({
       throw new Error('EVIDENCE_DRAFT_MUTATION_FAILED');
     } finally {
       endEvidenceMutation();
+    }
+  };
+  const queueLatestDraft = async (): Promise<void> => {
+    if (queueRequested.current) return;
+    queueRequested.current = true;
+    setBusy(true);
+    try {
+      await serializeEvidenceMutation(async () => {
+        const current = draftRef.current;
+        if (!current || current.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_MUTATION_STALE');
+        const queued = await onQueue(current);
+        if (!sameDraftScope(current, queued) || queued.status !== 'PENDING_EVIDENCE') {
+          throw new Error('WORK_QUEUE_TRANSITION_INVALID');
+        }
+        draftRef.current = queued;
+        setLocalDraft(queued);
+      });
+    } catch (error) {
+      queueRequested.current = false;
+      throw error;
+    } finally {
+      setBusy(false);
     }
   };
   const begin = async () => {
@@ -342,11 +365,9 @@ function WorkExecutionRunnerSession({
         ) : null}
         <PrimaryAction
           busy={busy}
+          disabled={evidenceBusy}
           label={t('workExecution.actions.submit')}
-          onPress={async () => {
-            setBusy(true);
-            try { setLocalDraft(await onQueue(draft)); } finally { setBusy(false); }
-          }}
+          onPress={() => { void queueLatestDraft().catch(() => undefined); }}
           testID="offline-submit"
         />
         <SecondaryAction label={t('actions.back')} onPress={() => setReviewing(false)} testID="review-back" />
@@ -537,7 +558,7 @@ function WorkExecutionRunnerSession({
       ) : null}
       {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
       <PrimaryAction
-        disabled={!draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || evidenceItems.length < 1 || Boolean(draft.pausedAt)}
+        disabled={evidenceBusy || busy || !draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || evidenceItems.length < 1 || Boolean(draft.pausedAt)}
         label={t('workExecution.actions.review')}
         onPress={() => setReviewing(true)}
         testID="review-completion"

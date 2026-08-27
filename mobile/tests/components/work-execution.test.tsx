@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, StyleSheet, Text, type AppStateStatus } from 'react-native';
+import type { ReactTestInstance } from 'react-test-renderer';
 import { EvidenceCamera } from '@/components/EvidenceCamera';
 import { EvidenceSignature } from '@/components/EvidenceSignature';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
@@ -48,6 +49,18 @@ function evidenceAt(index: number, kind: EvidenceRecord['kind'] = 'FILE'): Evide
 }
 
 beforeEach(async () => { await i18n.changeLanguage('en'); });
+
+function pressHandlerIgnoringDisabled(element: ReactTestInstance): void {
+  let current: ReactTestInstance | null = element;
+  while (current) {
+    if (typeof current.props.onPress === 'function') {
+      current.props.onPress();
+      return;
+    }
+    current = current.parent;
+  }
+  throw new Error('TEST_PRESS_HANDLER_MISSING');
+}
 
 test('signature capture requires a drawn stroke and exposes clear and protected-use controls', async () => {
   const onUseSignature = jest.fn(async () => undefined);
@@ -572,20 +585,73 @@ test('serializes add/remove against the current draft and never resurrects remov
     fireEvent.press(view.getByTestId('add-document-evidence'));
     fireEvent.press(view.getByTestId('remove-evidence-0'));
   });
-  await waitFor(() => expect(events).toEqual([
-    `persist:${second.localId}`,
-    `discard:${first.localId}`,
-  ]));
+  expect(events).toEqual([]);
 
   releaseProtection(added);
   await waitFor(() => expect(events).toEqual([
-    `persist:${second.localId}`,
-    `discard:${first.localId}`,
+    `persist:${first.localId},${second.localId},${added.localId}`,
     `persist:${second.localId},${added.localId}`,
+    `discard:${first.localId}`,
   ]));
   expect(view.queryByText(first.displayName!)).toBeNull();
   expect(view.getByText(second.displayName!)).toBeOnTheScreen();
   expect(view.getByText(added.displayName!)).toBeOnTheScreen();
+});
+
+test('queues the latest draft only after a deferred evidence mutation settles', async () => {
+  const existing = evidenceAt(24);
+  const added = evidenceAt(25);
+  const initial: WorkExecutionDraft = {
+    ...startForTest(),
+    checklist: startForTest().checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+    meter: { ...startForTest().meter!, value: '901.5' },
+    evidenceItems: [existing],
+  };
+  let releaseProtection!: (record: EvidenceRecord) => void;
+  const protection = new Promise<EvidenceRecord>((resolve) => { releaseProtection = resolve; });
+  const persisted: WorkExecutionDraft[] = [];
+  const queued: WorkExecutionDraft[] = [];
+  const onQueue = jest.fn(async (draft: WorkExecutionDraft) => {
+    queued.push(draft);
+    return {
+      ...draft,
+      status: 'PENDING_EVIDENCE' as const,
+      updatedAt: new Date(Date.parse(draft.updatedAt) + 1).toISOString(),
+    };
+  });
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={initial}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={async (draft) => { persisted.push(draft); }}
+    onProtectDocument={() => protection}
+    onProtectPhoto={async () => evidence}
+    onQueue={onQueue}
+    role="TECHNICIAN"
+  />);
+
+  act(() => {
+    fireEvent.press(view.getByTestId('add-document-evidence'));
+    fireEvent.press(view.getByTestId('review-completion'));
+  });
+  await waitFor(() => expect(view.getByTestId('offline-submit')).toBeOnTheScreen());
+  const submit = view.getByTestId('offline-submit');
+  expect(submit).toBeDisabled();
+  act(() => { pressHandlerIgnoringDisabled(submit); });
+
+  expect(onQueue).not.toHaveBeenCalled();
+  releaseProtection(added);
+
+  await waitFor(() => expect(onQueue).toHaveBeenCalledTimes(1));
+  expect(persisted).toHaveLength(1);
+  expect(persisted[0]?.status).toBe('LOCAL_DRAFT');
+  expect(persisted[0]?.evidenceItems).toEqual([existing, added]);
+  expect(queued).toHaveLength(1);
+  expect(queued[0]?.status).toBe('LOCAL_DRAFT');
+  expect(queued[0]?.evidenceItems).toEqual([existing, added]);
+  await waitFor(() => expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen());
+  expect(persisted).toHaveLength(1);
 });
 
 test('gives every evidence remove control a distinct accessible name', () => {
