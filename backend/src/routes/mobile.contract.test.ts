@@ -161,6 +161,7 @@ function attachmentInitRequest(protocolVersion = 2) {
         entityType: 'WorkOrder',
         entityId: '88888888-8888-4888-8888-888888888888',
         fileName: 'evidence.jpg',
+        ...(protocolVersion >= 2 ? { evidenceKind: 'PHOTO' } : {}),
         mimeType: 'image/jpeg',
         byteSize: 128,
         sha256: 'a'.repeat(64),

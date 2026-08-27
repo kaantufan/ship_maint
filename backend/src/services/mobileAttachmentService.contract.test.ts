@@ -72,6 +72,7 @@ describe('mobile attachment service contract', () => {
             entityType: 'WorkOrder',
             entityId: ids.workOrder,
             fileName: 'evidence.jpg',
+            evidenceKind: 'PHOTO',
             mimeType: 'image/jpeg',
             byteSize: 128,
             sha256: 'b'.repeat(64),

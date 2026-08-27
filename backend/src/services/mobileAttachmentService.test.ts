@@ -95,16 +95,21 @@ function attachmentRow(overrides: MutableAttachment = {}): MobileAttachmentUploa
         entityType: 'WorkOrder',
         entityId: IDS.entity,
         fileName: 'evidence.jpg',
+        evidenceKind: 'PHOTO',
         declaredMimeType: 'image/jpeg',
         detectedMimeType: null,
         byteSize: 128n,
         declaredSha256: 'b'.repeat(64),
+        multipartPartSize: 5 * 1024 * 1024,
+        multipartPartCount: 1,
+        multipartManifestHash: 'da0e700556c11c4005f0b68f7abf997c73c30f8715fa7f1f3436302fa1f93f06',
         observedSha256: null,
         objectKey: 'mobile-private/object-key',
         clientAllocationId: '00000000-0000-4000-8000-000000000008',
         providerUploadHash: null,
         providerUploadIdCiphertext: null,
         uploadExpiresAt: new Date(NOW.getTime() + 900_000),
+        multipartIntentExpiresAt: new Date(NOW.getTime() + 900_000),
         state: 'STAGED',
         scannerStatus: 'UNAVAILABLE',
         quarantineReason: null,
@@ -288,6 +293,7 @@ const initRequest = {
     entityType: 'WorkOrder',
     entityId: IDS.entity,
     fileName: 'evidence.jpg',
+    evidenceKind: 'PHOTO',
     mimeType: 'image/jpeg',
     byteSize: 128,
     sha256: 'b'.repeat(64),
@@ -299,6 +305,92 @@ function uploadToken(initialized: { multipartIntent: { uploadId: string } | null
 }
 
 describe('mobile private attachment workflow', () => {
+    it('persists and returns the exact 5 MiB+n range manifest and rejects provider/count completion drift', async () => {
+        const largeByteSize = (5 * 1024 * 1024) + 1;
+        const state = database();
+        const multipart = provider();
+        multipart.initialize.mockImplementationOnce(async (input) => ({
+            uploadId: 'opaque-large-upload-id',
+            expiresAt: new Date(NOW.getTime() + 900_000),
+            parts: input.parts.map((part) => ({
+                partNumber: part.partNumber,
+                url: `https://uploads.example.invalid/${input.objectKey}?partNumber=${part.partNumber}`,
+            })),
+        }));
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            maximumFileBytes: largeByteSize,
+            facilityQuotaBytes: largeByteSize * 2,
+            now: () => NOW,
+        });
+        const initialized = await service.init(auth(), {
+            ...initRequest, byteSize: largeByteSize,
+        }, { ipAddress: 'x' });
+        expect(initialized.multipartIntent?.parts).toMatchObject([
+            { partNumber: 1, byteStart: 0, byteEndExclusive: 5_242_880, byteLength: 5_242_880 },
+            { partNumber: 2, byteStart: 5_242_880, byteEndExclusive: 5_242_881, byteLength: 1 },
+        ]);
+        expect(state.attachment).toMatchObject({
+            evidenceKind: 'PHOTO',
+            multipartPartSize: 5_242_880,
+            multipartPartCount: 2,
+            multipartManifestHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
+            attachmentId: initialized.descriptor.attachmentId,
+            uploadId: uploadToken(initialized),
+            parts: [{ partNumber: 1, etag: 'etag-1' }],
+        }, { ipAddress: 'x' })).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH',
+        });
+        expect(multipart.complete).not.toHaveBeenCalled();
+
+        const wrongCountState = database();
+        const wrongCountProvider = provider();
+        wrongCountProvider.initialize.mockImplementationOnce(async (input) => ({
+            uploadId: 'opaque-wrong-count',
+            expiresAt: new Date(NOW.getTime() + 900_000),
+            parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}?partNumber=1` }],
+        }));
+        await expect(createMobileAttachmentService({
+            tenantDb: () => wrongCountState.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: wrongCountProvider,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            maximumFileBytes: largeByteSize,
+            facilityQuotaBytes: largeByteSize * 2,
+            now: () => NOW,
+        }).init(auth(), { ...initRequest, byteSize: largeByteSize }, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_PROVIDER_INVALID' });
+    });
+
+    it('refreshes only expired presigned intent material while preserving allocation and client upload identity', async () => {
+        const state = database();
+        const multipart = provider();
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+        const first = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        const originalAttachmentId = first.descriptor.attachmentId;
+        const originalClientToken = uploadToken(first);
+        state.attachment.multipartIntentExpiresAt = new Date(NOW.getTime() - 1);
+        const replay = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        expect(replay.descriptor.attachmentId).toBe(originalAttachmentId);
+        expect(uploadToken(replay)).toBe(originalClientToken);
+        expect(multipart.initialize).toHaveBeenCalledTimes(1);
+        expect(multipart.recoverInitialization).toHaveBeenCalledTimes(2);
+        expect(state.attachment.clientAllocationId).toBeTruthy();
+        expect(state.attachment.multipartIntentExpiresAt).toEqual(new Date(NOW.getTime() + 900_000));
+    });
+
     it('replays a lost init response against one durable evidence allocation and one quota reservation', async () => {
         const state = database();
         const multipart = provider();
@@ -365,6 +457,7 @@ describe('mobile private attachment workflow', () => {
             mimeType: initRequest.mimeType,
             byteSize: initRequest.byteSize,
             partSize: 5 * 1024 * 1024,
+            parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 128, byteLength: 128 }],
             signal: new AbortController().signal,
         };
         await multipart.initialize(input);
@@ -694,7 +787,7 @@ describe('mobile private attachment workflow', () => {
             where: expect.objectContaining({
                 state: 'UPLOADING',
                 providerLifecycle: 'MULTIPART',
-                uploadExpiresAt: expect.objectContaining({ gt: NOW }),
+                multipartIntentExpiresAt: expect.objectContaining({ gt: NOW }),
                 cleanupLeaseToken: null,
                 AND: expect.arrayContaining([
                     expect.objectContaining({ OR: expect.arrayContaining([{ completionRequestHash: null }]) }),
@@ -812,7 +905,7 @@ describe('mobile private attachment workflow', () => {
             companyId: IDS.company,
             objectKey: `mobile-private/${'e'.repeat(64)}`,
             state: 'STAGED', providerLifecycle: 'ALLOCATING', cleanupAction: 'ABORT',
-            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', uploadExpiresAt: new Date(NOW.getTime() - 1),
+            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', multipartIntentExpiresAt: new Date(NOW.getTime() - 1),
             createdAt: NOW, cleanupAttemptCount: 0,
         }]);
         state.db.mobileAttachmentUpload.updateMany
@@ -847,7 +940,7 @@ describe('mobile private attachment workflow', () => {
             companyId: IDS.company,
             objectKey: `mobile-private/${'f'.repeat(64)}`,
             state: 'STAGED', providerLifecycle: 'ALLOCATING', cleanupAction: 'ABORT',
-            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', uploadExpiresAt: new Date(NOW.getTime() - 1),
+            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', multipartIntentExpiresAt: new Date(NOW.getTime() - 1),
             createdAt: NOW, cleanupAttemptCount: 0,
         };
         state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([row]);
@@ -1190,7 +1283,7 @@ describe('mobile private attachment workflow', () => {
             providerLifecycle: 'ALLOCATING',
             cleanupAction: 'ABORT',
             cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING',
-            uploadExpiresAt: new Date(NOW.getTime() - 1),
+            multipartIntentExpiresAt: new Date(NOW.getTime() - 1),
             createdAt: NOW,
             cleanupAttemptCount: 0,
         }]);
@@ -1321,7 +1414,7 @@ describe('mobile private attachment workflow', () => {
             state: 'STAGED',
             providerLifecycle: 'ALLOCATING',
             cleanupAction: 'ABORT',
-            uploadExpiresAt: new Date(NOW.getTime() - 1),
+            multipartIntentExpiresAt: new Date(NOW.getTime() - 1),
             createdAt: NOW,
             cleanupAttemptCount: 0,
         }]);
@@ -1368,7 +1461,7 @@ describe('mobile private attachment workflow', () => {
             companyId: IDS.company,
             objectKey: `mobile-private/${String(index).padStart(64, '0')}`,
             state: 'STAGED', providerLifecycle: 'ALLOCATING', cleanupAction: 'ABORT',
-            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', uploadExpiresAt: new Date(NOW.getTime() - 1),
+            cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING', multipartIntentExpiresAt: new Date(NOW.getTime() - 1),
             createdAt: new Date(NOW.getTime() + index), cleanupAttemptCount: 0,
             ...(index === 0 ? { cleanupLeaseExpiresAt: new Date(NOW.getTime() - 1) } : {}),
         }));
@@ -1393,7 +1486,7 @@ describe('mobile private attachment workflow', () => {
                 companyId: IDS.company,
                 cleanupAction: 'ABORT',
                 state: 'STAGED',
-                uploadExpiresAt: expect.objectContaining({ lte: NOW }),
+                multipartIntentExpiresAt: expect.objectContaining({ lte: NOW }),
                 cleanupAvailableAt: null,
             }),
             data: expect.objectContaining({ cleanupLeaseToken: expect.any(String), cleanupLeaseExpiresAt: expect.any(Date) }),
@@ -1445,7 +1538,13 @@ describe('mobile private attachment workflow', () => {
         expect(result.multipartIntent).toEqual({
             uploadId: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
             expiresAt: '2026-08-05T02:15:00.000Z',
-            parts: [{ partNumber: 1, url: expect.stringMatching(/^https:\/\/uploads\.example\.invalid\/mobile-private\/[a-f0-9]{64}\?partNumber=1$/) }],
+            parts: [{
+                partNumber: 1,
+                byteStart: 0,
+                byteEndExclusive: 128,
+                byteLength: 128,
+                url: expect.stringMatching(/^https:\/\/uploads\.example\.invalid\/mobile-private\/[a-f0-9]{64}\?partNumber=1$/),
+            }],
         });
         expect(uploadToken(result)).not.toBe('opaque-upload-id');
         expect(JSON.stringify(result)).not.toMatch(/bucket|objectKey|credentials/i);

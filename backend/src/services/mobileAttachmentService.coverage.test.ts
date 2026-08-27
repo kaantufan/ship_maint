@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type MobileAuthContext } from './mobileAuthService';
 import {
     createMobileAttachmentService,
+    MobileMultipartCompletionConflictError,
     type MobileAttachmentProviderReconciliation,
     type MobileMultipartInitialization,
     type MobileMultipartInitializationRecovery,
@@ -65,6 +66,7 @@ function initRequest(overrides: Record<string, unknown> = {}) {
         entityType: 'WorkOrder',
         entityId: ids.workOrder,
         fileName: 'engine-evidence.jpg',
+        evidenceKind: 'PHOTO',
         mimeType: 'image/jpeg',
         byteSize: 128,
         sha256: 'b'.repeat(64),
@@ -86,16 +88,21 @@ function baseRow(overrides: Partial<MobileAttachmentUpload> = {}): MobileAttachm
         entityType: 'WorkOrder',
         entityId: ids.workOrder,
         fileName: 'engine-evidence.jpg',
+        evidenceKind: 'PHOTO',
         declaredMimeType: 'image/jpeg',
         detectedMimeType: null,
         byteSize: 128n,
         declaredSha256: 'b'.repeat(64),
+        multipartPartSize: 5 * 1024 * 1024,
+        multipartPartCount: 1,
+        multipartManifestHash: 'da0e700556c11c4005f0b68f7abf997c73c30f8715fa7f1f3436302fa1f93f06',
         observedSha256: null,
         objectKey: 'mobile-private/object-key',
         clientAllocationId: ids.allocation,
         providerUploadHash: null,
         providerUploadIdCiphertext: null,
         uploadExpiresAt: future,
+        multipartIntentExpiresAt: future,
         state: 'STAGED',
         scannerStatus: 'UNAVAILABLE',
         quarantineReason: null,
@@ -729,7 +736,7 @@ describe('mobile attachment completion conflicts and cleanup', () => {
     it('aborts an expired upload before provider completion', async () => {
         const database = createDatabase();
         const initialized = await initializeHappy(database);
-        database.setRow(baseRow({ ...database.row(), uploadExpiresAt: new Date(clock.getTime() - 1) }));
+        database.setRow(baseRow({ ...database.row(), multipartIntentExpiresAt: new Date(clock.getTime() - 1) }));
         await expect(initialized.service.complete(auth(), ids.attachment, {
             attachmentId: ids.attachment,
             uploadId: initialized.result.multipartIntent!.uploadId,
@@ -800,6 +807,25 @@ describe('mobile attachment completion conflicts and cleanup', () => {
             uploadId: initialized.result.multipartIntent!.uploadId,
             parts: [{ partNumber: 1, etag: 'etag' }],
         }, { ipAddress: '127.0.0.1' })).rejects.toThrow('complete failed');
+        expect(provider.abort).toHaveBeenCalled();
+        expect(database.row()?.storageDeletedAt).toEqual(clock);
+    });
+
+    it('maps provider ETag or range tampering to a bounded 409 after fail-closed cleanup', async () => {
+        const database = createDatabase();
+        const provider = createProvider({
+            completeError: new MobileMultipartCompletionConflictError(),
+            reconciliation: 'MULTIPART',
+        });
+        const initialized = await initializeHappy(database, provider);
+        await expect(initialized.service.complete(auth(), ids.attachment, {
+            attachmentId: ids.attachment,
+            uploadId: initialized.result.multipartIntent!.uploadId,
+            parts: [{ partNumber: 1, etag: 'tampered' }],
+        }, { ipAddress: '127.0.0.1' })).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH',
+        });
         expect(provider.abort).toHaveBeenCalled();
         expect(database.row()?.storageDeletedAt).toEqual(clock);
     });

@@ -21,6 +21,12 @@ function safeEqual(left, right) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function allocationManifestHash(byteSize, partSize, partCount) {
+  return crypto.createHash('sha256').update([
+    'mobile-multipart-manifest-v2', String(byteSize), String(partSize), String(partCount),
+  ].join('\u0000')).digest('hex');
+}
+
 export function uploadCapability({ secret, runNonce, pathname, uploadId, partNumber, expiresAtSeconds }) {
   return crypto.createHmac('sha256', secret).update([
     'PUT', runNonce, pathname, uploadId, String(partNumber), String(expiresAtSeconds),
@@ -89,15 +95,24 @@ export function validateUploadRequest({ method, requestUrl, headers, config, now
   const allocation = allocationFor(config.storageRoot, uploadId);
   const expectedParts = Math.ceil(allocation.byteSize / allocation.partSize);
   const contentType = String(headers['content-type'] || '').toLowerCase();
-  if (allocation.schemaVersion !== 1 || allocation.runNonce !== config.runNonce
+  if (allocation.schemaVersion !== 2 || allocation.runNonce !== config.runNonce
       || allocation.uploadId !== uploadId || `/${allocation.objectKey}` !== url.pathname
       || allocation.expiresAt !== new Date(expiresAtSeconds * 1000).toISOString()
+      || allocation.partCount !== expectedParts
+      || allocation.manifestHash !== allocationManifestHash(allocation.byteSize, allocation.partSize, expectedParts)
       || partNumber > expectedParts || contentType !== allocation.mimeType) {
     throw Object.assign(new Error('Upload allocation does not match capability'), { statusCode: 403 });
   }
   const remaining = allocation.byteSize - ((partNumber - 1) * allocation.partSize);
-  const maximumBytes = Math.min(allocation.partSize, remaining);
-  return { uploadId, partNumber, maximumBytes };
+  const byteLength = Math.min(allocation.partSize, remaining);
+  const byteStart = (partNumber - 1) * allocation.partSize;
+  const byteEndExclusive = byteStart + byteLength;
+  const expectedContentRange = `bytes ${byteStart}-${byteEndExclusive - 1}/${allocation.byteSize}`;
+  if (String(headers['content-length'] || '') !== String(byteLength)
+      || String(headers['content-range'] || '') !== expectedContentRange) {
+    throw Object.assign(new Error('Upload byte range does not match allocation'), { statusCode: 409 });
+  }
+  return { uploadId, partNumber, byteStart, byteEndExclusive, byteLength };
 }
 
 async function receiveUpload(request, response, config) {
@@ -124,23 +139,23 @@ async function receiveUpload(request, response, config) {
     for await (const chunk of request) {
       const buffer = Buffer.from(chunk);
       bytes += buffer.byteLength;
-      if (bytes > validated.maximumBytes) {
+      if (bytes > validated.byteLength) {
         failed = true;
         break;
       }
       hash.update(buffer);
       fs.writeSync(descriptor, buffer);
     }
-    if (failed || bytes !== validated.maximumBytes) {
+    if (failed || bytes !== validated.byteLength) {
       request.destroy();
-      response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPLOAD_SIZE_MISMATCH', message: 'Disposable upload size did not match allocation' } }));
       return;
     }
     fs.fsyncSync(descriptor);
   } finally {
     fs.closeSync(descriptor);
-    if (failed || bytes !== validated.maximumBytes) {
+    if (failed || bytes !== validated.byteLength) {
       try { fs.unlinkSync(temporaryPath); } catch { /* run cleanup owns any residual */ }
     }
   }

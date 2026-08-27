@@ -578,14 +578,14 @@ describe('mobile runtime contracts', () => {
     const descriptor = {
       protocolVersion: 2, schemaVersion: 1, attachmentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       companyId: IDS.companyId, facilityId: IDS.facilityId, entityType: 'WorkOrder', entityId,
-      fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 12, sha256: SHA256,
+      fileName: 'evidence.jpg', evidenceKind: 'PHOTO', mimeType: 'image/jpeg', byteSize: 12, sha256: SHA256,
       state: MobileAttachmentState.STAGED, createdAt: TIMESTAMP,
     };
     expect(MobileAttachmentInitResponseSchema.safeParse({
       descriptor,
       multipartIntent: {
         uploadId: 'opaque-upload-id', expiresAt: '2026-08-05T10:30:00.000Z',
-        parts: [{ partNumber: 1, url: 'https://storage.neryth.test/part', headers: { 'content-type': 'image/jpeg' } }],
+        parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 12, byteLength: 12, url: 'https://storage.neryth.test/part', headers: { 'content-type': 'image/jpeg' } }],
       },
       initializationStatus: 'READY', retryable: false,
     }).success).toBe(true);
@@ -822,6 +822,7 @@ describe('mobile runtime contracts', () => {
     const baseRequest = {
       protocolVersion: 2,
       schemaVersion: 1,
+      evidenceKind: 'PHOTO',
       facilityId: IDS.facilityId,
       entityType: 'WorkOrder',
       entityId: '88888888-8888-4888-8888-888888888888',
@@ -842,6 +843,87 @@ describe('mobile runtime contracts', () => {
       clientEvidenceId: 'CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC',
       idempotencyKey: 'evidence-upload-00000001',
     }).success).toBe(false);
+
+    for (const [evidenceKind, mimeType] of [
+      ['PHOTO', 'image/jpeg'],
+      ['SIGNATURE', 'image/png'],
+      ['FILE', 'application/pdf'],
+    ] as const) {
+      expect(MobileAttachmentInitRequestSchema.safeParse({
+        ...baseRequest, evidenceKind, mimeType,
+        clientEvidenceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        idempotencyKey: 'evidence-upload-00000001',
+      }).success).toBe(true);
+    }
+    expect(MobileAttachmentInitRequestSchema.safeParse({
+      ...baseRequest, evidenceKind: 'SIGNATURE', mimeType: 'image/jpeg',
+      clientEvidenceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      idempotencyKey: 'evidence-upload-00000001',
+    }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({
+      ...baseRequest, evidenceKind: 'FILE', mimeType: 'video/mp4',
+      clientEvidenceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      idempotencyKey: 'evidence-upload-00000001',
+    }).success).toBe(false);
+  });
+
+  it('keeps the v1 attachment shape exact and validates v2 multipart ranges end to end', () => {
+    const legacyDescriptor = {
+      protocolVersion: 1, schemaVersion: 1,
+      attachmentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      companyId: IDS.companyId, facilityId: IDS.facilityId,
+      entityType: 'WorkOrder', entityId: '88888888-8888-4888-8888-888888888888',
+      fileName: 'legacy.mp4', mimeType: 'video/mp4', byteSize: 10, sha256: SHA256,
+      state: MobileAttachmentState.STAGED, createdAt: TIMESTAMP,
+    };
+    expect(MobileAttachmentDescriptorSchema.safeParse(legacyDescriptor).success).toBe(true);
+    expect(MobileAttachmentDescriptorSchema.safeParse({ ...legacyDescriptor, evidenceKind: 'FILE' }).success).toBe(false);
+    const legacyResponse = {
+      descriptor: legacyDescriptor,
+      multipartIntent: {
+        uploadId: 'legacy-upload', expiresAt: '2026-08-05T10:30:00.000Z',
+        parts: [{ partNumber: 1, url: 'https://storage.neryth.test/legacy' }],
+      },
+      initializationStatus: 'READY', retryable: false,
+    };
+    expect(MobileAttachmentInitResponseSchema.safeParse(legacyResponse).success).toBe(true);
+    expect(MobileAttachmentInitResponseSchema.safeParse({
+      ...legacyResponse,
+      descriptor: { ...legacyDescriptor, evidenceKind: 'FILE' },
+    }).success).toBe(false);
+    expect(MobileAttachmentInitResponseSchema.safeParse({
+      ...legacyResponse,
+      multipartIntent: {
+        ...legacyResponse.multipartIntent,
+        parts: [{
+          ...legacyResponse.multipartIntent.parts[0],
+          byteStart: 0, byteEndExclusive: 10, byteLength: 10,
+        }],
+      },
+    }).success).toBe(false);
+
+    const response = {
+      descriptor: { ...legacyDescriptor, protocolVersion: 2, fileName: 'proof.pdf', evidenceKind: 'FILE', mimeType: 'application/pdf', byteSize: 5_242_881 },
+      multipartIntent: {
+        uploadId: 'opaque-upload', expiresAt: '2026-08-05T10:30:00.000Z',
+        parts: [
+          { partNumber: 1, byteStart: 0, byteEndExclusive: 5_242_880, byteLength: 5_242_880, url: 'https://storage.neryth.test/one' },
+          { partNumber: 2, byteStart: 5_242_880, byteEndExclusive: 5_242_881, byteLength: 1, url: 'https://storage.neryth.test/two' },
+        ],
+      },
+      initializationStatus: 'READY', retryable: false,
+    };
+    expect(MobileAttachmentInitResponseSchema.safeParse(response).success).toBe(true);
+    for (const parts of [
+      [response.multipartIntent.parts[1], response.multipartIntent.parts[0]],
+      [response.multipartIntent.parts[0], { ...response.multipartIntent.parts[1], byteStart: 5_242_879 }],
+      [response.multipartIntent.parts[0], { ...response.multipartIntent.parts[1], byteEndExclusive: 5_242_882, byteLength: 2 }],
+      [response.multipartIntent.parts[0], response.multipartIntent.parts[0]],
+    ]) {
+      expect(MobileAttachmentInitResponseSchema.safeParse({
+        ...response, multipartIntent: { ...response.multipartIntent, parts },
+      }).success).toBe(false);
+    }
   });
 
   it('allows more than 50 entries for non-batch collections', () => {

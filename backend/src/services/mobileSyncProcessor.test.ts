@@ -77,7 +77,9 @@ function domainDb(workOrderOverrides: Record<string, unknown> = {}) {
         timeEntry: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'time-entry-id' }) },
         mobileAttachmentUpload: {
             findFirst: vi.fn().mockResolvedValue({
-                id: 'attachment-id', state: 'AVAILABLE', declaredMimeType: 'image/jpeg', declaredSha256: 'b'.repeat(64), fileName: 'proof.jpg',
+                id: 'attachment-id', state: 'AVAILABLE', evidenceKind: 'PHOTO',
+                declaredMimeType: 'image/jpeg', detectedMimeType: 'image/jpeg',
+                declaredSha256: 'b'.repeat(64), observedSha256: 'b'.repeat(64), scannerStatus: 'CLEAN', fileName: 'proof.jpg',
             }),
         },
         inventoryCommand: {
@@ -299,7 +301,7 @@ describe('mobile durable-sync processor', () => {
             ['MEASUREMENT_APPEND', { expectedVersion: 4, reading: 12, notes: 'Observed' }, {}, { payload: { readingId: 'reading-id' } }],
             ['COMMENT_APPEND', { content: 'Pump inspected' }, {}, { payload: { commentId: 'comment-id' } }],
             ['TIME_ENTRY_APPEND', { startTime: '2026-08-12T09:00:00.000Z', endTime: '2026-08-12T10:00:00.000Z' }, {}, { payload: { timeEntryId: 'time-entry-id' } }],
-            ['EVIDENCE_DESCRIPTOR_APPEND', { attachmentId: 'attachment-id', caption: 'Seal' }, {}, { payload: { attachmentId: 'attachment-id' } }],
+            ['EVIDENCE_DESCRIPTOR_APPEND', { attachmentId: 'attachment-id', evidenceKind: 'PHOTO', caption: 'Seal' }, {}, { payload: { attachmentId: 'attachment-id' } }],
         ] as const;
 
         for (const [operationType, payload, workOrderOverrides, expected] of cases) {
@@ -352,6 +354,13 @@ describe('mobile durable-sync processor', () => {
         await expect(applyMobileOperation(unavailable as never, operation('EVIDENCE_DESCRIPTOR_APPEND', {
             attachmentId: 'attachment-id',
         }) as never, actor)).rejects.toMatchObject({ state: 'QUARANTINED', code: 'MOBILE_ATTACHMENT_NOT_CLEARED' });
+
+        const kindMismatch = domainDb();
+        await expect(applyMobileOperation(kindMismatch as never, operation('EVIDENCE_DESCRIPTOR_APPEND', {
+            attachmentId: 'attachment-id', evidenceKind: 'FILE',
+        }, { batch: { protocolVersion: 2 } }) as never, actor)).rejects.toMatchObject({
+            state: 'REJECTED', code: 'MOBILE_ATTACHMENT_KIND_MISMATCH',
+        });
     });
 
     it('writes facility, assignee and redacted requester change events', async () => {

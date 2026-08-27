@@ -22,13 +22,20 @@ function storageRoot(): string {
 }
 
 function input(body = PNG) {
+    const partSize = 5 * 1024 * 1024;
+    const partCount = Math.ceil(body.byteLength / partSize);
     return {
         attachmentId: ATTACHMENT_ID,
         allocationId: ALLOCATION_ID,
         objectKey: OBJECT_KEY,
         mimeType: 'image/png',
         byteSize: body.byteLength,
-        partSize: 5 * 1024 * 1024,
+        partSize,
+        parts: Array.from({ length: partCount }, (_, index) => {
+            const byteStart = index * partSize;
+            const byteEndExclusive = Math.min(body.byteLength, byteStart + partSize);
+            return { partNumber: index + 1, byteStart, byteEndExclusive, byteLength: byteEndExclusive - byteStart };
+        }),
         signal: new AbortController().signal,
     };
 }
@@ -38,6 +45,33 @@ afterEach(() => {
 });
 
 describe('disposable mobile attachment provider', () => {
+    it('signs the exact 5 MiB+n manifest and refreshes expiry without reallocating', async () => {
+        const root = storageRoot();
+        let now = new Date('2026-08-10T00:00:00.000Z');
+        const runtime = createMobileE2eAttachmentProvider({
+            runNonce: RUN_NONCE, storageRoot: root,
+            uploadBaseUrl: 'https://neryth-e2e.local:3443/', capabilitySecret: SECRET,
+            now: () => now,
+        });
+        const body = Buffer.alloc((5 * 1024 * 1024) + 1, 1);
+        const allocationInput = input(body);
+        const initialized = await runtime.provider.initialize(allocationInput);
+        expect(initialized.parts.map((part) => part.partNumber)).toEqual([1, 2]);
+        const firstUploadId = initialized.uploadId;
+        now = new Date('2026-08-10T00:11:00.000Z');
+        const refreshed = await runtime.provider.recoverInitialization(allocationInput);
+        expect(refreshed).toMatchObject({
+            status: 'FOUND',
+            initialization: { uploadId: firstUploadId, parts: [{ partNumber: 1 }, { partNumber: 2 }] },
+        });
+        if (refreshed.status !== 'FOUND') throw new Error('Expected recovered allocation');
+        expect(refreshed.initialization.expiresAt.getTime()).toBeGreaterThan(initialized.expiresAt.getTime());
+
+        await expect(runtime.provider.recoverInitialization({
+            ...allocationInput,
+            parts: [allocationInput.parts[1], allocationInput.parts[0]],
+        })).rejects.toThrow('range manifest');
+    });
     it('recovers allocations and only returns CLEAN after exact bytes, ETag, magic and SHA checks', async () => {
         const root = storageRoot();
         const runtime = createMobileE2eAttachmentProvider({
@@ -97,7 +131,7 @@ describe('disposable mobile attachment provider', () => {
             objectKey: OBJECT_KEY,
             uploadId: initialized.uploadId,
             parts: [{ partNumber: 1, etag: '"tampered"' }],
-        })).rejects.toThrow('ETag mismatch');
+        })).rejects.toThrow('allocated manifest');
         const otherRun = createMobileE2eAttachmentProvider({
             runNonce: 'b'.repeat(32),
             storageRoot: root,
@@ -154,7 +188,7 @@ describe('disposable mobile attachment provider', () => {
                 partNumber: 1,
                 etag: `"${crypto.createHash('sha256').update(PNG).digest('hex')}"`,
             }],
-        })).rejects.toThrow('byte size mismatch');
+        })).rejects.toThrow('allocated manifest');
     });
 
     it('reconciles, aborts and deletes only its exact run-owned allocation and object', async () => {
@@ -233,11 +267,11 @@ describe('disposable mobile attachment provider', () => {
         await expect(runtime.provider.complete({
             attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
             uploadId: initialized.uploadId, parts: [], signal: new AbortController().signal,
-        })).rejects.toThrow('incomplete');
+        })).rejects.toThrow('allocated manifest');
         await expect(runtime.provider.complete({
             attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
             uploadId: initialized.uploadId, parts: [{ partNumber: 2, etag: 'x' }], signal: new AbortController().signal,
-        })).rejects.toThrow('part order');
+        })).rejects.toThrow('allocated manifest');
 
         const cancelled = new AbortController();
         cancelled.abort();

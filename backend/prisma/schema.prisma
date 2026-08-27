@@ -3083,6 +3083,12 @@ enum MobileAttachmentUploadState {
   REJECTED
 }
 
+enum MobileEvidenceKind {
+  PHOTO
+  FILE
+  SIGNATURE
+}
+
 enum MobileDeletionRequestStatus {
   PSEUDONYMIZATION_PENDING
   PROCESSING
@@ -3244,16 +3250,21 @@ model MobileAttachmentUpload {
   entityType                   String
   entityId                     String
   fileName                     String
+  evidenceKind                 MobileEvidenceKind
   declaredMimeType             String
   detectedMimeType             String?
   byteSize                     BigInt
   declaredSha256               String
+  multipartPartSize            Int
+  multipartPartCount           Int
+  multipartManifestHash        String
   observedSha256               String?
   objectKey                    String
   clientAllocationId           String                      @unique
   providerUploadHash           String?
   providerUploadIdCiphertext   String?
   uploadExpiresAt              DateTime
+  multipartIntentExpiresAt     DateTime
   state                        MobileAttachmentUploadState @default(STAGED)
   scannerStatus                String                      @default("UNAVAILABLE")
   quarantineReason             String?

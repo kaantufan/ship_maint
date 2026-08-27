@@ -77,6 +77,14 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileSyncChangesRequestSchema;
     export const MobileAttachmentInitRequestSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequestSchema;
+    export const MobileEvidenceKind:
+        typeof import('../../../shared/dist/types/mobile/index').MobileEvidenceKind;
+    export const MobileEvidenceKindSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileEvidenceKindSchema;
+    export const MobileAttachmentDescriptorSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentDescriptorSchema;
+    export const MobileAttachmentInitResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentInitResponseSchema;
     export const MobileAttachmentCompleteRequestSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequestSchema;
     export const MobileDeletionRequestCreateSchema:
@@ -139,6 +147,12 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileOperationEnvelope;
     export type MobileAttachmentInitRequest =
         import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequest;
+    export type MobileEvidenceKindValue =
+        import('../../../shared/dist/types/mobile/index').MobileEvidenceKindValue;
+    export type MobileAttachmentDescriptor =
+        import('../../../shared/dist/types/mobile/index').MobileAttachmentDescriptor;
+    export type MobileMultipartIntent =
+        import('../../../shared/dist/types/mobile/index').MobileMultipartIntent;
     export type MobileAttachmentCompleteRequest =
         import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequest;
     export type MobileDeletionRequestCurrentResponse =

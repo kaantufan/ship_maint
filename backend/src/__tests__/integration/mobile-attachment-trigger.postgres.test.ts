@@ -121,15 +121,20 @@ function actualAttachmentInsert(input: {
 INSERT INTO "mobile_attachment_uploads" (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
-  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle",
   "cleanupAction", "cleanupReason", "updatedAt"
 ) VALUES (
   '${input.id}', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   '${input.userId ?? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}', '${input.deviceId ?? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}',
   '${input.evidenceId}', '${input.idempotencyKey}', repeat('a', 64), 'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-  'evidence.jpg', 'image/jpeg', ${input.byteSize ?? 128}, repeat('b', 64), 'mobile-private/${input.id}',
-  '${input.allocationId}', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+  'evidence.jpg', 'PHOTO', 'image/jpeg', ${input.byteSize ?? 128}, repeat('b', 64),
+  5242880, CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer,
+  encode(digest('mobile-multipart-manifest-v2' || chr(0) || '${input.byteSize ?? 128}' || chr(0)
+    || '5242880' || chr(0) || CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer::text, 'sha256'), 'hex'),
+  'mobile-private/${input.id}',
+  '${input.allocationId}', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp()
 )
 ON CONFLICT DO NOTHING;
@@ -152,53 +157,68 @@ CREATE TRIGGER c_mobile_attachment_init_idempotency_guard
 BEFORE UPDATE ON attachment_probe
 FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_init_idempotency_guard();
 
+CREATE TRIGGER d_mobile_attachment_evidence_manifest_immutable_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_evidence_manifest_immutable_guard();
+
+CREATE TRIGGER e_mobile_attachment_multipart_intent_expiry_owner_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_multipart_intent_expiry_owner_guard();
+
 INSERT INTO attachment_probe (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
   "clientAllocationId", "providerUploadHash", "providerUploadIdCiphertext",
-  "uploadExpiresAt", "state", "providerLifecycle",
+  "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle",
   "scannerStatus", "cleanupAttemptCount", "createdAt", "updatedAt"
 ) VALUES
   ('provider-result', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000001', 'probe-provider-result-0001', repeat('1', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/provider-result',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/provider-result',
    'allocation-provider-result', NULL, NULL,
-   clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
   ('initialization', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000002', 'probe-initialization-0002', repeat('2', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/initialization',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/initialization',
    'allocation-initialization', NULL, NULL,
-   clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
   ('completion', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000003', 'probe-completion-0003', repeat('3', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/completion',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/completion',
    'allocation-completion', repeat('b', 64), 'ciphertext',
-   clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
+   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp());
 
 INSERT INTO attachment_probe (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
-  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle", "scannerStatus",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle", "scannerStatus",
   "cleanupAction", "cleanupReason", "cleanupAttemptedAt", "cleanupAttemptCount",
   "cleanupAvailableAt", "cleanupLeaseToken", "cleanupLeaseExpiresAt",
   "providerAbsentConfirmedAt", "storageDeletedAt", "createdAt", "updatedAt"
 ) VALUES
   ('terminal-live', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000004', 'probe-terminal-live-0004', repeat('4', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-live',
-   'allocation-terminal-live', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/terminal-live',
+   'allocation-terminal-live', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-live-token', clock_timestamp() + interval '5 minutes',
    clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp()),
   ('terminal-expired', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000005', 'probe-terminal-expired-0005', repeat('5', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-expired',
-   'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/terminal-expired',
+   'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-expired-token', clock_timestamp() - interval '5 minutes',
    clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp());
@@ -236,6 +256,48 @@ BEGIN
     IF position('client evidence identity is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
   END;
 END $probe$;
+
+-- Evidence semantics and every range-manifest identity field are immutable.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "evidenceKind" = 'FILE' WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected immutable evidence manifest rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('evidence manifest is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE attachment_probe SET "multipartPartSize" = 1 WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected immutable range manifest rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('evidence manifest is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- Presigned intent expiry is mutable only while the exact initialization
+-- owner holds its live lease; an unowned extension is rejected at the DB edge.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe
+    SET "multipartIntentExpiresAt" = clock_timestamp() + interval '30 minutes'
+    WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected unowned intent expiry rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('intent expiry requires a live initialization owner' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+UPDATE attachment_probe
+SET "initializationLeaseToken" = 'intent-owner',
+    "initializationLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'provider-result';
+UPDATE attachment_probe
+SET "multipartIntentExpiresAt" = clock_timestamp() + interval '30 minutes'
+WHERE "id" = 'provider-result';
+UPDATE attachment_probe
+SET "initializationLeaseToken" = NULL, "initializationLeaseExpiresAt" = NULL
+WHERE "id" = 'provider-result';
 
 -- A single live initialization owner fences provider allocation and cannot be
 -- preempted by a concurrent duplicate.
@@ -609,8 +671,9 @@ ${sleep ? 'SELECT pg_sleep(0.15);' : ''}
 INSERT INTO "mobile_attachment_uploads" (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
-  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle",
   "cleanupAction", "cleanupReason", "updatedAt"
 )
 SELECT
@@ -618,9 +681,11 @@ SELECT
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   '${userId}', '${deviceId}',
   '40000000-0000-4000-8000-00000000000${suffix}', 'quota-concurrent-reservation-000${suffix}', repeat('c', 64),
-  'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'quota.jpg', 'image/jpeg', 100,
-  repeat('d', 64), 'mobile-private/quota-${suffix}', 'allocation-quota-${suffix}',
-  clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+  'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'quota.jpg', 'PHOTO', 'image/jpeg', 100,
+  repeat('d', 64), 5242880, 1,
+  encode(digest('mobile-multipart-manifest-v2' || chr(0) || '100' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'),
+  'mobile-private/quota-${suffix}', 'allocation-quota-${suffix}',
+  clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp()
 WHERE (
   SELECT COALESCE(sum("byteSize"), 0) + 100

@@ -228,6 +228,7 @@ describe('mobile Task 4 request contracts', () => {
       entityType: 'workOrder',
       entityId: IDS.entityId,
       fileName: 'evidence.jpg',
+      evidenceKind: 'PHOTO',
       mimeType: 'image/jpeg',
       byteSize: 4_194_304,
       sha256: SHA256,
@@ -244,6 +245,7 @@ describe('mobile Task 4 request contracts', () => {
       protocolVersion: 1,
       clientEvidenceId: undefined,
       idempotencyKey: undefined,
+      evidenceKind: undefined,
     }).success).toBe(true);
 
     const completeRequest = {

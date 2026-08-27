@@ -119,11 +119,17 @@ function realtime(accessToken, expectSuccess) {
   });
 }
 
-async function putPart(urlValue, bytes, headers) {
+async function putPart(part, bytes, headers) {
+  const urlValue = part.url;
   const url = new URL(urlValue);
   if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== hostname || Number(url.port) !== port) throw new Error('Upload intent escaped disposable gateway');
   return new Promise((resolve, reject) => {
-    const requestHeaders = { host: `${hostname}:${port}`, 'content-length': String(bytes.byteLength), ...headers };
+    const requestHeaders = {
+      host: `${hostname}:${port}`,
+      'content-length': String(part.byteLength),
+      'content-range': `bytes ${part.byteStart}-${part.byteEndExclusive - 1}/${bytes.byteLength}`,
+      ...headers,
+    };
     const req = https.request({
       hostname: '127.0.0.1', port, servername: hostname, ca, method: 'PUT', path: `${url.pathname}${url.search}`,
       headers: requestHeaders, rejectUnauthorized: true,
@@ -138,7 +144,7 @@ async function putPart(urlValue, bytes, headers) {
     });
     req.setTimeout(15_000, () => req.destroy(new Error('Multipart upload timed out')));
     req.on('error', reject);
-    req.end(bytes);
+    req.end(bytes.subarray(part.byteStart, part.byteEndExclusive));
   });
 }
 
@@ -261,7 +267,8 @@ async function main() {
     facilityId,
     entityType: 'WorkOrder',
     entityId: manifest.fixture.workOrderId,
-    fileName: 'disposable-evidence.png',
+    fileName: 'disposable-signature.png',
+    evidenceKind: 'SIGNATURE',
     mimeType: 'image/png',
     byteSize: evidence.byteLength,
     sha256,
@@ -270,7 +277,7 @@ async function main() {
     throw new Error('Attachment init did not return one ready multipart intent');
   }
   const part = init.body.multipartIntent.parts[0];
-  const etag = await putPart(part.url, evidence, part.headers || {});
+  const etag = await putPart(part, evidence, part.headers || {});
   const completed = await request('POST', `/api/v1/mobile/attachments/${init.body.descriptor.attachmentId}/complete`, {
     attachmentId: init.body.descriptor.attachmentId,
     uploadId: init.body.multipartIntent.uploadId,

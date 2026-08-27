@@ -455,9 +455,17 @@ async function applyTimeEntry(tx: TenantPrismaClient, operation: MobileSyncOpera
 }
 
 async function applyEvidence(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
-    const payload = exactPayload(operation.payload, ['attachmentId', 'caption']);
+    const payload = exactPayload(operation.payload, ['attachmentId', 'caption', 'evidenceKind']);
     const workOrder = await loadWorkOrder(tx, operation, actor);
     const attachmentId = boundedString(payload.attachmentId, 'attachmentId', 512)!;
+    const protocolVersion = (operation as MobileSyncOperation & { batch?: { protocolVersion?: number } }).batch?.protocolVersion;
+    const suppliedKind = payload.evidenceKind === undefined
+        ? null
+        : boundedString(payload.evidenceKind, 'evidenceKind', 32)!;
+    if (protocolVersion !== undefined && protocolVersion >= 2
+        && !['PHOTO', 'FILE', 'SIGNATURE'].includes(suppliedKind ?? '')) {
+        fail('REJECTED', 'MOBILE_OPERATION_PAYLOAD_INVALID', 'Protocol v2 evidence requires a typed evidence kind');
+    }
     const attachment = await tx.mobileAttachmentUpload.findFirst({
         where: {
             id: attachmentId,
@@ -465,15 +473,42 @@ async function applyEvidence(tx: TenantPrismaClient, operation: MobileSyncOperat
             userId: actor.id,
             entityType: 'WorkOrder',
             entityId: workOrder.id,
+            storageDeletedAt: null,
         },
-        select: { id: true, state: true, declaredMimeType: true, declaredSha256: true, fileName: true },
+        select: {
+            id: true,
+            state: true,
+            evidenceKind: true,
+            declaredMimeType: true,
+            detectedMimeType: true,
+            declaredSha256: true,
+            observedSha256: true,
+            scannerStatus: true,
+            fileName: true,
+        },
     });
     if (!attachment) fail('REJECTED', 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment was not found in the authorized facility');
     if (attachment.state !== 'AVAILABLE') {
         fail('QUARANTINED', 'MOBILE_ATTACHMENT_NOT_CLEARED', 'Attachment is not available until verification and malware scanning complete');
     }
+    if (attachment.scannerStatus !== 'CLEAN'
+        || attachment.detectedMimeType !== attachment.declaredMimeType
+        || attachment.observedSha256 !== attachment.declaredSha256) {
+        fail('QUARANTINED', 'MOBILE_ATTACHMENT_NOT_CLEARED', 'Attachment verification evidence is incomplete');
+    }
+    if (suppliedKind !== null && suppliedKind !== attachment.evidenceKind) {
+        fail('REJECTED', 'MOBILE_ATTACHMENT_KIND_MISMATCH', 'Evidence kind does not match the verified attachment');
+    }
+    const currentMimeByKind: Record<string, string> = {
+        PHOTO: 'image/jpeg', FILE: 'application/pdf', SIGNATURE: 'image/png',
+    };
+    if (protocolVersion !== undefined && protocolVersion >= 2
+        && currentMimeByKind[attachment.evidenceKind] !== attachment.declaredMimeType) {
+        fail('REJECTED', 'MOBILE_ATTACHMENT_KIND_MISMATCH', 'Evidence media does not match the current typed evidence contract');
+    }
     const descriptor = {
         attachmentId: attachment.id,
+        ...(suppliedKind !== null ? { evidenceKind: attachment.evidenceKind } : {}),
         mimeType: attachment.declaredMimeType,
         sha256: attachment.declaredSha256,
         fileName: attachment.fileName,

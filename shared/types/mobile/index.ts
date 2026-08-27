@@ -760,6 +760,49 @@ export enum MobileAttachmentState {
   REJECTED = 'REJECTED',
 }
 
+export enum MobileEvidenceKind {
+  PHOTO = 'PHOTO',
+  FILE = 'FILE',
+  SIGNATURE = 'SIGNATURE',
+}
+
+export const MobileEvidenceKindSchema = z.nativeEnum(MobileEvidenceKind);
+
+const MOBILE_V2_EVIDENCE_MIME_TYPES: Readonly<Record<MobileEvidenceKind, string>> = Object.freeze({
+  [MobileEvidenceKind.PHOTO]: 'image/jpeg',
+  [MobileEvidenceKind.FILE]: 'application/pdf',
+  [MobileEvidenceKind.SIGNATURE]: 'image/png',
+});
+
+function addEvidenceKindIssues(
+  value: { protocolVersion: number; evidenceKind?: MobileEvidenceKind; mimeType: string },
+  context: z.RefinementCtx,
+): void {
+  if (value.protocolVersion >= 2) {
+    if (!value.evidenceKind) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['evidenceKind'],
+        message: 'Protocol v2 requires an evidence kind',
+      });
+      return;
+    }
+    if (MOBILE_V2_EVIDENCE_MIME_TYPES[value.evidenceKind] !== value.mimeType) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mimeType'],
+        message: 'Evidence MIME type does not match its kind',
+      });
+    }
+  } else if (value.evidenceKind !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['evidenceKind'],
+      message: 'Protocol v1 preserves the legacy attachment shape',
+    });
+  }
+}
+
 export const MobileAttachmentInitRequestSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
@@ -769,10 +812,12 @@ export const MobileAttachmentInitRequestSchema = z.object({
   entityType: NonEmptyStringSchema.max(128),
   entityId: UUIDSchema,
   fileName: NonEmptyStringSchema.max(255),
+  evidenceKind: MobileEvidenceKindSchema.optional(),
   mimeType: MimeTypeSchema,
   byteSize: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sha256: SHA256Schema,
 }).strict().superRefine((request, context) => {
+  addEvidenceKindIssues(request, context);
   if (request.protocolVersion >= 2) {
     if (!request.clientEvidenceId) {
       context.addIssue({
@@ -830,22 +875,71 @@ export const MobileAttachmentDescriptorSchema = z.object({
   entityType: NonEmptyStringSchema.max(128),
   entityId: UUIDSchema,
   fileName: NonEmptyStringSchema.max(255),
+  evidenceKind: MobileEvidenceKindSchema.optional(),
   mimeType: MimeTypeSchema,
   byteSize: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sha256: SHA256Schema,
   state: z.nativeEnum(MobileAttachmentState),
   createdAt: IsoTimestampSchema,
-}).strict();
+}).strict().superRefine(addEvidenceKindIssues);
+
+const MobileMultipartIntentPartSchema = z.object({
+  partNumber: z.number().int().min(1).max(10_000),
+  byteStart: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  byteEndExclusive: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  byteLength: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  url: z.string().url().refine((value) => value.startsWith('https://')),
+  headers: z.record(z.string(), z.string()).optional(),
+}).strict().superRefine((part, context) => {
+  const rangeValues = [part.byteStart, part.byteEndExclusive, part.byteLength];
+  const present = rangeValues.filter((value) => value !== undefined).length;
+  if (present !== 0 && present !== rangeValues.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Multipart range fields must be supplied together' });
+  }
+  if (present === rangeValues.length
+    && part.byteEndExclusive! - part.byteStart! !== part.byteLength) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['byteLength'],
+      message: 'Multipart byte length must equal its exclusive range',
+    });
+  }
+});
 
 export const MobileMultipartIntentSchema = z.object({
   uploadId: z.string().min(1).max(4_096),
   expiresAt: z.string().datetime({ offset: true }),
-  parts: z.array(z.object({
-    partNumber: z.number().int().min(1).max(10_000),
-    url: z.string().url().refine((value) => value.startsWith('https://')),
-    headers: z.record(z.string(), z.string()).optional(),
-  }).strict()).min(1).max(10_000),
-}).strict();
+  parts: z.array(MobileMultipartIntentPartSchema).min(1).max(10_000),
+}).strict().superRefine((intent, context) => {
+  const hasRanges = intent.parts[0]?.byteStart !== undefined;
+  for (let index = 0; index < intent.parts.length; index += 1) {
+    const part = intent.parts[index];
+    if (part.partNumber !== index + 1) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['parts', index, 'partNumber'],
+        message: 'Multipart parts must be ordered and contiguous from part one',
+      });
+    }
+    if ((part.byteStart !== undefined) !== hasRanges) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['parts', index],
+        message: 'Multipart range manifest must be consistently present',
+      });
+    }
+    if (hasRanges) {
+      const expectedStart = index === 0 ? 0 : intent.parts[index - 1].byteEndExclusive;
+      if (part.byteStart !== expectedStart) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['parts', index, 'byteStart'],
+          message: 'Multipart byte ranges must be contiguous from zero',
+        });
+      }
+    }
+  }
+});
 
 export const MobileAttachmentInitResponseSchema = z.object({
   descriptor: MobileAttachmentDescriptorSchema,
@@ -853,7 +947,35 @@ export const MobileAttachmentInitResponseSchema = z.object({
   initializationStatus: z.enum(['READY', 'PENDING', 'TERMINAL']),
   retryable: z.boolean(),
   retryAfterSeconds: z.number().int().positive().optional(),
-}).strict();
+}).strict().superRefine((response, context) => {
+  const parts = response.multipartIntent?.parts;
+  if (!parts) return;
+  if (response.descriptor.protocolVersion >= 2) {
+    if (parts.some((part) => part.byteStart === undefined
+      || part.byteEndExclusive === undefined || part.byteLength === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['multipartIntent', 'parts'],
+        message: 'Protocol v2 requires an exact multipart byte-range manifest',
+      });
+      return;
+    }
+    if (parts[parts.length - 1].byteEndExclusive !== response.descriptor.byteSize) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['multipartIntent', 'parts', parts.length - 1, 'byteEndExclusive'],
+        message: 'Multipart range manifest must cover the declared attachment size',
+      });
+    }
+  } else if (parts.some((part) => part.byteStart !== undefined
+    || part.byteEndExclusive !== undefined || part.byteLength !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['multipartIntent', 'parts'],
+      message: 'Protocol v1 preserves the legacy multipart intent shape',
+    });
+  }
+});
 
 export const MobileAttachmentScannerStatusSchema = z.enum([
   'NOT_RUN',
@@ -1375,6 +1497,7 @@ export type MobileOperationResult = z.infer<typeof MobileOperationResultSchema>;
 export type MobileSyncBatchReceiptResponse = z.infer<typeof MobileSyncBatchReceiptResponseSchema>;
 export type MobileChangeEvent = z.infer<typeof MobileChangeEventSchema>;
 export type MobileChangePage = z.infer<typeof MobileChangePageSchema>;
+export type MobileEvidenceKindValue = z.infer<typeof MobileEvidenceKindSchema>;
 export type MobileAttachmentInitRequest = z.infer<typeof MobileAttachmentInitRequestSchema>;
 export type MobileAttachmentCompleteRequest = z.infer<typeof MobileAttachmentCompleteRequestSchema>;
 export type MobileAttachmentDescriptor = z.infer<typeof MobileAttachmentDescriptorSchema>;
