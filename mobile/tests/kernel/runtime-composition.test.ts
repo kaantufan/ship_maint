@@ -31,6 +31,9 @@ jest.mock('@/evidence', () => {
   const actual = jest.requireActual('@/evidence');
   return {
     ...actual,
+    captureOwnedSignaturePng: jest.fn(actual.captureOwnedSignaturePng),
+    pickOwnedPdfDocument: jest.fn(actual.pickOwnedPdfDocument),
+    protectOwnedEvidence: jest.fn(actual.protectOwnedEvidence),
     readProtectedEvidence: jest.fn(),
     uploadSanitizedEvidence: jest.fn(),
   };
@@ -5573,6 +5576,80 @@ describe('production mobile runtime cold start', () => {
     expect(settled).toBe(true);
     expect(runtime.getSnapshot().selectedWorkLocalId).toBeNull();
   });
+
+  it.each(['document', 'signature'] as const)(
+    'keeps a deferred %s capture/protection flight inside logout quiescence',
+    async (kind) => {
+      const database = new RuntimeEvidenceDatabase();
+      const draft = pendingEvidenceDraft();
+      const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+      const vault = armEvidenceRuntime(runtime, database, draft);
+      const clearQueryScope = jest.fn(async () => undefined);
+      let sessionGeneration = 1;
+      let serverLogoutStarted!: () => void;
+      const serverStarted = new Promise<void>((resolve) => { serverLogoutStarted = resolve; });
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        api: { logout: jest.fn(async () => { serverLogoutStarted(); }) },
+        session: {
+          currentAccountAccess: () => fullAccess,
+          currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+          captureGeneration: () => sessionGeneration,
+          isGenerationCurrent: (generation: number) => generation === sessionGeneration,
+          logoutIfGeneration: jest.fn(async (generation: number) => {
+            if (generation !== sessionGeneration) return false;
+            sessionGeneration += 1;
+            return true;
+          }),
+        },
+      });
+      runtime.registerQueryScopeCleaner(clearQueryScope);
+
+      let captureStarted!: () => void;
+      let releaseCapture!: () => void;
+      const started = new Promise<void>((resolve) => { captureStarted = resolve; });
+      const released = new Promise<void>((resolve) => { releaseCapture = resolve; });
+      jest.mocked(evidenceRuntime.pickOwnedPdfDocument).mockImplementation(async () => {
+        captureStarted();
+        await released;
+        return {
+          ownedUri: '/owned/manual.pdf',
+          mimeType: 'application/pdf',
+          displayName: 'manual.pdf',
+          byteSize: 64,
+          sha256: 'a'.repeat(64),
+          metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM',
+        };
+      });
+      jest.mocked(evidenceRuntime.captureOwnedSignaturePng).mockImplementation(async () => {
+        captureStarted();
+        await released;
+        return '/owned/signature.png';
+      });
+      jest.mocked(evidenceRuntime.protectOwnedEvidence).mockImplementation(async (input) => {
+        if (!input.isRuntimeCurrent?.()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        throw new Error('TEST_EXPECTED_STALE_PROTECTION');
+      });
+
+      const protection = kind === 'document'
+        ? runtime.protectDocument(draft.workOrderId, draft.facilityId)
+        : runtime.protectSignature({} as never, draft.workOrderId, draft.facilityId);
+      await started;
+      const logout = runtime.logout();
+      await serverStarted;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      expect(vault.lock).not.toHaveBeenCalled();
+      expect(clearQueryScope).not.toHaveBeenCalled();
+
+      releaseCapture();
+      await expect(protection).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      await logout;
+      expect(vault.lock).toHaveBeenCalledTimes(1);
+      expect(clearQueryScope).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+      jest.resetAllMocks();
+    },
+  );
 
   it('contains a superseded selection CAS conflict so late A cannot reject or publish over B', async () => {
     const database = new RuntimeEvidenceDatabase();

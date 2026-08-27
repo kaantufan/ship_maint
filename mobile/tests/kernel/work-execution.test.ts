@@ -1,7 +1,9 @@
 import type { SqlDatabase } from '@/db/types';
 import {
   advanceQueuedWorkForSync,
+  MAX_WORK_SUBMISSION_OPERATION_IDS,
   pauseOrResumeDraft,
+  persistWorkDraft,
   queueWorkDraftOffline,
   readWorkReceiptState,
   restoreWorkDraft,
@@ -16,6 +18,7 @@ import { TrustedClock } from '@/sync/trustedClock';
 
 class WorkDatabase implements SqlDatabase {
   runs: { sql: string; params: any[] }[] = [];
+  evidenceReads: { sql: string; params: any[] }[] = [];
   storedPayload: string | null = null;
   receipt: { state: string; change_state: string | null } | null = null;
   committed = false;
@@ -71,6 +74,7 @@ class WorkDatabase implements SqlDatabase {
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {
     if (sql.includes('FROM evidence_metadata')) {
+      this.evidenceReads.push({ sql, params });
       return (this.durableEvidenceByLocalId.get(params.at(-1)) ?? this.durableEvidence) as T;
     }
     if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
@@ -503,6 +507,81 @@ describe('P0 work execution adapter', () => {
     expect(current.submissionBatchIds).toHaveLength(12);
     expect(database.operationRows).toHaveLength(504);
     expect([...database.stages.values()].every(({ state }) => state === 'APPLIED')).toBe(true);
+  });
+
+  it('accepts the derived 516-operation maximum across persist and relaunch but rejects 517', async () => {
+    expect(MAX_WORK_SUBMISSION_OPERATION_IDS).toBe(516);
+    const uuid = (index: number) => `20000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
+    const largeWork: CachedAssignedWork = {
+      ...work,
+      checklistItems: Array.from({ length: 500 }, (_, index) => ({
+        id: uuid(index + 1), description: `Maximum checklist ${index + 1}`, expectedCompleted: false,
+      })),
+    };
+    const started = startDraft(largeWork, '2026-08-05T00:00:00.000Z');
+    if (!started.meter) throw new Error('TEST_FIXTURE_METER_MISSING');
+    const evidenceItems = Array.from({ length: 10 }, (_, index) => {
+      const evidenceLocalId = uuid(600 + index);
+      return {
+        ...evidence,
+        localId: evidenceLocalId,
+        clientEvidenceId: evidenceLocalId,
+        idempotencyKey: evidenceLocalId,
+        opaqueFileName: `${evidenceLocalId}.bin`,
+      };
+    });
+    const maximumDraft: WorkExecutionDraft = {
+      ...started,
+      checklist: started.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: { ...started.meter, value: '901.5' },
+      captureTimeEntry: true,
+      elapsedSeconds: 30,
+      comment: 'Maximum operation envelope',
+      inventoryConsumptions: [{
+        inventoryItemId: uuid(700), name: 'Seal kit', quantity: '1', expectedVersion: 1,
+      }],
+      evidenceItems,
+    };
+    const database = new WorkDatabase();
+    let nextOperationId = 2_000;
+    const queued = await queueWorkDraftOffline(
+      database,
+      maximumDraft,
+      new Date('2026-08-05T00:02:00.000Z'),
+      () => uuid(nextOperationId++),
+    );
+    expect(queued.submissionOperationIds).toHaveLength(516);
+    await expect(restoreWorkDraft({ database, ...ids })).resolves.toMatchObject({
+      submissionOperationIds: queued.submissionOperationIds,
+    });
+
+    await persistWorkDraft(database, {
+      ...queued,
+      submissionOperationIds: [...queued.submissionOperationIds!, uuid(9_999)],
+      updatedAt: '2026-08-05T00:03:00.000Z',
+    });
+    await expect(restoreWorkDraft({ database, ...ids })).resolves.toBeNull();
+  });
+
+  it('rejects a durable attachment whose parsed or indexed authorization epoch differs from the draft', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    database.durableEvidence = {
+      ...database.durableEvidence!,
+      payload_json: JSON.stringify({
+        ...ids,
+        authzVersion: ids.authzVersion + 1,
+        attachmentReceipt: {
+          attachmentId: ids.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+        },
+      }),
+    };
+
+    await expect(sealQueuedWorkForSync(context(database), pending, availableAttachment))
+      .rejects.toThrow('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+    expect(database.evidenceReads.at(-1)?.sql).toMatch(/json_type\(payload_json,'\$\.authzVersion'\)='integer'/);
+    expect(database.evidenceReads.at(-1)?.sql).toMatch(/json_extract\(payload_json,'\$\.authzVersion'\)/);
+    expect(database.evidenceReads.at(-1)?.params).toContain(ids.authzVersion);
   });
 
   it('creates a new immutable operation set for conflict correction', async () => {

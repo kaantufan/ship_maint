@@ -1,7 +1,10 @@
 import { MOBILE_MAX_PAYLOAD_BYTES } from '@neryth/shared/mobile';
 import { z } from 'zod';
 import type { SqlDatabase } from '@/db/types';
+import { MAX_EVIDENCE_ITEMS } from '@/evidence';
 import {
+  MAX_WORK_CHECKLIST_ITEMS,
+  MAX_WORK_SUBMISSION_OPERATION_IDS,
   workDraftEvidenceItems,
   type CachedAssignedWork,
   type WorkExecutionDraft,
@@ -74,7 +77,7 @@ const WorkExecutionDraftSchema = z.object({
   assetName: z.string().min(1).max(500),
   checklist: z.array(ChecklistItemSchema.extend({
     answer: z.enum(['YES', 'NO']).nullable(),
-  }).strict()).max(500),
+  }).strict()).max(MAX_WORK_CHECKLIST_ITEMS),
   meter: z.object({
     partId: UuidSchema,
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
@@ -88,7 +91,7 @@ const WorkExecutionDraftSchema = z.object({
     quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/),
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
   }).strict()).max(50).default([]),
-  evidenceItems: z.array(EvidenceRecordSchema).max(10).default([]),
+  evidenceItems: z.array(EvidenceRecordSchema).max(MAX_EVIDENCE_ITEMS).default([]),
   evidence: EvidenceRecordSchema.nullable().optional(),
   startedAt: TimestampSchema.nullable(),
   activeSegmentStartedAt: TimestampSchema.nullable(),
@@ -96,7 +99,7 @@ const WorkExecutionDraftSchema = z.object({
   elapsedSeconds: z.number().int().nonnegative(),
   status: z.enum(['LOCAL_DRAFT', 'PENDING_EVIDENCE', 'QUEUED', 'SYNCING', 'ACCEPTED', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
   batchId: UuidSchema.nullable(),
-  submissionOperationIds: z.array(UuidSchema).min(1).max(507).nullable(),
+  submissionOperationIds: z.array(UuidSchema).min(1).max(MAX_WORK_SUBMISSION_OPERATION_IDS).nullable(),
   submissionBatchIds: z.array(UuidSchema).max(502).nullable(),
   submissionStage: z.number().int().min(0).max(501).nullable(),
   remoteAttachmentId: UuidSchema.nullable(),

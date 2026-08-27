@@ -75,3 +75,43 @@ test('signature upload material is canonical PNG, never SVG or raw strokes', () 
   assert.match(png, /IEND/);
   assert.doesNotMatch(`${signature}\n${png}`, /upload.*stroke|upload.*svg|image\/svg\+xml/i);
 });
+
+test('document and signature ownership flights participate in bounded logout quiescence', () => {
+  const composition = read('src/runtime/composition.ts');
+  const captureStart = composition.indexOf('async protectDocument(');
+  const captureEnd = composition.indexOf('private isRuntimeGenerationCurrent(', captureStart);
+  const captureLifecycle = composition.slice(captureStart, captureEnd);
+  const logoutStart = composition.indexOf('private async settleLogoutFlights()');
+  const logoutEnd = composition.indexOf('private async quiesceLogoutFlights()', logoutStart);
+  const logoutLifecycle = composition.slice(logoutStart, logoutEnd);
+
+  assert.match(composition, /private readonly evidenceCaptureFlights = new Set<Promise<unknown>>\(\)/);
+  assert.match(captureLifecycle, /protectDocument[\s\S]*trackEvidenceCaptureFlight/);
+  assert.match(captureLifecycle, /protectSignature[\s\S]*trackEvidenceCaptureFlight/);
+  assert.match(composition, /trackEvidenceCaptureFlight<T>[\s\S]*\.finally\(\(\) => \{[\s\S]*evidenceCaptureFlights\.delete/);
+  assert.match(logoutLifecycle, /\.\.\.this\.evidenceCaptureFlights/);
+});
+
+test('work submission envelope derives one exact operation ceiling and validates durable authz twice', () => {
+  const types = read('src/features/work-execution/types.ts');
+  const repository = read('src/features/work-execution/repository.ts');
+  const coordinator = read('src/features/work-execution/coordinator.ts');
+
+  assert.match(types, /MAX_WORK_SUBMISSION_OPERATION_IDS = MAX_WORK_CHECKLIST_ITEMS[\s\S]*\+ MAX_EVIDENCE_ITEMS[\s\S]*\+ MAX_WORK_OPTIONAL_FINAL_OPERATIONS[\s\S]*\+ 2/);
+  assert.match(repository, /submissionOperationIds: z\.array\(UuidSchema\)\.min\(1\)\.max\(MAX_WORK_SUBMISSION_OPERATION_IDS\)/);
+  assert.match(coordinator, /json_type\(payload_json,'\$\.authzVersion'\)='integer'[\s\S]*json_extract\(payload_json,'\$\.authzVersion'\)=\?/);
+  assert.match(coordinator, /payload\.authzVersion === draft\.authzVersion/);
+});
+
+test('evidence draft mutations are scope-checked, serialized, capped, and persist before discard', () => {
+  const runner = read('src/components/WorkExecutionRunner.tsx');
+  const removeStart = runner.indexOf('const removeProtectedEvidence =');
+  const removeEnd = runner.indexOf('const begin =', removeStart);
+  const removeLifecycle = runner.slice(removeStart, removeEnd);
+
+  assert.match(runner, /evidenceMutationTail/);
+  assert.match(runner, /evidenceMatchesDraft\(protectedEvidence!, current\)/);
+  assert.match(runner, /currentEvidence\.length >= MAX_EVIDENCE_ITEMS/);
+  assert.match(removeLifecycle, /await updateDraft\(next, current\)[\s\S]*await onDiscardEvidence\(removed\)/);
+  assert.match(runner, /workExecution\.evidence\.removeNamed/);
+});

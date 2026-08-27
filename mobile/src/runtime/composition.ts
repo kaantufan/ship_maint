@@ -431,6 +431,7 @@ export class ProductionMobileRuntime {
   private foreground = true;
   private uploadFlights = new Map<string, Promise<void>>();
   private receiptFlights = new Map<string, Promise<void>>();
+  private readonly evidenceCaptureFlights = new Set<Promise<unknown>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private loginDeviceId: string | null = null;
   private queryScopeCleaner: () => Promise<void> | void = () => undefined;
@@ -2975,35 +2976,37 @@ export class ProductionMobileRuntime {
   }
 
   async protectDocument(workOrderId: string, facilityId: string): Promise<EvidenceRecord | null> {
-    if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
-    const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
-      companyId: this.bootstrap.principal.companyId,
-      principalId: this.bootstrap.principal.principalId,
-      facilityId,
-    });
-    const document = await pickOwnedPdfDocument();
-    if (!document) return null;
-    const record = await protectOwnedEvidence({
-      database: vault.database,
-      files: nativeEvidenceFiles,
-      keys: this.evidenceKeys,
-      crypto: nativeEvidenceCrypto,
-      sourceUri: document.ownedUri,
-      kind: 'FILE',
-      mimeType: document.mimeType,
-      displayName: document.displayName,
-      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
-        && this.snapshot.writeAuthority === 'FULL',
-      scope: {
-        companyId: bootstrap.principal.companyId,
-        principalId: bootstrap.principal.principalId,
-        authzVersion: bootstrap.principal.authzVersion,
+    return this.trackEvidenceCaptureFlight(async () => {
+      if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+      const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
+        companyId: this.bootstrap.principal.companyId,
+        principalId: this.bootstrap.principal.principalId,
         facilityId,
-        workOrderId,
-      },
+      });
+      const document = await pickOwnedPdfDocument();
+      if (!document) return null;
+      const record = await protectOwnedEvidence({
+        database: vault.database,
+        files: nativeEvidenceFiles,
+        keys: this.evidenceKeys,
+        crypto: nativeEvidenceCrypto,
+        sourceUri: document.ownedUri,
+        kind: 'FILE',
+        mimeType: document.mimeType,
+        displayName: document.displayName,
+        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          && this.snapshot.writeAuthority === 'FULL',
+        scope: {
+          companyId: bootstrap.principal.companyId,
+          principalId: bootstrap.principal.principalId,
+          authzVersion: bootstrap.principal.authzVersion,
+          facilityId,
+          workOrderId,
+        },
+      });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      return record;
     });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-    return record;
   }
 
   async protectSignature(
@@ -3011,34 +3014,45 @@ export class ProductionMobileRuntime {
     workOrderId: string,
     facilityId: string,
   ): Promise<EvidenceRecord> {
-    if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
-    const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
-      companyId: this.bootstrap.principal.companyId,
-      principalId: this.bootstrap.principal.principalId,
-      facilityId,
-    });
-    const sourceUri = await captureOwnedSignaturePng(target);
-    const record = await protectOwnedEvidence({
-      database: vault.database,
-      files: nativeEvidenceFiles,
-      keys: this.evidenceKeys,
-      crypto: nativeEvidenceCrypto,
-      sourceUri,
-      kind: 'SIGNATURE',
-      mimeType: 'image/png',
-      displayName: 'signature.png',
-      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
-        && this.snapshot.writeAuthority === 'FULL',
-      scope: {
-        companyId: bootstrap.principal.companyId,
-        principalId: bootstrap.principal.principalId,
-        authzVersion: bootstrap.principal.authzVersion,
+    return this.trackEvidenceCaptureFlight(async () => {
+      if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+      const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
+        companyId: this.bootstrap.principal.companyId,
+        principalId: this.bootstrap.principal.principalId,
         facilityId,
-        workOrderId,
-      },
+      });
+      const sourceUri = await captureOwnedSignaturePng(target);
+      const record = await protectOwnedEvidence({
+        database: vault.database,
+        files: nativeEvidenceFiles,
+        keys: this.evidenceKeys,
+        crypto: nativeEvidenceCrypto,
+        sourceUri,
+        kind: 'SIGNATURE',
+        mimeType: 'image/png',
+        displayName: 'signature.png',
+        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          && this.snapshot.writeAuthority === 'FULL',
+        scope: {
+          companyId: bootstrap.principal.companyId,
+          principalId: bootstrap.principal.principalId,
+          authzVersion: bootstrap.principal.authzVersion,
+          facilityId,
+          workOrderId,
+        },
+      });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      return record;
     });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-    return record;
+  }
+
+  private trackEvidenceCaptureFlight<T>(operation: () => Promise<T>): Promise<T> {
+    let tracked!: Promise<T>;
+    tracked = Promise.resolve().then(operation).finally(() => {
+      this.evidenceCaptureFlights.delete(tracked);
+    });
+    this.evidenceCaptureFlights.add(tracked);
+    return tracked;
   }
 
   async discardEvidence(record: EvidenceRecord): Promise<void> {
@@ -3442,6 +3456,7 @@ export class ProductionMobileRuntime {
         ...this.uploadFlights.values(),
         ...this.receiptFlights.values(),
         ...this.workSelectionFlights.values(),
+        ...this.evidenceCaptureFlights,
       ];
       flights.push(...this.authorityFlights);
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);

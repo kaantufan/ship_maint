@@ -29,6 +29,24 @@ const evidence: EvidenceRecord = {
   plaintextByteSize: 100, ciphertextByteSize: 128, state: 'READY', createdAt: '2026-08-05T00:00:00.000Z',
 };
 
+function evidenceAt(index: number, kind: EvidenceRecord['kind'] = 'FILE'): EvidenceRecord {
+  const localId = `30000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
+  return {
+    ...evidence,
+    localId,
+    clientEvidenceId: localId,
+    idempotencyKey: localId,
+    opaqueFileName: `${localId}.bin`,
+    kind,
+    mimeType: kind === 'PHOTO' ? 'image/jpeg' : kind === 'SIGNATURE' ? 'image/png' : 'application/pdf',
+    displayName: kind === 'SIGNATURE' ? `signature-${index}.png` : kind === 'PHOTO' ? `photo-${index}.jpg` : `manual-${index}.pdf`,
+    protectionVersion: 2,
+    metadataProtection: kind === 'PHOTO'
+      ? 'PHOTO_REENCODED_METADATA_REMOVED'
+      : kind === 'SIGNATURE' ? 'SIGNATURE_PNG_ANCILLARY_STRIPPED' : 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM',
+  };
+}
+
 beforeEach(async () => { await i18n.changeLanguage('en'); });
 
 test('signature capture requires a drawn stroke and exposes clear and protected-use controls', async () => {
@@ -43,6 +61,24 @@ test('signature capture requires a drawn stroke and exposes clear and protected-
   await waitFor(() => expect(onUseSignature).toHaveBeenCalledTimes(1));
   fireEvent.press(view.getByTestId('signature-clear'));
   expect(view.getByTestId('signature-use')).toBeDisabled();
+});
+
+test('signature capture exposes a screen-reader alternative, direct-touch guidance, focus boundary, RTL-safe copy, and 200% text', async () => {
+  await i18n.changeLanguage('ar');
+  const focus = jest.fn();
+  const view = render(<EvidenceSignature focusHeading={focus} onCancel={jest.fn()} onUseSignature={jest.fn()} />);
+  const root = view.getByTestId('signature-capture');
+  const guidance = view.getByTestId('signature-accessibility-guidance');
+  const pad = view.getByTestId('signature-pad');
+
+  expect(root).toHaveProp('accessibilityViewIsModal', true);
+  expect(root).toHaveProp('importantForAccessibility', 'yes');
+  expect(guidance.props.maxFontSizeMultiplier).toBe(2);
+  expect(StyleSheet.flatten(guidance.props.style)).toMatchObject({ textAlign: 'auto', writingDirection: 'auto' });
+  expect(pad.props.accessibilityHint).toEqual(expect.any(String));
+  expect(pad.props.accessibilityHint).not.toHaveLength(0);
+  expect(view.getByTestId('signature-heading')).toHaveProp('accessibilityRole', 'header');
+  expect(focus).toHaveBeenCalledTimes(1);
 });
 
 test('secure unlock gate renders protected children only after an awaited vault session and requires a fresh unlock after revoke', async () => {
@@ -478,6 +514,99 @@ test('adds a PDF document through the owned protection callback without replacin
   fireEvent.press(view.getByTestId('add-document-evidence'));
   await waitFor(() => expect(persisted.at(-1)?.evidenceItems).toEqual([evidence, documentEvidence]));
   expect(view.getByText('manual.pdf')).toBeOnTheScreen();
+});
+
+test('serializes concurrent ninth-slot additions, persists one tenth item, and discards the protected loser', async () => {
+  const existing = Array.from({ length: 9 }, (_, index) => evidenceAt(index + 1));
+  const tenth = evidenceAt(10);
+  const eleventh = evidenceAt(11);
+  const persisted: WorkExecutionDraft[] = [];
+  const discarded: EvidenceRecord[] = [];
+  const protect = jest.fn()
+    .mockResolvedValueOnce(tenth)
+    .mockResolvedValueOnce(eleventh);
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...startForTest(), evidenceItems: existing }}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={async (record) => { discarded.push(record); }}
+    onDraftChange={async (draft) => { persisted.push(draft); }}
+    onProtectDocument={protect}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+  act(() => {
+    fireEvent.press(view.getByTestId('add-document-evidence'));
+    fireEvent.press(view.getByTestId('add-document-evidence'));
+  });
+
+  await waitFor(() => expect(protect).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(discarded).toEqual([eleventh]));
+  expect(persisted).toHaveLength(1);
+  expect(persisted[0]?.evidenceItems).toEqual([...existing, tenth]);
+  expect(view.getAllByTestId(/evidence-item-/)).toHaveLength(10);
+  expect(view.getByTestId('evidence-mutation-error')).toBeOnTheScreen();
+});
+
+test('serializes add/remove against the current draft and never resurrects removed evidence', async () => {
+  const first = evidenceAt(21);
+  const second = evidenceAt(22);
+  const added = evidenceAt(23);
+  let releaseProtection!: (record: EvidenceRecord) => void;
+  const protection = new Promise<EvidenceRecord>((resolve) => { releaseProtection = resolve; });
+  const events: string[] = [];
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...startForTest(), evidenceItems: [first, second] }}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={async (record) => { events.push(`discard:${record.localId}`); }}
+    onDraftChange={async (draft) => { events.push(`persist:${draft.evidenceItems.map((item) => item.localId).join(',')}`); }}
+    onProtectDocument={() => protection}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+
+  act(() => {
+    fireEvent.press(view.getByTestId('add-document-evidence'));
+    fireEvent.press(view.getByTestId('remove-evidence-0'));
+  });
+  await waitFor(() => expect(events).toEqual([
+    `persist:${second.localId}`,
+    `discard:${first.localId}`,
+  ]));
+
+  releaseProtection(added);
+  await waitFor(() => expect(events).toEqual([
+    `persist:${second.localId}`,
+    `discard:${first.localId}`,
+    `persist:${second.localId},${added.localId}`,
+  ]));
+  expect(view.queryByText(first.displayName!)).toBeNull();
+  expect(view.getByText(second.displayName!)).toBeOnTheScreen();
+  expect(view.getByText(added.displayName!)).toBeOnTheScreen();
+});
+
+test('gives every evidence remove control a distinct accessible name', () => {
+  const first = evidenceAt(31);
+  const second = evidenceAt(32, 'SIGNATURE');
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...startForTest(), evidenceItems: [first, second] }}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={jest.fn()}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+
+  expect(view.getByTestId('remove-evidence-0')).toHaveProp('accessibilityLabel', `Remove ${first.displayName}`);
+  expect(view.getByTestId('remove-evidence-1')).toHaveProp('accessibilityLabel', `Remove ${second.displayName}`);
+  expect(view.getByText(first.displayName!)).toHaveProp('maxFontSizeMultiplier', 2);
+  expect(view.getByTestId('remove-evidence-0').findByType(Text).props.maxFontSizeMultiplier).toBe(2);
+  expect(view.getByTestId('evidence-ready')).toHaveProp('maxFontSizeMultiplier', 2);
 });
 
 test('viewer mutation is disabled and receipt truth never equates accepted with applied', () => {

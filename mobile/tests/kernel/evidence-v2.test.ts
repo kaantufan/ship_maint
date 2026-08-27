@@ -391,6 +391,52 @@ describe('multi-evidence v2 core', () => {
     expect(JSON.parse(relaunchedAad[0]!)).toMatchObject({ version: 2, kind: 'FILE', displayName: 'engine manual.pdf' });
   });
 
+  it.each([
+    ['FILE', 'application/pdf', '/owned/stale-document.pdf', pdf()],
+    ['SIGNATURE', 'image/png', '/owned/stale-signature.png', signaturePng()],
+  ] as const)('cleans an owned %s plaintext when the runtime is stale before protection starts', async (
+    kind, mimeType, sourceUri, bytes,
+  ) => {
+    const files = new MemoryFiles();
+    files.file(sourceUri).data = bytes;
+
+    await expect(protectOwnedEvidence({
+      database: new Database(),
+      files,
+      keys: { get: async () => null, set: async () => undefined },
+      crypto: cryptoFixture([]),
+      scope,
+      sourceUri,
+      kind,
+      mimeType,
+      displayName: kind === 'FILE' ? 'manual.pdf' : 'signature.png',
+      isRuntimeCurrent: () => false,
+    })).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+
+    expect(files.file(sourceUri).exists).toBe(false);
+  });
+
+  it('cleans owned plaintext when evidence identifier allocation is malformed', async () => {
+    const files = new MemoryFiles();
+    const sourceUri = '/owned/malformed-id-document.pdf';
+    files.file(sourceUri).data = pdf();
+
+    await expect(protectOwnedEvidence({
+      database: new Database(),
+      files,
+      keys: { get: async () => null, set: async () => undefined },
+      crypto: cryptoFixture([]),
+      scope,
+      sourceUri,
+      kind: 'FILE',
+      mimeType: 'application/pdf',
+      displayName: 'manual.pdf',
+      randomId: () => 'not-a-uuid',
+    })).rejects.toMatchObject({ code: 'EVIDENCE_PERSISTENCE_FAILED' });
+
+    expect(files.file(sourceUri).exists).toBe(false);
+  });
+
   it('preserves the public single-photo writer as a legacy v1 envelope until integration migrates its repository', async () => {
     const files = new MemoryFiles();
     files.file('/owned/camera.jpg').data = jpeg();

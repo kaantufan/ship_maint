@@ -10,6 +10,7 @@ import {
 } from '@/evidence/upload';
 import { persistWorkDraft } from './repository';
 import {
+  MAX_WORK_SUBMISSION_OPERATION_IDS,
   canExecuteAssignedWork,
   activeElapsedSecondsAt,
   validateCompletionDraft,
@@ -154,9 +155,9 @@ export async function queueWorkDraftOffline(
     updatedAt: queuedAt,
   };
   validateCompletionDraft(completed);
-  const operationIds = Array.from({
-    length: completed.checklist.length + 1 + finalOperationCount(completed),
-  }, () => randomId());
+  const operationCount = completed.checklist.length + 1 + finalOperationCount(completed);
+  if (operationCount > MAX_WORK_SUBMISSION_OPERATION_IDS) throw new Error('WORK_OPERATION_IDS_INVALID');
+  const operationIds = Array.from({ length: operationCount }, () => randomId());
   if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
   const queued: WorkExecutionDraft = {
     ...completed, batchId: null, submissionOperationIds: operationIds,
@@ -210,8 +211,12 @@ export async function sealQueuedWorkForSync(
       payload_json: string;
     }>(
       `SELECT server_id,sync_state,payload_json FROM evidence_metadata
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
-      draft.companyId, draft.principalId, draft.facilityId, binding.evidenceLocalId,
+       WHERE company_id=? AND principal_id=? AND facility_id=?
+         AND json_valid(payload_json)=1
+         AND json_type(payload_json,'$.authzVersion')='integer'
+         AND json_extract(payload_json,'$.authzVersion')=?
+         AND local_id=? AND tombstone=0`,
+      draft.companyId, draft.principalId, draft.facilityId, draft.authzVersion, binding.evidenceLocalId,
     );
     assertRuntimeCurrent(context);
     let durableReceipt: ReturnType<typeof parseAttachmentCompletionReceipt> | null = null;
@@ -219,6 +224,7 @@ export async function sealQueuedWorkForSync(
     try {
       const payload = JSON.parse(durableEvidence?.payload_json ?? '{}') as {
         attachmentReceipt?: unknown;
+        authzVersion?: unknown;
         companyId?: unknown;
         principalId?: unknown;
         facilityId?: unknown;
@@ -228,6 +234,7 @@ export async function sealQueuedWorkForSync(
       durableReceipt = parseAttachmentCompletionReceipt(payload.attachmentReceipt);
       durablePayloadScopeMatches = payload.companyId === draft.companyId
         && payload.principalId === draft.principalId
+        && payload.authzVersion === draft.authzVersion
         && payload.facilityId === draft.facilityId
         && payload.workOrderId === draft.workOrderId
         && payload.localId === binding.evidenceLocalId;
@@ -248,6 +255,7 @@ export async function sealQueuedWorkForSync(
   const now = (context.now?.() ?? new Date()).toISOString();
   const startingWorkOrderVersion = workOrderVersion(draft);
   const expectedOperationCount = draft.checklist.length + 1 + finalOperationCount(draft);
+  if (expectedOperationCount > MAX_WORK_SUBMISSION_OPERATION_IDS) throw new Error('WORK_OPERATION_IDS_INVALID');
   const operationIds = draft.submissionOperationIds ?? Array.from({ length: expectedOperationCount }, () => randomId());
   if (operationIds.length !== expectedOperationCount
     || new Set(operationIds).size !== expectedOperationCount) throw new Error('WORK_OPERATION_IDS_INVALID');

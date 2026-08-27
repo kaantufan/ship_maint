@@ -1,34 +1,51 @@
-import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 
 export function EvidenceSignature({
+  focusHeading = focusSignatureHeading,
   onCancel,
   onUseSignature,
 }: {
+  focusHeading?(target: Text | null): void;
   onCancel(): void;
   onUseSignature(target: View): Promise<void> | void;
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const captureTarget = useRef<View>(null);
+  const titleTarget = useRef<Text>(null);
   const currentPath = useRef('');
   const [paths, setPaths] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const hasSignature = paths.some((path) => path.includes(' L '));
+
+  useEffect(() => {
+    focusHeading(titleTarget.current);
+  }, [focusHeading]);
+
   return (
-    <View style={styles.stack} testID="signature-capture">
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
+    <View accessibilityViewIsModal importantForAccessibility="yes" style={styles.stack} testID="signature-capture">
+      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} ref={titleTarget} style={[styles.title, { color: palette.text }]} testID="signature-heading">
         {t('workExecution.evidence.signatureTitle')}
       </Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
         {t('workExecution.evidence.signatureDescription')}
       </Text>
+      <Text
+        accessibilityRole="summary"
+        maxFontSizeMultiplier={tokens.type.maximumScale}
+        style={[styles.body, { color: palette.mutedText }]}
+        testID="signature-accessibility-guidance"
+      >
+        {t('workExecution.evidence.signatureAccessibilityGuidance')}
+      </Text>
       <View
         accessible
+        accessibilityHint={t('workExecution.evidence.signaturePadHint')}
         accessibilityLabel={t('workExecution.evidence.signaturePadLabel')}
         collapsable={false}
         onTouchEnd={() => { currentPath.current = ''; }}
@@ -52,7 +69,7 @@ export function EvidenceSignature({
           {paths.map((path, index) => <Path d={path} fill="none" key={`${index}-${path.length}`} stroke={palette.text} strokeLinecap="round" strokeWidth={3} />)}
         </Svg>
       </View>
-      {error ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('workExecution.evidence.signatureFailed')}</Text> : null}
+      {error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]}>{t('workExecution.evidence.signatureFailed')}</Text> : null}
       <Action
         disabled={busy || !hasSignature}
         label={t('workExecution.evidence.useSignature')}
@@ -68,6 +85,11 @@ export function EvidenceSignature({
       <Action disabled={busy} label={t('actions.cancel')} onPress={onCancel} secondary testID="signature-cancel" />
     </View>
   );
+}
+
+function focusSignatureHeading(target: Text | null): void {
+  const node = findNodeHandle(target);
+  if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
 }
 
 function Action({ label, onPress, testID, secondary = false, disabled = false }: {

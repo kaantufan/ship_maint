@@ -1,5 +1,12 @@
 import { MAX_EVIDENCE_ITEMS, type EvidenceRecord } from '@/evidence';
 
+export const MAX_WORK_CHECKLIST_ITEMS = 500;
+export const MAX_WORK_OPTIONAL_FINAL_OPERATIONS = 4;
+export const MAX_WORK_SUBMISSION_OPERATION_IDS = MAX_WORK_CHECKLIST_ITEMS
+  + MAX_EVIDENCE_ITEMS
+  + MAX_WORK_OPTIONAL_FINAL_OPERATIONS
+  + 2; // Work-order start and completion.
+
 export type WorkExecutionReceiptState =
   | 'LOCAL_DRAFT'
   | 'PENDING_EVIDENCE'

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
@@ -18,10 +18,36 @@ import type { CameraCapturedPicture } from 'expo-camera';
 
 export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 12;
 
+type EvidenceMutationError = 'LIMIT_REACHED' | 'UPDATE_FAILED';
+
 const CHECKLIST_ANSWER_PRESENTATION_IDS = {
   YES: 'affirmative',
   NO: 'negative',
 } as const;
+
+function sameDraftScope(left: WorkExecutionDraft, right: WorkExecutionDraft): boolean {
+  return left.companyId === right.companyId
+    && left.principalId === right.principalId
+    && left.authzVersion === right.authzVersion
+    && left.facilityId === right.facilityId
+    && left.localId === right.localId
+    && left.workOrderId === right.workOrderId;
+}
+
+function evidenceMatchesDraft(evidence: EvidenceRecord, draft: WorkExecutionDraft): boolean {
+  return evidence.companyId === draft.companyId
+    && evidence.principalId === draft.principalId
+    && evidence.authzVersion === draft.authzVersion
+    && evidence.facilityId === draft.facilityId
+    && evidence.workOrderId === draft.workOrderId
+    && evidence.state === 'READY';
+}
+
+function nextDraftMutationTimestamp(current: string): string {
+  const currentMilliseconds = Date.parse(current);
+  const nextMilliseconds = Math.max(Date.now(), Number.isFinite(currentMilliseconds) ? currentMilliseconds + 1 : 0);
+  return new Date(nextMilliseconds).toISOString();
+}
 
 type WorkExecutionRunnerProps = {
   cachedWork: CachedAssignedWork | null;
@@ -77,23 +103,128 @@ function WorkExecutionRunnerSession({
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [evidenceBusy, setEvidenceBusy] = useState(false);
+  const [evidenceMutationError, setEvidenceMutationError] = useState<EvidenceMutationError | null>(null);
+  const evidenceBusyCount = useRef(0);
+  const evidenceMutationTail = useRef<Promise<void>>(Promise.resolve());
+  const draftRef = useRef<WorkExecutionDraft | null>(initialDraft);
   const isTablet = width >= tokens.breakpoint.tablet;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
 
   const draft = initialDraft && (!localDraft || initialDraft.updatedAt >= localDraft.updatedAt)
     ? initialDraft
     : localDraft;
+  useEffect(() => {
+    const current = draftRef.current;
+    if (draft && (!current
+      || !sameDraftScope(current, draft)
+      || draft.updatedAt >= current.updatedAt)) {
+      draftRef.current = draft;
+    }
+  }, [draft]);
   const opened = openedByUser || Boolean(initialDraft);
   const evidenceItems = draft ? workDraftEvidenceItems(draft) : [];
 
-  const updateDraft = async (next: WorkExecutionDraft) => {
-    const previous = draft;
+  const updateDraft = async (next: WorkExecutionDraft, expected: WorkExecutionDraft | null = draft) => {
+    const startsCurrentWork = expected === null && cachedWork !== null
+      && next.companyId === cachedWork.companyId
+      && next.principalId === cachedWork.principalId
+      && next.authzVersion === cachedWork.authzVersion
+      && next.facilityId === cachedWork.facilityId
+      && next.localId === cachedWork.localId
+      && next.workOrderId === cachedWork.workOrderId;
+    if (draftRef.current !== expected
+      || (expected ? !sameDraftScope(expected, next) : !startsCurrentWork)) {
+      throw new Error('WORK_DRAFT_MUTATION_STALE');
+    }
+    const previous = expected;
+    draftRef.current = next;
     setLocalDraft(next);
     try {
       await onDraftChange(next);
     } catch (error) {
+      if (draftRef.current === next) draftRef.current = previous;
       setLocalDraft((current) => current === next ? previous : current);
       throw error;
+    }
+  };
+  const serializeEvidenceMutation = <T,>(mutation: () => Promise<T>): Promise<T> => {
+    const operation = evidenceMutationTail.current.then(mutation, mutation);
+    evidenceMutationTail.current = operation.then(() => undefined, () => undefined);
+    return operation;
+  };
+  const beginEvidenceMutation = () => {
+    evidenceBusyCount.current += 1;
+    setEvidenceBusy(true);
+    setEvidenceMutationError(null);
+  };
+  const endEvidenceMutation = () => {
+    evidenceBusyCount.current = Math.max(0, evidenceBusyCount.current - 1);
+    if (evidenceBusyCount.current === 0) setEvidenceBusy(false);
+  };
+  const appendProtectedEvidence = async (protect: () => Promise<EvidenceRecord | null>): Promise<void> => {
+    beginEvidenceMutation();
+    let protectedEvidence: EvidenceRecord | null = null;
+    let discardAttempted = false;
+    try {
+      protectedEvidence = await protect();
+      if (!protectedEvidence) return;
+      await serializeEvidenceMutation(async () => {
+        const current = draftRef.current;
+        if (!current || current.status !== 'LOCAL_DRAFT' || !evidenceMatchesDraft(protectedEvidence!, current)) {
+          throw new Error('WORK_DRAFT_MUTATION_STALE');
+        }
+        const currentEvidence = workDraftEvidenceItems(current);
+        if (currentEvidence.length >= MAX_EVIDENCE_ITEMS) {
+          discardAttempted = true;
+          await onDiscardEvidence(protectedEvidence!);
+          throw new Error('EVIDENCE_LIMIT_REACHED');
+        }
+        const next: WorkExecutionDraft = {
+          ...current,
+          evidence: null,
+          evidenceItems: [...currentEvidence, protectedEvidence!],
+          updatedAt: nextDraftMutationTimestamp(current.updatedAt),
+        };
+        await updateDraft(next, current);
+        protectedEvidence = null;
+      });
+    } catch (error) {
+      if (protectedEvidence && !discardAttempted) {
+        discardAttempted = true;
+        try { await onDiscardEvidence(protectedEvidence); } catch { /* Durable cleanup remains retry-owned. */ }
+      }
+      setEvidenceMutationError(error instanceof Error && error.message === 'EVIDENCE_LIMIT_REACHED'
+        ? 'LIMIT_REACHED'
+        : 'UPDATE_FAILED');
+      throw new Error('EVIDENCE_DRAFT_MUTATION_FAILED');
+    } finally {
+      endEvidenceMutation();
+    }
+  };
+  const removeProtectedEvidence = async (localId: string): Promise<void> => {
+    beginEvidenceMutation();
+    try {
+      await serializeEvidenceMutation(async () => {
+        const current = draftRef.current;
+        if (!current || current.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_MUTATION_STALE');
+        const currentEvidence = workDraftEvidenceItems(current);
+        const removed = currentEvidence.find((item) => item.localId === localId);
+        if (!removed) return;
+        const next: WorkExecutionDraft = {
+          ...current,
+          evidence: null,
+          evidenceItems: currentEvidence.filter((item) => item.localId !== localId),
+          updatedAt: nextDraftMutationTimestamp(current.updatedAt),
+        };
+        await updateDraft(next, current);
+        await onDiscardEvidence(removed);
+      });
+    } catch {
+      setEvidenceMutationError('UPDATE_FAILED');
+      throw new Error('EVIDENCE_DRAFT_MUTATION_FAILED');
+    } finally {
+      endEvidenceMutation();
     }
   };
   const begin = async () => {
@@ -177,18 +308,9 @@ function WorkExecutionRunnerSession({
       onCancel={() => setCameraOpen(false)}
       onPlaintextCleanupFailure={onCaptureCleanupFailure}
       onUsePhoto={async (picture) => {
-        setBusy(true);
-        try {
-          const evidence = await onProtectPhoto(picture.uri);
-          try {
-            await updateDraft({ ...draft, evidence: null, evidenceItems: [...evidenceItems, evidence], updatedAt: new Date().toISOString() });
-          } catch (error) {
-            await onDiscardEvidence(evidence);
-            throw error;
-          }
+        await appendProtectedEvidence(() => onProtectPhoto(picture.uri));
+        if (draftRef.current?.status === 'LOCAL_DRAFT') {
           setCameraOpen(false);
-        } finally {
-          setBusy(false);
         }
       }}
     />;
@@ -197,18 +319,9 @@ function WorkExecutionRunnerSession({
     return <EvidenceSignature
       onCancel={() => setSignatureOpen(false)}
       onUseSignature={async (target) => {
-        setBusy(true);
-        try {
-          const evidence = await onProtectSignature(target);
-          try {
-            await updateDraft({ ...draft, evidence: null, evidenceItems: [...evidenceItems, evidence], updatedAt: new Date().toISOString() });
-          } catch (error) {
-            await onDiscardEvidence(evidence);
-            throw error;
-          }
+        await appendProtectedEvidence(() => onProtectSignature(target));
+        if (draftRef.current?.status === 'LOCAL_DRAFT') {
           setSignatureOpen(false);
-        } finally {
-          setBusy(false);
         }
       }}
     />;
@@ -369,37 +482,25 @@ function WorkExecutionRunnerSession({
           })}
         </View>
       ) : null}
-      <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
-      <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
+      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
+      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
       <SecondaryAction
-        disabled={evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        busy={evidenceBusy}
+        disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.camera.add')}
         onPress={() => setCameraOpen(true)}
         testID="add-evidence"
       />
       {onProtectDocument ? <SecondaryAction
-        busy={busy}
-        disabled={evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        busy={evidenceBusy}
+        disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.evidence.addDocument')}
-        onPress={async () => {
-          setBusy(true);
-          try {
-            const evidence = await onProtectDocument();
-            if (!evidence) return;
-            try {
-              await updateDraft({ ...draft, evidence: null, evidenceItems: [...evidenceItems, evidence], updatedAt: new Date().toISOString() });
-            } catch (error) {
-              await onDiscardEvidence(evidence);
-              throw error;
-            }
-          } finally {
-            setBusy(false);
-          }
-        }}
+        onPress={() => appendProtectedEvidence(onProtectDocument)}
         testID="add-document-evidence"
       /> : null}
       {onProtectSignature ? <SecondaryAction
-        disabled={evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        busy={evidenceBusy}
+        disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.evidence.addSignature')}
         onPress={() => setSignatureOpen(true)}
         testID="add-signature-evidence"
@@ -407,21 +508,34 @@ function WorkExecutionRunnerSession({
       {evidenceItems.map((evidence, index) => (
         <View key={evidence.localId} style={[styles.evidenceRow, { borderColor: palette.border }]} testID={`evidence-item-${index}`}>
           <View style={styles.grow}>
-            <Text style={[styles.rowLabel, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
-            <Text style={[styles.body, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
           </View>
           <SecondaryAction
+            accessibilityLabel={t('workExecution.evidence.removeNamed', {
+              name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
+            })}
+            busy={evidenceBusy}
+            disabled={busy}
             label={t('workExecution.evidence.remove')}
-            onPress={async () => {
-              const next = { ...draft, evidence: null, evidenceItems: evidenceItems.filter((item) => item.localId !== evidence.localId), updatedAt: new Date().toISOString() };
-              await updateDraft(next);
-              await onDiscardEvidence(evidence);
-            }}
+            onPress={() => removeProtectedEvidence(evidence.localId)}
             testID={`remove-evidence-${index}`}
           />
         </View>
       ))}
-      {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
+      {evidenceMutationError ? (
+        <Text
+          accessibilityRole="alert"
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.body, { color: palette.critical }]}
+          testID="evidence-mutation-error"
+        >
+          {t(evidenceMutationError === 'LIMIT_REACHED'
+            ? 'workExecution.evidence.limitReached'
+            : 'workExecution.evidence.updateFailed')}
+        </Text>
+      ) : null}
+      {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
       <PrimaryAction
         disabled={!draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || evidenceItems.length < 1 || Boolean(draft.pausedAt)}
         label={t('workExecution.actions.review')}
@@ -440,14 +554,15 @@ function PrimaryAction({ label, onPress, testID, disabled = false, busy = false 
     backgroundColor: pressed ? palette.focus : palette.action,
     minHeight: tokens.size.minimumTouchTarget,
     opacity: disabled || busy ? 0.55 : 1,
-  }]} testID={testID}><Text style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-function SecondaryAction({ label, onPress, testID, disabled = false, busy = false }: {
+function SecondaryAction({ accessibilityLabel, label, onPress, testID, disabled = false, busy = false }: {
+  accessibilityLabel?: string;
   label: string; onPress(): unknown | Promise<unknown>; testID: string; disabled?: boolean; busy?: boolean;
 }) {
   const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }} style={[styles.secondary, { borderColor: palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled || busy ? 0.55 : 1 }]} testID={testID}><Text style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
+  return <Pressable {...(accessibilityLabel ? { accessibilityLabel } : {})} accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }} style={[styles.secondary, { borderColor: palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled || busy ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 const styles = StyleSheet.create({

@@ -266,9 +266,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
       throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     }
   };
-  assertCurrent();
   const localId = input.randomId?.() ?? Crypto.randomUUID();
-  if (!CANONICAL_UUID.test(localId)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
   if (!input.files.isOwnedCaptureUri(input.sourceUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
   const source = input.files.source(input.sourceUri);
   let prepared: ReturnType<EvidenceDependencies['files']['source']> | null = null;
@@ -279,6 +277,11 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
   let manifestPersisted = false;
 
   try {
+    // The stale-generation check belongs inside the cleanup boundary. A native
+    // picker or signature capture can return an owned plaintext after logout
+    // fenced the runtime; that file still has to be removed before rejecting.
+    if (!CANONICAL_UUID.test(localId)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    assertCurrent();
     if (!source.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
     const sourceLimit = input.kind === 'PHOTO' ? MAX_EVIDENCE_BYTES * 2 : MAX_EVIDENCE_BYTES;
     if (source.size < 1 || source.size > sourceLimit) {
@@ -435,6 +438,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
       }
     }
     if (error instanceof EvidenceError) throw error;
+    if (error instanceof Error && error.message === RUNTIME_GENERATION_STALE) throw error;
     throw persistenceError(error);
   } finally {
     const encodedCleanup = prepared && preparedUri !== input.sourceUri
