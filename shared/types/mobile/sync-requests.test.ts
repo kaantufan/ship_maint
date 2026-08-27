@@ -9,6 +9,7 @@ import {
   MobileAttachmentState,
   MobileChangeEventSchema,
   MobileDeletionRequestCreateSchema,
+  MobileDeletionRequestCreateResponseSchema,
   MobileDeletionRequestCurrentResponseSchema,
   MobileDeletionRequestQuerySchema,
   MobileOperationEnvelopeSchema,
@@ -278,15 +279,52 @@ describe('mobile Task 4 request contracts', () => {
       protocolVersion: 2,
       schemaVersion: 1,
       confirmation: 'DELETE_MY_ACCOUNT',
+      currentPassword: 'current-password',
       reason: 'No longer needed',
     }).success).toBe(true);
     expect(MobileDeletionRequestCreateSchema.safeParse({
       protocolVersion: 2,
       schemaVersion: 1,
       confirmation: 'DELETE',
+      currentPassword: 'current-password',
+    }).success).toBe(false);
+    expect(MobileDeletionRequestCreateSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+    }).success).toBe(false);
+    expect(MobileDeletionRequestCreateSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+      currentPassword: 'x'.repeat(1_025),
     }).success).toBe(false);
     expect(MobileDeletionRequestQuerySchema.safeParse({}).success).toBe(true);
     expect(MobileDeletionRequestQuerySchema.safeParse({ principalId: IDS.principalId }).success).toBe(false);
+  });
+
+  it('requires the privacy status credential response bundle to be all-or-none', () => {
+    const base = {
+      deletionRequestId: IDS.opId,
+      status: 'PSEUDONYMIZATION_PENDING' as const,
+      requestedAt: TIMESTAMP,
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true as const,
+      replayed: false,
+    };
+    const credentials = {
+      privacyStatusToken: 'opaque-privacy-status-token',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY' as const,
+    };
+    expect(MobileDeletionRequestCreateResponseSchema.safeParse(base).success).toBe(false);
+    expect(MobileDeletionRequestCreateResponseSchema.safeParse({ ...base, ...credentials }).success).toBe(true);
+    for (const key of Object.keys(credentials) as Array<keyof typeof credentials>) {
+      const partial: Partial<typeof credentials> = { ...credentials };
+      delete partial[key];
+      expect(MobileDeletionRequestCreateResponseSchema.safeParse({ ...base, ...partial }).success).toBe(false);
+    }
   });
 
   it('accepts only authoritative deletion lifecycle states on the current-status boundary', () => {

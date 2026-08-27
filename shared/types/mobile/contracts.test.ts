@@ -27,6 +27,7 @@ import {
   MobileChangePageSchema,
   MobileDeviceRegistrationResponseSchema,
   MobileDeviceRevocationResponseSchema,
+  MobileDeletionRequestCreateResponseSchema,
   MobileFieldRequestListResponseSchema,
   MobileInboxResponseSchema,
   MobileLeaseResponseSchema,
@@ -92,6 +93,32 @@ describe('mobile wire protocol authority', () => {
     expect(MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
     expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
     expect(MOBILE_SCHEMA_VERSION).toBe(1);
+  });
+});
+
+describe('mobile privacy recovery contract', () => {
+  it('requires a complete restricted status credential on every accepted deletion receipt', () => {
+    const base = {
+      deletionRequestId: IDS.opId,
+      status: 'PSEUDONYMIZATION_PENDING' as const,
+      requestedAt: TIMESTAMP,
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true as const,
+      replayed: false,
+    };
+    const credentials = {
+      privacyStatusToken: 'opaque-privacy-token',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY' as const,
+    };
+    expect(MobileDeletionRequestCreateResponseSchema.safeParse({ ...base, ...credentials }).success).toBe(true);
+    expect(MobileDeletionRequestCreateResponseSchema.safeParse(base).success).toBe(false);
+    for (const key of Object.keys(credentials) as Array<keyof typeof credentials>) {
+      const partial: Partial<typeof credentials> = { ...credentials };
+      delete partial[key];
+      expect(MobileDeletionRequestCreateResponseSchema.safeParse({ ...base, ...partial }).success).toBe(false);
+    }
   });
 });
 

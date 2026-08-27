@@ -93,6 +93,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequestSchema;
     export const MobileDeletionRequestCreateSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCreateSchema;
+    export const MobileDeletionRequestCreateResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCreateResponseSchema;
     export const MobileDeletionRequestCurrentResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCurrentResponseSchema;
     export const MobileDeletionRequestQuerySchema:
@@ -165,6 +167,8 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequest;
     export type MobileDeletionRequestCurrentResponse =
         import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCurrentResponse;
+    export type MobileDeletionRequestCreateResponse =
+        import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCreateResponse;
     export type MobileFieldRequestCreate =
         import('../../../shared/dist/types/mobile/index').MobileFieldRequestCreate;
     export type MobileFieldListQuery =

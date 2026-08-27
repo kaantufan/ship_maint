@@ -894,6 +894,7 @@ export const MobileDeletionRequestCreateSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
   confirmation: z.literal('DELETE_MY_ACCOUNT'),
+  currentPassword: z.string().min(1).max(1_024),
   reason: NonEmptyStringSchema.max(1_000).optional(),
 }).strict();
 
@@ -1500,10 +1501,10 @@ export const MobileDeletionRequestStatusSchema = MobileDeletionRequestStatusObje
 
 export const MobileDeletionRequestCreateResponseSchema = MobileDeletionRequestStatusObjectSchema.extend({
   replayed: z.boolean(),
-  privacyStatusToken: NonEmptyStringSchema.max(16_384).optional(),
-  tokenType: z.literal('Bearer').optional(),
-  expiresInSeconds: z.number().int().positive().optional(),
-  access: z.literal('PRIVACY_STATUS_ONLY').optional(),
+  privacyStatusToken: NonEmptyStringSchema.max(16_384),
+  tokenType: z.literal('Bearer'),
+  expiresInSeconds: z.number().int().positive(),
+  access: z.literal('PRIVACY_STATUS_ONLY'),
 }).strict().superRefine(addDeletionCompletionTruthIssue);
 
 export const MobileDeletionRequestCurrentResponseSchema = z.object({

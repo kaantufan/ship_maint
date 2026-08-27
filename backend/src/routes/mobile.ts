@@ -6,6 +6,7 @@ import {
     MobileAttachmentCompleteRequestSchema,
     MobileAttachmentInitRequestSchema,
     MobileDeletionRequestCreateSchema,
+    MobileDeletionRequestCreateResponseSchema,
     MobileDeletionRequestCurrentResponseSchema,
     MobileDeletionRequestQuerySchema,
     MobileAssetSearchQuerySchema,
@@ -566,7 +567,9 @@ router.post('/privacy/deletion-requests', authenticateMobile, requireMatchingMob
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
     assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
     const auth = req.mobileAuth!;
-    const result = await mobileDeletionService.create(auth, parsed.data, requestContext(req));
+    const result = MobileDeletionRequestCreateResponseSchema.parse(
+        await mobileDeletionService.create(auth, parsed.data, requestContext(req)),
+    );
     invalidateUserCache(auth.user.id);
     disconnectPersonnelSockets(auth.user.companyId, [auth.user.id], 'account-deletion-requested');
     res.status(202).json(result);

@@ -1,12 +1,26 @@
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { LogAction, Prisma, type MobileDeletionRequest } from '@prisma/client';
-import { MobileDeletionRequestCreateSchema } from '@neryth/shared/mobile';
+import {
+    MobileDeletionRequestCreateResponseSchema,
+    MobileDeletionRequestCreateSchema,
+} from '@neryth/shared/mobile';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { mobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import type { MobileTokenService } from './mobileTokenService';
 import {
+    lockMobileAccountAuthority,
+    type MobileAccountAuthority,
+    type MobileAccountAuthorityTransactionDb,
+} from './mobileAccountAuthorityService';
+import {
     MOBILE_SCHEMA_VERSION,
     assertCurrentMobileProtocol,
 } from './mobileSyncProtocol';
+import {
+    buildUserAuthorizationVersion,
+    isUserAuthenticationEligible,
+} from '../utils/userAuthorizationVersion';
 
 type RequestContext = { ipAddress: string; requestId?: string };
 type DeletionRequestRow = Pick<MobileDeletionRequest, 'id' | 'status' | 'requestedAt'>;
@@ -21,10 +35,7 @@ interface MobileDeletionTransactionClient {
     deviceSession: { updateMany(args: Prisma.DeviceSessionUpdateManyArgs): Promise<{ count: number }> };
     mobileDevice: { updateMany(args: Prisma.MobileDeviceUpdateManyArgs): Promise<{ count: number }> };
     mobilePushToken: { updateMany(args: Prisma.MobilePushTokenUpdateManyArgs): Promise<{ count: number }> };
-    user: {
-        findFirst(args: Prisma.UserFindFirstArgs): Promise<{ updatedAt: Date } | null>;
-        updateMany(args: Prisma.UserUpdateManyArgs): Promise<{ count: number }>;
-    };
+    user: { updateMany(args: Prisma.UserUpdateManyArgs): Promise<{ count: number }> };
     activityLog: { create(args: Prisma.ActivityLogCreateArgs): Promise<unknown> };
 }
 
@@ -48,12 +59,129 @@ function response(row: DeletionRequestRow) {
     };
 }
 
+function safeEqual(left: unknown, right: unknown): boolean {
+    if (typeof left !== 'string' || typeof right !== 'string') return false;
+    const leftBuffer = Buffer.from(left);
+    const rightBuffer = Buffer.from(right);
+    return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function currentSessionMode(authority: MobileAccountAuthority): 'FULL' | 'READ_ONLY' | null {
+    if (authority.accountAccess.mode === 'FULL') return 'FULL';
+    if (authority.accountAccess.mode === 'READ_ONLY') return 'READ_ONLY';
+    return null;
+}
+
+function assertLiveDeletionAuthority(auth: MobileAuthContext, authority: MobileAccountAuthority) {
+    const principal = authority.principal;
+    const sessionMode = currentSessionMode(authority);
+    if (authority.graphStatus !== 'SCOPED'
+        || !principal
+        || !sessionMode
+        || !isUserAuthenticationEligible(principal, { allowMobileDeletionPending: true })) {
+        throw new MobileApiError(
+            403,
+            'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+            'Mobile account access is restricted',
+        );
+    }
+
+    let liveFingerprint: string;
+    try {
+        liveFingerprint = buildUserAuthorizationVersion(principal);
+    } catch {
+        throw new MobileApiError(
+            401,
+            'MOBILE_AUTHORIZATION_CHANGED',
+            'Authorization changed; sign in again',
+        );
+    }
+    const claims = auth.claims;
+    const exactIdentity = auth.contractVersion === 2
+        && claims.type === 'mobile_access'
+        && claims.clientType === 'MOBILE'
+        && claims.contractVersion === 2
+        && claims.companyId === principal.companyId
+        && claims.userId === principal.id
+        && claims.email === principal.email
+        && claims.role === principal.role
+        && claims.deviceId === auth.device.id
+        && claims.deviceSessionId === auth.device.sessionId
+        && claims.accountAccess === sessionMode
+        && auth.user.companyId === principal.companyId
+        && auth.user.id === principal.id
+        && auth.user.email === principal.email
+        && auth.user.role === principal.role
+        && auth.device.companyId === principal.companyId
+        && auth.device.userId === principal.id;
+    if (!exactIdentity
+        || auth.accountAccess.mode !== sessionMode
+        || !safeEqual(claims.authzVersion, liveFingerprint)
+        || !safeEqual(auth.authzFingerprint, liveFingerprint)
+        || !safeEqual(claims.accountAccessRevision, authority.accountAccessRevision)
+        || !safeEqual(auth.accountAccessRevision, authority.accountAccessRevision)) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_AUTHORIZATION_CHANGED',
+            'Authorization changed; sign in again',
+        );
+    }
+    const expiresAtMs = claims.exp * 1_000;
+    if (!Number.isSafeInteger(claims.exp)
+        || !Number.isSafeInteger(expiresAtMs)
+        || expiresAtMs <= authority.databaseNow.getTime()) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_TOKEN_INVALID',
+            'Mobile access token is invalid or expired',
+        );
+    }
+    return { principal, liveFingerprint };
+}
+
+async function lockExactCurrentDevice(
+    tx: MobileDeletionTransactionClient,
+    auth: MobileAuthContext,
+    authority: MobileAccountAuthority,
+    liveFingerprint: string,
+): Promise<void> {
+    const rows = await tx.$queryRaw(Prisma.sql`
+        SELECT "id"
+        FROM "mobile_devices"
+        WHERE "companyId" = ${auth.user.companyId}
+          AND "userId" = ${auth.user.id}
+          AND "id" = ${auth.device.id}
+          AND "sessionId" = ${auth.device.sessionId}
+          AND "authzFingerprint" = ${liveFingerprint}
+          AND "refreshExpiresAt" > ${authority.databaseNow}
+          AND "isActive" = TRUE
+          AND "revokedAt" IS NULL
+        FOR UPDATE
+    `);
+    if (!Array.isArray(rows)
+        || rows.length !== 1
+        || !rows[0]
+        || typeof rows[0] !== 'object'
+        || (rows[0] as { id?: unknown }).id !== auth.device.id) {
+        throw new MobileApiError(
+            401,
+            'MOBILE_DEVICE_NOT_AUTHORIZED',
+            'Mobile device session is not authorized',
+        );
+    }
+}
+
 export function createMobileDeletionService(dependencies: {
     tenantDb: (companyId: string) => MobileDeletionDataClient;
-    tokenService?: MobileTokenService;
+    tokenService: MobileTokenService;
+    lockAuthority?: (
+        db: MobileAccountAuthorityTransactionDb,
+        scope: { companyId: string; principalId: string },
+    ) => Promise<MobileAccountAuthority>;
     now?: () => Date;
 }) {
     const now = dependencies.now ?? (() => new Date());
+    const lockAuthority = dependencies.lockAuthority ?? lockMobileAccountAuthority;
 
     async function create(auth: MobileAuthContext, input: unknown, context: RequestContext) {
         const parsed = MobileDeletionRequestCreateSchema.safeParse(input);
@@ -64,19 +192,30 @@ export function createMobileDeletionService(dependencies: {
         }
         const db = dependencies.tenantDb(auth.user.companyId);
         const result = await db.$transaction(async (tx) => {
-            await tx.$queryRaw(Prisma.sql`
-                SELECT "id"
-                FROM "users"
-                WHERE "companyId" = ${auth.user.companyId}
-                  AND "id" = ${auth.user.id}
-                FOR UPDATE
-            `);
-            const existing = await tx.mobileDeletionRequest.findFirst({ where: { userId: auth.user.id } });
-            const requestedAt = now();
+            const authority = await lockAuthority(
+                tx as unknown as MobileAccountAuthorityTransactionDb,
+                { companyId: auth.user.companyId, principalId: auth.user.id },
+            );
+            const { principal, liveFingerprint } = assertLiveDeletionAuthority(auth, authority);
+            await lockExactCurrentDevice(tx, auth, authority, liveFingerprint);
+            const passwordMatches = await bcrypt
+                .compare(parsed.data.currentPassword, principal.passwordHash)
+                .catch(() => false);
+            if (!passwordMatches) {
+                throw new MobileApiError(
+                    401,
+                    'MOBILE_CURRENT_PASSWORD_INVALID',
+                    'Current password is incorrect',
+                );
+            }
+            const existing = await tx.mobileDeletionRequest.findFirst({
+                where: { companyId: principal.companyId, userId: principal.id },
+            });
+            const requestedAt = authority.databaseNow;
             const row = existing ?? await tx.mobileDeletionRequest.create({
                 data: {
-                    companyId: auth.user.companyId,
-                    userId: auth.user.id,
+                    companyId: principal.companyId,
+                    userId: principal.id,
                     deviceId: auth.device.id,
                     status: 'PSEUDONYMIZATION_PENDING',
                     reason: parsed.data.reason,
@@ -84,15 +223,15 @@ export function createMobileDeletionService(dependencies: {
                 },
             });
             await tx.refreshToken.updateMany({
-                where: { userId: auth.user.id, revokedAt: null },
+                where: { companyId: principal.companyId, userId: principal.id, revokedAt: null },
                 data: { revokedAt: requestedAt },
             });
             await tx.deviceSession.updateMany({
-                where: { userId: auth.user.id, isActive: true },
+                where: { companyId: principal.companyId, userId: principal.id, isActive: true },
                 data: { isActive: false, deleteConfirmToken: null, deleteConfirmExpires: null },
             });
             await tx.mobileDevice.updateMany({
-                where: { userId: auth.user.id, revokedAt: null },
+                where: { companyId: principal.companyId, userId: principal.id, revokedAt: null },
                 data: {
                     isActive: false,
                     revokedAt: requestedAt,
@@ -103,14 +242,19 @@ export function createMobileDeletionService(dependencies: {
                 },
             });
             await tx.mobilePushToken.updateMany({
-                where: { userId: auth.user.id, revokedAt: null },
+                where: { companyId: principal.companyId, userId: principal.id, revokedAt: null },
                 data: { revokedAt: requestedAt },
             });
-            const userState = await tx.user.findFirst({ where: { id: auth.user.id }, select: { updatedAt: true } });
-            if (!userState) throw new MobileApiError(404, 'MOBILE_DELETION_REQUEST_NOT_FOUND', 'Deletion request principal not found');
-            const authorizationRevokedAt = new Date(Math.max(requestedAt.getTime(), userState.updatedAt.getTime() + 1));
+            const authorizationRevokedAt = new Date(Math.max(
+                requestedAt.getTime(),
+                principal.updatedAt.getTime() + 1,
+            ));
             const userRevoked = await tx.user.updateMany({
-                where: { id: auth.user.id, updatedAt: userState.updatedAt },
+                where: {
+                    id: principal.id,
+                    companyId: principal.companyId,
+                    updatedAt: principal.updatedAt,
+                },
                 data: { updatedAt: authorizationRevokedAt, mobileDeletionRequestedAt: row.requestedAt },
             });
             if (userRevoked.count !== 1) {
@@ -118,50 +262,47 @@ export function createMobileDeletionService(dependencies: {
             }
             await tx.activityLog.create({
                 data: {
-                    userId: auth.user.id,
-                    userNameSnapshot: auth.user.name,
+                    userId: principal.id,
+                    userNameSnapshot: principal.name,
                     action: LogAction.DELETE,
                     entityType: 'MobileDeletionRequest',
                     entityId: row.id,
                     description: 'MOBILE_ACCOUNT_DELETION_REQUESTED',
                     eventCode: 'MOBILE_ACCOUNT_DELETION_REQUESTED',
                     category: 'PRIVACY',
-                    companyId: auth.user.companyId,
+                    companyId: principal.companyId,
                     requestId: context.requestId,
                     ipAddress: context.ipAddress,
                     outcome: 'PSEUDONYMIZATION_PENDING',
                     metadata: { reasonProvided: Boolean(parsed.data.reason), sessionsRevoked: true, replayed: Boolean(existing) },
                 },
             });
-            return { row, replayed: Boolean(existing) };
-        });
-        const privacyStatusToken = dependencies.tokenService?.issuePrivacyStatusToken({
-            companyId: auth.user.companyId,
-            userId: auth.user.id,
-            deletionRequestId: result.row.id,
-        }, Math.floor(now().getTime() / 1_000));
-        return {
-            ...response(result.row),
-            replayed: result.replayed,
-            ...(privacyStatusToken ? {
+            const privacyStatusToken = dependencies.tokenService.issuePrivacyStatusToken({
+                companyId: principal.companyId,
+                userId: principal.id,
+                deletionRequestId: row.id,
+            }, Math.floor(requestedAt.getTime() / 1_000));
+            return MobileDeletionRequestCreateResponseSchema.parse({
+                ...response(row),
+                replayed: Boolean(existing),
                 privacyStatusToken,
                 tokenType: 'Bearer' as const,
                 expiresInSeconds: 900,
                 access: 'PRIVACY_STATUS_ONLY' as const,
-            } : {}),
-        };
+            });
+        });
+        return result;
     }
 
     async function current(auth: MobileAuthContext) {
         const db = dependencies.tenantDb(auth.user.companyId);
-        const row = await db.mobileDeletionRequest.findFirst({ where: { userId: auth.user.id } });
+        const row = await db.mobileDeletionRequest.findFirst({
+            where: { companyId: auth.user.companyId, userId: auth.user.id },
+        });
         return row ? response(row) : null;
     }
 
     async function currentWithPrivacyToken(token: string) {
-        if (!dependencies.tokenService) {
-            throw new MobileApiError(401, 'MOBILE_TOKEN_INVALID', 'Mobile privacy status token is invalid or expired');
-        }
         let claims;
         try {
             claims = dependencies.tokenService.verifyPrivacyStatusToken(token, Math.floor(now().getTime() / 1_000));
@@ -170,10 +311,18 @@ export function createMobileDeletionService(dependencies: {
         }
         const db = dependencies.tenantDb(claims.companyId);
         const row = await db.mobileDeletionRequest.findFirst({
-            where: { id: claims.deletionRequestId, userId: claims.userId },
+            where: {
+                id: claims.deletionRequestId,
+                companyId: claims.companyId,
+                userId: claims.userId,
+            },
         });
         const user = await db.user.findFirst({
-            where: { id: claims.userId, mobileDeletionRequestedAt: { not: null } },
+            where: {
+                id: claims.userId,
+                companyId: claims.companyId,
+                mobileDeletionRequestedAt: { not: null },
+            },
             select: { id: true },
         });
         if (!row || !user) {

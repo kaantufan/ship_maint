@@ -95,6 +95,21 @@ function safeDeviceListResponse() {
     };
 }
 
+function safeDeletionCreateResponse() {
+    return {
+        deletionRequestId: '77777777-7777-4777-8777-777777777777',
+        status: 'PSEUDONYMIZATION_PENDING' as const,
+        requestedAt: '2026-08-26T09:00:00.000Z',
+        pseudonymizationComplete: false,
+        legalAuditReferencesPreserved: true as const,
+        replayed: false,
+        privacyStatusToken: 'opaque-privacy-status-token',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        access: 'PRIVACY_STATUS_ONLY' as const,
+    };
+}
+
 function getHandler(method: string, routePath: string): RouteHandler {
     const layer = (router as InspectableRouter).stack.find((entry) =>
         entry.route?.path === routePath && entry.route?.methods[method],
@@ -237,7 +252,12 @@ function protocolMutationFixtures(protocolVersion: 1 | 2) {
             idempotencyKey: 'recovery-route-0001', action: 'RETRY',
         },
         deepLink: { protocolVersion, schemaVersion: 1, facilityId, target: 'INBOX' },
-        deletion: { protocolVersion, schemaVersion: 1, confirmation: 'DELETE_MY_ACCOUNT' },
+        deletion: {
+            protocolVersion,
+            schemaVersion: 1,
+            confirmation: 'DELETE_MY_ACCOUNT',
+            currentPassword: 'current-password',
+        },
         attachment: attachmentInitRequest(protocolVersion),
     };
 }
@@ -451,6 +471,60 @@ describe('mobile route contract', () => {
         expect(await result.json()).toEqual({
             error: { code: 'MOBILE_INTERNAL_ERROR', message: 'Mobile request could not be completed' },
         });
+    });
+
+    it('rejects malformed deletion create receipts at the route boundary', async () => {
+        const auth = mobileAuth();
+        vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({
+            ...safeDeletionCreateResponse(),
+            tokenType: undefined,
+        } as never);
+        const res = response();
+
+        await getHandler('post', '/privacy/deletion-requests')({
+            body: protocolMutationFixtures(2).deletion,
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            mobileAuth: auth,
+            ip: '127.0.0.1',
+        }, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(errorCode(res)).toBe('MOBILE_INTERNAL_ERROR');
+    });
+
+    it('requires a bounded current password and returns only the strict accepted deletion receipt', async () => {
+        const auth = mobileAuth();
+        vi.spyOn(mobileAuthService, 'authenticate').mockResolvedValue(auth);
+        const create = vi.spyOn(mobileDeletionService, 'create')
+            .mockResolvedValue(safeDeletionCreateResponse());
+        const baseUrl = await startMountedMobileRouter();
+        const headers = authenticatedHeaders(2);
+        const valid = protocolMutationFixtures(2).deletion;
+
+        for (const body of [
+            { ...valid, currentPassword: undefined },
+            { ...valid, currentPassword: 'x'.repeat(1_025) },
+        ]) {
+            const result = await fetch(`${baseUrl}/privacy/deletion-requests`, {
+                method: 'POST', headers, body: JSON.stringify(body),
+            });
+            expect(result.status).toBe(400);
+            await expect(result.json()).resolves.toMatchObject({
+                error: { code: 'MOBILE_DELETION_REQUEST_INVALID' },
+            });
+        }
+        expect(create).not.toHaveBeenCalled();
+
+        const accepted = await fetch(`${baseUrl}/privacy/deletion-requests`, {
+            method: 'POST', headers, body: JSON.stringify(valid),
+        });
+        expect(accepted.status).toBe(202);
+        await expect(accepted.json()).resolves.toEqual(safeDeletionCreateResponse());
+        expect(create).toHaveBeenCalledWith(
+            auth,
+            valid,
+            expect.objectContaining({ ipAddress: expect.any(String) }),
+        );
     });
 
     it('loads and executes the real @neryth/shared/mobile runtime schema from the file dependency', () => {
@@ -1020,7 +1094,7 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'complete').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'cancel').mockResolvedValue({} as never),
-            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue(safeDeletionCreateResponse()),
         ];
         const baseUrl = await startMountedMobileRouter();
         const fixture = protocolMutationFixtures(1);
@@ -1068,7 +1142,7 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'complete').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'cancel').mockResolvedValue({} as never),
-            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue(safeDeletionCreateResponse()),
         ];
         const baseUrl = await startMountedMobileRouter();
         const fixture = protocolMutationFixtures(2);
@@ -1182,7 +1256,7 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({ leases: [] } as never),
             vi.spyOn(mobileFieldOperationsService, 'authorizeQr').mockResolvedValue({} as never),
             vi.spyOn(mobileFieldOperationsService, 'authorizeDeepLink').mockResolvedValue({} as never),
-            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue(safeDeletionCreateResponse()),
         ];
         const readSpies = [
             vi.spyOn(mobileAuthService, 'listDevices').mockResolvedValue(safeDeviceListResponse()),
@@ -1280,7 +1354,7 @@ describe('mobile route contract', () => {
             vi.spyOn(mobileFieldOperationsService, 'authorizeDeepLink').mockResolvedValue({} as never),
             vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({} as never),
             vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({} as never),
-            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue({} as never),
+            vi.spyOn(mobileDeletionService, 'create').mockResolvedValue(safeDeletionCreateResponse()),
         ];
         const baseUrl = await startMountedMobileRouter();
         const fixture = protocolMutationFixtures(1);
