@@ -1,14 +1,17 @@
+import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import { MobileApiError } from '@/api/client';
 import { useAppTheme } from '@/design/theme';
 import { workStatusTranslationKey } from '@/i18n/fieldLabels';
 import {
   canMutateWork,
   canReviewWork,
-  MOBILE_APPROVAL_COMMANDS_AVAILABLE,
+  fieldProjectionScope,
 } from '@/runtime/fieldOperations';
 import { useMobileRuntime } from '@/runtime/context';
 import { useInbox, useOperationalProjection, useRequestDetail, useRequests, useWorkDetail } from '@/field/queries';
@@ -28,12 +31,22 @@ function QueryState({ online, pending, error, empty, retry }: {
 }
 
 function WorkDetail({ workOrderId }: { workOrderId: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const detail = useWorkDetail(workOrderId);
   const context = runtime.field.context();
+  const reviewIdentity = useRef<{ intent: string; idempotencyKey: string } | null>(null);
+  const reviewFlight = useRef<{ intent: string; promise: Promise<unknown> } | null>(null);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState(false);
+  const [reviewReceipt, setReviewReceipt] = useState<{
+    command: 'APPROVE' | 'REQUEST_CORRECTION';
+    reviewedAt: string;
+    scopeIdentity: string;
+  } | null>(null);
   const command = useMutation({
     mutationFn: (value: Parameters<typeof runtime.field.commandWorkOrder>[1]) => runtime.field.commandWorkOrder(workOrderId, value),
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ['mobile-field'] }),
@@ -42,10 +55,102 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
     return <QueryState online={detail.snapshot.online} pending={detail.query.isPending} error={detail.query.isError} empty={false} retry={() => void detail.query.refetch()} />;
   }
   const work = detail.query.data.workOrder;
+  const currentScope = fieldProjectionScope(context);
+  const reviewScopeIdentity = currentScope ? JSON.stringify([
+    currentScope.companyId, currentScope.principalId, currentScope.authzVersion,
+    currentScope.facilityId, currentScope.deviceId, currentScope.role,
+    context.accountAccessRevision, workOrderId, work.version,
+  ]) : null;
+  const visibleReviewReceipt = reviewReceipt?.scopeIdentity === reviewScopeIdentity
+    ? reviewReceipt
+    : null;
   const reviewAllowed = canReviewWork(context) && work.approval?.status === 'PENDING';
-  const approvalUnavailable = reviewAllowed && !MOBILE_APPROVAL_COMMANDS_AVAILABLE;
   const writeEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const mutateAllowed = writeEnabled && canMutateWork(context);
+  const reviewEnabled = reviewAllowed
+    && context.phase === 'READY'
+    && context.online
+    && context.accountAccessMode === 'FULL'
+    && context.accountAccessRevision !== null
+    && context.writeAuthority === 'FULL'
+    && context.killSwitches?.mobileAccessDisabled !== true
+    && context.killSwitches?.fieldOperationsDisabled !== true
+    && writeEnabled
+    && !visibleReviewReceipt;
+  const busy = command.isPending || reviewBusy;
+
+  const invalidateCurrentScope = () => {
+    const scope = fieldProjectionScope(runtime.field.context());
+    if (!scope) return Promise.resolve();
+    return queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => queryKey[0] === 'mobile-field'
+        && queryKey[2] === scope.companyId
+        && queryKey[3] === scope.principalId
+        && queryKey[4] === scope.facilityId
+        && queryKey[5] === scope.authzVersion
+        && queryKey[6] === scope.deviceId,
+    });
+  };
+
+  const submitReview = (reviewCommand: 'APPROVE' | 'REQUEST_CORRECTION'): Promise<unknown> => {
+    const normalizedComment = reviewComment.trim();
+    if (!reviewEnabled || busy || (reviewCommand === 'REQUEST_CORRECTION' && normalizedComment.length === 0)) {
+      return Promise.resolve(null);
+    }
+    const scope = fieldProjectionScope(runtime.field.context());
+    if (!scope) return Promise.resolve(null);
+    const scopeIdentity = JSON.stringify([
+      scope.companyId, scope.principalId, scope.authzVersion, scope.facilityId,
+      scope.deviceId, scope.role, context.accountAccessRevision, workOrderId, work.version,
+    ]);
+    const intent = JSON.stringify([
+      scope.companyId, scope.principalId, scope.authzVersion, scope.facilityId, scope.deviceId,
+      context.accountAccessRevision, context.writeAuthority, workOrderId, work.version,
+      reviewCommand, reviewCommand === 'REQUEST_CORRECTION' ? normalizedComment : null,
+    ]);
+    const active = reviewFlight.current;
+    if (active) return active.intent === intent ? active.promise : Promise.resolve(null);
+    if (reviewIdentity.current?.intent !== intent) {
+      reviewIdentity.current = { intent, idempotencyKey: Crypto.randomUUID() };
+    }
+
+    setReviewBusy(true);
+    setReviewError(false);
+    const input = reviewCommand === 'APPROVE'
+      ? {
+          command: 'APPROVE' as const,
+          expectedVersion: work.version,
+          idempotencyKey: reviewIdentity.current.idempotencyKey,
+        }
+      : {
+          command: 'REQUEST_CORRECTION' as const,
+          expectedVersion: work.version,
+          idempotencyKey: reviewIdentity.current.idempotencyKey,
+          reviewComment: normalizedComment,
+        };
+    const promise = runtime.field.commandWorkOrder(workOrderId, input).then((response) => {
+      if (!('review' in response)) throw new Error('MOBILE_WORK_REVIEW_RECEIPT_INVALID');
+      setReviewReceipt({
+        command: response.review.command,
+        reviewedAt: response.review.reviewedAt,
+        scopeIdentity,
+      });
+      void invalidateCurrentScope().catch(() => undefined);
+      return response;
+    }).catch((error: unknown) => {
+      setReviewError(true);
+      if (error instanceof MobileApiError && [401, 403, 409].includes(error.status)) {
+        void invalidateCurrentScope().catch(() => undefined);
+      }
+      return null;
+    }).finally(() => {
+      if (reviewFlight.current?.intent === intent) reviewFlight.current = null;
+      setReviewBusy(false);
+    });
+    reviewFlight.current = { intent, promise };
+    return promise;
+  };
+
   return (
     <FieldRecordCard detail={work.description} status={t(workStatusTranslationKey(work.status))} testID="work-detail-card" title={work.title}>
       <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.priorityValue', { priority: t(`field.priority.${work.priority}`) })}</Text>
@@ -53,23 +158,45 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
       {detail.query.data.timer ? <Text style={[styles.meta, { color: palette.warning }]}>{t('field.work.timerRunning', { time: detail.query.data.timer.startedAt ?? t('context.neverSynced') })}</Text> : null}
       {detail.query.data.inventoryItems.length > 0 ? <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.inventoryAvailable', { count: detail.query.data.inventoryItems.length })}</Text> : null}
       {mutateAllowed && work.waitReasonCode ? (
-        <Action label={t('field.work.resume')} busy={command.isPending} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
+        <Action label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
       ) : null}
       {mutateAllowed && !work.waitReasonCode ? (
-        <Action label={t('field.work.defer')} busy={command.isPending} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
+        <Action label={t('field.work.defer')} busy={busy} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
       ) : null}
-      {approvalUnavailable ? (
-        <>
-          <Text accessibilityRole="alert" style={[styles.meta, { color: palette.warning }]} testID="work-approval-unavailable">
-            {t('field.work.approvalUnavailable')}
-          </Text>
+      {reviewAllowed && !visibleReviewReceipt ? (
+        <View style={styles.review}>
+          <Text style={[styles.label, { color: palette.text }]}>{t('field.work.reviewComment')}</Text>
+          <TextInput
+            accessibilityLabel={t('field.work.reviewComment')}
+            editable={reviewEnabled && !busy}
+            maxLength={1_000}
+            multiline
+            onChangeText={setReviewComment}
+            placeholder={t('field.work.reviewCommentPlaceholder')}
+            placeholderTextColor={palette.mutedText}
+            style={[styles.input, { borderColor: palette.border, color: palette.text }]}
+            testID="work-review-comment"
+            value={reviewComment}
+          />
           <View style={styles.actions}>
-            <Action disabled label={t('field.work.approve')} busy={false} onPress={() => undefined} testID="work-approve" />
-            <Action disabled label={t('field.work.requestCorrection')} busy={false} onPress={() => undefined} testID="work-correction" />
+            <Action disabled={!reviewEnabled} label={t('field.work.approve')} busy={busy} onPress={() => { void submitReview('APPROVE'); }} testID="work-approve" />
+            <Action disabled={!reviewEnabled || reviewComment.trim().length === 0} label={t('field.work.requestCorrection')} busy={busy} onPress={() => { void submitReview('REQUEST_CORRECTION'); }} testID="work-correction" />
           </View>
-        </>
+        </View>
       ) : null}
-      {command.isError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]}>{t('field.work.commandFailed')}</Text> : null}
+      {visibleReviewReceipt ? (
+        <View accessibilityLiveRegion="polite" style={styles.review} testID="work-review-receipt">
+          <Text style={[styles.meta, { color: palette.success }]}>
+            {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
+          </Text>
+          <Text style={[styles.meta, { color: palette.mutedText }]}>
+            {t('workExecution.sync.receiptAt', {
+              time: new Date(visibleReviewReceipt.reviewedAt).toLocaleString(i18n.language),
+            })}
+          </Text>
+        </View>
+      ) : null}
+      {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]}>{t('field.work.commandFailed')}</Text> : null}
     </FieldRecordCard>
   );
 }
@@ -179,6 +306,9 @@ export function WorkBoard() {
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
+  input: { borderRadius: 10, borderWidth: 1, fontSize: 16, minHeight: 96, padding: 12, textAlign: 'auto', textAlignVertical: 'top', writingDirection: 'auto' },
+  label: { fontSize: 15, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
+  review: { gap: 8 },
   stack: { gap: 12 },
 });

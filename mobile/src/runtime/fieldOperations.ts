@@ -7,6 +7,7 @@ import type {
   MobilePushRegistration,
   MobileSyncRecoveryCommand,
   MobileWorkOrderCommand,
+  MobileWorkOrderCommandResponse,
   MobileAssetDetail,
   MobileAssetSummary,
   MobileFieldRequest,
@@ -32,8 +33,6 @@ export const MOBILE_FIELD_CAPABILITIES = {
   inventoryRead: 'inventory.read',
   inventoryWrite: 'inventory.write',
 } as const;
-
-export const MOBILE_APPROVAL_COMMANDS_AVAILABLE = false;
 
 export type MobileFieldContext = {
   online: boolean;
@@ -67,6 +66,11 @@ type WithoutWireScope<T> = T extends unknown
   ? Omit<T, 'protocolVersion' | 'schemaVersion' | 'facilityId'>
   : never;
 export type MobileClientWorkOrderCommand = WithoutWireScope<MobileWorkOrderCommand>;
+type MobileClientReviewCommand = Extract<
+  MobileClientWorkOrderCommand,
+  { command: 'APPROVE' | 'REQUEST_CORRECTION' }
+>;
+type MobileReviewCommandResponse = Extract<MobileWorkOrderCommandResponse, { review: unknown }>;
 export type MobileClientSyncRecoveryCommand = WithoutWireScope<MobileSyncRecoveryCommand>;
 
 export class MobileFieldRuntimeError extends Error {
@@ -129,8 +133,41 @@ function fingerprint(context: MobileFieldContext): string {
     context.accountAccessRevision, context.writeAuthority].join(':');
 }
 
+function normalizeReviewCommand(command: MobileClientReviewCommand): MobileClientReviewCommand {
+  if (command.command === 'APPROVE') return command;
+  const reviewComment = command.reviewComment.trim();
+  if (reviewComment.length < 1 || reviewComment.length > 1_000) {
+    throw new MobileFieldRuntimeError('MOBILE_REVIEW_COMMENT_INVALID');
+  }
+  return { ...command, reviewComment };
+}
+
+function isReviewCommand(command: MobileClientWorkOrderCommand): command is MobileClientReviewCommand {
+  return command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION';
+}
+
+function assertReviewReceipt(
+  response: MobileWorkOrderCommandResponse,
+  workOrderId: string,
+  command: MobileClientReviewCommand,
+): MobileReviewCommandResponse {
+  if (!('review' in response)
+    || response.review.workOrderId !== workOrderId
+    || response.review.command !== command.command
+    || response.review.expectedVersion !== command.expectedVersion
+    || (command.command === 'APPROVE' && response.review.status !== 'APPROVED')
+    || (command.command === 'REQUEST_CORRECTION' && response.review.status !== 'REJECTED')) {
+    throw new MobileFieldRuntimeError('MOBILE_WORK_REVIEW_RECEIPT_INVALID');
+  }
+  return response;
+}
+
 export class MobileFieldOperationsRuntime {
   private readonly projectionCache: FieldProjectionCache;
+  private readonly workReviewFlights = new Map<string, {
+    requestIdentity: string;
+    promise: Promise<MobileReviewCommandResponse>;
+  }>();
 
   constructor(private readonly dependencies: {
     getApi: () => MobileApiClient | null;
@@ -299,24 +336,63 @@ export class MobileFieldOperationsRuntime {
     return detail;
   }
 
-  async commandWorkOrder(
+  commandWorkOrder(
     workOrderId: string,
     command: MobileClientWorkOrderCommand,
     signal?: AbortSignal,
   ) {
-    const required = command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION'
-      ? canReviewWork : canMutateWork;
-    const { api, context, fingerprint: captured } = this.requireOnline(required, true);
-    if (!MOBILE_APPROVAL_COMMANDS_AVAILABLE
-      && (command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION')) {
-      throw new MobileFieldRuntimeError('MOBILE_APPROVAL_COMMAND_UNAVAILABLE');
+    try {
+      const review = isReviewCommand(command);
+      const required = review ? canReviewWork : canMutateWork;
+      const { api, context, fingerprint: captured } = this.requireOnline(required, true);
+      if (review && context.phase !== 'READY') {
+        throw new MobileFieldRuntimeError('MOBILE_WRITE_AUTHORITY_REQUIRED');
+      }
+      if (!review) {
+        return this.coherent(captured, api.commandWorkOrder(workOrderId, {
+          protocolVersion: 2,
+          schemaVersion: 1,
+          facilityId: context.facility!.id,
+          ...command,
+        } as MobileWorkOrderCommand, signal));
+      }
+
+      const normalized = normalizeReviewCommand(command);
+      const wire: MobileWorkOrderCommand = {
+        protocolVersion: 2,
+        schemaVersion: 1,
+        facilityId: context.facility!.id,
+        ...normalized,
+      };
+      const flightKey = JSON.stringify([
+        captured,
+        workOrderId,
+        normalized.idempotencyKey,
+      ]);
+      const requestIdentity = JSON.stringify([workOrderId, wire]);
+      const existing = this.workReviewFlights.get(flightKey);
+      if (existing) {
+        return existing.requestIdentity === requestIdentity
+          ? existing.promise
+          : Promise.reject(new MobileFieldRuntimeError('IDEMPOTENCY_MISMATCH'));
+      }
+
+      const transport = Promise.resolve().then(
+        () => api.commandWorkOrder(workOrderId, wire, signal),
+      );
+      const promise = this.coherent(captured, transport).then(
+        (response) => assertReviewReceipt(response, workOrderId, normalized),
+      );
+      const flight = { requestIdentity, promise };
+      this.workReviewFlights.set(flightKey, flight);
+      const cleanup = () => {
+        if (this.workReviewFlights.get(flightKey) === flight) this.workReviewFlights.delete(flightKey);
+      };
+      void promise.then(cleanup, cleanup);
+      return promise;
+    } catch (error) {
+      return Promise.reject(error);
     }
-    return this.coherent(captured, api.commandWorkOrder(workOrderId, {
-      protocolVersion: 2,
-      schemaVersion: 1,
-      facilityId: context.facility!.id,
-      ...command,
-    } as MobileWorkOrderCommand, signal));
   }
 
   async inbox(limit = 20, signal?: AbortSignal) {

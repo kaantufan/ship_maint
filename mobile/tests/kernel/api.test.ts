@@ -597,6 +597,72 @@ describe('mobile API schema boundary', () => {
     expect(new Headers(init?.headers).get('x-neryth-mobile-protocol-version')).toBe('2');
   });
 
+  it('sends and parses an exact idempotent supervisor review receipt', async () => {
+    const workOrderId = '00000000-0000-4000-8000-000000000077';
+    const recordId = '00000000-0000-4000-8000-000000000078';
+    const command = {
+      protocolVersion: 2 as const,
+      schemaVersion: 1 as const,
+      facilityId: ids.facilityId,
+      command: 'APPROVE' as const,
+      expectedVersion: 7,
+      idempotencyKey: '00000000-0000-4000-8000-000000000079',
+    };
+    const receipt = {
+      review: {
+        workOrderId,
+        recordId,
+        command: 'APPROVE',
+        status: 'APPROVED',
+        expectedVersion: 7,
+        reviewedAt: '2026-08-27T08:00:00.000Z',
+      },
+      replayed: false,
+    };
+    const fetcher = jest.fn(async (
+      _url: RequestInfo | URL,
+      _init?: RequestInit,
+    ) => mobileResponse(receipt));
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+
+    await expect(client.commandWorkOrder(workOrderId, command)).resolves.toEqual(receipt);
+    expect(fetcher.mock.calls[0]?.[0]).toBe(
+      `https://api.neryth.test/api/v1/mobile/field/work-orders/${workOrderId}/commands`,
+    );
+    const init = fetcher.mock.calls[0]?.[1];
+    expect(JSON.parse(String(init?.body))).toEqual(command);
+    expect(new Headers(init?.headers).get('x-neryth-facility-id')).toBe(ids.facilityId);
+  });
+
+  it('rejects a malformed or command/status-mismatched supervisor receipt', async () => {
+    const workOrderId = '00000000-0000-4000-8000-000000000077';
+    const command = {
+      protocolVersion: 2 as const,
+      schemaVersion: 1 as const,
+      facilityId: ids.facilityId,
+      command: 'APPROVE' as const,
+      expectedVersion: 7,
+      idempotencyKey: '00000000-0000-4000-8000-000000000079',
+    };
+    const fetcher = jest.fn(async (
+      _url: RequestInfo | URL,
+      _init?: RequestInit,
+    ) => mobileResponse({
+      review: {
+        workOrderId,
+        recordId: '00000000-0000-4000-8000-000000000078',
+        command: 'APPROVE', status: 'REJECTED', expectedVersion: 7,
+        reviewedAt: '2026-08-27T08:00:00.000Z',
+      },
+      replayed: false,
+    }));
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+
+    await expect(client.commandWorkOrder(workOrderId, command)).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
   it('parses attachment completion through the shared scanner and availability boundary', async () => {
     const attachmentId = '00000000-0000-4000-8000-000000000088';
     const request = { attachmentId, uploadId: 'opaque-upload', parts: [{ partNumber: 1, etag: 'etag-1' }] };

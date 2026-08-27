@@ -155,24 +155,44 @@ test('keeps online field commands available when only offline writes are disable
   expect(api.commandWorkOrder).toHaveBeenCalledTimes(1);
 });
 
-test.each([
-  { command: 'APPROVE' as const, expectedVersion: 7 },
-  { command: 'REQUEST_CORRECTION' as const, expectedVersion: 7, reviewComment: 'Evidence is incomplete' },
-])('fails closed before transport while $command is unavailable in the production contract', async (command) => {
+test('sends a normalized supervisor correction with an exact idempotency receipt', async () => {
   const context: MobileFieldContext = {
     ...baseContext(),
     principal: { ...baseContext().principal!, role: 'MANAGER' },
   };
-  const api = { commandWorkOrder: jest.fn(async () => ({ review: {} })) };
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  const command = {
+    command: 'REQUEST_CORRECTION' as const,
+    expectedVersion: 7,
+    idempotencyKey: '00000000-0000-4000-8000-000000000011',
+    reviewComment: '  Evidence is incomplete  ',
+  };
+  const receipt = {
+    review: {
+      workOrderId,
+      recordId: '00000000-0000-4000-8000-000000000012',
+      command: 'REQUEST_CORRECTION' as const,
+      status: 'REJECTED' as const,
+      expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  };
+  const api = { commandWorkOrder: jest.fn(async () => receipt) };
   const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
 
-  await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', command))
-    .rejects.toEqual(new MobileFieldRuntimeError('MOBILE_APPROVAL_COMMAND_UNAVAILABLE'));
-  expect(api.commandWorkOrder).not.toHaveBeenCalled();
+  await expect(runtime.commandWorkOrder(workOrderId, command)).resolves.toEqual(receipt);
+  expect(api.commandWorkOrder).toHaveBeenCalledWith(workOrderId, {
+    protocolVersion: 2,
+    schemaVersion: 1,
+    facilityId,
+    ...command,
+    reviewComment: 'Evidence is incomplete',
+  }, undefined);
 });
 
-test.each(['VIEWER', 'TECHNICIAN'] as const)(
-  'keeps deny-by-default review authorization ahead of the unavailable command boundary for %s',
+test.each(['REQUESTER', 'VIEWER', 'TECHNICIAN'] as const)(
+  'keeps deny-by-default review authorization ahead of transport for %s',
   async (role) => {
     const context: MobileFieldContext = {
       ...baseContext(),
@@ -183,10 +203,159 @@ test.each(['VIEWER', 'TECHNICIAN'] as const)(
 
     await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', {
       command: 'APPROVE', expectedVersion: 7,
+      idempotencyKey: '00000000-0000-4000-8000-000000000011',
     })).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_FIELD_FORBIDDEN'));
     expect(api.commandWorkOrder).not.toHaveBeenCalled();
   },
 );
+
+test.each([
+  ['offline', { online: false }, 'MOBILE_FIELD_ONLINE_REQUIRED'],
+  ['offline-ready', { phase: 'OFFLINE_READY' }, 'MOBILE_WRITE_AUTHORITY_REQUIRED'],
+  ['read-only', { accountAccessMode: 'READ_ONLY' as const }, 'MOBILE_WRITE_AUTHORITY_REQUIRED'],
+  ['stale authority', { writeAuthority: 'FROZEN' as const }, 'MOBILE_WRITE_AUTHORITY_REQUIRED'],
+] as const)('fails closed for %s supervisor approval before transport', async (_state, override, code) => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    ...override,
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+  };
+  const api = { commandWorkOrder: jest.fn() };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+
+  await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', {
+    command: 'APPROVE',
+    expectedVersion: 7,
+    idempotencyKey: '00000000-0000-4000-8000-000000000011',
+  })).rejects.toEqual(new MobileFieldRuntimeError(code));
+  expect(api.commandWorkOrder).not.toHaveBeenCalled();
+});
+
+test('rejects stale capability and malformed correction-comment bypasses before transport', async () => {
+  let context: MobileFieldContext = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+    facility: {
+      ...baseContext().facility!,
+      manifest: { ...baseContext().facility!.manifest, capabilities: { 'work-orders.read': true } },
+    },
+  };
+  const api = { commandWorkOrder: jest.fn() };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  const base = {
+    command: 'REQUEST_CORRECTION' as const,
+    expectedVersion: 7,
+    idempotencyKey: '00000000-0000-4000-8000-000000000011',
+  };
+
+  await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', {
+    ...base, reviewComment: 'Evidence is incomplete',
+  })).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_FIELD_FORBIDDEN'));
+  context = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+  };
+  await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', {
+    ...base, reviewComment: ' '.repeat(1_001),
+  })).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_REVIEW_COMMENT_INVALID'));
+  expect(api.commandWorkOrder).not.toHaveBeenCalled();
+});
+
+test('returns the exact same in-flight promise and wire request for a duplicate supervisor tap', async () => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+  };
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  const command = {
+    command: 'APPROVE' as const,
+    expectedVersion: 7,
+    idempotencyKey: '00000000-0000-4000-8000-000000000011',
+  };
+  let resolve!: (value: unknown) => void;
+  const deferred = new Promise((done) => { resolve = done; });
+  const api = { commandWorkOrder: jest.fn(() => deferred) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+
+  const first = runtime.commandWorkOrder(workOrderId, command);
+  const second = runtime.commandWorkOrder(workOrderId, command);
+  expect(second).toBe(first);
+  await Promise.resolve();
+  expect(api.commandWorkOrder).toHaveBeenCalledTimes(1);
+
+  const receipt = {
+    review: {
+      workOrderId,
+      recordId: '00000000-0000-4000-8000-000000000012',
+      command: 'APPROVE', status: 'APPROVED', expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  };
+  resolve(receipt);
+  await expect(first).resolves.toEqual(receipt);
+});
+
+test('rejects a late supervisor receipt after authorization changes', async () => {
+  let context: MobileFieldContext = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+  };
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  let resolve!: (value: unknown) => void;
+  const deferred = new Promise((done) => { resolve = done; });
+  const api = { commandWorkOrder: jest.fn(() => deferred) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  const result = runtime.commandWorkOrder(workOrderId, {
+    command: 'APPROVE', expectedVersion: 7,
+    idempotencyKey: '00000000-0000-4000-8000-000000000011',
+  });
+
+  context = { ...context, principal: { ...context.principal!, authzVersion: 8 } };
+  resolve({
+    review: {
+      workOrderId,
+      recordId: '00000000-0000-4000-8000-000000000012',
+      command: 'APPROVE', status: 'APPROVED', expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  });
+  await expect(result).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_AUTHORIZATION_CHANGED'));
+});
+
+test('rejects a conflicting same-key supervisor command and an unbound receipt', async () => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+  };
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  const idempotencyKey = '00000000-0000-4000-8000-000000000011';
+  let resolve!: (value: unknown) => void;
+  const deferred = new Promise((done) => { resolve = done; });
+  const api = { commandWorkOrder: jest.fn(() => deferred) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+
+  const first = runtime.commandWorkOrder(workOrderId, {
+    command: 'APPROVE', expectedVersion: 7, idempotencyKey,
+  });
+  await expect(runtime.commandWorkOrder(workOrderId, {
+    command: 'REQUEST_CORRECTION', expectedVersion: 7, idempotencyKey, reviewComment: 'Wrong evidence',
+  })).rejects.toEqual(new MobileFieldRuntimeError('IDEMPOTENCY_MISMATCH'));
+  await Promise.resolve();
+  expect(api.commandWorkOrder).toHaveBeenCalledTimes(1);
+
+  resolve({
+    review: {
+      workOrderId: '00000000-0000-4000-8000-000000000099',
+      recordId: '00000000-0000-4000-8000-000000000012',
+      command: 'APPROVE', status: 'APPROVED', expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  });
+  await expect(first).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_WORK_REVIEW_RECEIPT_INVALID'));
+});
 
 test('submits only an online scope-free recovery intent and rejects a late authorization result', async () => {
   let context = baseContext();

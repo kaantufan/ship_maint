@@ -57,10 +57,19 @@ test('resolves every literal translation call and has no literal Text children',
   assert.doesNotMatch(source, /<Text(?:\s[^>]*)?>\s*[A-Za-zÀ-ž][^<{]*<\/Text>/);
 });
 
-test('surfaces the unavailable mobile approval boundary in every locale', () => {
+test('ships localized supervisor review controls, receipt time, and safe failure copy', () => {
   for (const locale of localeCodes) {
     const resource = JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8'));
-    assert.equal(typeof resource.field?.work?.approvalUnavailable, 'string', `${locale} approval boundary`);
-    assert.ok(resource.field.work.approvalUnavailable.trim().length > 0, `${locale} approval boundary is empty`);
+    for (const [name, value] of Object.entries({
+      reviewComment: resource.field?.work?.reviewComment,
+      reviewCommentPlaceholder: resource.field?.work?.reviewCommentPlaceholder,
+      approve: resource.field?.work?.approve,
+      requestCorrection: resource.field?.work?.requestCorrection,
+      commandFailed: resource.field?.work?.commandFailed,
+      receiptAt: resource.workExecution?.sync?.receiptAt,
+    })) {
+      assert.equal(typeof value, 'string', `${locale} ${name}`);
+      assert.ok(value.trim().length > 0, `${locale} ${name} is empty`);
+    }
   }
 });
