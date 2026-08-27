@@ -7,7 +7,7 @@ import {
   useWindowDimensions,
   type ColorValue,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
@@ -21,25 +21,48 @@ import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
 
-const TAB_BAR_BASE_HEIGHT = designTokens.size.minimumTouchTarget
-  + designTokens.space.lg
-  + designTokens.space.xs;
-const TAB_BAR_SCALE_ALLOWANCE = designTokens.type.body * 2;
+export const TAB_BAR_LABEL_POSITION = 'below-icon' as const;
+export const TAB_BAR_GEOMETRY = Object.freeze({
+  barPaddingPerEdge: designTokens.space.sm,
+  iconWrapperHeight: 28,
+  itemPaddingPerEdge: 5,
+  labelLineHeight: 16,
+  labelLines: 2,
+});
 
-export function resolveTabBarHeight(metrics: ViewportMetrics): number {
-  if (!Number.isFinite(metrics.width)
-    || !Number.isFinite(metrics.height)
-    || !Number.isFinite(metrics.fontScale)
-    || metrics.width <= 0
-    || metrics.height <= 0
-    || metrics.fontScale <= 0) {
-    return TAB_BAR_BASE_HEIGHT;
+function normalizedFontScale(fontScale: number): number {
+  if (!Number.isFinite(fontScale) || fontScale <= 0) {
+    return 1;
   }
-  const boundedScale = Math.min(metrics.fontScale, designTokens.type.maximumScale);
-  const scaledHeight = Math.ceil(
-    TAB_BAR_BASE_HEIGHT + Math.max(0, boundedScale - 1) * TAB_BAR_SCALE_ALLOWANCE,
+  return Math.min(fontScale, designTokens.type.maximumScale);
+}
+
+function normalizedBottomInset(bottomInset: number): number {
+  return Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+}
+
+export function resolveTabBarHeight(metrics: ViewportMetrics, bottomInset = 0): number {
+  const labelHeight = Math.ceil(
+    TAB_BAR_GEOMETRY.labelLineHeight
+      * TAB_BAR_GEOMETRY.labelLines
+      * normalizedFontScale(metrics.fontScale),
   );
-  return Math.min(scaledHeight, Math.max(TAB_BAR_BASE_HEIGHT, Math.floor(metrics.height / 4)));
+  return TAB_BAR_GEOMETRY.barPaddingPerEdge * 2
+    + TAB_BAR_GEOMETRY.itemPaddingPerEdge * 2
+    + TAB_BAR_GEOMETRY.iconWrapperHeight
+    + labelHeight
+    + normalizedBottomInset(bottomInset);
+}
+
+export function resolveTabBarLayout(metrics: ViewportMetrics, bottomInset = 0) {
+  const safeAreaInset = normalizedBottomInset(bottomInset);
+  const height = resolveTabBarHeight(metrics, safeAreaInset);
+  return {
+    height,
+    minHeight: height,
+    paddingBottom: TAB_BAR_GEOMETRY.barPaddingPerEdge + safeAreaInset,
+    paddingTop: TAB_BAR_GEOMETRY.barPaddingPerEdge,
+  } as const;
 }
 
 export function LocalizedTabLabel({
@@ -84,7 +107,8 @@ export default function TabLayout() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const { width, height, fontScale } = useWindowDimensions();
-  const tabBarHeight = resolveTabBarHeight({ width, height, fontScale });
+  const { bottom: bottomInset } = useSafeAreaInsets();
+  const tabBarLayout = resolveTabBarLayout({ width, height, fontScale }, bottomInset);
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
@@ -138,21 +162,21 @@ export default function TabLayout() {
           <FacilitySelectionGate>
             <Tabs
               backBehavior="history"
+              safeAreaInsets={{ bottom: 0 }}
               screenOptions={{
                 headerShown: false,
                 tabBarActiveTintColor: palette.focus,
+                tabBarIconStyle: { height: TAB_BAR_GEOMETRY.iconWrapperHeight },
                 tabBarInactiveTintColor: palette.mutedText,
                 tabBarItemStyle: {
                   borderRadius: tokens.radius.sm,
                   minHeight: tokens.size.minimumTouchTarget,
                 },
+                tabBarLabelPosition: TAB_BAR_LABEL_POSITION,
                 tabBarStyle: {
                   backgroundColor: palette.surface,
                   borderTopColor: palette.border,
-                  height: tabBarHeight,
-                  minHeight: 68,
-                  paddingBottom: 8,
-                  paddingTop: 8,
+                  ...tabBarLayout,
                 },
               }}
             >
@@ -237,7 +261,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     includeFontPadding: false,
-    lineHeight: 16,
+    lineHeight: TAB_BAR_GEOMETRY.labelLineHeight,
     textAlign: 'center',
     width: '100%',
     writingDirection: 'auto',

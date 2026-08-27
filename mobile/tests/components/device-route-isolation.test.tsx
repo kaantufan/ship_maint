@@ -1,4 +1,5 @@
 import { fireEvent, render } from '@testing-library/react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import TabLayout from '@/app/(tabs)/_layout';
 import '@/i18n';
@@ -6,6 +7,10 @@ import '@/i18n';
 let mockSegments: string[] = ['(tabs)', 'devices'];
 const mockBack = jest.fn();
 const mockPush = jest.fn();
+let mockTabsProps: {
+  safeAreaInsets: { bottom?: number } | undefined;
+  screenOptions: Record<string, unknown> | undefined;
+} = { safeAreaInsets: undefined, screenOptions: undefined };
 const mockRuntime = {
   lockVault: jest.fn(async () => undefined),
   unlock: jest.fn(async () => ({})),
@@ -19,6 +24,22 @@ const mockSnapshot = {
   facilitySelection: { status: 'REQUIRED' },
   errorCode: null as string | null,
 };
+const testSafeAreaMetrics = {
+  frame: { height: 800, width: 360, x: 0, y: 0 },
+  insets: { bottom: 34, left: 0, right: 0, top: 0 },
+};
+
+function TabLayoutUnderTest() {
+  return (
+    <SafeAreaProvider initialMetrics={testSafeAreaMetrics}>
+      <TabLayout />
+    </SafeAreaProvider>
+  );
+}
+
+function renderTabLayout() {
+  return render(<TabLayoutUnderTest />);
+}
 
 beforeEach(() => {
   mockSegments = ['(tabs)', 'devices'];
@@ -29,20 +50,32 @@ beforeEach(() => {
   mockPush.mockClear();
   mockRuntime.lockVault.mockClear();
   mockRuntime.unlock.mockClear();
+  mockTabsProps = { safeAreaInsets: undefined, screenOptions: undefined };
 });
 
 jest.mock('expo-router', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Native = jest.requireActual<typeof import('react-native')>('react-native');
-  const MockTabs = ({ children }: { children?: import('react').ReactNode }) => React.createElement(
+  const MockTabs = ({ children, safeAreaInsets, screenOptions }: {
+    children?: import('react').ReactNode;
+    safeAreaInsets?: { bottom?: number };
+    screenOptions?: Record<string, unknown>;
+  }) => React.createElement(
     Native.View,
     { testID: 'primary-tabs' },
     children,
   );
-  MockTabs.Screen = function MockTabScreen() { return null; };
+  const CapturingMockTabs = (props: Parameters<typeof MockTabs>[0]) => {
+    mockTabsProps = {
+      safeAreaInsets: props.safeAreaInsets,
+      screenOptions: props.screenOptions,
+    };
+    return React.createElement(MockTabs, props);
+  };
+  CapturingMockTabs.Screen = function MockTabScreen() { return null; };
   return {
     Redirect: () => React.createElement(Native.View, { testID: 'redirect' }),
-    Tabs: MockTabs,
+    Tabs: CapturingMockTabs,
     useRouter: () => ({ back: mockBack, push: mockPush }),
     useSegments: () => mockSegments,
   };
@@ -89,7 +122,7 @@ jest.mock('@/components/DeviceRecoveryPanel', () => {
 
 test('opens authenticated device recovery without a facility selection but keeps vault protection', () => {
   mockSegments = ['(tabs)', 'devices'];
-  const view = render(<TabLayout />);
+  const view = renderTabLayout();
   expect(view.getByTestId('secure-gate')).toBeOnTheScreen();
   expect(view.getByTestId('device-recovery-panel')).toBeOnTheScreen();
   expect(view.queryByTestId('facility-selection-gate')).toBeNull();
@@ -100,10 +133,21 @@ test('opens authenticated device recovery without a facility selection but keeps
 
 test('keeps operational routes behind facility selection with the same five-tab shell', () => {
   mockSegments = ['(tabs)', 'work'];
-  const view = render(<TabLayout />);
+  const view = renderTabLayout();
   expect(view.getByTestId('secure-gate')).toBeOnTheScreen();
   expect(view.getByTestId('facility-selection-gate')).toBeOnTheScreen();
-  expect(view.getByTestId('primary-tabs')).toBeOnTheScreen();
+  const tabs = view.getByTestId('primary-tabs');
+  expect(tabs).toBeOnTheScreen();
+  expect(mockTabsProps.safeAreaInsets).toEqual({ bottom: 0 });
+  expect(mockTabsProps.screenOptions).toEqual(expect.objectContaining({
+    tabBarLabelPosition: 'below-icon',
+    tabBarStyle: expect.objectContaining({
+      height: 152,
+      minHeight: 152,
+      paddingBottom: 42,
+      paddingTop: 8,
+    }),
+  }));
   expect(view.queryByTestId('device-recovery-panel')).toBeNull();
   fireEvent.press(view.getByTestId('facility-manage-devices'));
   expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
@@ -112,10 +156,10 @@ test('keeps operational routes behind facility selection with the same five-tab 
 test('keeps the opened vault gate mounted when unlock discovers mobile access is disabled', () => {
   mockSnapshot.phase = 'LOCKED';
   mockSegments = ['(tabs)', 'work'];
-  const view = render(<TabLayout />);
+  const view = renderTabLayout();
 
   mockSnapshot.phase = 'ACCESS_DISABLED';
-  view.rerender(<TabLayout />);
+  view.rerender(<TabLayoutUnderTest />);
 
   expect(view.getByTestId('device-recovery-panel')).toBeOnTheScreen();
   expect(view.getByTestId('secure-gate')).toBeOnTheScreen();
@@ -130,7 +174,7 @@ test('keeps operational tabs closed but exposes device recovery when no facility
   mockSnapshot.facilitySelection = { status: 'UNAVAILABLE' };
   mockSnapshot.errorCode = 'MOBILE_NO_FACILITY_ACCESS';
   mockSegments = ['(tabs)', 'work'];
-  const view = render(<TabLayout />);
+  const view = renderTabLayout();
   expect(view.getByTestId('secure-gate')).toBeOnTheScreen();
   expect(view.queryByTestId('primary-tabs')).toBeNull();
   expect(view.queryByTestId('facility-selection-gate')).toBeNull();

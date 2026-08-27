@@ -5,7 +5,10 @@ import { render } from '@testing-library/react-native';
 
 import {
   LocalizedTabLabel,
+  resolveTabBarLayout,
   resolveTabBarHeight,
+  TAB_BAR_GEOMETRY,
+  TAB_BAR_LABEL_POSITION,
   TabSelectionIndicator,
 } from '@/app/(tabs)/_layout';
 import tokens from '@/design/tokens.json';
@@ -83,12 +86,59 @@ test.each([
   expect(label).toHaveStyle({ textAlign: 'center', writingDirection: 'auto', width: '100%' });
 });
 
-test('grows the tab bar for a 360x800 viewport at 200 percent text', () => {
-  const regular = resolveTabBarHeight({ width: 360, height: 800, fontScale: 1 });
-  const scaled = resolveTabBarHeight({ width: 360, height: 800, fontScale: 2 });
-  expect(regular).toBeGreaterThanOrEqual(tokens.size.minimumTouchTarget);
-  expect(scaled).toBeGreaterThan(regular);
-  expect(scaled).toBeLessThan(800);
+test.each([
+  ['en', 'Inbox'],
+  ['tr', 'Gelen Kutusu'],
+  ['ar', 'الوارد'],
+] as const)('reserves exact two-line geometry for %s labels on phones and tablets', async (
+  locale,
+  expected,
+) => {
+  await i18n.changeLanguage(locale);
+  const requiredContentHeight = TAB_BAR_GEOMETRY.barPaddingPerEdge * 2
+    + TAB_BAR_GEOMETRY.itemPaddingPerEdge * 2
+    + TAB_BAR_GEOMETRY.iconWrapperHeight
+    + TAB_BAR_GEOMETRY.labelLineHeight
+      * TAB_BAR_GEOMETRY.labelLines
+      * tokens.type.maximumScale;
+
+  expect(requiredContentHeight).toBe(118);
+  expect(TAB_BAR_LABEL_POSITION).toBe('below-icon');
+  for (const metrics of [
+    { width: 360, height: 800, fontScale: 2 },
+    { width: 768, height: 1024, fontScale: 2 },
+    { width: 1024, height: 768, fontScale: 2 },
+  ]) {
+    const layout = resolveTabBarLayout(metrics, 0);
+    expect(resolveTabBarHeight(metrics, 0)).toBe(requiredContentHeight);
+    expect(layout).toEqual({
+      height: requiredContentHeight,
+      minHeight: requiredContentHeight,
+      paddingBottom: TAB_BAR_GEOMETRY.barPaddingPerEdge,
+      paddingTop: TAB_BAR_GEOMETRY.barPaddingPerEdge,
+    });
+    expect(layout.height).toBeLessThan(metrics.height);
+  }
+
+  const view = render(
+    <LocalizedTabLabel
+      color={tokens.color.light.text}
+      labelKey="navigation.inbox"
+      testID={`exact-tab-label-${locale}`}
+    />,
+  );
+  expect(view.getByTestId(`exact-tab-label-${locale}`)).toHaveTextContent(expected);
+});
+
+test('adds the bottom safe-area inset without stealing label content geometry', () => {
+  const metrics = { width: 360, height: 800, fontScale: 2 };
+  const noInset = resolveTabBarLayout(metrics, 0);
+  const withInset = resolveTabBarLayout(metrics, 34);
+  expect(withInset.height).toBe(noInset.height + 34);
+  expect(withInset.minHeight).toBe(withInset.height);
+  expect(withInset.paddingTop).toBe(TAB_BAR_GEOMETRY.barPaddingPerEdge);
+  expect(withInset.paddingBottom).toBe(TAB_BAR_GEOMETRY.barPaddingPerEdge + 34);
+  expect(resolveTabBarHeight({ ...metrics, fontScale: 5 }, 0)).toBe(noInset.height);
 });
 
 test('Arabic navigation keeps logical route order and contains no manual direction reversal', () => {
