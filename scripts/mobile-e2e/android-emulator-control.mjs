@@ -82,6 +82,14 @@ function absentAndroidIdentity(identityFile) {
       throw new Error(`Absent Android identity ${label} is unsafe`);
     }
   }
+  for (const candidate of [identityFile, path.join(runRoot, 'android-avd')]) {
+    try {
+      fs.lstatSync(candidate);
+      throw new Error('Android resources exist without an identity');
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+  }
   const port = androidPort(runNonce);
   return {
     status: 'ABSENT', runNonce,
@@ -247,10 +255,20 @@ export function validateAndroidCleanupReceipt(
     inspectProcess: processIdentity,
   },
 ) {
-  const identity = readAndroidIdentity(identityFile);
   const cleanup = readOwnedFile(cleanupFile, 4096, 'Android cleanup receipt');
   const exactKeys = JSON.stringify(Object.keys(cleanup).sort())
     === JSON.stringify(['adbServer', 'avdName', 'deviceProfile', 'runNonce', 'serial', 'status']);
+  if (!fs.existsSync(identityFile)) {
+    const expected = absentAndroidIdentity(identityFile);
+    if (!exactKeys || cleanup.status !== expected.status
+        || cleanup.runNonce !== expected.runNonce || cleanup.deviceProfile !== expected.deviceProfile
+        || cleanup.avdName !== expected.avdName || cleanup.serial !== expected.serial
+        || cleanup.adbServer !== expected.adbServer) {
+      throw new Error('Android cleanup receipt is invalid');
+    }
+    return cleanup;
+  }
+  const identity = readAndroidIdentity(identityFile);
   if (!exactKeys || cleanup.status !== 'DELETED'
       || cleanup.runNonce !== identity.runNonce || cleanup.avdName !== identity.avdName
       || cleanup.deviceProfile !== identity.deviceProfile

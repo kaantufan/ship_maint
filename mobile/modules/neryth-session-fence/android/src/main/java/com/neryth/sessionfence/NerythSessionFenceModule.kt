@@ -104,8 +104,11 @@ class NerythSessionFenceModule : Module() {
   }
 
   private fun syncDirectory(directory: File) {
-    val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+    val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try {
+      if (!OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) {
+        throw IllegalStateException("SESSION_FENCE_DIRECTORY_INVALID")
+      }
       Os.fsync(descriptor)
     } finally {
       Os.close(descriptor)

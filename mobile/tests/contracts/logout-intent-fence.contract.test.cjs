@@ -24,6 +24,9 @@ test('Android fence uses an atomic synced no-backup file outside SecureStore', (
   assert.match(source, /AtomicFile/);
   assert.match(source, /stream\.fd\.sync\(\)/);
   assert.match(source, /Os\.fsync\(descriptor\)/);
+  assert.match(source, /OsConstants\.O_RDONLY or OsConstants\.O_NOFOLLOW/);
+  assert.match(source, /OsConstants\.S_ISDIR\(Os\.fstat\(descriptor\)\.st_mode\)/);
+  assert.doesNotMatch(source, /OsConstants\.O_DIRECTORY/);
   assert.match(source, /UUID\.randomUUID\(\)/);
   assert.match(source, /val existing = readIntent\(file\)\s+if \(existing != null\) return existing/);
   assert.match(storage, /syncDirectory\(parent\)[\s\S]*syncDirectory\(directory\)/);

@@ -2093,6 +2093,15 @@ test('pre-AVD cleanup binds ABSENT to the exact run-owned identity path', (t) =>
     avdName: `neryth_e2e_${nonce}_phone`, serial: `emulator-${port}`,
     adbServer: 'NOT_STARTED',
   });
+  const cleanupFile = path.join(nativeDirectory, 'android-emulator-cleanup.json');
+  fs.writeFileSync(cleanupFile, `${JSON.stringify(cleanup)}\n`, { mode: 0o600 });
+  assert.deepEqual(validateAndroidCleanupReceipt(cleanupFile, path.join(nativeDirectory, 'android-emulator.json')), cleanup);
+
+  fs.mkdirSync(path.join(runRoot, 'android-avd'), { mode: 0o700 });
+  assert.throws(
+    () => cleanupAndroidEmulator(path.join(nativeDirectory, 'android-emulator.json')),
+    /resources exist without an identity/,
+  );
   assert.throws(
     () => cleanupAndroidEmulator(path.join(nativeDirectory, 'other.json')),
     /not run-owned/,
