@@ -174,14 +174,19 @@ async function loginPersona({ companyId, email, label, platform = 'IOS' }) {
     osVersion: 'E2E',
     appVersion: '1.0.0-e2e',
   }));
-  const login = await request('POST', '/api/v1/mobile/auth/login', {
-    challengeToken: challenge.body.challengeToken,
-    identifier: email,
-    password,
-    integritySignals: {
-      provider: 'UNAVAILABLE', verdict: 'NATIVE_ATTESTATION_NOT_COMMISSIONED', generatedAt: new Date().toISOString(),
-    },
-  });
+  let login;
+  try {
+    login = await request('POST', '/api/v1/mobile/auth/login', {
+      challengeToken: challenge.body.challengeToken,
+      identifier: email,
+      password,
+      integritySignals: {
+        provider: 'UNAVAILABLE', verdict: 'NATIVE_ATTESTATION_NOT_COMMISSIONED', generatedAt: new Date().toISOString(),
+      },
+    });
+  } catch (error) {
+    throw new Error(`${label} mobile login failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+  }
   return { workspace, challenge, login, installationId };
 }
 

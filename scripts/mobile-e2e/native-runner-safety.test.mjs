@@ -210,6 +210,12 @@ test('backend verifier binds both current mobile wire versions for restricted ac
   assert.match(verifier, /'x-neryth-mobile-contract-version': '2'/);
 });
 
+test('receipt hashes the published redacted config and scope artifacts', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  assert.match(runner, /config_sha="\$\(shasum -a 256 "\$artifact_dir\/config\.json"/);
+  assert.match(runner, /scope_sha="\$\(shasum -a 256 "\$artifact_dir\/scope-before\.json"/);
+});
+
 test('Android failure evidence survives an absent application PID with only a bounded crash buffer', (t) => {
   const root = fs.mkdtempSync('/private/tmp/neryth-android-pid-evidence-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

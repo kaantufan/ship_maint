@@ -519,6 +519,7 @@ export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = n
       `[REDACTED_ID:${crypto.createHash('sha256').update(candidate.toLowerCase()).digest('hex').slice(0, 12)}]`
     ))
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
+    .replace(/\b[A-Za-z0-9-]{1,63}\.local\b/gi, '[REDACTED_UPLOAD_HOSTNAME]')
     .replace(/(authorization\s*:\s*)(?:bearer\s+)?[^\s,;}\]]+/gi, '$1[REDACTED_AUTHORIZATION]')
     .replace(/(bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED_BEARER]')
     .replace(new RegExp(`("${SECRET_KEY}"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"`, 'gis'), '$1"[REDACTED_JSON]"')

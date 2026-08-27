@@ -374,10 +374,11 @@ cleanup() {
 
   local manifest_sha='0' config_sha='0' source_sha='0' scope_sha='0'
   [[ -f "$manifest_path" ]] && manifest_sha="$(shasum -a 256 "$manifest_path" | awk '{print $1}')"
-  [[ -f "$config_path" ]] && config_sha="$(shasum -a 256 "$config_path" | awk '{print $1}')"
+  [[ -f "$artifact_dir/config.json" ]] && config_sha="$(shasum -a 256 "$artifact_dir/config.json" | awk '{print $1}')"
   [[ -f "$source_inventory" ]] && source_sha="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).sourceSha256)' "$source_inventory" 2>/dev/null)"
-  if [[ -f "$scope_before" && -f "$scope_after" ]] && cmp -s "$scope_before" "$scope_after"; then
-    scope_sha="$(shasum -a 256 "$scope_before" | awk '{print $1}')"
+  if [[ -f "$artifact_dir/scope-before.json" && -f "$artifact_dir/scope-after.json" ]] \
+      && cmp -s "$artifact_dir/scope-before.json" "$artifact_dir/scope-after.json"; then
+    scope_sha="$(shasum -a 256 "$artifact_dir/scope-before.json" | awk '{print $1}')"
   fi
   [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ && "$config_sha" =~ ^[0-9a-f]{64}$ \
       && "$source_sha" =~ ^[0-9a-f]{64}$ && "$scope_sha" =~ ^[0-9a-f]{64}$ ]] \

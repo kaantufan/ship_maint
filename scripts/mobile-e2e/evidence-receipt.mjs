@@ -1037,6 +1037,7 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   assertExactObjectKeys(runConfig, RUN_CONFIG_KEYS, 'Receipt run configuration schema is invalid');
   if (runConfig.schemaVersion !== 1 || runConfig.runNonce !== receipt.runNonce
       || runConfig.commit !== receipt.commit || runConfig.tree !== receipt.tree
+      || runConfig.uploadHostname !== '[REDACTED_UPLOAD_HOSTNAME]'
       || runConfig.nativePlatform !== receipt.native.platform) {
     throw new Error('Receipt native platform is not bound to its run configuration');
   }

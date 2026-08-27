@@ -56,7 +56,7 @@ const runConfig = (nativePlatform = null, deviceProfile = null) => ({
   commit: 'b'.repeat(40),
   tree: 'c'.repeat(40),
   databaseName: 'neryth_mobile_push_race_aaaaaaaaaaaa',
-  uploadHostname: 'neryth-mobile-e2e-aaaaaaaaaaaa.local',
+  uploadHostname: '[REDACTED_UPLOAD_HOSTNAME]',
   gatewayPort: 43001,
   backendPort: 43002,
   apiOrigin: 'https://127.0.0.1:43001/',

@@ -353,7 +353,10 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
       nativePlatform: null, deviceProfile: null,
     }), { mode: 0o600 });
     redactEvidenceFile(configInput, configOutput);
-    assert.match(fs.readFileSync(configOutput, 'utf8'), new RegExp(commit));
+    const redactedConfig = fs.readFileSync(configOutput, 'utf8');
+    assert.match(redactedConfig, new RegExp(commit));
+    assert.doesNotMatch(redactedConfig, /Kaans-Mac\.local/);
+    assert.equal(JSON.parse(redactedConfig).uploadHostname, '[REDACTED_UPLOAD_HOSTNAME]');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
