@@ -419,6 +419,7 @@ test('Sync Center fails closed with localized copy when durable recovery history
   expect(view.getByTestId('sync-recovery-history-error')).toHaveTextContent(
     'The action could not be completed. No local data was silently removed.',
   );
+  expect(view.queryByTestId('sync-center-empty')).toBeNull();
   expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_SQLITE_CORRUPTION_DETAIL');
 });
 

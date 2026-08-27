@@ -60,7 +60,8 @@ export function SyncCenter({
     ? attentions
     : filter === 'RECOVERED' ? [] : attentions.filter((item) => item.state === filter);
   const visibleReceipts = filter === 'ALL' || filter === 'RECOVERED' ? recoveredReceipts : [];
-  const empty = !state && visibleAttentions.length === 0 && visibleReceipts.length === 0;
+  const empty = !historyUnavailable && !state
+    && visibleAttentions.length === 0 && visibleReceipts.length === 0;
   return (
     <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="sync-center">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
