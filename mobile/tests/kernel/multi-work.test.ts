@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SqlDatabase } from '@/db/types';
 import { migrateVault, VAULT_MIGRATIONS } from '@/db/migrations';
-import { commitWorkSelection, resolveWorkSelection } from '@/runtime/assignedWork';
+import { commitWorkSelection, readWorkSelection, resolveWorkSelection } from '@/runtime/assignedWork';
 import {
   loadCachedAssignedWork,
   persistWorkDraft,
@@ -116,6 +116,39 @@ describe('multi-work authority and draft isolation on real SQLite', () => {
     await expect(resolveWorkSelection({
       database, ...scope, facilityId: facilityA, workItems: items.filter(({ localId }) => localId !== localA),
     })).resolves.toEqual({ selectedWorkLocalId: null, revision: 2, clearedInvalidSelection: true });
+  });
+
+  it('keeps a terminal work item explicitly selectable for local recovery without reopening frozen authority', async () => {
+    await insertCached(database, work(localA));
+    const terminal = {
+      ...startDraft(work(localA), '2026-08-27T10:01:00.000Z'),
+      status: 'QUARANTINED' as const,
+    };
+    await persistWorkDraft(database, terminal);
+    await expect(loadCachedAssignedWork({ database, ...scope, facilityId: facilityA }))
+      .resolves.toEqual([expect.objectContaining({ localId: localA })]);
+    await expect(commitWorkSelection({
+      database, ...scope, facilityId: facilityA, selectedWorkLocalId: localA, expectedRevision: null,
+    })).resolves.toEqual({ selectedWorkLocalId: localA, revision: 1 });
+  });
+
+  it('rejects a stale SQLite selection writer and retains the newer exact revision', async () => {
+    await insertCached(database, work(localA));
+    await insertCached(database, work(localB));
+    await commitWorkSelection({
+      database, ...scope, facilityId: facilityA, selectedWorkLocalId: localA, expectedRevision: null,
+    });
+    const stale = await readWorkSelection({ database, ...scope, facilityId: facilityA });
+    await commitWorkSelection({
+      database, ...scope, facilityId: facilityA, selectedWorkLocalId: localB, expectedRevision: stale!.revision,
+    });
+    await expect(commitWorkSelection({
+      database, ...scope, facilityId: facilityA, selectedWorkLocalId: localA, expectedRevision: stale!.revision,
+    })).rejects.toThrow('MOBILE_WORK_SELECTION_CAS_CONFLICT');
+    await expect(readWorkSelection({ database, ...scope, facilityId: facilityA })).resolves.toMatchObject({
+      selected_work_local_id: localB,
+      revision: 2,
+    });
   });
 });
 

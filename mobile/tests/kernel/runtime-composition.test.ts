@@ -10,6 +10,7 @@ import {
   persistWorkDraft,
   restoreWorkDraft,
   startDraft,
+  type CachedAssignedWork,
   type WorkExecutionDraft,
 } from '@/features/work-execution';
 import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
@@ -396,12 +397,28 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     updated_at: string;
   } | null = null;
   facilitySelectionFail = false;
+  workSelection: {
+    company_id: string;
+    principal_id: string;
+    authz_version: number;
+    facility_id: string;
+    selected_work_local_id: string | null;
+    revision: number;
+    updated_at: string;
+  } | null = null;
   workPayload: string | null = null;
   workSyncState: string | null = null;
   workQuarantineReason: string | null = null;
+  additionalWorkRows = new Map<string, {
+    payload: string;
+    syncState: string;
+    quarantineReason: string | null;
+  }>();
   evidenceRetryAt: string | null = null;
   evidenceRetryState: string | null = null;
   syncReceipt: { state: string; change_state: string | null } | null = null;
+  syncReceipts = new Map<string, { state: string; change_state: string | null }>();
+  syncReceiptReads: string[] = [];
   workStageState: 'SEALED' | 'APPLIED' = 'SEALED';
   bootstrapCacheFixture: {
     bootstrap_json: string;
@@ -412,12 +429,19 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     account_access_revision: string;
   } | null = null;
   bootstrapCachePersistenceVisible = true;
+  restoreTransactionSnapshotOnFailure = true;
   runs: { sql: string; params: unknown[] }[] = [];
   private deferredRun: {
     pattern: RegExp;
     started: () => void;
     release: Promise<void>;
   } | null = null;
+  private deferredGetFirst: {
+    pattern: RegExp;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+  private deferredReceiptRead: { started: () => void; release: Promise<void> } | null = null;
   private deferredTransaction: { started: () => void; release: Promise<void> } | null = null;
 
   deferNextTransaction(): { started: Promise<void>; release: () => void } {
@@ -435,6 +459,24 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     const startedPromise = new Promise<void>((resolve) => { started = resolve; });
     const releasePromise = new Promise<void>((resolve) => { release = resolve; });
     this.deferredRun = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
+
+  deferNextGetFirst(pattern: RegExp): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredGetFirst = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
+
+  deferReceiptReads(): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredReceiptRead = { started, release: releasePromise };
     return { started: startedPromise, release };
   }
 
@@ -480,10 +522,43 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       };
       return { changes: 1, lastInsertRowId: 0 };
     }
+    if (sql.includes('INSERT INTO work_selection')) {
+      if (this.workSelection) return { changes: 0, lastInsertRowId: 0 };
+      this.workSelection = {
+        company_id: params[0], principal_id: params[1], authz_version: params[2],
+        facility_id: params[3], selected_work_local_id: params[4], revision: params[5],
+        updated_at: params[6],
+      };
+      return { changes: 1, lastInsertRowId: 0 };
+    }
+    if (sql.includes('UPDATE work_selection')) {
+      const [selectedWorkLocalId, revision, updatedAt, companyId, principalId, authzVersion,
+        facilityId, expectedRevision] = params;
+      if (!this.workSelection || this.workSelection.company_id !== companyId
+        || this.workSelection.principal_id !== principalId
+        || this.workSelection.authz_version !== authzVersion
+        || this.workSelection.facility_id !== facilityId
+        || this.workSelection.revision !== expectedRevision) return { changes: 0, lastInsertRowId: 0 };
+      this.workSelection = {
+        ...this.workSelection,
+        selected_work_local_id: selectedWorkLocalId,
+        revision,
+        updated_at: updatedAt,
+      };
+      return { changes: 1, lastInsertRowId: 0 };
+    }
     if (sql.includes('INSERT INTO work_item')) {
-      this.workSyncState = params[6];
-      this.workQuarantineReason = params[7];
-      this.workPayload = params[8];
+      const localId = params[4] as string;
+      const next = { payload: params[9], syncState: params[7], quarantineReason: params[8] };
+      let primaryLocalId: string | null = null;
+      try { primaryLocalId = this.workPayload ? JSON.parse(this.workPayload).localId ?? null : null; } catch { /* corrupt fixture */ }
+      if (!this.workPayload || primaryLocalId === localId) {
+        this.workSyncState = next.syncState;
+        this.workQuarantineReason = next.quarantineReason;
+        this.workPayload = next.payload;
+      } else {
+        this.additionalWorkRows.set(localId, next);
+      }
     }
     if (sql.includes("evidence_upload_attempt SET state='RETRYABLE'")) {
       this.evidenceRetryState = 'RETRYABLE';
@@ -503,7 +578,14 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     return { changes: 1, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {
+    if (this.deferredGetFirst?.pattern.test(sql)) {
+      const deferred = this.deferredGetFirst;
+      this.deferredGetFirst = null;
+      deferred.started();
+      await deferred.release;
+    }
     if (sql.includes('FROM facility_selection')) return this.facilitySelection as T | null;
+    if (sql.includes('FROM work_selection')) return this.workSelection as T | null;
     if (sql.includes('FROM runtime_bootstrap_cache')) return this.bootstrapCacheFixture as T | null;
     if (this.authorizationFixture && sql.includes('FROM authorization_snapshot')) {
       return {
@@ -534,23 +616,62 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
       } as T;
     }
-    if (sql.includes('FROM sync_batch_runtime')) return this.syncReceipt as T | null;
+    if (sql.includes('FROM sync_batch_runtime')) {
+      const batchId = params[0] as string;
+      this.syncReceiptReads.push(batchId);
+      if (this.deferredReceiptRead) {
+        const deferred = this.deferredReceiptRead;
+        deferred.started();
+        await deferred.release;
+      }
+      return (this.syncReceipts.get(batchId) ?? this.syncReceipt) as T | null;
+    }
     if (sql.includes('FROM evidence_upload_attempt')) {
       return (this.evidenceRetryState
         ? { state: this.evidenceRetryState, retry_at: this.evidenceRetryAt }
         : null) as T | null;
     }
-    if (sql.includes('FROM work_item') && this.workPayload) return { payload_json: this.workPayload } as T;
+    if (sql.includes('FROM work_item')) {
+      const requestedLocalId = params[4] as string | undefined;
+      const additional = requestedLocalId ? this.additionalWorkRows.get(requestedLocalId) : null;
+      if (additional) {
+        return (sql.includes('SELECT local_id')
+          ? { local_id: requestedLocalId }
+          : { payload_json: additional.payload }) as T;
+      }
+      if (this.workPayload) {
+        let primaryLocalId: string | null = null;
+        try { primaryLocalId = JSON.parse(this.workPayload).localId ?? null; } catch { /* corrupt fixture */ }
+        if (!requestedLocalId || requestedLocalId === primaryLocalId) {
+          return (sql.includes('SELECT local_id')
+            ? { local_id: primaryLocalId }
+            : { payload_json: this.workPayload }) as T;
+        }
+      }
+    }
     return null;
   }
   async getAllAsync<T>(sql: string) {
-    if (!sql.includes('FROM work_item') || !this.workPayload) return [] as T[];
-    const terminalEvidence = this.workSyncState === 'QUARANTINED'
-      && this.workQuarantineReason === 'WORK_TERMINAL';
-    if (this.workSyncState === 'FROZEN'
-      || this.workSyncState === 'QUARANTINED' && !terminalEvidence) return [] as T[];
-    const localId = (JSON.parse(this.workPayload) as { localId: string }).localId;
-    return [{ local_id: localId, payload_json: this.workPayload }] as T[];
+    if (!sql.includes('FROM work_item')) return [] as T[];
+    const rows = [
+      ...(this.workPayload ? [{
+        payload: this.workPayload,
+        syncState: this.workSyncState,
+        quarantineReason: this.workQuarantineReason,
+      }] : []),
+      ...this.additionalWorkRows.values(),
+    ];
+    return rows.flatMap((row) => {
+      const terminalEvidence = row.syncState === 'QUARANTINED'
+        && row.quarantineReason === 'WORK_TERMINAL';
+      if (row.syncState === 'FROZEN' || row.syncState === 'QUARANTINED' && !terminalEvidence) return [];
+      try {
+        const localId = (JSON.parse(row.payload) as { localId: string }).localId;
+        return [{ local_id: localId, payload_json: row.payload }];
+      } catch {
+        return [];
+      }
+    }) as T[];
   }
   async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
     if (this.deferredTransaction) {
@@ -567,16 +688,18 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       workPayload: this.workPayload,
       workSyncState: this.workSyncState,
       workQuarantineReason: this.workQuarantineReason,
+      additionalWorkRows: new Map([...this.additionalWorkRows].map(([key, row]) => [key, { ...row }])),
       evidenceRetryAt: this.evidenceRetryAt,
       evidenceRetryState: this.evidenceRetryState,
       workStageState: this.workStageState,
       bootstrapCacheFixture: this.bootstrapCacheFixture && { ...this.bootstrapCacheFixture },
       facilitySelection: this.facilitySelection && { ...this.facilitySelection },
+      workSelection: this.workSelection && { ...this.workSelection },
     };
     try {
       await task(this);
     } catch (error) {
-      Object.assign(this, snapshot);
+      if (this.restoreTransactionSnapshotOnFailure) Object.assign(this, snapshot);
       throw error;
     }
   }
@@ -627,6 +750,9 @@ function pendingEvidenceDraft(): WorkExecutionDraft {
 }
 
 function readySnapshot(runtime: ProductionMobileRuntime, patch: Record<string, unknown> = {}) {
+  const selectedDraft = patch.draft && typeof patch.draft === 'object' && 'localId' in patch.draft
+    ? patch.draft as WorkExecutionDraft
+    : null;
   return {
     ...runtime.getSnapshot(),
     phase: 'READY' as const,
@@ -634,6 +760,12 @@ function readySnapshot(runtime: ProductionMobileRuntime, patch: Record<string, u
     accountAccess: fullAccess,
     accountAccessRevision: ACCOUNT_REVISION_R1,
     writeAuthority: 'FULL' as const,
+    ...(selectedDraft ? {
+      activeFacility: { id: selectedDraft.facilityId, name: 'Vessel A' },
+      selectedWorkLocalId: selectedDraft.localId,
+      cachedWork: selectedDraft,
+      workItems: [selectedDraft],
+    } : {}),
     ...patch,
   };
 }
@@ -733,6 +865,9 @@ function armEvidenceRuntime(
       online: true,
       principal: me.principal,
       activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      selectedWorkLocalId: draft.localId,
+      cachedWork: draft,
+      workItems: [draft],
       draft,
       accountAccess: fullAccess,
       accountAccessRevision: ACCOUNT_REVISION_R1,
@@ -754,7 +889,65 @@ function armEvidenceRuntime(
     },
     signer: { destroy: jest.fn() },
   });
+  database.workSelection = {
+    company_id: draft.companyId,
+    principal_id: draft.principalId,
+    authz_version: draft.authzVersion,
+    facility_id: draft.facilityId,
+    selected_work_local_id: draft.localId,
+    revision: 1,
+    updated_at: draft.updatedAt,
+  };
   return vault;
+}
+
+async function armWorkSelectionRuntime(
+  runtime: ProductionMobileRuntime,
+  database: RuntimeEvidenceDatabase,
+  drafts: readonly WorkExecutionDraft[],
+) {
+  for (const draft of drafts) await persistWorkDraft(database, draft);
+  database.authorizationFixture = true;
+  const workItems: CachedAssignedWork[] = drafts.map((draft) => ({
+    companyId: draft.companyId,
+    principalId: draft.principalId,
+    authzVersion: draft.authzVersion,
+    facilityId: draft.facilityId,
+    localId: draft.localId,
+    workOrderId: draft.workOrderId,
+    baseVersion: draft.baseVersion,
+    title: draft.title,
+    assetName: draft.assetName,
+    checklistItems: draft.checklist.map(({ id, description, expectedCompleted }) => ({
+      id, description, expectedCompleted,
+    })),
+    meteredPartId: draft.meter?.partId ?? null,
+    meterExpectedVersion: draft.meter?.expectedVersion ?? null,
+    updatedAt: draft.updatedAt,
+  }));
+  const vault = {
+    database,
+    databaseName: 'neryth-work-selection.db',
+    vaultId: '10000000-0000-4000-8000-000000000001',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  };
+  const session = {};
+  Object.assign(runtime as unknown as Record<string, unknown>, {
+    snapshot: readySnapshot(runtime, {
+      principal: me.principal,
+      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      selectedWorkLocalId: null,
+      workSelectionRevision: null,
+      cachedWork: null,
+      workItems,
+      draft: null,
+    }),
+    vault,
+    bootstrap,
+    session,
+  });
+  return { session, vault, workItems };
 }
 
 const facilityBId = '00000000-0000-4000-8000-000000000006';
@@ -4417,6 +4610,132 @@ describe('production mobile runtime cold start', () => {
     },
   );
 
+  it('resumes every scoped durable evidence draft with independent local flights and publishes only the selection', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const selected = pendingEvidenceDraft();
+    const siblingLocalId = '00000000-0000-4000-8000-000000000025';
+    const siblingEvidenceId = '00000000-0000-4000-8000-000000000026';
+    const sibling: WorkExecutionDraft = {
+      ...selected,
+      localId: siblingLocalId,
+      workOrderId: siblingLocalId,
+      title: 'Sibling durable evidence work',
+      evidence: {
+        ...selected.evidence!,
+        workOrderId: siblingLocalId,
+        localId: siblingEvidenceId,
+        clientEvidenceId: siblingEvidenceId,
+        idempotencyKey: siblingEvidenceId,
+        opaqueFileName: `${siblingEvidenceId}.bin`,
+      },
+    };
+    await persistWorkDraft(database, selected);
+    await persistWorkDraft(database, sibling);
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, selected);
+    Object.assign(runtime as unknown as { snapshot: Record<string, unknown> }, {
+      snapshot: { ...runtime.getSnapshot(), workItems: [selected, sibling] },
+    });
+    jest.mocked(evidenceRuntime.readProtectedEvidence)
+      .mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    let uploadCount = 0;
+    let markBothStarted!: () => void;
+    let releaseUploads!: () => void;
+    const bothStarted = new Promise<void>((resolve) => { markBothStarted = resolve; });
+    const uploadsReleased = new Promise<void>((resolve) => { releaseUploads = resolve; });
+    jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockImplementation(async () => {
+      uploadCount += 1;
+      if (uploadCount === 2) markBothStarted();
+      await uploadsReleased;
+      return {
+        attachmentId: '00000000-0000-4000-8000-000000000027',
+        state: 'REJECTED',
+        scannerStatus: 'MALICIOUS',
+        available: false,
+      };
+    });
+
+    try {
+      const first = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+      await bothStarted;
+      const concurrent = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+      releaseUploads();
+      await Promise.all([first, concurrent]);
+
+      expect(evidenceRuntime.uploadSanitizedEvidence).toHaveBeenCalledTimes(2);
+      expect(runtime.getSnapshot()).toMatchObject({
+        selectedWorkLocalId: selected.localId,
+        draft: { localId: selected.localId, status: 'REJECTED' },
+      });
+      await expect(restoreWorkDraft({
+        database, companyId: ids.companyId, principalId: ids.principalId,
+        authzVersion: ids.authzVersion, facilityId: ids.facilityId, localId: sibling.localId,
+      })).resolves.toMatchObject({ localId: sibling.localId, status: 'REJECTED' });
+    } finally {
+      jest.resetAllMocks();
+    }
+  });
+
+  it('refreshes every scoped durable receipt once per local flight and publishes only the selection', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const selectedBatchId = '00000000-0000-4000-8000-000000000030';
+    const siblingBatchId = '00000000-0000-4000-8000-000000000031';
+    const selected: WorkExecutionDraft = {
+      ...pendingEvidenceDraft(),
+      status: 'QUEUED',
+      batchId: selectedBatchId,
+      submissionOperationIds: ['00000000-0000-4000-8000-000000000032'],
+      submissionBatchIds: [selectedBatchId],
+      submissionStage: 1,
+    };
+    const siblingLocalId = '00000000-0000-4000-8000-000000000033';
+    const sibling: WorkExecutionDraft = {
+      ...selected,
+      localId: siblingLocalId,
+      workOrderId: siblingLocalId,
+      title: 'Sibling durable receipt work',
+      batchId: siblingBatchId,
+      submissionOperationIds: ['00000000-0000-4000-8000-000000000034'],
+      submissionBatchIds: [siblingBatchId],
+      evidence: selected.evidence ? { ...selected.evidence, workOrderId: siblingLocalId } : null,
+    };
+    await persistWorkDraft(database, selected);
+    await persistWorkDraft(database, sibling);
+    database.syncReceipts.set(selectedBatchId, { state: 'ACCEPTED', change_state: null });
+    database.syncReceipts.set(siblingBatchId, { state: 'RETRYABLE', change_state: null });
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    armEvidenceRuntime(runtime, database, selected);
+    Object.assign(runtime as unknown as { snapshot: Record<string, unknown> }, {
+      snapshot: { ...runtime.getSnapshot(), workItems: [selected, sibling] },
+    });
+    const gate = database.deferReceiptReads();
+
+    const first = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+    await gate.started;
+    for (let attempt = 0; attempt < 20 && database.syncReceiptReads.length < 2; attempt += 1) {
+      await Promise.resolve();
+    }
+    expect(database.syncReceiptReads).toHaveLength(2);
+    const concurrent = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+    await Promise.resolve();
+    expect(database.syncReceiptReads).toHaveLength(2);
+    gate.release();
+    await Promise.all([first, concurrent]);
+
+    expect(database.syncReceiptReads.sort()).toEqual([selectedBatchId, siblingBatchId].sort());
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: selected.localId,
+      draft: { localId: selected.localId, status: 'ACCEPTED' },
+    });
+    await expect(restoreWorkDraft({
+      database, companyId: ids.companyId, principalId: ids.principalId,
+      authzVersion: ids.authzVersion, facilityId: ids.facilityId, localId: sibling.localId,
+    })).resolves.toMatchObject({ localId: sibling.localId, status: 'RETRYABLE' });
+  });
+
   it('keeps an accepted durable batch moving to applied while foreground and never double-submits', async () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-08-05T00:00:00.000Z'));
@@ -4851,6 +5170,89 @@ describe('production mobile runtime cold start', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('single-flights the same selected work target and publishes its exact durable draft once', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = pendingEvidenceDraft();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [draft]);
+    const gate = database.deferNextGetFirst(/SELECT payload_json FROM work_item/);
+    const publish = jest.spyOn(runtime as never, 'publish' as never);
+
+    const first = runtime.selectWork(draft.localId);
+    await gate.started;
+    const same = runtime.selectWork(draft.localId);
+    expect(same).toBe(first);
+    gate.release();
+    await expect(first).resolves.toBeUndefined();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: draft.localId,
+      workSelectionRevision: 1,
+      draft: { localId: draft.localId },
+    });
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a selected work flight in logout quiescence and fences its late publication', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = pendingEvidenceDraft();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [draft]);
+    const gate = database.deferNextGetFirst(/SELECT payload_json FROM work_item/);
+    const selection = runtime.selectWork(draft.localId);
+    await gate.started;
+    let settled = false;
+    const settling = (runtime as unknown as { settleLogoutFlights(): Promise<void> })
+      .settleLogoutFlights().then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    (runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+    gate.release();
+    await expect(selection).resolves.toBeUndefined();
+    await settling;
+
+    expect(settled).toBe(true);
+    expect(runtime.getSnapshot().selectedWorkLocalId).toBeNull();
+  });
+
+  it('contains a superseded selection CAS conflict so late A cannot reject or publish over B', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    database.restoreTransactionSnapshotOnFailure = false;
+    const draftA = pendingEvidenceDraft();
+    const localB = '00000000-0000-4000-8000-000000000028';
+    const draftB: WorkExecutionDraft = {
+      ...draftA,
+      localId: localB,
+      workOrderId: localB,
+      title: 'Newer work B',
+      updatedAt: '2026-08-05T00:00:01.000Z',
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [draftA, draftB]);
+    const lateA = database.deferNextRun(/INSERT INTO work_selection/);
+
+    const selectA = runtime.selectWork(draftA.localId);
+    await lateA.started;
+    await expect(runtime.selectWork(draftB.localId)).resolves.toBeUndefined();
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: draftB.localId,
+      draft: { localId: draftB.localId },
+    });
+
+    lateA.release();
+    await expect(selectA).resolves.toBeUndefined();
+    expect(database.workSelection).toMatchObject({
+      selected_work_local_id: draftB.localId,
+      revision: 1,
+    });
+    expect(runtime.getSnapshot()).toMatchObject({
+      selectedWorkLocalId: draftB.localId,
+      workSelectionRevision: 1,
+      draft: { localId: draftB.localId },
+    });
   });
 
   it('does not silently choose the first facility when current authority assigns more than one', async () => {

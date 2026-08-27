@@ -280,7 +280,10 @@ export async function commitWorkSelection(input: WorkSelectionScope & {
       const work = await transaction.getFirstAsync<{ local_id: string }>(
         `SELECT local_id FROM work_item
          WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
-           AND tombstone=0 AND sync_state NOT IN ('FROZEN','QUARANTINED')`,
+           AND tombstone=0
+           AND (sync_state NOT IN ('FROZEN','QUARANTINED')
+             OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
+               AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))`,
         input.companyId, input.principalId, input.authzVersion, input.facilityId,
         input.selectedWorkLocalId,
       );

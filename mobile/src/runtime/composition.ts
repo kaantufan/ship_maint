@@ -2820,9 +2820,8 @@ export class ProductionMobileRuntime {
           now: () => new Date(this.wallNow()).toISOString(),
         });
       } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'MOBILE_WORK_SELECTION_CAS_CONFLICT' || !isCurrent()) {
-          throw error;
-        }
+        if (!(error instanceof Error) || error.message !== 'MOBILE_WORK_SELECTION_CAS_CONFLICT') throw error;
+        if (!isCurrent()) return;
         persisted = await readWorkSelection({
           database: vault.database,
           companyId: target.companyId,
@@ -3067,7 +3066,7 @@ export class ProductionMobileRuntime {
     const authorization = this.authorization;
     const signer = this.signer;
     const syncEngine = this.syncEngine;
-    const key = `${draft.companyId}:${draft.principalId}:${draft.facilityId}:${draft.localId}`;
+    const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
     const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence);
     if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
@@ -3259,7 +3258,11 @@ export class ProductionMobileRuntime {
 
   private async settleLogoutFlights(): Promise<void> {
     while (true) {
-      const flights: Promise<unknown>[] = [...this.uploadFlights.values(), ...this.receiptFlights.values()];
+      const flights: Promise<unknown>[] = [
+        ...this.uploadFlights.values(),
+        ...this.receiptFlights.values(),
+        ...this.workSelectionFlights.values(),
+      ];
       flights.push(...this.authorityFlights);
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
       if (this.onlineFlight) flights.push(this.onlineFlight);
