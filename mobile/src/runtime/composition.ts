@@ -64,6 +64,7 @@ import type { SecureSecretStore } from '@/security/secureStore';
 import { expoSecureSecretStore } from '@/security/secureStore';
 import {
   DeletionReceiptStore,
+  type DeletionScope,
   type DurableDeletionClosureMarker,
   type DurableDeletionReceipt,
   type DurablePrivacyStatusCredential,
@@ -523,6 +524,9 @@ export class ProductionMobileRuntime {
   private readonly authorityFlights = new Set<Promise<void>>();
   private runtimeGeneration = 0;
   private privacyStatusToken: string | null = null;
+  private privacyStatusDurableBinding: Readonly<DeletionScope & {
+    deletionRequestId: string;
+  }> | null = null;
   private privacyStatusDeadline: Readonly<{
     issuedAtWall: number;
     expiresAtWall: number;
@@ -575,7 +579,10 @@ export class ProductionMobileRuntime {
     nonce: string;
     flight: Promise<boolean>;
   }> | null = null;
-  private logoutIntentFenceCleared = false;
+  private logoutIntentClearedState: Readonly<{
+    generation: number;
+    nonce: string;
+  }> | null = null;
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
@@ -866,6 +873,7 @@ export class ProductionMobileRuntime {
     this.privacyStatusFlight = null;
     this.privacyStatusToken = null;
     this.privacyStatusDeadline = null;
+    this.privacyStatusDurableBinding = null;
     controller?.abort();
   }
 
@@ -883,8 +891,14 @@ export class ProductionMobileRuntime {
   private expirePrivacyStatusSession(): void {
     const online = this.snapshot.online;
     const lastStatus = this.snapshot.privacyStatus;
+    const durableBinding = this.privacyStatusDurableBinding;
     this.fenceWriteRuntime();
-    void this.deletionReceiptStore.clearCredential().catch(() => undefined);
+    if (durableBinding) {
+      void this.deletionReceiptStore.clearCredential({
+        companyId: durableBinding.companyId,
+        principalId: durableBinding.principalId,
+      }).catch(() => undefined);
+    }
     this.publish({
       ...INITIAL_SNAPSHOT,
       phase: lastStatus?.deletionRequestId ? 'PRIVACY_STATUS_ONLY' : 'SIGNED_OUT',
@@ -907,6 +921,11 @@ export class ProductionMobileRuntime {
     stale = false,
   ): void {
     this.clearPrivacyStatusCredentials();
+    this.privacyStatusDurableBinding = Object.freeze({
+      companyId: receipt.companyId,
+      principalId: receipt.principalId,
+      deletionRequestId: receipt.deletionRequest.deletionRequestId,
+    });
     const nowWall = this.wallNow();
     const nowMonotonic = this.monotonicNow();
     const expiresAtWall = credential ? Date.parse(credential.expiresAt) : nowWall;
@@ -1008,6 +1027,7 @@ export class ProductionMobileRuntime {
     const token = this.privacyStatusToken;
     const deadline = this.privacyStatusDeadline;
     const statusSession = this.snapshot.privacyStatus;
+    const durableBinding = this.privacyStatusDurableBinding;
     if (this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
       && statusSession?.requestState === 'STATUS_RECOVERY_REQUIRED'
       && !token && this.api && this.session && this.bootstrap) {
@@ -1033,6 +1053,7 @@ export class ProductionMobileRuntime {
       generation,
       statusSession,
       token,
+      durableBinding,
     });
     let flight!: Promise<void>;
     flight = operation.finally(() => {
@@ -1115,10 +1136,12 @@ export class ProductionMobileRuntime {
     generation: number;
     statusSession: MobilePrivacyStatusSession;
     token: string;
+    durableBinding: ProductionMobileRuntime['privacyStatusDurableBinding'];
   }): Promise<void> {
     const isCurrent = () => input.generation === this.runtimeGeneration
       && this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
-      && this.privacyStatusToken === input.token;
+      && this.privacyStatusToken === input.token
+      && this.privacyStatusDurableBinding === input.durableBinding;
     try {
       const gateway = this.dependencies.privacyStatusGateway;
       if (!gateway) throw new MobileTransportError();
@@ -1128,21 +1151,32 @@ export class ProductionMobileRuntime {
         this.expirePrivacyStatusSession();
         return;
       }
-      const durable = await this.deletionReceiptStore.load();
+      if (!input.durableBinding) {
+        this.publish({
+          privacyStatus: {
+            ...input.statusSession,
+            requestState: 'READY',
+            deletionRequestStatus: response.deletionRequest?.status ?? null,
+            deletionRequestId: response.deletionRequest?.deletionRequestId ?? null,
+            requestedAt: response.deletionRequest?.requestedAt ?? null,
+            lastVerifiedAt: response.deletionRequest ? new Date(this.wallNow()).toISOString() : null,
+            stale: false,
+          },
+          errorCode: null,
+        });
+        return;
+      }
+      const scope = {
+        companyId: input.durableBinding.companyId,
+        principalId: input.durableBinding.principalId,
+      };
+      const durable = await this.deletionReceiptStore.loadForScope(scope);
       if (!isCurrent()) return;
-      if (!response.deletionRequest) {
-        if (durable.state !== 'READY') {
-          this.publish({
-            privacyStatus: {
-              ...input.statusSession,
-              requestState: 'READY',
-              deletionRequestStatus: null,
-              stale: false,
-            },
-            errorCode: null,
-          });
-          return;
-        }
+      if (durable.state !== 'READY' || durable.authority.kind !== 'RECEIPT'
+        || durable.authority.deletionRequest.deletionRequestId
+          !== input.durableBinding.deletionRequestId
+        || response.deletionRequest?.deletionRequestId
+          !== input.durableBinding.deletionRequestId) {
         this.publish({
           privacyStatus: {
             ...input.statusSession,
@@ -1153,36 +1187,7 @@ export class ProductionMobileRuntime {
         });
         return;
       }
-      if (durable.state !== 'READY') {
-        this.publish({
-          privacyStatus: {
-            ...input.statusSession,
-            requestState: 'READY',
-            deletionRequestStatus: response.deletionRequest.status,
-            deletionRequestId: response.deletionRequest.deletionRequestId,
-            requestedAt: response.deletionRequest.requestedAt,
-            lastVerifiedAt: new Date(this.wallNow()).toISOString(),
-            stale: false,
-          },
-          errorCode: null,
-        });
-        return;
-      }
-      let receipt: DurableDeletionReceipt;
-      if (durable.authority.kind === 'INTENT') {
-        receipt = await this.deletionReceiptStore.recoverIntent(
-          durable.authority,
-          response.deletionRequest,
-        );
-      } else {
-        receipt = await this.deletionReceiptStore.commitStatus(
-          {
-            companyId: durable.authority.companyId,
-            principalId: durable.authority.principalId,
-          },
-          response.deletionRequest,
-        );
-      }
+      const receipt = await this.deletionReceiptStore.commitStatus(scope, response.deletionRequest);
       if (!isCurrent()) return;
       if (!durable.credential) {
         const remainingSeconds = Math.max(1, Math.ceil(
@@ -1209,16 +1214,32 @@ export class ProductionMobileRuntime {
     } catch (error) {
       if (!isCurrent()) return;
       if (error instanceof MobileApiError && (error.status === 401 || error.status === 403)) {
-        const durable = await this.deletionReceiptStore.load().catch(() => ({ state: 'QUARANTINED' as const }));
-        if (!isCurrent()) return;
-        if (durable.state !== 'READY' || durable.authority.kind !== 'RECEIPT') {
+        if (!input.durableBinding) {
           this.expirePrivacyStatusSession();
           return;
         }
-        await this.deletionReceiptStore.clearCredential({
-          companyId: durable.authority.companyId,
-          principalId: durable.authority.principalId,
-        }).catch(() => undefined);
+        const scope = {
+          companyId: input.durableBinding.companyId,
+          principalId: input.durableBinding.principalId,
+        };
+        const durable = await this.deletionReceiptStore.loadForScope(scope)
+          .catch(() => ({ state: 'QUARANTINED' as const }));
+        if (!isCurrent()) return;
+        if (durable.state !== 'READY' || durable.authority.kind !== 'RECEIPT'
+          || durable.authority.deletionRequest.deletionRequestId
+            !== input.durableBinding.deletionRequestId) {
+          this.clearPrivacyStatusCredentials();
+          this.publish({
+            privacyStatus: {
+              ...input.statusSession,
+              requestState: 'STATUS_RECOVERY_REQUIRED',
+              stale: true,
+            },
+            errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
+          });
+          return;
+        }
+        await this.deletionReceiptStore.clearCredential(scope).catch(() => undefined);
         if (!isCurrent()) return;
         this.clearPrivacyStatusCredentials();
         this.publish({
@@ -1365,6 +1386,7 @@ export class ProductionMobileRuntime {
         if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
         this.logoutIntentReceipt = receipt;
         this.logoutIntentGeneration = generation;
+        this.logoutIntentClearedState = null;
         return true;
       }).catch(() => false);
       let tracked!: Promise<boolean>;
@@ -1409,7 +1431,7 @@ export class ProductionMobileRuntime {
     this.logoutIntentReceipt = receipt;
     this.logoutIntentGeneration = receipt ? generation : null;
     this.logoutIntentClearAttempt = null;
-    this.logoutIntentFenceCleared = false;
+    this.logoutIntentClearedState = null;
     this.deletionClosureMarker = deletionClosureMarker;
     this.deletionClosureRecoveryBlocked = deletionClosureRecoveryBlocked;
     this.coldStartLogoutNeedsDeletionResolution = resolveDeletionClosureOnRetry;
@@ -1456,6 +1478,7 @@ export class ProductionMobileRuntime {
     }
     if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
     if (this.logoutIntentClearAttempt === attempt) this.logoutIntentClearAttempt = null;
+    this.logoutIntentClearedState = Object.freeze({ generation, nonce: receipt.nonce });
     this.logoutIntentReceipt = null;
     this.logoutIntentGeneration = null;
     return true;
@@ -4655,7 +4678,7 @@ export class ProductionMobileRuntime {
     this.logoutIntentReceipt = null;
     this.logoutIntentGeneration = null;
     this.logoutIntentAttempt = null;
-    this.logoutIntentFenceCleared = false;
+    this.logoutIntentClearedState = null;
     this.deletionClosureMarker = deletionClosureMarker;
     this.deletionClosureRecoveryBlocked = false;
     this.coldStartLogoutNeedsDeletionResolution = false;
@@ -5160,12 +5183,13 @@ export class ProductionMobileRuntime {
         return;
       }
     }
-    if (!this.logoutIntentFenceCleared && !await this.clearLogoutIntentFence()) {
+    const intentFenceCleared = !this.logoutIntentReceipt
+      && this.logoutIntentClearedState?.generation === this.runtimeGeneration;
+    if (!intentFenceCleared && !await this.clearLogoutIntentFence()) {
       this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
       this.publishLogoutDurableFenceRecovery();
       return;
     }
-    this.logoutIntentFenceCleared = true;
     if (deletionClosureMarker) {
       try {
         await this.deletionReceiptStore.clearLocalClosure(deletionClosureMarker);
@@ -5184,7 +5208,7 @@ export class ProductionMobileRuntime {
     this.sparseServerStatus = null;
     this.logoutIntentAttempt = null;
     this.logoutFenced = false;
-    this.logoutIntentFenceCleared = false;
+    this.logoutIntentClearedState = null;
     this.deletionClosureMarker = null;
     this.deletionClosureRecoveryBlocked = false;
     this.coldStartLogoutNeedsDeletionResolution = false;

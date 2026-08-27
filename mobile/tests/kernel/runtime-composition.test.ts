@@ -1340,6 +1340,171 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.writes.some(({ value }) => value.includes(token))).toBe(false);
   });
 
+  it('keeps principal A durable intent untouched during an unscoped principal B privacy login', async () => {
+    const secrets = new Map<string, string>();
+    const get = jest.fn(async (key: string) => secrets.get(key) ?? null);
+    const set = jest.fn(async (key: string, value: string) => { secrets.set(key, value); });
+    const remove = jest.fn(async (key: string) => { secrets.delete(key); });
+    const currentDeletionRequest = jest.fn(async () => ({
+      deletionRequest: {
+        deletionRequestId: '00000000-0000-4000-8000-000000000112',
+        status: 'PROCESSING' as const,
+        requestedAt: '2026-08-26T09:00:00.000Z',
+        pseudonymizationComplete: false,
+        legalAuditReferencesPreserved: true as const,
+      },
+    }));
+    const fixture = dependencies({
+      secrets,
+      secretStore: { get, set, remove },
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const deletionStore = new DeletionReceiptStore(
+      fixture.dependencies.secretStore,
+      fixture.dependencies.wallNow,
+    );
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000111',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    const authorityName = await scopedSecretName('DELETION_RECEIPT', ids.companyId, ids.principalId);
+    const credentialName = await scopedSecretName('PRIVACY_STATUS_TOKEN', ids.companyId, ids.principalId);
+    const authorityBefore = secrets.get(authorityName);
+    get.mockClear();
+    set.mockClear();
+    remove.mockClear();
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      deletionReceiptStore: deletionStore,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: 'principal-b-privacy-token', tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+      } as never,
+    });
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'principal-b@example.com', password: 'secret' });
+
+    const durableKeys = [
+      deletionReceiptStoreKeys.active,
+      deletionReceiptStoreKeys.activeClosure,
+      deletionReceiptStoreKeys.quarantine,
+      authorityName,
+      credentialName,
+    ];
+    expect(get.mock.calls.map(([key]) => key).filter((key) => durableKeys.includes(key))).toEqual([]);
+    expect(set.mock.calls.map(([key]) => key).filter((key) => durableKeys.includes(key))).toEqual([]);
+    expect(remove.mock.calls.map(([key]) => key).filter((key) => durableKeys.includes(key))).toEqual([]);
+    expect(secrets.get(authorityName)).toBe(authorityBefore);
+    expect(secrets.has(deletionReceiptStoreKeys.quarantine)).toBe(false);
+    await expect(deletionStore.loadForScope({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+    })).resolves.toMatchObject({
+      state: 'READY',
+      authority: { kind: 'INTENT', operationId: intent.operationId },
+    });
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: {
+        requestState: 'READY',
+        deletionRequestId: '00000000-0000-4000-8000-000000000112',
+        deletionRequestStatus: 'PROCESSING',
+      },
+    });
+  });
+
+  it('does not quarantine principal A receipt during an unscoped principal B privacy login', async () => {
+    const secrets = new Map<string, string>();
+    const get = jest.fn(async (key: string) => secrets.get(key) ?? null);
+    const set = jest.fn(async (key: string, value: string) => { secrets.set(key, value); });
+    const remove = jest.fn(async (key: string) => { secrets.delete(key); });
+    const currentDeletionRequest = jest.fn(async () => ({
+      deletionRequest: {
+        deletionRequestId: '00000000-0000-4000-8000-000000000116',
+        status: 'PROCESSING' as const,
+        requestedAt: '2026-08-26T10:00:00.000Z',
+        pseudonymizationComplete: false,
+        legalAuditReferencesPreserved: true as const,
+      },
+    }));
+    const fixture = dependencies({
+      secrets,
+      secretStore: { get, set, remove },
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const deletionStore = new DeletionReceiptStore(
+      fixture.dependencies.secretStore,
+      fixture.dependencies.wallNow,
+    );
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000113',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000114',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-26T09:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'principal-a-privacy-token',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    const authorityName = await scopedSecretName('DELETION_RECEIPT', ids.companyId, ids.principalId);
+    const credentialName = await scopedSecretName('PRIVACY_STATUS_TOKEN', ids.companyId, ids.principalId);
+    const authorityBefore = secrets.get(authorityName);
+    const credentialBefore = secrets.get(credentialName);
+    get.mockClear();
+    set.mockClear();
+    remove.mockClear();
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      deletionReceiptStore: deletionStore,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => ({
+          outcome: 'PRIVACY_ONLY', privacyStatusToken: 'principal-b-privacy-token', tokenType: 'Bearer' as const,
+          expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY' as const,
+        }),
+      } as never,
+    });
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'principal-b@example.com', password: 'secret' });
+
+    const durableKeys = [
+      deletionReceiptStoreKeys.active,
+      deletionReceiptStoreKeys.activeClosure,
+      deletionReceiptStoreKeys.quarantine,
+      authorityName,
+      credentialName,
+    ];
+    expect(get.mock.calls.map(([key]) => key).filter((key) => durableKeys.includes(key))).toEqual([]);
+    expect(set.mock.calls.map(([key]) => key).filter((key) => durableKeys.includes(key))).toEqual([]);
+    expect(remove.mock.calls.map(([key]) => key).filter((key) => durableKeys.includes(key))).toEqual([]);
+    expect(secrets.get(authorityName)).toBe(authorityBefore);
+    expect(secrets.get(credentialName)).toBe(credentialBefore);
+    expect(secrets.has(deletionReceiptStoreKeys.quarantine)).toBe(false);
+    await expect(deletionStore.loadForScope({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+    })).resolves.toMatchObject({
+      state: 'READY',
+      authority: {
+        kind: 'RECEIPT',
+        deletionRequest: { deletionRequestId: '00000000-0000-4000-8000-000000000114' },
+      },
+    });
+  });
+
   it('keeps transport failure retryable and coalesces concurrent privacy status retries', async () => {
     const token = 'privacy-retry-secret';
     let release!: (value: { deletionRequest: null }) => void;
@@ -1391,8 +1556,14 @@ describe('production mobile runtime cold start', () => {
       secrets: new Map(),
       privacyStatusGateway: { currentDeletionRequest },
     });
+    const deletionStore = new DeletionReceiptStore(
+      fixture.dependencies.secretStore,
+      () => wallNow,
+    );
+    const clearCredential = jest.spyOn(deletionStore, 'clearCredential');
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
+      deletionReceiptStore: deletionStore,
       authGateway: {
         discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
         challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
@@ -1406,6 +1577,7 @@ describe('production mobile runtime cold start', () => {
       wallNow: () => wallNow,
     });
     await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+    clearCredential.mockClear();
     wallNow += 1_001;
 
     await runtime.refreshPrivacyStatus();
@@ -1418,6 +1590,7 @@ describe('production mobile runtime cold start', () => {
     });
     expect(meCall).not.toHaveBeenCalled();
     expect(bootstrapCall).not.toHaveBeenCalled();
+    expect(clearCredential).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1714,8 +1887,18 @@ describe('production mobile runtime cold start', () => {
       secrets: new Map(),
       privacyStatusGateway: { currentDeletionRequest },
     });
+    const deletionStore = new DeletionReceiptStore(fixture.dependencies.secretStore);
+    const durableCalls = [
+      jest.spyOn(deletionStore, 'load'),
+      jest.spyOn(deletionStore, 'loadForScope'),
+      jest.spyOn(deletionStore, 'recoverIntent'),
+      jest.spyOn(deletionStore, 'commitStatus'),
+      jest.spyOn(deletionStore, 'persistCredential'),
+      jest.spyOn(deletionStore, 'clearCredential'),
+    ];
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
+      deletionReceiptStore: deletionStore,
       authGateway: {
         discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
         challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
@@ -1738,6 +1921,7 @@ describe('production mobile runtime cold start', () => {
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain(token);
     expect(meCall).not.toHaveBeenCalled();
     expect(bootstrapCall).not.toHaveBeenCalled();
+    for (const durableCall of durableCalls) expect(durableCall).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -4814,6 +4998,100 @@ describe('production mobile runtime cold start', () => {
     expect(JSON.stringify([...secrets.values()])).not.toContain('private-deletion-rationale');
   });
 
+  it('clears a fresh native fence before publishing privacy after closure-pointer retry', async () => {
+    const keyName = await scopedSecretName('VAULT_KEY', ids.companyId, ids.principalId);
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [keyName, 'a'.repeat(64)],
+    ]);
+    let closurePointerClearAttempts = 0;
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key: string) => secrets.get(key) ?? null,
+      set: async (key: string, value: string) => { secrets.set(key, value); },
+      remove: jest.fn(async (key: string) => {
+        if (key === deletionReceiptStoreKeys.activeClosure && closurePointerClearAttempts++ === 0) {
+          throw new Error('PRIVATE_CLOSURE_POINTER_CLEAR_FAILED');
+        }
+        secrets.delete(key);
+      }),
+    };
+    const nativeNonces = [
+      '20000000-0000-4000-8000-000000000201',
+      '20000000-0000-4000-8000-000000000202',
+    ];
+    let nextNativeNonce = 0;
+    let pendingNativeReceipt: { version: 1; nonce: string } | null = null;
+    const logoutIntentFence = {
+      begin: jest.fn(async () => {
+        pendingNativeReceipt ??= {
+          version: 1 as const,
+          nonce: nativeNonces[nextNativeNonce++]!,
+        };
+        return pendingNativeReceipt;
+      }),
+      read: jest.fn(async () => pendingNativeReceipt),
+      clear: jest.fn(async (receipt: { version: 1; nonce: string }) => {
+        if (!pendingNativeReceipt || pendingNativeReceipt.nonce !== receipt.nonce) {
+          throw new Error('LOGOUT_INTENT_NONCE_MISMATCH');
+        }
+        pendingNativeReceipt = null;
+      }),
+    };
+    const accepted = {
+      deletionRequestId: '00000000-0000-4000-8000-000000000203',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-status-retry-secret',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    } as const;
+    const fixture = dependencies({ secrets, secretStore, logoutIntentFence });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      randomId: jest.fn()
+        .mockReturnValueOnce('00000000-0000-4000-8000-000000000204')
+        .mockReturnValueOnce('00000000-0000-4000-8000-000000000205'),
+    });
+    const armed = armScopedLogoutRuntime(runtime);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      api: { createDeletionRequest: jest.fn(async () => accepted), logout: armed.serverLogout },
+    });
+    const privacyPublicationFences: (string | null)[] = [];
+    runtime.subscribe(() => {
+      if (runtime.getSnapshot().phase === 'PRIVACY_STATUS_ONLY') {
+        privacyPublicationFences.push(pendingNativeReceipt?.nonce ?? null);
+      }
+    });
+
+    await runtime.requestAccountDeletion('exact-password');
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNING_OUT',
+      logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+    });
+    expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+    expect(logoutIntentFence.clear).toHaveBeenCalledTimes(1);
+    expect(await logoutIntentFence.read()).toBeNull();
+    expect(secrets.has(deletionReceiptStoreKeys.activeClosure)).toBe(true);
+
+    await runtime.retryLogoutRecovery();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: { deletionRequestId: accepted.deletionRequestId },
+    });
+    expect(logoutIntentFence.begin).toHaveBeenCalledTimes(2);
+    expect(logoutIntentFence.clear).toHaveBeenCalledTimes(2);
+    expect(await logoutIntentFence.read()).toBeNull();
+    expect(privacyPublicationFences).toEqual([null]);
+    expect(secrets.has(deletionReceiptStoreKeys.activeClosure)).toBe(false);
+    expect(armed.serverLogout).not.toHaveBeenCalled();
+  });
+
   it('keeps a durable intent and enters status recovery after an ambiguous create response', async () => {
     const keyName = await scopedSecretName('VAULT_KEY', ids.companyId, ids.principalId);
     const secrets = new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'], [keyName, 'a'.repeat(64)]]);
@@ -4870,35 +5148,26 @@ describe('production mobile runtime cold start', () => {
       expiresInSeconds: 900,
       access: 'PRIVACY_STATUS_ONLY',
     });
+    const durable = await deletionStore.loadForScope({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+    });
+    if (durable.state !== 'READY' || durable.authority.kind !== 'RECEIPT') {
+      throw new Error('fixture deletion receipt unavailable');
+    }
+    const receipt = durable.authority;
+    const credential = durable.credential;
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
       wallNow: () => now,
       deletionReceiptStore: deletionStore,
     });
-    Object.assign(runtime as unknown as Record<string, unknown>, {
-      snapshot: {
-        ...runtime.getSnapshot(),
-        phase: 'PRIVACY_STATUS_ONLY',
-        writeAuthority: 'FROZEN',
-        privacyStatus: {
-          access: 'PRIVACY_STATUS_ONLY',
-          expiresAt: '2026-08-05T00:15:00.000Z',
-          requestState: 'READY',
-          deletionRequestStatus: 'PSEUDONYMIZATION_PENDING',
-          deletionRequestId: '00000000-0000-4000-8000-000000000063',
-          requestedAt: '2026-08-05T00:00:00.000Z',
-          lastVerifiedAt: '2026-08-05T00:00:00.000Z',
-          stale: false,
-        },
-      },
-      privacyStatusToken: 'privacy-verification-token',
-      privacyStatusDeadline: {
-        issuedAtWall: now,
-        expiresAtWall: now + 900_000,
-        issuedAtMonotonic: 1_000,
-        expiresAtMonotonic: 901_000,
-      },
-    });
+    (runtime as unknown as {
+      activatePrivacyReceipt(
+        receiptInput: typeof receipt,
+        credentialInput: typeof credential,
+      ): void;
+    }).activatePrivacyReceipt(receipt, credential);
     now += 60_000;
 
     await runtime.refreshPrivacyStatus();
@@ -4908,6 +5177,17 @@ describe('production mobile runtime cold start', () => {
       deletionRequestStatus: 'PROCESSING',
       lastVerifiedAt: '2026-08-05T00:01:00.000Z',
       stale: false,
+    });
+    await expect(deletionStore.loadForScope({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+    })).resolves.toMatchObject({
+      state: 'READY',
+      authority: {
+        kind: 'RECEIPT',
+        deletionRequest: { status: 'PROCESSING' },
+        lastVerifiedAt: '2026-08-05T00:01:00.000Z',
+      },
     });
     now += 60_000;
     await runtime.refreshPrivacyStatus();
