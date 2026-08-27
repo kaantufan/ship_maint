@@ -33,6 +33,7 @@ function request(method, requestPath, body, accessToken, allowError = false, add
       host: `${hostname}:${port}`,
       accept: 'application/json',
       'x-neryth-mobile-protocol-version': '2',
+      'x-neryth-mobile-contract-version': '2',
       ...(encoded ? { 'content-type': 'application/json', 'content-length': String(encoded.byteLength) } : {}),
       ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
       ...additionalHeaders,

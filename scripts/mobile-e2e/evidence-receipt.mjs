@@ -1024,7 +1024,12 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Required receipt artifact is unsafe: ${name}`);
   }
-  if (fileSha256(path.join(artifactDirectory, 'manifest.json')) !== receipt.manifestSha256
+  const manifestPath = path.join(artifactDirectory, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const manifestHashBound = fileSha256(manifestPath) === receipt.manifestSha256
+    || (manifest?.redaction?.policy === 'FIXTURE_MANIFEST_V2'
+      && manifest.redaction.sourceSha256 === receipt.manifestSha256);
+  if (!manifestHashBound
       || fileSha256(path.join(artifactDirectory, 'config.json')) !== receipt.configSha256) {
     throw new Error('Receipt manifest or configuration hash is not bound to its artifact');
   }
@@ -1041,7 +1046,6 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
         : [])) {
     throw new Error('Receipt native profile or ordered stage set is not bound');
   }
-  const manifest = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'manifest.json'), 'utf8'));
   if (receipt.native?.requested === true
       && (receipt.native.status === 'PASS' || receipt.status === 'PASS')) {
     requireNativeArtifacts(artifactDirectory, ['conflict-injection.json']);

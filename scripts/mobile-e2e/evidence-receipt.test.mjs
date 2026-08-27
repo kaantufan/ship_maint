@@ -816,6 +816,20 @@ test('self-hashed FAILED receipt preserves primary and cleanup diagnosis before 
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
+test('receipt binds a redacted fixture manifest through its retained raw source hash', () => {
+  const state = fixture();
+  try {
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.manifestSha256 = fixtureSourceHash;
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(
+      validateReceipt(state.receipt, state.root, 'b'.repeat(40)).manifestSha256,
+      fixtureSourceHash,
+    );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
 test('PostgreSQL summary accepts exactly 2/2 and fails closed otherwise', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-pg-receipt-'));
   try {

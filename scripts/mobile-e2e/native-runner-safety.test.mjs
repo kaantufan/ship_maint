@@ -204,6 +204,12 @@ test('early parent failures preserve their primary error without redacting an un
   assert.match(runner, /! -s "\$source_file" && "\$primary_phase" != 'complete'/);
 });
 
+test('backend verifier binds both current mobile wire versions for restricted account recovery', () => {
+  const verifier = read('scripts/mobile-e2e/verify-backend.mjs');
+  assert.match(verifier, /'x-neryth-mobile-protocol-version': '2'/);
+  assert.match(verifier, /'x-neryth-mobile-contract-version': '2'/);
+});
+
 test('Android failure evidence survives an absent application PID with only a bounded crash buffer', (t) => {
   const root = fs.mkdtempSync('/private/tmp/neryth-android-pid-evidence-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
