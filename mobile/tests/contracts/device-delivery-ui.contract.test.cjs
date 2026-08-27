@@ -12,14 +12,14 @@ test('device recovery is a hidden route and leaves the five primary tabs unchang
   assert.deepEqual(routes.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);
   assert.match(layout, /<Tabs\.Screen\s+name="devices"[\s\S]*href:\s*null/);
   assert.match(read('src/components/MorePanel.tsx'), /router\.push\('\/\(tabs\)\/devices'\)/);
-  assert.match(layout, /snapshot\.phase === 'ACCESS_DISABLED'[\s\S]*<DeviceRecoveryPanel\s*\/>/);
+  assert.match(layout, /<SecureUnlockGate[\s\S]*snapshot\.phase === 'ACCESS_DISABLED'[\s\S]*<DeviceRecoveryPanel\s*\/>/);
   assert.match(layout, /deviceRoute[\s\S]*<DeviceRecoveryPanel\s*\/>[\s\S]*<FacilitySelectionGate>/);
   assert.match(read('src/components/DeviceRecoveryPanel.tsx'), /testID="device-recovery-sign-out"/);
   assert.match(layout, /<DeviceRecoveryPanel onBack=\{\(\) => router\.back\(\)\}/);
   assert.match(layout, /testID="facility-manage-devices"/);
   assert.match(layout, /router\.push\('\/\(tabs\)\/devices'\)/);
   assert.match(layout, /facilitySelection\.status === 'UNAVAILABLE'/);
-  assert.doesNotMatch(layout, /const blocked = snapshot\.phase === 'ACCESS_DISABLED'/);
+  assert.doesNotMatch(layout, /if \(snapshot\.phase === 'ACCESS_DISABLED'\)/);
 });
 
 test('root delivery bridge always mounts a visible localized denial notice', () => {

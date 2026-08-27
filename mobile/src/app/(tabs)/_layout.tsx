@@ -33,14 +33,6 @@ export default function TabLayout() {
     return <Redirect href="/sign-in" />;
   }
 
-  if (snapshot.phase === 'ACCESS_DISABLED') {
-    return (
-      <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
-        <DeviceRecoveryPanel />
-      </AppScaffold>
-    );
-  }
-
   const blocked = (snapshot.phase === 'STALE_AUTHORIZATION' && !facilityUnavailable)
     || snapshot.phase === 'ERROR';
   return (
@@ -59,7 +51,11 @@ export default function TabLayout() {
         cancelLabel: t('actions.cancel'),
       })}
     >
-      {deviceRoute ? (
+      {snapshot.phase === 'ACCESS_DISABLED' ? (
+        <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+          <DeviceRecoveryPanel />
+        </AppScaffold>
+      ) : deviceRoute ? (
         <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
           <DeviceRecoveryPanel onBack={() => router.back()} />
         </AppScaffold>

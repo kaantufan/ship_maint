@@ -27,6 +27,8 @@ beforeEach(() => {
   mockSnapshot.errorCode = null;
   mockBack.mockClear();
   mockPush.mockClear();
+  mockRuntime.lockVault.mockClear();
+  mockRuntime.unlock.mockClear();
 });
 
 jest.mock('expo-router', () => {
@@ -55,9 +57,10 @@ jest.mock('@/components/SecureUnlockGate', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Native = jest.requireActual<typeof import('react-native')>('react-native');
   return {
-    SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => React.createElement(
-      Native.View, { testID: 'secure-gate' }, children,
-    ),
+    SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => {
+      React.useEffect(() => () => { void mockRuntime.lockVault(); }, []);
+      return React.createElement(Native.View, { testID: 'secure-gate' }, children);
+    },
   };
 });
 
@@ -106,15 +109,20 @@ test('keeps operational routes behind facility selection with the same five-tab 
   expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
 });
 
-test('keeps recovery and sign-out reachable when mobile access is disabled', () => {
-  mockSnapshot.phase = 'ACCESS_DISABLED';
+test('keeps the opened vault gate mounted when unlock discovers mobile access is disabled', () => {
+  mockSnapshot.phase = 'LOCKED';
   mockSegments = ['(tabs)', 'work'];
   const view = render(<TabLayout />);
+
+  mockSnapshot.phase = 'ACCESS_DISABLED';
+  view.rerender(<TabLayout />);
+
   expect(view.getByTestId('device-recovery-panel')).toBeOnTheScreen();
-  expect(view.queryByTestId('secure-gate')).toBeNull();
+  expect(view.getByTestId('secure-gate')).toBeOnTheScreen();
   expect(view.queryByTestId('facility-selection-gate')).toBeNull();
   expect(view.queryByTestId('device-route-back')).toBeNull();
   expect(view.getByTestId('device-recovery-sign-out')).toBeOnTheScreen();
+  expect(mockRuntime.lockVault).not.toHaveBeenCalled();
 });
 
 test('keeps operational tabs closed but exposes device recovery when no facility is available', () => {
