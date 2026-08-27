@@ -46,3 +46,47 @@ export async function renderCanonicalSignaturePng(input: {
   const rendered = await input.renderPng(input.strokes);
   return sanitizeSignaturePng(rendered);
 }
+
+export async function persistCanonicalSignatureCapture(input: {
+  renderedUri: string;
+  destinationUri: string;
+  isOwnedUri(uri: string): boolean;
+  readRenderedBytes(uri: string): Promise<Uint8Array>;
+  writeDestination(uri: string, bytes: Uint8Array): Promise<void>;
+  verifyDestination(uri: string, expectedByteSize: number): Promise<boolean>;
+  deleteRenderedSource(uri: string): Promise<void>;
+  deleteDestination(uri: string): Promise<void>;
+}): Promise<string> {
+  let failure: EvidenceError | null = null;
+  try {
+    if (!input.isOwnedUri(input.renderedUri) || !input.isOwnedUri(input.destinationUri)
+      || input.renderedUri === input.destinationUri) {
+      throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    }
+    const canonical = sanitizeSignaturePng(await input.readRenderedBytes(input.renderedUri));
+    await input.writeDestination(input.destinationUri, canonical);
+    if (!await input.verifyDestination(input.destinationUri, canonical.byteLength)) {
+      throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    }
+  } catch (error) {
+    failure = error instanceof EvidenceError
+      ? error
+      : new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+  }
+  if (input.isOwnedUri(input.renderedUri)) {
+    try {
+      await input.deleteRenderedSource(input.renderedUri);
+    } catch {
+      failure = new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+    }
+  }
+  if (failure) {
+    if (input.isOwnedUri(input.destinationUri)) {
+      try { await input.deleteDestination(input.destinationUri); } catch {
+        failure = new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+      }
+    }
+    throw failure;
+  }
+  return input.destinationUri;
+}

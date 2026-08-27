@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   MAX_EVIDENCE_ITEMS,
+  MAX_EVIDENCE_BYTES,
   MIN_FREE_STORAGE_RESERVE_BYTES,
   type EvidenceFile,
   type EvidenceFileStore,
@@ -14,8 +15,19 @@ import {
   protectOwnedEvidence,
   readProtectedEvidence,
 } from '@/evidence/pipeline';
-import { importPdfDocumentToOwnedCache, sanitizeEvidenceDisplayName } from '@/evidence/document';
-import { sanitizeSignaturePng, validateSignatureStrokes } from '@/evidence/signature';
+import {
+  canonicalEvidenceDisplayName,
+  collectBoundedEvidenceBytes,
+  deleteOwnedPlaintextWithRetry,
+  importPdfDocumentToOwnedCache,
+  sanitizeEvidenceDisplayName,
+  sweepOwnedTransientPlaintext,
+} from '@/evidence/document';
+import {
+  persistCanonicalSignatureCapture,
+  sanitizeSignaturePng,
+  validateSignatureStrokes,
+} from '@/evidence/signature';
 import { evidenceScopeId } from '@/evidence/vault';
 import type { SqlDatabase } from '@/db/types';
 
@@ -90,9 +102,16 @@ class MemoryFiles implements EvidenceFileStore {
 
 class Database implements SqlDatabase {
   runs: { sql: string; params: unknown[] }[] = [];
+  evidenceCount = 0;
   async execAsync() {}
-  async runAsync(sql: string, ...params: any[]) { this.runs.push({ sql, params }); return { changes: 1, lastInsertRowId: 0 }; }
-  async getFirstAsync<T>() { return { count: 0 } as T; }
+  async runAsync(sql: string, ...params: any[]) {
+    this.runs.push({ sql, params });
+    if (sql.includes('INSERT INTO evidence_metadata')) this.evidenceCount += 1;
+    return { changes: 1, lastInsertRowId: 0 };
+  }
+  async getFirstAsync<T>(sql: string) {
+    return { count: sql.includes("json_extract(payload_json,'$.workOrderId')") ? this.evidenceCount : 0 } as T;
+  }
   async getAllAsync<T>() { return [] as T[]; }
   async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { await task(this); }
   async closeAsync() {}
@@ -122,6 +141,14 @@ describe('multi-evidence v2 core', () => {
     expect(value).toBe(value.normalize('NFC'));
     expect(value).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069/:\\]/u);
     expect(new TextEncoder().encode(value).byteLength).toBeLessThanOrEqual(255);
+  });
+
+  it('uses kind-correct canonical filenames with an exact PDF extension', () => {
+    expect(canonicalEvidenceDisplayName('PHOTO', 'ignored.png')).toBe('evidence.jpg');
+    expect(canonicalEvidenceDisplayName('SIGNATURE', 'ignored.jpg')).toBe('signature.png');
+    expect(canonicalEvidenceDisplayName('FILE', 'manual/engine\u202E.PDF')).toBe('manual engine.pdf');
+    expect(new TextEncoder().encode(canonicalEvidenceDisplayName('FILE', `${'\u{1f6a2}'.repeat(100)}.pdf`)).byteLength)
+      .toBeLessThanOrEqual(255);
   });
 
   it.each([
@@ -154,7 +181,9 @@ describe('multi-evidence v2 core', () => {
   it('copies a picker URI immediately, cleans the picker copy, and returns only an owned URI', async () => {
     const events: string[] = [];
     const result = await importPdfDocumentToOwnedCache({
-      asset: { uri: 'content://provider/private/7', name: 'manual/engine.pdf', mimeType: 'application/pdf' },
+      asset: {
+        uri: 'content://provider/private/7', name: 'manual/engine.pdf', mimeType: 'application/pdf', size: pdf().byteLength,
+      },
       allocateOwnedUri: () => '/owned/import/7.pdf',
       copyImmediately: async (source, destination) => { events.push(`copy:${source}->${destination}`); },
       readOwnedBytes: async (uri) => { events.push(`read:${uri}`); return pdf(); },
@@ -169,6 +198,163 @@ describe('multi-evidence v2 core', () => {
     ]);
     expect(result).toMatchObject({ ownedUri: '/owned/import/7.pdf', displayName: 'manual engine.pdf', mimeType: 'application/pdf' });
     expect(JSON.stringify(result)).not.toContain('content://');
+  });
+
+  it('snapshots validated picker metadata before the asynchronous copy boundary', async () => {
+    const asset = {
+      uri: 'content://provider/stable', name: 'stable.pdf', mimeType: 'application/pdf', size: pdf().byteLength,
+    };
+    const result = await importPdfDocumentToOwnedCache({
+      asset,
+      allocateOwnedUri: () => '/owned/import/stable.pdf',
+      copyImmediately: async (_source, _destination, declaredByteSize) => {
+        expect(declaredByteSize).toBe(pdf().byteLength);
+        asset.size = MAX_EVIDENCE_BYTES + 1;
+        asset.name = 'mutated.exe';
+      },
+      readOwnedBytes: async () => pdf(),
+      isOwnedUri: (uri) => uri.startsWith('/owned/'),
+      cleanupPickerCopy: async () => undefined,
+      deleteOwnedUri: async () => undefined,
+    });
+    expect(result.displayName).toBe('stable.pdf');
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['zero', 0],
+    ['not finite', Number.NaN],
+    ['fractional', 1.5],
+    ['oversize', MAX_EVIDENCE_BYTES + 1],
+  ])('rejects %s picker size before allocating or copying', async (_case, size) => {
+    const allocateOwnedUri = jest.fn(() => '/owned/import/rejected.pdf');
+    const copyImmediately = jest.fn(async () => undefined);
+    await expect(importPdfDocumentToOwnedCache({
+      asset: {
+        uri: 'content://provider/rejected', name: 'manual.pdf', mimeType: 'application/pdf',
+        ...(size === undefined ? {} : { size }),
+      },
+      allocateOwnedUri,
+      copyImmediately,
+      readOwnedBytes: async () => pdf(),
+      isOwnedUri: () => true,
+      cleanupPickerCopy: jest.fn(async () => undefined),
+      deleteOwnedUri: jest.fn(async () => undefined),
+    })).rejects.toMatchObject({ code: size !== undefined && size > MAX_EVIDENCE_BYTES ? 'EVIDENCE_OVERSIZE' : 'EVIDENCE_FORMAT_INVALID' });
+    expect(allocateOwnedUri).not.toHaveBeenCalled();
+    expect(copyImmediately).not.toHaveBeenCalled();
+  });
+
+  it('bounds streamed source bytes against both the declared size and hard cap', async () => {
+    const forged = async function* () {
+      yield new Uint8Array(4);
+      yield new Uint8Array(4);
+    };
+    await expect(collectBoundedEvidenceBytes(forged(), 4, MAX_EVIDENCE_BYTES))
+      .rejects.toMatchObject({ code: 'EVIDENCE_FORMAT_INVALID' });
+    const oversize = async function* () {
+      yield new Uint8Array(MAX_EVIDENCE_BYTES);
+      yield new Uint8Array(1);
+    };
+    await expect(collectBoundedEvidenceBytes(oversize(), MAX_EVIDENCE_BYTES, MAX_EVIDENCE_BYTES))
+      .rejects.toMatchObject({ code: 'EVIDENCE_OVERSIZE' });
+  });
+
+  it.each(['copy', 'inspect', 'picker-cleanup'] as const)('removes partial plaintext after %s failure', async (failure) => {
+    const events: string[] = [];
+    await expect(importPdfDocumentToOwnedCache({
+      asset: { uri: 'content://provider/failure', name: 'manual.pdf', mimeType: 'application/pdf', size: pdf().byteLength },
+      allocateOwnedUri: () => '/owned/import/failure.pdf',
+      copyImmediately: async () => {
+        events.push('copy');
+        if (failure === 'copy') throw new Error('/private/provider/path must not leak');
+      },
+      readOwnedBytes: async () => failure === 'inspect' ? jpeg() : pdf(),
+      isOwnedUri: (uri) => uri.startsWith('/owned/'),
+      cleanupPickerCopy: async () => {
+        events.push('cleanup-source');
+        if (failure === 'picker-cleanup') throw new Error('/private/cache/path must not leak');
+      },
+      deleteOwnedUri: async () => { events.push('delete-destination'); },
+    })).rejects.toMatchObject({ message: expect.not.stringContaining('/private/') });
+    expect(events).toContain('cleanup-source');
+    expect(events).toContain('delete-destination');
+  });
+
+  it('cleans a picker-owned source when destination allocation fails', async () => {
+    const cleanupPickerCopy = jest.fn(async () => undefined);
+    await expect(importPdfDocumentToOwnedCache({
+      asset: { uri: '/owned/picker/manual.pdf', name: 'manual.pdf', mimeType: 'application/pdf', size: pdf().byteLength },
+      allocateOwnedUri: () => { throw new Error('/owned/transient/private'); },
+      copyImmediately: jest.fn(async () => undefined),
+      readOwnedBytes: async () => pdf(),
+      isOwnedUri: (uri) => uri.startsWith('/owned/'),
+      cleanupPickerCopy,
+      deleteOwnedUri: jest.fn(async () => undefined),
+    })).rejects.toMatchObject({ code: 'EVIDENCE_PERSISTENCE_FAILED', message: 'EVIDENCE_PERSISTENCE_FAILED' });
+    expect(cleanupPickerCopy).toHaveBeenCalledWith('/owned/picker/manual.pdf');
+  });
+
+  it('retries picker plaintext deletion with a fixed bound', () => {
+    const pickerCopy = {
+      exists: true,
+      delete: jest.fn(() => {
+        if (pickerCopy.delete.mock.calls.length === 1) throw new Error('DELETE_FAILED');
+        pickerCopy.exists = false;
+      }),
+    };
+    expect(deleteOwnedPlaintextWithRetry(pickerCopy)).toEqual({ absent: true, removed: true });
+    expect(pickerCopy.delete).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries safe transient orphan cleanup on relaunch and never touches foreign names', async () => {
+    const attempts = new Map<string, number>();
+    const orphan = {
+      name: '00000000-0000-4000-8000-000000000099.pdf',
+      exists: true,
+      delete: jest.fn(() => {
+        const attempt = (attempts.get('orphan') ?? 0) + 1;
+        attempts.set('orphan', attempt);
+        if (attempt === 1) throw new Error('transient delete failed');
+        orphan.exists = false;
+      }),
+    };
+    const foreign = { name: 'operator-manual.pdf', exists: true, delete: jest.fn() };
+    expect(sweepOwnedTransientPlaintext([orphan, foreign])).toEqual({ removed: 1, remaining: 0, ignored: 1 });
+    expect(orphan.delete).toHaveBeenCalledTimes(2);
+    expect(foreign.delete).not.toHaveBeenCalled();
+  });
+
+  it('removes the canonical signature output if rendered-source deletion fails', async () => {
+    const deleteDestination = jest.fn(async () => undefined);
+    await expect(persistCanonicalSignatureCapture({
+      renderedUri: '/owned/transient/source.png',
+      destinationUri: '/owned/transient/canonical.png',
+      isOwnedUri: () => true,
+      readRenderedBytes: async () => signaturePng(true),
+      writeDestination: async () => undefined,
+      verifyDestination: async () => true,
+      deleteRenderedSource: async () => { throw new Error('/owned/transient/source.png'); },
+      deleteDestination,
+    })).rejects.toMatchObject({ code: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+    expect(deleteDestination).toHaveBeenCalledWith('/owned/transient/canonical.png');
+  });
+
+  it.each(['inspection', 'write'] as const)('cleans both signature plaintext paths after %s failure', async (failure) => {
+    const deleteRenderedSource = jest.fn(async () => undefined);
+    const deleteDestination = jest.fn(async () => undefined);
+    await expect(persistCanonicalSignatureCapture({
+      renderedUri: '/owned/transient/source.png',
+      destinationUri: '/owned/transient/canonical.png',
+      isOwnedUri: () => true,
+      readRenderedBytes: async () => failure === 'inspection' ? jpeg() : signaturePng(true),
+      writeDestination: async () => { if (failure === 'write') throw new Error('/owned/transient/canonical.png'); },
+      verifyDestination: async () => true,
+      deleteRenderedSource,
+      deleteDestination,
+    })).rejects.toMatchObject({ message: expect.not.stringContaining('/owned/') });
+    expect(deleteRenderedSource).toHaveBeenCalledWith('/owned/transient/source.png');
+    expect(deleteDestination).toHaveBeenCalledWith('/owned/transient/canonical.png');
   });
 
   it('protects distinct PDF and signature identities, relaunches from owned ciphertext, and binds v2 AAD', async () => {
@@ -220,6 +406,31 @@ describe('multi-evidence v2 core', () => {
     expect(record).not.toHaveProperty('kind');
     expect(record).not.toHaveProperty('protectionVersion');
     expect(JSON.parse(aad[0]!)).toMatchObject({ version: 1 });
+  });
+
+  it('atomically admits only one of concurrent tenth and eleventh items in one work scope', async () => {
+    const files = new MemoryFiles();
+    files.file('/owned/tenth.pdf').data = pdf();
+    files.file('/owned/eleventh.pdf').data = pdf();
+    const database = new Database();
+    database.evidenceCount = MAX_EVIDENCE_ITEMS - 1;
+    const keys = { get: async () => '01'.repeat(32), set: async () => undefined };
+    const ids = ['00000000-0000-4000-8000-000000000071', '00000000-0000-4000-8000-000000000072'];
+    const attempts = await Promise.allSettled([
+      protectOwnedEvidence({
+        database, files, keys, crypto: cryptoFixture([]), scope, sourceUri: '/owned/tenth.pdf',
+        kind: 'FILE', mimeType: 'application/pdf', displayName: 'tenth.pdf', randomId: () => ids.shift()!,
+      }),
+      protectOwnedEvidence({
+        database, files, keys, crypto: cryptoFixture([]), scope, sourceUri: '/owned/eleventh.pdf',
+        kind: 'FILE', mimeType: 'application/pdf', displayName: 'eleventh.pdf', randomId: () => ids.shift()!,
+      }),
+    ]);
+    expect(attempts.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.filter(({ status }) => status === 'rejected')).toEqual([
+      expect.objectContaining({ reason: expect.objectContaining({ code: 'EVIDENCE_LIMIT_REACHED' }) }),
+    ]);
+    expect(database.evidenceCount).toBe(MAX_EVIDENCE_ITEMS);
   });
 
   it('reads a field-missing legacy record using v1 AAD without relabeling the record', async () => {

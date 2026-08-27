@@ -419,7 +419,23 @@ describe('private evidence pipeline', () => {
         mimeType: 'application/pdf',
       },
     });
-    expect(fileRequest).toMatchObject({ evidenceKind: 'FILE', mimeType: 'application/pdf' });
+    expect(fileRequest).toMatchObject({
+      evidenceKind: 'FILE', mimeType: 'application/pdf', fileName: 'engine manual.pdf',
+    });
+
+    const signatureRequest = buildEvidenceInitRequest({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      evidence: {
+        ...evidence,
+        kind: 'SIGNATURE',
+        displayName: 'operator supplied.svg',
+        protectionVersion: 2,
+        metadataProtection: 'SIGNATURE_PNG_ANCILLARY_STRIPPED',
+        mimeType: 'image/png',
+      },
+    });
+    expect(signatureRequest.fileName).toBe('signature.png');
   });
 
   it('rejects a v2 descriptor whose evidence kind does not exactly match the protected item', async () => {
@@ -499,7 +515,7 @@ describe('private evidence pipeline', () => {
       transport: {
         init: async () => ({
           descriptor: descriptor as never,
-          multipartIntent: { uploadId: 'upload-1', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, url: 'https://upload.example/opaque' }] },
+          multipartIntent: { uploadId: 'upload-1', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://upload.example/opaque' }] },
           initializationStatus: 'READY',
           retryable: false,
         }),
@@ -536,7 +552,7 @@ describe('private evidence pipeline', () => {
             fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 100, sha256: 'c'.repeat(64),
             state: 'UPLOADING', createdAt: '2026-08-05T00:00:00.000Z',
           } as never,
-          multipartIntent: { uploadId: 'upload-retry', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, url: 'https://upload.example/retry' }] },
+          multipartIntent: { uploadId: 'upload-retry', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://upload.example/retry' }] },
           initializationStatus: 'READY', retryable: false,
         }),
         uploadPart: async () => 'etag-retry',
@@ -589,7 +605,11 @@ describe('private evidence pipeline', () => {
     const initStarted = deferred<void>();
     const initResult = deferred<{
       descriptor: never;
-      multipartIntent: { uploadId: string; expiresAt: string; parts: { partNumber: number; url: string }[] };
+      multipartIntent: {
+        uploadId: string;
+        expiresAt: string;
+        parts: { partNumber: number; byteStart: number; byteEndExclusive: number; byteLength: number; url: string }[];
+      };
       initializationStatus: 'READY';
       retryable: false;
     }>();
@@ -622,7 +642,7 @@ describe('private evidence pipeline', () => {
       multipartIntent: {
         uploadId: 'upload-delayed-init',
         expiresAt: '2026-08-05T01:00:00.000Z',
-        parts: [{ partNumber: 1, url: 'https://provider.example/init' }],
+        parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://provider.example/init' }],
       },
       initializationStatus: 'READY',
       retryable: false,
@@ -677,7 +697,7 @@ describe('private evidence pipeline', () => {
           multipartIntent: {
             uploadId: 'upload-delayed-part',
             expiresAt: '2026-08-05T01:00:00.000Z',
-            parts: [{ partNumber: 1, url: 'https://provider.example/part' }],
+            parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://provider.example/part' }],
           },
           initializationStatus: 'READY',
           retryable: false,
@@ -834,7 +854,7 @@ describe('private evidence pipeline', () => {
       multipartIntent: {
         uploadId: 'opaque-upload-token',
         expiresAt: '2026-08-05T01:00:00.000Z',
-        parts: [{ partNumber: 1, url: 'https://provider.example/secret-signed-url' }],
+        parts: [{ partNumber: 1, byteStart: 0, byteEndExclusive: 100, byteLength: 100, url: 'https://provider.example/secret-signed-url' }],
       },
       initializationStatus: 'READY' as const,
       retryable: false,

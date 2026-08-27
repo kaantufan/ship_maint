@@ -117,6 +117,7 @@ export class EvidenceError extends Error {
       | 'EVIDENCE_METADATA_PRESENT'
       | 'EVIDENCE_DISPLAY_NAME_INVALID'
       | 'EVIDENCE_OVERSIZE'
+      | 'EVIDENCE_LIMIT_REACHED'
       | 'EVIDENCE_LOW_STORAGE'
       | 'EVIDENCE_KEY_MISSING'
       | 'EVIDENCE_KEY_INVALID'

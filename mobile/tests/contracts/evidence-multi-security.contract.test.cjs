@@ -18,14 +18,37 @@ test('multi-evidence core allows only canonical JPEG, PNG, and PDF', () => {
   assert.match(pipeline, /displayName/);
 });
 
-test('document picker bytes cross an immediate app-owned copy boundary', () => {
+test('document picker bytes cross a preflighted bounded app-owned copy boundary', () => {
   const document = read('src/evidence/document.ts');
   const native = read('src/evidence/native.ts');
-  assert.match(document, /copyImmediately\(input\.asset\.uri, ownedUri\)/);
+  assert.match(document, /copyImmediately\(sourceUri, ownedUri, declaredByteSize\)/);
   assert.match(document, /isOwnedUri\(ownedUri\)/);
-  assert.match(native, /copyToCacheDirectory: true/);
+  assert.match(native, /copyToCacheDirectory: false/);
+  assert.match(native, /readableStream/);
+  assert.doesNotMatch(native, /\.copy\(/);
   assert.match(native, /importPdfDocumentToOwnedCache/);
   assert.doesNotMatch(document, /from ['"](?:.*database|.*AsyncStorage|.*SecureStore)|payload_json|INSERT INTO/i);
+});
+
+test('integrated shared init schema requires v2 kind and keeps v1 exact', async () => {
+  const { MobileAttachmentInitRequestSchema } = await import('@neryth/shared/mobile');
+  const base = {
+    protocolVersion: 2,
+    schemaVersion: 1,
+    clientEvidenceId: '00000000-0000-4000-8000-000000000001',
+    idempotencyKey: '00000000-0000-4000-8000-000000000001',
+    facilityId: '00000000-0000-4000-8000-000000000002',
+    entityType: 'WorkOrder',
+    entityId: '00000000-0000-4000-8000-000000000003',
+    fileName: 'manual.pdf',
+    mimeType: 'application/pdf',
+    byteSize: 64,
+    sha256: 'a'.repeat(64),
+  };
+  assert.equal(MobileAttachmentInitRequestSchema.safeParse({ ...base, evidenceKind: 'FILE' }).success, true);
+  assert.equal(MobileAttachmentInitRequestSchema.safeParse(base).success, false);
+  assert.equal(MobileAttachmentInitRequestSchema.safeParse({ ...base, protocolVersion: 1 }).success, true);
+  assert.equal(MobileAttachmentInitRequestSchema.safeParse({ ...base, protocolVersion: 1, evidenceKind: 'FILE' }).success, false);
 });
 
 test('signature upload material is canonical PNG, never SVG or raw strokes', () => {

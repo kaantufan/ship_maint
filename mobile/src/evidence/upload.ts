@@ -11,6 +11,7 @@ import {
   type MobileMultipartIntent,
 } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
+import { canonicalEvidenceDisplayName } from './document';
 import type { EvidenceRecord } from './types';
 
 export type AttachmentTransport = {
@@ -118,6 +119,7 @@ export function buildEvidenceInitRequest(input: {
   evidence: EvidenceRecord;
 }): MobileAttachmentInitRequest {
   const evidenceKind = input.evidence.kind ?? 'PHOTO';
+  const fileName = canonicalEvidenceDisplayName(evidenceKind, input.evidence.displayName);
   return MobileAttachmentInitRequestSchema.parse({
     protocolVersion: input.protocolVersion,
     schemaVersion: input.schemaVersion,
@@ -126,7 +128,7 @@ export function buildEvidenceInitRequest(input: {
     facilityId: input.evidence.facilityId,
     entityType: 'WorkOrder',
     entityId: input.evidence.workOrderId,
-    fileName: 'evidence.jpg',
+    fileName,
     ...(input.protocolVersion >= 2 ? { evidenceKind } : {}),
     mimeType: input.evidence.mimeType,
     byteSize: input.evidence.plaintextByteSize,

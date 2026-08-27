@@ -1,11 +1,12 @@
 import * as Crypto from 'expo-crypto';
-import { sanitizeEvidenceDisplayName } from './document';
+import { canonicalEvidenceDisplayName } from './document';
 import { inspectSanitizedJpeg } from './jpeg';
 import { inspectExactPdf } from './pdf';
 import { inspectCanonicalSignaturePng } from './png';
 import {
   EvidenceError,
   MAX_EVIDENCE_BYTES,
+  MAX_EVIDENCE_ITEMS,
   MIN_FREE_STORAGE_RESERVE_BYTES,
   type EvidenceDependencies,
   type EvidenceKind,
@@ -73,7 +74,7 @@ export function normalizeEvidenceRecord(record: EvidenceRecord): NormalizedEvide
   const expected = EXPECTED_EVIDENCE_FORMAT[record.kind];
   if (!expected || record.mimeType !== expected.mimeType
     || record.metadataProtection !== expected.metadataProtection
-    || sanitizeEvidenceDisplayName(record.displayName, 'evidence') !== record.displayName) {
+    || canonicalEvidenceDisplayName(record.kind, record.displayName) !== record.displayName) {
     throw new EvidenceError('EVIDENCE_FORMAT_INVALID');
   }
   return record as NormalizedEvidenceRecord;
@@ -163,8 +164,7 @@ export type ProtectOwnedEvidenceInput = Omit<EvidenceDependencies, 'reencodeJpeg
 };
 
 export async function protectOwnedEvidence(input: ProtectOwnedEvidenceInput): Promise<EvidenceRecord> {
-  const displayName = sanitizeEvidenceDisplayName(input.displayName, input.kind === 'FILE'
-    ? 'document.pdf' : input.kind === 'SIGNATURE' ? 'signature.png' : 'evidence.jpg');
+  const displayName = canonicalEvidenceDisplayName(input.kind, input.displayName);
   return withEvidenceScopeMutex(
     evidenceScopeId(input.scope),
     () => protectOwnedEvidenceWithinScopeLock({ ...input, displayName, writeProtectionVersion: 2 }),
@@ -352,6 +352,18 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
       ? { ...recordBase, ciphertextByteSize: ciphertext.byteLength }
       : { ...recordBase, ...protectedFields, ciphertextByteSize: ciphertext.byteLength };
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertCurrent();
+      const existing = await transaction.getFirstAsync<{ count: number }>(
+        `SELECT count(*) AS count FROM evidence_metadata
+         WHERE company_id=? AND principal_id=? AND facility_id=?
+           AND json_extract(payload_json,'$.workOrderId')=?
+           AND tombstone=0 AND sync_state<>'DELETED'`,
+        input.scope.companyId, input.scope.principalId, input.scope.facilityId, input.scope.workOrderId,
+      );
+      if (!existing || !Number.isInteger(existing.count) || existing.count < 0) {
+        throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      }
+      if (existing.count >= MAX_EVIDENCE_ITEMS) throw new EvidenceError('EVIDENCE_LIMIT_REACHED');
       assertCurrent();
       await transaction.runAsync(
         `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,server_id,base_version,
