@@ -567,6 +567,17 @@ export class MobileApiClient {
     });
   }
 
+  async recoverCurrentDeletionRequest(signal?: AbortSignal) {
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      '/api/v1/mobile/privacy/deletion-requests/current',
+      { method: 'GET' },
+      deadlineSignal,
+      MobileDeletionRequestCurrentResponseSchema,
+      false,
+      MOBILE_CURRENT_PROTOCOL_VERSION,
+    ));
+  }
+
   async attachmentInit(request: MobileAttachmentInitRequest, signal?: AbortSignal) {
     const parsedRequest = MobileAttachmentInitRequestSchema.parse(request);
     return this.withDeadline(signal, async (deadlineSignal) => {

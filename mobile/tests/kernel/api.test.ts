@@ -753,6 +753,59 @@ describe('mobile API schema boundary', () => {
     expect(JSON.stringify(client)).not.toContain(privacyToken);
   });
 
+  it('sends currentPassword only on the current create contract and supports normal-session status recovery', async () => {
+    const createResponse = {
+      deletionRequestId: '00000000-0000-4000-8000-000000000088',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-26T09:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-status-secret',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    };
+    const currentResponse = { deletionRequest: {
+      deletionRequestId: createResponse.deletionRequestId,
+      status: 'PROCESSING',
+      requestedAt: createResponse.requestedAt,
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+    } };
+    const responses = [mobileResponse(createResponse, '2', 202), mobileResponse(currentResponse)];
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => responses.shift()!);
+    const session = {
+      currentAccessToken: jest.fn(() => 'normal-session-access'),
+      accessTokenAfterUnauthorized: jest.fn(),
+    };
+    const client = new MobileApiClient(
+      'https://api.neryth.test', session as never, fetcher as typeof fetch,
+    );
+
+    await expect(client.createDeletionRequest({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+      currentPassword: ' exact password ',
+      reason: 'bounded reason',
+    })).resolves.toEqual(createResponse);
+    await expect(client.recoverCurrentDeletionRequest()).resolves.toEqual(currentResponse);
+
+    const createInit = fetcher.mock.calls[0]?.[1];
+    expect(JSON.parse(String(createInit?.body))).toEqual({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+      currentPassword: ' exact password ',
+      reason: 'bounded reason',
+    });
+    const recoveryHeaders = new Headers(fetcher.mock.calls[1]?.[1]?.headers);
+    expect(recoveryHeaders.get('authorization')).toBe('Bearer normal-session-access');
+    expect(recoveryHeaders.get('x-neryth-mobile-protocol-version')).toBe('2');
+    expect(session.accessTokenAfterUnauthorized).not.toHaveBeenCalled();
+  });
+
   it('fails privacy status responses closed on wrong contract, malformed status or invalid credentials', async () => {
     const privacyToken = 'privacy-secret-never-leaked';
     const session = { currentAccessToken: jest.fn(), accessTokenAfterUnauthorized: jest.fn() };

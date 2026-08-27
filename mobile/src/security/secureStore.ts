@@ -8,6 +8,8 @@ export type SecretClass =
   | 'BIOMETRIC_VAULT_KEY'
   | 'BIOMETRIC_SIGNING_KEY'
   | 'REFRESH_TOKEN'
+  | 'DELETION_RECEIPT'
+  | 'PRIVACY_STATUS_TOKEN'
   | 'PROVISIONING_MARKER';
 
 export type SecretAccessOptions = {

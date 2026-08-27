@@ -32,6 +32,7 @@ import {
 import { MobilePublicAuthGateway } from '@/runtime/authGateway';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
+import { DeletionReceiptStore, deletionReceiptStoreKeys } from '@/privacy/deletionReceiptStore';
 import { TrustedClock } from '@/sync/trustedClock';
 
 jest.mock('@/evidence', () => {
@@ -4761,43 +4762,538 @@ describe('production mobile runtime cold start', () => {
     expect(database.runs.some(({ sql }) => sql.includes("sync_state='FROZEN'"))).toBe(true);
   });
 
-  it('requires an unlocked READY vault and a fresh biometric secret read before account deletion', async () => {
+  it('commits a 202 receipt, closes locally without /auth/logout and returns one exact flight on double tap', async () => {
     const keyName = await scopedSecretName('VAULT_KEY', ids.companyId, ids.principalId);
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
       [keyName, 'a'.repeat(64)],
     ]);
     const fixture = dependencies({ secrets });
-    const createDeletionRequest = jest.fn(async () => ({
+    let releaseCreate!: (value: unknown) => void;
+    const createDeletionRequest = jest.fn(() => new Promise((resolve) => { releaseCreate = resolve; }));
+    const accepted = {
       deletionRequestId: '00000000-0000-4000-8000-000000000030',
       status: 'PSEUDONYMIZATION_PENDING',
       requestedAt: '2026-08-05T00:00:00.000Z',
-    }));
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-status-secret',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    } as const;
     const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    const armed = armScopedLogoutRuntime(runtime);
+    const genericLogout = armed.serverLogout;
     Object.assign(runtime as unknown as Record<string, unknown>, {
-      snapshot: { ...runtime.getSnapshot(), phase: 'LOCKED', online: true, principal: me.principal },
-      api: { createDeletionRequest },
-      session: { currentAccessToken: () => 'mobile-access-token' },
-      bootstrap,
+      api: { createDeletionRequest, logout: genericLogout },
     });
-    await expect(runtime.requestAccountDeletion()).rejects.toThrow('MOBILE_DELETION_UNLOCKED_ONLINE_REQUIRED');
-    expect(createDeletionRequest).not.toHaveBeenCalled();
 
+    const first = runtime.requestAccountDeletion(' exact-password ', ' private-deletion-rationale ');
+    const second = runtime.requestAccountDeletion('ignored-second-password');
+    expect(second).toBe(first);
+    while (createDeletionRequest.mock.calls.length === 0) await Promise.resolve();
+    expect(createDeletionRequest).toHaveBeenCalledTimes(1);
+    expect(createDeletionRequest).toHaveBeenCalledWith(expect.objectContaining({
+      currentPassword: ' exact-password ',
+      reason: 'private-deletion-rationale',
+      confirmation: 'DELETE_MY_ACCOUNT',
+    }));
+
+    releaseCreate(accepted);
+    await expect(first).resolves.toMatchObject({ status: 'PSEUDONYMIZATION_PENDING' });
+    expect(genericLogout).not.toHaveBeenCalled();
+    expect(armed.lock).toHaveBeenCalledTimes(1);
+    expect(armed.clearQueryScope).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: { requestState: 'READY', deletionRequestStatus: 'PSEUDONYMIZATION_PENDING' },
+    });
+    expect(JSON.stringify([...secrets.values()])).not.toContain('exact-password');
+    expect(JSON.stringify([...secrets.values()])).not.toContain('private-deletion-rationale');
+  });
+
+  it('keeps a durable intent and enters status recovery after an ambiguous create response', async () => {
+    const keyName = await scopedSecretName('VAULT_KEY', ids.companyId, ids.principalId);
+    const secrets = new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'], [keyName, 'a'.repeat(64)]]);
+    const fixture = dependencies({ secrets });
+    const createDeletionRequest = jest.fn(async () => { throw new MobileTransportError(); });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    armScopedLogoutRuntime(runtime);
     Object.assign(runtime as unknown as Record<string, unknown>, {
-      snapshot: readySnapshot(runtime),
-      vault: {
-        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
-        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      api: { createDeletionRequest, logout: jest.fn() },
+    });
+
+    await expect(runtime.requestAccountDeletion('password')).rejects.toBeInstanceOf(MobileTransportError);
+    expect(runtime.getSnapshot()).toMatchObject({
+      writeAuthority: 'FROZEN',
+      privacyStatus: { requestState: 'STATUS_RECOVERY_REQUIRED' },
+    });
+    await expect(runtime.requestAccountDeletion('password')).rejects.toThrow('MOBILE_DELETION_STATUS_RECOVERY_REQUIRED');
+    expect(createDeletionRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('advances last verification only after durable status success and preserves it on transport failure', async () => {
+    let now = Date.parse('2026-08-05T00:00:00.000Z');
+    const secrets = new Map<string, string>();
+    const currentDeletionRequest = jest.fn()
+      .mockResolvedValueOnce({
+        deletionRequest: {
+          deletionRequestId: '00000000-0000-4000-8000-000000000063',
+          status: 'PROCESSING',
+          requestedAt: '2026-08-05T00:00:00.000Z',
+          pseudonymizationComplete: false,
+          legalAuditReferencesPreserved: true,
+        },
+      })
+      .mockRejectedValueOnce(new MobileTransportError());
+    const fixture = dependencies({
+      secrets,
+      privacyStatusGateway: { currentDeletionRequest },
+    });
+    const deletionStore = new DeletionReceiptStore(fixture.dependencies.secretStore, () => now);
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000062',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000063',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-verification-token',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      wallNow: () => now,
+      deletionReceiptStore: deletionStore,
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(),
+        phase: 'PRIVACY_STATUS_ONLY',
+        writeAuthority: 'FROZEN',
+        privacyStatus: {
+          access: 'PRIVACY_STATUS_ONLY',
+          expiresAt: '2026-08-05T00:15:00.000Z',
+          requestState: 'READY',
+          deletionRequestStatus: 'PSEUDONYMIZATION_PENDING',
+          deletionRequestId: '00000000-0000-4000-8000-000000000063',
+          requestedAt: '2026-08-05T00:00:00.000Z',
+          lastVerifiedAt: '2026-08-05T00:00:00.000Z',
+          stale: false,
+        },
+      },
+      privacyStatusToken: 'privacy-verification-token',
+      privacyStatusDeadline: {
+        issuedAtWall: now,
+        expiresAtWall: now + 900_000,
+        issuedAtMonotonic: 1_000,
+        expiresAtMonotonic: 901_000,
       },
     });
-    secrets.delete(keyName);
-    await expect(runtime.requestAccountDeletion()).rejects.toThrow('MOBILE_DELETION_REAUTHENTICATION_REQUIRED');
-    expect(createDeletionRequest).not.toHaveBeenCalled();
-    secrets.set(keyName, 'a'.repeat(64));
-    const logout = jest.spyOn(runtime, 'logout').mockResolvedValue(undefined);
-    await expect(runtime.requestAccountDeletion()).resolves.toMatchObject({ status: 'PSEUDONYMIZATION_PENDING' });
-    expect(createDeletionRequest).toHaveBeenCalledWith(expect.objectContaining({ confirmation: 'DELETE_MY_ACCOUNT' }));
-    expect(logout).toHaveBeenCalledTimes(1);
+    now += 60_000;
+
+    await runtime.refreshPrivacyStatus();
+
+    expect(runtime.getSnapshot().privacyStatus).toMatchObject({
+      requestState: 'READY',
+      deletionRequestStatus: 'PROCESSING',
+      lastVerifiedAt: '2026-08-05T00:01:00.000Z',
+      stale: false,
+    });
+    now += 60_000;
+    await runtime.refreshPrivacyStatus();
+    expect(runtime.getSnapshot().privacyStatus).toMatchObject({
+      requestState: 'RETRYABLE_ERROR',
+      lastVerifiedAt: '2026-08-05T00:01:00.000Z',
+      stale: true,
+    });
+  });
+
+  it('hydrates principal B without reading or publishing principal A deletion credential', async () => {
+    const slotA = '10000000-0000-4000-8000-000000000071';
+    const slotB = '10000000-0000-4000-8000-000000000072';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-principal-b'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: slotB, slots: [slotB, slotA], offlineDeny: null,
+      })],
+    ]);
+    const get = jest.fn(async (key: string) => secrets.get(key) ?? null);
+    const set = jest.fn(async (key: string, value: string) => { secrets.set(key, value); });
+    const remove = jest.fn(async (key: string) => { secrets.delete(key); });
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-principal-b',
+      refreshToken: 'refresh-principal-b-rotated',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const fixture = dependencies({ secrets, secretStore: { get, set, remove }, refresh });
+    const deletionStore = new DeletionReceiptStore(fixture.dependencies.secretStore, fixture.dependencies.wallNow);
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000073',
+      slotA,
+    );
+    await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000074',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'principal-a-cold-token',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    const principalB = {
+      ...me.principal,
+      principalId: '00000000-0000-4000-8000-000000000075',
+      email: 'cold-principal-b@example.com',
+    };
+    const bootstrapB = {
+      ...bootstrap,
+      principal: principalB,
+      leases: bootstrap.leases.map(({ lease, ...rest }) => ({
+        ...rest,
+        lease: { ...lease, principalId: principalB.principalId },
+      })),
+    };
+    const meB = { ...me, principal: principalB };
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      deletionReceiptStore: deletionStore,
+      createApi: () => ({
+        me: jest.fn(async () => meB),
+        bootstrap: jest.fn(async () => bootstrapB),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+    const credentialName = await scopedSecretName('PRIVACY_STATUS_TOKEN', ids.companyId, ids.principalId);
+    get.mockClear();
+
+    await runtime.start();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', privacyStatus: null });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('00000000-0000-4000-8000-000000000074');
+    expect(get.mock.calls.map(([key]) => key)).not.toContain(credentialName);
+  });
+
+  it('does not consume principal A deletion authority during principal B ordinary logout', async () => {
+    const secrets = new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
+    const get = jest.fn(async (key: string) => secrets.get(key) ?? null);
+    const set = jest.fn(async (key: string, value: string) => { secrets.set(key, value); });
+    const remove = jest.fn(async (key: string) => { secrets.delete(key); });
+    const fixture = dependencies({ secrets, secretStore: { get, set, remove } });
+    const deletionStore = new DeletionReceiptStore(fixture.dependencies.secretStore, fixture.dependencies.wallNow);
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000081',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000082',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'principal-a-privacy-token',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    const principalB = {
+      ...me.principal,
+      principalId: '00000000-0000-4000-8000-000000000083',
+      email: 'principal-b@example.com',
+    };
+    const deviceB = '00000000-0000-4000-8000-000000000084';
+    const bootstrapB = {
+      ...bootstrap,
+      principal: principalB,
+      leases: bootstrap.leases.map(({ lease, ...rest }) => ({
+        ...rest,
+        lease: { ...lease, principalId: principalB.principalId, deviceId: deviceB },
+      })),
+    };
+    const runtime = new ProductionMobileRuntime({ ...fixture.dependencies, deletionReceiptStore: deletionStore });
+    const armed = armScopedLogoutRuntime(runtime);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, { principal: principalB }),
+      vault: {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: 'neryth-principal-b-logout.db',
+        vaultId: '10000000-0000-4000-8000-000000000083',
+        scope: { companyId: ids.companyId, principalId: principalB.principalId },
+        lock: jest.fn(async () => undefined),
+      },
+      bootstrap: bootstrapB,
+      loginDeviceId: deviceB,
+      authorization: {
+        principal: principalB,
+        lease: bootstrapB.leases[0]!.lease,
+        leaseToken: 'signed-lease-b',
+        deviceId: deviceB,
+        clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
+        killSwitches: bootstrap.killSwitches,
+      },
+    });
+    const authorityName = await scopedSecretName('DELETION_RECEIPT', ids.companyId, ids.principalId);
+    const credentialName = await scopedSecretName('PRIVACY_STATUS_TOKEN', ids.companyId, ids.principalId);
+    get.mockClear();
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+    expect(get.mock.calls.map(([key]) => key)).not.toContain(authorityName);
+    expect(get.mock.calls.map(([key]) => key)).not.toContain(credentialName);
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('00000000-0000-4000-8000-000000000082');
+    expect(armed.serverLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not enter privacy mode when the same principal performs an ordinary markers-free logout', async () => {
+    const secrets = new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
+    const fixture = dependencies({ secrets });
+    const deletionStore = new DeletionReceiptStore(fixture.dependencies.secretStore, fixture.dependencies.wallNow);
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000085',
+      '10000000-0000-4000-8000-000000000001',
+    );
+    await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000086',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'markers-free-privacy-token',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    const runtime = new ProductionMobileRuntime({ ...fixture.dependencies, deletionReceiptStore: deletionStore });
+    const armed = armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+    expect(armed.serverLogout).toHaveBeenCalledTimes(1);
+    await expect(deletionStore.load()).resolves.toMatchObject({
+      state: 'READY', authority: { kind: 'RECEIPT', closureState: 'PENDING' },
+    });
+  });
+
+  it('recovers a process kill after receipt commit without refreshing or calling generic logout', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const database = new RuntimeEvidenceDatabase();
+    const getFirst = database.getFirstAsync.bind(database);
+    database.getFirstAsync = async <T,>(sql: string, ...params: any[]) => {
+      if (sql.includes('FROM evidence_metadata')) return { count: 1 } as T;
+      return getFirst<T>(sql, ...params);
+    };
+    const lock = jest.fn(async () => undefined);
+    fixture.dependencies.openVault.mockResolvedValue({
+      database,
+      databaseName: 'neryth-deletion-recovery.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    });
+    const deletionStore = new DeletionReceiptStore(
+      fixture.dependencies.secretStore,
+      () => Date.parse('2026-08-05T00:00:00.000Z'),
+    );
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000091',
+      slot,
+    );
+    await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000092',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-after-kill',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    const refresh = jest.fn(async () => { throw new Error('refresh must stay closed'); });
+    const genericLogout = jest.fn(async () => undefined);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh } as never,
+      createApi: () => ({ logout: genericLogout }) as never,
+      deletionReceiptStore: deletionStore,
+    });
+
+    await runtime.start();
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(genericLogout).not.toHaveBeenCalled();
+    expect(fixture.dependencies.openVault).toHaveBeenCalledWith(expect.objectContaining({
+      slot,
+      expectedScope: { companyId: ids.companyId, principalId: ids.principalId },
+    }));
+    expect(database.runs.some(({ sql }) => sql.includes('UPDATE sync_batch_runtime'))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes('UPDATE evidence_metadata'))).toBe(true);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      writeAuthority: 'FROZEN',
+      privacyStatus: {
+        requestState: 'READY',
+        deletionRequestId: '00000000-0000-4000-8000-000000000092',
+        deletionRequestStatus: 'PSEUDONYMIZATION_PENDING',
+      },
+    });
+    await expect(deletionStore.load()).resolves.toMatchObject({
+      state: 'READY', authority: { kind: 'RECEIPT', closureState: 'COMPLETE' },
+    });
+  });
+
+  it('replays local-only closure after a process kill with an exact armed marker and native fence', async () => {
+    const slot = '10000000-0000-4000-8000-000000000101';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const logoutIntentFence = logoutIntentFenceFixture();
+    const fixture = dependencies({ secrets, logoutIntentFence });
+    const database = new RuntimeEvidenceDatabase();
+    const getFirst = database.getFirstAsync.bind(database);
+    database.getFirstAsync = async <T,>(sql: string, ...params: any[]) => {
+      if (sql.includes('FROM evidence_metadata')) return { count: 1 } as T;
+      return getFirst<T>(sql, ...params);
+    };
+    const lock = jest.fn(async () => undefined);
+    fixture.dependencies.openVault.mockResolvedValue({
+      database,
+      databaseName: 'neryth-deletion-armed-recovery.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    });
+    const deletionStore = new DeletionReceiptStore(
+      fixture.dependencies.secretStore,
+      () => Date.parse('2026-08-05T00:00:00.000Z'),
+    );
+    const intent = await deletionStore.beginIntent(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      '00000000-0000-4000-8000-000000000102',
+      slot,
+    );
+    const { receipt } = await deletionStore.accept(intent, {
+      deletionRequestId: '00000000-0000-4000-8000-000000000103',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-armed-after-kill',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+    await deletionStore.armLocalClosure(
+      receipt,
+      '00000000-0000-4000-8000-000000000104',
+    );
+    await logoutIntentFence.begin();
+    const refresh = jest.fn(async () => { throw new Error('refresh must stay closed'); });
+    const genericLogout = jest.fn(async () => undefined);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh } as never,
+      createApi: () => ({ logout: genericLogout }) as never,
+      deletionReceiptStore: deletionStore,
+    });
+
+    await runtime.start();
+    expect(runtime.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
+    await runtime.retryLogoutRecovery();
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(genericLogout).not.toHaveBeenCalled();
+    expect(fixture.dependencies.openVault).toHaveBeenCalledWith(expect.objectContaining({
+      slot,
+      expectedScope: { companyId: ids.companyId, principalId: ids.principalId },
+    }));
+    expect(database.runs.some(({ sql }) => sql.includes('UPDATE sync_batch_runtime'))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes('UPDATE evidence_metadata'))).toBe(true);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'PRIVACY_STATUS_ONLY',
+      privacyStatus: { deletionRequestId: '00000000-0000-4000-8000-000000000103' },
+    });
+    expect(secrets.has(deletionReceiptStoreKeys.activeClosure)).toBe(false);
+  });
+
+  it('retains a late accepted receipt without publishing over a newer runtime generation', async () => {
+    const secrets = new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
+    const fixture = dependencies({ secrets });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    armScopedLogoutRuntime(runtime);
+    let releaseCreate!: (value: unknown) => void;
+    const createDeletionRequest = jest.fn(() => new Promise((resolve) => { releaseCreate = resolve; }));
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      api: { createDeletionRequest, logout: jest.fn() },
+    });
+    const flight = runtime.requestAccountDeletion('password');
+    while (createDeletionRequest.mock.calls.length === 0) await Promise.resolve();
+    const generation = (runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      runtimeGeneration: generation + 1,
+      snapshot: { ...runtime.getSnapshot(), phase: 'SIGNING_OUT', writeAuthority: 'FROZEN' },
+    });
+
+    releaseCreate({
+      deletionRequestId: '00000000-0000-4000-8000-000000000093',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true,
+      replayed: false,
+      privacyStatusToken: 'privacy-after-race',
+      tokenType: 'Bearer',
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY',
+    });
+
+    await expect(flight).rejects.toThrow('MOBILE_DELETION_AUTHORITY_STALE');
+    expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+    const durable = new DeletionReceiptStore(fixture.dependencies.secretStore, fixture.dependencies.wallNow);
+    await expect(durable.load()).resolves.toMatchObject({
+      state: 'READY', authority: { kind: 'RECEIPT', deletionRequest: {
+        deletionRequestId: '00000000-0000-4000-8000-000000000093',
+      } },
+    });
   });
 
   it.each([
