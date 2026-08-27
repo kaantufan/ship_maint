@@ -807,7 +807,15 @@ function armFacilitySwitchRuntime(input: {
     revision: 1,
     updated_at: '2026-08-27T09:00:00.000Z',
   };
-  const runtimeDependencies = dependencies({}).dependencies;
+  const vaultId = '10000000-0000-4000-8000-000000000001';
+  const runtimeDependencies = dependencies({
+    secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: vaultId, slots: [vaultId], offlineDeny: null,
+      })],
+    ]),
+  }).dependencies;
   const authoritativeMe = jest.fn<Promise<MobileMeV2Response>, []>(async () => me);
   const authoritativeBootstrap = jest.fn<Promise<MobileBootstrapV2Response>, []>(async () => bootstrap);
   const runtime = new ProductionMobileRuntime({
@@ -824,15 +832,18 @@ function armFacilitySwitchRuntime(input: {
   const vault = {
     database,
     databaseName: 'neryth-facility-switch.db',
-    vaultId: '10000000-0000-4000-8000-000000000001',
+    vaultId,
     scope: { companyId: ids.companyId, principalId: ids.principalId },
     lock: jest.fn(async () => undefined),
   };
+  runtimeDependencies.openVault.mockResolvedValue(vault);
+  let sessionAccess: typeof fullAccess | typeof readOnlyAccess = fullAccess;
+  let sessionAccessRevision = ACCOUNT_REVISION_R1;
   const session = {
     currentState: () => 'AUTHENTICATED',
     currentAccessToken: () => 'access-token',
-    currentAccountAccess: () => fullAccess,
-    currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+    currentAccountAccess: () => sessionAccess,
+    currentAccountAccessRevision: () => sessionAccessRevision,
   };
   const signer = { destroy: jest.fn() };
   Object.assign(runtime as unknown as Record<string, unknown>, {
@@ -863,6 +874,10 @@ function armFacilitySwitchRuntime(input: {
   runtime.registerQueryScopeCleaner(queryCleaner);
   return {
     authoritativeBootstrap, authoritativeMe, database, queryCleaner, runtime, session, signer, vault,
+    setSessionAuthority: (accountAccess: typeof fullAccess | typeof readOnlyAccess, revision: string) => {
+      sessionAccess = accountAccess;
+      sessionAccessRevision = revision;
+    },
   };
 }
 
@@ -5071,4 +5086,120 @@ describe('production mobile runtime cold start', () => {
       }
     },
   );
+
+  it.each([
+    'AUTHORIZATION_CHANGED',
+    'DEVICE_REVOKED',
+    'KILL_SWITCH_CHANGED',
+  ] as const)('preserves %s across background lock and refreshes authority before unlock can publish FULL', async (eventType) => {
+    const armed = armFacilitySwitchRuntime();
+    const loadedSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+    const meCallsAtFullPublish: number[] = [];
+    armed.runtime.subscribe(() => {
+      if (armed.runtime.getSnapshot().writeAuthority === 'FULL') {
+        meCallsAtFullPublish.push(armed.authoritativeMe.mock.calls.length);
+      }
+    });
+
+    armed.runtime.requireAuthorityRefresh(eventType);
+    armed.runtime.setForeground(false);
+    await armed.runtime.lockVault(armed.vault);
+    expect(armed.runtime.getSnapshot().writeAuthority).toBe('VERIFYING');
+    armed.runtime.setForeground(true);
+    await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+
+    expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(armed.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    expect(meCallsAtFullPublish.length).toBeGreaterThan(0);
+    expect(new Set(meCallsAtFullPublish)).toEqual(new Set([1]));
+    expect(armed.runtime.getSnapshot()).toMatchObject({ phase: 'READY', writeAuthority: 'FULL' });
+    signerLoad.mockRestore();
+  });
+
+  it.each(['READ_ONLY', 'revoked kill switch'] as const)(
+    'never restores stale FULL after a locked pending refresh resolves to %s',
+    async (outcome) => {
+      const armed = armFacilitySwitchRuntime();
+      const loadedSigner = { destroy: jest.fn() };
+      const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+      const fullPublications: string[] = [];
+      armed.runtime.subscribe(() => {
+        if (armed.runtime.getSnapshot().writeAuthority === 'FULL') fullPublications.push('FULL');
+      });
+      if (outcome === 'READ_ONLY') {
+        armed.setSessionAuthority(readOnlyAccess, ACCOUNT_REVISION_R2);
+        armed.authoritativeMe.mockResolvedValueOnce({
+          ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
+        });
+        armed.authoritativeBootstrap.mockResolvedValueOnce({
+          ...bootstrap,
+          accountAccess: readOnlyAccess,
+          accountAccessRevision: ACCOUNT_REVISION_R2,
+          leases: [],
+        });
+      } else {
+        armed.authoritativeMe.mockResolvedValueOnce({
+          ...me,
+          killSwitches: { ...me.killSwitches, mobileAccessDisabled: true },
+        });
+        armed.authoritativeBootstrap.mockResolvedValueOnce({
+          ...bootstrap,
+          killSwitches: { ...bootstrap.killSwitches, mobileAccessDisabled: true },
+        });
+      }
+
+      armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+      armed.runtime.setForeground(false);
+      await armed.runtime.lockVault(armed.vault);
+      armed.runtime.setForeground(true);
+      await armed.runtime.unlock();
+
+      expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+      expect(armed.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+      expect(fullPublications).toEqual([]);
+      if (outcome === 'READ_ONLY') {
+        expect(armed.runtime.getSnapshot()).toMatchObject({ writeAuthority: 'FROZEN' });
+      } else {
+        expect(armed.runtime.getSnapshot()).toMatchObject({ phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN' });
+      }
+      signerLoad.mockRestore();
+    },
+  );
+
+  it('does not consume a newer authority event when an older refresh completes late', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const loadedSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+    let releaseFirstMe!: () => void;
+    let markFirstMeStarted!: () => void;
+    const firstMeStarted = new Promise<void>((resolve) => { markFirstMeStarted = resolve; });
+    const firstMeRelease = new Promise<void>((resolve) => { releaseFirstMe = resolve; });
+    armed.authoritativeMe.mockImplementationOnce(async () => {
+      markFirstMeStarted();
+      await firstMeRelease;
+      return me;
+    });
+
+    armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    const firstPending = (armed.runtime as unknown as {
+      authorityRefreshRequired: { epoch: number };
+    }).authorityRefreshRequired;
+    const firstRefresh = armed.runtime.resumeOnline();
+    await firstMeStarted;
+    armed.runtime.requireAuthorityRefresh('DEVICE_REVOKED');
+    const newerPending = (armed.runtime as unknown as {
+      authorityRefreshRequired: { epoch: number };
+    }).authorityRefreshRequired;
+    const newerRefresh = armed.runtime.resumeOnline();
+    expect(newerPending.epoch).toBeGreaterThan(firstPending.epoch);
+    releaseFirstMe();
+
+    await expect(Promise.all([firstRefresh, newerRefresh])).resolves.toEqual([undefined, undefined]);
+    expect(armed.authoritativeMe).toHaveBeenCalledTimes(2);
+    expect(armed.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    expect((armed.runtime as unknown as { authorityRefreshRequired: unknown }).authorityRefreshRequired).toBeNull();
+    expect(armed.runtime.getSnapshot().writeAuthority).toBe('FULL');
+    signerLoad.mockRestore();
+  });
 });
