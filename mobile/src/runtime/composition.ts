@@ -28,6 +28,7 @@ import {
   prepareEvidenceCredentialPurge,
   readEvidenceUploadRetryAt,
   scheduleEvidenceUploadRetry,
+  sweepOwnedEvidenceTransients,
   type EvidenceRecord,
 } from '@/evidence';
 import {
@@ -180,6 +181,7 @@ export type MobileRuntimeDependencies = {
   monotonicNow?: () => number;
   randomId?: () => string;
   evidenceKeys?: EvidenceKeyStore;
+  sweepEvidencePlaintext?: () => void | Promise<void>;
   captureCameraFixture?(): CameraCapturedPicture | null;
   logoutQuiescenceTimeoutMs?: number;
 };
@@ -1202,6 +1204,14 @@ export class ProductionMobileRuntime {
       this.enterColdStartLogoutRecovery(pendingLogout.receipt);
       return;
     }
+    try {
+      await this.dependencies.sweepEvidencePlaintext?.();
+    } catch {
+      if (!isStartCurrent()) return;
+      this.publish({ phase: 'SIGNED_OUT', errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+      return;
+    }
+    if (!isStartCurrent()) return;
     if (!this.dependencies.authGateway) {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
@@ -3848,6 +3858,7 @@ export function createProductionMobileRuntime(input: {
     biometricVault,
     createApi: (session) => new MobileApiClient(input.apiOrigin!, session, input.fetcher),
     createAttachmentTransport: (api) => new HttpAttachmentTransport(api, input.fetcher),
+    sweepEvidencePlaintext: sweepOwnedEvidenceTransients,
     secretStore: biometricVault,
     ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
     ...(input.captureCameraFixture ? { captureCameraFixture: input.captureCameraFixture } : {}),

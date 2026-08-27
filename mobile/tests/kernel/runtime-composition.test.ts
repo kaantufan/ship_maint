@@ -2951,6 +2951,57 @@ describe('production mobile runtime cold start', () => {
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_CORRUPT_NATIVE_STATE');
   });
 
+  it('sweeps owned evidence plaintext before reading credentials on relaunch', async () => {
+    const events: string[] = [];
+    const secretStore: RuntimeTestSecretStore = {
+      get: async () => {
+        events.push('credential-read');
+        return null;
+      },
+      set: async () => undefined,
+      remove: async () => undefined,
+    };
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({ secretStore }).dependencies,
+      sweepEvidencePlaintext: async () => { events.push('evidence-sweep'); },
+    });
+
+    await runtime.start();
+
+    expect(events[0]).toBe('evidence-sweep');
+    expect(events).toContain('credential-read');
+  });
+
+  it('fails closed without credential access when evidence plaintext cleanup cannot be confirmed', async () => {
+    const credentialRead = jest.fn(async () => 'refresh-old');
+    const refresh = jest.fn(async () => ({
+      accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({
+        refresh,
+        secretStore: {
+          get: credentialRead,
+          set: async () => undefined,
+          remove: async () => undefined,
+        },
+      }).dependencies,
+      sweepEvidencePlaintext: async () => { throw new Error('private filesystem detail'); },
+    });
+
+    await runtime.start();
+
+    expect(credentialRead).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT',
+      writeAuthority: 'UNKNOWN',
+      errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED',
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('private filesystem detail');
+  });
+
   it('does not read credentials or refresh when logout begins after the startup fence read', async () => {
     const locatorKey = 'neryth.active-vault-slot.v1';
     const slot = '10000000-0000-4000-8000-000000000001';

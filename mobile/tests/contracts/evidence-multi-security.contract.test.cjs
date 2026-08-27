@@ -21,12 +21,26 @@ test('multi-evidence core allows only canonical JPEG, PNG, and PDF', () => {
 test('document picker bytes cross a preflighted bounded app-owned copy boundary', () => {
   const document = read('src/evidence/document.ts');
   const native = read('src/evidence/native.ts');
+  const composition = read('src/runtime/composition.ts');
   assert.match(document, /copyImmediately\(sourceUri, ownedUri, declaredByteSize\)/);
   assert.match(document, /isOwnedUri\(ownedUri\)/);
   assert.match(native, /copyToCacheDirectory: false/);
   assert.match(native, /readableStream/);
   assert.doesNotMatch(native, /\.copy\(/);
   assert.match(native, /importPdfDocumentToOwnedCache/);
+  assert.match(native, /export function sweepOwnedEvidenceTransients/);
+  assert.match(native, /sweepOwnedTransientPlaintext\(files\)/);
+  assert.match(composition, /sweepEvidencePlaintext: sweepOwnedEvidenceTransients/);
+  assert.match(composition, /await this\.dependencies\.sweepEvidencePlaintext\?\.\(\)/);
+  const coldStart = composition.slice(
+    composition.indexOf('private async executeStart()'),
+    composition.indexOf('async signIn('),
+  );
+  assert.ok(
+    coldStart.indexOf('await this.dependencies.sweepEvidencePlaintext?.()')
+      < coldStart.indexOf('loadActiveVaultSlot(this.secrets)'),
+    'persistent evidence plaintext must be swept before the first vault locator read',
+  );
   assert.doesNotMatch(document, /from ['"](?:.*database|.*AsyncStorage|.*SecureStore)|payload_json|INSERT INTO/i);
 });
 

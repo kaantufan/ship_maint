@@ -110,7 +110,7 @@ function deleteOwnedTransient(uri: string): void {
   }
 }
 
-function sweepOwnedEvidenceTransients(): void {
+export function sweepOwnedEvidenceTransients(): void {
   try {
     const root = transientImportRoot();
     if (!root.exists) return;
