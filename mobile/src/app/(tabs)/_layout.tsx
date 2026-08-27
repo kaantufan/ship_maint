@@ -12,6 +12,25 @@ import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
 
+export function TabSelectionIndicator({
+  selected,
+  testID,
+}: Readonly<{ selected: boolean; testID: string }>) {
+  const { palette, tokens } = useAppTheme();
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      style={[styles.tabIndicator, {
+        backgroundColor: selected ? palette.focus : 'transparent',
+        borderColor: selected ? palette.focus : 'transparent',
+        borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 0,
+      }]}
+      testID={testID}
+    />
+  );
+}
+
 export default function TabLayout() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
@@ -70,9 +89,12 @@ export default function TabLayout() {
               backBehavior="history"
               screenOptions={{
                 headerShown: false,
-                tabBarActiveTintColor: palette.text,
+                tabBarActiveTintColor: palette.focus,
                 tabBarInactiveTintColor: palette.mutedText,
-                tabBarItemStyle: { minHeight: tokens.size.minimumTouchTarget },
+                tabBarItemStyle: {
+                  borderRadius: tokens.radius.sm,
+                  minHeight: tokens.size.minimumTouchTarget,
+                },
                 tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
                 tabBarStyle: {
                   backgroundColor: palette.surface,
@@ -90,6 +112,12 @@ export default function TabLayout() {
                   name={route.route}
                   options={{
                     tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
+                    tabBarIcon: ({ focused }) => (
+                      <TabSelectionIndicator
+                        selected={focused}
+                        testID={`tab-selection-${route.id}`}
+                      />
+                    ),
                     title: t(route.labelKey),
                   }}
                 />
@@ -145,4 +173,5 @@ const styles = StyleSheet.create({
   },
   recoverySafeArea: { paddingHorizontal: 16, paddingTop: 8 },
   tabBoundary: { flex: 1 },
+  tabIndicator: { borderRadius: 999, height: 8, width: 24 },
 });

@@ -49,6 +49,7 @@ export function FieldStatePanel({
   testID,
   announcement = ASSERTIVE_STATES.has(state) ? 'assertive' : 'polite',
   description,
+  retryDisabled = false,
   tone = CRITICAL_STATES.has(state) ? 'critical' : WARNING_STATES.has(state) ? 'warning' : 'informational',
 }: {
   state: FieldState;
@@ -56,6 +57,7 @@ export function FieldStatePanel({
   testID: string;
   announcement?: 'polite' | 'assertive';
   description?: string;
+  retryDisabled?: boolean;
   tone?: AccessibleStateTone;
 }) {
   const { t } = useTranslation();
@@ -81,8 +83,14 @@ export function FieldStatePanel({
       {onRetry ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: retryDisabled }}
+          disabled={retryDisabled}
           onPress={onRetry}
-          style={[styles.action, { backgroundColor: palette.action, minHeight: tokens.size.minimumTouchTarget }]}
+          style={[styles.action, {
+            backgroundColor: palette.action,
+            minHeight: tokens.size.minimumTouchTarget,
+            opacity: retryDisabled ? 0.55 : 1,
+          }]}
         >
           <Text
             maxFontSizeMultiplier={tokens.type.maximumScale}

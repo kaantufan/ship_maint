@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { MobileApiError } from '@/api/client';
 import { useAppTheme } from '@/design/theme';
+import { formatLocalizedDateTime } from '@/presentation/localizedFormatters';
 import { workStatusTranslationKey } from '@/i18n/fieldLabels';
 import {
   canMutateWork,
@@ -155,7 +156,11 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
     <FieldRecordCard detail={work.description} status={t(workStatusTranslationKey(work.status))} testID="work-detail-card" title={work.title}>
       <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.priorityValue', { priority: t(`field.priority.${work.priority}`) })}</Text>
       {work.asset ? <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.assetValue', { asset: work.asset.name })}</Text> : null}
-      {detail.query.data.timer ? <Text style={[styles.meta, { color: palette.warning }]}>{t('field.work.timerRunning', { time: detail.query.data.timer.startedAt ?? t('context.neverSynced') })}</Text> : null}
+      {detail.query.data.timer ? <Text style={[styles.meta, { color: palette.warning }]}>{t('field.work.timerRunning', {
+        time: detail.query.data.timer.startedAt
+          ? formatLocalizedDateTime(detail.query.data.timer.startedAt, i18n.resolvedLanguage ?? i18n.language)
+          : t('context.neverSynced'),
+      })}</Text> : null}
       {detail.query.data.inventoryItems.length > 0 ? <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.inventoryAvailable', { count: detail.query.data.inventoryItems.length })}</Text> : null}
       {mutateAllowed && work.waitReasonCode ? (
         <Action label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
@@ -191,7 +196,10 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
           </Text>
           <Text style={[styles.meta, { color: palette.mutedText }]}>
             {t('workExecution.sync.receiptAt', {
-              time: new Date(visibleReviewReceipt.reviewedAt).toLocaleString(i18n.language),
+              time: formatLocalizedDateTime(
+                visibleReviewReceipt.reviewedAt,
+                i18n.resolvedLanguage ?? i18n.language,
+              ),
             })}
           </Text>
         </View>
@@ -233,6 +241,7 @@ export function WorkBoard() {
               error={requestDetail.query.error}
               onRetry={() => void requestDetail.query.refetch()}
               pending={requestDetail.query.isPending}
+              online={snapshot.online}
               state={requestDetail.query.data?.state}
               testID="request-detail"
             >
@@ -254,6 +263,7 @@ export function WorkBoard() {
       error={requests.query.error}
       onRetry={() => void requests.query.refetch()}
       pending={requests.query.isPending}
+      online={snapshot.online}
       state={requests.query.data?.state}
       testID="requests"
     >
@@ -294,6 +304,7 @@ export function WorkBoard() {
         error={inbox.query.error}
         onRetry={() => void inbox.query.refetch()}
         pending={inbox.query.isPending}
+        online={snapshot.online}
         state={inbox.query.data?.state}
         testID="work"
       >

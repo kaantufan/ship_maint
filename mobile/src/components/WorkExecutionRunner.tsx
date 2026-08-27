@@ -5,6 +5,8 @@ import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
 import { useAppTheme } from '@/design/theme';
+import { resolveResponsiveLayout } from '@/design/responsive';
+import { formatLocalizedFileSize } from '@/presentation/localizedFormatters';
 import {
   pauseOrResumeDraft,
   activeElapsedSecondsAt,
@@ -95,8 +97,8 @@ function WorkExecutionRunnerSession({
   captureOverride,
   writeEnabled = true,
 }: WorkExecutionRunnerProps) {
-  const { t } = useTranslation();
-  const { width } = useWindowDimensions();
+  const { t, i18n } = useTranslation();
+  const { width, height, fontScale } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
   const [openedByUser, setOpened] = useState(Boolean(initialDraft));
   const [localDraft, setLocalDraft] = useState<WorkExecutionDraft | null>(initialDraft);
@@ -110,7 +112,8 @@ function WorkExecutionRunnerSession({
   const draftMutationTail = useRef<Promise<void>>(Promise.resolve());
   const queueTransitionLocked = useRef(false);
   const draftRef = useRef<WorkExecutionDraft | null>(initialDraft);
-  const isTablet = width >= tokens.breakpoint.tablet;
+  const responsive = resolveResponsiveLayout({ width, height, fontScale });
+  const useHorizontalHeader = responsive.columns > 1;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
 
   const draft = initialDraft && (!localDraft || initialDraft.updatedAt >= localDraft.updatedAt)
@@ -409,7 +412,7 @@ function WorkExecutionRunnerSession({
 
   return (
     <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-runner">
-      <View style={[styles.header, isTablet && styles.tabletHeader]}>
+      <View style={[styles.header, useHorizontalHeader && styles.tabletHeader]}>
         <View style={styles.grow}>
           <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{draft.title}</Text>
           <Text style={[styles.body, { color: palette.mutedText }]}>{draft.assetName}</Text>
@@ -440,7 +443,8 @@ function WorkExecutionRunnerSession({
                   })).catch(() => undefined); }}
                   style={[styles.answer, {
                     backgroundColor: item.answer === answer ? palette.action : palette.surface,
-                    borderColor: item.answer === answer ? palette.action : palette.border,
+                    borderColor: item.answer === answer ? palette.focus : palette.border,
+                    borderWidth: item.answer === answer ? tokens.accessibility.focusIndicatorWidth : 1,
                     minHeight: tokens.size.minimumTouchTarget,
                     minWidth: tokens.size.minimumTouchTarget,
                   }]}
@@ -485,7 +489,11 @@ function WorkExecutionRunnerSession({
         style={[styles.toggleRow, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]}
         testID="capture-time-entry"
       >
-        <View style={[styles.checkbox, { backgroundColor: draft.captureTimeEntry ? palette.action : palette.surface, borderColor: draft.captureTimeEntry ? palette.action : palette.border }]} />
+        <View style={[styles.checkbox, {
+          backgroundColor: draft.captureTimeEntry ? palette.action : palette.surface,
+          borderColor: draft.captureTimeEntry ? palette.focus : palette.border,
+          borderWidth: draft.captureTimeEntry ? tokens.accessibility.focusIndicatorWidth : 2,
+        }]} />
         <Text style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.time.capture')}</Text>
       </Pressable>
       <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.comment.label')}</Text>
@@ -530,7 +538,11 @@ function WorkExecutionRunnerSession({
                   style={[styles.toggleRow, { minHeight: tokens.size.minimumOperationalRow }]}
                   testID={`inventory-toggle-${item.id}`}
                 >
-                  <View style={[styles.checkbox, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border }]} />
+                  <View style={[styles.checkbox, {
+                    backgroundColor: selected ? palette.action : palette.surface,
+                    borderColor: selected ? palette.focus : palette.border,
+                    borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 2,
+                  }]} />
                   <Text style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.inventory.item', { name: item.name, stock: item.currentStock, unit: item.unit })}</Text>
                 </Pressable>
                 {selected ? (
@@ -585,6 +597,18 @@ function WorkExecutionRunnerSession({
           <View style={styles.grow}>
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+            <Text
+              maxFontSizeMultiplier={tokens.type.maximumScale}
+              style={[styles.body, { color: palette.mutedText }]}
+              testID={`evidence-size-${index}`}
+            >
+              {t('workExecution.evidence.size', {
+                size: formatLocalizedFileSize(
+                  evidence.plaintextByteSize,
+                  i18n.resolvedLanguage ?? i18n.language,
+                ),
+              })}
+            </Text>
           </View>
           <SecondaryAction
             accessibilityLabel={t('workExecution.evidence.removeNamed', {
@@ -643,7 +667,7 @@ function SecondaryAction({ accessibilityLabel, label, onPress, testID, disabled 
 }
 
 const styles = StyleSheet.create({
-  answer: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
+  answer: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
   answerGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   card: { borderRadius: 16, borderWidth: 1, gap: 16, padding: 16 },

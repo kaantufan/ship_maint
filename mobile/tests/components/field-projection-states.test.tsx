@@ -57,7 +57,7 @@ test('distinguishes a fresh empty projection from offline NONE', () => {
 });
 
 test.each([
-  [new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in required', null), 'permission-denied'],
+  [new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in required', null), 'sign-in-required'],
   [new MobileApiError(403, 'FORBIDDEN', 'Forbidden', null), 'permission-denied'],
   [new MobileProtocolError(), 'unavailable'],
   [new Error('schema rejected'), 'unavailable'],

@@ -171,24 +171,38 @@ function Choice({ label, selected, onPress, onError, disabled = false }: {
   label: string; selected: boolean; onPress(): void | Promise<unknown>; onError?(): void; disabled?: boolean;
 }) {
   const { palette, tokens } = useAppTheme();
+  const [focused, setFocused] = useState(false);
   return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
-  }} style={[styles.choice, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.choice, {
+    backgroundColor: selected ? palette.action : palette.surface,
+    borderColor: selected || focused ? palette.focus : palette.border,
+    borderWidth: selected || focused ? tokens.accessibility.focusIndicatorWidth : 1,
+    minHeight: tokens.size.minimumTouchTarget,
+    opacity: disabled ? 0.55 : 1,
+  }]}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 function Action({ label, onPress, onError, testID, disabled = false, tone = 'action' }: {
   label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; tone?: 'action' | 'critical';
 }) {
   const { palette, tokens } = useAppTheme();
+  const [focused, setFocused] = useState(false);
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
-  }} style={[styles.button, { backgroundColor: tone === 'critical' ? palette.critical : palette.action, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: tone === 'critical' ? palette.surface : palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.button, {
+    backgroundColor: tone === 'critical' ? palette.critical : palette.action,
+    borderColor: focused ? palette.focus : tone === 'critical' ? palette.critical : palette.action,
+    borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
+    minHeight: tokens.size.minimumTouchTarget,
+    opacity: disabled ? 0.55 : 1,
+  }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: tone === 'critical' ? palette.surface : palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  choice: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
+  choice: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
   stack: { gap: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

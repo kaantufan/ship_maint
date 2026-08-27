@@ -31,6 +31,10 @@
     "openQr": "設備用QRスキャナーを開く",
     "stateGallery": "基本状態ギャラリー"
   },
+  "validation": {
+    "title": "強調表示された項目を確認してください",
+    "firstErrorMessage": "{{field}}を修正する必要があります。続行する前に修正してください。"
+  },
   "context": {
     "facility": "施設",
     "identity": "サインイン中",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "リクエストが多すぎます",
       "description": "サーバーから、再試行する前に待つよう求められました。",
-      "retryAfter": "{{time}}秒後にもう一度お試しください。"
+      "retryAfter": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_zero": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_one": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_two": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_few": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_many": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_other": "{{time}}秒後にもう一度お試しください。"
+    },
+    "signInRequired": {
+      "title": "ログインが必要です",
+      "description": "この画面を現在のセッションで確認できません。ローカルデータを使用する前に、もう一度ログインしてください。"
     },
     "permissionDenied": {
       "title": "アクセス不可",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "証拠",
       "count": "{{maximum}}件中{{count}}件の証拠",
+      "count_zero": "{{maximum}}件中{{count}}件の証拠",
+      "count_one": "{{maximum}}件中{{count}}件の証拠",
+      "count_two": "{{maximum}}件中{{count}}件の証拠",
+      "count_few": "{{maximum}}件中{{count}}件の証拠",
+      "count_many": "{{maximum}}件中{{count}}件の証拠",
+      "count_other": "{{maximum}}件中{{count}}件の証拠",
+      "size": "サイズ：{{size}}",
       "addDocument": "PDF文書を追加",
       "addSignature": "署名を追加",
       "protected": "証拠は暗号化され、この端末に保存されました。",
@@ -348,7 +369,12 @@
       "identifier": "メールまたはユーザー名",
       "password": "パスワード",
       "working": "ログイン中",
-      "action": "ログイン"
+      "action": "ログイン",
+      "validation": {
+        "workspace": "2文字以上のワークスペースを入力してください。",
+        "identifier": "2文字以上のメールアドレスまたはユーザー名を入力してください。",
+        "password": "パスワードを入力してください。"
+      }
     },
     "assignedWorkUnavailable": {
       "title": "割り当て作業を利用できません",

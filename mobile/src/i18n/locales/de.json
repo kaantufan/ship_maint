@@ -31,6 +31,10 @@
     "openQr": "Kontextbezogenen QR-Scanner öffnen",
     "stateGallery": "Galerie der Grundzustände"
   },
+  "validation": {
+    "title": "Markiertes Feld prüfen",
+    "firstErrorMessage": "{{field}} muss korrigiert werden. Korrigieren Sie es, bevor Sie fortfahren."
+  },
   "context": {
     "facility": "Standort",
     "identity": "Angemeldet",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "Zu viele Anfragen",
       "description": "Der Server fordert die App auf, vor dem nächsten Versuch zu warten.",
-      "retryAfter": "In {{time}} Sekunden erneut versuchen."
+      "retryAfter": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_zero": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_one": "In {{time}} Sekunde erneut versuchen.",
+      "retryAfter_two": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_few": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_many": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_other": "In {{time}} Sekunden erneut versuchen."
+    },
+    "signInRequired": {
+      "title": "Anmeldung erforderlich",
+      "description": "Ihre Sitzung kann diese Ansicht nicht mehr bestätigen. Melden Sie sich erneut an, bevor Sie lokale Daten verwenden."
     },
     "permissionDenied": {
       "title": "Zugriff nicht verfügbar",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "Nachweise",
       "count": "{{count}} von {{maximum}} Nachweisen",
+      "count_zero": "{{count}} von {{maximum}} Nachweisen",
+      "count_one": "{{count}} von {{maximum}} Nachweisen",
+      "count_two": "{{count}} von {{maximum}} Nachweisen",
+      "count_few": "{{count}} von {{maximum}} Nachweisen",
+      "count_many": "{{count}} von {{maximum}} Nachweisen",
+      "count_other": "{{count}} von {{maximum}} Nachweisen",
+      "size": "Größe: {{size}}",
       "addDocument": "PDF-Dokument hinzufügen",
       "addSignature": "Unterschrift hinzufügen",
       "protected": "Der Nachweis ist verschlüsselt auf diesem Gerät gespeichert.",
@@ -348,7 +369,12 @@
       "identifier": "E-Mail oder Benutzername",
       "password": "Passwort",
       "working": "Anmeldung läuft",
-      "action": "Anmelden"
+      "action": "Anmelden",
+      "validation": {
+        "workspace": "Geben Sie einen Arbeitsbereich mit mindestens 2 Zeichen ein.",
+        "identifier": "Geben Sie eine E-Mail-Adresse oder einen Benutzernamen mit mindestens 2 Zeichen ein.",
+        "password": "Geben Sie Ihr Passwort ein."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "Zugewiesene Arbeit nicht verfügbar",

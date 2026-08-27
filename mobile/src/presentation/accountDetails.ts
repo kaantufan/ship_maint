@@ -1,4 +1,5 @@
 import type { MobileAccountAccess, MobilePrincipalSnapshot } from '@neryth/shared/mobile';
+import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from './localizedFormatters';
 
 export type AccountProfileDetails = Readonly<{
   displayName: string;
@@ -72,12 +73,6 @@ export function resolveSubscriptionDetails(access: MobileAccountAccess | null): 
 }
 
 export function formatAccountDate(value: string, locale: string): string | null {
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return null;
-  try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
-      .format(new Date(timestamp));
-  } catch {
-    return null;
-  }
+  const formatted = formatLocalizedDateTime(value, locale);
+  return formatted === INVALID_LOCALIZED_VALUE ? null : formatted;
 }

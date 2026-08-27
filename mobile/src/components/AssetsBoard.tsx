@@ -1,11 +1,12 @@
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useMutation } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
+import { resolveCaptureFrame } from '@/design/responsive';
 import { useAssets, useAssetDetail } from '@/field/queries';
 import { criticalityTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
@@ -17,6 +18,8 @@ import { FieldStatePanel } from './FieldStatePanel';
 export function AssetsBoard() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const qrFrame = resolveCaptureFrame({ width, height, fontScale }, 'qr');
   const { runtime, snapshot } = useMobileRuntime();
   const params = useLocalSearchParams<{ recordId?: string }>();
   const router = useRouter();
@@ -48,6 +51,7 @@ export function AssetsBoard() {
           error={detail.query.error}
           onRetry={() => void detail.query.refetch()}
           pending={detail.query.isPending}
+          online={snapshot.online}
           state={detail.query.data?.state}
           testID="asset"
         >
@@ -81,7 +85,7 @@ export function AssetsBoard() {
           accessibilityLabel={t('field.assets.qrCameraLabel')}
           barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
           onBarcodeScanned={onBarcodeScanned}
-          style={styles.camera}
+          style={[styles.camera, qrFrame]}
         />
         <Text accessibilityLiveRegion="polite" style={[styles.body, { color: qr.isError ? palette.critical : palette.mutedText }]}>
           {qr.isPending ? t('field.assets.authorizingQr') : qr.isError ? t('field.assets.qrRejected') : t('field.assets.qrInstructions')}
@@ -114,6 +118,7 @@ export function AssetsBoard() {
         error={assets.query.error}
         onRetry={() => void assets.query.refetch()}
         pending={assets.query.isPending}
+        online={snapshot.online}
         state={assets.query.data?.state}
         testID="assets"
       >
@@ -131,7 +136,7 @@ function Action({ label, onPress, testID }: { label: string; onPress(): void | P
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  camera: { aspectRatio: 1, borderRadius: 16, overflow: 'hidden', width: '100%' },
+  camera: { alignSelf: 'center', borderRadius: 16, overflow: 'hidden' },
   input: { borderRadius: 10, borderWidth: 1, flex: 1, fontSize: 16, minWidth: 180, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
   searchRow: { alignItems: 'stretch', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stack: { gap: 12 },

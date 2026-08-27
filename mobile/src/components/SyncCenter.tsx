@@ -8,6 +8,7 @@ import type {
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
 import type { DurableSyncRecoveryReceipt } from '@/sync/recoveryJournal';
 import { useAppTheme } from '@/design/theme';
+import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
 import { StatusLabel } from './StatusLabel';
 
@@ -56,6 +57,11 @@ export function SyncCenter({
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const [filter, setFilter] = useState<SyncFilter>('ALL');
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const presentInstant = (value: string) => {
+    const formatted = formatLocalizedDateTime(value, locale);
+    return formatted === INVALID_LOCALIZED_VALUE ? t('context.neverSynced') : formatted;
+  };
   const visibleAttentions = filter === 'ALL'
     ? attentions
     : filter === 'RECOVERED' ? [] : attentions.filter((item) => item.state === filter);
@@ -86,7 +92,8 @@ export function SyncCenter({
               onPress={() => setFilter(candidate)}
               style={[styles.filter, {
                 backgroundColor: selected ? palette.action : palette.surface,
-                borderColor: selected ? palette.action : palette.border,
+                borderColor: selected ? palette.focus : palette.border,
+                borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 1,
                 minHeight: tokens.size.minimumTouchTarget,
               }]}
               testID={`sync-filter-${filterPresentationId(candidate)}`}
@@ -115,13 +122,13 @@ export function SyncCenter({
               {item.retryAt ? (
                 <Text style={[styles.body, { color: palette.mutedText }]} testID={`sync-attention-retry-at-${item.recordId}`}>
                   {t('workExecution.sync.retryAt', {
-                    time: new Date(item.retryAt).toLocaleString(i18n.language),
+                    time: presentInstant(item.retryAt),
                   })}
                 </Text>
               ) : null}
               {item.updatedAt ? (
                 <Text style={[styles.body, { color: palette.mutedText }]}>
-                  {t('field.inbox.updatedAt', { time: new Date(item.updatedAt).toLocaleString(i18n.language) })}
+                  {t('field.inbox.updatedAt', { time: presentInstant(item.updatedAt) })}
                 </Text>
               ) : null}
               {item.allowedActions.length > 0
@@ -149,7 +156,7 @@ export function SyncCenter({
                 />
                 <Text style={[styles.body, { color: palette.mutedText }]}>
                   {t('workExecution.sync.receiptAt', {
-                    time: new Date(receipt.processedAt).toLocaleString(i18n.language),
+                    time: presentInstant(receipt.processedAt),
                   })}
                 </Text>
               </View>
@@ -174,7 +181,7 @@ export function SyncCenter({
 const styles = StyleSheet.create({
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   card: { borderRadius: 16, borderWidth: 1, gap: 12, padding: 16 },
-  filter: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
+  filter: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   item: { borderRadius: 12, borderWidth: 1, gap: 10, padding: 12 },
   stack: { gap: 10 },

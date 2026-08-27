@@ -2,7 +2,9 @@ import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { StatusLabel } from './StatusLabel';
+import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
+import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 
 export type ConnectionState = 'unknown' | 'online' | 'offline';
 export type SaveState = 'saved' | 'pending' | 'syncing' | 'needsAction';
@@ -63,15 +65,21 @@ interface OperationalContextProps {
 }
 
 export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: OperationalContextProps) {
-  const { t } = useTranslation();
-  const { width } = useWindowDimensions();
+  const { t, i18n } = useTranslation();
+  const { width, height, fontScale } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
-  const isTablet = width >= tokens.breakpoint.tablet;
+  const responsive = resolveResponsiveLayout({ width, height, fontScale });
+  const cellStyle = responsive.columns === 1
+    ? styles.singleCell
+    : responsive.columns === 2 ? styles.tabletCell : styles.wideCell;
   const connectionLabel = context.connection === 'unknown'
     ? t('context.connectionUnknown')
     : t(`context.${context.connection}`);
-  const lastSyncLabel = context.lastSuccessfulSync
-    ? t('context.lastSyncValue', { time: context.lastSuccessfulSync })
+  const localizedLastSync = context.lastSuccessfulSync
+    ? formatLocalizedDateTime(context.lastSuccessfulSync, i18n.resolvedLanguage ?? i18n.language)
+    : INVALID_LOCALIZED_VALUE;
+  const lastSyncLabel = localizedLastSync !== INVALID_LOCALIZED_VALUE
+    ? t('context.lastSyncValue', { time: localizedLastSync })
     : t('context.neverSynced');
   const saveStateLabel = context.saveState
     ? t(`states.${context.saveState}.label`)
@@ -99,7 +107,7 @@ export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: Oper
       testID="operational-context"
     >
       <View style={styles.grid}>
-        <View style={isTablet ? styles.tabletCell : styles.phoneCell}>
+        <View style={cellStyle}>
           <ContextCell
             label={t('context.facility')}
             value={context.facilityName
@@ -108,17 +116,17 @@ export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: Oper
             testID="facility-context"
           />
         </View>
-        <View style={isTablet ? styles.tabletCell : styles.phoneCell}>
+        <View style={cellStyle}>
           <ContextCell
             label={t('context.identity')}
             value={context.identityName ?? t('context.notSignedIn')}
             testID="identity-context"
           />
         </View>
-        <View style={isTablet ? styles.tabletCell : styles.phoneCell}>
+        <View style={cellStyle}>
           <ContextCell label={t('context.connection')} value={connectionLabel} testID="connection-context" />
         </View>
-        <View style={isTablet ? styles.tabletCell : styles.phoneCell}>
+        <View style={cellStyle}>
           <ContextCell
             label={t('context.lastSync')}
             value={lastSyncLabel}
@@ -158,14 +166,11 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 16,
   },
-  phoneCell: {
-    flexBasis: '46%',
-    flexGrow: 1,
-    minWidth: 136,
-  },
+  singleCell: { flexBasis: '100%', flexGrow: 1, minWidth: 0 },
   tabletCell: {
-    flexBasis: '22%',
+    flexBasis: '46%',
     flexGrow: 1,
     minWidth: 156,
   },
+  wideCell: { flexBasis: '22%', flexGrow: 1, minWidth: 156 },
 });

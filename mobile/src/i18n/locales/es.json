@@ -31,6 +31,10 @@
     "openQr": "Abrir escáner QR contextual",
     "stateGallery": "Galería de estados base"
   },
+  "validation": {
+    "title": "Revisa el campo resaltado",
+    "firstErrorMessage": "{{field}} necesita corrección. Corrígelo antes de continuar."
+  },
   "context": {
     "facility": "Instalación",
     "identity": "Sesión iniciada",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "Demasiadas solicitudes",
       "description": "El servidor pidió a la aplicación que espere antes de volver a intentarlo.",
-      "retryAfter": "Vuelve a intentarlo en {{time}} segundos."
+      "retryAfter": "Vuelve a intentarlo en {{time}} segundos.",
+      "retryAfter_zero": "Vuelve a intentarlo en {{time}} segundos.",
+      "retryAfter_one": "Vuelve a intentarlo en {{time}} segundo.",
+      "retryAfter_two": "Vuelve a intentarlo en {{time}} segundos.",
+      "retryAfter_few": "Vuelve a intentarlo en {{time}} segundos.",
+      "retryAfter_many": "Vuelve a intentarlo en {{time}} segundos.",
+      "retryAfter_other": "Vuelve a intentarlo en {{time}} segundos."
+    },
+    "signInRequired": {
+      "title": "Debes iniciar sesión",
+      "description": "Tu sesión ya no puede verificar esta vista. Inicia sesión de nuevo antes de confiar en los datos locales."
     },
     "permissionDenied": {
       "title": "Acceso no disponible",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "Evidencias",
       "count": "{{count}} de {{maximum}} evidencias",
+      "count_zero": "{{count}} de {{maximum}} evidencias",
+      "count_one": "{{count}} de {{maximum}} evidencias",
+      "count_two": "{{count}} de {{maximum}} evidencias",
+      "count_few": "{{count}} de {{maximum}} evidencias",
+      "count_many": "{{count}} de {{maximum}} evidencias",
+      "count_other": "{{count}} de {{maximum}} evidencias",
+      "size": "Tamaño: {{size}}",
       "addDocument": "Añadir documento PDF",
       "addSignature": "Añadir firma",
       "protected": "La evidencia está cifrada y guardada en este dispositivo.",
@@ -348,7 +369,12 @@
       "identifier": "Correo o usuario",
       "password": "Contraseña",
       "working": "Iniciando sesión",
-      "action": "Iniciar sesión"
+      "action": "Iniciar sesión",
+      "validation": {
+        "workspace": "Introduce un espacio de trabajo de al menos 2 caracteres.",
+        "identifier": "Introduce un correo o usuario de al menos 2 caracteres.",
+        "password": "Introduce tu contraseña."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "Trabajo asignado no disponible",

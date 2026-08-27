@@ -11,6 +11,7 @@ import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
 import { useAppTheme } from '@/design/theme';
+import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 
 export function InboxBoard() {
   const { t, i18n } = useTranslation();
@@ -21,12 +22,19 @@ export function InboxBoard() {
   const canRead = canReadInbox(runtime.field.context());
   if (!canRead) return <FieldStatePanel state="permissionDenied" testID="inbox-denied" />;
   const items = inbox.query.data?.data?.items ?? [];
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const presentInstant = (value: string | null | undefined) => {
+    if (!value) return t('context.neverSynced');
+    const formatted = formatLocalizedDateTime(value, locale);
+    return formatted === INVALID_LOCALIZED_VALUE ? t('context.neverSynced') : formatted;
+  };
   return (
     <FieldProjectionState
       empty={items.length === 0}
       error={inbox.query.error}
       onRetry={() => void inbox.query.refetch()}
       pending={inbox.query.isPending}
+      online={snapshot.online}
       state={inbox.query.data?.state}
       testID="inbox"
     >
@@ -37,7 +45,7 @@ export function InboxBoard() {
           actionLabel={item.kind === 'SYNC_ATTENTION' ? undefined : t('actions.open')}
           detail={item.kind === 'SYNC_ATTENTION'
             ? t('field.inbox.syncAttentionDescription')
-            : t('field.inbox.updatedAt', { time: item.updatedAt ?? t('context.neverSynced') })}
+            : t('field.inbox.updatedAt', { time: presentInstant(item.updatedAt) })}
           key={`${item.kind}-${item.recordId}`}
           onPress={item.kind === 'WORK_ORDER'
             ? () => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })
@@ -54,7 +62,7 @@ export function InboxBoard() {
             ? <>
               {item.retryAt ? (
                 <Text style={[styles.meta, { color: palette.mutedText }]} testID={`inbox-retry-at-${item.recordId}`}>
-                  {t('workExecution.sync.retryAt', { time: new Date(item.retryAt).toLocaleString(i18n.language) })}
+                  {t('workExecution.sync.retryAt', { time: presentInstant(item.retryAt) })}
                 </Text>
               ) : null}
               {snapshot.online && item.allowedActions.length > 0 ? <RecoveryActionButtons

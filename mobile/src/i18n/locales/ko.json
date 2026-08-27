@@ -31,6 +31,10 @@
     "openQr": "상황별 QR 스캐너 열기",
     "stateGallery": "기본 상태 갤러리"
   },
+  "validation": {
+    "title": "강조된 필드를 확인하세요",
+    "firstErrorMessage": "{{field}} 항목을 수정해야 합니다. 계속하기 전에 수정하세요."
+  },
   "context": {
     "facility": "시설",
     "identity": "로그인 사용자",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "요청이 너무 많음",
       "description": "서버에서 다시 시도하기 전에 기다리도록 요청했습니다.",
-      "retryAfter": "{{time}}초 후에 다시 시도하세요."
+      "retryAfter": "{{time}}초 후에 다시 시도하세요.",
+      "retryAfter_zero": "{{time}}초 후에 다시 시도하세요.",
+      "retryAfter_one": "{{time}}초 후에 다시 시도하세요.",
+      "retryAfter_two": "{{time}}초 후에 다시 시도하세요.",
+      "retryAfter_few": "{{time}}초 후에 다시 시도하세요.",
+      "retryAfter_many": "{{time}}초 후에 다시 시도하세요.",
+      "retryAfter_other": "{{time}}초 후에 다시 시도하세요."
+    },
+    "signInRequired": {
+      "title": "로그인이 필요합니다",
+      "description": "현재 세션에서 이 화면을 더 이상 확인할 수 없습니다. 로컬 데이터를 사용하기 전에 다시 로그인하세요."
     },
     "permissionDenied": {
       "title": "접근 불가",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "증빙",
       "count": "증빙 {{maximum}}개 중 {{count}}개",
+      "count_zero": "증빙 {{maximum}}개 중 {{count}}개",
+      "count_one": "증빙 {{maximum}}개 중 {{count}}개",
+      "count_two": "증빙 {{maximum}}개 중 {{count}}개",
+      "count_few": "증빙 {{maximum}}개 중 {{count}}개",
+      "count_many": "증빙 {{maximum}}개 중 {{count}}개",
+      "count_other": "증빙 {{maximum}}개 중 {{count}}개",
+      "size": "크기: {{size}}",
       "addDocument": "PDF 문서 추가",
       "addSignature": "서명 추가",
       "protected": "증빙이 암호화되어 이 기기에 저장되었습니다.",
@@ -348,7 +369,12 @@
       "identifier": "이메일 또는 사용자 이름",
       "password": "비밀번호",
       "working": "로그인 중",
-      "action": "로그인"
+      "action": "로그인",
+      "validation": {
+        "workspace": "2자 이상의 작업 공간을 입력하세요.",
+        "identifier": "2자 이상의 이메일 주소 또는 사용자 이름을 입력하세요.",
+        "password": "비밀번호를 입력하세요."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "할당 작업을 사용할 수 없음",

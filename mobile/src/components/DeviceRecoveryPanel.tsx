@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
+import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { useMobileRuntime } from '@/runtime/context';
 import type { MobileDeviceLeaseState } from '@/runtime/types';
 import { FieldRecordCard } from './FieldRecordCard';
@@ -20,8 +21,8 @@ const leaseStateKey = {
 
 function safeDate(value: string | null, locale: string): string | null {
   if (!value) return null;
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.valueOf()) ? parsed.toLocaleString(locale) : null;
+  const formatted = formatLocalizedDateTime(value, locale);
+  return formatted === INVALID_LOCALIZED_VALUE ? null : formatted;
 }
 
 export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
@@ -139,7 +140,8 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
         return (
           <FieldRecordCard
             detail={t('devices.registeredAt', {
-              time: safeDate(device.registeredAt, i18n.resolvedLanguage ?? i18n.language) ?? device.registeredAt,
+              time: safeDate(device.registeredAt, i18n.resolvedLanguage ?? i18n.language)
+                ?? t('context.neverSynced'),
             })}
             status={device.isCurrent ? t('devices.current') : t('devices.other')}
             testID={`device-${device.deviceId}`}

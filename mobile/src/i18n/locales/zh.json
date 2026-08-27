@@ -31,6 +31,10 @@
     "openQr": "打开情境二维码扫描器",
     "stateGallery": "基础状态图库"
   },
+  "validation": {
+    "title": "请检查突出显示的字段",
+    "firstErrorMessage": "{{field}}需要修正。请先修正再继续。"
+  },
   "context": {
     "facility": "设施",
     "identity": "当前登录",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "请求过多",
       "description": "服务器要求应用等待一段时间后再试。",
-      "retryAfter": "请在{{time}}秒后重试。"
+      "retryAfter": "请在{{time}}秒后重试。",
+      "retryAfter_zero": "请在{{time}}秒后重试。",
+      "retryAfter_one": "请在{{time}}秒后重试。",
+      "retryAfter_two": "请在{{time}}秒后重试。",
+      "retryAfter_few": "请在{{time}}秒后重试。",
+      "retryAfter_many": "请在{{time}}秒后重试。",
+      "retryAfter_other": "请在{{time}}秒后重试。"
+    },
+    "signInRequired": {
+      "title": "需要登录",
+      "description": "当前会话已无法验证此页面。请先重新登录，再使用本地数据。"
     },
     "permissionDenied": {
       "title": "无法访问",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "证据",
       "count": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_zero": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_one": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_two": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_few": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_many": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_other": "已添加 {{count}} / {{maximum}} 项证据",
+      "size": "大小：{{size}}",
       "addDocument": "添加 PDF 文档",
       "addSignature": "添加签名",
       "protected": "证据已加密并保存到此设备。",
@@ -348,7 +369,12 @@
       "identifier": "邮箱或用户名",
       "password": "密码",
       "working": "正在登录",
-      "action": "登录"
+      "action": "登录",
+      "validation": {
+        "workspace": "请输入至少 2 个字符的工作区。",
+        "identifier": "请输入至少 2 个字符的电子邮件地址或用户名。",
+        "password": "请输入密码。"
+      }
     },
     "assignedWorkUnavailable": {
       "title": "无法使用已分配工作",

@@ -31,6 +31,10 @@
     "openQr": "Bağlamsal QR tarayıcıyı aç",
     "stateGallery": "Temel durum galerisi"
   },
+  "validation": {
+    "title": "Vurgulanan alanı kontrol et",
+    "firstErrorMessage": "{{field}} alanı düzeltilmeli. Devam etmeden önce düzelt."
+  },
   "context": {
     "facility": "Tesis",
     "identity": "Oturum",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "Çok fazla istek gönderildi",
       "description": "Sunucu, yeniden denemeden önce uygulamanın beklemesini istedi.",
-      "retryAfter": "{{time}} saniye sonra yeniden dene."
+      "retryAfter": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_zero": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_one": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_two": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_few": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_many": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_other": "{{time}} saniye sonra yeniden dene."
+    },
+    "signInRequired": {
+      "title": "Yeniden giriş gerekli",
+      "description": "Oturumun artık bu görünümü doğrulayamıyor. Yerel verilere güvenmeden önce yeniden giriş yap."
     },
     "permissionDenied": {
       "title": "Erişim kullanılamıyor",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "Kanıtlar",
       "count": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_zero": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_one": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_two": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_few": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_many": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_other": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "size": "Boyut: {{size}}",
       "addDocument": "PDF belgesi ekle",
       "addSignature": "İmza ekle",
       "protected": "Kanıt şifrelendi ve bu cihaza kaydedildi.",
@@ -348,7 +369,12 @@
       "identifier": "E-posta veya kullanıcı adı",
       "password": "Parola",
       "working": "Giriş yapılıyor",
-      "action": "Giriş yap"
+      "action": "Giriş yap",
+      "validation": {
+        "workspace": "En az 2 karakterli bir çalışma alanı gir.",
+        "identifier": "En az 2 karakterli bir e-posta adresi veya kullanıcı adı gir.",
+        "password": "Parolanı gir."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "Atanmış iş kullanılamıyor",

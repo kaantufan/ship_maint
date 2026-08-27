@@ -31,6 +31,10 @@
     "openQr": "Open contextual QR scanner",
     "stateGallery": "Foundation state gallery"
   },
+  "validation": {
+    "title": "Check the highlighted field",
+    "firstErrorMessage": "{{field}} needs attention. Correct it before continuing."
+  },
   "context": {
     "facility": "Facility",
     "identity": "Signed in",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "Too many requests",
       "description": "The server asked the app to wait before trying again.",
-      "retryAfter": "Try again in {{time}} seconds."
+      "retryAfter": "Try again in {{time}} seconds.",
+      "retryAfter_zero": "Try again in {{time}} seconds.",
+      "retryAfter_one": "Try again in {{time}} second.",
+      "retryAfter_two": "Try again in {{time}} seconds.",
+      "retryAfter_few": "Try again in {{time}} seconds.",
+      "retryAfter_many": "Try again in {{time}} seconds.",
+      "retryAfter_other": "Try again in {{time}} seconds."
+    },
+    "signInRequired": {
+      "title": "Sign in required",
+      "description": "Your session can no longer verify this view. Sign in again before relying on local data."
     },
     "permissionDenied": {
       "title": "Access not available",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "Evidence",
       "count": "{{count}} of {{maximum}} evidence items",
+      "count_zero": "{{count}} of {{maximum}} evidence items",
+      "count_one": "{{count}} of {{maximum}} evidence items",
+      "count_two": "{{count}} of {{maximum}} evidence items",
+      "count_few": "{{count}} of {{maximum}} evidence items",
+      "count_many": "{{count}} of {{maximum}} evidence items",
+      "count_other": "{{count}} of {{maximum}} evidence items",
+      "size": "Size: {{size}}",
       "addDocument": "Add PDF document",
       "addSignature": "Add signature",
       "protected": "Evidence is encrypted and saved on this device.",
@@ -348,7 +369,12 @@
       "identifier": "Email or username",
       "password": "Password",
       "working": "Signing in",
-      "action": "Sign in"
+      "action": "Sign in",
+      "validation": {
+        "workspace": "Enter a workspace with at least 2 characters.",
+        "identifier": "Enter an email address or username with at least 2 characters.",
+        "password": "Enter your password."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "Assigned work unavailable",

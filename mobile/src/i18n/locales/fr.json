@@ -31,6 +31,10 @@
     "openQr": "Ouvrir le lecteur QR contextuel",
     "stateGallery": "Galerie des états de base"
   },
+  "validation": {
+    "title": "Vérifiez le champ signalé",
+    "firstErrorMessage": "{{field}} doit être corrigé. Corrigez-le avant de continuer."
+  },
   "context": {
     "facility": "Site",
     "identity": "Connecté",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "Trop de requêtes",
       "description": "Le serveur demande à l’application d’attendre avant de réessayer.",
-      "retryAfter": "Réessayez dans {{time}} secondes."
+      "retryAfter": "Réessayez dans {{time}} secondes.",
+      "retryAfter_zero": "Réessayez dans {{time}} secondes.",
+      "retryAfter_one": "Réessayez dans {{time}} seconde.",
+      "retryAfter_two": "Réessayez dans {{time}} secondes.",
+      "retryAfter_few": "Réessayez dans {{time}} secondes.",
+      "retryAfter_many": "Réessayez dans {{time}} secondes.",
+      "retryAfter_other": "Réessayez dans {{time}} secondes."
+    },
+    "signInRequired": {
+      "title": "Connexion requise",
+      "description": "Votre session ne peut plus vérifier cette vue. Reconnectez-vous avant d’utiliser les données locales."
     },
     "permissionDenied": {
       "title": "Accès indisponible",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "Preuves",
       "count": "{{count}} preuves sur {{maximum}}",
+      "count_zero": "{{count}} preuves sur {{maximum}}",
+      "count_one": "{{count}} preuve sur {{maximum}}",
+      "count_two": "{{count}} preuves sur {{maximum}}",
+      "count_few": "{{count}} preuves sur {{maximum}}",
+      "count_many": "{{count}} preuves sur {{maximum}}",
+      "count_other": "{{count}} preuves sur {{maximum}}",
+      "size": "Taille : {{size}}",
       "addDocument": "Ajouter un document PDF",
       "addSignature": "Ajouter une signature",
       "protected": "La preuve est chiffrée et enregistrée sur cet appareil.",
@@ -348,7 +369,12 @@
       "identifier": "E-mail ou nom d’utilisateur",
       "password": "Mot de passe",
       "working": "Connexion en cours",
-      "action": "Se connecter"
+      "action": "Se connecter",
+      "validation": {
+        "workspace": "Saisissez un espace de travail d’au moins 2 caractères.",
+        "identifier": "Saisissez une adresse e-mail ou un identifiant d’au moins 2 caractères.",
+        "password": "Saisissez votre mot de passe."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "Travail assigné indisponible",

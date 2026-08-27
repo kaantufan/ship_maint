@@ -1,9 +1,10 @@
-import type { PropsWithChildren } from 'react';
+import { useState, type PropsWithChildren } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
+import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
 import { useUIStore } from '@/store/uiStore';
@@ -16,20 +17,21 @@ interface AppScaffoldProps extends PropsWithChildren {
 
 export function AppScaffold({ children, operationalContext, titleKey, subtitleKey }: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
-  const { width } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
   const setThemePreference = useUIStore((state) => state.setThemePreference);
   const settingsErrorCode = useUIStore((state) => state.settingsErrorCode);
   const directionStatus = getLocaleDirectionStatus(i18n.language);
-  const horizontalPadding = width >= tokens.breakpoint.tablet ? tokens.space.xxl : tokens.space.lg;
+  const layout = resolveResponsiveLayout({ width, height, fontScale });
+  const [themeButtonFocused, setThemeButtonFocused] = useState(false);
 
   return (
     <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: horizontalPadding }]}
+        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.content, { maxWidth: tokens.size.contentMaximum }]}>
+        <View style={[styles.content, { maxWidth: layout.contentWidth }]}>
           <View style={styles.headingRow}>
             <View style={styles.headingCopy}>
               <Text
@@ -52,6 +54,8 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               accessibilityLabel={t('accessibility.themeButton')}
               accessibilityRole="button"
               hitSlop={8}
+              onBlur={() => setThemeButtonFocused(false)}
+              onFocus={() => setThemeButtonFocused(true)}
               onPress={() => {
                 setThemePreference(mode === 'dark' ? 'light' : 'dark');
               }}
@@ -59,7 +63,8 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
                 styles.themeButton,
                 {
                   backgroundColor: pressed ? palette.border : palette.surface,
-                  borderColor: palette.border,
+                  borderColor: themeButtonFocused ? palette.focus : palette.border,
+                  borderWidth: themeButtonFocused ? tokens.accessibility.focusIndicatorWidth : 1,
                   minHeight: tokens.size.minimumTouchTarget,
                   minWidth: tokens.size.minimumTouchTarget,
                 },
@@ -148,7 +153,6 @@ const styles = StyleSheet.create({
   themeButton: {
     alignItems: 'center',
     borderRadius: 8,
-    borderWidth: 1,
     justifyContent: 'center',
     paddingHorizontal: 12,
   },

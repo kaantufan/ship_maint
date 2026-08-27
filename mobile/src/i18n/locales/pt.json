@@ -31,6 +31,10 @@
     "openQr": "Abrir leitor QR contextual",
     "stateGallery": "Galeria de estados básicos"
   },
+  "validation": {
+    "title": "Verifique o campo destacado",
+    "firstErrorMessage": "{{field}} precisa de correção. Corrija antes de continuar."
+  },
   "context": {
     "facility": "Instalação",
     "identity": "Sessão iniciada",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "Muitas solicitações",
       "description": "O servidor pediu que o aplicativo aguarde antes de tentar novamente.",
-      "retryAfter": "Tente novamente em {{time}} segundos."
+      "retryAfter": "Tente novamente em {{time}} segundos.",
+      "retryAfter_zero": "Tente novamente em {{time}} segundos.",
+      "retryAfter_one": "Tente novamente em {{time}} segundo.",
+      "retryAfter_two": "Tente novamente em {{time}} segundos.",
+      "retryAfter_few": "Tente novamente em {{time}} segundos.",
+      "retryAfter_many": "Tente novamente em {{time}} segundos.",
+      "retryAfter_other": "Tente novamente em {{time}} segundos."
+    },
+    "signInRequired": {
+      "title": "É necessário entrar",
+      "description": "Sua sessão não pode mais verificar esta tela. Entre novamente antes de usar os dados locais."
     },
     "permissionDenied": {
       "title": "Acesso indisponível",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "Evidências",
       "count": "{{count}} de {{maximum}} evidências",
+      "count_zero": "{{count}} de {{maximum}} evidências",
+      "count_one": "{{count}} de {{maximum}} evidências",
+      "count_two": "{{count}} de {{maximum}} evidências",
+      "count_few": "{{count}} de {{maximum}} evidências",
+      "count_many": "{{count}} de {{maximum}} evidências",
+      "count_other": "{{count}} de {{maximum}} evidências",
+      "size": "Tamanho: {{size}}",
       "addDocument": "Adicionar documento PDF",
       "addSignature": "Adicionar assinatura",
       "protected": "A evidência foi criptografada e salva neste dispositivo.",
@@ -348,7 +369,12 @@
       "identifier": "E-mail ou usuário",
       "password": "Senha",
       "working": "Entrando",
-      "action": "Entrar"
+      "action": "Entrar",
+      "validation": {
+        "workspace": "Digite um espaço de trabalho com pelo menos 2 caracteres.",
+        "identifier": "Digite um e-mail ou nome de usuário com pelo menos 2 caracteres.",
+        "password": "Digite sua senha."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "Trabalho atribuído indisponível",

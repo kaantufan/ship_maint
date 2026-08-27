@@ -1,10 +1,10 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, type Text as NativeText } from 'react-native';
 import { z } from 'zod';
 
+import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
 
 const workspaceSchema = z.object({
@@ -13,18 +13,36 @@ const workspaceSchema = z.object({
 
 type WorkspaceForm = z.infer<typeof workspaceSchema>;
 
-export function WorkspacePreviewForm() {
+export function focusWorkspaceInput(target: TextInput | null | undefined): void {
+  if (!target) return;
+  target.focus();
+  focusAccessibilityTarget(target as unknown as NativeText);
+}
+
+export function WorkspacePreviewForm({
+  focusInput = focusWorkspaceInput,
+}: Readonly<{ focusInput?(target: TextInput | null | undefined): void }> = {}) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const [validatedDomain, setValidatedDomain] = useState<string | null>(null);
-  const { control, formState, handleSubmit } = useForm<WorkspaceForm>({
+  const [invalidDomain, setInvalidDomain] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [submitFocused, setSubmitFocused] = useState(false);
+  const domainRef = useRef<TextInput | null>(null);
+  const { control, getValues } = useForm<WorkspaceForm>({
     defaultValues: { domain: '' },
-    resolver: zodResolver(workspaceSchema),
-    mode: 'onBlur',
   });
 
-  const validateLocally = ({ domain }: WorkspaceForm) => {
-    setValidatedDomain(domain.trim().toLowerCase());
+  const submit = () => {
+    const parsed = workspaceSchema.safeParse(getValues());
+    if (parsed.success) {
+      setInvalidDomain(false);
+      setValidatedDomain(parsed.data.domain.trim().toLowerCase());
+      return;
+    }
+    setValidatedDomain(null);
+    setInvalidDomain(true);
+    focusInput(domainRef.current);
   };
 
   return (
@@ -42,28 +60,40 @@ export function WorkspacePreviewForm() {
             </Text>
             <TextInput
               accessibilityLabel={t('workspace.domain')}
+              accessibilityHint={invalidDomain
+                ? value.trim() ? t('workspace.invalid') : t('workspace.required')
+                : undefined}
               autoCapitalize="none"
               autoCorrect={false}
-              onBlur={onBlur}
-              onChangeText={onChange}
+              onBlur={() => { setFocused(false); onBlur(); }}
+              onChangeText={(nextValue) => { onChange(nextValue); setInvalidDomain(false); }}
+              onFocus={() => setFocused(true)}
               placeholder={t('workspace.domainPlaceholder')}
               placeholderTextColor={palette.mutedText}
               style={[
                 styles.input,
                 {
-                  borderColor: formState.errors.domain ? palette.critical : palette.border,
+                  borderColor: invalidDomain ? palette.critical : focused ? palette.focus : palette.border,
+                  borderWidth: invalidDomain || focused
+                    ? tokens.accessibility.focusIndicatorWidth
+                    : 1,
                   color: palette.text,
                   minHeight: tokens.size.minimumTouchTarget,
                   textAlign: 'auto',
                   writingDirection: 'auto',
                 },
               ]}
+              ref={domainRef}
               testID="workspace-domain-input"
               value={value}
             />
-            {formState.errors.domain ? (
-              <Text accessibilityRole="alert" style={[styles.error, { color: palette.critical }]}>
-                {value.trim() ? t('workspace.invalid') : t('workspace.required')}
+            {invalidDomain ? (
+              <Text
+                maxFontSizeMultiplier={tokens.type.maximumScale}
+                style={[styles.error, { color: palette.critical }]}
+                testID="workspace-domain-error"
+              >
+                {`× ${value.trim() ? t('workspace.invalid') : t('workspace.required')}`}
               </Text>
             ) : null}
           </View>
@@ -72,11 +102,15 @@ export function WorkspacePreviewForm() {
       <Pressable
         accessibilityLabel={t('workspace.submit')}
         accessibilityRole="button"
-        onPress={handleSubmit(validateLocally)}
+        onBlur={() => setSubmitFocused(false)}
+        onFocus={() => setSubmitFocused(true)}
+        onPress={() => void submit()}
         style={({ pressed }) => [
           styles.submit,
           {
             backgroundColor: pressed ? palette.border : palette.action,
+            borderColor: submitFocused ? palette.focus : palette.action,
+            borderWidth: submitFocused ? tokens.accessibility.focusIndicatorWidth : 1,
             minHeight: tokens.size.minimumTouchTarget,
           },
         ]}
@@ -84,6 +118,23 @@ export function WorkspacePreviewForm() {
       >
         <Text style={[styles.submitLabel, { color: palette.onAction }]}> {t('workspace.submit')} </Text>
       </Pressable>
+      {invalidDomain ? (
+        <View
+          accessible
+          accessibilityLabel={`${t('validation.title')}. ${t('validation.firstErrorMessage', { field: t('workspace.domain') })}`}
+          accessibilityLiveRegion="assertive"
+          accessibilityRole="alert"
+          style={[styles.validationSummary, { borderColor: palette.critical }]}
+          testID="workspace-validation-summary"
+        >
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.critical }]}>
+            {t('validation.title')}
+          </Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.result, { color: palette.text }]}>
+            {t('validation.firstErrorMessage', { field: t('workspace.domain') })}
+          </Text>
+        </View>
+      ) : null}
       {validatedDomain ? (
         <Text
           accessibilityLiveRegion="polite"
@@ -118,7 +169,6 @@ const styles = StyleSheet.create({
   },
   input: {
     borderRadius: 8,
-    borderWidth: 1,
     fontSize: 16,
     paddingHorizontal: 12,
   },
@@ -145,4 +195,5 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
+  validationSummary: { borderRadius: 10, borderWidth: 2, gap: 4, padding: 12 },
 });

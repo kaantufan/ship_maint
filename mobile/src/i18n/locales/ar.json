@@ -31,6 +31,10 @@
     "openQr": "فتح ماسح QR السياقي",
     "stateGallery": "معرض الحالات الأساسية"
   },
+  "validation": {
+    "title": "تحقق من الحقل المميز",
+    "firstErrorMessage": "يحتاج حقل {{field}} إلى التصحيح. صححه قبل المتابعة."
+  },
   "context": {
     "facility": "المنشأة",
     "identity": "المستخدم المسجل",
@@ -132,7 +136,17 @@
     "rateLimited": {
       "title": "طلبات كثيرة جدًا",
       "description": "طلب الخادم من التطبيق الانتظار قبل إعادة المحاولة.",
-      "retryAfter": "أعد المحاولة بعد {{time}} ثانية."
+      "retryAfter": "أعد المحاولة بعد {{time}} ثانية.",
+      "retryAfter_zero": "أعد المحاولة بعد {{time}} ثانية.",
+      "retryAfter_one": "أعد المحاولة بعد {{time}} ثانية.",
+      "retryAfter_two": "أعد المحاولة بعد {{time}} ثانيتين.",
+      "retryAfter_few": "أعد المحاولة بعد {{time}} ثوانٍ.",
+      "retryAfter_many": "أعد المحاولة بعد {{time}} ثانية.",
+      "retryAfter_other": "أعد المحاولة بعد {{time}} ثانية."
+    },
+    "signInRequired": {
+      "title": "تسجيل الدخول مطلوب",
+      "description": "لم تعد جلستك قادرة على التحقق من هذا العرض. سجل الدخول مجددًا قبل الاعتماد على البيانات المحلية."
     },
     "permissionDenied": {
       "title": "الوصول غير متاح",
@@ -218,6 +232,13 @@
     "evidence": {
       "title": "الأدلة",
       "count": "{{count}} من {{maximum}} أدلة",
+      "count_zero": "{{count}} من {{maximum}} أدلة",
+      "count_one": "{{count}} من {{maximum}} أدلة",
+      "count_two": "{{count}} من {{maximum}} أدلة",
+      "count_few": "{{count}} من {{maximum}} أدلة",
+      "count_many": "{{count}} من {{maximum}} أدلة",
+      "count_other": "{{count}} من {{maximum}} أدلة",
+      "size": "الحجم: {{size}}",
       "addDocument": "إضافة مستند PDF",
       "addSignature": "إضافة توقيع",
       "protected": "شُفّر الدليل وحُفظ على هذا الجهاز.",
@@ -348,7 +369,12 @@
       "identifier": "البريد الإلكتروني أو اسم المستخدم",
       "password": "كلمة المرور",
       "working": "جارٍ تسجيل الدخول",
-      "action": "تسجيل الدخول"
+      "action": "تسجيل الدخول",
+      "validation": {
+        "workspace": "أدخل مساحة عمل من حرفين على الأقل.",
+        "identifier": "أدخل بريدًا إلكترونيًا أو اسم مستخدم من حرفين على الأقل.",
+        "password": "أدخل كلمة المرور."
+      }
     },
     "assignedWorkUnavailable": {
       "title": "العمل المعيّن غير متاح",
