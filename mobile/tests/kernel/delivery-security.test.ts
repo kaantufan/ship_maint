@@ -6,10 +6,12 @@ import {
 import {
   addDirectPushListeners,
   addDirectPushTokenRegistrationListener,
+  dispatchDirectPushPayload,
   MobileNotificationError,
   parseNotificationPayload,
   registerDirectPushIfAlreadyGranted,
 } from '@/delivery/notifications';
+import { parseDevelopmentE2ePushControl } from '@/e2e/developmentE2e';
 import { MobileRealtimeClient } from '@/delivery/realtime';
 import type { ProductionMobileRuntime } from '@/runtime/composition';
 import { useDeliveryStore } from '@/store/deliveryStore';
@@ -170,6 +172,37 @@ test('rejects PII-bearing notification payloads before navigation', () => {
     .toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
   expect(() => parseNotificationPayload(undefined)).toThrow(MobileNotificationError);
   expect(() => parseNotificationPayload(1n)).toThrow(MobileNotificationError);
+});
+
+test('routes the strict Android development push control through production payload validation', async () => {
+  const previousMode = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+  process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+  const payload = {
+    protocolVersion: 2,
+    eventId,
+    eventType: 'RECORD_CHANGED',
+    deepLinkHint: { target: 'WORK_ORDER', recordId },
+  };
+  const url = (candidate: unknown) => `neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=${encodeURIComponent(JSON.stringify(candidate))}`;
+  const onPayload = jest.fn(async () => undefined);
+  try {
+    const accepted = parseDevelopmentE2ePushControl(url(payload), 'android');
+    expect(accepted).not.toBeNull();
+    await dispatchDirectPushPayload(accepted!.payload, onPayload);
+    expect(onPayload).toHaveBeenCalledWith(payload);
+
+    useDeliveryStore.getState().reset();
+    const hostile = parseDevelopmentE2ePushControl(url({ ...payload, message: 'Hydraulic leak' }), 'android');
+    expect(hostile).not.toBeNull();
+    await dispatchDirectPushPayload(hostile!.payload, onPayload);
+    expect(onPayload).toHaveBeenCalledTimes(1);
+    expect(useDeliveryStore.getState()).toEqual(expect.objectContaining({
+      push: 'needsAction', errorCode: 'MOBILE_PUSH_PAYLOAD_INVALID',
+    }));
+  } finally {
+    if (previousMode === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = previousMode;
+  }
 });
 
 describe('direct native push token registration', () => {

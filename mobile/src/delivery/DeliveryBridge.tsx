@@ -10,6 +10,7 @@ import { fieldAuthorizationFingerprint } from '@/field/projectionCache';
 import { fieldProjectionScope } from '@/runtime/fieldOperations';
 import { useDeliveryStore } from '@/store/deliveryStore';
 import { DeliveryNotice } from '@/components/DeliveryNotice';
+import { parseDevelopmentE2ePushControl } from '@/e2e/developmentE2e';
 import {
   addDirectPushListeners,
   addDirectPushTokenRegistrationListener,
@@ -121,17 +122,6 @@ export function DeliveryBridge() {
     }
   }, [hasAuthoritativeNavigationScope, router, runtime]);
 
-  const handleNativeUrl = useCallback((value: string) => {
-    const attempt = parseNativeDeepLinkAttempt(value);
-    if (!attempt.ok) {
-      if (attempt.code === 'MOBILE_DEEP_LINK_INVALID') {
-        useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_INVALID');
-      }
-      return;
-    }
-    void authorizeAndNavigate(attempt.target);
-  }, [authorizeAndNavigate]);
-
   const onPayload = useCallback(async (payload: MobilePushPayload) => {
     if (handledEvents.current.has(payload.eventId)) return;
     handledEvents.current.add(payload.eventId);
@@ -176,6 +166,22 @@ export function DeliveryBridge() {
     }
     await onPayload(payload);
   }, [onPayload, runtime]);
+
+  const handleNativeUrl = useCallback((value: string) => {
+    const control = parseDevelopmentE2ePushControl(value);
+    if (control) {
+      void dispatchDirectPushPayload(control.payload, onDirectPushPayload);
+      return;
+    }
+    const attempt = parseNativeDeepLinkAttempt(value);
+    if (!attempt.ok) {
+      if (attempt.code === 'MOBILE_DEEP_LINK_INVALID') {
+        useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_INVALID');
+      }
+      return;
+    }
+    void authorizeAndNavigate(attempt.target);
+  }, [authorizeAndNavigate, onDirectPushPayload]);
 
   const onRealtimePayload = useCallback(async (payload: MobilePushPayload) => {
     if (payload.eventType !== 'RECORD_CHANGED') {

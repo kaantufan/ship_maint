@@ -4,6 +4,8 @@ import { File, Paths } from 'expo-file-system';
 import type { CameraCapturedPicture } from 'expo-camera';
 import { Platform } from 'react-native';
 import { MobileTransportError } from '@/api/client';
+import type { OwnedPdfDocument } from '@/evidence/document';
+import { inspectExactPdf } from '@/evidence/pdf';
 import type { SecureSecretStore } from '@/security/secureStore';
 
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
@@ -11,8 +13,26 @@ const UNLOCK_SENTINEL = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
 const ANDROID_EMBEDDED_SENTINEL = 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG';
 const CONTROL_HOST = 'e2e';
 const CONTROL_PATH = 'transport';
+const PUSH_CONTROL_PATH = 'push';
+const PUSH_CONTROL_SENTINEL = 'NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL';
 const FAULT_FILE = '.neryth-disposable-mobile-e2e-transport-fault';
+const MULTIPART_PART_TWO_FAULT_FILE = '.neryth-disposable-mobile-e2e-pdf-part-two-fault-v1';
 const FIXTURE_FILE = 'neryth-disposable-mobile-e2e-capture.jpg';
+const PDF_FIXTURE_FILE = 'neryth-disposable-mobile-e2e-multipart.pdf';
+const PDF_FIXTURE_SIZE = 5 * 1_024 * 1_024 + 1_024;
+const PDF_FIXTURE_SHA256 = '52ec77ee4c8d390cbf0dc9724ed7b95d33d1b393b856634032d352d60da3789e';
+const PDF_FIXTURE_HEADER = new TextEncoder().encode('%PDF-1.7\n%Neryth disposable multipart fixture\n');
+const PDF_FIXTURE_EOF = new TextEncoder().encode('\n%%EOF\n');
+const MULTIPART_FAILURE_ATTEMPTS = 2;
+const MAX_PUSH_CONTROL_PAYLOAD_CHARACTERS = 4_096;
+const PRIVATE_OBJECT_PATH = /^\/mobile-private\/[0-9a-f]{64}$/u;
+const UPLOAD_ID = /^[0-9a-f]{64}$/u;
+const EXPIRATION = /^[1-9][0-9]{0,11}$/u;
+const CAPABILITY = /^[A-Za-z0-9_-]{43}$/u;
+
+export type DevelopmentE2ePushControl = Readonly<{ payload: unknown }>;
+
+let multipartFaultMutation = Promise.resolve();
 
 // A tiny baseline JPEG without EXIF metadata. It is materialized only inside
 // the application cache and still passes through the production re-encode,
@@ -53,6 +73,48 @@ function faultMarker(): File {
   return new File(Paths.document, FAULT_FILE);
 }
 
+function multipartPartTwoFaultMarker(): File {
+  return new File(Paths.document, MULTIPART_PART_TWO_FAULT_FILE);
+}
+
+async function withMultipartFaultLock<T>(operation: () => Promise<T>): Promise<T> {
+  const preceding = multipartFaultMutation;
+  let release: () => void = () => {};
+  multipartFaultMutation = new Promise<void>((resolve) => { release = resolve; });
+  await preceding;
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
+}
+
+async function writeMultipartFaultAttempt(attempt: number): Promise<void> {
+  const marker = multipartPartTwoFaultMarker();
+  if (!marker.exists) marker.create({ intermediates: true, overwrite: false });
+  marker.write(String(attempt));
+  if (!marker.exists || marker.size !== 1 || await marker.text() !== String(attempt)) {
+    throw new Error('MOBILE_E2E_CONTROL_PERSISTENCE_FAILED');
+  }
+}
+
+async function armMultipartPartTwoFault(): Promise<void> {
+  await withMultipartFaultLock(() => writeMultipartFaultAttempt(0));
+}
+
+async function consumeMultipartPartTwoFault(): Promise<boolean> {
+  return withMultipartFaultLock(async () => {
+    const marker = multipartPartTwoFaultMarker();
+    if (!marker.exists) return false;
+    const raw = await marker.text();
+    if (!/^[0-2]$/u.test(raw)) throw new Error('MOBILE_E2E_CONTROL_PERSISTENCE_FAILED');
+    const attempt = Number(raw);
+    if (attempt >= MULTIPART_FAILURE_ATTEMPTS) return false;
+    await writeMultipartFaultAttempt(attempt + 1);
+    return true;
+  });
+}
+
 export function isDevelopmentE2eTransportFaultActive(): boolean {
   return isDisposableMobileE2eEnabled() && faultMarker().exists;
 }
@@ -83,10 +145,65 @@ export function parseDevelopmentE2eTransportControl(url: string): boolean | null
   return state === 'offline';
 }
 
+export function parseDevelopmentE2ePushControl(
+  url: string,
+  platform: string = Platform.OS,
+): DevelopmentE2ePushControl | null {
+  if (platform !== 'android' || !isDisposableMobileE2eEnabled(
+    developmentFlag(),
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL,
+    platform,
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK,
+    process.env.EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG,
+  )) return null;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return null; }
+  const payload = parsed.searchParams.get('payload');
+  if (parsed.protocol !== 'neryth:' || parsed.hostname !== CONTROL_HOST || parsed.pathname !== `/${PUSH_CONTROL_PATH}`
+    || parsed.username || parsed.password || parsed.hash || parsed.searchParams.size !== 2
+    || parsed.searchParams.get('sentinel') !== PUSH_CONTROL_SENTINEL
+    || payload === null || payload.length < 2 || payload.length > MAX_PUSH_CONTROL_PAYLOAD_CHARACTERS) {
+    return null;
+  }
+  try {
+    return Object.freeze({ payload: JSON.parse(payload) as unknown });
+  } catch {
+    return Object.freeze({ payload });
+  }
+}
+
 function requestUrl(input: RequestInfo | URL): string {
   if (typeof input === 'string') return input;
   if (input instanceof URL) return input.toString();
   return input.url;
+}
+
+function requestMethod(input: RequestInfo | URL, init: RequestInit | undefined): string {
+  const request = typeof Request !== 'undefined' && input instanceof Request ? input : null;
+  return String(init?.method ?? request?.method ?? 'GET').toUpperCase();
+}
+
+function requestHeaders(input: RequestInfo | URL, init: RequestInit | undefined): Headers {
+  const request = typeof Request !== 'undefined' && input instanceof Request ? input : null;
+  return new Headers(init?.headers ?? request?.headers);
+}
+
+function isExactPdfPartTwoUpload(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  original: URL,
+  attachmentOrigin: URL,
+): boolean {
+  if (original.origin !== attachmentOrigin.origin || requestMethod(input, init) !== 'PUT'
+    || requestHeaders(input, init).get('content-type')?.toLowerCase() !== 'application/pdf'
+    || !PRIVATE_OBJECT_PATH.test(original.pathname) || original.searchParams.size !== 4
+    || !UPLOAD_ID.test(original.searchParams.get('upload') ?? '')
+    || original.searchParams.get('part') !== '2'
+    || !EXPIRATION.test(original.searchParams.get('expires') ?? '')
+    || !CAPABILITY.test(original.searchParams.get('cap') ?? '')) {
+    return false;
+  }
+  return true;
 }
 
 function exactLoopbackApiOrigin(value: string): URL {
@@ -134,6 +251,10 @@ export function createDevelopmentE2eFetch(input: {
     if (isDevelopmentE2eTransportFaultActive()) throw new MobileTransportError();
     const original = new URL(requestUrl(request));
     if (!attachmentOrigin || original.origin !== attachmentOrigin.origin) return fetcher(request, init);
+    if (isExactPdfPartTwoUpload(request, init, original, attachmentOrigin)
+      && await consumeMultipartPartTwoFault()) {
+      throw new MobileTransportError();
+    }
     original.hostname = '127.0.0.1';
     if (typeof request === 'string' || request instanceof URL) return fetcher(original.toString(), init);
     return fetcher(new Request(original.toString(), request), init);
@@ -166,4 +287,31 @@ export function createDevelopmentE2eCameraFixture(): CameraCapturedPicture | nul
   file.write(decodeBase64(FIXTURE_JPEG_BASE64));
   if (!file.exists || file.size < 128) throw new Error('MOBILE_E2E_CAMERA_FIXTURE_FAILED');
   return { uri: file.uri, width: 16, height: 16, format: 'jpg' };
+}
+
+function deterministicPdfFixtureBytes(): Uint8Array {
+  const bytes = new Uint8Array(PDF_FIXTURE_SIZE);
+  bytes.fill(0x20);
+  bytes.set(PDF_FIXTURE_HEADER, 0);
+  bytes.set(PDF_FIXTURE_EOF, bytes.byteLength - PDF_FIXTURE_EOF.byteLength);
+  return bytes;
+}
+
+export async function createDevelopmentE2ePdfDocumentFixture(): Promise<OwnedPdfDocument | null> {
+  if (!isDisposableMobileE2eEnabled()) return null;
+  const file = new File(Paths.cache, PDF_FIXTURE_FILE);
+  if (file.exists) file.delete();
+  file.create({ intermediates: true, overwrite: false });
+  file.write(deterministicPdfFixtureBytes());
+  if (!file.exists || file.size !== PDF_FIXTURE_SIZE) throw new Error('MOBILE_E2E_PDF_FIXTURE_FAILED');
+  const inspection = inspectExactPdf(await file.bytes());
+  if (inspection.byteSize !== PDF_FIXTURE_SIZE || inspection.sha256 !== PDF_FIXTURE_SHA256) {
+    throw new Error('MOBILE_E2E_PDF_FIXTURE_FAILED');
+  }
+  await armMultipartPartTwoFault();
+  return Object.freeze({
+    ...inspection,
+    ownedUri: file.uri,
+    displayName: 'neryth-e2e-multipart.pdf',
+  });
 }

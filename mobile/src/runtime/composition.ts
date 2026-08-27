@@ -39,6 +39,7 @@ import {
   scheduleEvidenceUploadRetry,
   sweepOwnedEvidenceTransients,
   type EvidenceRecord,
+  type OwnedPdfDocument,
 } from '@/evidence';
 import {
   loadCachedAssignedWork,
@@ -233,6 +234,7 @@ export type MobileRuntimeDependencies = {
   evidenceKeys?: EvidenceKeyStore;
   sweepEvidencePlaintext?: () => void | Promise<void>;
   captureCameraFixture?(): CameraCapturedPicture | null;
+  pickOwnedPdfDocument?(): Promise<OwnedPdfDocument | null>;
   logoutQuiescenceTimeoutMs?: number;
   deletionReceiptStore?: DeletionReceiptStore;
 };
@@ -4266,7 +4268,8 @@ export class ProductionMobileRuntime {
         principalId: this.bootstrap.principal.principalId,
         facilityId,
       });
-      const document = await pickOwnedPdfDocument();
+      const pickDocument = this.dependencies.pickOwnedPdfDocument ?? pickOwnedPdfDocument;
+      const document = await pickDocument();
       if (!document) return null;
       const record = await protectOwnedEvidence({
         database: vault.database,
@@ -5598,6 +5601,7 @@ export function createProductionMobileRuntime(input: {
   evidenceKeys?: EvidenceKeyStore;
   fetcher?: typeof fetch;
   captureCameraFixture?: MobileRuntimeDependencies['captureCameraFixture'];
+  pickOwnedPdfDocument?: MobileRuntimeDependencies['pickOwnedPdfDocument'];
 }): ProductionMobileRuntime {
   let gateway: MobilePublicAuthGateway | null = null;
   let privacyStatusApi: MobileApiClient | null = null;
@@ -5628,6 +5632,7 @@ export function createProductionMobileRuntime(input: {
     secretStore: biometricVault,
     ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
     ...(input.captureCameraFixture ? { captureCameraFixture: input.captureCameraFixture } : {}),
+    ...(input.pickOwnedPdfDocument ? { pickOwnedPdfDocument: input.pickOwnedPdfDocument } : {}),
     platform: input.platform,
     deviceName: input.deviceName,
     ...(input.osVersion ? { osVersion: input.osVersion } : {}),

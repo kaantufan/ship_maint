@@ -1,10 +1,50 @@
 import {
+  createDevelopmentE2eFetch,
+  createDevelopmentE2ePdfDocumentFixture,
   probeDevelopmentE2eApi,
   isDisposableMobileE2eEnabled,
   isDisposableSimulatorUnlockEnabled,
+  parseDevelopmentE2ePushControl,
   parseDevelopmentE2eTransportControl,
 } from '@/e2e/developmentE2e';
+import { MobileTransportError } from '@/api/client';
 import * as Linking from 'expo-linking';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const mockFiles = new Map<string, Uint8Array>();
+
+jest.mock('expo-file-system', () => ({
+  File: class MockFile {
+    readonly uri: string;
+
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = parts.map((part) => typeof part === 'string' ? part : part.uri)
+        .join('/')
+        .replace(/\/+/gu, '/');
+    }
+
+    get exists() { return mockFiles.has(this.uri); }
+    get size() { return mockFiles.get(this.uri)?.byteLength ?? 0; }
+
+    create(options?: { overwrite?: boolean }) {
+      if (this.exists && options?.overwrite !== true) throw new Error('FILE_EXISTS');
+      mockFiles.set(this.uri, new Uint8Array());
+    }
+
+    write(value: string | Uint8Array) {
+      mockFiles.set(this.uri, typeof value === 'string'
+        ? new TextEncoder().encode(value)
+        : new Uint8Array(value));
+    }
+
+    delete() { mockFiles.delete(this.uri); }
+    async bytes() { return new Uint8Array(mockFiles.get(this.uri) ?? []); }
+    async text() { return new TextDecoder().decode(mockFiles.get(this.uri) ?? new Uint8Array()); }
+  },
+  Paths: { cache: '/cache', document: '/documents' },
+}));
 
 jest.mock('expo-constants', () => {
   const ExecutionEnvironment = { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' };
@@ -21,6 +61,8 @@ describe('development E2E deep-link control', () => {
   beforeAll(() => {
     process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
   });
+
+  beforeEach(() => mockFiles.clear());
 
   afterAll(() => {
     if (previousMode === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
@@ -71,6 +113,76 @@ describe('development E2E deep-link control', () => {
     });
     await expect(probeDevelopmentE2eApi(unavailable, 'https://api.example.com/'))
       .rejects.toThrow('MOBILE_E2E_API_ORIGIN_INVALID');
+  });
+
+  it('materializes the deterministic multipart PDF only at runtime in the app cache', async () => {
+    const fixture = JSON.parse(fs.readFileSync(
+      path.resolve(__dirname, '../../e2e/fixtures/multipart-pdf-v1.json'),
+      'utf8',
+    )) as { byteSize: number; sha256: string; displayName: string; partCount: number };
+
+    const document = await createDevelopmentE2ePdfDocumentFixture();
+    expect(document).toEqual(expect.objectContaining({
+      byteSize: 5 * 1_024 * 1_024 + 1_024,
+      sha256: fixture.sha256,
+      displayName: fixture.displayName,
+      ownedUri: expect.stringMatching(/^\/cache\//u),
+      mimeType: 'application/pdf',
+      metadataProtection: 'PDF_EXACT_BYTES_NO_METADATA_CLEAN_CLAIM',
+    }));
+    const bytes = mockFiles.get(document!.ownedUri)!;
+    expect(bytes.byteLength).toBe(fixture.byteSize);
+    expect(new TextDecoder().decode(bytes.subarray(0, 8))).toBe('%PDF-1.7');
+    expect(new TextDecoder().decode(bytes.subarray(-1_024))).toMatch(/%%EOF\s*$/u);
+    expect(crypto.createHash('sha256').update(bytes).digest('hex')).toBe(fixture.sha256);
+    expect(fixture.partCount).toBe(2);
+  });
+
+  it('fails exactly one PDF part-two upload across retries and relaunches without intercepting other traffic', async () => {
+    const fetcher = jest.fn(async () => new Response(null, {
+      status: 200,
+      headers: { etag: 'fixture-etag' },
+    }));
+    const attachmentOrigin = 'https://neryth-gateway.local:3443/';
+    const part = (partNumber: number) => `${attachmentOrigin}mobile-private/${'2'.repeat(64)}`
+      + `?upload=${'1'.repeat(64)}&part=${partNumber}&expires=2000000000&cap=${'c'.repeat(43)}`;
+    const put = { method: 'PUT', headers: { 'content-type': 'application/pdf' } };
+
+    const unarmed = createDevelopmentE2eFetch({
+      apiOrigin: 'https://127.0.0.1:4443/', attachmentOrigin, fetcher: fetcher as typeof fetch,
+    });
+    await expect(unarmed(part(2), put)).resolves.toBeInstanceOf(Response);
+    expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining('https://127.0.0.1:3443/'), put);
+
+    await createDevelopmentE2ePdfDocumentFixture();
+    const firstLaunch = createDevelopmentE2eFetch({
+      apiOrigin: 'https://127.0.0.1:4443/', attachmentOrigin, fetcher: fetcher as typeof fetch,
+    });
+    await expect(firstLaunch(part(1), put)).resolves.toBeInstanceOf(Response);
+    await expect(firstLaunch(part(2), put)).rejects.toBeInstanceOf(MobileTransportError);
+
+    const relaunched = createDevelopmentE2eFetch({
+      apiOrigin: 'https://127.0.0.1:4443/', attachmentOrigin, fetcher: fetcher as typeof fetch,
+    });
+    await expect(relaunched(part(2), put)).rejects.toBeInstanceOf(MobileTransportError);
+    await expect(relaunched(part(2), put)).resolves.toBeInstanceOf(Response);
+    await expect(relaunched(part(2), { method: 'GET' })).resolves.toBeInstanceOf(Response);
+    await expect(relaunched('https://other.local/resource?part=2', put)).resolves.toBeInstanceOf(Response);
+    expect(fetcher).toHaveBeenLastCalledWith('https://other.local/resource?part=2', put);
+  });
+
+  it('recognizes only an exact Android development push control envelope', () => {
+    const payload = {
+      protocolVersion: 2,
+      eventId: '00000000-0000-4000-8000-000000000011',
+      eventType: 'RECORD_CHANGED',
+      deepLinkHint: { target: 'INBOX' },
+    };
+    const control = `neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=${encodeURIComponent(JSON.stringify(payload))}`;
+    expect(parseDevelopmentE2ePushControl(control, 'android')).toEqual({ payload });
+    expect(parseDevelopmentE2ePushControl(control, 'ios')).toBeNull();
+    expect(parseDevelopmentE2ePushControl(`${control}&extra=1`, 'android')).toBeNull();
+    expect(parseDevelopmentE2ePushControl(control.replace('ANDROID_PUSH_CONTROL', 'WRONG'), 'android')).toBeNull();
   });
 });
 

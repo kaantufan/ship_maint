@@ -4,6 +4,8 @@ const path = require('node:path');
 const test = require('node:test');
 const crypto = require('node:crypto');
 const { Buffer } = require('node:buffer');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
@@ -51,6 +53,55 @@ test('fixture stays cache-owned and production camera path keeps sanitization en
   assert.equal(fixture.exifExpected, false);
 });
 
+test('multipart PDF fixture is metadata-only and runtime generation is exact and picker-bounded', () => {
+  const seam = read('src/e2e/developmentE2e.ts');
+  const context = read('src/runtime/context.tsx');
+  const composition = read('src/runtime/composition.ts');
+  const raw = read('e2e/fixtures/multipart-pdf-v1.json');
+  const fixture = JSON.parse(raw);
+  const expectedSize = 5 * 1024 * 1024 + 1024;
+  const bytes = Buffer.alloc(expectedSize, 0x20);
+  Buffer.from('%PDF-1.7\n%Neryth disposable multipart fixture\n', 'ascii').copy(bytes);
+  Buffer.from('\n%%EOF\n', 'ascii').copy(bytes, bytes.length - 7);
+
+  assert.deepEqual(Object.keys(fixture).sort(), [
+    'byteSize', 'displayName', 'mimeType', 'multipartPartSize', 'partCount',
+    'schemaVersion', 'sha256', 'terminalEofWindowBytes',
+  ]);
+  assert.equal(fixture.byteSize, expectedSize);
+  assert.equal(fixture.multipartPartSize, 5 * 1024 * 1024);
+  assert.equal(fixture.partCount, 2);
+  assert.equal(fixture.terminalEofWindowBytes, 1024);
+  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), fixture.sha256);
+  assert.doesNotMatch(raw, /base64|data:application\/pdf|"(?:bytes|content|payload)"/i);
+  assert.match(seam, /new File\(Paths\.cache, PDF_FIXTURE_FILE\)/);
+  assert.match(context, /pickOwnedPdfDocument: createDevelopmentE2ePdfDocumentFixture/);
+  assert.match(composition, /this\.dependencies\.pickOwnedPdfDocument \?\? pickOwnedPdfDocument/);
+  assert.doesNotMatch(composition, /createDevelopmentE2ePdfDocumentFixture/);
+
+  const tracked = execFileSync('git', ['ls-files', 'e2e/fixtures'], { cwd: root, encoding: 'utf8' })
+    .trim().split('\n').filter(Boolean);
+  assert.ok(tracked.every((entry) => entry.endsWith('.json')), tracked.join(','));
+  const fixtures = fs.readdirSync(path.join(root, 'e2e/fixtures'));
+  assert.ok(fixtures.includes('multipart-pdf-v1.json'));
+  assert.ok(fixtures.every((entry) => entry.endsWith('.json')), fixtures.join(','));
+});
+
+test('part-two fault and Android push control stay exact, persistent and production-validated', () => {
+  const seam = read('src/e2e/developmentE2e.ts');
+  const delivery = read('src/delivery/DeliveryBridge.tsx');
+  assert.match(seam, /Paths\.document, MULTIPART_PART_TWO_FAULT_FILE/);
+  assert.match(seam, /original\.origin !== attachmentOrigin\.origin/);
+  assert.match(seam, /original\.searchParams\.get\('part'\) !== '2'/);
+  assert.match(seam, /requestMethod\(input, init\) !== 'PUT'/);
+  assert.match(seam, /content-type.*application\/pdf/s);
+  assert.match(seam, /platform !== 'android'/);
+  assert.match(seam, /NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL/);
+  assert.match(delivery, /parseDevelopmentE2ePushControl/);
+  assert.match(delivery, /dispatchDirectPushPayload\(control\.payload, onDirectPushPayload\)/);
+  assert.doesNotMatch(seam, /globalThis\.fetch\s*=/);
+});
+
 test('tracked store configuration never weakens ATS for the simulator lane', () => {
   const app = JSON.parse(read('app.json')).expo;
   assert.equal(app.ios.infoPlist.NSAppTransportSecurity.NSAllowsArbitraryLoads, false);
@@ -68,6 +119,25 @@ test('Metro resolves the inert E2E stub unless an exact Android embedded build c
   assert.doesNotMatch(disabled, /NERYTH_DISPOSABLE|FIXTURE_JPEG_BASE64|Paths\.document|Paths\.cache/);
   assert.match(verifier, /expo.*export/s);
   assert.match(verifier, /bytes\.includes\(Buffer\.from\(marker\)\)/);
+  assert.match(verifier, /\['ios', 'android'\]/);
+});
+
+test('production export verifier rejects every development control or fixture marker', () => {
+  const verifier = require(path.join(root, 'scripts/verify-e2e-release-boundary.cjs'));
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-e2e-boundary-contract-'));
+  try {
+    fs.writeFileSync(path.join(output, 'bundle.js'), 'production');
+    assert.doesNotThrow(() => verifier.verifyProductionExportArtifacts(output));
+    for (const marker of verifier.PROHIBITED_E2E_MARKERS) {
+      fs.writeFileSync(path.join(output, 'bundle.js'), `production:${marker}`);
+      assert.throws(() => verifier.verifyProductionExportArtifacts(output), /disabled E2E marker/);
+    }
+    fs.writeFileSync(path.join(output, 'bundle.js'), 'production');
+    fs.writeFileSync(path.join(output, 'multipart-pdf-v1.json'), '{}');
+    assert.throws(() => verifier.verifyProductionExportArtifacts(output), /disabled E2E marker/);
+  } finally {
+    fs.rmSync(output, { recursive: true, force: true });
+  }
 });
 
 test('Metro hostile matrix enables only exact Android release-context E2E bundling', () => {

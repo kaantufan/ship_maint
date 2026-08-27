@@ -9,6 +9,7 @@ import { createRuntimeConnectivityArbiter } from './connectivity';
 import {
   createDevelopmentE2eFetch,
   createDevelopmentE2eCameraFixture,
+  createDevelopmentE2ePdfDocumentFixture,
   createDevelopmentE2eSecretStore,
   isDevelopmentE2eTransportFaultActive,
   isDisposableMobileE2eEnabled,
@@ -59,7 +60,10 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
         },
       } : {}),
       ...(e2eFetch ? { fetcher: e2eFetch } : {}),
-      ...(isDisposableMobileE2eEnabled() ? { captureCameraFixture: createDevelopmentE2eCameraFixture } : {}),
+      ...(isDisposableMobileE2eEnabled() ? {
+        captureCameraFixture: createDevelopmentE2eCameraFixture,
+        pickOwnedPdfDocument: createDevelopmentE2ePdfDocumentFixture,
+      } : {}),
     });
   }, [apiOrigin, injected]);
 
