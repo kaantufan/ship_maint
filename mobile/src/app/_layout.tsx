@@ -2,15 +2,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
+import { ReducedMotionConfig } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import '@/i18n';
-import { useAppTheme } from '@/design/theme';
+import { toReanimatedReduceMotion, useAppTheme } from '@/design/theme';
 import { MobileRuntimeProvider } from '@/runtime/context';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import { AccountStateGate } from '@/components/AccountStateGate';
 import { LogoutRecoveryGate } from '@/components/LogoutRecoveryGate';
 import { ScreenProtectionBoundary } from '@/components/ScreenProtectionBoundary';
+import { useUIStore } from '@/store/uiStore';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({
@@ -22,9 +24,11 @@ export default function RootLayout() {
     },
   }));
   const { mode } = useAppTheme();
+  const motionPreference = useUIStore((state) => state.motionPreference);
 
   return (
     <SafeAreaProvider>
+      <ReducedMotionConfig mode={toReanimatedReduceMotion(motionPreference)} />
       <ScreenProtectionBoundary>
         <QueryClientProvider client={queryClient}>
           <MobileRuntimeProvider>

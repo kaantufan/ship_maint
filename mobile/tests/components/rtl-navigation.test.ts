@@ -10,6 +10,13 @@ import i18n, {
 } from '@/i18n';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 
+jest.mock('expo-sqlite/kv-store', () => ({
+  SQLiteStorage: jest.fn(() => ({
+    getItemSync: jest.fn(() => null),
+    setItemSync: jest.fn(),
+  })),
+}));
+
 const directionCases = [
   { deviceRTL: false, languageTag: 'ar', requestedRTL: true, requiresRestart: true },
   { deviceRTL: true, languageTag: 'ar', requestedRTL: true, requiresRestart: false },

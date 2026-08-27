@@ -19,6 +19,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   const { width } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
   const setThemePreference = useUIStore((state) => state.setThemePreference);
+  const settingsErrorCode = useUIStore((state) => state.settingsErrorCode);
   const directionStatus = getLocaleDirectionStatus(i18n.language);
   const horizontalPadding = width >= tokens.breakpoint.tablet ? tokens.space.xxl : tokens.space.lg;
 
@@ -51,7 +52,9 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               accessibilityLabel={t('accessibility.themeButton')}
               accessibilityRole="button"
               hitSlop={8}
-              onPress={() => setThemePreference(mode === 'dark' ? 'light' : 'dark')}
+              onPress={() => {
+                setThemePreference(mode === 'dark' ? 'light' : 'dark');
+              }}
               style={({ pressed }) => [
                 styles.themeButton,
                 {
@@ -67,6 +70,16 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               </Text>
             </Pressable>
           </View>
+          {settingsErrorCode ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              accessibilityRole="alert"
+              style={[styles.settingsError, { borderColor: palette.critical, color: palette.critical }]}
+              testID="settings-persistence-error"
+            >
+              {t('field.more.actionFailed')}
+            </Text>
+          ) : null}
           {directionStatus.requiresRestart ? (
             <Text
               accessibilityLiveRegion="polite"
@@ -115,6 +128,13 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     textAlign: 'auto',
     writingDirection: 'auto',
+  },
+  settingsError: {
+    borderRadius: 8,
+    borderWidth: 1,
+    fontSize: 15,
+    lineHeight: 22,
+    padding: 12,
   },
   directionNotice: {
     borderRadius: 8,
