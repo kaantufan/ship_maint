@@ -2,7 +2,145 @@ import { migrateVault, VAULT_MIGRATIONS } from '@/db/migrations';
 import { expoSqlDatabaseOpener, openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
 import type { SqlDatabase } from '@/db/types';
 import { openDatabaseAsync } from 'expo-sqlite';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+
+const LEGACY_FIELD_PROJECTION_CHECKSUM = '74bc3533e589bdaeee8fc997d82f97046cf7035facd9e88fde1e23495dcb4f88';
+const LEGACY_FIELD_PROJECTION_STATEMENTS = [
+  `CREATE TABLE field_projection_cache (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')),
+        capability_fingerprint TEXT NOT NULL,
+        projection_kind TEXT NOT NULL CHECK (projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')),
+        query_hash TEXT NOT NULL,
+        schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json) = 1),
+        payload_hash TEXT NOT NULL,
+        cached_at TEXT NOT NULL,
+        invalidated_at TEXT,
+        invalidation_reason TEXT,
+        PRIMARY KEY (
+          company_id,principal_id,authz_version,facility_id,device_id,role,
+          capability_fingerprint,projection_kind,query_hash
+        )
+      ) STRICT`,
+  `CREATE INDEX field_projection_cache_scope_idx
+       ON field_projection_cache(
+         company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,cached_at
+       )`,
+  `CREATE TRIGGER field_projection_cache_scope_guard
+       BEFORE UPDATE OF company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,query_hash ON field_projection_cache
+       WHEN NEW.company_id<>OLD.company_id OR NEW.principal_id<>OLD.principal_id
+         OR NEW.authz_version<>OLD.authz_version OR NEW.facility_id<>OLD.facility_id
+         OR NEW.device_id<>OLD.device_id OR NEW.role<>OLD.role
+         OR NEW.capability_fingerprint<>OLD.capability_fingerprint
+         OR NEW.projection_kind<>OLD.projection_kind OR NEW.query_hash<>OLD.query_hash
+       BEGIN SELECT RAISE(ABORT, 'field projection scope is immutable'); END`,
+  `CREATE TRIGGER field_projection_cache_monotonic_invalidation_guard
+       BEFORE UPDATE ON field_projection_cache
+       WHEN OLD.invalidated_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'field projection invalidation is monotonic'); END`,
+  `CREATE TRIGGER field_projection_cache_invalidated_delete_guard
+       BEFORE DELETE ON field_projection_cache
+       WHEN OLD.invalidated_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'invalid field projection is retained'); END`,
+] as const;
+
+function migrationChecksum(statements: readonly string[]): string {
+  return createHash('sha256').update(statements.join('\n-- statement --\n')).digest('hex');
+}
+
+class RealMigrationDatabase implements SqlDatabase {
+  readonly connection = new DatabaseSync(':memory:');
+
+  async execAsync(sql: string) { this.connection.exec(sql); }
+  async runAsync(sql: string, ...params: any[]) {
+    const result = this.connection.prepare(sql).run(...params);
+    return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
+  }
+  async getFirstAsync<T>(sql: string, ...params: any[]) {
+    return (this.connection.prepare(sql).get(...params) ?? null) as T | null;
+  }
+  async getAllAsync<T>(sql: string, ...params: any[]) {
+    return this.connection.prepare(sql).all(...params) as T[];
+  }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    this.connection.exec('BEGIN IMMEDIATE');
+    try {
+      await task(this);
+      this.connection.exec('COMMIT');
+    } catch (error) {
+      this.connection.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  async closeAsync() { this.connection.close(); }
+}
+
+async function legacyFieldProjectionVault(): Promise<RealMigrationDatabase> {
+  const database = new RealMigrationDatabase();
+  await database.execAsync(`CREATE TABLE migration_journal (
+    migration_id INTEGER PRIMARY KEY,
+    checksum TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('STARTED', 'APPLIED')),
+    started_at TEXT NOT NULL,
+    applied_at TEXT
+  ) STRICT`);
+  for (const migration of VAULT_MIGRATIONS.filter(({ id }) => id < 14)) {
+    await database.runAsync(
+      `INSERT INTO migration_journal(migration_id,checksum,state,started_at,applied_at)
+       VALUES (?,?,'APPLIED',?,?)`,
+      migration.id,
+      migrationChecksum(migration.statements),
+      '2026-08-27T12:00:00.000Z',
+      '2026-08-27T12:00:00.000Z',
+    );
+  }
+  for (const statement of LEGACY_FIELD_PROJECTION_STATEMENTS) await database.execAsync(statement);
+  await database.runAsync(
+    `INSERT INTO migration_journal(migration_id,checksum,state,started_at,applied_at)
+     VALUES (14,?,'APPLIED',?,?)`,
+    LEGACY_FIELD_PROJECTION_CHECKSUM,
+    '2026-08-27T12:00:00.000Z',
+    '2026-08-27T12:00:00.000Z',
+  );
+  return database;
+}
+
+type ProjectionRowOverrides = Partial<Record<
+  'capability' | 'query' | 'payload' | 'payloadHash' | 'cachedAt' | 'invalidatedAt' | 'reason',
+  string | null
+>>;
+
+function insertFieldProjection(database: DatabaseSync, overrides: ProjectionRowOverrides = {}): void {
+  database.prepare(`INSERT INTO field_projection_cache(
+    company_id,principal_id,authz_version,facility_id,device_id,role,
+    capability_fingerprint,projection_kind,query_hash,schema_version,
+    payload_json,payload_hash,cached_at,invalidated_at,invalidation_reason
+  ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+    7,
+    '00000000-0000-4000-8000-000000000003',
+    '00000000-0000-4000-8000-000000000004',
+    'TECHNICIAN',
+    overrides.capability ?? 'a'.repeat(64),
+    'ASSETS',
+    overrides.query ?? 'b'.repeat(64),
+    1,
+    overrides.payload ?? '{}',
+    overrides.payloadHash ?? 'c'.repeat(64),
+    overrides.cachedAt ?? '2026-08-27T12:00:00.000Z',
+    overrides.invalidatedAt ?? null,
+    overrides.reason ?? null,
+  );
+}
 
 function deferred() {
   let resolve!: () => void;
@@ -581,7 +719,7 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   });
 
   it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {
@@ -638,57 +776,45 @@ describe('SQLCipher vault', () => {
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
   });
 
-  it('appends fully partitioned and monotonically invalidated field projections as migration 14', () => {
+  it('preserves the shipped migration 14 statement identity and checksum byte for byte', () => {
     const migration = VAULT_MIGRATIONS.find(({ id }) => id === 14);
     expect(migration?.id).toBe(14);
+    expect(migration?.statements).toEqual(LEGACY_FIELD_PROJECTION_STATEMENTS);
+    expect(migrationChecksum(migration?.statements ?? [])).toBe(LEGACY_FIELD_PROJECTION_CHECKSUM);
+  });
+
+  it('hardens field projection rows additively in migration 15 without rewriting the journal', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 15);
+    expect(migration?.id).toBe(15);
     const sql = migration?.statements.join('\n') ?? '';
-    expect(sql).toContain('CREATE TABLE field_projection_cache');
-    expect(sql).toContain('authz_version INTEGER NOT NULL');
-    expect(sql).toContain('device_id TEXT NOT NULL');
-    expect(sql).toContain('role TEXT NOT NULL');
-    expect(sql).toContain('capability_fingerprint TEXT NOT NULL');
-    expect(sql).toContain('projection_kind TEXT NOT NULL');
-    expect(sql).toContain('query_hash TEXT NOT NULL');
-    expect(sql).toContain('payload_hash TEXT NOT NULL');
-    expect(sql).toMatch(/capability_fingerprint TEXT NOT NULL CHECK \(length\(capability_fingerprint\)=64 AND capability_fingerprint NOT GLOB '\*\[\^0-9a-f\]\*'\)/);
-    expect(sql).toMatch(/query_hash TEXT NOT NULL CHECK \(length\(query_hash\)=64 AND query_hash NOT GLOB '\*\[\^0-9a-f\]\*'\)/);
-    expect(sql).toMatch(/payload_hash TEXT NOT NULL CHECK \(length\(payload_hash\)=64 AND payload_hash NOT GLOB '\*\[\^0-9a-f\]\*'\)/);
+    expect(sql).toContain('CREATE TABLE field_projection_cache_v15');
+    expect(sql).toContain('INSERT INTO field_projection_cache_v15');
+    expect(sql).toContain('DROP TABLE field_projection_cache');
+    expect(sql).toContain('ALTER TABLE field_projection_cache_v15 RENAME TO field_projection_cache');
+    for (const hash of ['capability_fingerprint', 'query_hash', 'payload_hash']) {
+      expect(sql).toContain(`${hash} TEXT NOT NULL CHECK (length(${hash})=64 AND ${hash} NOT GLOB '*[^0-9a-f]*')`);
+    }
     expect(sql).toMatch(/length\(payload_json\) BETWEEN 2 AND \d+/);
     expect(sql).toContain("length(cached_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',cached_at)=cached_at");
     expect(sql).toContain("length(invalidated_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',invalidated_at)=invalidated_at");
     expect(sql).toContain('(invalidated_at IS NULL AND invalidation_reason IS NULL)');
     expect(sql).toContain('(invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)');
+    expect(sql).toContain('field_projection_cache_scope_idx');
+    expect(sql).toContain('field_projection_cache_scope_guard');
     expect(sql).toContain('field_projection_cache_monotonic_invalidation_guard');
-    expect(sql).not.toMatch(/DELETE\s+FROM/i);
+    expect(sql).toContain('field_projection_cache_invalidated_delete_guard');
+    expect(sql).not.toContain('migration_journal');
   });
 
-  it('enforces migration 14 hash, payload bound, and invalidation-pair constraints in real SQLite', () => {
-    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 14)!;
-    const insert = (overrides: Partial<Record<'capability' | 'query' | 'payload' | 'payloadHash' | 'cachedAt' | 'invalidatedAt' | 'reason', string | null>> = {}) => {
+  it('enforces migration 15 hash, payload, timestamp, and invalidation-pair constraints in real SQLite', () => {
+    const migrations = VAULT_MIGRATIONS.filter(({ id }) => id === 14 || id === 15);
+    const insert = (overrides: ProjectionRowOverrides = {}) => {
       const database = new DatabaseSync(':memory:');
-      for (const statement of migration.statements) database.exec(statement);
+      for (const migration of migrations) {
+        for (const statement of migration.statements) database.exec(statement);
+      }
       try {
-        database.prepare(`INSERT INTO field_projection_cache(
-          company_id,principal_id,authz_version,facility_id,device_id,role,
-          capability_fingerprint,projection_kind,query_hash,schema_version,
-          payload_json,payload_hash,cached_at,invalidated_at,invalidation_reason
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-          '00000000-0000-4000-8000-000000000001',
-          '00000000-0000-4000-8000-000000000002',
-          7,
-          '00000000-0000-4000-8000-000000000003',
-          '00000000-0000-4000-8000-000000000004',
-          'TECHNICIAN',
-          overrides.capability ?? 'a'.repeat(64),
-          'ASSETS',
-          overrides.query ?? 'b'.repeat(64),
-          1,
-          overrides.payload ?? '{}',
-          overrides.payloadHash ?? 'c'.repeat(64),
-          overrides.cachedAt ?? '2026-08-27T12:00:00.000Z',
-          overrides.invalidatedAt ?? null,
-          overrides.reason ?? null,
-        );
+        insertFieldProjection(database, overrides);
       } finally {
         database.close();
       }
@@ -703,6 +829,102 @@ describe('SQLCipher vault', () => {
     expect(() => insert({ invalidatedAt: '2026-08-27T12:01:00.000Z' })).toThrow();
     expect(() => insert({ invalidatedAt: 'not-an-iso-timestamp', reason: 'FIELD_PROJECTION_CACHE_INVALID' })).toThrow();
     expect(() => insert({ reason: 'FIELD_PROJECTION_CACHE_INVALID' })).toThrow();
+  });
+
+  it('upgrades a shipped v14 vault, preserves valid rows, and drops malformed legacy rows fail closed', async () => {
+    const database = await legacyFieldProjectionVault();
+    insertFieldProjection(database.connection);
+    insertFieldProjection(database.connection, {
+      query: 'd'.repeat(64),
+      invalidatedAt: '2026-08-27T12:01:00.000Z',
+      reason: 'FIELD_PROJECTION_CACHE_INVALID',
+    });
+    insertFieldProjection(database.connection, {
+      capability: 'A'.repeat(64),
+      query: 'e'.repeat(64),
+      cachedAt: 'malformed-legacy-timestamp',
+    });
+
+    try {
+      await expect(migrateVault(database)).resolves.toBeUndefined();
+
+      const rows = await database.getAllAsync<{
+        query_hash: string;
+        invalidated_at: string | null;
+        invalidation_reason: string | null;
+      }>('SELECT query_hash,invalidated_at,invalidation_reason FROM field_projection_cache ORDER BY query_hash');
+      expect(rows).toEqual([
+        { query_hash: 'b'.repeat(64), invalidated_at: null, invalidation_reason: null },
+        {
+          query_hash: 'd'.repeat(64),
+          invalidated_at: '2026-08-27T12:01:00.000Z',
+          invalidation_reason: 'FIELD_PROJECTION_CACHE_INVALID',
+        },
+      ]);
+      expect(await database.getFirstAsync(
+        `SELECT payload_json FROM field_projection_cache
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?
+           AND device_id=? AND role=? AND capability_fingerprint=? AND projection_kind=?
+           AND query_hash=? AND invalidated_at IS NULL`,
+        '00000000-0000-4000-8000-000000000001',
+        '00000000-0000-4000-8000-000000000002',
+        7,
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000004',
+        'TECHNICIAN',
+        'a'.repeat(64),
+        'ASSETS',
+        'b'.repeat(64),
+      )).toEqual({ payload_json: '{}' });
+      expect(await database.getFirstAsync('SELECT checksum,state FROM migration_journal WHERE migration_id=14'))
+        .toEqual({ checksum: LEGACY_FIELD_PROJECTION_CHECKSUM, state: 'APPLIED' });
+      expect(await database.getFirstAsync('SELECT state FROM migration_journal WHERE migration_id=15'))
+        .toEqual({ state: 'APPLIED' });
+    } finally {
+      await database.closeAsync();
+    }
+  });
+
+  it('rebuilds the field projection index and keeps scope and invalidation guards live after v15', async () => {
+    const database = await legacyFieldProjectionVault();
+    insertFieldProjection(database.connection);
+    insertFieldProjection(database.connection, {
+      query: 'd'.repeat(64),
+      invalidatedAt: '2026-08-27T12:01:00.000Z',
+      reason: 'FIELD_PROJECTION_CACHE_INVALID',
+    });
+
+    try {
+      await expect(migrateVault(database)).resolves.toBeUndefined();
+      const objects = await database.getAllAsync<{ name: string; type: string }>(
+        `SELECT name,type FROM sqlite_master
+         WHERE name IN (
+           'field_projection_cache_scope_idx',
+           'field_projection_cache_scope_guard',
+           'field_projection_cache_monotonic_invalidation_guard',
+           'field_projection_cache_invalidated_delete_guard'
+         ) ORDER BY name`,
+      );
+      expect(objects).toEqual([
+        { name: 'field_projection_cache_invalidated_delete_guard', type: 'trigger' },
+        { name: 'field_projection_cache_monotonic_invalidation_guard', type: 'trigger' },
+        { name: 'field_projection_cache_scope_guard', type: 'trigger' },
+        { name: 'field_projection_cache_scope_idx', type: 'index' },
+      ]);
+      expect(() => database.connection.exec(
+        `UPDATE field_projection_cache SET principal_id='cross-principal'
+         WHERE query_hash='${'b'.repeat(64)}'`,
+      )).toThrow(/scope is immutable/);
+      expect(() => database.connection.exec(
+        `UPDATE field_projection_cache SET invalidation_reason='CHANGED'
+         WHERE query_hash='${'d'.repeat(64)}'`,
+      )).toThrow(/invalidation is monotonic/);
+      expect(() => database.connection.exec(
+        `DELETE FROM field_projection_cache WHERE query_hash='${'d'.repeat(64)}'`,
+      )).toThrow(/invalid field projection is retained/);
+    } finally {
+      await database.closeAsync();
+    }
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

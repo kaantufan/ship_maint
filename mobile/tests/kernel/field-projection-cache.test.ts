@@ -61,9 +61,11 @@ class RealProjectionDatabase implements SqlDatabase {
   afterRun: ((sql: string) => Promise<void> | void) | null = null;
 
   constructor() {
-    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 14);
-    if (!migration) throw new Error('MISSING_FIELD_PROJECTION_MIGRATION');
-    for (const statement of migration.statements) this.connection.exec(statement);
+    for (const migrationId of [14, 15]) {
+      const migration = VAULT_MIGRATIONS.find(({ id }) => id === migrationId);
+      if (!migration) throw new Error(`MISSING_FIELD_PROJECTION_MIGRATION_${migrationId}`);
+      for (const statement of migration.statements) this.connection.exec(statement);
+    }
   }
 
   async execAsync(sql: string) { this.connection.exec(sql); }

@@ -886,6 +886,54 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
         facility_id TEXT NOT NULL,
         device_id TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')),
+        capability_fingerprint TEXT NOT NULL,
+        projection_kind TEXT NOT NULL CHECK (projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')),
+        query_hash TEXT NOT NULL,
+        schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json) = 1),
+        payload_hash TEXT NOT NULL,
+        cached_at TEXT NOT NULL,
+        invalidated_at TEXT,
+        invalidation_reason TEXT,
+        PRIMARY KEY (
+          company_id,principal_id,authz_version,facility_id,device_id,role,
+          capability_fingerprint,projection_kind,query_hash
+        )
+      ) STRICT`,
+      `CREATE INDEX field_projection_cache_scope_idx
+       ON field_projection_cache(
+         company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,cached_at
+       )`,
+      `CREATE TRIGGER field_projection_cache_scope_guard
+       BEFORE UPDATE OF company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,query_hash ON field_projection_cache
+       WHEN NEW.company_id<>OLD.company_id OR NEW.principal_id<>OLD.principal_id
+         OR NEW.authz_version<>OLD.authz_version OR NEW.facility_id<>OLD.facility_id
+         OR NEW.device_id<>OLD.device_id OR NEW.role<>OLD.role
+         OR NEW.capability_fingerprint<>OLD.capability_fingerprint
+         OR NEW.projection_kind<>OLD.projection_kind OR NEW.query_hash<>OLD.query_hash
+       BEGIN SELECT RAISE(ABORT, 'field projection scope is immutable'); END`,
+      `CREATE TRIGGER field_projection_cache_monotonic_invalidation_guard
+       BEFORE UPDATE ON field_projection_cache
+       WHEN OLD.invalidated_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'field projection invalidation is monotonic'); END`,
+      `CREATE TRIGGER field_projection_cache_invalidated_delete_guard
+       BEFORE DELETE ON field_projection_cache
+       WHEN OLD.invalidated_at IS NOT NULL
+       BEGIN SELECT RAISE(ABORT, 'invalid field projection is retained'); END`,
+    ],
+  },
+  {
+    id: 15,
+    statements: [
+      `CREATE TABLE field_projection_cache_v15 (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')),
         capability_fingerprint TEXT NOT NULL CHECK (length(capability_fingerprint)=64 AND capability_fingerprint NOT GLOB '*[^0-9a-f]*'),
         projection_kind TEXT NOT NULL CHECK (projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')),
         query_hash TEXT NOT NULL CHECK (length(query_hash)=64 AND query_hash NOT GLOB '*[^0-9a-f]*'),
@@ -904,6 +952,41 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
           capability_fingerprint,projection_kind,query_hash
         )
       ) STRICT`,
+      `INSERT INTO field_projection_cache_v15(
+         company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,query_hash,schema_version,
+         payload_json,payload_hash,cached_at,invalidated_at,invalidation_reason
+       )
+       SELECT company_id,principal_id,authz_version,facility_id,device_id,role,
+         capability_fingerprint,projection_kind,query_hash,schema_version,
+         payload_json,payload_hash,cached_at,invalidated_at,invalidation_reason
+       FROM field_projection_cache
+       WHERE authz_version>0
+         AND role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')
+         AND length(capability_fingerprint)=64
+         AND capability_fingerprint NOT GLOB '*[^0-9a-f]*'
+         AND projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')
+         AND length(query_hash)=64 AND query_hash NOT GLOB '*[^0-9a-f]*'
+         AND schema_version=1
+         AND json_valid(payload_json)=1 AND length(payload_json) BETWEEN 2 AND 2000000
+         AND length(payload_hash)=64 AND payload_hash NOT GLOB '*[^0-9a-f]*'
+         AND length(cached_at)=24
+         AND strftime('%Y-%m-%dT%H:%M:%fZ',cached_at)=cached_at
+         AND (
+           invalidated_at IS NULL
+           OR (length(invalidated_at)=24
+             AND strftime('%Y-%m-%dT%H:%M:%fZ',invalidated_at)=invalidated_at)
+         )
+         AND (
+           (invalidated_at IS NULL AND invalidation_reason IS NULL)
+           OR (invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)
+         )`,
+      `DROP TRIGGER field_projection_cache_scope_guard`,
+      `DROP TRIGGER field_projection_cache_monotonic_invalidation_guard`,
+      `DROP TRIGGER field_projection_cache_invalidated_delete_guard`,
+      `DROP INDEX field_projection_cache_scope_idx`,
+      `DROP TABLE field_projection_cache`,
+      `ALTER TABLE field_projection_cache_v15 RENAME TO field_projection_cache`,
       `CREATE INDEX field_projection_cache_scope_idx
        ON field_projection_cache(
          company_id,principal_id,authz_version,facility_id,device_id,role,
