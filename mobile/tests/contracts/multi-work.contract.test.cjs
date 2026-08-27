@@ -1,0 +1,48 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const mobileRoot = path.resolve(__dirname, '../..');
+const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8');
+
+test('multi-work execution authority is explicit and never falls back to the first projection', () => {
+  const runtime = read('src/runtime/composition.ts');
+  const production = read('src/components/ProductionMyWork.tsx');
+  const list = read('src/components/AssignedWorkList.tsx');
+  assert.doesNotMatch(runtime, /\bwork\s*\[\s*0\s*\]/);
+  assert.match(runtime, /workItems: readonly CachedAssignedWork\[\]/);
+  assert.match(runtime, /selectedWorkLocalId: string \| null/);
+  assert.match(runtime, /selectWork\(localId: string\): Promise<void>/);
+  assert.match(production, /snapshot\.workItems\.find/);
+  assert.match(production, /runtime\.selectWork\(localId\)/);
+  assert.match(list, /workItems\.map/);
+  assert.match(list, /minimumTouchTarget/);
+  assert.match(list, /maxFontSizeMultiplier/);
+  assert.match(list, /writingDirection: 'auto'/);
+});
+
+test('work, draft and submission storage is authorization-version scoped and monotonic', () => {
+  const migrations = read('src/db/migrations.ts');
+  const repository = read('src/features/work-execution/repository.ts');
+  const coordinator = read('src/features/work-execution/coordinator.ts');
+  assert.match(migrations, /id: 10[\s\S]*PRIMARY KEY \(company_id, principal_id, authz_version, facility_id, local_id\)/);
+  assert.match(migrations, /AUTHORIZATION_MIGRATION_REQUIRED/);
+  assert.match(migrations, /work_item_monotonic_authority_guard/);
+  assert.match(repository, /ON CONFLICT\(company_id,principal_id,authz_version,facility_id,local_id\)/);
+  assert.match(coordinator, /work_submission_stage\(company_id,principal_id,authz_version,facility_id,local_id/);
+});
+
+test('all durable drafts progress independently while only the selected draft is published', () => {
+  const runtime = read('src/runtime/composition.ts');
+  assert.match(runtime, /loadDurableWorkDrafts/);
+  assert.match(runtime, /\.map\(\(draft\) => this\.resumePendingEvidenceDraft\(draft\)\)/);
+  assert.match(runtime, /receiptFlights = new Map<string, Promise<void>>/);
+  assert.match(runtime, /this\.snapshot\.selectedWorkLocalId === draft\.localId/);
+});
+
+test('runner identity contains company, principal, authorization, facility and local work ID', () => {
+  const runner = read('src/components/WorkExecutionRunner.tsx');
+  assert.match(runner, /work\.companyId.*work\.principalId.*work\.authzVersion.*work\.facilityId.*work\.localId/);
+  assert.match(runner, /<WorkExecutionRunnerSession key=\{executionKey\}/);
+});
