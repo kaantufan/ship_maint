@@ -131,8 +131,10 @@ INSERT INTO "mobile_attachment_uploads" (
   '${input.evidenceId}', '${input.idempotencyKey}', repeat('a', 64), 'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   'evidence.jpg', 'PHOTO', 'image/jpeg', ${input.byteSize ?? 128}, repeat('b', 64),
   5242880, CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer,
-  encode(digest('mobile-multipart-manifest-v2' || chr(0) || '${input.byteSize ?? 128}' || chr(0)
-    || '5242880' || chr(0) || CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer::text, 'sha256'), 'hex'),
+  encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+    || convert_to('${input.byteSize ?? 128}', 'UTF8') || decode('00', 'hex')
+    || convert_to('5242880', 'UTF8') || decode('00', 'hex')
+    || convert_to(CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer::text, 'UTF8'), 'sha256'), 'hex'),
   'mobile-private/${input.id}',
   '${input.allocationId}', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp()
@@ -177,21 +179,27 @@ INSERT INTO attachment_probe (
   ('provider-result', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000001', 'probe-provider-result-0001', repeat('1', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
-   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/provider-result',
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/provider-result',
    'allocation-provider-result', NULL, NULL,
    clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
   ('initialization', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000002', 'probe-initialization-0002', repeat('2', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
-   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/initialization',
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/initialization',
    'allocation-initialization', NULL, NULL,
    clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
   ('completion', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000003', 'probe-completion-0003', repeat('3', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
-   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/completion',
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/completion',
    'allocation-completion', repeat('b', 64), 'ciphertext',
    clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp());
@@ -209,7 +217,9 @@ INSERT INTO attachment_probe (
   ('terminal-live', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000004', 'probe-terminal-live-0004', repeat('4', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
-   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/terminal-live',
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/terminal-live',
    'allocation-terminal-live', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-live-token', clock_timestamp() + interval '5 minutes',
@@ -217,7 +227,9 @@ INSERT INTO attachment_probe (
   ('terminal-expired', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000005', 'probe-terminal-expired-0005', repeat('5', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
-   encode(digest('mobile-multipart-manifest-v2' || chr(0) || '128' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'), 'private/terminal-expired',
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/terminal-expired',
    'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-expired-token', clock_timestamp() - interval '5 minutes',
@@ -683,7 +695,9 @@ SELECT
   '40000000-0000-4000-8000-00000000000${suffix}', 'quota-concurrent-reservation-000${suffix}', repeat('c', 64),
   'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'quota.jpg', 'PHOTO', 'image/jpeg', 100,
   repeat('d', 64), 5242880, 1,
-  encode(digest('mobile-multipart-manifest-v2' || chr(0) || '100' || chr(0) || '5242880' || chr(0) || '1', 'sha256'), 'hex'),
+  encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+    || convert_to('100', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+    || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'),
   'mobile-private/quota-${suffix}', 'allocation-quota-${suffix}',
   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp()

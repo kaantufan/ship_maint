@@ -18,10 +18,10 @@ SET "evidenceKind" = CASE
     "multipartPartSize" = 5242880,
     "multipartPartCount" = CEIL("byteSize"::numeric / 5242880)::integer,
     "multipartManifestHash" = encode(digest(
-      'mobile-multipart-manifest-v2' || chr(0)
-      || "byteSize"::text || chr(0)
-      || '5242880' || chr(0)
-      || CEIL("byteSize"::numeric / 5242880)::integer::text,
+      convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+      || convert_to("byteSize"::text, 'UTF8') || decode('00', 'hex')
+      || convert_to('5242880', 'UTF8') || decode('00', 'hex')
+      || convert_to(CEIL("byteSize"::numeric / 5242880)::integer::text, 'UTF8'),
       'sha256'
     ), 'hex'),
     "multipartIntentExpiresAt" = "uploadExpiresAt";
@@ -40,10 +40,10 @@ ALTER TABLE "mobile_attachment_uploads"
     CHECK ("multipartPartCount" = CEIL("byteSize"::numeric / "multipartPartSize")::integer),
   ADD CONSTRAINT "mobile_attachment_multipart_manifest_hash_check"
     CHECK ("multipartManifestHash" = encode(digest(
-      'mobile-multipart-manifest-v2' || chr(0)
-      || "byteSize"::text || chr(0)
-      || "multipartPartSize"::text || chr(0)
-      || "multipartPartCount"::text,
+      convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+      || convert_to("byteSize"::text, 'UTF8') || decode('00', 'hex')
+      || convert_to("multipartPartSize"::text, 'UTF8') || decode('00', 'hex')
+      || convert_to("multipartPartCount"::text, 'UTF8'),
       'sha256'
     ), 'hex')),
   ADD CONSTRAINT "mobile_attachment_evidence_mime_check"

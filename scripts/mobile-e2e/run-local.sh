@@ -231,6 +231,10 @@ cleanup() {
       "$manifest_path:manifest.json" "$config_path:config.json" "$scope_before:scope-before.json" "$scope_after:scope-after.json" \
       "$postgres_race_summary:postgres-race.json"; do
       local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
+      if [[ "$target_name" == 'manifest.json' && -f "$source_file" && ! -L "$source_file" \
+          && ! -s "$source_file" && "$primary_phase" != 'complete' ]]; then
+        continue
+      fi
       if [[ -f "$source_file" && ! -L "$source_file" ]]; then
         node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
           || redaction_status=1
