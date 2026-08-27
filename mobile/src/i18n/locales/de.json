@@ -125,6 +125,15 @@
       "title": "Daten vorübergehend nicht verfügbar",
       "description": "Diese Ansicht konnte nicht verifiziert werden. Versuchen Sie es erneut, bevor Sie sich darauf verlassen."
     },
+    "serverError": {
+      "title": "Server vorübergehend nicht verfügbar",
+      "description": "Die neuesten Daten konnten nicht verifiziert werden. Versuchen Sie es erneut, bevor Sie sich auf diese Ansicht verlassen."
+    },
+    "rateLimited": {
+      "title": "Zu viele Anfragen",
+      "description": "Der Server fordert die App auf, vor dem nächsten Versuch zu warten.",
+      "retryAfter": "In {{time}} Sekunden erneut versuchen."
+    },
     "permissionDenied": {
       "title": "Zugriff nicht verfügbar",
       "description": "Rolle oder Standortzuweisung erlaubt diese Ansicht nicht."

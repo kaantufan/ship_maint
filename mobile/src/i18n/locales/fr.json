@@ -125,6 +125,15 @@
       "title": "Données temporairement indisponibles",
       "description": "Cette vue n’a pas pu être vérifiée. Réessayez avant de vous y fier."
     },
+    "serverError": {
+      "title": "Serveur temporairement indisponible",
+      "description": "Les données les plus récentes n’ont pas pu être vérifiées. Réessayez avant de vous fier à cette vue."
+    },
+    "rateLimited": {
+      "title": "Trop de requêtes",
+      "description": "Le serveur demande à l’application d’attendre avant de réessayer.",
+      "retryAfter": "Réessayez dans {{time}} secondes."
+    },
     "permissionDenied": {
       "title": "Accès indisponible",
       "description": "Votre rôle ou affectation de site n’autorise pas cette vue."

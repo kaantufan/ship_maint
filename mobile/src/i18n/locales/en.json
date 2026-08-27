@@ -125,6 +125,15 @@
       "title": "Data temporarily unavailable",
       "description": "This view could not be verified. Try again before relying on it."
     },
+    "serverError": {
+      "title": "Server temporarily unavailable",
+      "description": "The latest data could not be verified. Try again before relying on this view."
+    },
+    "rateLimited": {
+      "title": "Too many requests",
+      "description": "The server asked the app to wait before trying again.",
+      "retryAfter": "Try again in {{time}} seconds."
+    },
     "permissionDenied": {
       "title": "Access not available",
       "description": "Your role or facility assignment does not allow this view."

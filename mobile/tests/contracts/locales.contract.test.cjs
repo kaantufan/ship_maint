@@ -127,3 +127,28 @@ test('ships real localized account and privacy recovery copy without English fal
     }
   }
 });
+
+test('ships localized server and bounded rate-limit state copy in every locale', () => {
+  const resources = Object.fromEntries(localeCodes.map((locale) => [
+    locale,
+    JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8')),
+  ]));
+  const keys = ['serverError.title', 'serverError.description', 'rateLimited.title',
+    'rateLimited.description', 'rateLimited.retryAfter'];
+  const criticalEntries = (resource) => Object.fromEntries(keys.map((key) => {
+    const [state, field] = key.split('.');
+    return [`states.${key}`, resource.states?.[state]?.[field]];
+  }));
+  const english = criticalEntries(resources.en);
+
+  for (const locale of localeCodes) {
+    const candidate = criticalEntries(resources[locale]);
+    assert.deepEqual(Object.keys(candidate), Object.keys(english), `${locale} critical state key parity`);
+    for (const [key, value] of Object.entries(candidate)) {
+      assert.equal(typeof value, 'string', `${locale}:${key}`);
+      assert.ok(value.trim().length > 0, `${locale}:${key} is empty`);
+      assert.deepEqual(placeholders(value), placeholders(english[key]), `${locale}:${key} placeholder parity`);
+      if (locale !== 'en') assert.notEqual(value, english[key], `${locale}:${key} copied the English fallback`);
+    }
+  }
+});

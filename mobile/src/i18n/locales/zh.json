@@ -125,6 +125,15 @@
       "title": "数据暂时不可用",
       "description": "无法验证此视图。请重试后再依赖其中的数据。"
     },
+    "serverError": {
+      "title": "服务器暂时不可用",
+      "description": "无法验证最新数据。请重试后再依赖此视图。"
+    },
+    "rateLimited": {
+      "title": "请求过多",
+      "description": "服务器要求应用等待一段时间后再试。",
+      "retryAfter": "请在{{time}}秒后重试。"
+    },
     "permissionDenied": {
       "title": "无法访问",
       "description": "你的角色或设施分配不允许此视图。"

@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
-import { MobileApiError, MobileProtocolError } from '@/api/client';
+import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
 import { FieldProjectionState } from '@/components/FieldProjectionState';
 import '@/i18n';
 
@@ -13,6 +13,24 @@ test('renders stale data with an explicit warning instead of hiding the projecti
   );
   expect(view.getByTestId('assets-projection-stale')).toBeOnTheScreen();
   expect(view.getByText('Cached pump')).toBeOnTheScreen();
+});
+
+test('keeps stale data visible while a transport retry is pending', () => {
+  const view = render(
+    <FieldProjectionState
+      empty={false}
+      error={new MobileTransportError()}
+      online={false}
+      pending
+      state="STALE"
+      testID="assets-projection"
+    >
+      <Text>Cached pump</Text>
+    </FieldProjectionState>,
+  );
+  expect(view.getByTestId('assets-projection-stale')).toBeOnTheScreen();
+  expect(view.getByText('Cached pump')).toBeOnTheScreen();
+  expect(view.queryByTestId('assets-projection-loading')).toBeNull();
 });
 
 test.each([

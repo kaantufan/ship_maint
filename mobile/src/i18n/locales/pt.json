@@ -125,6 +125,15 @@
       "title": "Dados temporariamente indisponíveis",
       "description": "Não foi possível verificar esta tela. Tente novamente antes de confiar nela."
     },
+    "serverError": {
+      "title": "Servidor temporariamente indisponível",
+      "description": "Não foi possível verificar os dados mais recentes. Tente novamente antes de confiar nesta tela."
+    },
+    "rateLimited": {
+      "title": "Muitas solicitações",
+      "description": "O servidor pediu que o aplicativo aguarde antes de tentar novamente.",
+      "retryAfter": "Tente novamente em {{time}} segundos."
+    },
     "permissionDenied": {
       "title": "Acesso indisponível",
       "description": "Seu papel ou instalação não permite esta visualização."

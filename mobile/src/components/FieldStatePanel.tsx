@@ -2,33 +2,94 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
+import { AccessibleStateMessage, type AccessibleStateTone } from './AccessibleStateMessage';
 
-export type FieldState = 'loading' | 'empty' | 'offlineNoCache' | 'stale' | 'unavailable' | 'permissionDenied' | 'queued' | 'conflict' | 'rejected' | 'recovered';
+export type FieldState =
+  | 'loading'
+  | 'empty'
+  | 'offlineNoCache'
+  | 'stale'
+  | 'unavailable'
+  | 'permissionDenied'
+  | 'interruptedDraft'
+  | 'queued'
+  | 'partialUpload'
+  | 'conflict'
+  | 'rejected'
+  | 'recovered'
+  | 'serverError'
+  | 'rateLimited';
 
-export function FieldStatePanel({ state, onRetry, testID }: {
+const ASSERTIVE_STATES = new Set<FieldState>([
+  'conflict',
+  'permissionDenied',
+  'rejected',
+  'serverError',
+  'unavailable',
+]);
+
+const WARNING_STATES = new Set<FieldState>([
+  'offlineNoCache',
+  'partialUpload',
+  'rateLimited',
+  'stale',
+]);
+
+const CRITICAL_STATES = new Set<FieldState>([
+  'conflict',
+  'permissionDenied',
+  'rejected',
+  'serverError',
+  'unavailable',
+]);
+
+export function FieldStatePanel({
+  state,
+  onRetry,
+  testID,
+  announcement = ASSERTIVE_STATES.has(state) ? 'assertive' : 'polite',
+  description,
+  tone = CRITICAL_STATES.has(state) ? 'critical' : WARNING_STATES.has(state) ? 'warning' : 'informational',
+}: {
   state: FieldState;
   onRetry?: () => void;
   testID: string;
+  announcement?: 'polite' | 'assertive';
+  description?: string;
+  tone?: AccessibleStateTone;
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   return (
-    <View
-      accessibilityLiveRegion="polite"
-      accessibilityRole={state === 'conflict' || state === 'rejected' ? 'alert' : 'summary'}
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: state === 'conflict' || state === 'rejected' ? palette.critical : palette.border }]}
-      testID={testID}
-    >
-      {state === 'loading' ? <ActivityIndicator accessibilityLabel={t('states.loading.title')} color={palette.action} /> : null}
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
-        {t(`states.${state}.title`)}
-      </Text>
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
-        {t(`states.${state}.description`)}
-      </Text>
+    <View style={styles.stack}>
+      <AccessibleStateMessage
+        announcement={announcement}
+        message={description ?? t(`states.${state}.description`)}
+        testID={testID}
+        title={t(`states.${state}.title`)}
+        tone={tone}
+      />
+      {state === 'loading' ? (
+        <ActivityIndicator
+          accessibilityLabel={t('states.loading.title')}
+          accessibilityElementsHidden
+          color={palette.action}
+          importantForAccessibility="no"
+          testID={`${testID}-progress`}
+        />
+      ) : null}
       {onRetry ? (
-        <Pressable accessibilityRole="button" onPress={onRetry} style={[styles.action, { backgroundColor: palette.action, minHeight: tokens.size.minimumTouchTarget }]}>
-          <Text style={[styles.actionText, { color: palette.onAction }]}>{t('actions.retry')}</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onRetry}
+          style={[styles.action, { backgroundColor: palette.action, minHeight: tokens.size.minimumTouchTarget }]}
+        >
+          <Text
+            maxFontSizeMultiplier={tokens.type.maximumScale}
+            style={[styles.actionText, { color: palette.onAction }]}
+          >
+            {t('actions.retry')}
+          </Text>
         </Pressable>
       ) : null}
     </View>
@@ -38,7 +99,5 @@ export function FieldStatePanel({ state, onRetry, testID }: {
 const styles = StyleSheet.create({
   action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   actionText: { fontSize: 16, fontWeight: '800' },
-  body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 10, padding: 16 },
-  title: { fontSize: 18, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  stack: { gap: 10 },
 });

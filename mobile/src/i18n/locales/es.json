@@ -125,6 +125,15 @@
       "title": "Datos no disponibles temporalmente",
       "description": "No se pudo verificar esta vista. Inténtalo de nuevo antes de confiar en ella."
     },
+    "serverError": {
+      "title": "Servidor no disponible temporalmente",
+      "description": "No se pudieron verificar los datos más recientes. Inténtalo de nuevo antes de confiar en esta vista."
+    },
+    "rateLimited": {
+      "title": "Demasiadas solicitudes",
+      "description": "El servidor pidió a la aplicación que espere antes de volver a intentarlo.",
+      "retryAfter": "Vuelve a intentarlo en {{time}} segundos."
+    },
     "permissionDenied": {
       "title": "Acceso no disponible",
       "description": "Tu rol o instalación no permite esta vista."

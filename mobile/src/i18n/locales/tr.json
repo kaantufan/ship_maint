@@ -125,6 +125,15 @@
       "title": "Veriler geçici olarak kullanılamıyor",
       "description": "Bu görünüm doğrulanamadı. Buna güvenmeden önce yeniden dene."
     },
+    "serverError": {
+      "title": "Sunucu geçici olarak kullanılamıyor",
+      "description": "En güncel veriler doğrulanamadı. Bu görünüme güvenmeden önce yeniden dene."
+    },
+    "rateLimited": {
+      "title": "Çok fazla istek gönderildi",
+      "description": "Sunucu, yeniden denemeden önce uygulamanın beklemesini istedi.",
+      "retryAfter": "{{time}} saniye sonra yeniden dene."
+    },
     "permissionDenied": {
       "title": "Erişim kullanılamıyor",
       "description": "Rolün veya tesis ataman bu görünüme izin vermiyor."
