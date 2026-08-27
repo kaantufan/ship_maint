@@ -110,6 +110,14 @@ test('release scan binds independent APK and AAB manifests, networks, bundles an
   try {
     const scan = scanAndroidReleasePackages(state);
     assert.equal(scan.status, 'PASS');
+    assert.equal(
+      scan.limits.maxAggregatePackageBytes,
+      scan.limits.maxApkBytes + scan.limits.maxAabBytes,
+    );
+    assert.equal(
+      scan.limits.maxAggregateUncompressedBytes,
+      scan.limits.maxApkUncompressedBytes + scan.limits.maxAabUncompressedBytes,
+    );
     assert.equal(scan.apk.jsBundleSha256, scan.aab.jsBundleSha256);
     assert.equal(scan.semantics.apkNetwork.cleartextTrafficPermitted, false);
     assert.equal(scan.semantics.aabManifest.debuggable, false);
@@ -176,7 +184,13 @@ test('release scan fails closed on an oversized package before parsing', () => {
     storedZip(state.apk, state.apkEntries);
     fs.truncateSync(state.apk, 180 * 1024 * 1024);
     fs.truncateSync(state.aab, 109 * 1024 * 1024);
-    assert.throws(() => scanAndroidReleasePackages(state), /aggregate evidence bound/);
+    assert.throws(
+      () => scanAndroidReleasePackages(state),
+      (error) => {
+        assert.doesNotMatch(error.message, /aggregate evidence bound/);
+        return true;
+      },
+    );
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

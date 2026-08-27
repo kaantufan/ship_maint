@@ -554,7 +554,7 @@ test('Android receipt rejects arbitrary package hashes without retained package-
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
-test('receipt rejects missing AAB evidence and oversized release packages before validation', () => {
+test('receipt rejects missing AAB evidence and preserves the full bounded release pair for validation', () => {
   const state = fixture();
   try {
     fs.writeFileSync(path.join(state.root, 'android-release-scan.json'), '{}');
@@ -563,9 +563,15 @@ test('receipt rejects missing AAB evidence and oversized release packages before
     fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.aab'), 'PK');
     fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), (192 * 1024 * 1024) + 1);
     assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
-    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), 180 * 1024 * 1024);
-    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.aab'), 109 * 1024 * 1024);
-    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /aggregate size/);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), 192 * 1024 * 1024);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.aab'), 112 * 1024 * 1024);
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      (error) => {
+        assert.doesNotMatch(error.message, /aggregate size/);
+        return true;
+      },
+    );
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

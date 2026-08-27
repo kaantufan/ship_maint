@@ -117,6 +117,9 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   ]),
 ]);
 const MAX_RECEIPT_ARTIFACTS = 64;
+const MAX_RELEASE_APK_BYTES = 192 * 1024 * 1024;
+const MAX_RELEASE_AAB_BYTES = 112 * 1024 * 1024;
+const MAX_RELEASE_PACKAGE_BYTES = MAX_RELEASE_APK_BYTES + MAX_RELEASE_AAB_BYTES;
 
 export function isConsumedSourcePath(relativePath) {
   return SOURCE_INPUT_REGISTRY.files.includes(relativePath)
@@ -434,9 +437,9 @@ function artifactHashes(directory, receiptName) {
     const stat = fs.lstatSync(file);
     const releasePackage = /\.a(?:pk|ab)$/.test(entry.name) && releaseNames.has(entry.name);
     const maximumBytes = entry.name === 'neryth-release-boundary.apk'
-      ? 192 * 1024 * 1024
+      ? MAX_RELEASE_APK_BYTES
       : entry.name === 'neryth-release-boundary.aab'
-        ? 112 * 1024 * 1024
+        ? MAX_RELEASE_AAB_BYTES
         : entry.name === 'neryth-debug.apk'
           ? 192 * 1024 * 1024
           : entry.name === 'index.android.bundle'
@@ -447,7 +450,7 @@ function artifactHashes(directory, receiptName) {
     if (entry.name === 'neryth-debug.apk') debugPackageBytes += stat.size;
     artifacts[entry.name] = { bytes: stat.size, sha256: fileSha256(file) };
   }
-  if (releasePackageBytes > 288 * 1024 * 1024) throw new Error('Receipt Android release packages exceed aggregate size');
+  if (releasePackageBytes > MAX_RELEASE_PACKAGE_BYTES) throw new Error('Receipt Android release packages exceed aggregate size');
   if (debugPackageBytes > 192 * 1024 * 1024) throw new Error('Receipt Android debug package exceeds aggregate size');
   if (releasePackageBytes + debugPackageBytes > 480 * 1024 * 1024) {
     throw new Error('Receipt Android package evidence exceeds aggregate size');
