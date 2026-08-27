@@ -15,6 +15,7 @@ export type EvidenceMetadataProtection =
 export type EvidenceScope = {
   companyId: string;
   principalId: string;
+  authzVersion: number;
   facilityId: string;
   workOrderId: string;
 };

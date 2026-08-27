@@ -580,7 +580,7 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   });
 
   it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {
@@ -599,6 +599,24 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain("sync_state NOT IN ('FROZEN','QUARANTINED')");
     expect(sql).not.toMatch(/\b(?:url|headers?)\b/i);
     expect(sql).not.toMatch(/DROP\s+(?:TABLE|TRIGGER)/i);
+  });
+
+  it('appends authz-partitioned multipart recovery as migration 12 without rewriting v11', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 12);
+    expect(migration?.id).toBe(12);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('CREATE TABLE evidence_upload_attempt_v12');
+    expect(sql).toContain('CREATE TABLE evidence_multipart_manifest_v12');
+    expect(sql).toContain('CREATE TABLE evidence_multipart_part_v12');
+    expect(sql).toMatch(/PRIMARY KEY \(company_id, principal_id, authz_version, facility_id, local_id\)/);
+    expect(sql).toMatch(/PRIMARY KEY \(company_id, principal_id, authz_version, facility_id, local_id, generation\)/);
+    expect(sql).toMatch(/FOREIGN KEY \(company_id, principal_id, authz_version, facility_id, local_id, generation\)/);
+    expect(sql).toContain('AUTHORIZATION_MIGRATION_REQUIRED');
+    expect(sql).toContain('evidence_multipart_manifest_v12_authority_insert_guard');
+    expect(sql).toContain('evidence_multipart_part_v12_range_insert_guard');
+    expect(sql).not.toMatch(/DROP\s+(?:TABLE|TRIGGER)/i);
+    expect(sql).not.toMatch(/ALTER\s+TABLE\s+evidence_multipart_(?:manifest|part)\b/i);
+    expect(sql).not.toMatch(/DELETE\s+FROM\s+evidence_multipart_(?:manifest|part)\b/i);
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

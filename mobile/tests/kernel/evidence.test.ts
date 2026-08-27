@@ -104,24 +104,24 @@ class Database implements SqlDatabase {
     let explicitChanges: number | null = null;
     if (sql.includes('INSERT INTO evidence_multipart_manifest')) {
       this.multipartManifest = {
-        generation: params[4], attachment_id: params[5], upload_id: params[6], protocol_version: params[7],
-        expires_at: params[8], byte_size: params[9], part_count: params[10], manifest_json: params[11],
+        generation: params[5], attachment_id: params[6], upload_id: params[7], protocol_version: params[8],
+        expires_at: params[9], byte_size: params[10], part_count: params[11], manifest_json: params[12],
       };
     }
     if (sql.includes('INSERT INTO evidence_multipart_part')) {
-      const existing = this.multipartParts.find(({ part_number }) => part_number === params[5]);
+      const existing = this.multipartParts.find(({ part_number }) => part_number === params[6]);
       if (existing) explicitChanges = 0;
       else {
         this.multipartParts.push({
-          part_number: params[5], byte_start: params[6], byte_end_exclusive: params[7],
-          byte_length: params[8], etag: params[9],
+          part_number: params[6], byte_start: params[7], byte_end_exclusive: params[8],
+          byte_length: params[9], etag: params[10],
         });
         explicitChanges = 1;
       }
     }
     if (sql.includes('INSERT INTO evidence_upload_attempt')) {
       this.uploadAttempt = {
-        attachment_id: params[4], upload_id: params[5], completion_json: params[6],
+        attachment_id: params[5], upload_id: params[6], completion_json: params[7],
         state: 'PARTS_UPLOADED', retry_at: null,
       };
     }
@@ -141,7 +141,9 @@ class Database implements SqlDatabase {
     return { changes: explicitChanges ?? changes, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string) {
-    if (sql.includes('FROM evidence_upload_attempt')) return this.uploadAttempt as T;
+    if (sql.includes('FROM evidence_upload_attempt')) {
+      return (this.uploadAttempt ? { ...this.uploadAttempt, quarantined_at: null } : null) as T;
+    }
     if (sql.includes('FROM evidence_multipart_manifest')) return this.multipartManifest as T;
     if (sql.includes('FROM evidence_multipart_part')) return (this.multipartParts[0] ?? null) as T;
     return { count: this.count } as T;
@@ -173,6 +175,7 @@ class Database implements SqlDatabase {
 const scope = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
   facilityId: '00000000-0000-4000-8000-000000000003',
   workOrderId: '00000000-0000-4000-8000-000000000004',
 };

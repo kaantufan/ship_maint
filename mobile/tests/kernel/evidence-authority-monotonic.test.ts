@@ -65,6 +65,7 @@ class RaceFiles implements EvidenceFileStore {
 const scope = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
   facilityId: '00000000-0000-4000-8000-000000000003',
   workOrderId: '00000000-0000-4000-8000-000000000004',
 };

@@ -58,9 +58,12 @@ export async function persistAttachmentCompletionReceipt(input: {
   const persisted = await input.database.runAsync(
     `UPDATE evidence_metadata SET server_id=?,sync_state=?,
        payload_json=json_set(payload_json,'$.attachmentReceipt',json(?)),updated_at=?
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0
+       AND json_valid(payload_json)=1
+       AND CAST(json_extract(payload_json,'$.authzVersion') AS INTEGER)=?`,
     receipt.attachmentId, syncState, JSON.stringify(receipt), (input.now?.() ?? new Date()).toISOString(),
     input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+    input.evidence.authzVersion,
   );
   if (persisted.changes !== 1) throw new Error('ATTACHMENT_RECEIPT_PERSISTENCE_FAILED');
 }
@@ -72,9 +75,9 @@ export async function readEvidenceUploadRetryAt(
   evidence: EvidenceRecord,
 ): Promise<number | null> {
   const row = await database.getFirstAsync<{ state: string; retry_at: string | null }>(
-    `SELECT state,retry_at FROM evidence_upload_attempt
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
-    evidence.companyId, evidence.principalId, evidence.facilityId, evidence.localId,
+    `SELECT state,retry_at FROM evidence_upload_attempt_v12
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+    evidence.companyId, evidence.principalId, evidence.authzVersion, evidence.facilityId, evidence.localId,
   );
   if (!row || row.state !== 'RETRYABLE' || row.retry_at === null) return null;
   const retryAt = Date.parse(row.retry_at);
@@ -100,10 +103,11 @@ export async function scheduleEvidenceUploadRetry(input: {
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     assertRuntimeCurrent();
     const updated = await transaction.runAsync(
-      `UPDATE evidence_upload_attempt SET state='RETRYABLE',retry_at=?,last_error_code=?,updated_at=?
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND state<>'COMPLETE'`,
+      `UPDATE evidence_upload_attempt_v12 SET state='RETRYABLE',retry_at=?,last_error_code=?,updated_at=?
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+         AND state<>'COMPLETE' AND quarantined_at IS NULL`,
       retryAt.toISOString(), input.errorCode, now.toISOString(), input.evidence.companyId,
-      input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+      input.evidence.principalId, input.evidence.authzVersion, input.evidence.facilityId, input.evidence.localId,
     );
     assertRuntimeCurrent();
     if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED');
@@ -288,10 +292,10 @@ async function readLatestMultipartManifest(
 ): Promise<DurableMultipartManifestRow | null> {
   return database.getFirstAsync<DurableMultipartManifestRow>(
     `SELECT generation,attachment_id,upload_id,protocol_version,expires_at,byte_size,part_count,manifest_json
-     FROM evidence_multipart_manifest
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?
+     FROM evidence_multipart_manifest_v12
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
      ORDER BY generation DESC LIMIT 1`,
-    evidence.companyId, evidence.principalId, evidence.facilityId, evidence.localId,
+    evidence.companyId, evidence.principalId, evidence.authzVersion, evidence.facilityId, evidence.localId,
   );
 }
 
@@ -325,11 +329,12 @@ async function resolveDurableMultipartGeneration(input: {
     }
     const generation = (current?.generation ?? 0) + 1;
     const inserted = await transaction.runAsync(
-      `INSERT INTO evidence_multipart_manifest(
-        company_id,principal_id,facility_id,local_id,generation,attachment_id,upload_id,protocol_version,
+      `INSERT INTO evidence_multipart_manifest_v12(
+        company_id,principal_id,authz_version,facility_id,local_id,generation,attachment_id,upload_id,protocol_version,
         expires_at,byte_size,part_count,manifest_json,created_at
-       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion,
+      input.evidence.facilityId, input.evidence.localId,
       generation, input.manifest.attachmentId, input.manifest.uploadId, input.manifest.protocolVersion,
       input.manifest.expiresAt, input.manifest.byteSize, input.manifest.parts.length, serialized, input.now.toISOString(),
     );
@@ -384,11 +389,12 @@ async function persistMultipartPartCheckpoint(input: {
       throw new Error('ATTACHMENT_MULTIPART_GENERATION_STALE');
     }
     const inserted = await transaction.runAsync(
-      `INSERT INTO evidence_multipart_part(
-        company_id,principal_id,facility_id,local_id,generation,part_number,
+      `INSERT INTO evidence_multipart_part_v12(
+        company_id,principal_id,authz_version,facility_id,local_id,generation,part_number,
         byte_start,byte_end_exclusive,byte_length,etag,updated_at
-       ) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-      input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+      input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion,
+      input.evidence.facilityId, input.evidence.localId,
       input.generation, input.part.partNumber, input.part.byteStart, input.part.byteEndExclusive,
       input.part.byteLength, input.etag, input.now.toISOString(),
     );
@@ -396,10 +402,11 @@ async function persistMultipartPartCheckpoint(input: {
     if (inserted.changes === 0) {
       const current = await transaction.getFirstAsync<DurableMultipartPartRow>(
         `SELECT part_number,byte_start,byte_end_exclusive,byte_length,etag
-         FROM evidence_multipart_part
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?
+         FROM evidence_multipart_part_v12
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
            AND generation=? AND part_number=?`,
-        input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+        input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion,
+        input.evidence.facilityId, input.evidence.localId,
         input.generation, input.part.partNumber,
       );
       input.assertRuntimeCurrent();
@@ -472,7 +479,8 @@ async function uploadSanitizedEvidenceWithinDeadline(
       ? { evidenceKind: expectedEvidenceKind }
       : {}),
   });
-  if (request.clientEvidenceId !== input.evidence.clientEvidenceId
+  if (!Number.isInteger(input.evidence.authzVersion) || input.evidence.authzVersion < 1
+    || request.clientEvidenceId !== input.evidence.clientEvidenceId
     || request.idempotencyKey !== input.evidence.idempotencyKey
     || request.facilityId !== input.evidence.facilityId
     || request.entityId !== input.evidence.workOrderId
@@ -488,14 +496,17 @@ async function uploadSanitizedEvidenceWithinDeadline(
     attachment_id: string;
     upload_id: string;
     completion_json: string;
+    quarantined_at: string | null;
   }>(
-    `SELECT attachment_id,upload_id,completion_json FROM evidence_upload_attempt
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
-    input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+    `SELECT attachment_id,upload_id,completion_json,quarantined_at FROM evidence_upload_attempt_v12
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+    input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion,
+    input.evidence.facilityId, input.evidence.localId,
   );
   assertRuntimeCurrent();
   let completion: MobileAttachmentCompleteRequest;
   if (existingAttempt) {
+    if (existingAttempt.quarantined_at !== null) throw new Error('ATTACHMENT_UPLOAD_AUTHORITY_QUARANTINED');
     try { completion = MobileAttachmentCompleteRequestSchema.parse(JSON.parse(existingAttempt.completion_json)); } catch {
       throw new Error('ATTACHMENT_UPLOAD_ATTEMPT_INVALID');
     }
@@ -556,10 +567,10 @@ async function uploadSanitizedEvidenceWithinDeadline(
       assertRuntimeCurrent();
       const durableRows = await input.database.getAllAsync<DurableMultipartPartRow>(
         `SELECT part_number,byte_start,byte_end_exclusive,byte_length,etag
-         FROM evidence_multipart_part
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND generation=?
+         FROM evidence_multipart_part_v12
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND generation=?
          ORDER BY part_number`,
-        input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId,
+        input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion, input.evidence.facilityId,
         input.evidence.localId, generation,
       );
       assertRuntimeCurrent();
@@ -614,9 +625,10 @@ async function uploadSanitizedEvidenceWithinDeadline(
         upload_id: string;
         completion_json: string;
       }>(
-        `SELECT attachment_id,upload_id,completion_json FROM evidence_upload_attempt
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
-        input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+        `SELECT attachment_id,upload_id,completion_json FROM evidence_upload_attempt_v12
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+        input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion,
+        input.evidence.facilityId, input.evidence.localId,
       );
       assertRuntimeCurrent();
       if (current) {
@@ -633,10 +645,12 @@ async function uploadSanitizedEvidenceWithinDeadline(
         }
       } else {
         const inserted = await transaction.runAsync(
-          `INSERT INTO evidence_upload_attempt(company_id,principal_id,facility_id,local_id,attachment_id,upload_id,
-            completion_json,state,retry_at,last_error_code,updated_at)
-           VALUES (?,?,?,?,?,?,?,'PARTS_UPLOADED',NULL,NULL,?)`,
-          input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+          `INSERT INTO evidence_upload_attempt_v12(
+            company_id,principal_id,authz_version,facility_id,local_id,attachment_id,upload_id,
+            completion_json,state,retry_at,last_error_code,updated_at,quarantined_at,quarantine_reason
+           ) VALUES (?,?,?,?,?,?,?,?,'PARTS_UPLOADED',NULL,NULL,?,NULL,NULL)`,
+          input.evidence.companyId, input.evidence.principalId, input.evidence.authzVersion,
+          input.evidence.facilityId, input.evidence.localId,
           completion.attachmentId, completion.uploadId, JSON.stringify(completion),
           (input.now?.() ?? new Date()).toISOString(),
         );
@@ -664,10 +678,11 @@ async function uploadSanitizedEvidenceWithinDeadline(
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
       assertRuntimeCurrent();
       const updated = await transaction.runAsync(
-        `UPDATE evidence_upload_attempt SET state='COMPLETING',updated_at=?
-         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+        `UPDATE evidence_upload_attempt_v12 SET state='COMPLETING',updated_at=?
+         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+           AND quarantined_at IS NULL`,
         new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
-        input.evidence.facilityId, input.evidence.localId,
+        input.evidence.authzVersion, input.evidence.facilityId, input.evidence.localId,
       );
       assertRuntimeCurrent();
       if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_STATE_PERSISTENCE_FAILED');
@@ -685,10 +700,12 @@ async function uploadSanitizedEvidenceWithinDeadline(
         await persistAttachmentCompletionReceipt({ database: transaction, evidence: input.evidence, receipt: receipt! });
         assertRuntimeCurrent();
         const updated = await transaction.runAsync(
-          `UPDATE evidence_upload_attempt SET state='COMPLETE',retry_at=NULL,last_error_code=NULL,updated_at=?
-           WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+          `UPDATE evidence_upload_attempt_v12
+           SET state='COMPLETE',retry_at=NULL,last_error_code=NULL,updated_at=?
+           WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?
+             AND quarantined_at IS NULL`,
           new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
-          input.evidence.facilityId, input.evidence.localId,
+          input.evidence.authzVersion, input.evidence.facilityId, input.evidence.localId,
         );
         assertRuntimeCurrent();
         if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_STATE_PERSISTENCE_FAILED');
