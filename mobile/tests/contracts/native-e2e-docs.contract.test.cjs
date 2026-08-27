@@ -109,8 +109,12 @@ test('native evidence status is pinned to committed source gates without fabrica
   assert.match(report, /13\/13/);
   assert.match(report, /ten YAML/);
   assert.match(report, /byte-equal[\s\S]{0,40}SQLCipher CNG/);
-  assert.match(report, /iOS Simulator phone\/tablet \| `NOT_RUN`/);
-  assert.match(report, /Android Emulator phone\/tablet \| `NOT_RUN`/);
+  assert.match(report, /11f4760713123a311a676c954606f1faa3b6ca20/);
+  assert.match(report, /full runner source[\s\S]{0,20}168\/168/);
+  assert.match(report, /runner exited with status 130/);
+  assert.match(report, /iOS Simulator phone\/tablet \| Phone `BLOCKED_ENVIRONMENT`[\s\S]{0,80}tablet `NOT_RUN`/);
+  assert.match(report, /Android Emulator phone\/tablet \| Phone `INTERRUPTED_NO_RECEIPT`[\s\S]{0,100}tablet `NOT_RUN`/);
+  assert.match(report, /interrupted run produced no valid receipt/);
   assert.match(report, /`NOT_ESTABLISHED`; no `DEVELOPMENT_BUILD_PASS` receipt was produced/);
 });
 

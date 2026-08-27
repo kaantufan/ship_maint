@@ -91,18 +91,37 @@ redaction tests passed 13/13, the backend contract passed 4/4 and the ten YAML
 flows passed validation. Certificate, lifecycle, syntax, diff and byte-equal
 SQLCipher CNG template checks also passed.
 
-Those results validate source contracts, not a native execution. No fixture
-PostgreSQL sentinel URL was supplied and the shared worktree was intentionally
-dirty with this documentation change, so the hostile database and immutable
-clean-source native preconditions were not met and no native full run was
-attempted.
+Those results validate source contracts, not a complete native execution. A
+later Android phone run at exact source SHA
+`11f4760713123a311a676c954606f1faa3b6ca20` built the Debug APK and the
+unsigned release APK/AAB, passed the package-derived release scan, booted the
+run-owned emulator and started `01-offline-submit.yaml`. The operator then
+requested an immediate stop before the first Maestro stage completed. The
+runner exited with status 130; its emulator, Maestro, containers and generated
+native tree were removed, and the source worktree remained clean. This
+interrupted run produced no valid receipt and establishes no
+`DEVELOPMENT_BUILD_PASS` claim.
+
+The Android run also exposed and closed two pre-emulator harness defects before
+the interruption: Android API 36 does not expose `O_DIRECTORY`, so the durable
+session fence now uses `O_NOFOLLOW` plus descriptor `fstat`/`S_ISDIR`; and the
+release evidence aggregate limits are now derived from the independently
+enforced APK/AAB compressed and uncompressed limits. The exact retained
+release package pair passed the corrected scanner, and the full runner source
+suite passed 168/168. These are source and artifact-bound checks, not a
+substitute for a completed native scenario receipt.
+
+An iOS phone attempt at the earlier exact source snapshot was blocked before
+native scenarios because Xcode 26.6 exposed the iOS 26.5 simulator SDK while
+the installed simulator runtime was iOS 26.1. No platform component was
+downloaded or installed, and no iOS native claim was made.
 
 | Evidence | Current status |
 |---|---|
 | Fixture binding contract | `8fedb36ce98864e6c88ea4d1c53e1a73a447b012`; focused source gates passed; live PostgreSQL `NOT_RUN` |
-| Runner/receipt v2 contract | `bd429d966df7c6aab631fb8fc45f43123d1ff970`; source and safety gates passed |
-| iOS Simulator phone/tablet | `NOT_RUN` |
-| Android Emulator phone/tablet | `NOT_RUN` |
+| Runner/receipt v2 contract | Hardened through `11f4760713123a311a676c954606f1faa3b6ca20`; full source suite 168/168 and retained Android release package scan passed |
+| iOS Simulator phone/tablet | Phone `BLOCKED_ENVIRONMENT` by SDK/runtime mismatch; tablet `NOT_RUN`; no receipt |
+| Android Emulator phone/tablet | Phone `INTERRUPTED_NO_RECEIPT` after release scan, emulator boot and Maestro 01 start; tablet `NOT_RUN` |
 | Overall development-build claim | `NOT_ESTABLISHED`; no `DEVELOPMENT_BUILD_PASS` receipt was produced |
 
 ## External residuals
