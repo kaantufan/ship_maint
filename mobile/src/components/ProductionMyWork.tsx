@@ -17,6 +17,15 @@ export function ProductionMyWork() {
   const selectedWork = snapshot.selectedWorkLocalId === null
     ? null
     : snapshot.workItems.find((work) => work.localId === snapshot.selectedWorkLocalId) ?? null;
+  const selectedDraft = selectedWork && snapshot.draft
+    && snapshot.draft.companyId === selectedWork.companyId
+    && snapshot.draft.principalId === selectedWork.principalId
+    && snapshot.draft.authzVersion === selectedWork.authzVersion
+    && snapshot.draft.facilityId === selectedWork.facilityId
+    && snapshot.draft.localId === selectedWork.localId
+    && snapshot.draft.workOrderId === selectedWork.workOrderId
+    ? snapshot.draft
+    : null;
   const detail = useWorkDetail(selectedWork?.workOrderId ?? null);
   const unavailable = snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE';
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
@@ -58,13 +67,13 @@ export function ProductionMyWork() {
           />
           {selectedWork ? (
             <>
-              {snapshot.draft && snapshot.draftOrigin === 'RESTORED' ? (
+              {selectedDraft && snapshot.draftOrigin === 'RESTORED' ? (
                 <FieldStatePanel state="interruptedDraft" testID="work-interrupted-draft" />
               ) : null}
               <WorkExecutionRunner
                 {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
                 cachedWork={selectedWork}
-                initialDraft={snapshot.draft}
+                initialDraft={selectedDraft}
                 inventoryItems={detail.query.data?.inventoryItems ?? []}
                 onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
                 onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}

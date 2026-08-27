@@ -55,7 +55,11 @@ jest.mock('@/field/queries', () => ({
 
 jest.mock('@/components/WorkExecutionRunner', () => {
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-  return { WorkExecutionRunner: () => <View testID="mock-work-execution-runner" /> };
+  return {
+    WorkExecutionRunner: ({ initialDraft }: { initialDraft?: { localId: string } | null }) => (
+      <View testID={`mock-work-execution-runner-${initialDraft?.localId ?? 'none'}`} />
+    ),
+  };
 });
 
 jest.mock('@/components/WorkBoard', () => ({ WorkBoard: () => null }));
@@ -131,7 +135,7 @@ test('renders the interrupted draft state above the restored work runner only', 
   expect(view.getByTestId('work-interrupted-draft')).toBeOnTheScreen();
   expect(view.getByText('Draft recovered')).toBeOnTheScreen();
   const tree = JSON.stringify(view.toJSON());
-  expect(tree.indexOf('work-interrupted-draft')).toBeLessThan(tree.indexOf('mock-work-execution-runner'));
+  expect(tree.indexOf('work-interrupted-draft')).toBeLessThan(tree.indexOf(`mock-work-execution-runner-${localId}`));
 
   mockSnapshot = snapshot('CURRENT');
   view.rerender(
@@ -140,4 +144,27 @@ test('renders the interrupted draft state above the restored work runner only', 
     </QueryClientProvider>,
   );
   expect(view.queryByTestId('work-interrupted-draft')).toBeNull();
+});
+
+test('fails closed when a restored draft does not match every selected-work scope dimension', () => {
+  const mismatches = [
+    { companyId: '00000000-0000-4000-8000-000000000101' },
+    { principalId: '00000000-0000-4000-8000-000000000102' },
+    { authzVersion: 8 },
+    { facilityId: '00000000-0000-4000-8000-000000000103' },
+    { localId: '00000000-0000-4000-8000-000000000104' },
+    { workOrderId: '00000000-0000-4000-8000-000000000105' },
+  ] as const;
+
+  for (const mismatch of mismatches) {
+    mockSnapshot = {
+      ...snapshot('RESTORED'),
+      draft: { ...draft, ...mismatch },
+    };
+    const view = renderMyWork();
+
+    expect(view.queryByTestId('work-interrupted-draft')).toBeNull();
+    expect(view.getByTestId('mock-work-execution-runner-none')).toBeOnTheScreen();
+    view.unmount();
+  }
 });
