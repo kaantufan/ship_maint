@@ -157,6 +157,7 @@
     "open": "열기",
     "selected": "선택됨",
     "openHint": "작업을 시작하지 않고 이 작업만 선택합니다",
+    "selectionError": "이 작업을 선택할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.",
     "itemLabel": "{{title}}, {{asset}}"
   },
   "workExecution": {

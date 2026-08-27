@@ -157,6 +157,7 @@
     "open": "開く",
     "selected": "選択済み",
     "openHint": "開始せずにこの作業だけを選択します",
+    "selectionError": "この作業を選択できませんでした。一覧を更新してもう一度お試しください。",
     "itemLabel": "{{title}}、{{asset}}"
   },
   "workExecution": {

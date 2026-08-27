@@ -157,6 +157,7 @@
     "open": "Open",
     "selected": "Selected",
     "openHint": "Selects this exact work item without starting it",
+    "selectionError": "This work could not be selected. Refresh the list and try again.",
     "itemLabel": "{{title}}, {{asset}}"
   },
   "workExecution": {

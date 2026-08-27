@@ -157,6 +157,7 @@
     "open": "Aç",
     "selected": "Seçili",
     "openHint": "İşi başlatmadan yalnızca bu işi seçer",
+    "selectionError": "Bu iş seçilemedi. Listeyi yenileyip tekrar dene.",
     "itemLabel": "{{title}}, {{asset}}"
   },
   "workExecution": {

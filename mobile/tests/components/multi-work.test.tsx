@@ -23,7 +23,7 @@ function work(index: number): CachedAssignedWork {
 
 beforeEach(async () => i18n.changeLanguage('en'));
 
-test('second and third assigned work items remain individually accessible with no implicit first selection', () => {
+test('second and third assigned work items remain individually accessible with no implicit first selection', async () => {
   const onSelect = jest.fn();
   const items = [work(1), work(2), work(3)];
   const view = render(<AssignedWorkList
@@ -35,7 +35,7 @@ test('second and third assigned work items remain individually accessible with n
   expect(view.getAllByRole('button')).toHaveLength(3);
   expect(view.getByText('Assigned work 2')).toBeOnTheScreen();
   expect(view.getByText('Assigned work 3')).toBeOnTheScreen();
-  fireEvent.press(view.getByTestId('assigned-work-item-2'));
+  await act(async () => fireEvent.press(view.getByTestId('assigned-work-item-2')));
   expect(onSelect).toHaveBeenCalledWith(items[2]!.localId);
 });
 
@@ -61,4 +61,15 @@ test('work runner resets all internal presentation state when the full selected 
   expect(view.getByText('Assigned work 2')).toBeOnTheScreen();
   expect(view.queryByText('Assigned work 1')).toBeNull();
   expect(view.queryByTestId('work-runner')).toBeNull();
+});
+
+test('selection failures are contained and announced without an unhandled press rejection', async () => {
+  const view = render(<AssignedWorkList
+    onSelect={async () => { throw new Error('simulated stale target'); }}
+    selectedWorkLocalId={null}
+    workItems={[work(1)]}
+  />);
+  await act(async () => fireEvent.press(view.getByTestId('assigned-work-item-0')));
+  await waitFor(() => expect(view.getByTestId('assigned-work-selection-error')).toBeOnTheScreen());
+  expect(view.getByTestId('assigned-work-item-0')).not.toBeDisabled();
 });

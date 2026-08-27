@@ -157,6 +157,7 @@
     "open": "打开",
     "selected": "已选择",
     "openHint": "仅选择此工作，不会启动它",
+    "selectionError": "无法选择此工作。请刷新列表后重试。",
     "itemLabel": "{{title}}，{{asset}}"
   },
   "workExecution": {

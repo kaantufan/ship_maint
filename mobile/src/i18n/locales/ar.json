@@ -157,6 +157,7 @@
     "open": "فتح",
     "selected": "محدد",
     "openHint": "يحدد هذا العمل بعينه من دون بدئه",
+    "selectionError": "تعذر تحديد هذا العمل. حدّث القائمة ثم حاول مرة أخرى.",
     "itemLabel": "{{title}}، {{asset}}"
   },
   "workExecution": {

@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useState } from 'react';
 import { useAppTheme } from '@/design/theme';
 import type { CachedAssignedWork } from '@/features/work-execution';
 
@@ -18,6 +19,8 @@ export function AssignedWorkList({
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const [selectingLocalId, setSelectingLocalId] = useState<string | null>(null);
+  const [selectionFailed, setSelectionFailed] = useState(false);
   if (loading) {
     return <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale}
       style={[styles.body, { color: palette.mutedText }]} testID="assigned-work-list-loading">
@@ -41,6 +44,13 @@ export function AssignedWorkList({
           {t('assignedWorkList.choose')}
         </Text>
       ) : null}
+      {selectionFailed ? (
+        <Text accessibilityLiveRegion="assertive" accessibilityRole="alert"
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.body, { color: palette.critical }]} testID="assigned-work-selection-error">
+          {t('assignedWorkList.selectionError')}
+        </Text>
+      ) : null}
       {workItems.map((work, index) => {
         const selected = work.localId === selectedWorkLocalId;
         return (
@@ -48,9 +58,16 @@ export function AssignedWorkList({
             accessibilityHint={t('assignedWorkList.openHint')}
             accessibilityLabel={t('assignedWorkList.itemLabel', { title: work.title, asset: work.assetName })}
             accessibilityRole="button"
-            accessibilityState={{ selected }}
+            accessibilityState={{ busy: selectingLocalId === work.localId, disabled: selectingLocalId !== null, selected }}
+            disabled={selectingLocalId !== null}
             key={`${work.authzVersion}:${work.facilityId}:${work.localId}`}
-            onPress={() => onSelect(work.localId)}
+            onPress={() => {
+              setSelectionFailed(false);
+              setSelectingLocalId(work.localId);
+              void Promise.resolve(onSelect(work.localId))
+                .catch(() => setSelectionFailed(true))
+                .finally(() => setSelectingLocalId(null));
+            }}
             style={({ pressed }) => [styles.item, {
               backgroundColor: pressed || selected ? palette.border : palette.surface,
               borderColor: selected ? palette.action : palette.border,
