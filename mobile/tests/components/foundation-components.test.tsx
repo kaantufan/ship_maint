@@ -41,6 +41,8 @@ const mockRuntime = {
   logout: jest.fn(async () => undefined),
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
+  recoverSyncAttention: jest.fn(),
+  syncRecoveryReceipts: jest.fn(async (): Promise<readonly any[]> => []),
   prepareSyncCorrection: jest.fn(async () => undefined),
   switchFacility: jest.fn(async (selectedFacilityId: string) => ({
     outcome: 'SWITCHED', previousFacilityId: facilityId, facilityId: selectedFacilityId, revision: 2,
@@ -183,6 +185,13 @@ beforeEach(async () => {
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
+  mockRuntime.recoverSyncAttention.mockReset().mockResolvedValue({
+    operationId: '00000000-0000-4000-8000-000000000012',
+    action: 'CORRECT', outcome: 'CORRECTION_REQUIRED', state: 'CONFLICT', baseVersion: '7',
+    availableAt: '2026-08-05T10:00:00.000Z', processedAt: '2026-08-05T10:00:00.000Z',
+    terminal: false, replayed: false,
+  });
+  mockRuntime.syncRecoveryReceipts.mockReset().mockResolvedValue([]);
   mockRuntime.prepareSyncCorrection.mockReset().mockResolvedValue(undefined);
   mockRuntime.switchFacility.mockReset().mockResolvedValue({
     outcome: 'UNCHANGED', previousFacilityId: facilityId, facilityId, revision: 1,
@@ -356,12 +365,21 @@ test('Sync Center renders and filters every attention item with retry timing and
     attention(23, 'REJECTED'), attention(24, 'QUARANTINED'),
   ];
   mockAssetTransport.inbox.mockResolvedValue({ items } as never);
-  mockAssetTransport.recoverSyncOperation.mockResolvedValueOnce({
+  const receiptResponse = {
     operationId: items[0]!.recordId,
     action: 'RETRY', outcome: 'REQUEUED', state: 'RETRYABLE', baseVersion: '7',
     availableAt: '2026-08-05T10:00:00.000Z', processedAt: '2026-08-05T10:00:00.000Z',
     terminal: false, replayed: false,
+  } as const;
+  const durableReceipts: any[] = [];
+  mockRuntime.recoverSyncAttention.mockImplementationOnce(async () => {
+    durableReceipts.push({
+      receiptHash: 'a'.repeat(64), requestHash: 'b'.repeat(64), responseHash: 'c'.repeat(64),
+      receivedAt: '2026-08-05T10:00:01.000Z', response: receiptResponse,
+    });
+    return receiptResponse;
   });
+  mockRuntime.syncRecoveryReceipts.mockImplementation(async () => [...durableReceipts]);
 
   const view = renderWithQuery(<MorePanel />);
   for (const item of items) {
@@ -376,10 +394,32 @@ test('Sync Center renders and filters every attention item with retry timing and
 
   fireEvent.press(view.getByTestId('sync-filter-all'));
   fireEvent.press(view.getByTestId(`recovery-${items[0]!.recordId}-retry-local`));
-  await waitFor(() => expect(view.getByTestId(`sync-receipt-${items[0]!.recordId}`)).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByTestId(`sync-receipt-${'a'.repeat(64)}`)).toBeOnTheScreen());
   fireEvent.press(view.getByTestId('sync-filter-recovered'));
-  expect(view.getByTestId(`sync-receipt-${items[0]!.recordId}`)).toBeOnTheScreen();
+  expect(view.getByTestId(`sync-receipt-${'a'.repeat(64)}`)).toBeOnTheScreen();
   expect(view.queryByTestId(`sync-attention-${items[1]!.recordId}`)).toBeNull();
+  view.unmount();
+
+  durableReceipts.push({
+    receiptHash: 'd'.repeat(64), requestHash: 'e'.repeat(64), responseHash: 'f'.repeat(64),
+    receivedAt: '2026-08-05T10:01:01.000Z',
+    response: { ...receiptResponse, processedAt: '2026-08-05T10:01:00.000Z' },
+  });
+  const remounted = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(remounted.getByTestId(`sync-receipt-${'a'.repeat(64)}`)).toBeOnTheScreen());
+  expect(remounted.getByTestId(`sync-receipt-${'d'.repeat(64)}`)).toBeOnTheScreen();
+  remounted.unmount();
+});
+
+test('Sync Center fails closed with localized copy when durable recovery history is corrupt', async () => {
+  mockRuntime.syncRecoveryReceipts.mockRejectedValueOnce(new Error('PRIVATE_SQLITE_CORRUPTION_DETAIL'));
+  const view = renderWithQuery(<MorePanel />);
+
+  await waitFor(() => expect(view.getByTestId('sync-recovery-history-error')).toBeOnTheScreen());
+  expect(view.getByTestId('sync-recovery-history-error')).toHaveTextContent(
+    'The action could not be completed. No local data was silently removed.',
+  );
+  expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_SQLITE_CORRUPTION_DETAIL');
 });
 
 test('read-only access keeps review and self-service available while every owned mutation control is fenced', async () => {
@@ -439,14 +479,14 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
   await act(async () => {
     fireEvent.press(view.getByTestId('recovery-00000000-0000-4000-8000-000000000012-correct-local'));
   });
-  await waitFor(() => expect(mockAssetTransport.recoverSyncOperation).toHaveBeenCalledWith(expect.objectContaining({
-    facilityId,
-    operationId: '00000000-0000-4000-8000-000000000012',
-    action: 'CORRECT',
-    expectedState: 'CONFLICT',
-    expectedBaseVersion: '7',
-    idempotencyKey: expect.stringMatching(/^recovery-/),
-  }), undefined));
+  await waitFor(() => expect(mockRuntime.recoverSyncAttention).toHaveBeenCalledWith(
+    expect.objectContaining({
+      recordId: '00000000-0000-4000-8000-000000000012',
+      state: 'CONFLICT',
+      baseVersion: '7',
+    }),
+    'CORRECT',
+  ));
   await waitFor(() => expect(mockRuntime.prepareSyncCorrection).toHaveBeenCalledWith(
     '00000000-0000-4000-8000-000000000012',
     'CONFLICT',
@@ -454,7 +494,7 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
   expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/work');
 });
 
-test('Inbox reuses the exact defer payload and idempotency key after ambiguous transport loss', async () => {
+test('Inbox delegates ambiguous remount recovery to the durable runtime coordinator', async () => {
   const operationId = '00000000-0000-4000-8000-000000000014';
   const inboxResponse = { items: [{
     kind: 'SYNC_ATTENTION',
@@ -469,7 +509,7 @@ test('Inbox reuses the exact defer payload and idempotency key after ambiguous t
     allowedActions: ['RETRY', 'DEFER'],
   }] } as never;
   mockAssetTransport.inbox.mockResolvedValue(inboxResponse);
-  mockAssetTransport.recoverSyncOperation
+  mockRuntime.recoverSyncAttention
     .mockRejectedValueOnce(new Error('ambiguous transport loss'))
     .mockResolvedValueOnce({
       operationId, action: 'DEFER', outcome: 'DEFERRED', state: 'RETRYABLE', baseVersion: '7',
@@ -485,16 +525,15 @@ test('Inbox reuses the exact defer payload and idempotency key after ambiguous t
   const remounted = renderWithQuery(<InboxBoard />);
   const remountedAction = await waitFor(() => remounted.getByTestId(`recovery-${operationId}-defer-local`));
   await act(async () => { fireEvent.press(remountedAction); });
-  await waitFor(() => expect(mockAssetTransport.recoverSyncOperation).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(mockRuntime.recoverSyncAttention).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1));
 
-  expect(mockAssetTransport.recoverSyncOperation.mock.calls[1]?.[0])
-    .toEqual(mockAssetTransport.recoverSyncOperation.mock.calls[0]?.[0]);
-  expect(mockAssetTransport.recoverSyncOperation.mock.calls[1]?.[0]).toEqual(expect.objectContaining({
-    action: 'DEFER',
-    deferUntil: expect.any(String),
-    idempotencyKey: expect.stringMatching(/^recovery-/),
-  }));
+  expect(mockRuntime.recoverSyncAttention.mock.calls[1])
+    .toEqual(mockRuntime.recoverSyncAttention.mock.calls[0]);
+  expect(mockRuntime.recoverSyncAttention.mock.calls[1]).toEqual([
+    expect.objectContaining({ recordId: operationId, state: 'RETRYABLE', baseVersion: '7' }),
+    'DEFER',
+  ]);
   remounted.unmount();
 });
 

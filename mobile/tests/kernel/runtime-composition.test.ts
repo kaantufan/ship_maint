@@ -1,10 +1,16 @@
 import { MobileApiClient, MobileApiError, MobileTransportError } from '@/api/client';
 import type { CameraCapturedPicture } from 'expo-camera';
-import type { MobileBootstrapV2Response, MobileMeV2Response } from '@neryth/shared/mobile';
+import type {
+  MobileBootstrapV2Response,
+  MobileInboxItem,
+  MobileMeV2Response,
+  MobileSyncRecoveryCommand,
+} from '@neryth/shared/mobile';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
 import { openOpaquePrincipalVault } from '@/db/vault';
 import * as evidenceRuntime from '@/evidence';
+import * as recoveryJournal from '@/sync/recoveryJournal';
 import {
   loadCachedAssignedWork,
   persistWorkDraft,
@@ -1008,6 +1014,42 @@ async function armWorkSelectionRuntime(
     },
   });
   return { session, vault, workItems };
+}
+
+function retryableSyncAttention(): Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }> {
+  return {
+    kind: 'SYNC_ATTENTION',
+    recordId: '00000000-0000-4000-8000-000000000151',
+    entityType: 'WorkOrder',
+    entityId: '00000000-0000-4000-8000-000000000152',
+    state: 'RETRYABLE',
+    baseVersion: '7',
+    errorCode: 'SYNC_RETRYABLE',
+    retryAt: '2026-08-27T12:00:00.000Z',
+    updatedAt: '2026-08-27T11:00:00.000Z',
+    allowedActions: ['RETRY', 'DEFER'],
+  };
+}
+
+function durableRecoveryReceipt(command: MobileSyncRecoveryCommand) {
+  const processedAt = '2026-08-27T12:01:00.000Z';
+  return Object.freeze({
+    receiptHash: 'a'.repeat(64),
+    requestHash: 'b'.repeat(64),
+    responseHash: 'c'.repeat(64),
+    receivedAt: processedAt,
+    response: Object.freeze({
+      operationId: command.operationId,
+      action: command.action,
+      outcome: command.action === 'RETRY' ? 'REQUEUED' as const : 'DEFERRED' as const,
+      state: command.expectedState,
+      baseVersion: command.expectedBaseVersion,
+      availableAt: processedAt,
+      processedAt,
+      terminal: false,
+      replayed: false,
+    }),
+  });
 }
 
 const facilityBId = '00000000-0000-4000-8000-000000000006';
@@ -5511,6 +5553,107 @@ describe('production mobile runtime cold start', () => {
       jest.useRealTimers();
     }
   });
+
+  it('single-flights an exact durable recovery command and keeps logout quiescence closed until it settles', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    await armWorkSelectionRuntime(runtime, database, [pendingEvidenceDraft()]);
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const executor = jest.spyOn(recoveryJournal, 'executeDurableSyncRecovery')
+      .mockImplementation(async (input) => {
+        markStarted();
+        await gate;
+        return durableRecoveryReceipt(input.candidateCommand);
+      });
+
+    try {
+      const item = retryableSyncAttention();
+      const first = runtime.recoverSyncAttention(item, 'DEFER');
+      await started;
+      const remountedDuplicate = runtime.recoverSyncAttention(item, 'DEFER');
+      expect(remountedDuplicate).toBe(first);
+      expect(executor).toHaveBeenCalledTimes(1);
+      expect(executor.mock.calls[0]![0]).toMatchObject({
+        database,
+        scope: {
+          companyId: ids.companyId,
+          principalId: ids.principalId,
+          authzVersion: bootstrap.principal.authzVersion,
+          facilityId: ids.facilityId,
+          deviceId: ids.deviceId,
+        },
+        candidateCommand: {
+          operationId: item.recordId,
+          action: 'DEFER',
+          expectedState: item.state,
+          expectedBaseVersion: item.baseVersion,
+          facilityId: ids.facilityId,
+          idempotencyKey: expect.stringMatching(/^recovery-/),
+          deferUntil: expect.any(String),
+        },
+      });
+      let quiesced = false;
+      const settling = (runtime as unknown as { settleLogoutFlights(): Promise<void> })
+        .settleLogoutFlights().then(() => { quiesced = true; });
+      await Promise.resolve();
+      expect(quiesced).toBe(false);
+
+      release();
+      await expect(first).resolves.toMatchObject({
+        operationId: item.recordId,
+        action: 'DEFER',
+        outcome: 'DEFERRED',
+      });
+      await expect(remountedDuplicate).resolves.toEqual(await first);
+      await settling;
+      expect(quiesced).toBe(true);
+    } finally {
+      executor.mockRestore();
+    }
+  });
+
+  it.each(['facility', 'authorization'] as const)(
+    'rejects a durable recovery completion after its captured %s fence changes',
+    async (boundary) => {
+      const database = new RuntimeEvidenceDatabase();
+      const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+      await armWorkSelectionRuntime(runtime, database, [pendingEvidenceDraft()]);
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const executor = jest.spyOn(recoveryJournal, 'executeDurableSyncRecovery')
+        .mockImplementation(async (input) => {
+          markStarted();
+          await gate;
+          return durableRecoveryReceipt(input.candidateCommand);
+        });
+
+      try {
+        const recovering = runtime.recoverSyncAttention(retryableSyncAttention(), 'RETRY');
+        await started;
+        const internal = runtime as unknown as {
+          authorization: Record<string, unknown>;
+          snapshot: Record<string, unknown>;
+        };
+        if (boundary === 'facility') {
+          internal.snapshot = {
+            ...runtime.getSnapshot(),
+            activeFacility: { id: facilityBId, name: 'Hangar B' },
+          };
+        } else {
+          internal.authorization = { ...internal.authorization };
+        }
+        release();
+        await expect(recovering).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      } finally {
+        executor.mockRestore();
+      }
+    },
+  );
 
   it('single-flights the same selected work target and publishes its exact durable draft once', async () => {
     const database = new RuntimeEvidenceDatabase();

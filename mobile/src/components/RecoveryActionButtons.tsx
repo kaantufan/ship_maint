@@ -1,4 +1,3 @@
-import * as Crypto from 'expo-crypto';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -12,7 +11,6 @@ import type {
 import { useAppTheme } from '@/design/theme';
 import { recoveryActionTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
-import type { MobileClientSyncRecoveryCommand } from '@/runtime/fieldOperations';
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 
@@ -23,33 +21,12 @@ const RECOVERY_ACTION_PRESENTATION_IDS: Readonly<Record<MobileSyncRecoveryAction
   RETRY: 'retry-local',
 };
 
-function nextDay(): string {
-  return new Date(Date.now() + 24 * 60 * 60_000).toISOString();
-}
-
-type RecoveryIdentity = {
-  idempotencyKey: string;
-  deferUntil?: string;
-  flight?: Promise<MobileSyncRecoveryCommandResponse>;
-};
-
-const RECOVERY_IDENTITIES = new Map<string, RecoveryIdentity>();
-const MAX_RECOVERY_IDENTITIES = 100;
 const RECOVERY_OUTCOMES: Readonly<Record<MobileSyncRecoveryAction, MobileSyncRecoveryCommandResponse['outcome']>> = {
   RETRY: 'REQUEUED',
   DEFER: 'DEFERRED',
   CORRECT: 'CORRECTION_REQUIRED',
   OMIT: 'OMITTED',
 };
-
-function rememberIdentity(key: string, identity: RecoveryIdentity): void {
-  RECOVERY_IDENTITIES.set(key, identity);
-  while (RECOVERY_IDENTITIES.size > MAX_RECOVERY_IDENTITIES) {
-    const oldest = RECOVERY_IDENTITIES.keys().next().value as string | undefined;
-    if (!oldest) break;
-    RECOVERY_IDENTITIES.delete(oldest);
-  }
-}
 
 export function RecoveryActionButtons({ item, onRecovered }: {
   item: SyncAttentionItem;
@@ -64,42 +41,10 @@ export function RecoveryActionButtons({ item, onRecovered }: {
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
 
   const execute = async (action: MobileSyncRecoveryAction) => {
-    const fingerprint = [
-      snapshot.principal?.companyId,
-      snapshot.principal?.principalId,
-      snapshot.principal?.authzVersion,
-      snapshot.activeFacility?.id,
-      runtime.field.context().deviceId,
-      snapshot.accountAccessRevision,
-      item.recordId,
-      action,
-      item.state,
-      item.baseVersion ?? 'NULL',
-    ].join(':');
-    const identity = RECOVERY_IDENTITIES.get(fingerprint) ?? {
-      idempotencyKey: `recovery-${Crypto.randomUUID()}`,
-      ...(action === 'DEFER' ? { deferUntil: nextDay() } : {}),
-    };
-    rememberIdentity(fingerprint, identity);
     setBusy(action);
     setFailed(false);
     try {
-      const base = {
-        operationId: item.recordId,
-        expectedState: item.state,
-        expectedBaseVersion: item.baseVersion,
-        idempotencyKey: identity.idempotencyKey,
-      };
-      const command: MobileClientSyncRecoveryCommand = action === 'DEFER'
-        ? { ...base, action: 'DEFER', deferUntil: identity.deferUntil! }
-        : action === 'RETRY'
-          ? { ...base, action: 'RETRY' }
-          : action === 'CORRECT'
-            ? { ...base, action: 'CORRECT' }
-            : { ...base, action: 'OMIT' };
-      const flight = identity.flight ?? runtime.field.recoverSyncOperation(command);
-      identity.flight = flight;
-      const receipt = await flight;
+      const receipt = await runtime.recoverSyncAttention(item, action);
       if (receipt.operationId !== item.recordId
         || receipt.action !== action
         || receipt.outcome !== RECOVERY_OUTCOMES[action]
@@ -113,15 +58,12 @@ export function RecoveryActionButtons({ item, onRecovered }: {
         }
         await runtime.prepareSyncCorrection(receipt.operationId, item.state);
       }
-      RECOVERY_IDENTITIES.delete(fingerprint);
       await runtime.resumeOnline().catch(() => undefined);
       await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
       await onRecovered?.(receipt);
     } catch {
       setFailed(true);
     } finally {
-      const current = RECOVERY_IDENTITIES.get(fingerprint);
-      if (current === identity) delete current.flight;
       setBusy(null);
     }
   };

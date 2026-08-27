@@ -580,7 +580,7 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   });
 
   it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {
@@ -617,6 +617,24 @@ describe('SQLCipher vault', () => {
     expect(sql).not.toMatch(/DROP\s+(?:TABLE|TRIGGER)/i);
     expect(sql).not.toMatch(/ALTER\s+TABLE\s+evidence_multipart_(?:manifest|part)\b/i);
     expect(sql).not.toMatch(/DELETE\s+FROM\s+evidence_multipart_(?:manifest|part)\b/i);
+  });
+
+  it('appends scoped durable sync recovery intents and immutable receipts as migration 13', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 13);
+    expect(migration?.id).toBe(13);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('CREATE TABLE sync_recovery_intent');
+    expect(sql).toContain('CREATE TABLE sync_recovery_receipt');
+    expect(sql).toContain('authz_version INTEGER NOT NULL');
+    expect(sql).toContain('device_id TEXT NOT NULL');
+    expect(sql).toContain('command_hash TEXT NOT NULL');
+    expect(sql).toContain('receipt_hash TEXT PRIMARY KEY');
+    expect(sql).toContain('sync_recovery_intent_active_scope_idx');
+    expect(sql).toContain("WHERE state='PENDING'");
+    expect(sql).toContain('sync_recovery_receipt_immutable_update_guard');
+    expect(sql).toContain('sync_recovery_receipt_immutable_delete_guard');
+    expect(sql).not.toMatch(/DROP\s+(?:TABLE|TRIGGER)/i);
+    expect(sql).not.toMatch(/DELETE\s+FROM/i);
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

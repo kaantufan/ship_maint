@@ -2,8 +2,12 @@ import * as Crypto from 'expo-crypto';
 import type {
   FacilityCapabilityManifest,
   MobileAccountAccess,
+  MobileInboxItem,
   MobileMeV2Response,
   MobilePrincipalSnapshot,
+  MobileSyncRecoveryAction,
+  MobileSyncRecoveryCommand,
+  MobileSyncRecoveryCommandResponse,
   MobileWorkOrderDetailResponse,
 } from '@neryth/shared/mobile';
 import type { MemoryAccessSession } from '@/auth/session';
@@ -77,6 +81,12 @@ import {
 } from '@/sync/authorization';
 import { MobileSyncEngine } from '@/sync/engine';
 import {
+  executeDurableSyncRecovery,
+  listSyncRecoveryReceipts,
+  type DurableSyncRecoveryReceipt,
+  type SyncRecoveryScope,
+} from '@/sync/recoveryJournal';
+import {
   MobileLogoutCoordinator,
   freezePendingOperationsForLogout,
   type MobileLogoutRecoveryHandle,
@@ -125,7 +135,13 @@ import {
   readFacilitySelection,
   resolveFacilitySelection,
 } from './facilitySelection';
-import { MobileFieldOperationsRuntime, type MobileFieldContext } from './fieldOperations';
+import {
+  MobileFieldOperationsRuntime,
+  type MobileClientSyncRecoveryCommand,
+  type MobileFieldContext,
+} from './fieldOperations';
+
+type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 
 export type MobileRuntimePhase =
   | 'STARTING'
@@ -544,6 +560,7 @@ export class ProductionMobileRuntime {
     flight: Promise<WorkExecutionDraft>;
   }>>();
   private workCorrectionFlights = new Map<string, Promise<WorkExecutionDraft>>();
+  private syncRecoveryFlights = new Map<string, Promise<MobileSyncRecoveryCommandResponse>>();
   private authorityRefreshEpoch = 0;
   private authorityRefreshRequired: Readonly<{
     epoch: number;
@@ -3171,6 +3188,109 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
+  recoverSyncAttention(
+    item: SyncAttentionItem,
+    action: MobileSyncRecoveryAction,
+  ): Promise<MobileSyncRecoveryCommandResponse> {
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    const authorization = this.authorization;
+    const facilityId = this.snapshot.activeFacility?.id;
+    if (this.logoutFenced || !vault || !bootstrap || !authorization || !facilityId
+      || !this.snapshot.online || this.snapshot.writeAuthority !== 'FULL'
+      || this.snapshot.accountAccess?.mode !== 'FULL'
+      || !['READY', 'OFFLINE_READY'].includes(this.snapshot.phase)
+      || !item.allowedActions.includes(action)) {
+      return Promise.reject(new Error('MOBILE_SYNC_RECOVERY_UNAVAILABLE'));
+    }
+    const scope: SyncRecoveryScope = Object.freeze({
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId,
+      deviceId: authorization.deviceId,
+    });
+    const flightKey = JSON.stringify([
+      scope.companyId, scope.principalId, scope.authzVersion, scope.facilityId, scope.deviceId,
+      item.recordId, action, item.state, item.baseVersion,
+    ]);
+    const active = this.syncRecoveryFlights.get(flightKey);
+    if (active) return active;
+    const generation = this.runtimeGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && !this.logoutFenced
+      && this.bootstrap === bootstrap
+      && this.authorization === authorization
+      && this.snapshot.activeFacility?.id === facilityId
+      && this.snapshot.writeAuthority === 'FULL';
+    const execute = async (): Promise<MobileSyncRecoveryCommandResponse> => {
+      const idempotencyKey = `recovery-${this.randomId()}`;
+      const base = {
+        protocolVersion: 2,
+        schemaVersion: 1,
+        facilityId,
+        operationId: item.recordId,
+        expectedState: item.state,
+        expectedBaseVersion: item.baseVersion,
+        idempotencyKey,
+      } as const;
+      const candidate: MobileSyncRecoveryCommand = action === 'DEFER'
+        ? { ...base, action, deferUntil: new Date(this.wallNow() + 24 * 60 * 60_000).toISOString() }
+        : { ...base, action };
+      const receipt = await executeDurableSyncRecovery({
+        database: vault.database,
+        scope,
+        candidateCommand: candidate,
+        intentId: this.randomId(),
+        now: () => new Date(this.wallNow()).toISOString(),
+        isRuntimeCurrent: isCurrent,
+        dispatch: async (command) => {
+          const { protocolVersion, schemaVersion, facilityId: commandFacilityId, ...clientCommand } = command;
+          if (protocolVersion !== 2 || schemaVersion !== 1 || commandFacilityId !== facilityId) {
+            throw new Error('MOBILE_SYNC_RECOVERY_JOURNAL_INVALID');
+          }
+          return this.field.recoverSyncOperation(clientCommand as MobileClientSyncRecoveryCommand);
+        },
+      });
+      if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      return receipt.response;
+    };
+    let flight!: Promise<MobileSyncRecoveryCommandResponse>;
+    flight = execute().finally(() => {
+      if (this.syncRecoveryFlights.get(flightKey) === flight) this.syncRecoveryFlights.delete(flightKey);
+    });
+    this.syncRecoveryFlights.set(flightKey, flight);
+    return flight;
+  }
+
+  async syncRecoveryReceipts(): Promise<readonly DurableSyncRecoveryReceipt[]> {
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    const facilityId = this.snapshot.activeFacility?.id;
+    const deviceId = this.loginDeviceId;
+    if (this.logoutFenced || !vault || !bootstrap || !facilityId || !deviceId
+      || !['READY', 'OFFLINE_READY'].includes(this.snapshot.phase)) {
+      throw new Error('MOBILE_SYNC_RECOVERY_HISTORY_UNAVAILABLE');
+    }
+    const generation = this.runtimeGeneration;
+    const scope: SyncRecoveryScope = Object.freeze({
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId,
+      deviceId,
+    });
+    const receipts = await listSyncRecoveryReceipts(vault.database, scope);
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+      || this.snapshot.activeFacility?.id !== facilityId
+      || this.loginDeviceId !== deviceId) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
+    return receipts;
+  }
+
   async protectPhoto(sourceUri: string, workOrderId: string, facilityId: string): Promise<EvidenceRecord> {
     if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
     const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
@@ -3722,6 +3842,7 @@ export class ProductionMobileRuntime {
         ...this.workSelectionFlights.values(),
         ...[...this.workQueueFlights.values()].map(({ flight }) => flight),
         ...this.workCorrectionFlights.values(),
+        ...this.syncRecoveryFlights.values(),
         ...this.evidenceCaptureFlights,
       ];
       flights.push(...this.authorityFlights);

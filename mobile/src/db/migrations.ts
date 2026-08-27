@@ -767,6 +767,115 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        BEGIN SELECT RAISE(ABORT, 'evidence multipart v12 part is immutable'); END`,
     ],
   },
+  {
+    id: 13,
+    statements: [
+      `CREATE TABLE sync_recovery_intent (
+        intent_id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('RETRY','DEFER','CORRECT','OMIT')),
+        expected_state TEXT NOT NULL CHECK (expected_state IN ('RETRYABLE','CONFLICT','REJECTED','QUARANTINED')),
+        expected_base_version TEXT,
+        idempotency_key TEXT NOT NULL,
+        defer_until TEXT,
+        command_json TEXT NOT NULL CHECK (json_valid(command_json)=1 AND length(command_json)<=4096),
+        command_hash TEXT NOT NULL CHECK (length(command_hash)=64 AND command_hash NOT GLOB '*[^0-9a-f]*'),
+        state TEXT NOT NULL CHECK (state IN ('PENDING','COMPLETED','QUARANTINED')),
+        completion_receipt_hash TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT,
+        quarantine_reason TEXT,
+        CHECK (
+          (state='PENDING' AND completion_receipt_hash IS NULL AND completed_at IS NULL AND quarantine_reason IS NULL)
+          OR (state='COMPLETED' AND completion_receipt_hash IS NOT NULL AND completed_at IS NOT NULL AND quarantine_reason IS NULL)
+          OR (state='QUARANTINED' AND completion_receipt_hash IS NULL AND completed_at IS NULL AND quarantine_reason IS NOT NULL)
+        ),
+        UNIQUE (company_id,principal_id,device_id,idempotency_key)
+      ) STRICT`,
+      `CREATE UNIQUE INDEX sync_recovery_intent_active_scope_idx
+       ON sync_recovery_intent(
+         company_id,principal_id,authz_version,facility_id,device_id,
+         operation_id,action,expected_state,ifnull(expected_base_version,'')
+       ) WHERE state='PENDING'`,
+      `CREATE INDEX sync_recovery_intent_scope_idx
+       ON sync_recovery_intent(
+         company_id,principal_id,authz_version,facility_id,device_id,state,updated_at
+       )`,
+      `CREATE TABLE sync_recovery_receipt (
+        receipt_hash TEXT PRIMARY KEY CHECK (length(receipt_hash)=64 AND receipt_hash NOT GLOB '*[^0-9a-f]*'),
+        intent_id TEXT NOT NULL UNIQUE REFERENCES sync_recovery_intent(intent_id) ON DELETE RESTRICT,
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('RETRY','DEFER','CORRECT','OMIT')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('REQUEUED','DEFERRED','CORRECTION_REQUIRED','OMITTED')),
+        request_hash TEXT NOT NULL CHECK (length(request_hash)=64 AND request_hash NOT GLOB '*[^0-9a-f]*'),
+        response_hash TEXT NOT NULL CHECK (length(response_hash)=64 AND response_hash NOT GLOB '*[^0-9a-f]*'),
+        response_json TEXT NOT NULL CHECK (json_valid(response_json)=1 AND length(response_json)<=4096),
+        processed_at TEXT NOT NULL,
+        received_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE INDEX sync_recovery_receipt_scope_idx
+       ON sync_recovery_receipt(
+         company_id,principal_id,authz_version,facility_id,device_id,received_at,receipt_hash
+       )`,
+      `CREATE TRIGGER sync_recovery_intent_binding_update_guard
+       BEFORE UPDATE ON sync_recovery_intent
+       WHEN NEW.intent_id<>OLD.intent_id OR NEW.company_id<>OLD.company_id
+         OR NEW.principal_id<>OLD.principal_id OR NEW.authz_version<>OLD.authz_version
+         OR NEW.facility_id<>OLD.facility_id OR NEW.device_id<>OLD.device_id
+         OR NEW.operation_id<>OLD.operation_id OR NEW.action<>OLD.action
+         OR NEW.expected_state<>OLD.expected_state
+         OR NEW.expected_base_version IS NOT OLD.expected_base_version
+         OR NEW.idempotency_key<>OLD.idempotency_key OR NEW.defer_until IS NOT OLD.defer_until
+         OR NEW.command_json<>OLD.command_json OR NEW.command_hash<>OLD.command_hash
+         OR NEW.created_at<>OLD.created_at
+       BEGIN SELECT RAISE(ABORT, 'sync recovery intent binding is immutable'); END`,
+      `CREATE TRIGGER sync_recovery_intent_state_guard
+       BEFORE UPDATE OF state,completion_receipt_hash,completed_at,quarantine_reason ON sync_recovery_intent
+       WHEN OLD.state<>'PENDING' OR NEW.state NOT IN ('COMPLETED','QUARANTINED')
+       BEGIN SELECT RAISE(ABORT, 'sync recovery intent state is terminal'); END`,
+      `CREATE TRIGGER sync_recovery_intent_completion_guard
+       BEFORE UPDATE OF state,completion_receipt_hash ON sync_recovery_intent
+       WHEN NEW.state='COMPLETED' AND NOT EXISTS (
+         SELECT 1 FROM sync_recovery_receipt r
+         WHERE r.intent_id=OLD.intent_id AND r.receipt_hash=NEW.completion_receipt_hash
+           AND r.company_id=OLD.company_id AND r.principal_id=OLD.principal_id
+           AND r.authz_version=OLD.authz_version AND r.facility_id=OLD.facility_id
+           AND r.device_id=OLD.device_id AND r.request_hash=OLD.command_hash
+       )
+       BEGIN SELECT RAISE(ABORT, 'sync recovery intent receipt mismatch'); END`,
+      `CREATE TRIGGER sync_recovery_intent_delete_guard
+       BEFORE DELETE ON sync_recovery_intent
+       BEGIN SELECT RAISE(ABORT, 'sync recovery intent is append only'); END`,
+      `CREATE TRIGGER sync_recovery_receipt_scope_insert_guard
+       BEFORE INSERT ON sync_recovery_receipt
+       WHEN NOT EXISTS (
+         SELECT 1 FROM sync_recovery_intent i
+         WHERE i.intent_id=NEW.intent_id AND i.company_id=NEW.company_id
+           AND i.principal_id=NEW.principal_id AND i.authz_version=NEW.authz_version
+           AND i.facility_id=NEW.facility_id AND i.device_id=NEW.device_id
+           AND i.operation_id=NEW.operation_id AND i.action=NEW.action
+           AND i.command_hash=NEW.request_hash AND i.state='PENDING'
+       )
+       BEGIN SELECT RAISE(ABORT, 'sync recovery receipt scope mismatch'); END`,
+      `CREATE TRIGGER sync_recovery_receipt_immutable_update_guard
+       BEFORE UPDATE ON sync_recovery_receipt
+       BEGIN SELECT RAISE(ABORT, 'sync recovery receipt is immutable'); END`,
+      `CREATE TRIGGER sync_recovery_receipt_immutable_delete_guard
+       BEFORE DELETE ON sync_recovery_receipt
+       BEGIN SELECT RAISE(ABORT, 'sync recovery receipt is immutable'); END`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

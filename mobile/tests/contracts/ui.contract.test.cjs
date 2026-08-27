@@ -102,10 +102,20 @@ test('ships accessible labels and test IDs on foundation controls', () => {
   assert.match(sourceFiles, /accessibilityRole=/);
 });
 
-test('scopes every field query cache key to tenant, principal, facility and authorization', () => {
+test('scopes every field query cache key and device-bound recovery projection to exact authority', () => {
   const source = fs.readFileSync(path.join(mobileRoot, 'src/field/queries.ts'), 'utf8');
-  const authoritativeScope = /scope\.companyId, scope\.principalId, scope\.facilityId, scope\.authzVersion/g;
-  assert.equal(source.match(authoritativeScope)?.length, 7);
+  const queryKeys = [...source.matchAll(/queryKey:\s*\[([\s\S]*?)\],/g)].map((match) => match[1]);
+  assert.equal(queryKeys.length, 8);
+  for (const key of queryKeys) {
+    for (const dimension of ['scope.companyId', 'scope.principalId', 'scope.facilityId', 'scope.authzVersion']) {
+      assert.match(key, new RegExp(dimension.replace('.', '\\.')));
+    }
+  }
+  for (const projection of ["'inbox'", "'sync-recovery-receipts'"]) {
+    const key = queryKeys.find((candidate) => candidate.includes(projection));
+    assert.ok(key, `${projection} query key`);
+    assert.match(key, /scope\.deviceId/);
+  }
   assert.match(source, /companyId: snapshot\.principal\?\.companyId/);
   assert.match(source, /principalId: snapshot\.principal\?\.principalId/);
 });

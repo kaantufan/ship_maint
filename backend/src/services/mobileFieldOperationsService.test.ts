@@ -1024,6 +1024,7 @@ describe('mobile field request boundary', () => {
             updatedAt: timestamp,
             system: { id: 'system-1', name: 'Hydraulics' },
         };
+        const futureRetryAt = new Date(timestamp.getTime() + 5 * 60_000);
         const db = {
             workOrder: {
                 findMany: vi.fn().mockResolvedValue([workOrder]),
@@ -1043,7 +1044,7 @@ describe('mobile field request boundary', () => {
                 findMany: vi.fn().mockImplementation(async (input: { where: { deviceId: string } }) => ([{
                     id: 'sync-1', opId: '99999999-9999-4999-8999-999999999999', entityType: 'WorkOrder',
                     entityId: REQUEST_ID, operationType: 'WORK_ORDER_START', status: 'RETRYABLE', baseVersion: '3',
-                    errorCode: 'MOBILE_TRANSIENT_FAILURE', availableAt: timestamp, updatedAt: timestamp,
+                    errorCode: 'MOBILE_TRANSIENT_FAILURE', availableAt: futureRetryAt, updatedAt: timestamp,
                     deviceId: 'device-id',
                 }, {
                     id: 'sync-2', opId: '88888888-9999-4999-8999-999999999999', entityType: 'WorkOrder',
@@ -1110,7 +1111,12 @@ describe('mobile field request boundary', () => {
         const inbox = await service.getInbox(admin, { facilityId: FACILITY_ID, limit: 10 });
         expect(inbox).toMatchObject({
             items: expect.arrayContaining([
-                expect.objectContaining({ kind: 'SYNC_ATTENTION', retryAt: timestamp.toISOString() }),
+                expect.objectContaining({
+                    kind: 'SYNC_ATTENTION',
+                    recordId: '99999999-9999-4999-8999-999999999999',
+                    allowedActions: ['RETRY', 'DEFER'],
+                    retryAt: futureRetryAt.toISOString(),
+                }),
                 expect.objectContaining({
                     kind: 'SYNC_ATTENTION',
                     recordId: '88888888-9999-4999-8999-999999999999',
@@ -1131,6 +1137,9 @@ describe('mobile field request boundary', () => {
             }),
             select: expect.objectContaining({ availableAt: true }),
         }));
+        const attentionQuery = vi.mocked(db.mobileSyncOperation.findMany).mock.calls[0]![0];
+        if (!attentionQuery) throw new Error('Expected sync-attention query arguments');
+        expect(attentionQuery.where).not.toHaveProperty('availableAt');
         await expect(service.getOperationalProjection(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toEqual({
             facilityId: FACILITY_ID,
             workByStatus: { OPEN: 2 },

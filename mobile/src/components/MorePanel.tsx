@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MobileSyncRecoveryCommandResponse } from '@neryth/shared/mobile';
 
 import { useAppTheme } from '@/design/theme';
 import { enableDirectPush } from '@/delivery';
@@ -14,7 +13,7 @@ import { useMobileRuntime } from '@/runtime/context';
 import { useDeliveryStore } from '@/store/deliveryStore';
 import { FieldRecordCard } from './FieldRecordCard';
 import { SyncCenter } from './SyncCenter';
-import { useInbox } from '@/field/queries';
+import { useInbox, useSyncRecoveryReceipts } from '@/field/queries';
 import { workDraftEvidenceItems } from '@/features/work-execution';
 
 function safeExternalUrl(value: string | undefined): string | null {
@@ -40,28 +39,14 @@ export function MorePanel() {
   const [actionError, setActionError] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricError, setBiometricError] = useState(false);
-  const [recoveredReceipts, setRecoveredReceipts] = useState<readonly Readonly<{
-    scope: string;
-    receipt: MobileSyncRecoveryCommandResponse;
-  }>[]>([]);
   const facilities = runtime.availableFacilities();
   const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
     || snapshot.facilitySelection.status === 'VERIFYING';
   const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
   const inbox = useInbox();
+  const recoveryReceipts = useSyncRecoveryReceipts();
   const attentions = inbox.query.data?.items.filter((item) => item.kind === 'SYNC_ATTENTION') ?? [];
   const syncState = snapshot.draft?.status;
-  const recoveryScope = JSON.stringify([
-    snapshot.principal?.companyId,
-    snapshot.principal?.principalId,
-    snapshot.principal?.authzVersion,
-    snapshot.activeFacility?.id,
-    runtime.field.context().deviceId,
-    snapshot.accountAccessRevision,
-  ]);
-  const scopedRecoveryReceipts = recoveredReceipts
-    .filter((item) => item.scope === recoveryScope)
-    .map((item) => item.receipt);
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const canConfigureBiometrics = runtime.canConfigureBiometrics();
   const biometricPrompt = {
@@ -87,19 +72,10 @@ export function MorePanel() {
     <View style={styles.stack}>
       <SyncCenter
         attentions={attentions}
-        recoveredReceipts={scopedRecoveryReceipts}
+        recoveredReceipts={recoveryReceipts.query.data ?? []}
+        historyUnavailable={recoveryReceipts.query.isError}
         {...(syncState ? { state: syncState } : {})}
         onRecovered={(receipt) => {
-          setRecoveredReceipts((current) => (
-            current.some((item) => item.scope === recoveryScope
-              && item.receipt.operationId === receipt.operationId
-              && item.receipt.action === receipt.action)
-              ? current
-              : Object.freeze([...current, Object.freeze({
-                scope: recoveryScope,
-                receipt: Object.freeze({ ...receipt }),
-              })].slice(-100))
-          ));
           if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
         }}
       />

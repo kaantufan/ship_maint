@@ -52,6 +52,31 @@ test('queue and correction ownership are runtime-single-flight and durable sourc
   assert.doesNotMatch(correctionPreparation, /queueWorkDraftOffline\(/);
 });
 
+test('sync recovery commands and receipts are durable, scope-partitioned and runtime-owned', () => {
+  const migrations = read('src/db/migrations.ts');
+  const journal = read('src/sync/recoveryJournal.ts');
+  const runtime = read('src/runtime/composition.ts');
+  const actions = read('src/components/RecoveryActionButtons.tsx');
+  const more = read('src/components/MorePanel.tsx');
+  const center = read('src/components/SyncCenter.tsx');
+  const queries = read('src/field/queries.ts');
+  assert.match(migrations, /id: 13[\s\S]*CREATE TABLE sync_recovery_intent/);
+  assert.match(migrations, /CREATE TABLE sync_recovery_receipt/);
+  assert.match(migrations, /sync_recovery_intent_active_scope_idx[\s\S]*WHERE state='PENDING'/);
+  assert.match(migrations, /sync_recovery_receipt_immutable_update_guard/);
+  assert.match(journal, /executeDurableSyncRecovery[\s\S]*acquireSyncRecoveryIntent[\s\S]*dispatch\(intent\.command\)[\s\S]*completeSyncRecoveryIntent/);
+  assert.match(runtime, /syncRecoveryFlights = new Map<string/);
+  assert.match(runtime, /recoverSyncAttention\([\s\S]*executeDurableSyncRecovery/);
+  assert.match(runtime, /\.\.\.this\.syncRecoveryFlights\.values\(\)/);
+  assert.doesNotMatch(actions, /RECOVERY_IDENTITIES|randomUUID|idempotencyKey|deferUntil/);
+  assert.match(actions, /runtime\.recoverSyncAttention\(item, action\)/);
+  assert.doesNotMatch(more, /setRecoveredReceipts|operationId === receipt\.operationId/);
+  assert.match(more, /useSyncRecoveryReceipts/);
+  assert.match(center, /key=\{record\.receiptHash\}/);
+  assert.match(queries, /'mobile-field', 'inbox'[\s\S]{0,200}scope\.deviceId/);
+  assert.match(queries, /sync-recovery-receipts[\s\S]*scope\.deviceId/);
+});
+
 test('all durable drafts progress independently while only the selected draft is published', () => {
   const runtime = read('src/runtime/composition.ts');
   assert.match(runtime, /loadDurableWorkDrafts/);

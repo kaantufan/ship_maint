@@ -3,10 +3,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type {
   MobileInboxItem,
-  MobileSyncRecoveryCommandResponse,
 } from '@neryth/shared/mobile';
 
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
+import type { DurableSyncRecoveryReceipt } from '@/sync/recoveryJournal';
 import { useAppTheme } from '@/design/theme';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
 import { StatusLabel } from './StatusLabel';
@@ -44,11 +44,14 @@ function filterPresentationId(filter: SyncFilter): string {
   return RECEIPT_PRESENTATION_IDS[filter];
 }
 
-export function SyncCenter({ state, attentions = [], recoveredReceipts = [], onRecovered }: {
+export function SyncCenter({
+  state, attentions = [], recoveredReceipts = [], historyUnavailable = false, onRecovered,
+}: {
   state?: WorkExecutionReceiptState | undefined;
   attentions?: readonly SyncAttentionItem[] | undefined;
-  recoveredReceipts?: readonly MobileSyncRecoveryCommandResponse[] | undefined;
-  onRecovered?(receipt: MobileSyncRecoveryCommandResponse): void | Promise<void>;
+  recoveredReceipts?: readonly DurableSyncRecoveryReceipt[] | undefined;
+  historyUnavailable?: boolean | undefined;
+  onRecovered?(receipt: DurableSyncRecoveryReceipt['response']): void | Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
@@ -129,26 +132,34 @@ export function SyncCenter({ state, attentions = [], recoveredReceipts = [], onR
       ) : null}
       {visibleReceipts.length > 0 ? (
         <View accessibilityRole="list" style={styles.stack}>
-          {visibleReceipts.map((receipt) => (
-            <View
-              accessibilityRole="summary"
-              key={`${receipt.operationId}:${receipt.action}:${receipt.processedAt}`}
-              style={[styles.item, { borderColor: palette.border }]}
-              testID={`sync-receipt-${receipt.operationId}`}
-            >
-              <StatusLabel
-                label={t(`workExecution.sync.outcomes.${receipt.outcome}`)}
-                tone={receipt.outcome === 'CORRECTION_REQUIRED' ? 'warning' : 'success'}
-                testID={`sync-receipt-outcome-${receipt.operationId}`}
-              />
-              <Text style={[styles.body, { color: palette.mutedText }]}>
-                {t('workExecution.sync.receiptAt', {
-                  time: new Date(receipt.processedAt).toLocaleString(i18n.language),
-                })}
-              </Text>
-            </View>
-          ))}
+          {visibleReceipts.map((record) => {
+            const receipt = record.response;
+            return (
+              <View
+                accessibilityRole="summary"
+                key={record.receiptHash}
+                style={[styles.item, { borderColor: palette.border }]}
+                testID={`sync-receipt-${record.receiptHash}`}
+              >
+                <StatusLabel
+                  label={t(`workExecution.sync.outcomes.${receipt.outcome}`)}
+                  tone={receipt.outcome === 'CORRECTION_REQUIRED' ? 'warning' : 'success'}
+                  testID={`sync-receipt-outcome-${receipt.operationId}`}
+                />
+                <Text style={[styles.body, { color: palette.mutedText }]}>
+                  {t('workExecution.sync.receiptAt', {
+                    time: new Date(receipt.processedAt).toLocaleString(i18n.language),
+                  })}
+                </Text>
+              </View>
+            );
+          })}
         </View>
+      ) : null}
+      {historyUnavailable ? (
+        <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="sync-recovery-history-error">
+          {t('field.more.actionFailed')}
+        </Text>
       ) : null}
       {empty ? (
         <Text style={[styles.body, { color: palette.mutedText }]} testID="sync-center-empty">

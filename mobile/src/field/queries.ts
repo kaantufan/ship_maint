@@ -5,14 +5,16 @@ import { canReadAssets, canReadInbox, canReadWork } from '@/runtime/fieldOperati
 
 function useFieldScope() {
   const { runtime, snapshot } = useMobileRuntime();
+  const fieldContext = runtime.field.context();
   return {
     runtime,
     snapshot,
-    fieldContext: runtime.field.context(),
+    fieldContext,
     companyId: snapshot.principal?.companyId ?? null,
     principalId: snapshot.principal?.principalId ?? null,
     facilityId: snapshot.activeFacility?.id ?? null,
     authzVersion: snapshot.principal?.authzVersion ?? null,
+    deviceId: fieldContext.deviceId,
     enabled: snapshot.phase === 'READY'
       && snapshot.online
       && Boolean(snapshot.principal)
@@ -50,9 +52,25 @@ export function useAssetDetail(assetId: string | null) {
 export function useInbox() {
   const scope = useFieldScope();
   return { ...scope, query: useQuery({
-    queryKey: ['mobile-field', 'inbox', scope.companyId, scope.principalId, scope.facilityId, scope.authzVersion],
+    queryKey: [
+      'mobile-field', 'inbox', scope.companyId, scope.principalId,
+      scope.facilityId, scope.authzVersion, scope.deviceId,
+    ],
     enabled: scope.enabled && canReadInbox(scope.fieldContext),
     queryFn: ({ signal }) => scope.runtime.field.inbox(50, signal),
+  }) };
+}
+
+export function useSyncRecoveryReceipts() {
+  const scope = useFieldScope();
+  return { ...scope, query: useQuery({
+    queryKey: [
+      'mobile-field', 'sync-recovery-receipts', scope.companyId, scope.principalId,
+      scope.facilityId, scope.authzVersion, scope.deviceId,
+    ],
+    enabled: ['READY', 'OFFLINE_READY'].includes(scope.snapshot.phase)
+      && Boolean(scope.companyId && scope.principalId && scope.facilityId && scope.authzVersion && scope.deviceId),
+    queryFn: () => scope.runtime.syncRecoveryReceipts(),
   }) };
 }
 

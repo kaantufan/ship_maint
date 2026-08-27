@@ -845,7 +845,6 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 userId: auth.user.id,
                 deviceId: auth.device.id,
                 status: { in: ['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'] },
-                availableAt: { lte: now() },
                 OR: [
                     { errorCode: null },
                     { errorCode: { not: 'MOBILE_OPERATION_OMITTED' } },
