@@ -119,6 +119,10 @@
       "title": "La copie locale peut être ancienne",
       "description": "Vous pouvez la consulter en attendant la reconnexion."
     },
+    "unavailable": {
+      "title": "Données temporairement indisponibles",
+      "description": "Cette vue n’a pas pu être vérifiée. Réessayez avant de vous y fier."
+    },
     "permissionDenied": {
       "title": "Accès indisponible",
       "description": "Votre rôle ou affectation de site n’autorise pas cette vue."

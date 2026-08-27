@@ -32,8 +32,13 @@ export type FieldProjectionScope = {
 };
 
 export type FieldProjectionResult<T> =
-  | { state: 'FRESH' | 'STALE'; data: T }
-  | { state: 'NONE' | 'FORBIDDEN'; data: null };
+  | { state: 'FRESH' | 'STALE'; data: T; cachedAt: string }
+  | { state: 'NONE' | 'FORBIDDEN'; data: null; cachedAt: null };
+
+export type FieldProjectionStorage = Readonly<{
+  database: SqlDatabase | null;
+  identity: unknown;
+}>;
 
 type ProjectionRow = {
   schema_version: number;
@@ -50,6 +55,7 @@ type ResolveInput = {
   kind: FieldProjectionKind;
   query: unknown;
   fetch?: () => Promise<unknown>;
+  isCurrent: (storageIdentity: unknown) => boolean;
 };
 
 const FIELD_PROJECTION_SCHEMA_VERSION = 1;
@@ -60,6 +66,15 @@ export class FieldProjectionSecurityError extends Error {
   constructor() {
     super('Field projection violated the local authorization allowlist');
     this.name = 'FieldProjectionSecurityError';
+  }
+}
+
+export class FieldProjectionAuthorizationChangedError extends Error {
+  readonly code = 'MOBILE_AUTHORIZATION_CHANGED';
+
+  constructor() {
+    super('Field projection authorization or vault identity changed');
+    this.name = 'FieldProjectionAuthorizationChangedError';
   }
 }
 
@@ -141,34 +156,108 @@ export class FieldProjectionCache {
   private readonly wallNow: () => number;
 
   constructor(private readonly dependencies: {
-    getDatabase: () => SqlDatabase | null;
+    captureStorage: () => FieldProjectionStorage;
     wallNow?: () => number;
+    beforePersistenceCheck?: () => Promise<void>;
   }) {
     this.wallNow = dependencies.wallNow ?? Date.now;
   }
 
   async resolve<T = unknown>(input: ResolveInput): Promise<FieldProjectionResult<T>> {
-    if (!input.authorized) return { state: 'FORBIDDEN', data: null };
-    if (input.mode === 'OFFLINE') return this.read<T>(input);
+    if (!input.authorized) return { state: 'FORBIDDEN', data: null, cachedAt: null };
+    const storage = this.dependencies.captureStorage();
+    this.assertCurrent(input, storage.identity);
+    if (input.mode === 'OFFLINE') {
+      await this.withCurrentMutation(storage.database, input, storage.identity, async (database) => {
+        await this.retireStaleAuthorityPartitions(database, input, storage.identity);
+      });
+      return this.read<T>(storage.database, storage.identity, input);
+    }
     if (!input.fetch) throw new TypeError('Online field projection requires a fetcher');
     try {
       const fetched = await input.fetch();
       const redacted = redactProjection(input.kind, fetched, input.scope.role);
-      await this.persist({ ...input, value: redacted });
-      return { state: 'FRESH', data: redacted as T };
+      await this.dependencies.beforePersistenceCheck?.();
+      this.assertCurrent(input, storage.identity);
+      const cachedAt = new Date(this.wallNow()).toISOString();
+      await this.withCurrentMutation(storage.database, input, storage.identity, async (database) => {
+        await this.retireStaleAuthorityPartitions(database, input, storage.identity);
+        await this.persist(database, storage.identity, { ...input, value: redacted, cachedAt });
+      });
+      this.assertCurrent(input, storage.identity);
+      return { state: 'FRESH', data: redacted as T, cachedAt };
     } catch (error) {
       if (!(error instanceof MobileTransportError)) throw error;
-      return this.read<T>(input);
+      this.assertCurrent(input, storage.identity);
+      await this.withCurrentMutation(storage.database, input, storage.identity, async (database) => {
+        await this.retireStaleAuthorityPartitions(database, input, storage.identity);
+      });
+      return this.read<T>(storage.database, storage.identity, input);
     }
   }
 
-  private async persist(input: ResolveInput & { value: unknown }): Promise<void> {
-    const database = this.dependencies.getDatabase();
+  private assertCurrent(input: ResolveInput, storageIdentity: unknown): void {
+    if (!input.isCurrent(storageIdentity)) throw new FieldProjectionAuthorizationChangedError();
+  }
+
+  private async withCurrentMutation(
+    database: SqlDatabase | null,
+    input: ResolveInput,
+    storageIdentity: unknown,
+    task: (transaction: SqlDatabase) => Promise<void>,
+  ): Promise<void> {
+    this.assertCurrent(input, storageIdentity);
     if (!database) return;
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      this.assertCurrent(input, storageIdentity);
+      await task(transaction);
+      this.assertCurrent(input, storageIdentity);
+    });
+    this.assertCurrent(input, storageIdentity);
+  }
+
+  private async retireStaleAuthorityPartitions(
+    database: SqlDatabase,
+    input: ResolveInput,
+    storageIdentity: unknown,
+  ): Promise<void> {
+    this.assertCurrent(input, storageIdentity);
+    const invalidatedAt = new Date(this.wallNow()).toISOString();
+    await database.runAsync(
+      `UPDATE field_projection_cache
+       SET invalidated_at=?,invalidation_reason=?
+       WHERE invalidated_at IS NULL AND (
+         company_id<>? OR principal_id<>? OR (
+           company_id=? AND principal_id=? AND (
+             authz_version<>? OR device_id<>? OR role<>?
+             OR (facility_id=? AND capability_fingerprint<>?)
+           )
+         )
+       )`,
+      invalidatedAt,
+      'FIELD_PROJECTION_AUTHORITY_RETIRED',
+      input.scope.companyId,
+      input.scope.principalId,
+      input.scope.companyId,
+      input.scope.principalId,
+      input.scope.authzVersion,
+      input.scope.deviceId,
+      input.scope.role,
+      input.scope.facilityId,
+      canonicalFieldCapabilityFingerprint(input.scope),
+    );
+    this.assertCurrent(input, storageIdentity);
+  }
+
+  private async persist(
+    database: SqlDatabase,
+    storageIdentity: unknown,
+    input: ResolveInput & { value: unknown; cachedAt: string },
+  ): Promise<void> {
     const queryHash = canonicalFieldQueryHash(input.query);
     const payloadJson = canonicalJson(input.value);
     const payloadHash = utf8Sha256(payloadJson);
-    const cachedAt = new Date(this.wallNow()).toISOString();
+    this.assertCurrent(input, storageIdentity);
     await database.runAsync(
       `INSERT INTO field_projection_cache(
          company_id,principal_id,authz_version,facility_id,device_id,role,
@@ -185,13 +274,20 @@ export class FieldProjectionCache {
       FIELD_PROJECTION_SCHEMA_VERSION,
       payloadJson,
       payloadHash,
-      cachedAt,
+      input.cachedAt,
     );
+    this.assertCurrent(input, storageIdentity);
   }
 
-  private async read<T>(input: ResolveInput): Promise<FieldProjectionResult<T>> {
-    const database = this.dependencies.getDatabase();
-    if (!database) return { state: 'NONE', data: null };
+  private async read<T>(
+    database: SqlDatabase | null,
+    storageIdentity: unknown,
+    input: ResolveInput,
+  ): Promise<FieldProjectionResult<T>> {
+    if (!database) {
+      this.assertCurrent(input, storageIdentity);
+      return { state: 'NONE', data: null, cachedAt: null };
+    }
     const queryHash = canonicalFieldQueryHash(input.query);
     const row = await database.getFirstAsync<ProjectionRow>(
       `SELECT schema_version,payload_json,payload_hash,cached_at,invalidated_at
@@ -200,27 +296,37 @@ export class FieldProjectionCache {
          AND device_id=? AND role=? AND capability_fingerprint=? AND projection_kind=? AND query_hash=?`,
       ...scopeParameters(input.scope, input.kind, queryHash),
     );
-    if (!row || row.invalidated_at) return { state: 'NONE', data: null };
+    if (!row || row.invalidated_at) {
+      this.assertCurrent(input, storageIdentity);
+      return { state: 'NONE', data: null, cachedAt: null };
+    }
+    let parsed: unknown;
     try {
       if (row.schema_version !== FIELD_PROJECTION_SCHEMA_VERSION
         || !Number.isFinite(Date.parse(row.cached_at))
         || utf8Sha256(row.payload_json) !== row.payload_hash) {
         throw new Error('FIELD_PROJECTION_INTEGRITY_INVALID');
       }
-      const parsed = redactProjection(input.kind, JSON.parse(row.payload_json), input.scope.role);
+      parsed = redactProjection(input.kind, JSON.parse(row.payload_json), input.scope.role);
       if (canonicalJson(parsed) !== row.payload_json) throw new Error('FIELD_PROJECTION_REDACTION_INVALID');
-      return { state: 'STALE', data: parsed as T };
     } catch {
-      await database.runAsync(
-        `UPDATE field_projection_cache SET invalidated_at=?,invalidation_reason=?
-         WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?
-           AND device_id=? AND role=? AND capability_fingerprint=? AND projection_kind=? AND query_hash=?
-           AND invalidated_at IS NULL`,
-        new Date(this.wallNow()).toISOString(),
-        'FIELD_PROJECTION_CACHE_INVALID',
-        ...scopeParameters(input.scope, input.kind, queryHash),
-      );
-      return { state: 'NONE', data: null };
+      await this.withCurrentMutation(database, input, storageIdentity, async (transaction) => {
+        this.assertCurrent(input, storageIdentity);
+        await transaction.runAsync(
+          `UPDATE field_projection_cache SET invalidated_at=?,invalidation_reason=?
+           WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?
+             AND device_id=? AND role=? AND capability_fingerprint=? AND projection_kind=? AND query_hash=?
+             AND invalidated_at IS NULL`,
+          new Date(this.wallNow()).toISOString(),
+          'FIELD_PROJECTION_CACHE_INVALID',
+          ...scopeParameters(input.scope, input.kind, queryHash),
+        );
+        this.assertCurrent(input, storageIdentity);
+      });
+      this.assertCurrent(input, storageIdentity);
+      return { state: 'NONE', data: null, cachedAt: null };
     }
+    this.assertCurrent(input, storageIdentity);
+    return { state: 'STALE', data: parsed as T, cachedAt: row.cached_at };
   }
 }

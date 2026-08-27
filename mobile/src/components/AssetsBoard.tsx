@@ -45,7 +45,7 @@ export function AssetsBoard() {
         <Action label={t('actions.back')} onPress={() => router.replace('/(tabs)/assets')} testID="asset-back" />
         <FieldProjectionState
           empty={false}
-          error={detail.query.isError}
+          error={detail.query.error}
           onRetry={() => void detail.query.refetch()}
           pending={detail.query.isPending}
           state={detail.query.data?.state}
@@ -111,7 +111,7 @@ export function AssetsBoard() {
       }} testID="contextual-qr-action" /> : null}
       <FieldProjectionState
         empty={records.length === 0}
-        error={assets.query.isError}
+        error={assets.query.error}
         onRetry={() => void assets.query.refetch()}
         pending={assets.query.isPending}
         state={assets.query.data?.state}

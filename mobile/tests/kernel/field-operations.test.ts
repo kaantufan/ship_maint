@@ -10,7 +10,10 @@ import {
   MobileFieldRuntimeError,
   type MobileFieldContext,
 } from '@/runtime/fieldOperations';
+import { VAULT_MIGRATIONS } from '@/db/migrations';
+import type { SqlDatabase } from '@/db/types';
 import { MobilePushPlatform } from '@neryth/shared/mobile';
+import { DatabaseSync } from 'node:sqlite';
 
 const facilityId = '00000000-0000-4000-8000-000000000003';
 const accountRevision = 'a'.repeat(64);
@@ -224,6 +227,38 @@ test('rejects an in-flight result when authorization changes', async () => {
   context = { ...context, principal: { ...context.principal!, authzVersion: 8 } };
   resolve({ assets: [] });
   await expect(result).rejects.toEqual(expect.objectContaining({ code: 'MOBILE_AUTHORIZATION_CHANGED' }));
+});
+
+test('normalizes asset search before both transport and projection partitioning', async () => {
+  let context = baseContext();
+  const connection = new DatabaseSync(':memory:');
+  for (const statement of VAULT_MIGRATIONS.find(({ id }) => id === 14)!.statements) connection.exec(statement);
+  const database: SqlDatabase = {
+    execAsync: async (sql) => { connection.exec(sql); },
+    runAsync: async (sql, ...params) => {
+      const result = connection.prepare(sql).run(...params);
+      return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
+    },
+    getFirstAsync: async <T,>(sql: string, ...params: any[]) =>
+      (connection.prepare(sql).get(...params) ?? null) as T | null,
+    getAllAsync: async <T,>(sql: string, ...params: any[]) => connection.prepare(sql).all(...params) as T[],
+    withExclusiveTransactionAsync: async (task) => task(database),
+    closeAsync: async () => { connection.close(); },
+  };
+  const api = { searchAssets: jest.fn(async () => ({ assets: [] })) };
+  const runtime = new MobileFieldOperationsRuntime({
+    getApi: () => api as never,
+    getContext: () => context,
+    captureProjectionStorage: () => ({ database, identity: database }),
+    isProjectionStorageCurrent: (identity) => identity === database,
+  });
+
+  await expect(runtime.searchAssetsProjection(' pump ', 20)).resolves.toEqual(expect.objectContaining({ state: 'FRESH' }));
+  expect(api.searchAssets).toHaveBeenCalledWith(facilityId, 'pump', 20, undefined);
+  context = { ...context, online: false, phase: 'OFFLINE_READY' };
+  await expect(runtime.searchAssetsProjection('pump', 20)).resolves.toEqual(expect.objectContaining({ state: 'STALE' }));
+  expect(connection.prepare('SELECT count(*) AS count FROM field_projection_cache').get()).toEqual({ count: 1 });
+  await database.closeAsync();
 });
 
 test('never labels an offline online-only request as queued', async () => {

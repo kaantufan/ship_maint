@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 
-export type FieldState = 'loading' | 'empty' | 'offlineNoCache' | 'stale' | 'permissionDenied' | 'queued' | 'conflict' | 'rejected' | 'recovered';
+export type FieldState = 'loading' | 'empty' | 'offlineNoCache' | 'stale' | 'unavailable' | 'permissionDenied' | 'queued' | 'conflict' | 'rejected' | 'recovered';
 
 export function FieldStatePanel({ state, onRetry, testID }: {
   state: FieldState;

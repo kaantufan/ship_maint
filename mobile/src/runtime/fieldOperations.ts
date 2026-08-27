@@ -16,13 +16,13 @@ import type {
 
 import type { MobileApiClient } from '@/api/client';
 import { MobileTransportError } from '@/api/client';
-import type { SqlDatabase } from '@/db/types';
 import {
   FieldProjectionCache,
   fieldAuthorizationFingerprint,
   type FieldProjectionKind,
   type FieldProjectionResult,
   type FieldProjectionScope,
+  type FieldProjectionStorage,
 } from '@/field/projectionCache';
 
 export const MOBILE_FIELD_CAPABILITIES = {
@@ -135,11 +135,13 @@ export class MobileFieldOperationsRuntime {
   constructor(private readonly dependencies: {
     getApi: () => MobileApiClient | null;
     getContext: () => MobileFieldContext;
-    getDatabase?: () => SqlDatabase | null;
+    captureProjectionStorage?: () => FieldProjectionStorage;
+    isProjectionStorageCurrent?: (identity: unknown) => boolean;
     wallNow?: () => number;
   }) {
     this.projectionCache = new FieldProjectionCache({
-      getDatabase: dependencies.getDatabase ?? (() => null),
+      captureStorage: dependencies.captureProjectionStorage
+        ?? (() => ({ database: null, identity: null })),
       ...(dependencies.wallNow ? { wallNow: dependencies.wallNow } : {}),
     });
   }
@@ -194,7 +196,7 @@ export class MobileFieldOperationsRuntime {
           companyId: '', principalId: '', authzVersion: 0, facilityId: '', deviceId: '',
           role: 'VIEWER', capabilities: {},
         },
-        kind: input.kind, query: input.query,
+        kind: input.kind, query: input.query, isCurrent: () => false,
       });
     }
     const captured = fingerprint(context);
@@ -204,6 +206,8 @@ export class MobileFieldOperationsRuntime {
       scope,
       kind: input.kind,
       query: input.query,
+      isCurrent: (identity) => fingerprint(this.dependencies.getContext()) === captured
+        && (this.dependencies.isProjectionStorageCurrent?.(identity) ?? identity === null),
       fetch: async () => {
         const api = this.dependencies.getApi();
         if (!api) throw new MobileTransportError();
@@ -227,9 +231,10 @@ export class MobileFieldOperationsRuntime {
   }
 
   searchAssetsProjection(search = '', limit = 20, signal?: AbortSignal) {
+    const normalizedSearch = search.trim();
     return this.projection<{ assets: MobileAssetSummary[] }>({
-      kind: 'ASSETS', query: { limit, search }, authorized: canReadAssets,
-      fetch: (api, context) => api.searchAssets(context.facility!.id, search, limit, signal),
+      kind: 'ASSETS', query: { limit, search: normalizedSearch }, authorized: canReadAssets,
+      fetch: (api, context) => api.searchAssets(context.facility!.id, normalizedSearch, limit, signal),
     });
   }
 
@@ -269,7 +274,7 @@ export class MobileFieldOperationsRuntime {
 
   async searchAssets(search = '', limit = 20, signal?: AbortSignal) {
     const { api, context, fingerprint: captured } = this.requireOnline(canReadAssets);
-    return this.coherent(captured, api.searchAssets(context.facility!.id, search, limit, signal));
+    return this.coherent(captured, api.searchAssets(context.facility!.id, search.trim(), limit, signal));
   }
 
   async getAsset(assetId: string, signal?: AbortSignal) {

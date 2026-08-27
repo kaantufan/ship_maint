@@ -40,14 +40,15 @@ export function useRequests() {
 
 export function useAssets(search: string) {
   const scope = useFieldScope();
-  const queryHash = canonicalFieldQueryHash({ limit: 50, search });
+  const normalizedSearch = search.trim();
+  const queryHash = canonicalFieldQueryHash({ limit: 50, search: normalizedSearch });
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'assets', scope.companyId, scope.principalId, scope.facilityId,
       scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.enabled,
-    queryFn: ({ signal }) => scope.runtime.field.searchAssetsProjection(search, 50, signal),
+    queryFn: ({ signal }) => scope.runtime.field.searchAssetsProjection(normalizedSearch, 50, signal),
   }) };
 }
 

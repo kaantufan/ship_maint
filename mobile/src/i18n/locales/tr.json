@@ -119,6 +119,10 @@
       "title": "Yerel kopya eski olabilir",
       "description": "Uygulama yeniden bağlanmayı beklerken inceleyebilirsin."
     },
+    "unavailable": {
+      "title": "Veriler geçici olarak kullanılamıyor",
+      "description": "Bu görünüm doğrulanamadı. Buna güvenmeden önce yeniden dene."
+    },
     "permissionDenied": {
       "title": "Erişim kullanılamıyor",
       "description": "Rolün veya tesis ataman bu görünüme izin vermiyor."

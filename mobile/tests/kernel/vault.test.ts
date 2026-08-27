@@ -2,6 +2,7 @@ import { migrateVault, VAULT_MIGRATIONS } from '@/db/migrations';
 import { expoSqlDatabaseOpener, openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
 import type { SqlDatabase } from '@/db/types';
 import { openDatabaseAsync } from 'expo-sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
 function deferred() {
   let resolve!: () => void;
@@ -649,8 +650,59 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('projection_kind TEXT NOT NULL');
     expect(sql).toContain('query_hash TEXT NOT NULL');
     expect(sql).toContain('payload_hash TEXT NOT NULL');
+    expect(sql).toMatch(/capability_fingerprint TEXT NOT NULL CHECK \(length\(capability_fingerprint\)=64 AND capability_fingerprint NOT GLOB '\*\[\^0-9a-f\]\*'\)/);
+    expect(sql).toMatch(/query_hash TEXT NOT NULL CHECK \(length\(query_hash\)=64 AND query_hash NOT GLOB '\*\[\^0-9a-f\]\*'\)/);
+    expect(sql).toMatch(/payload_hash TEXT NOT NULL CHECK \(length\(payload_hash\)=64 AND payload_hash NOT GLOB '\*\[\^0-9a-f\]\*'\)/);
+    expect(sql).toMatch(/length\(payload_json\) BETWEEN 2 AND \d+/);
+    expect(sql).toContain("length(cached_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',cached_at)=cached_at");
+    expect(sql).toContain("length(invalidated_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',invalidated_at)=invalidated_at");
+    expect(sql).toContain('(invalidated_at IS NULL AND invalidation_reason IS NULL)');
+    expect(sql).toContain('(invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)');
     expect(sql).toContain('field_projection_cache_monotonic_invalidation_guard');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
+  });
+
+  it('enforces migration 14 hash, payload bound, and invalidation-pair constraints in real SQLite', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 14)!;
+    const insert = (overrides: Partial<Record<'capability' | 'query' | 'payload' | 'payloadHash' | 'cachedAt' | 'invalidatedAt' | 'reason', string | null>> = {}) => {
+      const database = new DatabaseSync(':memory:');
+      for (const statement of migration.statements) database.exec(statement);
+      try {
+        database.prepare(`INSERT INTO field_projection_cache(
+          company_id,principal_id,authz_version,facility_id,device_id,role,
+          capability_fingerprint,projection_kind,query_hash,schema_version,
+          payload_json,payload_hash,cached_at,invalidated_at,invalidation_reason
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          '00000000-0000-4000-8000-000000000001',
+          '00000000-0000-4000-8000-000000000002',
+          7,
+          '00000000-0000-4000-8000-000000000003',
+          '00000000-0000-4000-8000-000000000004',
+          'TECHNICIAN',
+          overrides.capability ?? 'a'.repeat(64),
+          'ASSETS',
+          overrides.query ?? 'b'.repeat(64),
+          1,
+          overrides.payload ?? '{}',
+          overrides.payloadHash ?? 'c'.repeat(64),
+          overrides.cachedAt ?? '2026-08-27T12:00:00.000Z',
+          overrides.invalidatedAt ?? null,
+          overrides.reason ?? null,
+        );
+      } finally {
+        database.close();
+      }
+    };
+
+    expect(() => insert()).not.toThrow();
+    expect(() => insert({ capability: 'A'.repeat(64) })).toThrow();
+    expect(() => insert({ query: 'b'.repeat(63) })).toThrow();
+    expect(() => insert({ payloadHash: `${'c'.repeat(63)}g` })).toThrow();
+    expect(() => insert({ payload: JSON.stringify({ value: 'x'.repeat(2_000_000) }) })).toThrow();
+    expect(() => insert({ cachedAt: 'not-an-iso-timestamp' })).toThrow();
+    expect(() => insert({ invalidatedAt: '2026-08-27T12:01:00.000Z' })).toThrow();
+    expect(() => insert({ invalidatedAt: 'not-an-iso-timestamp', reason: 'FIELD_PROJECTION_CACHE_INVALID' })).toThrow();
+    expect(() => insert({ reason: 'FIELD_PROJECTION_CACHE_INVALID' })).toThrow();
   });
 
   it('blocks a downgrade when a future migration journal exists', async () => {

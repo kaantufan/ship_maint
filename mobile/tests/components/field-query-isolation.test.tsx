@@ -95,7 +95,8 @@ const transport = {
 const field = new MobileFieldOperationsRuntime({
   getApi: () => transport as never,
   getContext: () => context,
-  getDatabase: () => projectionDatabase,
+  captureProjectionStorage: () => ({ database: projectionDatabase, identity: projectionDatabase }),
+  isProjectionStorageCurrent: (identity) => identity === projectionDatabase,
 });
 
 const mockRuntime = {
@@ -351,8 +352,29 @@ test('VIEWER can read only the own-request projection without a request composer
 });
 
 test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as const)(
-  'shows the request composer to non-VIEWER role %s',
+  'shows own request tracking and the composer to non-VIEWER role %s alongside permitted work',
   async (role) => {
+    transport.listRequests.mockResolvedValueOnce({ requests: [{
+      id: '00000000-0000-4000-8000-000000000030',
+      title: `Own ${role} request`,
+      description: 'Aft seal',
+      priority: 'MEDIUM',
+      status: 'OPEN',
+      assetId: null,
+      assetName: null,
+      version: 1,
+      createdAt: '2026-08-26T12:00:00.000Z',
+      updatedAt: '2026-08-26T12:00:00.000Z',
+    }] });
+    transport.inbox.mockResolvedValueOnce({ items: role === 'REQUESTER' ? [] : [{
+      kind: 'WORK_ORDER',
+      recordId: '00000000-0000-4000-8000-000000000031',
+      title: `${role} permitted work`,
+      state: 'OPEN',
+      priority: 'HIGH',
+      updatedAt: '2026-08-26T12:00:00.000Z',
+      allowedActions: ['OPEN'],
+    }] } as never);
     scoped('A', PRINCIPAL_A, 7, role);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = render(
@@ -361,6 +383,12 @@ test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as cons
       </QueryClientProvider>,
     );
     expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+    await waitFor(() => expect(view.getByText(`Own ${role} request`)).toBeOnTheScreen());
+    if (role === 'REQUESTER') {
+      expect(view.queryByText(`${role} permitted work`)).toBeNull();
+    } else {
+      await waitFor(() => expect(view.getByText(`${role} permitted work`)).toBeOnTheScreen());
+    }
     await client.cancelQueries();
     view.unmount();
     client.clear();

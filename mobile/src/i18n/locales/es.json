@@ -119,6 +119,10 @@
       "title": "La copia local puede estar desactualizada",
       "description": "Puedes revisarla mientras la app espera conexión."
     },
+    "unavailable": {
+      "title": "Datos no disponibles temporalmente",
+      "description": "No se pudo verificar esta vista. Inténtalo de nuevo antes de confiar en ella."
+    },
     "permissionDenied": {
       "title": "Acceso no disponible",
       "description": "Tu rol o instalación no permite esta vista."

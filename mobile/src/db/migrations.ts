@@ -886,15 +886,19 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
         facility_id TEXT NOT NULL,
         device_id TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('SUPER_ADMIN','ADMIN','MANAGER','TECHNICIAN','VIEWER','REQUESTER')),
-        capability_fingerprint TEXT NOT NULL,
+        capability_fingerprint TEXT NOT NULL CHECK (length(capability_fingerprint)=64 AND capability_fingerprint NOT GLOB '*[^0-9a-f]*'),
         projection_kind TEXT NOT NULL CHECK (projection_kind IN ('REQUESTS','REQUEST_DETAIL','ASSETS','ASSET_DETAIL','INBOX')),
-        query_hash TEXT NOT NULL,
+        query_hash TEXT NOT NULL CHECK (length(query_hash)=64 AND query_hash NOT GLOB '*[^0-9a-f]*'),
         schema_version INTEGER NOT NULL CHECK (schema_version = 1),
-        payload_json TEXT NOT NULL CHECK (json_valid(payload_json) = 1),
-        payload_hash TEXT NOT NULL,
-        cached_at TEXT NOT NULL,
-        invalidated_at TEXT,
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json) = 1 AND length(payload_json) BETWEEN 2 AND 2000000),
+        payload_hash TEXT NOT NULL CHECK (length(payload_hash)=64 AND payload_hash NOT GLOB '*[^0-9a-f]*'),
+        cached_at TEXT NOT NULL CHECK (length(cached_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',cached_at)=cached_at),
+        invalidated_at TEXT CHECK (invalidated_at IS NULL OR (length(invalidated_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',invalidated_at)=invalidated_at)),
         invalidation_reason TEXT,
+        CHECK (
+          (invalidated_at IS NULL AND invalidation_reason IS NULL)
+          OR (invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)
+        ),
         PRIMARY KEY (
           company_id,principal_id,authz_version,facility_id,device_id,role,
           capability_fingerprint,projection_kind,query_hash

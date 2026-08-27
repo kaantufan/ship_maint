@@ -103,7 +103,7 @@ export function WorkBoard() {
         {params.kind === 'REQUEST'
           ? <FieldProjectionState
               empty={false}
-              error={requestDetail.query.isError}
+              error={requestDetail.query.error}
               onRetry={() => void requestDetail.query.refetch()}
               pending={requestDetail.query.isPending}
               state={requestDetail.query.data?.state}
@@ -120,21 +120,24 @@ export function WorkBoard() {
       </View>
     );
   }
+  const requestRecords = requests.query.data?.data?.requests ?? [];
+  const requestTracking = (
+    <FieldProjectionState
+      empty={requestRecords.length === 0}
+      error={requests.query.error}
+      onRetry={() => void requests.query.refetch()}
+      pending={requests.query.isPending}
+      state={requests.query.data?.state}
+      testID="requests"
+    >
+      {requestRecords.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: request.id, kind: 'REQUEST' } })} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
+    </FieldProjectionState>
+  );
   if (requestOnly) {
-    const records = requests.query.data?.data?.requests ?? [];
     return (
       <View style={styles.stack}>
         {requester ? <RequestComposer /> : null}
-        <FieldProjectionState
-          empty={records.length === 0}
-          error={requests.query.isError}
-          onRetry={() => void requests.query.refetch()}
-          pending={requests.query.isPending}
-          state={requests.query.data?.state}
-          testID="requests"
-        >
-          {records.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: request.id, kind: 'REQUEST' } })} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
-        </FieldProjectionState>
+        {requestTracking}
       </View>
     );
   }
@@ -142,6 +145,7 @@ export function WorkBoard() {
     return (
       <View style={styles.stack}>
         <RequestComposer />
+        {requestTracking}
         <FieldStatePanel state="permissionDenied" testID="work-denied" />
       </View>
     );
@@ -150,6 +154,7 @@ export function WorkBoard() {
   return (
     <View style={styles.stack}>
       <RequestComposer />
+      {requestTracking}
       {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data ? (
         <FieldRecordCard detail={t('field.work.operationalSummary', {
           approvals: operational.query.data.pendingApprovals,
@@ -159,7 +164,7 @@ export function WorkBoard() {
       ) : null}
       <FieldProjectionState
         empty={records.length === 0}
-        error={inbox.query.isError}
+        error={inbox.query.error}
         onRetry={() => void inbox.query.refetch()}
         pending={inbox.query.isPending}
         state={inbox.query.data?.state}

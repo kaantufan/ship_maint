@@ -589,7 +589,17 @@ export class ProductionMobileRuntime {
     this.field = new MobileFieldOperationsRuntime({
       getApi: () => this.api,
       getContext: () => this.fieldContext(),
-      getDatabase: () => this.vault?.database ?? null,
+      captureProjectionStorage: () => {
+        const vault = this.vault;
+        return { database: vault?.database ?? null, identity: vault };
+      },
+      isProjectionStorageCurrent: (identity) => {
+        const vault = this.vault;
+        const principal = this.fieldContext().principal;
+        return identity === vault && vault !== null && principal !== null
+          && vault.scope.companyId === principal.companyId
+          && vault.scope.principalId === principal.principalId;
+      },
       wallNow: this.wallNow,
     });
   }

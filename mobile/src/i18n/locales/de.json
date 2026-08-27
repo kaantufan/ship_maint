@@ -119,6 +119,10 @@
       "title": "Lokale Kopie kann veraltet sein",
       "description": "Sie kann geprüft werden, während die App auf Verbindung wartet."
     },
+    "unavailable": {
+      "title": "Daten vorübergehend nicht verfügbar",
+      "description": "Diese Ansicht konnte nicht verifiziert werden. Versuchen Sie es erneut, bevor Sie sich darauf verlassen."
+    },
     "permissionDenied": {
       "title": "Zugriff nicht verfügbar",
       "description": "Rolle oder Standortzuweisung erlaubt diese Ansicht nicht."

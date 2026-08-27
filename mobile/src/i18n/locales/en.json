@@ -119,6 +119,10 @@
       "title": "Local copy may be stale",
       "description": "You can review it while the app waits to reconnect."
     },
+    "unavailable": {
+      "title": "Data temporarily unavailable",
+      "description": "This view could not be verified. Try again before relying on it."
+    },
     "permissionDenied": {
       "title": "Access not available",
       "description": "Your role or facility assignment does not allow this view."

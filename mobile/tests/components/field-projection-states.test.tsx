@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
+import { MobileApiError, MobileProtocolError } from '@/api/client';
 import { FieldProjectionState } from '@/components/FieldProjectionState';
 import '@/i18n';
 
@@ -35,4 +36,20 @@ test('distinguishes a fresh empty projection from offline NONE', () => {
   );
   expect(view.getByTestId('requests-projection-empty')).toBeOnTheScreen();
   expect(view.queryByTestId('requests-projection-offline-no-cache')).toBeNull();
+});
+
+test.each([
+  [new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in required', null), 'permission-denied'],
+  [new MobileApiError(403, 'FORBIDDEN', 'Forbidden', null), 'permission-denied'],
+  [new MobileProtocolError(), 'unavailable'],
+  [new Error('schema rejected'), 'unavailable'],
+] as const)('renders a truthful no-cache failure for %s', (error, suffix) => {
+  const view = render(
+    <FieldProjectionState empty={false} error={error} state={undefined} testID="field-projection">
+      <Text>Must not render</Text>
+    </FieldProjectionState>,
+  );
+  expect(view.getByTestId(`field-projection-${suffix}`)).toBeOnTheScreen();
+  expect(view.queryByTestId('field-projection-error')).toBeNull();
+  expect(view.queryByText('Must not render')).toBeNull();
 });

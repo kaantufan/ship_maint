@@ -119,6 +119,10 @@
       "title": "A cópia local pode estar desatualizada",
       "description": "Você pode revisá-la enquanto o app aguarda conexão."
     },
+    "unavailable": {
+      "title": "Dados temporariamente indisponíveis",
+      "description": "Não foi possível verificar esta tela. Tente novamente antes de confiar nela."
+    },
     "permissionDenied": {
       "title": "Acesso indisponível",
       "description": "Seu papel ou instalação não permite esta visualização."

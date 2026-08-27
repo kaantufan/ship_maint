@@ -119,6 +119,10 @@
       "title": "本地副本可能过期",
       "description": "等待重新连接时仍可查看。"
     },
+    "unavailable": {
+      "title": "数据暂时不可用",
+      "description": "无法验证此视图。请重试后再依赖其中的数据。"
+    },
     "permissionDenied": {
       "title": "无法访问",
       "description": "你的角色或设施分配不允许此视图。"

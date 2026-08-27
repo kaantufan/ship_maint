@@ -102,6 +102,16 @@ test('ships accessible labels and test IDs on foundation controls', () => {
   assert.match(sourceFiles, /accessibilityRole=/);
 });
 
+test('field projection failures never mislabel no-cache auth or protocol errors as stale data', () => {
+  const panel = fs.readFileSync(path.join(mobileRoot, 'src/components/FieldStatePanel.tsx'), 'utf8');
+  const projection = fs.readFileSync(path.join(mobileRoot, 'src/components/FieldProjectionState.tsx'), 'utf8');
+  assert.match(panel, /'unavailable'/);
+  assert.match(projection, /MobileApiError/);
+  assert.match(projection, /\[401, 403\]\.includes\(error\.status\)/);
+  assert.match(projection, /state="unavailable"/);
+  assert.doesNotMatch(projection, /error[\s\S]{0,200}state="stale"/);
+});
+
 test('scopes every field query cache key and device-bound recovery projection to exact authority', () => {
   const source = fs.readFileSync(path.join(mobileRoot, 'src/field/queries.ts'), 'utf8');
   const queryKeys = [...source.matchAll(/queryKey:\s*\[([\s\S]*?)\],/g)].map((match) => match[1]);

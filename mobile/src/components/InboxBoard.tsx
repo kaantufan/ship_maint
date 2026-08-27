@@ -24,7 +24,7 @@ export function InboxBoard() {
   return (
     <FieldProjectionState
       empty={items.length === 0}
-      error={inbox.query.isError}
+      error={inbox.query.error}
       onRetry={() => void inbox.query.refetch()}
       pending={inbox.query.isPending}
       state={inbox.query.data?.state}
