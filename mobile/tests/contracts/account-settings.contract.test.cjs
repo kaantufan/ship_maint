@@ -49,11 +49,14 @@ test('settings UI binds durable theme and motion preferences to accessible radio
 
 test('privacy recovery state is never presented as no deletion request', () => {
   const source = read('src/components/PrivacyStatusCard.tsx');
+  const runtimeTypes = read('src/runtime/types.ts');
   assert.match(source, /STATUS_RECOVERY_REQUIRED/);
+  assert.match(source, /status\.receiptSource === 'DURABLE'/);
   assert.match(source, /stale/);
   assert.match(source, /deletionRequestId/);
   assert.match(source, /deletionRequestStatus/);
   assert.match(source, /requestedAt/);
   assert.match(source, /lastVerified/);
   assert.match(source, /requestState === 'RETRYABLE_ERROR'/);
+  assert.match(runtimeTypes, /receiptSource:\s*'EPHEMERAL'\s*\|\s*'DURABLE'/);
 });

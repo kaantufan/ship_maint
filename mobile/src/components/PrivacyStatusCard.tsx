@@ -32,6 +32,7 @@ const READY_STATUS_COPY: Readonly<Record<
 
 function privacyCopy(status: MobilePrivacyStatusSession | null): PrivacyCopy {
   const hasVerifiedRecoveryReceipt = status?.requestState === 'STATUS_RECOVERY_REQUIRED'
+    && status.receiptSource === 'DURABLE'
     && status.stale === true
     && Boolean(
       status.deletionRequestId
@@ -104,10 +105,11 @@ export function PrivacyStatusCard({
   const recoveryRequired = status?.requestState === 'STATUS_RECOVERY_REQUIRED';
   const retryable = !status || status.requestState === 'RETRYABLE_ERROR' || recoveryRequired;
   const expiry = status ? formatExpiry(status.expiresAt, i18n.resolvedLanguage ?? i18n.language) : null;
-  const lastVerified = status?.lastVerifiedAt
+  const showReceiptMetadata = status?.requestState === 'READY' || status?.receiptSource === 'DURABLE';
+  const lastVerified = showReceiptMetadata && status?.lastVerifiedAt
     ? formatExpiry(status.lastVerifiedAt, i18n.resolvedLanguage ?? i18n.language)
     : null;
-  const requestedAt = status?.requestedAt
+  const requestedAt = showReceiptMetadata && status?.requestedAt
     ? formatExpiry(status.requestedAt, i18n.resolvedLanguage ?? i18n.language)
     : null;
 

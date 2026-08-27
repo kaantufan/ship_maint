@@ -78,6 +78,7 @@ export const MOBILE_LOGOUT_BLOCKING_PHASES = [
 
 export type MobilePrivacyStatusSession = {
   access: 'PRIVACY_STATUS_ONLY';
+  receiptSource: 'EPHEMERAL' | 'DURABLE';
   expiresAt: string;
   requestState: 'LOADING' | 'READY' | 'RETRYABLE_ERROR' | 'STATUS_RECOVERY_REQUIRED';
   deletionRequestStatus: MobileDeletionRequestStatusValue | null;

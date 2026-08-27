@@ -892,6 +892,11 @@ export class ProductionMobileRuntime {
     const online = this.snapshot.online;
     const lastStatus = this.snapshot.privacyStatus;
     const durableBinding = this.privacyStatusDurableBinding;
+    const durableStatus = lastStatus?.receiptSource === 'DURABLE'
+      && Boolean(lastStatus.deletionRequestId)
+      && lastStatus.deletionRequestId === durableBinding?.deletionRequestId
+      ? lastStatus
+      : null;
     this.fenceWriteRuntime();
     if (durableBinding) {
       void this.deletionReceiptStore.clearCredential({
@@ -901,11 +906,11 @@ export class ProductionMobileRuntime {
     }
     this.publish({
       ...INITIAL_SNAPSHOT,
-      phase: lastStatus?.deletionRequestId ? 'PRIVACY_STATUS_ONLY' : 'SIGNED_OUT',
+      phase: durableStatus ? 'PRIVACY_STATUS_ONLY' : 'SIGNED_OUT',
       online,
       writeAuthority: 'FROZEN',
-      privacyStatus: lastStatus?.deletionRequestId ? {
-        ...lastStatus,
+      privacyStatus: durableStatus ? {
+        ...durableStatus,
         expiresAt: new Date(this.wallNow()).toISOString(),
         requestState: 'STATUS_RECOVERY_REQUIRED',
         stale: true,
@@ -947,6 +952,7 @@ export class ProductionMobileRuntime {
       writeAuthority: 'FROZEN',
       privacyStatus: {
         access: 'PRIVACY_STATUS_ONLY',
+        receiptSource: 'DURABLE',
         expiresAt: credential?.expiresAt ?? new Date(nowWall).toISOString(),
         requestState: effectiveState,
         deletionRequestStatus: receipt.deletionRequest.status,
@@ -975,6 +981,7 @@ export class ProductionMobileRuntime {
       writeAuthority: 'FROZEN',
       privacyStatus: {
         access: 'PRIVACY_STATUS_ONLY',
+        receiptSource: 'EPHEMERAL',
         expiresAt: new Date(this.wallNow()).toISOString(),
         requestState: 'STATUS_RECOVERY_REQUIRED',
         deletionRequestStatus: null,
@@ -1044,7 +1051,11 @@ export class ProductionMobileRuntime {
     const controller = new AbortController();
     this.privacyStatusAbortController = controller;
     this.publish({
-      privacyStatus: { ...statusSession, requestState: 'LOADING' },
+      privacyStatus: {
+        ...statusSession,
+        receiptSource: durableBinding ? 'DURABLE' : 'EPHEMERAL',
+        requestState: 'LOADING',
+      },
       errorCode: null,
     });
     const operation = this.loadPrivacyStatus({
@@ -1155,6 +1166,7 @@ export class ProductionMobileRuntime {
         this.publish({
           privacyStatus: {
             ...input.statusSession,
+            receiptSource: 'EPHEMERAL',
             requestState: 'READY',
             deletionRequestStatus: response.deletionRequest?.status ?? null,
             deletionRequestId: response.deletionRequest?.deletionRequestId ?? null,
@@ -1174,12 +1186,30 @@ export class ProductionMobileRuntime {
       if (!isCurrent()) return;
       if (durable.state !== 'READY' || durable.authority.kind !== 'RECEIPT'
         || durable.authority.deletionRequest.deletionRequestId
-          !== input.durableBinding.deletionRequestId
-        || response.deletionRequest?.deletionRequestId
           !== input.durableBinding.deletionRequestId) {
+        this.clearPrivacyStatusCredentials();
+        this.publish({
+          privacyStatus: {
+            access: 'PRIVACY_STATUS_ONLY',
+            receiptSource: 'EPHEMERAL',
+            expiresAt: new Date(this.wallNow()).toISOString(),
+            requestState: 'STATUS_RECOVERY_REQUIRED',
+            deletionRequestStatus: null,
+            deletionRequestId: null,
+            requestedAt: null,
+            lastVerifiedAt: null,
+            stale: true,
+          },
+          errorCode: 'MOBILE_DELETION_STATUS_RECOVERY_REQUIRED',
+        });
+        return;
+      }
+      if (response.deletionRequest?.deletionRequestId
+        !== input.durableBinding.deletionRequestId) {
         this.publish({
           privacyStatus: {
             ...input.statusSession,
+            receiptSource: 'DURABLE',
             requestState: 'STATUS_RECOVERY_REQUIRED',
             stale: true,
           },
@@ -1202,6 +1232,7 @@ export class ProductionMobileRuntime {
       this.publish({
         privacyStatus: {
           ...input.statusSession,
+          receiptSource: 'DURABLE',
           requestState: 'READY',
           deletionRequestStatus: receipt.deletionRequest.status,
           deletionRequestId: receipt.deletionRequest.deletionRequestId,
@@ -1228,11 +1259,19 @@ export class ProductionMobileRuntime {
         if (durable.state !== 'READY' || durable.authority.kind !== 'RECEIPT'
           || durable.authority.deletionRequest.deletionRequestId
             !== input.durableBinding.deletionRequestId) {
+          await this.deletionReceiptStore.clearCredential(scope).catch(() => undefined);
+          if (!isCurrent()) return;
           this.clearPrivacyStatusCredentials();
           this.publish({
             privacyStatus: {
-              ...input.statusSession,
+              access: 'PRIVACY_STATUS_ONLY',
+              receiptSource: 'EPHEMERAL',
+              expiresAt: new Date(this.wallNow()).toISOString(),
               requestState: 'STATUS_RECOVERY_REQUIRED',
+              deletionRequestStatus: null,
+              deletionRequestId: null,
+              requestedAt: null,
+              lastVerifiedAt: null,
               stale: true,
             },
             errorCode: 'MOBILE_PRIVACY_STATUS_REAUTHENTICATION_REQUIRED',
@@ -1245,6 +1284,7 @@ export class ProductionMobileRuntime {
         this.publish({
           privacyStatus: {
             ...input.statusSession,
+            receiptSource: 'DURABLE',
             requestState: 'STATUS_RECOVERY_REQUIRED',
             deletionRequestStatus: durable.authority.deletionRequest.status,
             deletionRequestId: durable.authority.deletionRequest.deletionRequestId,
@@ -1259,6 +1299,7 @@ export class ProductionMobileRuntime {
       this.publish({
         privacyStatus: {
           ...input.statusSession,
+          receiptSource: input.durableBinding ? 'DURABLE' : 'EPHEMERAL',
           requestState: 'RETRYABLE_ERROR',
           stale: true,
         },
@@ -2140,6 +2181,7 @@ export class ProductionMobileRuntime {
           writeAuthority: 'FROZEN',
           privacyStatus: {
             access: login.access,
+            receiptSource: 'EPHEMERAL',
             expiresAt: new Date(expiresAtWall).toISOString(),
             requestState: 'LOADING',
             deletionRequestStatus: null,

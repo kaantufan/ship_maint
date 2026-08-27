@@ -147,6 +147,7 @@ test.each([
       phase: 'PRIVACY_STATUS_ONLY',
       privacyStatus: {
         access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z',
+        receiptSource: 'EPHEMERAL',
         requestState: 'READY', deletionRequestStatus: null,
       },
     }
@@ -203,6 +204,7 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
         ? { accountAccess: blocked('SUSPENDED'), accountAccessRevision: ACCESS_REVISION }
         : { privacyStatus: {
           access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z',
+          receiptSource: 'EPHEMERAL',
           requestState: 'READY', deletionRequestStatus: null,
         } }),
     };
@@ -227,6 +229,7 @@ test.each([
     writeAuthority: 'FROZEN',
     privacyStatus: {
       access: 'PRIVACY_STATUS_ONLY',
+      receiptSource: 'EPHEMERAL',
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'READY',
       deletionRequestStatus: status,
@@ -254,12 +257,13 @@ test('privacy status transport failure exposes accessible retry and exit without
     errorCode: 'PRIVATE_NATIVE_DIAGNOSTIC',
     privacyStatus: {
       access: 'PRIVACY_STATUS_ONLY',
+      receiptSource: 'EPHEMERAL',
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'RETRYABLE_ERROR',
-      deletionRequestStatus: null,
-      deletionRequestId: null,
-      requestedAt: null,
-      lastVerifiedAt: null,
+      deletionRequestStatus: 'PROCESSING',
+      deletionRequestId: 'unbound-server-request',
+      requestedAt: '2026-08-05T10:00:00.000Z',
+      lastVerifiedAt: '2026-08-06T10:00:00.000Z',
       stale: true,
     },
   };
@@ -290,6 +294,7 @@ test('privacy status recovery shows the stale verified receipt and never falls t
     writeAuthority: 'FROZEN',
     privacyStatus: {
       access: 'PRIVACY_STATUS_ONLY',
+      receiptSource: 'DURABLE',
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'STATUS_RECOVERY_REQUIRED',
       deletionRequestStatus: 'PROCESSING',
@@ -318,12 +323,13 @@ test('privacy recovery without durable receipt provenance never claims a saved r
     writeAuthority: 'FROZEN',
     privacyStatus: {
       access: 'PRIVACY_STATUS_ONLY',
+      receiptSource: 'EPHEMERAL',
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'STATUS_RECOVERY_REQUIRED',
-      deletionRequestStatus: null,
-      deletionRequestId: null,
-      requestedAt: null,
-      lastVerifiedAt: null,
+      deletionRequestStatus: 'PROCESSING',
+      deletionRequestId: 'unbound-server-request',
+      requestedAt: '2026-08-05T10:00:00.000Z',
+      lastVerifiedAt: '2026-08-06T10:00:00.000Z',
       stale: true,
     },
   };
@@ -332,6 +338,8 @@ test('privacy recovery without durable receipt provenance never claims a saved r
 
   expect(view.getByText('Status temporarily unavailable')).toHaveProp('accessibilityRole', 'alert');
   expect(view.queryByText(/last verified receipt saved on this device/i)).toBeNull();
+  expect(view.queryByTestId('privacy-last-verified')).toBeNull();
+  expect(view.queryByTestId('privacy-requested-at')).toBeNull();
   expect(view.queryByText('No active deletion request')).toBeNull();
   expect(view.getByTestId('privacy-retry-action')).toBeEnabled();
 });
@@ -343,6 +351,7 @@ test('announces only a newly loaded privacy result through one polite region', (
     writeAuthority: 'FROZEN',
     privacyStatus: {
       access: 'PRIVACY_STATUS_ONLY',
+      receiptSource: 'EPHEMERAL',
       expiresAt: '2026-08-27T00:00:00.000Z',
       requestState: 'LOADING',
       deletionRequestStatus: null,
@@ -402,6 +411,7 @@ test.each(['ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'] as const)(
         ? { accountAccess: blocked('SUSPENDED'), accountAccessRevision: ACCESS_REVISION }
         : { privacyStatus: {
           access: 'PRIVACY_STATUS_ONLY', expiresAt: '2026-08-27T00:00:00.000Z',
+          receiptSource: 'EPHEMERAL',
           requestState: 'READY', deletionRequestStatus: null,
         } }),
     };
