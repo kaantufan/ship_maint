@@ -170,7 +170,7 @@ beforeEach(async () => {
   mockAssetTransport.inbox.mockReset().mockResolvedValue({ items: [] });
   mockAssetTransport.recoverSyncOperation.mockReset().mockResolvedValue({
     operationId: '00000000-0000-4000-8000-000000000012',
-    outcome: 'CORRECTED',
+    outcome: 'CORRECTION_REQUIRED',
   });
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);

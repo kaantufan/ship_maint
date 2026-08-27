@@ -574,19 +574,19 @@ describe('mobile API schema boundary', () => {
       json: async () => ({
         operationId,
         action: 'CORRECT',
-        outcome: 'CORRECTED',
-        state: 'ACCEPTED',
-        baseVersion: '5',
+        outcome: 'CORRECTION_REQUIRED',
+        state: 'CONFLICT',
+        baseVersion: '4',
         availableAt: '2026-08-09T12:00:00.000Z',
         processedAt: '2026-08-09T12:00:00.000Z',
-        terminal: false,
+        terminal: true,
         replayed: false,
       }),
     } as unknown as Response));
     const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
     const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
 
-    await expect(client.recoverSyncOperation(command)).resolves.toMatchObject({ outcome: 'CORRECTED' });
+    await expect(client.recoverSyncOperation(command)).resolves.toMatchObject({ outcome: 'CORRECTION_REQUIRED' });
     expect(fetcher.mock.calls[0]?.[0]).toBe(
       `https://api.neryth.test/api/v1/mobile/field/sync-operations/${operationId}/recovery`,
     );
