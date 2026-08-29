@@ -1,5 +1,12 @@
 import { migrateVault, VAULT_MIGRATIONS } from '@/db/migrations';
-import { expoSqlDatabaseOpener, openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
+import {
+  consumeOpenedPrincipalVaultSession,
+  createVaultOpeningAuthority,
+  expoSqlDatabaseOpener,
+  isOpenedPrincipalVaultSession,
+  openOpaquePrincipalVault,
+  openPrincipalVault,
+} from '@/db/vault';
 import type { SqlDatabase } from '@/db/types';
 import { openDatabaseAsync } from 'expo-sqlite';
 import { createHash } from 'node:crypto';
@@ -558,6 +565,53 @@ describe('SQLCipher vault', () => {
     expect(secretNames.join('|')).not.toContain(secondScope.principalId);
     expect(databases.size).toBe(2);
     await second.lock();
+  });
+
+  it('brands only the exact session returned by the opaque open boundary', async () => {
+    const slot = '10000000-0000-4000-8000-000000000099';
+    const secrets = new Map<string, string>();
+    const secretStore = {
+      get: async (name: string) => secrets.get(name) ?? null,
+      set: async (name: string, value: string) => { secrets.set(name, value); },
+      remove: async (name: string) => { secrets.delete(name); },
+    };
+    const otherSecretStore = {
+      get: async () => null,
+      set: async () => undefined,
+      remove: async () => undefined,
+    };
+    const vaultOpeningAuthority = createVaultOpeningAuthority();
+    const otherVaultOpeningAuthority = createVaultOpeningAuthority();
+    const session = await openOpaquePrincipalVault({
+      slot,
+      expectedScope: scope,
+      secretStore,
+      vaultOpeningAuthority,
+      databaseOpener: {
+        exists: async () => false,
+        open: async () => new FakeDatabase(),
+      },
+    });
+
+    expect(isOpenedPrincipalVaultSession(session)).toBe(true);
+    expect(isOpenedPrincipalVaultSession({ ...session })).toBe(false);
+    expect(() => consumeOpenedPrincipalVaultSession(session, {
+      expectedSecretStore: otherSecretStore,
+      expectedAuthority: vaultOpeningAuthority,
+    })).toThrow('VAULT_SESSION_OWNER_MISMATCH');
+    expect(() => consumeOpenedPrincipalVaultSession(session, {
+      expectedSecretStore: secretStore,
+      expectedAuthority: otherVaultOpeningAuthority,
+    })).toThrow('VAULT_SESSION_OWNER_MISMATCH');
+    expect(consumeOpenedPrincipalVaultSession(session, {
+      expectedSecretStore: secretStore,
+      expectedAuthority: vaultOpeningAuthority,
+    })).toBe(session);
+    expect(() => consumeOpenedPrincipalVaultSession(session, {
+      expectedSecretStore: secretStore,
+      expectedAuthority: vaultOpeningAuthority,
+    })).toThrow('VAULT_SESSION_PROOF_REPLAY');
+    await session.lock();
   });
 
   it('never creates a key or opens an existing DB when its key is missing', async () => {

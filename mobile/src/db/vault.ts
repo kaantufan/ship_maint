@@ -215,6 +215,7 @@ export type OpenVaultInput = {
   companyId: string;
   principalId: string;
   secretStore?: SecureSecretStore;
+  vaultOpeningAuthority?: VaultOpeningAuthority;
   databaseOpener?: SqlDatabaseOpener;
   checkpoint?: (name: string) => Promise<void>;
 };
@@ -226,6 +227,60 @@ export type PrincipalVaultSession = {
   scope: { companyId: string; principalId: string };
   lock: () => Promise<void>;
 };
+
+const VAULT_OPENING_AUTHORITY_TOKEN = {};
+
+/** Opaque identity shared by the vault opener and its security consumer. */
+export class VaultOpeningAuthority {
+  private readonly nominalBrand!: void;
+
+  private constructor(token: typeof VAULT_OPENING_AUTHORITY_TOKEN) {
+    if (token !== VAULT_OPENING_AUTHORITY_TOKEN) throw new Error('VAULT_OPENING_AUTHORITY_INVALID');
+  }
+
+  static create(token: typeof VAULT_OPENING_AUTHORITY_TOKEN): VaultOpeningAuthority {
+    return new VaultOpeningAuthority(token);
+  }
+}
+
+export function createVaultOpeningAuthority(): VaultOpeningAuthority {
+  return VaultOpeningAuthority.create(VAULT_OPENING_AUTHORITY_TOKEN);
+}
+
+// The object returned by the real open path is the only acceptable vault
+// authority for security-layer adoption.  The brand and one-shot consumption
+// state never leave this module.
+const openedPrincipalVaultSessions = new WeakSet<object>();
+const openedPrincipalVaultSessionMetadata = new WeakMap<object, {
+  secretStore: SecureSecretStore;
+  vaultOpeningAuthority?: VaultOpeningAuthority;
+}>();
+const consumedOpenedPrincipalVaultSessions = new WeakSet<object>();
+
+export function isOpenedPrincipalVaultSession(value: unknown): value is PrincipalVaultSession {
+  return typeof value === 'object' && value !== null
+    && openedPrincipalVaultSessions.has(value);
+}
+
+export function consumeOpenedPrincipalVaultSession(value: unknown, expected: {
+  expectedSecretStore: SecureSecretStore;
+  expectedAuthority: VaultOpeningAuthority;
+}): PrincipalVaultSession {
+  if (!isOpenedPrincipalVaultSession(value)) {
+    throw new Error('VAULT_SESSION_PROOF_REQUIRED');
+  }
+  if (consumedOpenedPrincipalVaultSessions.has(value)) {
+    throw new Error('VAULT_SESSION_PROOF_REPLAY');
+  }
+  const metadata = openedPrincipalVaultSessionMetadata.get(value);
+  if (!metadata
+    || metadata.secretStore !== expected.expectedSecretStore
+    || metadata.vaultOpeningAuthority !== expected.expectedAuthority) {
+    throw new Error('VAULT_SESSION_OWNER_MISMATCH');
+  }
+  consumedOpenedPrincipalVaultSessions.add(value);
+  return value;
+}
 
 const vaultGenerations = new Map<string, number>();
 type ActiveVault = { database: SqlDatabase; generation: number; closeState: 'OPEN' | 'CLOSE_FAILED' };
@@ -298,6 +353,7 @@ async function openResolvedVault(input: {
   expectedScope?: { companyId: string; principalId: string };
   secretStore: SecureSecretStore;
   databaseOpener: SqlDatabaseOpener;
+  vaultOpeningAuthority?: VaultOpeningAuthority;
   checkpoint?: (name: string) => Promise<void>;
 }): Promise<PrincipalVaultSession> {
   const { vaultId, databaseName, secretStore, databaseOpener } = input;
@@ -366,7 +422,7 @@ async function openResolvedVault(input: {
       const active: ActiveVault = { database, generation, closeState: 'OPEN' };
       activeVaults.set(vaultId, active);
       let closed = false;
-      return {
+      const session: PrincipalVaultSession = {
         database: guardedDatabase(database, vaultId, generation, false), databaseName, vaultId,
         scope: scope
           ? { companyId: scope.company_id, principalId: scope.principal_id }
@@ -385,6 +441,12 @@ async function openResolvedVault(input: {
           closed = true;
         }),
       };
+      openedPrincipalVaultSessions.add(session);
+      openedPrincipalVaultSessionMetadata.set(session, {
+        secretStore,
+        ...(input.vaultOpeningAuthority ? { vaultOpeningAuthority: input.vaultOpeningAuthority } : {}),
+      });
+      return session;
     } catch (error) {
       try {
         await database.closeAsync();
@@ -410,6 +472,7 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<Princip
     keyName: await scopedSecretName('VAULT_KEY', input.companyId, input.principalId),
     expectedScope: { companyId: input.companyId, principalId: input.principalId },
     secretStore,
+    ...(input.vaultOpeningAuthority ? { vaultOpeningAuthority: input.vaultOpeningAuthority } : {}),
     databaseOpener,
     ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
   });
@@ -419,6 +482,7 @@ export async function openOpaquePrincipalVault(input: {
   slot: string;
   expectedScope?: { companyId: string; principalId: string };
   secretStore?: SecureSecretStore;
+  vaultOpeningAuthority?: VaultOpeningAuthority;
   databaseOpener?: SqlDatabaseOpener;
   checkpoint?: (name: string) => Promise<void>;
 }): Promise<PrincipalVaultSession> {
@@ -431,6 +495,7 @@ export async function openOpaquePrincipalVault(input: {
     keyName: `neryth.vault-slot.${input.slot}`,
     ...(input.expectedScope ? { expectedScope: input.expectedScope } : {}),
     secretStore: input.secretStore ?? expoSecureSecretStore,
+    ...(input.vaultOpeningAuthority ? { vaultOpeningAuthority: input.vaultOpeningAuthority } : {}),
     databaseOpener: input.databaseOpener ?? expoSqlDatabaseOpener,
     ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
   });

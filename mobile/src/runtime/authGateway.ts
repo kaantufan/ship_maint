@@ -26,6 +26,36 @@ export const MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS = 60_000;
 
 export type MobileRequestDispatchState = 'NOT_DISPATCHED' | 'DISPATCHED';
 
+export type PasswordAuthenticatedSessionResult = Extract<
+  import('@neryth/shared/mobile').MobileLoginV2Response,
+  { outcome: 'SESSION' }
+>;
+
+// A password session is authority only when it crossed this module's real
+// protocol boundary.  Keeping the brand private prevents callers from
+// manufacturing a structurally identical login result.
+const passwordAuthenticatedSessionResults = new WeakSet<object>();
+const passwordAuthenticatedSessionOwners = new WeakMap<object, MobilePublicAuthGateway>();
+const consumedPasswordAuthenticatedSessionResults = new WeakSet<object>();
+
+export function consumePasswordAuthenticatedSessionResult(
+  value: unknown,
+  expectedOwner: MobilePublicAuthGateway,
+): PasswordAuthenticatedSessionResult {
+  if (typeof value !== 'object' || value === null
+    || !passwordAuthenticatedSessionResults.has(value)) {
+    throw new Error('MOBILE_PASSWORD_SESSION_PROOF_REQUIRED');
+  }
+  if (passwordAuthenticatedSessionOwners.get(value) !== expectedOwner) {
+    throw new Error('MOBILE_PASSWORD_SESSION_OWNER_MISMATCH');
+  }
+  if (consumedPasswordAuthenticatedSessionResults.has(value)) {
+    throw new Error('MOBILE_PASSWORD_SESSION_PROOF_REPLAY');
+  }
+  consumedPasswordAuthenticatedSessionResults.add(value);
+  return value as PasswordAuthenticatedSessionResult;
+}
+
 const RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS = new WeakSet<object>();
 
 export class MobilePublicAuthTransportError extends MobileTransportError {
@@ -208,7 +238,12 @@ export class MobilePublicAuthGateway {
         generatedAt: new Date().toISOString(),
       },
     }, undefined, signal);
-    return parsePublicProtocolBoundary(MobileLoginV2ResponseSchema, decoded);
+    const parsed = parsePublicProtocolBoundary(MobileLoginV2ResponseSchema, decoded);
+    if (parsed.outcome === 'SESSION') {
+      passwordAuthenticatedSessionResults.add(parsed);
+      passwordAuthenticatedSessionOwners.set(parsed, this);
+    }
+    return parsed;
   }
 
   async refresh(refreshToken: string, signal?: AbortSignal) {

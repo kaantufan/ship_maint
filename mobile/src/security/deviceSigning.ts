@@ -15,7 +15,6 @@ import {
 import {
   createRandomHex,
   scopedSecretName,
-  type SecretAccessOptions,
   type SecureSecretStore,
 } from './secureStore';
 
@@ -23,9 +22,7 @@ ed25519.etc.sha512Sync = (...messages) => sha512(ed25519.etc.concatBytes(...mess
 
 const ED25519_SPKI_PREFIX = hexToBytes('302a300506032b6570032100');
 const SIGNING_KEY_MARKER = 'neryth-signing-v1';
-const SIGNING_ENROLLMENT_VERSION = 1 as const;
-const SIGNING_ENROLLMENT_STAGED_MARKER = 'STAGED';
-const SIGNING_ENROLLMENT_ADOPTED_MARKER = 'ADOPTED_PUBLIC';
+const SIGNING_ENROLLMENT_ALIAS_PATTERN = /^neryth\.signing-enrollment\.[a-f0-9]{64}$/;
 const HEX_32_BYTES = /^[a-f0-9]{64}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const SIGNING_ADOPTION_PROVISIONAL_MARKER_PREFIX = 'neryth-signing-adopting-v1:';
@@ -42,13 +39,13 @@ export type SigningEnrollmentState = 'STAGED' | 'ADOPTED_PUBLIC';
 
 export type SigningEnrollmentRecord =
   | Readonly<{
-      v: typeof SIGNING_ENROLLMENT_VERSION;
+      v: 1;
       state: 'STAGED';
       privateKeyHex: string;
       publicKeySpkiBase64Url: string;
     }>
   | Readonly<{
-      v: typeof SIGNING_ENROLLMENT_VERSION;
+      v: 1;
       state: 'ADOPTED_PUBLIC';
       publicKeySpkiBase64Url: string;
     }>;
@@ -89,30 +86,6 @@ export type SigningAdoptionJournalScope = Readonly<{
   installationId: string;
 }>;
 
-export type SigningAdoptionJournalStoreInput = Readonly<SigningAdoptionJournalScope & {
-  secretStore: SecureSecretStore;
-}>;
-
-/**
- * The enrollment path must not receive the application's general secret
- * store. This deliberately exposes only the two operations needed by the
- * staged public-auth ceremony; target signing aliases are adopted separately
- * by the biometric vault controller.
- */
-export type SigningEnrollmentSecretStore = {
-  get(
-    key: string,
-    secretClass: 'SIGNING_ENROLLMENT_KEY',
-    options?: SecretAccessOptions,
-  ): Promise<string | null>;
-  set(
-    key: string,
-    value: string,
-    secretClass: 'SIGNING_ENROLLMENT_KEY',
-    options?: SecretAccessOptions,
-  ): Promise<void>;
-};
-
 function enrollmentSecretNames(workspace: string, identifier: string): { key: string } {
   const digest = Array.from(
     sha256(new TextEncoder().encode(
@@ -132,7 +105,7 @@ function encodePublicKey(rawPublicKey: Uint8Array): string {
   return bytesToUnpaddedBase64Url(ed25519.etc.concatBytes(ED25519_SPKI_PREFIX, rawPublicKey));
 }
 
-function publicKeyFromPrivateHex(privateKeyHex: string): string {
+export function publicKeyFromPrivateHex(privateKeyHex: string): string {
   if (!HEX_32_BYTES.test(privateKeyHex)) throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
   return encodePublicKey(ed25519.getPublicKey(hexToBytes(privateKeyHex)));
 }
@@ -190,6 +163,9 @@ function validateSigningAdoptionJournal(value: unknown): SigningAdoptionJournalR
 
   const adoptionId = normalizedJournalUuid(record.adoptionId);
   const enrollmentAlias = normalizedJournalString(record.enrollmentAlias);
+  if (!SIGNING_ENROLLMENT_ALIAS_PATTERN.test(enrollmentAlias)) {
+    return invalidSigningAdoptionJournal();
+  }
   const publicKeySpkiBase64Url = record.publicKeySpkiBase64Url;
   if (typeof publicKeySpkiBase64Url !== 'string' || !isCanonicalPublicKey(publicKeySpkiBase64Url)) {
     return invalidSigningAdoptionJournal();
@@ -299,175 +275,6 @@ export function signingAdoptionJournalSecretName(
   )}`;
 }
 
-function assertJournalScope(
-  record: SigningAdoptionJournalRecord,
-  scope: SigningAdoptionJournalScope,
-): void {
-  if (record.companyId !== scope.companyId
-    || record.principalId !== scope.principalId
-    || record.installationId !== scope.installationId) {
-    throw new Error('SIGNING_ADOPTION_JOURNAL_SCOPE_MISMATCH');
-  }
-}
-
-function journalStoreError(code: string): Error {
-  return new Error(code);
-}
-
-/** Reads the exact scope-derived journal alias without creating or repairing it. */
-export async function readSigningAdoptionJournal(
-  input: SigningAdoptionJournalStoreInput,
-): Promise<SigningAdoptionJournalRecord | null> {
-  const scope = normalizedJournalScope(input);
-  const keyName = signingAdoptionJournalSecretName(scope.companyId, scope.principalId, scope.installationId);
-  let stored: string | null;
-  try {
-    stored = await input.secretStore.get(keyName, 'SIGNING_ADOPTION_JOURNAL', { requireAuthentication: false });
-  } catch {
-    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_READ_FAILED');
-  }
-  if (stored === null) return null;
-  const record = decodeSigningAdoptionJournal(stored);
-  assertJournalScope(record, scope);
-  return record;
-}
-
-/** Writes the exact scope-derived journal alias and verifies both bytes and schema on readback. */
-export async function writeSigningAdoptionJournal(input: SigningAdoptionJournalStoreInput & {
-  record: SigningAdoptionJournalRecord;
-}): Promise<void> {
-  const scope = normalizedJournalScope(input);
-  const record = validateSigningAdoptionJournal(input.record);
-  assertJournalScope(record, scope);
-  const keyName = signingAdoptionJournalSecretName(scope.companyId, scope.principalId, scope.installationId);
-  const encoded = encodeSigningAdoptionJournal(record);
-  try {
-    await input.secretStore.set(
-      keyName,
-      encoded,
-      'SIGNING_ADOPTION_JOURNAL',
-      { requireAuthentication: false },
-    );
-  } catch {
-    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_FAILED');
-  }
-  let readback: string | null;
-  try {
-    readback = await input.secretStore.get(keyName, 'SIGNING_ADOPTION_JOURNAL', { requireAuthentication: false });
-  } catch {
-    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_READBACK_FAILED');
-  }
-  if (readback !== encoded) throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_READBACK_FAILED');
-  try {
-    assertJournalScope(decodeSigningAdoptionJournal(readback), scope);
-  } catch {
-    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_READBACK_FAILED');
-  }
-}
-
-/** Removes the exact scope-derived journal alias and requires a null readback. */
-export async function removeSigningAdoptionJournal(
-  input: SigningAdoptionJournalStoreInput,
-): Promise<void> {
-  const scope = normalizedJournalScope(input);
-  const keyName = signingAdoptionJournalSecretName(scope.companyId, scope.principalId, scope.installationId);
-  try {
-    await input.secretStore.remove(keyName);
-  } catch {
-    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_REMOVE_FAILED');
-  }
-  let readback: string | null;
-  try {
-    readback = await input.secretStore.get(keyName, 'SIGNING_ADOPTION_JOURNAL', { requireAuthentication: false });
-  } catch {
-    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_REMOVE_FAILED');
-  }
-  if (readback !== null) throw journalStoreError('SIGNING_ADOPTION_JOURNAL_REMOVE_FAILED');
-}
-
-function serializeEnrollmentRecord(record: SigningEnrollmentRecord): string {
-  return JSON.stringify(record);
-}
-
-function parseEnrollmentRecord(value: string): SigningEnrollmentRecord {
-  if (value.length > 1024) throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-  }
-  const record = parsed as Record<string, unknown>;
-  if (record.v !== SIGNING_ENROLLMENT_VERSION || typeof record.state !== 'string') {
-    throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-  }
-  if (record.state === 'STAGED') {
-    const keys = Object.keys(record).sort().join(',');
-    if (keys !== 'privateKeyHex,publicKeySpkiBase64Url,state,v'
-      || typeof record.privateKeyHex !== 'string'
-      || typeof record.publicKeySpkiBase64Url !== 'string'
-      || !HEX_32_BYTES.test(record.privateKeyHex)
-      || !isCanonicalPublicKey(record.publicKeySpkiBase64Url)
-      || publicKeyFromPrivateHex(record.privateKeyHex) !== record.publicKeySpkiBase64Url) {
-      throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-    }
-    return record as SigningEnrollmentRecord;
-  }
-  if (record.state === 'ADOPTED_PUBLIC') {
-    const keys = Object.keys(record).sort().join(',');
-    if (keys !== 'publicKeySpkiBase64Url,state,v'
-      || typeof record.publicKeySpkiBase64Url !== 'string'
-      || !isCanonicalPublicKey(record.publicKeySpkiBase64Url)) {
-      throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-    }
-    return record as SigningEnrollmentRecord;
-  }
-  throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-}
-
-async function readEnrollmentRecord(
-  secretStore: SigningEnrollmentSecretStore,
-  keyName: string,
-): Promise<SigningEnrollmentRecord | null> {
-  let stored: string | null;
-  try {
-    stored = await secretStore.get(keyName, 'SIGNING_ENROLLMENT_KEY');
-  } catch {
-    throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
-  }
-  return stored === null ? null : parseEnrollmentRecord(stored);
-}
-
-export async function readSigningEnrollmentState(input: {
-  workspace: string;
-  identifier: string;
-  secretStore: SigningEnrollmentSecretStore;
-}): Promise<SigningEnrollmentState | null> {
-  const keyName = enrollmentSecretNames(input.workspace, input.identifier).key;
-  const record = await readEnrollmentRecord(input.secretStore, keyName);
-  return record?.state ?? null;
-}
-
-async function writeEnrollmentRecord(
-  secretStore: SigningEnrollmentSecretStore,
-  keyName: string,
-  record: SigningEnrollmentRecord,
-): Promise<void> {
-  const serialized = serializeEnrollmentRecord(record);
-  await secretStore.set(keyName, serialized, 'SIGNING_ENROLLMENT_KEY', { requireAuthentication: false });
-  let readback: string | null;
-  try {
-    readback = await secretStore.get(keyName, 'SIGNING_ENROLLMENT_KEY', { requireAuthentication: false });
-  } catch {
-    throw new Error('SIGNING_ENROLLMENT_READBACK_FAILED');
-  }
-  if (readback !== serialized) throw new Error('SIGNING_ENROLLMENT_READBACK_FAILED');
-  parseEnrollmentRecord(readback);
-}
-
 async function readValidatedSigningSecret(input: {
   secretStore: SecureSecretStore;
   keyName: string;
@@ -513,11 +320,19 @@ async function readValidatedSigningSecret(input: {
   return stored;
 }
 
-async function readTargetSigningAliases(input: {
+export type SigningTargetAliasState = Readonly<{
+  keyName: string;
+  markerName: string;
+  key: string | null;
+  marker: string | null;
+}>;
+
+/** Reads the target key and its marker without repairing either alias. */
+export async function readTargetSigningAliases(input: {
   secretStore: SecureSecretStore;
   companyId: string;
   principalId: string;
-}): Promise<{ keyName: string; markerName: string; key: string | null; marker: string | null }> {
+}): Promise<SigningTargetAliasState> {
   const keyName = await scopedSecretName('SIGNING_KEY', input.companyId, input.principalId);
   const markerName = await scopedSecretName('PROVISIONING_MARKER', input.companyId, input.principalId);
   let key: string | null;
@@ -533,13 +348,15 @@ async function readTargetSigningAliases(input: {
   return { keyName, markerName, key, marker };
 }
 
-function assertTargetAliasState(key: string | null, marker: string | null): void {
+/** Validates the ordinary target alias pair before an adoption mutation. */
+export function assertTargetAliasState(key: string | null, marker: string | null): void {
   if (key === null && marker !== null) throw new Error('SIGNING_KEY_SCOPE_CONFLICT');
   if (key !== null && !HEX_32_BYTES.test(key)) throw new Error('SIGNING_KEY_INVALIDATED');
   if (marker !== null && marker !== SIGNING_KEY_MARKER) throw new Error('SIGNING_KEY_SCOPE_CONFLICT');
 }
 
-async function writeTargetKeyAndReadback(
+/** Writes a missing target key and requires exact readback. */
+export async function writeTargetKeyAndReadback(
   secretStore: SecureSecretStore,
   keyName: string,
   key: string,
@@ -554,7 +371,8 @@ async function writeTargetKeyAndReadback(
   if (readback !== key) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
 }
 
-async function writeTargetMarkerAndReadback(
+/** Writes the final ordinary marker and requires exact readback. */
+export async function writeTargetMarkerAndReadback(
   secretStore: SecureSecretStore,
   markerName: string,
 ): Promise<void> {
@@ -566,6 +384,56 @@ async function writeTargetMarkerAndReadback(
     throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
   }
   if (readback !== SIGNING_KEY_MARKER) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+}
+
+/** The marker expected by the normal signing-key loader. */
+export const SIGNING_KEY_PROVISIONED_MARKER = SIGNING_KEY_MARKER;
+
+/** Writes a provisional adoption marker and requires exact readback. */
+export async function writeSigningAdoptionProvisionalMarkerAndReadback(
+  secretStore: SecureSecretStore,
+  markerName: string,
+  adoptionId: string,
+): Promise<void> {
+  const marker = signingAdoptionProvisionalMarker(adoptionId);
+  await secretStore.set(markerName, marker, 'PROVISIONING_MARKER', { requireAuthentication: false });
+  let readback: string | null;
+  try {
+    readback = await secretStore.get(markerName, 'PROVISIONING_MARKER', { requireAuthentication: false });
+  } catch {
+    throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+  }
+  if (readback !== marker) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+}
+
+/** Re-reads a target key and requires the exact expected private bytes. */
+export async function readTargetSigningKeyReadback(
+  secretStore: SecureSecretStore,
+  keyName: string,
+  expectedKey: string,
+): Promise<void> {
+  let readback: string | null;
+  try {
+    readback = await secretStore.get(keyName, 'SIGNING_KEY', { requireAuthentication: false });
+  } catch {
+    throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+  }
+  if (readback !== expectedKey) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+}
+
+/** Re-reads a marker and requires exact adoption marker bytes. */
+export async function readSigningAdoptionMarkerReadback(
+  secretStore: SecureSecretStore,
+  markerName: string,
+  expectedMarker: string,
+): Promise<void> {
+  let readback: string | null;
+  try {
+    readback = await secretStore.get(markerName, 'PROVISIONING_MARKER', { requireAuthentication: false });
+  } catch {
+    throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+  }
+  if (readback !== expectedMarker) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
 }
 
 export function computeCanonicalPayloadHash(payload: CanonicalJsonValue): string {
@@ -605,115 +473,13 @@ export class DeviceSigningKey {
     return DeviceSigningKey.fromPrivateKeyHex(stored);
   }
 
-  /**
-   * Creates or resumes a strict enrollment record before the server discloses
-   * an authoritative company/principal scope. The alias is one-way and never
-   * becomes an authorization source.
-   */
-  static async loadOrCreateEnrollment(input: {
-    workspace: string;
-    identifier: string;
-    secretStore: SigningEnrollmentSecretStore;
-  }): Promise<DeviceSigningKey> {
-    const keyName = enrollmentSecretNames(input.workspace, input.identifier).key;
-    const existing = await readEnrollmentRecord(input.secretStore, keyName);
-    if (existing === null) {
-      const privateKeyHex = await createRandomHex(32);
-      const record: SigningEnrollmentRecord = {
-        v: SIGNING_ENROLLMENT_VERSION,
-        state: SIGNING_ENROLLMENT_STAGED_MARKER,
-        privateKeyHex,
-        publicKeySpkiBase64Url: publicKeyFromPrivateHex(privateKeyHex),
-      };
-      await writeEnrollmentRecord(input.secretStore, keyName, record);
-      return DeviceSigningKey.fromPrivateKeyHex(privateKeyHex);
-    }
-    if (existing.state === 'STAGED') return DeviceSigningKey.fromPrivateKeyHex(existing.privateKeyHex);
-    // After adoption only the public half remains in the enrollment record.
-    // The public key is sufficient for the pre-challenge request; signing is
-    // intentionally unavailable until the authoritative target is loaded.
-    return DeviceSigningKey.fromPublicKey(existing.publicKeySpkiBase64Url);
-  }
-
-  /** Reads the public half without creating a second enrollment record. */
-  static async loadEnrollmentPublicKey(input: {
-    workspace: string;
-    identifier: string;
-    secretStore: SigningEnrollmentSecretStore;
-  }): Promise<string | null> {
-    const keyName = enrollmentSecretNames(input.workspace, input.identifier).key;
-    const record = await readEnrollmentRecord(input.secretStore, keyName);
-    return record?.publicKeySpkiBase64Url ?? null;
-  }
-
-  /**
-   * Adopts the staged private key into the server-confirmed scope. The target
-   * key is written/read back before its marker, and the staged private half is
-   * replaced by ADOPTED_PUBLIC only after both target proofs succeed.
-   */
-  static async adoptEnrollment(input: {
-    workspace: string;
-    identifier: string;
-    companyId: string;
-    principalId: string;
-    /** Exact enrollment capability. Target aliases are never read through it. */
-    enrollmentStore: SigningEnrollmentSecretStore;
-    /** Target store; the controller supplies itself to preserve biometric routing. */
-    secretStore: SecureSecretStore;
-  }): Promise<DeviceSigningKey> {
-    const enrollmentName = enrollmentSecretNames(input.workspace, input.identifier).key;
-    const enrollmentStore = input.enrollmentStore;
-    const enrollment = await readEnrollmentRecord(enrollmentStore, enrollmentName);
-    if (enrollment === null) throw new Error('SIGNING_ENROLLMENT_MISSING');
-
-    const target = await readTargetSigningAliases({ ...input, secretStore: input.secretStore });
-    assertTargetAliasState(target.key, target.marker);
-
-    if (enrollment.state === 'ADOPTED_PUBLIC') {
-      if (target.key === null) throw new Error('SIGNING_KEY_MISSING');
-      if (publicKeyFromPrivateHex(target.key) !== enrollment.publicKeySpkiBase64Url) {
-        throw new Error('SIGNING_KEY_SCOPE_CONFLICT');
-      }
-      const targetReadback = await input.secretStore.get(target.keyName, 'SIGNING_KEY', { requireAuthentication: false });
-      if (targetReadback !== target.key) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
-      if (target.marker === null) await writeTargetMarkerAndReadback(input.secretStore, target.markerName);
-      return DeviceSigningKey.fromPrivateKeyHex(target.key);
-    }
-
-    const stagedPrivateKey = enrollment.privateKeyHex;
-    if (target.key !== null && target.key !== stagedPrivateKey) {
-      throw new Error('SIGNING_KEY_SCOPE_CONFLICT');
-    }
-    if (target.key === null) {
-      await writeTargetKeyAndReadback(input.secretStore, target.keyName, stagedPrivateKey);
-    } else {
-      // A retry after a process death must prove the already-present target
-      // again before advancing the enrollment state.
-      const keyReadback = await input.secretStore.get(target.keyName, 'SIGNING_KEY', { requireAuthentication: false });
-      if (keyReadback !== stagedPrivateKey) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
-    }
-    if (target.marker === null) {
-      await writeTargetMarkerAndReadback(input.secretStore, target.markerName);
-    } else {
-      const markerReadback = await input.secretStore.get(target.markerName, 'PROVISIONING_MARKER', { requireAuthentication: false });
-      if (markerReadback !== SIGNING_KEY_MARKER) throw new Error('SIGNING_KEY_ADOPTION_READBACK_FAILED');
-    }
-
-    const adopted: SigningEnrollmentRecord = {
-      v: SIGNING_ENROLLMENT_VERSION,
-      state: SIGNING_ENROLLMENT_ADOPTED_MARKER,
-      publicKeySpkiBase64Url: enrollment.publicKeySpkiBase64Url,
-    };
-    await writeEnrollmentRecord(enrollmentStore, enrollmentName, adopted);
-    return DeviceSigningKey.fromPrivateKeyHex(stagedPrivateKey);
-  }
-
-  private static fromPrivateKeyHex(privateKeyHex: string): DeviceSigningKey {
+  static fromPrivateKeyHex(privateKeyHex: string): DeviceSigningKey {
     const privateKey = hexToBytes(privateKeyHex);
     return new DeviceSigningKey(privateKey, publicKeyFromPrivateHex(privateKeyHex));
   }
 
-  private static fromPublicKey(publicKey: string): DeviceSigningKey {
+  /** Creates a public-only signer after strict enrollment validation. */
+  static fromPublicKey(publicKey: string): DeviceSigningKey {
     if (!isCanonicalPublicKey(publicKey)) throw new Error('SIGNING_ENROLLMENT_INVALIDATED');
     return new DeviceSigningKey(null, publicKey);
   }
@@ -739,4 +505,10 @@ export class DeviceSigningKey {
   private assertActive(): void {
     if (this.destroyed) throw new Error('SIGNING_KEY_LOCKED');
   }
+}
+
+/** Creates a signer from a previously validated private key during adoption. */
+export function createDeviceSigningKeyFromPrivateHex(privateKeyHex: string): DeviceSigningKey {
+  if (!HEX_32_BYTES.test(privateKeyHex)) throw new Error('SIGNING_KEY_INVALIDATED');
+  return DeviceSigningKey.fromPrivateKeyHex(privateKeyHex);
 }

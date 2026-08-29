@@ -4,6 +4,7 @@ import {
   MobileTransportError,
 } from '@/api/client';
 import {
+  consumePasswordAuthenticatedSessionResult,
   MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS,
   MobilePublicAuthGateway,
   MobilePublicAuthTransportError,
@@ -152,6 +153,55 @@ describe.each(publicAuthInvocations)('public auth $name operation deadline', ({ 
     expect(String(observed.read())).not.toContain('hostile-caller-reason');
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('password session authority', () => {
+  const sessionBody = {
+    outcome: 'SESSION' as const,
+    accessToken: 'access',
+    refreshToken: 'refresh',
+    tokenType: 'Bearer' as const,
+    expiresInSeconds: 900,
+    deviceId: '00000000-0000-4000-8000-000000000003',
+    deviceSessionId: '00000000-0000-4000-8000-000000000004',
+    integrityVerification: 'METADATA_ONLY' as const,
+    accountAccess: {
+      state: 'ACTIVE' as const,
+      mode: 'FULL' as const,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+      checkoutEnabled: false as const,
+    },
+    accountAccessRevision: 'a'.repeat(64),
+  };
+
+  it('brands only a parsed SESSION response and consumes it once', async () => {
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => new Response(JSON.stringify(sessionBody), {
+        status: 200,
+        headers: contractHeaders(),
+      })) as typeof fetch,
+    );
+    const result = await gateway.login({ challengeToken: 'challenge', identifier: 'user', password: 'secret' });
+
+    expect(consumePasswordAuthenticatedSessionResult(result, gateway)).toBe(result);
+    expect(() => consumePasswordAuthenticatedSessionResult(result, gateway)).toThrow('MOBILE_PASSWORD_SESSION_PROOF_REPLAY');
+    expect(() => consumePasswordAuthenticatedSessionResult({ ...result }, gateway)).toThrow('MOBILE_PASSWORD_SESSION_PROOF_REQUIRED');
+    expect(() => consumePasswordAuthenticatedSessionResult({ outcome: 'RESTRICTED' }, gateway)).toThrow('MOBILE_PASSWORD_SESSION_PROOF_REQUIRED');
+
+    const otherGateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => new Response(JSON.stringify(sessionBody), {
+        status: 200,
+        headers: contractHeaders(),
+      })) as typeof fetch,
+    );
+    const otherResult = await otherGateway.login({ challengeToken: 'challenge', identifier: 'user', password: 'secret' });
+    expect(() => consumePasswordAuthenticatedSessionResult(otherResult, gateway))
+      .toThrow('MOBILE_PASSWORD_SESSION_OWNER_MISMATCH');
+    expect(consumePasswordAuthenticatedSessionResult(otherResult, otherGateway)).toBe(otherResult);
   });
 });
 
