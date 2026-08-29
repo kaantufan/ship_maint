@@ -43,18 +43,22 @@ name: P0 offline submit
     id: facility-selection-confirm
 - extendedWaitUntil:
     visible:
+      id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}
+    timeout: 60000
+- tapOn:
+    id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}
+- extendedWaitUntil:
+    visible:
       id: assigned-work-card
     timeout: 60000
 - tapOn:
-    id: assigned-work-card
-- tapOn:
     id: start-work
 - tapOn:
-    id: checklist-0-YES
+    id: checklist-0-affirmative
 - tapOn:
-    id: checklist-1-YES
+    id: checklist-1-affirmative
 - tapOn:
-    id: checklist-2-YES
+    id: checklist-2-affirmative
 - scrollUntilVisible:
     element:
       id: meter-input
@@ -111,7 +115,7 @@ name: P0 offline submit
     id: offline-submit
 - extendedWaitUntil:
     visible:
-      id: receipt-PENDING_EVIDENCE
+      id: receipt-pending-evidence
     timeout: 30000
 - assertNotVisible: "Server received"
 - stopApp

@@ -17,7 +17,7 @@ name: P1 multipart relaunch and conflict recovery
     id: secure-unlock-action
 - extendedWaitUntil:
     visible:
-      id: receipt-PENDING_EVIDENCE
+      id: receipt-pending-evidence
     timeout: 60000
 - extendedWaitUntil:
     visible:

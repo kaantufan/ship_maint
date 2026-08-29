@@ -50,7 +50,7 @@ name: P1 multipart checkpoint before relaunch
 - tapOn:
     id: start-work
 - tapOn:
-    id: checklist-0-YES
+    id: checklist-0-affirmative
 - scrollUntilVisible:
     element:
       id: add-document-evidence
@@ -73,6 +73,6 @@ name: P1 multipart checkpoint before relaunch
     id: offline-submit
 - extendedWaitUntil:
     visible:
-      id: receipt-PENDING_EVIDENCE
+      id: receipt-pending-evidence
     timeout: 60000
 - stopApp

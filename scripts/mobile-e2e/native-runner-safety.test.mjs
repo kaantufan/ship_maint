@@ -26,7 +26,7 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
   assert.match(flows, /stopApp/);
   assert.match(flows, /clearState: false/);
   assert.match(flows, /state=online/);
-  assert.match(flows, /receipt-APPLIED/);
+  assert.match(flows, /receipt-applied-work/);
   assert.match(
     offlineFlow,
     /state=offline[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- assertVisible:[\s\S]*?id: offline-cached-work-label/,
@@ -34,7 +34,7 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
   );
   assert.match(
     read('mobile/e2e/maestro/03-reconnect-applied.yaml'),
-    /state=online[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- extendedWaitUntil:[\s\S]*?id: receipt-APPLIED/,
+    /state=online[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- extendedWaitUntil:[\s\S]*?id: receipt-applied-work/,
     'the online control link must return from Expo Router and reopen the background-locked vault before checking the applied receipt',
   );
   assert.match(offlineFlow, /text: Load embedded bundle/);

@@ -8,6 +8,13 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
 
+const renderedSources = Object.freeze({
+  assignedWorkList: read('mobile/src/components/AssignedWorkList.tsx'),
+  workExecutionRunner: read('mobile/src/components/WorkExecutionRunner.tsx'),
+  syncCenter: read('mobile/src/components/SyncCenter.tsx'),
+  deviceRecoveryPanel: read('mobile/src/components/DeviceRecoveryPanel.tsx'),
+});
+
 const expectedFlows = Object.freeze([
   ['offline', '01-offline-submit.yaml', 'P0 offline submit'],
   ['relaunch', '02-relaunch-recovery.yaml', 'P0 durable relaunch recovery'],
@@ -53,6 +60,8 @@ test('native runs are profile-bound and never imply physical-device or store evi
   assert.match(parent, /--device-profile (?:phone\|tablet|\[phone\|tablet\])/);
   assert.match(parent, /NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
   assert.match(iosRunner, /NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
+  assert.match(iosRunner, /device_type='com\.apple\.CoreSimulator\.SimDeviceType\.iPad-Pro-13-inch-M5-12GB'/);
+  assert.doesNotMatch(iosRunner, /device_type='com\.apple\.CoreSimulator\.SimDeviceType\.iPad-Pro-13-inch-M5'/);
   assert.match(androidRunner, /NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
   assert.match(receipt, /deviceProfile/);
   assert.match(receipt, /physicalDeviceClaimed/);
@@ -65,6 +74,73 @@ test('native runs are profile-bound and never imply physical-device or store evi
   assert.match(accessibility, /MAESTRO_E2E_DEVICE_PROFILE/);
   assert.match(accessibility, /tab-layout-phone/);
   assert.match(accessibility, /tab-layout-tablet/);
+});
+
+test('Maestro selectors bind rendered native testIDs and reject legacy enum selectors', () => {
+  const offline = read('mobile/e2e/maestro/01-offline-submit.yaml');
+  const relaunch = read('mobile/e2e/maestro/02-relaunch-recovery.yaml');
+  const reconnect = read('mobile/e2e/maestro/03-reconnect-applied.yaml');
+  const multipartStart = read('mobile/e2e/maestro/06a-multipart-checkpoint.yaml');
+  const multipartRecovery = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
+  const deviceDelivery = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
+
+  assert.match(
+    renderedSources.assignedWorkList,
+    /testID=\{`assigned-work-item-\$\{work\.workOrderId\}`\}/,
+    'assigned-work item selector must follow the rendered work-order identity',
+  );
+  assert.match(renderedSources.workExecutionRunner, /YES:\s*'affirmative'/);
+  assert.match(renderedSources.workExecutionRunner, /NO:\s*'negative'/);
+  assert.match(
+    renderedSources.workExecutionRunner,
+    /testID=\{`checklist-\$\{index\}-\$\{CHECKLIST_ANSWER_PRESENTATION_IDS\[answer\]\}`\}/,
+  );
+  assert.match(renderedSources.syncCenter, /PENDING_EVIDENCE:\s*'pending-evidence'/);
+  assert.match(renderedSources.syncCenter, /APPLIED:\s*'applied-work'/);
+  assert.match(
+    renderedSources.syncCenter,
+    /testID=\{`receipt-\$\{RECEIPT_PRESENTATION_IDS\[state\]\}`\}/,
+  );
+  assert.match(
+    renderedSources.deviceRecoveryPanel,
+    /testID=\{`device-\$\{device\.deviceId\}`\}/,
+  );
+
+  assert.match(
+    offline,
+    /- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}\n    timeout:/,
+    'clean-state offline flow must wait for its exact assigned work item',
+  );
+  assert.match(
+    offline,
+    /id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}[\s\S]*?- tapOn:\n    id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}[\s\S]*?- extendedWaitUntil:\n    visible:\n      id: assigned-work-card/,
+    'offline flow must select the work item before the execution card can render',
+  );
+  assert.doesNotMatch(offline, /- tapOn:\n    id: assigned-work-card/);
+
+  for (const flow of [offline, relaunch, reconnect, multipartStart, multipartRecovery]) {
+    assert.doesNotMatch(flow, /receipt-(?:PENDING_EVIDENCE|APPLIED)/, 'legacy receipt enum ID must not be used');
+  }
+  assert.match(offline, /id: receipt-pending-evidence/);
+  assert.match(relaunch, /id: receipt-pending-evidence/);
+  assert.match(reconnect, /id: receipt-applied-work/);
+  assert.match(multipartStart, /id: receipt-pending-evidence/);
+  assert.match(multipartRecovery, /id: receipt-pending-evidence/);
+
+  for (const flow of [offline, multipartStart]) {
+    assert.match(flow, /id: checklist-0-affirmative/);
+    assert.doesNotMatch(flow, /id: checklist-0-YES/);
+  }
+  assert.doesNotMatch(offline, /id: checklist-[012]-YES/);
+
+  const targetDeviceWait = /- extendedWaitUntil:\n    visible:\n      id: device-\$\{MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID\}\n    timeout:/;
+  const targetDeviceWaitIndex = deviceDelivery.search(targetDeviceWait);
+  const armTargetIndex = deviceDelivery.indexOf(
+    '- tapOn:\n    id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}',
+  );
+  assert.ok(targetDeviceWaitIndex >= 0 && targetDeviceWaitIndex < armTargetIndex,
+    'device flow must wait for the rendered target card before arming revoke');
+  assert.doesNotMatch(deviceDelivery, /id: device-list-ready/);
 });
 
 test('fixture v2, scenario verification and cleanup are mandatory receipt evidence', () => {
@@ -120,7 +196,7 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 
   assert.match(multipartStart, /add-document-evidence/);
   assert.match(multipartStart, /evidence-ready/);
-  assert.match(multipartStart, /receipt-PENDING_EVIDENCE/);
+  assert.match(multipartStart, /receipt-pending-evidence/);
   assert.match(multipartRecovery, /clearState:\s*false/);
   assert.match(multipartRecovery, /sync-attention-/);
   assert.match(multipartRecovery, /conflict|correction/i);
@@ -131,7 +207,7 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 
   assert.match(deviceDelivery, /MAESTRO_E2E_ANDROID_PUSH_LINK/);
   assert.match(read('scripts/mobile-e2e/run-android-emulator.sh'), /e2e\/push/);
-  assert.match(deviceDelivery, /device-list-/);
+  assert.match(deviceDelivery, /device-\$\{MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID\}/);
   assert.match(deviceDelivery, /arm-device-revoke-/);
   assert.match(deviceDelivery, /device-recovery-sign-out/);
 

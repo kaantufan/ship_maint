@@ -42,7 +42,7 @@ let data=""; process.stdin.on("data", (chunk) => data += chunk).on("end", () => 
 if [[ "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" == 'phone' ]]; then
   device_type='com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
 else
-  device_type='com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5'
+  device_type='com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB'
 fi
 xcrun simctl list devicetypes -j | node -e '
 let data=""; process.stdin.on("data",(chunk)=>data+=chunk).on("end",()=>{

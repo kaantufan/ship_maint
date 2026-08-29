@@ -68,7 +68,7 @@ name: P1 device deep link and push recovery
     id: device-recovery-guidance
 - extendedWaitUntil:
     visible:
-      id: device-list-ready
+      id: device-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}
     timeout: 60000
 - tapOn:
     id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}
