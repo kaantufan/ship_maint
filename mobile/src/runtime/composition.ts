@@ -3037,13 +3037,52 @@ export class ProductionMobileRuntime {
         revision: selected.revision,
       }));
     }
+    const preSwitchOnlineFlight = this.onlineFlight;
     const operation = this.executeFacilitySwitch(facilityId);
+    // executeFacilitySwitch fences the runtime synchronously before its first
+    // await. Capture that generation so a later lifecycle boundary cannot
+    // authorize a detached pull for the old runtime graph.
+    const generation = this.runtimeGeneration;
     let tracked!: Promise<FacilitySwitchReceipt>;
-    tracked = operation.finally(() => {
-      if (this.facilitySwitchFlight?.flight === tracked) this.facilitySwitchFlight = null;
-    });
+    tracked = operation
+      .finally(() => {
+        if (this.facilitySwitchFlight?.flight === tracked) this.facilitySwitchFlight = null;
+      })
+      .then((receipt) => {
+        const resume = async (): Promise<void> => {
+          if (!this.canResumeAfterFacilitySwitch(receipt, generation)) return;
+          if (preSwitchOnlineFlight) {
+            await preSwitchOnlineFlight.catch(() => undefined);
+            if (!this.canResumeAfterFacilitySwitch(receipt, generation)) return;
+          }
+          await this.resumeOnline();
+        };
+        // The switch promise deliberately resolves independently from the
+        // network pull. Durable facility selection remains successful even if
+        // the bounded online refresh later fails.
+        void resume().catch(() => undefined);
+        return receipt;
+      });
     this.facilitySwitchFlight = Object.freeze({ facilityId, flight: tracked });
     return tracked;
+  }
+
+  private canResumeAfterFacilitySwitch(
+    receipt: FacilitySwitchReceipt,
+    generation: number,
+  ): boolean {
+    if (receipt.outcome !== 'SWITCHED' || this.logoutFenced || !this.foreground
+      || !this.snapshot.online || !this.vault || !this.session
+      || !this.bootstrap || !this.api || typeof this.api.myWork !== 'function'
+      || !this.isRuntimeGenerationCurrent(generation, this.vault, this.session)) {
+      return false;
+    }
+    const selection = this.snapshot.facilitySelection;
+    return selection.status === 'SELECTED'
+      && selection.selectedFacilityId === receipt.facilityId
+      && selection.revision === receipt.revision
+      && this.snapshot.activeFacility?.id === receipt.facilityId
+      && this.bootstrap.principal.assignedFacilityIds.includes(receipt.facilityId);
   }
 
   private async executeFacilitySwitch(facilityId: string): Promise<FacilitySwitchReceipt> {
@@ -4277,9 +4316,11 @@ export class ProductionMobileRuntime {
       return Promise.resolve();
     }
     if (this.facilitySwitchFlight) {
-      if (!this.authorityRefreshRequired) return this.facilitySwitchFlight.flight.then(() => undefined);
       const switching = this.facilitySwitchFlight.flight;
-      return switching.catch(() => undefined).then(() => this.resumeOnline());
+      return switching.then(
+        () => this.resumeOnline(),
+        () => this.authorityRefreshRequired ? this.resumeOnline() : undefined,
+      );
     }
     if (this.onlineFlight) {
       const active = this.onlineFlight;
@@ -4366,7 +4407,8 @@ export class ProductionMobileRuntime {
 
   private async executeOnline(): Promise<void> {
     if (this.logoutFenced || this.refreshTerminalLatched
-      || !this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
+      || !this.vault || !this.session || !this.dependencies.authGateway
+      || !this.foreground || !this.snapshot.online) return;
     const vault = this.vault;
     const session = this.session;
     const generation = this.runtimeGeneration;

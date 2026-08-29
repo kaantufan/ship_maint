@@ -705,7 +705,10 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }
     if (sql.includes('INSERT INTO work_item')) {
       const localId = params[4] as string;
-      const next = { payload: params[9], syncState: params[7], quarantineReason: params[8] };
+      const assignedWorkProjectionInsert = sql.includes("0,'CACHED'");
+      const next = assignedWorkProjectionInsert
+        ? { payload: params[8], syncState: 'CACHED', quarantineReason: null }
+        : { payload: params[9], syncState: params[7], quarantineReason: params[8] };
       let primaryLocalId: string | null = null;
       try { primaryLocalId = this.workPayload ? JSON.parse(this.workPayload).localId ?? null : null; } catch { /* corrupt fixture */ }
       if (!this.workPayload || primaryLocalId === localId) {
@@ -8093,6 +8096,230 @@ describe('production mobile runtime cold start', () => {
     });
     expect(observed.some((snapshot) => snapshot.activeFacility?.id === facilityBId
       && snapshot.facilitySelection.status !== 'SELECTED')).toBe(false);
+  });
+
+  it('pulls the selected facility after a fresh selection-required switch commits durable state', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const workOrderId = '00000000-0000-4000-8000-000000000008';
+    const changeId = '00000000-0000-4000-8000-000000000009';
+    const changedAt = '2026-08-05T00:00:02.000Z';
+    const projection = {
+      snapshot: true as const,
+      projection: 'ASSIGNED_WORK' as const,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: facilityBId,
+      workOrderId,
+      baseVersion: '1',
+      title: 'Main engine inspection',
+      assetName: 'Main engine',
+      checklistItems: [],
+      meteredPartId: null,
+      expectedVersion: null,
+      updatedAt: changedAt,
+      authzVersion: ids.authzVersion,
+    };
+    const myWork = jest.fn(async (requestedFacilityId: string, cursor: string | null) => ({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      cursor,
+      nextCursor: null,
+      changes: requestedFacilityId === facilityBId ? [{
+        sequence: '1',
+        changeId,
+        companyId: ids.companyId,
+        facilityId: facilityBId,
+        entityType: 'WorkOrder' as const,
+        entityId: workOrderId,
+        serverVersion: '1',
+        tombstone: false,
+        payload: projection,
+        changedAt,
+      }] : [],
+    }));
+    const loadedSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+    const onlineMe = multiFacilityBootstrap as unknown as MobileMeV2Response;
+    const onlineBootstrap = multiFacilityBootstrap as unknown as MobileBootstrapV2Response;
+    armed.authoritativeMe.mockResolvedValue(onlineMe);
+    armed.authoritativeBootstrap.mockResolvedValue(onlineBootstrap);
+    (armed.runtime as unknown as {
+      dependencies: { createApi: (session: unknown) => unknown };
+    }).dependencies.createApi = () => ({
+      me: armed.authoritativeMe,
+      bootstrap: armed.authoritativeBootstrap,
+      myWork,
+      logout: jest.fn(async () => undefined),
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      api: {
+        me: armed.authoritativeMe,
+        bootstrap: armed.authoritativeBootstrap,
+        myWork,
+        logout: jest.fn(async () => undefined),
+      },
+      snapshot: {
+        ...armed.runtime.getSnapshot(),
+        phase: 'FACILITY_SELECTION_REQUIRED',
+        online: true,
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+        workItems: [],
+        selectedWorkLocalId: null,
+        workSelectionRevision: null,
+        cachedWork: null,
+        draft: null,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+        lastSuccessfulSync: null,
+        errorCode: null,
+      },
+      authorization: null,
+      signer: null,
+      syncEngine: null,
+      evidencePlaintextCleanupConfirmed: true,
+    });
+    armed.database.facilitySelection = null;
+
+    try {
+      await expect(armed.runtime.switchFacility(facilityBId)).resolves.toMatchObject({
+        outcome: 'SWITCHED', facilityId: facilityBId, revision: 1,
+      });
+      await waitForRuntimeCondition(
+        () => armed.runtime.getSnapshot().lastSuccessfulSync !== null,
+        'facility switch assigned-work pull',
+      );
+
+      expect(myWork).toHaveBeenCalledWith(facilityBId, null, 50);
+      expect(myWork.mock.calls.filter(([facilityId]) => facilityId === facilityBId)).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        activeFacility: { id: facilityBId },
+        facilitySelection: { status: 'SELECTED', selectedFacilityId: facilityBId, revision: 1 },
+        workItems: [{ localId: workOrderId, facilityId: facilityBId, title: projection.title }],
+      });
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
+      expect(armed.database.workPayload).not.toBeNull();
+    } finally {
+      signerLoad.mockRestore();
+    }
+  });
+
+  it.each(['offline', 'stale-generation'] as const)(
+    'does not pull after a successful switch when the detached resume guard is %s',
+    async (guard) => {
+      const armed = armFacilitySwitchRuntime();
+      const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+        protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+      }));
+      const loadedSigner = { destroy: jest.fn() };
+      const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
+      const onlineMe = multiFacilityBootstrap as unknown as MobileMeV2Response;
+      const onlineBootstrap = multiFacilityBootstrap as unknown as MobileBootstrapV2Response;
+      armed.authoritativeMe.mockResolvedValue(onlineMe);
+      armed.authoritativeBootstrap.mockResolvedValue(onlineBootstrap);
+      (armed.runtime as unknown as {
+        dependencies: { createApi: (session: unknown) => unknown };
+      }).dependencies.createApi = () => ({
+        me: armed.authoritativeMe,
+        bootstrap: armed.authoritativeBootstrap,
+        myWork,
+        logout: jest.fn(async () => undefined),
+      });
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        api: {
+          me: armed.authoritativeMe,
+          bootstrap: armed.authoritativeBootstrap,
+          myWork,
+          logout: jest.fn(async () => undefined),
+        },
+        snapshot: {
+          ...armed.runtime.getSnapshot(),
+          phase: 'FACILITY_SELECTION_REQUIRED',
+          online: guard !== 'offline',
+          principal: multiFacilityBootstrap.principal,
+          activeFacility: null,
+          facilitySelection: {
+            status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+          },
+          workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
+          cachedWork: null, draft: null, writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+          leaseExpiresAt: null, lastSuccessfulSync: null, errorCode: null,
+        },
+        authorization: null,
+        signer: null,
+        syncEngine: null,
+        evidencePlaintextCleanupConfirmed: true,
+      });
+      armed.database.facilitySelection = null;
+      let generationFenced = false;
+      const unsubscribe = guard === 'stale-generation'
+        ? armed.runtime.subscribe(() => {
+          const snapshot = armed.runtime.getSnapshot();
+          if (!generationFenced && snapshot.activeFacility?.id === facilityBId
+            && snapshot.facilitySelection.status === 'SELECTED') {
+            generationFenced = true;
+            (armed.runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+          }
+        })
+        : () => undefined;
+
+      try {
+        await expect(armed.runtime.switchFacility(facilityBId)).resolves.toMatchObject({
+          outcome: 'SWITCHED', facilityId: facilityBId, revision: 1,
+        });
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        expect(myWork).not.toHaveBeenCalled();
+        expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+      } finally {
+        unsubscribe();
+        signerLoad.mockRestore();
+      }
+    },
+  );
+
+  it('fails closed when an external resume waits through a switch that goes offline', async () => {
+    let releaseCleaner!: () => void;
+    let cleanerStarted!: () => void;
+    const cleanerStartedPromise = new Promise<void>((resolve) => { cleanerStarted = resolve; });
+    const cleanerRelease = new Promise<void>((resolve) => { releaseCleaner = resolve; });
+    const armed = armFacilitySwitchRuntime({
+      queryCleaner: async () => { cleanerStarted(); await cleanerRelease; },
+    });
+    const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+      protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+    }));
+    (armed.runtime as unknown as {
+      dependencies: { createApi: (session: unknown) => unknown };
+    }).dependencies.createApi = () => ({
+      me: armed.authoritativeMe,
+      bootstrap: armed.authoritativeBootstrap,
+      myWork,
+      logout: jest.fn(async () => undefined),
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      api: {
+        me: armed.authoritativeMe,
+        bootstrap: armed.authoritativeBootstrap,
+        myWork,
+        logout: jest.fn(async () => undefined),
+      },
+    });
+
+    const switching = armed.runtime.switchFacility(facilityBId);
+    await cleanerStartedPromise;
+    const waitingResume = armed.runtime.resumeOnline();
+    armed.runtime.setOnline(false);
+    releaseCleaner();
+
+    await expect(Promise.all([switching, waitingResume])).resolves.toBeDefined();
+    expect(armed.authoritativeMe).not.toHaveBeenCalled();
+    expect(armed.authoritativeBootstrap).not.toHaveBeenCalled();
+    expect(myWork).not.toHaveBeenCalled();
+    expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
   });
 
   it.each(['target authorization', 'query cleanup', 'selection CAS'] as const)(
