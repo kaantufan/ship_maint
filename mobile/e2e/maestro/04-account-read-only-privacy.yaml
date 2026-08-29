@@ -21,10 +21,20 @@ name: P1 account read-only privacy recovery
     id: sign-in-identifier
 - inputText: ${MAESTRO_E2E_READ_ONLY_IDENTIFIER}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-password
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: sign-in-password
 - inputText: ${MAESTRO_E2E_PASSWORD}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-submit
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: sign-in-submit
 - extendedWaitUntil:
@@ -47,10 +57,20 @@ name: P1 account read-only privacy recovery
     id: sign-in-identifier
 - inputText: ${MAESTRO_E2E_PRIVACY_IDENTIFIER}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-password
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: sign-in-password
 - inputText: ${MAESTRO_E2E_PASSWORD}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-submit
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: sign-in-submit
 - extendedWaitUntil:

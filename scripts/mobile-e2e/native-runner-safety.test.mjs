@@ -64,6 +64,78 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
   );
 });
 
+test('native Maestro login blocks scroll password and submit controls into the exact viewport', () => {
+  const maestroDirectory = path.join(repository, 'mobile/e2e/maestro');
+  const loginFlows = fs.readdirSync(maestroDirectory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.yaml'))
+    .map((entry) => entry.name)
+    .sort()
+    .map((file) => ({ file, source: read(`mobile/e2e/maestro/${file}`) }))
+    .filter(({ source }) => /id: sign-in-(?:identifier|password|submit)\b/.test(source));
+  assert.ok(loginFlows.length > 0, 'Maestro login-flow discovery must find at least one flow');
+  const passwordScroll = '- scrollUntilVisible:\n    element:\n      id: sign-in-password\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: sign-in-password';
+  const submitScroll = '- scrollUntilVisible:\n    element:\n      id: sign-in-submit\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: sign-in-submit';
+  let totalLoginBlocks = 0;
+  for (const { file, source } of loginFlows) {
+    const identifiers = source.match(/- tapOn:\n    id: sign-in-identifier/g) || [];
+    const passwords = source.match(/- tapOn:\n    id: sign-in-password/g) || [];
+    const submits = source.match(/- tapOn:\n    id: sign-in-submit/g) || [];
+    assert.ok(identifiers.length > 0, `${file} must contain at least one login identifier control`);
+    assert.equal(passwords.length, identifiers.length, `${file} must have one password control per identifier control`);
+    assert.equal(submits.length, identifiers.length, `${file} must have one submit control per identifier control`);
+    totalLoginBlocks += identifiers.length;
+
+    const blocks = [...source.matchAll(/- tapOn:\n    id: sign-in-identifier[\s\S]*?- tapOn:\n    id: sign-in-submit/g)];
+    assert.equal(blocks.length, identifiers.length, `${file} login blocks must have a one-to-one identifier-to-submit mapping`);
+    for (const [index, match] of blocks.entries()) {
+      const block = match[0];
+      assert.match(
+        block,
+        /- tapOn:\n    id: sign-in-identifier[\s\S]*?- inputText: [^\n]+\n- hideKeyboard\n/,
+        `${file} login block ${index + 1} must dismiss the identifier keyboard before viewport recovery`,
+      );
+      const identifierKeyboard = block.match(/- inputText: [^\n]+\n- hideKeyboard\n/);
+      const passwordScrollIndex = block.indexOf(passwordScroll);
+      assert.ok(
+        identifierKeyboard && passwordScrollIndex > identifierKeyboard.index,
+        `${file} login block ${index + 1} must scroll after dismissing the identifier keyboard`,
+      );
+      assert.ok(
+        block.includes(passwordScroll),
+        `${file} login block ${index + 1} must scroll to and tap the password control`,
+      );
+      assert.match(
+        block,
+        /- tapOn:\n    id: sign-in-password[\s\S]*?- inputText: \$\{MAESTRO_E2E_PASSWORD\}\n- hideKeyboard\n/,
+        `${file} login block ${index + 1} must dismiss the password keyboard before viewport recovery`,
+      );
+      const passwordKeyboardIndex = block.indexOf('- inputText: ${MAESTRO_E2E_PASSWORD}\n- hideKeyboard\n', passwordScrollIndex);
+      const submitScrollIndex = block.indexOf(submitScroll);
+      assert.ok(
+        passwordKeyboardIndex >= 0 && submitScrollIndex > passwordKeyboardIndex,
+        `${file} login block ${index + 1} must scroll after dismissing the password keyboard`,
+      );
+      assert.ok(
+        block.includes(submitScroll),
+        `${file} login block ${index + 1} must scroll to and tap the submit control`,
+      );
+    }
+  }
+  assert.deepEqual(
+    loginFlows.map(({ file }) => file),
+    [
+      '01-offline-submit.yaml',
+      '04-account-read-only-privacy.yaml',
+      '05-multi-work-facility.yaml',
+      '06a-multipart-checkpoint.yaml',
+      '07-supervisor-approval.yaml',
+      '08-device-deep-link-push.yaml',
+    ],
+    'the current login-flow snapshot must stay explicit while discovery covers future YAML files',
+  );
+  assert.equal(totalLoginBlocks, 7, 'the current login-flow snapshot must contain seven login blocks');
+});
+
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   const simulatorCleanup = runner.indexOf('simulator-control.mjs" cleanup');
