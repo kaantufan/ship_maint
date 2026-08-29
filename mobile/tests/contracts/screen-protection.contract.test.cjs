@@ -8,15 +8,45 @@ const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePat
 
 test('pins the SDK 57 screen-capture module without adding capture-detection permissions', () => {
   const pkg = require(path.join(mobileRoot, 'package.json'));
+  const lock = require(path.join(mobileRoot, 'package-lock.json'));
   const app = require(path.join(mobileRoot, 'app.json')).expo;
   const dependencyManifest = read('node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml');
+  const dependencySource = read(
+    'node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt',
+  );
+  const patchPath = path.join(mobileRoot, 'patches/expo-screen-capture+57.0.2.patch');
 
   assert.equal(pkg.dependencies['expo-screen-capture'], '~57.0.2');
+  assert.equal(lock.packages['node_modules/expo-screen-capture'].version, '57.0.2');
+  assert.equal(pkg.devDependencies['patch-package'], '8.0.1');
+  assert.equal(pkg.scripts.postinstall, 'patch-package');
+  assert.ok(fs.existsSync(patchPath), 'the pinned native remediation patch is missing');
+  const patch = fs.readFileSync(patchPath, 'utf8');
+  assert.match(patch, /node_modules\/expo-screen-capture\/android\/src\/main\/java\/expo\/modules\/screencapture\/ScreenCaptureModule\.kt/);
+  assert.match(patch, /hasScreenCaptureDetectionPermission/);
+  assert.match(patch, /hasMediaScreenshotPermission/);
+  assert.match(patch, /registerScreenCaptureCallback/);
+  assert.match(patch, /unregisterScreenCaptureCallback/);
   assert.deepEqual(app.android.permissions, []);
   assert.ok(app.android.blockedPermissions.includes('android.permission.READ_MEDIA_IMAGES'));
   assert.match(dependencyManifest, /android\.permission\.DETECT_SCREEN_CAPTURE/);
   assert.ok(app.android.blockedPermissions.includes('android.permission.DETECT_SCREEN_CAPTURE'));
   assert.ok(!app.plugins.some((entry) => (Array.isArray(entry) ? entry[0] : entry) === 'expo-screen-capture'));
+
+  assert.match(dependencySource, /hasScreenCaptureDetectionPermission\(\)/);
+  assert.match(dependencySource, /Manifest\.permission\.DETECT_SCREEN_CAPTURE/);
+  assert.match(dependencySource, /PackageManager\.PERMISSION_GRANTED/);
+  assert.match(dependencySource, /hasMediaScreenshotPermission\(\)/);
+  assert.match(dependencySource, /checkSelfPermission\(Manifest\.permission\.DETECT_SCREEN_CAPTURE\) == PackageManager\.PERMISSION_GRANTED/);
+  assert.match(dependencySource, /Manifest\.permission\.READ_MEDIA_IMAGES/);
+  assert.match(dependencySource, /Manifest\.permission\.READ_EXTERNAL_STORAGE/);
+  assert.match(dependencySource, /checkSelfPermission\(permission\) == PackageManager\.PERMISSION_GRANTED/);
+  assert.match(dependencySource, /if \(hasScreenCaptureDetectionPermission\(\)\)/);
+  assert.match(dependencySource, /if \(Build\.VERSION\.SDK_INT < Build\.VERSION_CODES\.UPSIDE_DOWN_CAKE && hasMediaScreenshotPermission\(\)\)/);
+  assert.match(dependencySource, /if \(isRegistered \|\| !hasScreenCaptureDetectionPermission\(\)\)/);
+  assert.match(dependencySource, /if \(hasScreenCaptureDetectionPermission\(\)\) \{[\s\S]*unregisterScreenCaptureCallback/);
+  assert.match(dependencySource, /AsyncFunction<Unit>\("preventScreenCapture"\) \{\n      currentActivity\.window\.addFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)\n    \}\.runOnQueue\(Queues\.MAIN\)/);
+  assert.match(dependencySource, /AsyncFunction<Unit>\("allowScreenCapture"\) \{\n      currentActivity\.window\.clearFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)\n    \}\.runOnQueue\(Queues\.MAIN\)/);
 });
 
 test('owns one private fixed-key bounded native arm with iOS app-switcher protection', () => {

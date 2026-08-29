@@ -10,6 +10,7 @@
     "verify:e2e-release-boundary": "node scripts/verify-e2e-release-boundary.cjs",
     "prepare": "npm run build:shared",
     "postprepare": "npm run verify:assets",
+    "postinstall": "patch-package",
     "prestart": "npm run build:shared",
     "preandroid": "npm run build:shared",
     "preios": "npm run build:shared",
@@ -89,6 +90,7 @@
     "eslint": "^9.34.0",
     "eslint-config-expo": "~57.0.1",
     "jest-expo": "~57.0.4",
+    "patch-package": "8.0.1",
     "pngjs": "^7.0.0",
     "react-test-renderer": "^19.2.3",
     "typescript": "~6.0.3"
