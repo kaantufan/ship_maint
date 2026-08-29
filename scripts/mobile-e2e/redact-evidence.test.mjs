@@ -268,7 +268,7 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
     };
     const paidAccess = { subscriptionId: id, status: 'ACTIVE', source: 'ADMIN' };
     const value = {
-      schemaVersion: 2, runNonce, companyId: id, databaseFingerprint,
+      schemaVersion: 2, runNonce, nativePlatform: 'ANDROID_EMULATOR', companyId: id, databaseFingerprint,
       uploadHostname: 'fixture.local', uploadOrigin: 'https://fixture.local/', storageRoot: '/private/tmp/fixture',
       accountAccess: paidAccess,
       fixture: {
@@ -335,12 +335,27 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
     assert.doesNotMatch(redacted, new RegExp(runNonce));
     assert.doesNotMatch(redacted, /crew@example\.com|00000000-0000-4000-8000-000000000001/);
     assert.equal(JSON.parse(redacted).redaction.sourceSha256, crypto.createHash('sha256').update(raw).digest('hex'));
+    assert.equal(JSON.parse(redacted).nativePlatform, 'ANDROID_EMULATOR');
     fs.rmSync(output);
     fs.writeFileSync(input, JSON.stringify({ ...value, unexpected: true }), { mode: 0o600 });
     assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
     const hostileNested = structuredClone(value);
     hostileNested.fixture.scenarios.approval.unexpected = true;
     fs.writeFileSync(input, JSON.stringify(hostileNested), { mode: 0o600 });
+    assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
+
+    for (const nativePlatform of ['NONE', 'IOS_SIMULATOR', 'ANDROID_EMULATOR']) {
+      fs.rmSync(output, { force: true });
+      fs.writeFileSync(input, JSON.stringify({ ...value, nativePlatform }), { mode: 0o600 });
+      redactEvidenceFile(input, output);
+      assert.equal(JSON.parse(fs.readFileSync(output, 'utf8')).nativePlatform, nativePlatform);
+    }
+    fs.rmSync(output, { force: true });
+    fs.writeFileSync(input, JSON.stringify({ ...value, nativePlatform: 'DESKTOP' }), { mode: 0o600 });
+    assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
+    fs.writeFileSync(input, JSON.stringify(Object.fromEntries(
+      Object.entries(value).filter(([key]) => key !== 'nativePlatform'),
+    )), { mode: 0o600 });
     assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
 
     const configInput = path.join(root, 'config.json');

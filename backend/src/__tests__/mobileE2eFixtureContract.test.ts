@@ -38,6 +38,7 @@ function validEnvironment(): NodeJS.ProcessEnv {
         ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT',
         NERYTH_MOBILE_E2E_MODE: 'NERYTH_DISPOSABLE_MOBILE_E2E',
         NERYTH_MOBILE_E2E_RUN_NONCE: nonce,
+        NERYTH_MOBILE_E2E_NATIVE_PLATFORM: 'NONE',
         AUDIT_COMPANY_ID: uuid(nonce),
         AUDIT_USER_PASSWORD: 'disposable-password-Aa1!',
         DATABASE_URL: 'postgresql://e2e:secret@127.0.0.1:55432/neryth_mobile_push_race_test',
@@ -317,10 +318,17 @@ describe('mobile E2E fixture environment contract', () => {
         expect(source).toContain('privacyCompanyId');
         expect(source).toContain('secondaryFacility');
         expect(source).toContain('multipartConflict');
+        expect(source).toContain('nativePlatform: config.nativePlatform');
         expect(source).toContain('`${spec.key.toLowerCase()}.${emailSuffix}@neryth.test`');
         expect(source).toContain('TRUNCATE TABLE "mobile_work_order_review_receipts"');
         expect(source).toContain('TRUNCATE TABLE "mobile_sync_recovery_receipts"');
         expect(source).not.toMatch(/prisma\.\$executeRawUnsafe/);
+    });
+
+    it.each(['NONE', 'IOS_SIMULATOR', 'ANDROID_EMULATOR'] as const)('accepts the exact %s native platform contract', (nativePlatform) => {
+        const result = executeMode('account-contract', { NERYTH_MOBILE_E2E_NATIVE_PLATFORM: nativePlatform });
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('');
     });
 
     it('rejects conflict injection before database access when the mutation sentinel password is absent', () => {
@@ -335,6 +343,8 @@ describe('mobile E2E fixture environment contract', () => {
         ['sentinel', { ALLOW_AUDIT_FIXTURE: 'yes' }, 'sentinels'],
         ['database host', { DATABASE_URL: 'postgresql://e2e:secret@db.internal:5432/neryth_mobile_push_race_test' }, 'loopback'],
         ['database name', { DATABASE_URL: 'postgresql://e2e:secret@127.0.0.1:5432/neryth' }, 'loopback'],
+        ['native platform', { NERYTH_MOBILE_E2E_NATIVE_PLATFORM: 'DESKTOP' }, 'native platform'],
+        ['missing native platform', { NERYTH_MOBILE_E2E_NATIVE_PLATFORM: '' }, 'native platform'],
         ['company', { AUDIT_COMPANY_ID: crypto.randomUUID() }, 'run-owned'],
         ['origin', { NERYTH_MOBILE_E2E_UPLOAD_ORIGIN: 'http://neryth-e2e.local:3443/' }, 'origin'],
     ])('rejects unsafe %s configuration before database access', (_label, change, message) => {

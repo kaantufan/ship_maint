@@ -45,6 +45,10 @@ import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileDeletionService } from '../services/mobileDeletionService';
 import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
+import {
+    createDisposableMobileE2eAttestation,
+    mobileAuthLimiterPolicy as resolveMobileAuthLimiterPolicy,
+} from '../services/mobileAttachmentRuntime';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { disconnectMobileDeviceSockets } from '../socket/mobileRealtime';
@@ -168,7 +172,8 @@ export function createMobilePublicLimiter(max: number) {
 
 export const mobileWorkspaceLimiter = createMobilePublicLimiter(20);
 export const mobileChallengeLimiter = createMobilePublicLimiter(20);
-export const mobileLoginLimiter = createMobilePublicLimiter(5);
+export const mobileLoginLimiterPolicy = resolveMobileAuthLimiterPolicy(createDisposableMobileE2eAttestation());
+export const mobileLoginLimiter = createMobilePublicLimiter(mobileLoginLimiterPolicy.loginMax);
 export const mobileRefreshLimiter = createMobilePublicLimiter(20);
 
 function route(handler: (req: Request, res: Response) => Promise<void>) {

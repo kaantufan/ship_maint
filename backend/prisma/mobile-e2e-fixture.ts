@@ -23,6 +23,8 @@ const AUDIT_SENTINEL = 'NERYTH_DISPOSABLE_AUDIT';
 const DATABASE_PREFIX = 'neryth_mobile_push_race_';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const NATIVE_PLATFORMS = ['NONE', 'IOS_SIMULATOR', 'ANDROID_EMULATOR'] as const;
+type MobileE2eNativePlatform = typeof NATIVE_PLATFORMS[number];
 
 type CanonicalJsonValue = null | boolean | number | string | CanonicalJsonValue[]
     | { [key: string]: CanonicalJsonValue };
@@ -45,6 +47,7 @@ function computeFixtureCanonicalPayloadHash(value: CanonicalJsonValue): string {
 
 type FixtureEnvironment = {
     runNonce: string;
+    nativePlatform: MobileE2eNativePlatform;
     companyId: string;
     decoyCompanyId: string;
     readOnlyCompanyId: string;
@@ -99,6 +102,7 @@ type NativeScenarioExpectation = {
 type OwnedFixtureManifestV2 = {
     schemaVersion: 2;
     runNonce: string;
+    nativePlatform: MobileE2eNativePlatform;
     companyId: string;
     databaseFingerprint: string;
     fixture?: {
@@ -156,6 +160,7 @@ export function validateMobileE2eFixtureEnvironment(
         throw new Error('Mobile E2E fixture requires exact disposable development sentinels');
     }
     const runNonce = environment.NERYTH_MOBILE_E2E_RUN_NONCE || '';
+    const nativePlatform = environment.NERYTH_MOBILE_E2E_NATIVE_PLATFORM || '';
     const companyId = environment.AUDIT_COMPANY_ID || '';
     const password = environment.AUDIT_USER_PASSWORD || '';
     const databaseUrl = environment.DATABASE_URL || '';
@@ -165,6 +170,9 @@ export function validateMobileE2eFixtureEnvironment(
     const uploadOrigin = environment.NERYTH_MOBILE_E2E_UPLOAD_ORIGIN || '';
     const storageRoot = environment.NERYTH_MOBILE_E2E_STORAGE_ROOT || '';
     if (!/^[0-9a-f]{32,64}$/.test(runNonce)) throw new Error('Mobile E2E fixture run nonce is invalid');
+    if (!(NATIVE_PLATFORMS as readonly string[]).includes(nativePlatform)) {
+        throw new Error('Mobile E2E native platform is invalid');
+    }
     if (companyId !== deterministicMobileE2eUuid(runNonce, 'company')) throw new Error('Mobile E2E company ID is not run-owned');
     if (['create', 'cleanup', 'inject-version-conflict', 'prove-foreign-cleanup-rejection'].includes(mode) && password.length < 20) {
         throw new Error('Mobile E2E fixture password is too short');
@@ -183,7 +191,8 @@ export function validateMobileE2eFixtureEnvironment(
     const readOnlyCompanyId = deterministicMobileE2eUuid(runNonce, 'read-only-company');
     const privacyCompanyId = deterministicMobileE2eUuid(runNonce, 'privacy-company');
     return {
-        runNonce, companyId, decoyCompanyId, readOnlyCompanyId, privacyCompanyId,
+        runNonce, nativePlatform: nativePlatform as MobileE2eNativePlatform,
+        companyId, decoyCompanyId, readOnlyCompanyId, privacyCompanyId,
         companyIds: [companyId, decoyCompanyId, readOnlyCompanyId, privacyCompanyId].sort(),
         password, databaseUrl, expectedFingerprint, manifestPath, uploadHostname, uploadOrigin, storageRoot,
     };
@@ -880,6 +889,7 @@ async function create(config: FixtureEnvironment) {
     const manifest = {
         schemaVersion: 2,
         runNonce: config.runNonce,
+        nativePlatform: config.nativePlatform,
         companyId: config.companyId,
         databaseFingerprint: config.expectedFingerprint,
         uploadHostname: config.uploadHostname,
@@ -1050,6 +1060,7 @@ function readOwnedManifestV2(config: FixtureEnvironment): OwnedFixtureManifestV2
     if (!isRecord(decoded)
         || decoded.schemaVersion !== 2
         || decoded.runNonce !== config.runNonce
+        || decoded.nativePlatform !== config.nativePlatform
         || decoded.companyId !== config.companyId
         || decoded.databaseFingerprint !== config.expectedFingerprint) {
         throw new Error('Mobile E2E fixture manifest is not owned by this disposable run');
@@ -1471,9 +1482,9 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         ...batches.map(({ deviceId }) => deviceId),
         ...reviewReceipts.map(({ deviceId }) => deviceId),
     ]);
-    const expectedPlatform = process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'IOS_SIMULATOR'
+    const expectedPlatform = config.nativePlatform === 'IOS_SIMULATOR'
         ? 'IOS'
-        : process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'ANDROID_EMULATOR'
+        : config.nativePlatform === 'ANDROID_EMULATOR'
             ? 'ANDROID'
             : null;
     const observedDeviceId = observedDeviceIds.size === 1 ? [...observedDeviceIds][0] : null;
@@ -1611,7 +1622,7 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
     const hashStatus = validateNativeAttachmentHash({
         expectedSha256: expectedAttachmentHash,
         observedSha256: observedHash,
-        nativePlatform: process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM || '',
+        nativePlatform: config.nativePlatform,
         discoverySentinel: process.env.NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY,
     });
     const operationChangeEvents = await readNativeChangeEventsForRun(prisma, {

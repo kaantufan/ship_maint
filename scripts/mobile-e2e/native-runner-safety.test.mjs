@@ -134,6 +134,15 @@ test('native Maestro login blocks scroll password and submit controls into the e
     'the current login-flow snapshot must stay explicit while discovery covers future YAML files',
   );
   assert.equal(totalLoginBlocks, 7, 'the current login-flow snapshot must contain seven login blocks');
+
+  const verifier = read('scripts/mobile-e2e/verify-backend.mjs');
+  const verifierLoginCalls = verifier.match(/await loginPersona\(\{/g) || [];
+  assert.equal(verifierLoginCalls.length, 5, 'the backend verifier must perform exactly five login calls');
+  assert.equal(
+    verifierLoginCalls.length + totalLoginBlocks,
+    12,
+    'the attested native login ceiling must cover the verifier and native login calls exactly',
+  );
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
@@ -407,6 +416,10 @@ test('parent selects exactly one native platform and cleans Android ownership be
   assert.match(runner, /--ios-simulator\|--android-emulator/);
   assert.match(runner, /native_platform='NONE'/);
   assert.match(runner, /nativePlatform: process\.env\.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'NONE'/);
+  assert.match(runner, /node - "\$manifest_path" "\$config_path" <<'NODE'/);
+  assert.match(runner, /nativePlatform: normalizedNativePlatform/);
+  assert.match(runner, /config\[key\] !== value/);
+  assert.match(runner, /manifest\.nativePlatform !== nativePlatform/);
   assert.match(runner, /NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY/);
   assert.match(runner, /actual verified hash is preserved in the FAILED receipt/);
   const diagnosticPending = runner.indexOf('camera_hash_diagnostic_pending=1');

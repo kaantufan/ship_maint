@@ -1637,25 +1637,28 @@ describe('mobile route contract', () => {
     });
 
     it('enforces the dedicated limiter with a canonical error shape', async () => {
-        const app = express();
-        app.set('trust proxy', 1);
-        app.post('/login', createMobilePublicLimiter(2), (_req, res) => res.json({ ok: true }));
-        const server = app.listen(0);
-        servers.push(server);
-        await new Promise<void>((resolve) => server.once('listening', resolve));
-        const address = server.address();
-        if (!address || typeof address === 'string') throw new Error('test server failed');
-        const url = `http://127.0.0.1:${address.port}/login`;
+        for (const max of [5, 12]) {
+            const app = express();
+            app.set('trust proxy', 1);
+            app.post('/login', createMobilePublicLimiter(max), (_req, res) => res.json({ ok: true }));
+            const server = app.listen(0);
+            servers.push(server);
+            await new Promise<void>((resolve) => server.once('listening', resolve));
+            const address = server.address();
+            if (!address || typeof address === 'string') throw new Error('test server failed');
+            const url = `http://127.0.0.1:${address.port}/login`;
 
-        expect((await fetch(url, { method: 'POST' })).status).toBe(200);
-        expect((await fetch(url, { method: 'POST' })).status).toBe(200);
-        const limited = await fetch(url, { method: 'POST' });
-        expect(limited.status).toBe(429);
-        expect(await limited.json()).toEqual({
-            error: {
-                code: 'MOBILE_AUTH_RATE_LIMITED',
-                message: 'Mobile authentication is temporarily unavailable',
-            },
-        });
+            for (let attempt = 0; attempt < max; attempt += 1) {
+                expect((await fetch(url, { method: 'POST' })).status).toBe(200);
+            }
+            const limited = await fetch(url, { method: 'POST' });
+            expect(limited.status).toBe(429);
+            expect(await limited.json()).toEqual({
+                error: {
+                    code: 'MOBILE_AUTH_RATE_LIMITED',
+                    message: 'Mobile authentication is temporarily unavailable',
+                },
+            });
+        }
     });
 });

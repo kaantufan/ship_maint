@@ -59,7 +59,7 @@ vi.mock('../config/logger', () => ({
 }));
 
 import { MobileApiError } from '../services/mobileAuthService';
-import router, { createMobilePublicLimiter } from './mobile';
+import router, { createMobilePublicLimiter, mobileLoginLimiterPolicy } from './mobile';
 
 type RouteLayer = {
   route?: {
@@ -218,6 +218,7 @@ describe('mobile route behavior coverage', () => {
   });
 
   it('configures the public limiter with its explicit ceiling and canonical response', () => {
+    expect(mobileLoginLimiterPolicy).toEqual({ loginMax: 5 });
     createMobilePublicLimiter(3);
     const options = mocks.rateLimit.mock.calls.at(-1)![0] as unknown as { max: number; handler: (req: Request, res: Response) => void };
     expect(options.max).toBe(3);

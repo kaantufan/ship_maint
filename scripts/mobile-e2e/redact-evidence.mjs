@@ -65,9 +65,10 @@ function exactKeys(value, keys) {
 function validateFixtureManifestV2(value) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!exactKeys(value, [
-    'schemaVersion', 'runNonce', 'companyId', 'databaseFingerprint', 'uploadHostname',
+    'schemaVersion', 'runNonce', 'nativePlatform', 'companyId', 'databaseFingerprint', 'uploadHostname',
     'uploadOrigin', 'storageRoot', 'accountAccess', 'fixture',
   ]) || value.schemaVersion !== 2 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+      || !['NONE', 'IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(value.nativePlatform)
       || !uuid.test(value.companyId ?? '') || !SHA256_PATTERN.test(value.databaseFingerprint ?? '')
       || typeof value.uploadHostname !== 'string' || typeof value.uploadOrigin !== 'string'
       || typeof value.storageRoot !== 'string'

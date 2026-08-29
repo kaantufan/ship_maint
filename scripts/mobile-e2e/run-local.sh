@@ -619,19 +619,53 @@ phase='fixture-create'
 npm --prefix backend run mobile:e2e:fixture:create >/dev/null
 fixture_created=1
 phase='fixture-created'
-node - "$manifest_path" <<'NODE'
+node - "$manifest_path" "$config_path" <<'NODE'
 const fs = require('node:fs');
 const manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const config = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const nativePlatforms = ['NONE', 'IOS_SIMULATOR', 'ANDROID_EMULATOR'];
+const nativePlatform = process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM;
+if (!nativePlatforms.includes(nativePlatform)) throw new Error('Disposable native platform readback is invalid');
+const normalizedNativePlatform = nativePlatform === 'NONE' ? null : nativePlatform;
+const normalizedDeviceProfile = process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE === 'NONE'
+  ? null
+  : process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE;
+const databaseUrl = new URL(process.env.DATABASE_URL);
+const expectedConfig = {
+  schemaVersion: 1,
+  runNonce: process.env.NERYTH_MOBILE_E2E_RUN_NONCE,
+  commit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
+  tree: process.env.NERYTH_MOBILE_E2E_SOURCE_TREE,
+  databaseName: databaseUrl.pathname.slice(1),
+  uploadHostname: process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME,
+  gatewayPort: Number(process.env.NERYTH_MOBILE_E2E_GATEWAY_PORT),
+  backendPort: Number(process.env.NERYTH_MOBILE_E2E_BACKEND_PORT),
+  apiOrigin: `https://127.0.0.1:${process.env.NERYTH_MOBILE_E2E_GATEWAY_PORT}/`,
+  nativePlatform: normalizedNativePlatform,
+  deviceProfile: normalizedDeviceProfile,
+};
+const expectedConfigKeys = Object.keys(expectedConfig).sort();
+if (!config || typeof config !== 'object' || Array.isArray(config)
+    || JSON.stringify(Object.keys(config).sort()) !== JSON.stringify(expectedConfigKeys)
+    || Object.entries(expectedConfig).some(([key, value]) => config[key] !== value)) {
+  throw new Error('Disposable fixture config does not match the active environment');
+}
+const expectedUploadOrigin = new URL(process.env.NERYTH_MOBILE_E2E_UPLOAD_ORIGIN).toString();
+const expectedStorageRoot = fs.realpathSync(process.env.NERYTH_MOBILE_E2E_STORAGE_ROOT);
 const requiredScenarios = ['baseline', 'multiWork', 'multipartConflict', 'approval', 'deviceRevocation', 'nativeVerification'];
 if (manifest.schemaVersion !== 2 || manifest.runNonce !== process.env.NERYTH_MOBILE_E2E_RUN_NONCE
     || manifest.companyId !== process.env.AUDIT_COMPANY_ID || !uuid.test(manifest.companyId)
     || manifest.databaseFingerprint !== process.env.AUDIT_DB_FINGERPRINT
+    || manifest.nativePlatform !== nativePlatform
+    || manifest.uploadHostname !== process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME
+    || manifest.uploadOrigin !== expectedUploadOrigin
+    || manifest.storageRoot !== expectedStorageRoot
     || !manifest.fixture || !manifest.fixture.accounts?.readOnly || !manifest.fixture.accounts?.privacy
     || !manifest.fixture.scenarios || requiredScenarios.some((name) => !(name in manifest.fixture.scenarios))
     || !['baseline', 'multipartConflict', 'approval'].every(
       (name) => manifest.fixture.scenarios.nativeVerification[name],
-    )) throw new Error('Disposable fixture manifest schema v2 is incomplete');
+    )) throw new Error('Disposable fixture manifest schema v2 or identity readback is incomplete');
 NODE
 npm --prefix backend run --silent mobile:e2e:fixture:prove-foreign-cleanup-rejection >>"$backend_log" 2>&1
 phase='fixture-hostile-cleanup-verified'
