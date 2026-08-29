@@ -2,6 +2,12 @@ import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Platform } from 'react-native';
 import {
+  DeviceSigningKey,
+  readSigningEnrollmentState,
+  signingEnrollmentSecretName,
+  type SigningEnrollmentSecretStore,
+} from './deviceSigning';
+import {
   scopedSecretName,
   type SecretAccessOptions,
   type SecretClass,
@@ -28,6 +34,8 @@ export type BiometricAuthenticator = {
   /** Android SecureStore authenticates while creating a protected item. */
   protectedWriteProvidesAuthentication?: boolean;
 };
+
+export type SigningEnrollmentCapability = SigningEnrollmentSecretStore;
 
 export const expoBiometricAuthenticator: BiometricAuthenticator = {
   hasHardware: () => LocalAuthentication.hasHardwareAsync(),
@@ -79,6 +87,7 @@ type CachedBundle = Readonly<{
 }>;
 
 const HEX_32_BYTES = /^[a-f0-9]{64}$/;
+const SIGNING_ENROLLMENT_ALIAS = /^neryth\.signing-enrollment\.[a-f0-9]{64}$/;
 
 function safeAuthenticationCode(error: string): string {
   switch (error) {
@@ -216,6 +225,89 @@ export class BiometricVaultController implements SecureSecretStore {
     this.binding = null;
   }
 
+  /**
+   * Returns the only store capability that may be used before the server has
+   * disclosed an authoritative principal. The caller can neither address
+   * ordinary signing aliases nor remove an enrollment record through this
+   * capability; exact target adoption stays on this controller.
+   */
+  signingEnrollmentCapability(input: {
+    workspace: string;
+    identifier: string;
+  }): SigningEnrollmentCapability {
+    const base = this.base;
+    const expectedAlias = signingEnrollmentSecretName(input.workspace, input.identifier);
+    const accepts = (key: string, secretClass: SecretClass): boolean => (
+      secretClass === 'SIGNING_ENROLLMENT_KEY'
+      && SIGNING_ENROLLMENT_ALIAS.test(key)
+      && expectedAlias === key
+    );
+    return Object.freeze({
+      get: (key: string, secretClass: SecretClass, access?: SecretAccessOptions) => {
+        if (!accepts(key, secretClass)) {
+          return Promise.reject(new Error('SIGNING_ENROLLMENT_SCOPE_REQUIRED'));
+        }
+        return base.get(key, secretClass, access);
+      },
+      set: (
+        key: string,
+        value: string,
+        secretClass: SecretClass,
+        access?: SecretAccessOptions,
+      ) => {
+        if (!accepts(key, secretClass)) {
+          return Promise.reject(new Error('SIGNING_ENROLLMENT_SCOPE_REQUIRED'));
+        }
+        return base.set(key, value, secretClass, access);
+      },
+    });
+  }
+
+  /**
+   * Adopts a staged enrollment only after target aliases derived from the
+   * authoritative company/principal pair have been read and proven. No alias
+   * name supplied by the caller is trusted.
+   */
+  async adoptSigningEnrollment(input: {
+    workspace: string;
+    identifier: string;
+    companyId: string;
+    principalId: string;
+  }): Promise<DeviceSigningKey> {
+    const binding = this.requireCompleteBinding();
+    const targetSigningAlias = await scopedSecretName('SIGNING_KEY', input.companyId, input.principalId);
+    if (binding.signingLegacy !== targetSigningAlias) {
+      throw new Error('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    }
+    const enrollmentStore = this.signingEnrollmentCapability({
+      workspace: input.workspace,
+      identifier: input.identifier,
+    });
+    const enrollmentState = await readSigningEnrollmentState({
+      workspace: input.workspace,
+      identifier: input.identifier,
+      secretStore: enrollmentStore,
+    });
+    if (enrollmentState === 'STAGED' && !binding.passwordFallbackAllowed) {
+      throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
+    }
+    return DeviceSigningKey.adoptEnrollment({
+      ...input,
+      enrollmentStore,
+      secretStore: this,
+    });
+  }
+
+  /** Compatibility spelling for callers that already use the shorter verb. */
+  adoptEnrollment(input: {
+    workspace: string;
+    identifier: string;
+    companyId: string;
+    principalId: string;
+  }): Promise<DeviceSigningKey> {
+    return this.adoptSigningEnrollment(input);
+  }
+
   clearPasswordFallback(): void {
     if (this.binding) this.binding.passwordFallbackAllowed = false;
   }
@@ -296,24 +388,22 @@ export class BiometricVaultController implements SecureSecretStore {
     const binding = this.requireCompleteBinding();
     if (!binding.passwordFallbackAllowed) throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
     const state = await this.currentState();
-    const vaultLegacy = await this.base.get(binding.vaultLegacy, 'VAULT_KEY', {
-      requireAuthentication: false,
-    });
-    const signingLegacy = await this.base.get(binding.signingLegacy, 'SIGNING_KEY', {
-      requireAuthentication: false,
-    });
-    const vaultKey = vaultLegacy
-      ?? await this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false });
-    const signingKey = signingLegacy
-      ?? await this.base.get(binding.fallbackSigning, 'SIGNING_KEY', { requireAuthentication: false });
+    const vaultAliases = await this.readAliasPair(
+      binding.fallbackVault,
+      binding.vaultLegacy,
+      'VAULT_KEY',
+    );
+    const signingAliases = await this.readAliasPair(
+      binding.fallbackSigning,
+      binding.signingLegacy,
+      'SIGNING_KEY',
+    );
+    const vaultKey = vaultAliases.value;
+    const signingKey = signingAliases.value;
     this.assertKey(vaultKey, 'BIOMETRIC_VAULT_SOURCE_INVALID');
     this.assertKey(signingKey, 'BIOMETRIC_SIGNING_SOURCE_INVALID');
     if (state !== 'OFF') {
-      const [fallbackVault, fallbackSigning] = await Promise.all([
-        this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false }),
-        this.base.get(binding.fallbackSigning, 'SIGNING_KEY', { requireAuthentication: false }),
-      ]);
-      if (fallbackVault !== vaultKey || fallbackSigning !== signingKey) {
+      if (vaultAliases.fallback !== vaultKey || signingAliases.fallback !== signingKey) {
         throw new Error('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
       }
       return;
@@ -335,10 +425,16 @@ export class BiometricVaultController implements SecureSecretStore {
     const binding = this.requireCompleteBinding();
     if (!isContextCurrent()) throw new Error('BIOMETRIC_DISABLE_CONTEXT_STALE');
     if (!binding.passwordFallbackAllowed) throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
-    const [vaultKey, signingKey] = await Promise.all([
-      this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false }),
-      this.base.get(binding.fallbackSigning, 'SIGNING_KEY', { requireAuthentication: false }),
-    ]);
+    const vaultKey = (await this.readAliasPair(
+      binding.fallbackVault,
+      binding.vaultLegacy,
+      'VAULT_KEY',
+    )).value;
+    const signingKey = (await this.readAliasPair(
+      binding.fallbackSigning,
+      binding.signingLegacy,
+      'SIGNING_KEY',
+    )).value;
     this.assertKey(vaultKey, 'BIOMETRIC_FALLBACK_VAULT_INVALID');
     this.assertKey(signingKey, 'BIOMETRIC_FALLBACK_SIGNING_INVALID');
     await this.checkpoint('BIOMETRIC_DISABLE_FALLBACK_VERIFIED');
@@ -350,6 +446,9 @@ export class BiometricVaultController implements SecureSecretStore {
   }
 
   async get(key: string, secretClass: SecretClass, access?: SecretAccessOptions): Promise<string | null> {
+    if (secretClass === 'SIGNING_ENROLLMENT_KEY') {
+      throw new Error('SIGNING_ENROLLMENT_SCOPE_REQUIRED');
+    }
     if (secretClass === 'VAULT_KEY' && key !== this.binding?.vaultLegacy) return null;
     if (secretClass === 'SIGNING_KEY' && key !== this.binding?.signingLegacy) return null;
     if (!this.binding
@@ -358,10 +457,14 @@ export class BiometricVaultController implements SecureSecretStore {
     }
     const route = this.route(key, secretClass);
     if (!route) return this.base.get(key, secretClass, access);
+    const aliases = await this.readAliasPair(
+      route.fallback,
+      route.legacy,
+      route.kind === 'vault' ? 'VAULT_KEY' : 'SIGNING_KEY',
+    );
     const state = await this.currentState();
     if (state === 'OFF') {
-      return (await this.base.get(route.fallback, secretClass, { requireAuthentication: false }))
-        ?? this.base.get(route.legacy, secretClass, { requireAuthentication: false });
+      return aliases.value;
     }
     if (this.binding?.passwordFallbackAllowed) {
       return this.base.get(route.fallback, secretClass, { requireAuthentication: false });
@@ -377,17 +480,30 @@ export class BiometricVaultController implements SecureSecretStore {
     secretClass: SecretClass,
     access?: SecretAccessOptions,
   ): Promise<void> {
+    if (secretClass === 'SIGNING_ENROLLMENT_KEY') {
+      throw new Error('SIGNING_ENROLLMENT_SCOPE_REQUIRED');
+    }
+    if (secretClass === 'SIGNING_KEY'
+      && (!this.binding || key !== this.binding.signingLegacy)) {
+      throw new Error('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    }
     const route = this.route(key, secretClass);
     if (!route) return this.base.set(key, value, secretClass, access);
+    const aliases = await this.readAliasPair(
+      route.fallback,
+      route.legacy,
+      route.kind === 'vault' ? 'VAULT_KEY' : 'SIGNING_KEY',
+    );
     const state = await this.currentState();
     if (state === 'OFF') {
+      if (aliases.legacy !== null && aliases.legacy !== value) {
+        throw new Error('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
+      }
       await this.base.set(route.fallback, value, secretClass, { requireAuthentication: false });
       return;
     }
     if (this.binding?.passwordFallbackAllowed) {
-      const existing = await this.base.get(route.fallback, secretClass, {
-        requireAuthentication: false,
-      });
+      const existing = aliases.fallback;
       if (existing === value) return;
       throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
     }
@@ -396,14 +512,30 @@ export class BiometricVaultController implements SecureSecretStore {
   }
 
   async remove(key: string): Promise<void> {
+    if (SIGNING_ENROLLMENT_ALIAS.test(key)) {
+      throw new Error('SIGNING_ENROLLMENT_SCOPE_REQUIRED');
+    }
     const binding = this.binding;
-    if (!binding) return this.base.remove(key);
+    if (!binding) {
+      if (/^neryth\.signing_key\.[a-f0-9]{64}$/.test(key)) {
+        throw new Error('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+      }
+      return this.base.remove(key);
+    }
+    if (/^neryth\.signing_key\.[a-f0-9]{64}$/.test(key) && key !== binding.signingLegacy) {
+      throw new Error('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    }
     const route = key === binding.vaultLegacy
       ? { legacy: binding.vaultLegacy, fallback: binding.fallbackVault, biometric: binding.biometricVault }
-      : binding.signingLegacy && key === binding.signingLegacy
+    : binding.signingLegacy && key === binding.signingLegacy
         ? { legacy: binding.signingLegacy, fallback: binding.fallbackSigning!, biometric: binding.biometricSigning! }
         : null;
     if (!route) return this.base.remove(key);
+    await this.readAliasPair(
+      route.fallback,
+      route.legacy,
+      key === binding.vaultLegacy ? 'VAULT_KEY' : 'SIGNING_KEY',
+    );
     const aliases = Array.from(new Set([route.legacy, route.fallback, route.biometric]));
     const outcomes = await Promise.allSettled(aliases.map((alias) => this.base.remove(alias)));
     this.cachedBundle = null;
@@ -568,8 +700,26 @@ export class BiometricVaultController implements SecureSecretStore {
     legacy: string,
     secretClass: 'VAULT_KEY' | 'SIGNING_KEY',
   ): Promise<string | null> {
-    return (await this.base.get(fallback, secretClass, { requireAuthentication: false }))
-      ?? this.base.get(legacy, secretClass, { requireAuthentication: false });
+    return (await this.readAliasPair(fallback, legacy, secretClass)).value;
+  }
+
+  private async readAliasPair(
+    fallback: string,
+    legacy: string,
+    secretClass: 'VAULT_KEY' | 'SIGNING_KEY',
+  ): Promise<{ legacy: string | null; fallback: string | null; value: string | null }> {
+    const [legacyValue, fallbackValue] = await Promise.all([
+      this.base.get(legacy, secretClass, { requireAuthentication: false }),
+      this.base.get(fallback, secretClass, { requireAuthentication: false }),
+    ]);
+    if (legacyValue !== null && fallbackValue !== null && legacyValue !== fallbackValue) {
+      throw new Error('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
+    }
+    return {
+      legacy: legacyValue,
+      fallback: fallbackValue,
+      value: legacyValue ?? fallbackValue,
+    };
   }
 
   private async persistState(state: BiometricVaultState): Promise<void> {

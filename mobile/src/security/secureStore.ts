@@ -5,6 +5,7 @@ import { bytesToHex } from './encoding';
 export type SecretClass =
   | 'VAULT_KEY'
   | 'SIGNING_KEY'
+  | 'SIGNING_ENROLLMENT_KEY'
   | 'BIOMETRIC_VAULT_KEY'
   | 'BIOMETRIC_SIGNING_KEY'
   | 'REFRESH_TOKEN'

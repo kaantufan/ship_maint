@@ -3,20 +3,32 @@ import {
   type BiometricAuthenticator,
   type BiometricPromptCopy,
 } from '@/security/biometricVault';
+import {
+  DeviceSigningKey,
+  signingEnrollmentSecretName,
+} from '@/security/deviceSigning';
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
 
 class MemorySecretStore implements SecureSecretStore {
   readonly values = new Map<string, string>();
   readonly reads: { key: string; requireAuthentication: boolean }[] = [];
+  readonly writes: { key: string; value: string }[] = [];
   authenticatedInteractions = 0;
   rejectConcurrentAuthentication = false;
   failNextAuthenticatedGet: Error | null = null;
+  failNextGetFor: string | null = null;
+  failGetAfterSetFor: string | null = null;
+  failNextSetFor: string | null = null;
   private authenticationInProgress = false;
   failSetFor: string | null = null;
 
   async get(key: string, _secretClass: Parameters<SecureSecretStore['get']>[1], options?: Parameters<SecureSecretStore['get']>[2]) {
     const authenticated = options?.requireAuthentication === true;
     this.reads.push({ key, requireAuthentication: authenticated });
+    if (key === this.failNextGetFor) {
+      this.failNextGetFor = null;
+      throw new Error('STORE_READ_FAILED');
+    }
     if (!authenticated) return this.values.get(key) ?? null;
     this.authenticatedInteractions += 1;
     if (this.authenticationInProgress && this.rejectConcurrentAuthentication) {
@@ -42,9 +54,14 @@ class MemorySecretStore implements SecureSecretStore {
     _secretClass?: Parameters<SecureSecretStore['set']>[2],
     options?: Parameters<SecureSecretStore['set']>[3],
   ) {
-    if (key === this.failSetFor) throw new Error('STORE_WRITE_FAILED');
+    if (key === this.failSetFor || key === this.failNextSetFor) {
+      this.failNextSetFor = null;
+      throw new Error('STORE_WRITE_FAILED');
+    }
     if (options?.requireAuthentication) this.authenticatedInteractions += 1;
+    this.writes.push({ key, value });
     this.values.set(key, value);
+    if (key === this.failGetAfterSetFor) this.failNextGetFor = key;
   }
 
   async remove(key: string) { this.values.delete(key); }
@@ -436,4 +453,303 @@ describe('optional biometric vault aliases', () => {
     });
     await expect(controller.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY')).resolves.toBeNull();
   });
+});
+
+describe('signing enrollment lifecycle boundaries', () => {
+  const enrollment = { workspace: 'acme', identifier: 'tech@example.com' };
+  const target = { companyId: scope.companyId, principalId: scope.principalId };
+
+  async function stage(
+    store: MemorySecretStore,
+    controller = new BiometricVaultController(store, authenticator()),
+  ) {
+    const signer = await DeviceSigningKey.loadOrCreateEnrollment({
+      ...enrollment,
+      secretStore: controller.signingEnrollmentCapability(enrollment),
+    });
+    return {
+      signer,
+      name: signingEnrollmentSecretName(enrollment.workspace, enrollment.identifier),
+      controller,
+    };
+  }
+
+  async function bindExact(
+    controller: BiometricVaultController,
+    passwordFallbackAllowed = true,
+  ): Promise<void> {
+    await controller.bindPrincipal({
+      slot,
+      ...target,
+      passwordFallbackAllowed,
+      prompt,
+    });
+  }
+
+  it('uses the real controller capability and repeats an identical strict STAGED public key', async () => {
+    const store = new MemorySecretStore();
+    const { signer, name, controller } = await stage(store);
+    const staged = JSON.parse(store.values.get(name)!) as Record<string, unknown>;
+
+    expect(Object.keys(staged).sort()).toEqual([
+      'privateKeyHex', 'publicKeySpkiBase64Url', 'state', 'v',
+    ]);
+    expect(staged).toMatchObject({ v: 1, state: 'STAGED' });
+    expect(typeof staged.privateKeyHex).toBe('string');
+    expect(staged.publicKeySpkiBase64Url).toBe(signer.publicKeySpkiBase64Url());
+
+    const writesAfterFirstStage = store.writes.length;
+    const repeated = await DeviceSigningKey.loadOrCreateEnrollment({
+      ...enrollment,
+      secretStore: controller.signingEnrollmentCapability(enrollment),
+    });
+    expect(repeated.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
+    expect(store.values.get(name)).toBe(JSON.stringify(staged));
+    expect(store.writes).toHaveLength(writesAfterFirstStage);
+    signer.destroy();
+    repeated.destroy();
+  });
+
+  it('adopts the target key before finalizing public-only enrollment metadata', async () => {
+    const store = new MemorySecretStore();
+    const { signer, name, controller } = await stage(store);
+    await bindExact(controller);
+    const names = await controller.aliasNamesForTesting();
+    expect(names.fallbackSigning).not.toBeNull();
+    const targetMarkerName = await scopedSecretName('PROVISIONING_MARKER', target.companyId, target.principalId);
+    const targetWrite = store.writes.length;
+
+    const adopted = await controller.adoptSigningEnrollment({ ...enrollment, ...target });
+    const targetKey = store.values.get(names.fallbackSigning!);
+    const record = JSON.parse(store.values.get(name)!) as Record<string, unknown>;
+    const targetKeyWriteIndex = store.writes.findIndex((write, index) =>
+      index >= targetWrite && write.key === names.fallbackSigning,
+    );
+    const targetMarkerWriteIndex = store.writes.findIndex((write, index) =>
+      index >= targetWrite && write.key === targetMarkerName,
+    );
+
+    expect(targetKey).toBe(store.values.get(names.fallbackSigning!));
+    expect(targetKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(store.values.get(targetMarkerName)).toBe('neryth-signing-v1');
+    expect(targetKeyWriteIndex).toBeGreaterThanOrEqual(0);
+    expect(targetMarkerWriteIndex).toBeGreaterThan(targetKeyWriteIndex);
+    expect(Object.keys(record).sort()).toEqual(['publicKeySpkiBase64Url', 'state', 'v']);
+    expect(record).toMatchObject({ v: 1, state: 'ADOPTED_PUBLIC' });
+    expect(record.publicKeySpkiBase64Url).toBe(signer.publicKeySpkiBase64Url());
+    expect(adopted.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
+
+    const publicOnly = await DeviceSigningKey.loadOrCreateEnrollment({
+      ...enrollment,
+      secretStore: controller.signingEnrollmentCapability(enrollment),
+    });
+    expect(publicOnly.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
+    expect(() => publicOnly.signOperation({ operation: 'must-not-sign' })).toThrow('SIGNING_KEY_PRIVATE_MISSING');
+
+    const writesAfterAdoption = store.writes.length;
+    const repeatedAdoption = await controller.adoptSigningEnrollment({ ...enrollment, ...target });
+    expect(repeatedAdoption.publicKeySpkiBase64Url()).toBe(publicOnly.publicKeySpkiBase64Url());
+    expect(store.writes).toHaveLength(writesAfterAdoption);
+    signer.destroy();
+    adopted.destroy();
+    publicOnly.destroy();
+    repeatedAdoption.destroy();
+  });
+
+  it('refuses a different target key and a marker without key without any writes', async () => {
+    const differentStore = new MemorySecretStore();
+    const different = await stage(differentStore);
+    await bindExact(different.controller);
+    const targetKeyName = await scopedSecretName('SIGNING_KEY', target.companyId, target.principalId);
+    differentStore.values.set(targetKeyName, '33'.repeat(32));
+    const differentBefore = [...differentStore.values.entries()];
+    const differentWrites = differentStore.writes.length;
+    await expect(different.controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('SIGNING_KEY_SCOPE_CONFLICT');
+    expect([...differentStore.values.entries()]).toEqual(differentBefore);
+    expect(differentStore.writes).toHaveLength(differentWrites);
+
+    const markerStore = new MemorySecretStore();
+    const marker = await stage(markerStore);
+    await bindExact(marker.controller);
+    const targetMarkerName = await scopedSecretName('PROVISIONING_MARKER', target.companyId, target.principalId);
+    markerStore.values.set(targetMarkerName, 'neryth-signing-v1');
+    const markerBefore = [...markerStore.values.entries()];
+    const markerWrites = markerStore.writes.length;
+    await expect(marker.controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('SIGNING_KEY_SCOPE_CONFLICT');
+    expect([...markerStore.values.entries()]).toEqual(markerBefore);
+    expect(markerStore.writes).toHaveLength(markerWrites);
+    different.signer.destroy();
+    marker.signer.destroy();
+  });
+
+  it('keeps staged private material for a crash retry after target-key readback fails', async () => {
+    const store = new MemorySecretStore();
+    const { signer, name, controller } = await stage(store);
+    await bindExact(controller);
+    const names = await controller.aliasNamesForTesting();
+    expect(names.fallbackSigning).not.toBeNull();
+    store.failGetAfterSetFor = names.fallbackSigning;
+
+    await expect(controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('SIGNING_KEY_ADOPTION_READBACK_FAILED');
+    const interrupted = JSON.parse(store.values.get(name)!) as Record<string, unknown>;
+    expect(interrupted.state).toBe('STAGED');
+    expect(interrupted.privateKeyHex).toBe(store.values.get(names.fallbackSigning!));
+
+    await expect(controller.adoptSigningEnrollment({ ...enrollment, ...target })).resolves.toBeDefined();
+    const completed = JSON.parse(store.values.get(name)!) as Record<string, unknown>;
+    expect(completed.state).toBe('ADOPTED_PUBLIC');
+    expect(completed).not.toHaveProperty('privateKeyHex');
+    signer.destroy();
+  });
+
+  it('rejects adoption before binding or after prepareSlot without reading or writing secrets', async () => {
+    const store = new MemorySecretStore();
+    const { signer, controller } = await stage(store);
+    const before = [...store.values.entries()];
+    const writes = store.writes.length;
+    const reads = store.reads.length;
+
+    await expect(controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    await controller.prepareSlot(slot, true, prompt);
+    await expect(controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    expect([...store.values.entries()]).toEqual(before);
+    expect(store.writes).toHaveLength(writes);
+    expect(store.reads).toHaveLength(reads);
+    signer.destroy();
+  });
+
+  it('rejects adoption when the bound principal differs, without touching the enrollment', async () => {
+    const store = new MemorySecretStore();
+    const { signer } = await stage(store);
+    const controller = new BiometricVaultController(store, authenticator());
+    await controller.bindPrincipal({
+      slot,
+      companyId: '00000000-0000-4000-8000-000000000101',
+      principalId: '00000000-0000-4000-8000-000000000102',
+      passwordFallbackAllowed: true,
+      prompt,
+    });
+    const before = [...store.values.entries()];
+    const writes = store.writes.length;
+
+    await expect(controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    expect([...store.values.entries()]).toEqual(before);
+    expect(store.writes).toHaveLength(writes);
+    signer.destroy();
+  });
+
+  it('requires fresh password scope for initial adoption and rejects a wrong capability alias', async () => {
+    const store = new MemorySecretStore();
+    const { signer, controller } = await stage(store);
+    await bindExact(controller, false);
+    const before = [...store.values.entries()];
+    const writes = store.writes.length;
+
+    await expect(controller.adoptSigningEnrollment({ ...enrollment, ...target }))
+      .rejects.toThrow('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
+    const wrongAlias = signingEnrollmentSecretName('other-workspace', enrollment.identifier);
+    const capability = controller.signingEnrollmentCapability(enrollment);
+    await expect(capability.get(wrongAlias, 'SIGNING_ENROLLMENT_KEY'))
+      .rejects.toThrow('SIGNING_ENROLLMENT_SCOPE_REQUIRED');
+    await expect(capability.set(wrongAlias, 'not-a-record', 'SIGNING_ENROLLMENT_KEY'))
+      .rejects.toThrow('SIGNING_ENROLLMENT_SCOPE_REQUIRED');
+    expect([...store.values.entries()]).toEqual(before);
+    expect(store.writes).toHaveLength(writes);
+    signer.destroy();
+  });
+
+  it('repeats adopted-public adoption through the protected controller route after aliases are retired', async () => {
+    const store = new MemorySecretStore();
+    const { signer, name, controller } = await stage(store);
+    store.values.set(`neryth.vault-slot.${slot}`, vaultKey);
+    await bindExact(controller);
+    await controller.adoptSigningEnrollment({ ...enrollment, ...target });
+    await controller.enable(prompt);
+    const names = await controller.aliasNamesForTesting();
+    expect(names.fallbackSigning).not.toBeNull();
+    store.values.delete(names.fallbackSigning!);
+    controller.clearBinding();
+    await bindExact(controller, false);
+    const writes = store.writes.length;
+
+    const repeated = await controller.adoptSigningEnrollment({ ...enrollment, ...target });
+    const record = JSON.parse(store.values.get(name)!) as Record<string, unknown>;
+    expect(repeated.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
+    expect(record).toMatchObject({ v: 1, state: 'ADOPTED_PUBLIC' });
+    expect(store.writes).toHaveLength(writes);
+    expect(store.reads.some((read) => read.requireAuthentication)).toBe(true);
+    repeated.destroy();
+    signer.destroy();
+  });
+
+  it('invalidates a target key or marker without writing a repair', async () => {
+    const keyStore = new MemorySecretStore();
+    const keyName = await scopedSecretName('SIGNING_KEY', target.companyId, target.principalId);
+    keyStore.values.set(keyName, 'not-a-private-key');
+    await expect(DeviceSigningKey.loadOrCreate({
+      ...target,
+      secretStore: keyStore,
+      allowCreate: false,
+    })).rejects.toThrow('SIGNING_KEY_INVALIDATED');
+    expect(keyStore.writes).toHaveLength(0);
+
+    const markerStore = new MemorySecretStore();
+    const markerName = await scopedSecretName('PROVISIONING_MARKER', target.companyId, target.principalId);
+    markerStore.values.set(markerName, 'neryth-signing-v1');
+    await expect(DeviceSigningKey.loadOrCreate({
+      ...target,
+      secretStore: markerStore,
+      allowCreate: false,
+    })).rejects.toThrow('SIGNING_KEY_INVALIDATED');
+    expect(markerStore.writes).toHaveLength(0);
+  });
+
+  it('fails closed for ordinary unbound signing reads, writes and removes', async () => {
+    const store = new MemorySecretStore();
+    const controller = new BiometricVaultController(store, authenticator());
+    const keyName = await scopedSecretName('SIGNING_KEY', target.companyId, target.principalId);
+    store.values.set(keyName, signingKey);
+
+    await expect(controller.get(keyName, 'SIGNING_KEY')).resolves.toBeNull();
+    await expect(controller.set(keyName, signingKey, 'SIGNING_KEY'))
+      .rejects.toThrow('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    await expect(controller.remove(keyName)).rejects.toThrow('BIOMETRIC_PRINCIPAL_SCOPE_REQUIRED');
+    expect(store.values.get(keyName)).toBe(signingKey);
+    expect(store.writes).toHaveLength(0);
+  });
+
+  it.each(['OFF', 'ENABLED', 'INVALIDATED'] as const)(
+    'fails closed on legacy/fallback mismatch in %s state without repairing aliases',
+    async (state) => {
+      const store = new MemorySecretStore();
+      const { controller, signer } = await stage(store);
+      await seedLegacy(store);
+      await controller.bindPrincipal({ slot, ...scope, passwordFallbackAllowed: true, prompt });
+      if (state !== 'OFF') {
+        await controller.enable(prompt);
+        if (state === 'INVALIDATED') {
+          const stateEntry = [...store.values.entries()].find(([, value]) => value.includes('"state":"ENABLED"'));
+          expect(stateEntry).toBeDefined();
+          store.values.set(stateEntry![0], JSON.stringify({ version: 1, state: 'INVALIDATED' }));
+        }
+      }
+      const names = await controller.aliasNamesForTesting();
+      store.values.set(names.fallbackVault, '33'.repeat(32));
+      const before = [...store.values.entries()];
+      const writes = store.writes.length;
+
+      await expect(controller.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY')).rejects.toThrow('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
+      await expect(controller.migrateLegacyAliases()).rejects.toThrow('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
+      await expect(controller.enable(prompt)).rejects.toThrow('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
+      expect([...store.values.entries()]).toEqual(before);
+      expect(store.writes).toHaveLength(writes);
+      signer.destroy();
+    },
+  );
 });

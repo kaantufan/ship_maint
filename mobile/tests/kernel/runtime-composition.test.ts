@@ -30,7 +30,7 @@ import {
   type MobileLogoutRetryStep,
 } from '@/auth/logoutCoordinator';
 import { MobilePublicAuthGateway } from '@/runtime/authGateway';
-import { DeviceSigningKey } from '@/security/deviceSigning';
+import { DeviceSigningKey, signingEnrollmentSecretName } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
 import { DeletionReceiptStore, deletionReceiptStoreKeys } from '@/privacy/deletionReceiptStore';
 import { TrustedClock } from '@/sync/trustedClock';
@@ -2372,8 +2372,13 @@ describe('production mobile runtime cold start', () => {
     signerLoad.mockRestore();
   });
 
-  it('commits the scoped signing key before publishing a recoverable refresh session', async () => {
+  it('stages enrollment before publishing a recoverable refresh session without adopting a target key', async () => {
     const fixture = dependencies({});
+    const adopt = jest.spyOn(DeviceSigningKey, 'adoptEnrollment');
+    const challenge = jest.fn(async () => ({
+      challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60,
+      integrityVerification: 'METADATA_ONLY' as const,
+    }));
     const login = {
       outcome: 'SESSION' as const,
       accessToken: 'access-login', refreshToken: 'refresh-login', tokenType: 'Bearer' as const,
@@ -2386,7 +2391,7 @@ describe('production mobile runtime cold start', () => {
       ...fixture.dependencies,
       authGateway: {
         discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
-        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        challenge,
         login: async () => login,
         me: async () => me,
         bootstrap: async () => bootstrap,
@@ -2399,10 +2404,36 @@ describe('production mobile runtime cold start', () => {
     });
     await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'secret' });
     expect(runtime.getSnapshot().phase).toBe('LOCKED');
+    const enrollmentAlias = signingEnrollmentSecretName('acme', 'tech@example.com');
+    const enrollmentWrite = fixture.writes.find(({ key }) => key === enrollmentAlias);
     const signingKeyWrite = fixture.writes.findIndex(({ key }) => key.startsWith('neryth.signing_key.'));
     const refreshWrite = fixture.writes.findIndex(({ key }) => key === ACTIVE_REFRESH_TOKEN_KEY);
-    expect(signingKeyWrite).toBeGreaterThanOrEqual(0);
-    expect(refreshWrite).toBeGreaterThan(signingKeyWrite);
+    expect(enrollmentWrite).toEqual(expect.objectContaining({ key: enrollmentAlias }));
+    const enrollmentRecord = JSON.parse(enrollmentWrite!.value) as {
+      v: number;
+      state: string;
+      privateKeyHex?: string;
+      publicKeySpkiBase64Url: string;
+    };
+    expect(enrollmentRecord).toMatchObject({ v: 1, state: 'STAGED' });
+    expect(enrollmentRecord.privateKeyHex).toEqual(expect.any(String));
+    expect(signingKeyWrite).toBe(-1);
+    expect(adopt).not.toHaveBeenCalled();
+    expect(challenge).toHaveBeenCalledWith(expect.objectContaining({
+      publicKey: enrollmentRecord.publicKeySpkiBase64Url,
+    }));
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    expect(refreshWrite).toBeGreaterThan(fixture.writes.indexOf(enrollmentWrite!));
+    expect((runtime as unknown as { pendingSigningEnrollmentIdentity: unknown })
+      .pendingSigningEnrollmentIdentity).toEqual({
+      workspace: 'acme',
+      identifier: 'tech@example.com',
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      signInAttempt: 1,
+      runtimeGeneration: 1,
+    });
+    adopt.mockRestore();
   });
 
   it('rotates the fixed refresh slot, keeps access memory-only, and locks before opening tenant data', async () => {
@@ -2510,6 +2541,7 @@ describe('production mobile runtime cold start', () => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-revoked'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
       ['neryth.active-vault-slot.v1', JSON.stringify({
         version: 2,
         slot: null,
@@ -2559,6 +2591,13 @@ describe('production mobile runtime cold start', () => {
     expect((await loadActiveVaultSlot(fixture.dependencies.secretStore))?.offlineDeny).not.toBeNull();
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     await expect(runtime.unlock()).rejects.toThrow('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+    const adoptedEnrollment = JSON.parse(
+      secrets.get(signingEnrollmentSecretName('acme', 'tech@example.com'))!,
+    ) as Record<string, unknown>;
+    expect(adoptedEnrollment).toMatchObject({ v: 1, state: 'ADOPTED_PUBLIC' });
+    expect(adoptedEnrollment).not.toHaveProperty('privateKeyHex');
+    expect((runtime as unknown as { pendingSigningEnrollmentIdentity: unknown })
+      .pendingSigningEnrollmentIdentity).toBeNull();
     expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
       slot: null,
       offlineDeny: { reason: 'IDENTITY_TRANSITION' },
@@ -4160,7 +4199,7 @@ describe('production mobile runtime cold start', () => {
     consoleError.mockRestore();
   });
 
-  it('detaches an opened vault and retains a pending lock when signing setup fails', async () => {
+  it('fails a cold STAGED enrollment closed before signer or sync authority exists', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const database = new RuntimeEvidenceDatabase();
     database.authorizationFixture = true;
@@ -4178,24 +4217,97 @@ describe('production mobile runtime cold start', () => {
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
     ]) });
     fixture.dependencies.openVault.mockResolvedValue(openedVault);
-    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate')
-      .mockRejectedValue(new Error('BIOMETRIC_AUTHENTICATION_FAILED'));
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
       monotonicNow: () => 0,
       wallNow: () => Date.parse(me.principal.issuedAt),
     });
+    const biometricVault = (runtime as unknown as {
+      biometricVault: {
+        signingEnrollmentCapability(input: { workspace: string; identifier: string }): Parameters<
+          typeof DeviceSigningKey.loadOrCreateEnrollment
+        >[0]['secretStore'];
+      };
+    }).biometricVault;
+    const stagedSigner = await DeviceSigningKey.loadOrCreateEnrollment({
+      workspace: 'acme',
+      identifier: 'tech@example.com',
+      secretStore: biometricVault.signingEnrollmentCapability({
+        workspace: 'acme',
+        identifier: 'tech@example.com',
+      }),
+    });
+    stagedSigner.destroy();
     await runtime.start();
 
-    await expect(runtime.unlock()).rejects.toThrow('BIOMETRIC_AUTHENTICATION_FAILED');
+    await expect(runtime.unlock()).rejects.toThrow('SIGNING_KEY_MISSING');
 
     expect(lock).toHaveBeenCalledTimes(1);
     expect((runtime as unknown as { vault: unknown }).vault).toBeNull();
     expect((runtime as unknown as { signer: unknown }).signer).toBeNull();
+    expect((runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
     expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBe(openedVault);
-    expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', errorCode: 'BIOMETRIC_AUTHENTICATION_FAILED' });
-    signerLoad.mockRestore();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', errorCode: 'MOBILE_VAULT_UNLOCK_FAILED' });
+    consoleError.mockRestore();
+  });
+
+  it('rejects a stale pending enrollment scope before adoption, migration, signer, or sync authority', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const database = new RuntimeEvidenceDatabase();
+    const lock = jest.fn(async () => undefined);
+    const openedVault = {
+      database,
+      databaseName: 'neryth-test.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    };
+    const fixture = dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]) });
+    fixture.dependencies.openVault.mockResolvedValue(openedVault);
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+    const internal = runtime as unknown as {
+      biometricVault: {
+        adoptSigningEnrollment: (...args: any[]) => Promise<DeviceSigningKey>;
+        migrateLegacyAliases: () => Promise<void>;
+      };
+      runtimeGeneration: number;
+      signInAttempt: number;
+      pendingSigningEnrollmentIdentity: unknown;
+      vault: unknown;
+      signer: unknown;
+      syncEngine: unknown;
+    };
+    internal.pendingSigningEnrollmentIdentity = Object.freeze({
+      workspace: 'acme',
+      identifier: 'tech@example.com',
+      companyId: '00000000-0000-4000-8000-000000000099',
+      principalId: ids.principalId,
+      signInAttempt: internal.signInAttempt,
+      runtimeGeneration: internal.runtimeGeneration,
+    });
+    const adopt = jest.spyOn(internal.biometricVault, 'adoptSigningEnrollment');
+    const migrate = jest.spyOn(internal.biometricVault, 'migrateLegacyAliases');
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_SIGNING_ENROLLMENT_SCOPE_STALE');
+
+    expect(adopt).not.toHaveBeenCalled();
+    expect(migrate).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(internal.pendingSigningEnrollmentIdentity).toBeNull();
+    expect(internal.vault).toBeNull();
+    expect(internal.signer).toBeNull();
+    expect(internal.syncEngine).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      writeAuthority: 'UNKNOWN',
+      errorCode: 'MOBILE_SIGNING_ENROLLMENT_SCOPE_STALE',
+    });
     consoleError.mockRestore();
   });
 
@@ -4717,8 +4829,15 @@ describe('production mobile runtime cold start', () => {
       scope: { companyId: ids.companyId, principalId: ids.principalId },
       lock: jest.fn(async () => undefined),
     };
-    fixture.dependencies.openVault.mockImplementation(async ({ slot }: { slot: string }) => {
+    fixture.dependencies.openVault.mockImplementation(async ({
+      slot,
+      secretStore,
+    }: {
+      slot: string;
+      secretStore: { set(key: string, value: string, secretClass: string): Promise<void> };
+    }) => {
       if (slot === slotA) throw new VaultError('VAULT_SCOPE_MISMATCH', 'retained account A vault');
+      await secretStore.set(`neryth.vault-slot.${slot}`, '22'.repeat(32), 'VAULT_KEY');
       return recoveredVault;
     });
     await interrupted.signIn({ workspace: 'company-b', identifier: 'b@example.com', password: 'password' });

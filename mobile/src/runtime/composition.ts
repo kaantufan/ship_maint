@@ -211,6 +211,15 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
 
 export type SignInInput = { workspace: string; identifier: string; password: string };
 
+type PendingSigningEnrollmentIdentity = Readonly<{
+  workspace: string;
+  identifier: string;
+  companyId: string;
+  principalId: string;
+  signInAttempt: number;
+  runtimeGeneration: number;
+}>;
+
 export type MobileRuntimeDependencies = {
   authGateway: MobilePublicAuthGateway | null;
   secretStore?: SecureSecretStore;
@@ -328,6 +337,7 @@ function vaultUnlockErrorCode(error: unknown): string {
     'BIOMETRIC_TIMEOUT',
     'BIOMETRIC_LOCKED_OUT',
     'BIOMETRIC_AUTHENTICATION_FAILED',
+    'MOBILE_SIGNING_ENROLLMENT_SCOPE_STALE',
   ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
 }
 
@@ -518,7 +528,7 @@ export class ProductionMobileRuntime {
   private snapshot: MobileRuntimeSnapshot = INITIAL_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private readonly secrets: SecureSecretStore;
-  private readonly biometricVault: BiometricVaultController | null;
+  private readonly biometricVault: BiometricVaultController;
   private readonly wallNow: () => number;
   private readonly monotonicNow: () => number;
   private readonly randomId: () => string;
@@ -551,6 +561,7 @@ export class ProductionMobileRuntime {
   private deletionClosureRecoveryBlocked = false;
   private coldStartLogoutNeedsDeletionResolution = false;
   private signInAttempt = 0;
+  private pendingSigningEnrollmentIdentity: PendingSigningEnrollmentIdentity | null = null;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
   private bootstrap: ReturnTypeOfBootstrap | null = null;
@@ -641,9 +652,10 @@ export class ProductionMobileRuntime {
   readonly field: MobileFieldOperationsRuntime;
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
-    this.biometricVault = dependencies.biometricVault ?? null;
+    this.biometricVault = dependencies.biometricVault
+      ?? new BiometricVaultController(dependencies.secretStore ?? expoSecureSecretStore);
     this.evidencePlaintextCleanupConfirmed = dependencies.sweepEvidencePlaintext === undefined;
-    this.secrets = this.biometricVault ?? dependencies.secretStore ?? expoSecureSecretStore;
+    this.secrets = this.biometricVault;
     this.wallNow = dependencies.wallNow ?? Date.now;
     this.monotonicNow = dependencies.monotonicNow
       ?? (() => globalThis.performance?.now?.() ?? Date.now());
@@ -687,11 +699,13 @@ export class ProductionMobileRuntime {
     return this.dependencies.captureCameraFixture;
   }
 
-  private passwordFallbackAllowed(scope: { companyId: string; principalId: string } | undefined): boolean {
+  private freshPasswordAuthenticationMatches(
+    scope: { companyId: string; principalId: string } | undefined,
+  ): boolean {
     const authentication = this.passwordAuthentication;
     const wallNow = this.wallNow();
     const monotonicNow = this.monotonicNow();
-    return Boolean(scope && authentication && this.snapshot.online
+    return Boolean(scope && authentication
       && authentication.companyId === scope.companyId
       && authentication.principalId === scope.principalId
       && wallNow >= authentication.authenticatedAt
@@ -700,13 +714,30 @@ export class ProductionMobileRuntime {
       && monotonicNow - authentication.authenticatedAtMonotonic <= PASSWORD_AUTHENTICATION_FRESH_MS);
   }
 
+  private passwordFallbackAllowed(scope: { companyId: string; principalId: string } | undefined): boolean {
+    return this.snapshot.online && this.freshPasswordAuthenticationMatches(scope);
+  }
+
+  private pendingSigningEnrollmentPasswordFallbackAllowed(
+    scope: { companyId: string; principalId: string } | undefined,
+  ): boolean {
+    const pending = this.pendingSigningEnrollmentIdentity;
+    return Boolean(scope && pending
+      && pending.runtimeGeneration === this.runtimeGeneration
+      && pending.signInAttempt === this.signInAttempt
+      && pending.companyId === scope.companyId
+      && pending.principalId === scope.principalId
+      && this.freshPasswordAuthenticationMatches(scope));
+  }
+
   private async bindBiometricSlot(input: {
     slot: string;
     scope?: { companyId: string; principalId: string };
     prompt: BiometricPromptCopy | null;
   }): Promise<void> {
     if (!this.biometricVault) return;
-    const fallbackAllowed = this.passwordFallbackAllowed(input.scope);
+    const fallbackAllowed = this.passwordFallbackAllowed(input.scope)
+      || this.pendingSigningEnrollmentPasswordFallbackAllowed(input.scope);
     if (input.scope) {
       await this.biometricVault.bindPrincipal({
         slot: input.slot,
@@ -755,6 +786,21 @@ export class ProductionMobileRuntime {
 
   private clearDraftOrigins(): void {
     this.currentRuntimeDraftScopes.clear();
+  }
+
+  private clearPendingSigningEnrollmentIdentity(signInAttempt: number): void {
+    const pending = this.pendingSigningEnrollmentIdentity;
+    if (pending?.signInAttempt === signInAttempt) {
+      this.pendingSigningEnrollmentIdentity = null;
+    }
+  }
+
+  private clearPendingSigningEnrollmentIdentityIfCurrent(
+    pending: PendingSigningEnrollmentIdentity,
+  ): void {
+    if (this.pendingSigningEnrollmentIdentity === pending) {
+      this.pendingSigningEnrollmentIdentity = null;
+    }
   }
 
   private requestSessionRefresh(refreshToken: string): Promise<unknown> {
@@ -875,6 +921,7 @@ export class ProductionMobileRuntime {
 
   private fenceWriteRuntime(): number {
     const generation = ++this.runtimeGeneration;
+    this.pendingSigningEnrollmentIdentity = null;
     this.clearDraftOrigins();
     this.deviceLeaseManager.disarm();
     this.clearPrivacyStatusCredentials();
@@ -2102,6 +2149,7 @@ export class ProductionMobileRuntime {
     }
     const authorityRefreshAtSignIn = this.authorityRefreshRequired;
     const signInAttempt = ++this.signInAttempt;
+    this.pendingSigningEnrollmentIdentity = null;
     let signInRuntimeGeneration = this.runtimeGeneration;
     const signInAttemptOwnsLifecycle = () => signInAttempt === this.signInAttempt && !this.logoutFenced;
     const signInAttemptIsCurrent = () => signInAttemptOwnsLifecycle()
@@ -2133,7 +2181,10 @@ export class ProductionMobileRuntime {
       enrollmentKey = await DeviceSigningKey.loadOrCreateEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
-        secretStore: this.secrets,
+        secretStore: this.biometricVault.signingEnrollmentCapability({
+          workspace: input.workspace,
+          identifier: input.identifier,
+        }),
       });
       if (!signInAttemptIsCurrent()) {
         enrollmentKey.destroy();
@@ -2170,6 +2221,7 @@ export class ProductionMobileRuntime {
       });
       if (!signInAttemptIsCurrent()) return;
       if (login.outcome === 'RESTRICTED') {
+        this.clearPendingSigningEnrollmentIdentity(signInAttempt);
         nonSessionCleanupStarted = true;
         await this.clearRuntimeForNonSessionOutcome('ACCOUNT_RESTRICTED');
         this.privacyStatusToken = null;
@@ -2185,6 +2237,7 @@ export class ProductionMobileRuntime {
         return;
       }
       if (login.outcome === 'PRIVACY_ONLY') {
+        this.clearPendingSigningEnrollmentIdentity(signInAttempt);
         nonSessionCleanupStarted = true;
         signInRuntimeGeneration = await this.clearRuntimeForNonSessionOutcome('PRIVACY_ONLY');
         if (!signInAttemptIsCurrent()) return;
@@ -2240,19 +2293,6 @@ export class ProductionMobileRuntime {
         || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
         throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
       }
-      // Password authentication must never be preceded by a biometric read
-      // from the previously active principal binding. Adoption writes only a
-      // legacy staging alias; exact slot migration occurs after vault scope is
-      // proven during unlock.
-      this.biometricVault?.clearBinding();
-      const adoptedSigner = await DeviceSigningKey.adoptEnrollment({
-        workspace: input.workspace,
-        identifier: input.identifier,
-        companyId: me.principal.companyId,
-        principalId: me.principal.principalId,
-        secretStore: this.secrets,
-      });
-      adoptedSigner.destroy();
       const session = new AccessSession(
         null,
         this.secrets,
@@ -2262,7 +2302,17 @@ export class ProductionMobileRuntime {
       const api = this.dependencies.createApi(session);
       const previousVault = this.vault;
       const previousSession = this.session;
-      this.fenceWriteRuntime();
+      const generation = this.fenceWriteRuntime();
+      signInRuntimeGeneration = generation;
+      this.biometricVault.clearBinding();
+      this.pendingSigningEnrollmentIdentity = Object.freeze({
+        workspace: input.workspace,
+        identifier: input.identifier,
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        signInAttempt,
+        runtimeGeneration: generation,
+      });
       this.unbindAuthoritySession();
       previousSession?.requireSignIn();
       identityTransitionStarted = true;
@@ -2323,6 +2373,7 @@ export class ProductionMobileRuntime {
       });
     } catch (error) {
       enrollmentKey?.destroy();
+      this.clearPendingSigningEnrollmentIdentity(signInAttempt);
       if (!signInAttemptOwnsLifecycle()) return;
       const reportedError = error;
       if (nonSessionCleanupStarted) {
@@ -3039,6 +3090,47 @@ export class ProductionMobileRuntime {
       if (!openedVault || !selectedSlot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
       const vault = openedVault;
       await this.bindBiometricSlot({ slot: selectedSlot, scope: vault.scope, prompt });
+      await assertUnlockCurrent();
+      const pending = this.pendingSigningEnrollmentIdentity;
+      if (pending) {
+        const currentBootstrap = this.bootstrap;
+        let sessionAuthorityCurrent = false;
+        try {
+          sessionAuthorityCurrent = Boolean(
+            session
+              && session === this.session
+              && session.currentState() === 'AUTHENTICATED'
+              && currentBootstrap
+              && this.sessionAuthorityMatchesBootstrap(session),
+          );
+        } catch {
+          sessionAuthorityCurrent = false;
+        }
+        const pendingScopeIsCurrent = Boolean(
+          currentBootstrap
+            && pending.companyId === currentBootstrap.principal.companyId
+            && pending.principalId === currentBootstrap.principal.principalId,
+        );
+        const pendingIsCurrent = pending.runtimeGeneration === generation
+          && pending.signInAttempt === this.signInAttempt
+          && pending.companyId === vault.scope.companyId
+          && pending.principalId === vault.scope.principalId
+          && pendingScopeIsCurrent
+          && sessionAuthorityCurrent;
+        if (!pendingIsCurrent) {
+          this.clearPendingSigningEnrollmentIdentityIfCurrent(pending);
+          throw new Error('MOBILE_SIGNING_ENROLLMENT_SCOPE_STALE');
+        }
+        const adoptedSigner = await this.biometricVault.adoptSigningEnrollment({
+          workspace: pending.workspace,
+          identifier: pending.identifier,
+          companyId: vault.scope.companyId,
+          principalId: vault.scope.principalId,
+        });
+        adoptedSigner.destroy();
+        await assertUnlockCurrent();
+        this.clearPendingSigningEnrollmentIdentityIfCurrent(pending);
+      }
       if (this.passwordFallbackAllowed(vault.scope)) {
         await this.biometricVault?.migrateLegacyAliases();
         await this.refreshBiometricState();
@@ -4764,6 +4856,7 @@ export class ProductionMobileRuntime {
     this.logoutFenced = true;
     this.clearDraftOrigins();
     this.signInAttempt += 1;
+    this.pendingSigningEnrollmentIdentity = null;
     this.runtimeGeneration += 1;
     this.clearPrivacyStatusCredentials();
     this.passwordAuthentication = null;
