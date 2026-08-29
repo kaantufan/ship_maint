@@ -79,17 +79,29 @@ test('signature upload material is canonical PNG, never SVG or raw strokes', () 
 test('document and signature ownership flights participate in bounded logout quiescence', () => {
   const composition = read('src/runtime/composition.ts');
   const captureStart = composition.indexOf('async protectDocument(');
-  const captureEnd = composition.indexOf('private isRuntimeGenerationCurrent(', captureStart);
+  const captureEnd = composition.indexOf('private trackEvidenceCaptureFlight', captureStart);
   const captureLifecycle = composition.slice(captureStart, captureEnd);
-  const logoutStart = composition.indexOf('private async settleLogoutFlights()');
-  const logoutEnd = composition.indexOf('private async quiesceLogoutFlights()', logoutStart);
-  const logoutLifecycle = composition.slice(logoutStart, logoutEnd);
+  const settleStart = composition.indexOf('private async settleLogoutFlights(');
+  const settleEnd = composition.indexOf('private async settleAuthorityFlights()', settleStart);
+  const settleLifecycle = composition.slice(settleStart, settleEnd);
+  const quiesceStart = composition.indexOf('private async quiesceLogoutFlights(', settleEnd);
+  const quiesceEnd = composition.indexOf('logout(): Promise<void>', quiesceStart);
+  const quiesceLifecycle = composition.slice(quiesceStart, quiesceEnd);
+
+  assert.ok(captureStart >= 0 && captureEnd > captureStart);
+  assert.ok(settleStart >= 0 && settleEnd > settleStart);
+  assert.ok(quiesceStart >= 0 && quiesceEnd > quiesceStart);
 
   assert.match(composition, /private readonly evidenceCaptureFlights = new Set<Promise<unknown>>\(\)/);
   assert.match(captureLifecycle, /protectDocument[\s\S]*trackEvidenceCaptureFlight/);
   assert.match(captureLifecycle, /protectSignature[\s\S]*trackEvidenceCaptureFlight/);
   assert.match(composition, /trackEvidenceCaptureFlight<T>[\s\S]*\.finally\(\(\) => \{[\s\S]*evidenceCaptureFlights\.delete/);
-  assert.match(logoutLifecycle, /\.\.\.this\.evidenceCaptureFlights/);
+  assert.match(settleLifecycle, /private async settleLogoutFlights\(\s*exclusion\?: Promise<unknown> \| readonly Promise<unknown>\[\],?\s*\): Promise<void>/);
+  assert.match(settleLifecycle, /\.\.\.this\.evidenceCaptureFlights/);
+  assert.match(settleLifecycle, /\.\.\.this\.vaultOperationFlights/);
+  assert.match(settleLifecycle, /const excluded = exclusion[\s\S]*flights\.filter\(\(flight\) => !excluded\.has\(flight\)\)/);
+  assert.match(quiesceLifecycle, /private async quiesceLogoutFlights\(\s*exclusion\?: Promise<unknown> \| readonly Promise<unknown>\[\],?\s*\): Promise<boolean>/);
+  assert.match(quiesceLifecycle, /this\.settleLogoutFlights\(exclusion\)/);
 });
 
 test('work submission envelope derives one exact operation ceiling and validates durable authz twice', () => {

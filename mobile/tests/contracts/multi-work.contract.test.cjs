@@ -79,9 +79,27 @@ test('sync recovery commands and receipts are durable, scope-partitioned and run
 
 test('all durable drafts progress independently while only the selected draft is published', () => {
   const runtime = read('src/runtime/composition.ts');
-  assert.match(runtime, /loadDurableWorkDrafts/);
-  assert.match(runtime, /\.map\(async \(draft\) => \{[\s\S]*await this\.resumePendingEvidenceDraft\(draft\)[\s\S]*await this\.quarantineFailedEvidenceDraft\(draft, error\)/);
-  assert.match(runtime, /this\.resumePendingEvidenceDraft\(draft\)\.catch\(\(error\) => this\.quarantineFailedEvidenceDraft\(draft, error\)\)/);
+  const queueStart = runtime.indexOf('queueWork(draft: WorkExecutionDraft)');
+  const queueEnd = runtime.indexOf('private stopSyncProgress()', queueStart);
+  const queueLifecycle = runtime.slice(queueStart, queueEnd);
+  const resumeStart = runtime.indexOf('private async resumePendingEvidence()');
+  const resumeEnd = runtime.indexOf('private async resumePendingEvidenceDraft', resumeStart);
+  const resumeLifecycle = runtime.slice(resumeStart, resumeEnd);
+  const trackingStart = runtime.indexOf('private trackVaultOperation<T>');
+  const trackingEnd = runtime.indexOf('private trackCredentialPublication<T>', trackingStart);
+  const trackingLifecycle = runtime.slice(trackingStart, trackingEnd);
+
+  assert.ok(queueStart >= 0 && queueEnd > queueStart);
+  assert.ok(resumeStart >= 0 && resumeEnd > resumeStart);
+  assert.ok(trackingStart >= 0 && trackingEnd > trackingStart);
+  assert.match(queueLifecycle, /void this\.trackVaultOperation\(\(\) => this\.resumePendingEvidence\(\)\)\.catch\(\(error\) => \{/);
+  assert.match(queueLifecycle, /if \(this\.isSelectedWorkScopeCurrent\(draft\)\) this\.publish\(\{ errorCode: errorCode\(error\) \}\)/);
+  assert.match(resumeLifecycle, /const drafts = await loadDurableWorkDrafts\(/);
+  assert.match(resumeLifecycle, /if \(!this\.isRuntimeGenerationCurrent\(generation, vault, session\)\) return/);
+  assert.match(resumeLifecycle, /\.map\(async \(draft\) => \{\s*try \{\s*await this\.resumePendingEvidenceDraft\(draft\);\s*\} catch \(error\) \{\s*await this\.quarantineFailedEvidenceDraft\(draft, error\);\s*\}/);
+  assert.match(trackingLifecycle, /flight = Promise\.resolve\(\)\.then\(operation\)\.finally\(\(\) => \{/);
+  assert.match(trackingLifecycle, /this\.vaultOperationFlights\.add\(flight\)/);
+  assert.match(trackingLifecycle, /this\.vaultOperationFlights\.delete\(flight\)/);
   assert.match(runtime, /receiptFlights = new Map<string, Promise<void>>/);
   assert.match(runtime, /isSelectedWorkScopeCurrent/);
   assert.match(runtime, /if \(this\.isSelectedWorkScopeCurrent\(draft\)\) this\.publish/);

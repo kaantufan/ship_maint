@@ -13,6 +13,7 @@ import {
   signingAdoptionJournalSecretName,
   signingAdoptionProvisionalMarker,
   signingEnrollmentSecretName,
+  type SigningAdoptionJournalRecord,
 } from '@/security/deviceSigning';
 import { scopedSecretName, type SecretClass, type SecureSecretStore } from '@/security/secureStore';
 import { MobilePublicAuthGateway, type PasswordAuthenticatedSessionResult } from '@/runtime/authGateway';
@@ -648,6 +649,8 @@ describe('signing enrollment lifecycle boundaries', () => {
     const freshPasswordScopeProof = controller.issueFreshPasswordScopeProof({
       passwordAuthenticatedSessionResult: await realPasswordSessionResult(passwordSessionOwner),
       ...target,
+      installationId,
+      deviceId,
       signInAttempt: 1,
       runtimeGeneration: 1,
       isCurrent,
@@ -673,11 +676,70 @@ describe('signing enrollment lifecycle boundaries', () => {
     return controller.issueFreshPasswordScopeProof({
       passwordAuthenticatedSessionResult: await realPasswordSessionResult(passwordOwners.get(controller)!),
       ...target,
+      installationId,
+      deviceId,
       signInAttempt: 1,
       runtimeGeneration: 1,
       isCurrent,
     });
   }
+
+  it('enforces the production 60-second password-proof boundary on wall and monotonic clocks', async () => {
+    const verifyAt = async (
+      wallDelta: number,
+      monotonicDelta: number,
+      expected: 'VALID' | 'STALE',
+    ): Promise<void> => {
+      const authenticatedAtWall = 1_000_000;
+      const authenticatedAtMonotonic = 500_000;
+      let wallNow = authenticatedAtWall;
+      let monotonicNow = authenticatedAtMonotonic;
+      const store = new MemorySecretStore();
+      const controller = signingController(store, authenticator(), undefined, {
+        wallNow: () => wallNow,
+        monotonicNow: () => monotonicNow,
+        passwordProofTtlMs: 60_000,
+      });
+      const { signer } = await stage(store, controller);
+      try {
+        await bindExact(controller);
+        const freshPasswordScopeProof = await freshProof(controller);
+        const openedVaultSessionProof = await openedProof(controller);
+        const journal: SigningAdoptionJournalRecord = {
+          v: 1,
+          state: 'AWAITING_VAULT_PROOF',
+          adoptionId,
+          enrollmentAlias: signingEnrollmentSecretName(enrollment.workspace, enrollment.identifier),
+          publicKeySpkiBase64Url: signer.publicKeySpkiBase64Url(),
+          companyId: target.companyId,
+          principalId: target.principalId,
+          installationId,
+          deviceId,
+        };
+        wallNow += wallDelta;
+        monotonicNow += monotonicDelta;
+        const issueOpenedProof = () => controller.issueOpenedVaultSigningAdoptionProof({
+          freshPasswordScopeProof,
+          openedVaultSessionProof,
+          ...enrollment,
+          installationId,
+          deviceId,
+          journal,
+        });
+
+        if (expected === 'VALID') expect(issueOpenedProof).not.toThrow();
+        else expect(issueOpenedProof).toThrow('BIOMETRIC_PASSWORD_PROOF_STALE');
+      } finally {
+        signer.destroy();
+      }
+    };
+
+    await verifyAt(59_999, 59_999, 'VALID');
+    await verifyAt(60_000, 59_999, 'STALE');
+    await verifyAt(59_999, 60_000, 'STALE');
+    await verifyAt(-1, 0, 'STALE');
+    await verifyAt(0, -1, 'STALE');
+  });
 
   async function openedProof(
     controller: BiometricVaultController,
@@ -776,6 +838,8 @@ describe('signing enrollment lifecycle boundaries', () => {
     await bindExact(controller);
     const base = {
       ...target,
+      installationId,
+      deviceId,
       signInAttempt: 1,
       runtimeGeneration: 1,
       isCurrent: () => true,
@@ -814,6 +878,8 @@ describe('signing enrollment lifecycle boundaries', () => {
     expect(() => controller.issueFreshPasswordScopeProof({
       passwordAuthenticatedSessionResult: foreignSessionResult,
       ...target,
+      installationId,
+      deviceId,
       signInAttempt: 1,
       runtimeGeneration: 1,
       isCurrent: () => true,

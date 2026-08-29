@@ -63,11 +63,27 @@ test('runtime reads the native intent before credential bootstrap and commits it
   const logout = source.indexOf('private async executeLogout(');
   assert.ok(start >= 0 && logout > start);
   const startBody = source.slice(start, logout);
+  const credentialHelperStart = source.indexOf('private trackCredentialPublication');
+  const credentialHelperEnd = source.indexOf('private async removeRefreshCredentialThroughFence', credentialHelperStart);
+  assert.ok(credentialHelperStart >= 0 && credentialHelperEnd > credentialHelperStart);
+  const credentialHelper = source.slice(credentialHelperStart, credentialHelperEnd);
+  const nativeIntentRead = startBody.indexOf('readLogoutIntentFence()');
+  const vaultLocatorRead = startBody.indexOf('loadActiveVaultSlot(this.secrets)');
+  const credentialReads = startBody.match(
+    /this\.credentialSecretStore\.get\(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN'\)/g,
+  ) ?? [];
+  const protectedCredentialReads = startBody.match(
+    /this\.trackCredentialPublication\(\s*\(\) => this\.credentialSecretStore\.get\(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN'\),?\s*\)/g,
+  ) ?? [];
   assert.match(readHelper, /logoutIntentFence\.read\(\)/);
   assert.match(readHelper, /boundedLogoutOperation\(this\.logoutIntentReadAttempt\)/);
-  assert.ok(startBody.indexOf('readLogoutIntentFence()') >= 0);
-  assert.ok(startBody.indexOf('readLogoutIntentFence()') < startBody.indexOf('loadActiveVaultSlot(this.secrets)'));
-  assert.ok(startBody.indexOf('readLogoutIntentFence()') < startBody.indexOf("this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY"));
+  assert.match(credentialHelper, /credentialPublicationCoordinator\.runExclusive\(operation\)/);
+  assert.ok(nativeIntentRead >= 0);
+  assert.ok(vaultLocatorRead > nativeIntentRead);
+  assert.ok(credentialReads.length > 0);
+  assert.equal(protectedCredentialReads.length, credentialReads.length);
+  assert.ok(startBody.indexOf("this.credentialSecretStore.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN')") > nativeIntentRead);
+  assert.doesNotMatch(startBody, /this\.secrets\.get\(ACTIVE_REFRESH_TOKEN_KEY/);
 
   const logoutBody = source.slice(logout, source.indexOf('private async completeScopedLogout', logout));
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') >= 0);
@@ -82,6 +98,86 @@ test('runtime reads the native intent before credential bootstrap and commits it
   assert.ok(currentRevoke.indexOf('beginLogoutFence()') >= 0);
   assert.ok(currentRevoke.indexOf('beginLogoutFence()') < currentRevoke.indexOf('executeLogout(revokeCurrent)'));
   assert.doesNotMatch(currentRevoke, /\.logout\(/);
+});
+
+test('production factory shares credential authority while direct composition remains isolated', () => {
+  const source = read('src/runtime/composition.ts');
+  const sharedStart = source.indexOf('const PROCESS_SHARED_ACTIVE_REFRESH_COORDINATOR_KEY');
+  const sharedCommentStart = source.lastIndexOf('// The active refresh credential', sharedStart);
+  const sharedEnd = source.indexOf('type BoundedLogoutOperation', sharedStart);
+  const sharedTopology = source.slice(sharedCommentStart, sharedEnd);
+  const constructorStart = source.indexOf('constructor(private readonly dependencies: MobileRuntimeDependencies)');
+  const constructorEnd = source.indexOf('this.credentialOwner =', constructorStart);
+  const directComposition = source.slice(constructorStart, constructorEnd);
+  const factoryStart = source.indexOf('export function createProductionMobileRuntime(');
+  const productionFactory = source.slice(factoryStart);
+
+  assert.ok(sharedCommentStart >= 0 && sharedStart > sharedCommentStart && sharedEnd > sharedStart);
+  assert.ok(constructorStart >= 0 && constructorEnd > constructorStart);
+  assert.ok(factoryStart >= 0);
+  assert.match(
+    sharedTopology,
+    /Symbol\.for\(\s*'neryth\.mobile\.active-refresh-credential-coordinator\.v1',?\s*\)/,
+  );
+  assert.match(sharedTopology, /v1.*versions this coordinator method\/invariant contract/);
+  const coordinatorMethods = [
+    'createOwner',
+    'pendingFlights',
+    'fence',
+    'runExclusive',
+    'publish',
+    'publishThroughFence',
+    'readAndClaim',
+    'rotateIfOwner',
+    'commitIfOwner',
+    'removePublication',
+    'removeIfOwner',
+    'removeThroughFence',
+  ];
+  assert.match(sharedTopology, /const ACTIVE_REFRESH_COORDINATOR_METHODS = \[/);
+  for (const method of coordinatorMethods) {
+    assert.match(sharedTopology, new RegExp(`['"]${method}['"]`));
+  }
+  assert.match(
+    sharedTopology,
+    /ACTIVE_REFRESH_COORDINATOR_METHODS\.every\(\s*\(method\) => typeof Reflect\.get\(value, method\) === 'function'/,
+  );
+  assert.match(sharedTopology, /Reflect\.get\(host, PROCESS_SHARED_ACTIVE_REFRESH_COORDINATOR_KEY\)/);
+  assert.match(sharedTopology, /Reflect\.has\(host, PROCESS_SHARED_ACTIVE_REFRESH_COORDINATOR_KEY\)/);
+  assert.match(
+    sharedTopology,
+    /const ACTIVE_REFRESH_COORDINATOR_CONFLICT\s*=\s*'MOBILE_ACTIVE_REFRESH_COORDINATOR_CONFLICT'/,
+  );
+  assert.match(sharedTopology, /if \(hasSlot\) \{[\s\S]*throw new Error\(ACTIVE_REFRESH_COORDINATOR_CONFLICT\)/);
+  assert.match(
+    sharedTopology,
+    /const coordinator = new ActiveRefreshCredentialCoordinator\(ACTIVE_REFRESH_TOKEN_KEY\)/,
+  );
+  assert.match(
+    sharedTopology,
+    /const installed = Reflect\.defineProperty\(host, PROCESS_SHARED_ACTIVE_REFRESH_COORDINATOR_KEY, \{\s*configurable: false,\s*enumerable: false,\s*value: coordinator,\s*writable: false,\s*\}\)/,
+  );
+  assert.match(
+    sharedTopology,
+    /if \(!installed \|\| Reflect\.get\(host, PROCESS_SHARED_ACTIVE_REFRESH_COORDINATOR_KEY\) !== coordinator\s*\|\| !hasActiveRefreshCoordinatorSurface\(coordinator\)\)/,
+  );
+  assert.match(
+    sharedTopology,
+    /throw new Error\(ACTIVE_REFRESH_COORDINATOR_CONFLICT\)/,
+  );
+  assert.match(
+    directComposition,
+    /this\.credentialPublicationCoordinator = dependencies\.credentialPublicationCoordinator[\s\S]*\?\? new ActiveRefreshCredentialCoordinator\(ACTIVE_REFRESH_TOKEN_KEY\)/,
+  );
+  assert.doesNotMatch(directComposition, /processSharedActiveRefreshCredentialCoordinator/);
+  assert.equal(
+    (productionFactory.match(/processSharedActiveRefreshCredentialCoordinator\(\)/g) ?? []).length,
+    1,
+  );
+  assert.match(
+    productionFactory,
+    /const credentialPublicationCoordinator = processSharedActiveRefreshCredentialCoordinator\(\)[\s\S]*return new ProductionMobileRuntime\(\{[\s\S]*credentialPublicationCoordinator,/,
+  );
 });
 
 test('native begin never overwrites a corrupt or unreadable existing intent', () => {

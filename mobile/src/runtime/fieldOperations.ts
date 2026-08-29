@@ -175,6 +175,7 @@ export class MobileFieldOperationsRuntime {
     captureProjectionStorage?: () => FieldProjectionStorage;
     isProjectionStorageCurrent?: (identity: unknown) => boolean;
     wallNow?: () => number;
+    trackFlight?: <T>(operation: () => Promise<T>) => Promise<T>;
   }) {
     this.projectionCache = new FieldProjectionCache({
       captureStorage: dependencies.captureProjectionStorage
@@ -213,7 +214,19 @@ export class MobileFieldOperationsRuntime {
     return result;
   }
 
-  private async projection<T>(input: {
+  private projection<T>(input: {
+    kind: FieldProjectionKind;
+    query: unknown;
+    authorized(context: MobileFieldContext): boolean;
+    fetch(api: MobileApiClient, context: MobileFieldContext, captured: string): Promise<unknown>;
+  }): Promise<FieldProjectionResult<T>> {
+    const execute = () => this.resolveProjection<T>(input);
+    return this.dependencies.trackFlight
+      ? this.dependencies.trackFlight(execute)
+      : execute();
+  }
+
+  private async resolveProjection<T>(input: {
     kind: FieldProjectionKind;
     query: unknown;
     authorized(context: MobileFieldContext): boolean;

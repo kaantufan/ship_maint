@@ -430,6 +430,51 @@ test('normalizes asset search before both transport and projection partitioning'
   await database.closeAsync();
 });
 
+test('registers the complete projection resolve lifecycle with the runtime closure tracker', async () => {
+  const context = baseContext();
+  let releaseFetch!: (value: { assets: [] }) => void;
+  const deferredFetch = new Promise<{ assets: [] }>((resolve) => { releaseFetch = resolve; });
+  const api = { searchAssets: jest.fn(() => deferredFetch) };
+  const trackedFlights = new Set<Promise<unknown>>();
+  let trackedPromise: Promise<unknown> | null = null;
+  let settlementCount = 0;
+  const trackFlight = jest.fn((operation: () => Promise<unknown>) => {
+    let tracked!: Promise<unknown>;
+    tracked = Promise.resolve().then(operation).finally(() => {
+      settlementCount += 1;
+      trackedFlights.delete(tracked);
+    });
+    trackedPromise = tracked;
+    trackedFlights.add(tracked);
+    return tracked;
+  }) as unknown as (<T>(operation: () => Promise<T>) => Promise<T>);
+  const runtime = new MobileFieldOperationsRuntime({
+    getApi: () => api as never,
+    getContext: () => context,
+    trackFlight,
+  });
+
+  const projection = runtime.searchAssetsProjection('pump');
+  let settled = false;
+  void projection.then(() => { settled = true; });
+  await Promise.resolve();
+
+  expect(trackFlight).toHaveBeenCalledTimes(1);
+  expect(projection).toBe(trackedPromise);
+  expect(api.searchAssets).toHaveBeenCalledTimes(1);
+  expect(trackedFlights.size).toBe(1);
+  expect(settlementCount).toBe(0);
+  expect(settled).toBe(false);
+
+  releaseFetch({ assets: [] });
+  await expect(projection).resolves.toEqual(expect.objectContaining({ state: 'FRESH' }));
+  expect(settled).toBe(true);
+  expect(trackedFlights.size).toBe(0);
+  expect(settlementCount).toBe(1);
+  await Promise.resolve();
+  expect(settlementCount).toBe(1);
+});
+
 test('never labels an offline online-only request as queued', async () => {
   const context = { ...baseContext(), online: false };
   const runtime = new MobileFieldOperationsRuntime({ getApi: () => ({} as never), getContext: () => context });

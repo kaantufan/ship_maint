@@ -67,12 +67,16 @@ async function createHarness(options: HarnessOptions = {}) {
     },
     closeAsync: async () => undefined,
   } as SqlDatabase;
+  const secrets = new Map<string, string>();
   const store = {
-    get: jest.fn(),
-    set: jest.fn(),
-    remove: jest.fn(async () => {
+    get: jest.fn(async (key: string) => secrets.get(key) ?? null),
+    set: jest.fn(async (key: string, value: string) => {
+      secrets.set(key, value);
+    }),
+    remove: jest.fn(async (key: string) => {
       calls.session += 1;
       if (options.failSession?.()) throw new Error('raw refresh secret detail must stay private');
+      secrets.delete(key);
     }),
   };
   const session = new MemoryAccessSession(scope, store, jest.fn());

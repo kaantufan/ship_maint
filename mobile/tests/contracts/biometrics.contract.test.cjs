@@ -37,9 +37,20 @@ test('contains no hardcoded user-facing biometric prompt in the security layer',
 test('routes one production controller through runtime and opaque vault open without a bypass', () => {
   const runtime = read('src/runtime/composition.ts');
   const context = read('src/runtime/context.tsx');
-  assert.match(runtime, /const biometricVault = new BiometricVaultController\(input\.secretStore \?\? expoSecureSecretStore\)/);
-  assert.match(runtime, /openVault: \(vaultInput\) => input\.openVault\(\{ \.\.\.vaultInput, secretStore: biometricVault \}\)/);
-  assert.match(runtime, /secretStore: biometricVault/);
+  const factoryStart = runtime.indexOf('export function createProductionMobileRuntime(');
+  assert.ok(factoryStart >= 0);
+  const factory = runtime.slice(factoryStart);
+  const controllerStart = factory.indexOf('const biometricVault = new BiometricVaultController(');
+  const runtimeStart = factory.indexOf('return new ProductionMobileRuntime({', controllerStart);
+  assert.ok(controllerStart >= 0 && runtimeStart > controllerStart);
+  const controllerWiring = factory.slice(controllerStart, runtimeStart);
+  const authorityCreations = factory.match(/createVaultOpeningAuthority\(\)/g) ?? [];
+
+  assert.equal(authorityCreations.length, 1);
+  assert.match(factory, /const vaultOpeningAuthority = createVaultOpeningAuthority\(\)/);
+  assert.match(controllerWiring, /new BiometricVaultController\(\s*input\.secretStore \?\? expoSecureSecretStore,[\s\S]*\{[\s\S]*vaultOpeningAuthority,[\s\S]*\},\s*\)/);
+  assert.match(factory, /openVault: \(vaultInput\) => input\.openVault\(\{[\s\S]*secretStore: biometricVault,[\s\S]*vaultOpeningAuthority,[\s\S]*\}\)/);
+  assert.match(factory, /return new ProductionMobileRuntime\(\{[\s\S]*biometricVault,[\s\S]*vaultOpeningAuthority,[\s\S]*secretStore: biometricVault/);
   assert.doesNotMatch(context, /e2eSecretStore \? \{ secretStore: e2eSecretStore \}/);
 });
 

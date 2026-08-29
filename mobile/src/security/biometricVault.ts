@@ -142,6 +142,8 @@ export type FreshPasswordScopeProofInput = Readonly<{
   passwordAuthenticatedSessionResult: PasswordAuthenticatedSessionResult;
   companyId: string;
   principalId: string;
+  installationId: string;
+  deviceId: string;
   signInAttempt: number;
   runtimeGeneration: number;
   isCurrent: () => boolean;
@@ -441,6 +443,8 @@ function proofFreshness(
 ): void {
   proofString(input.companyId);
   proofString(input.principalId);
+  proofString(input.installationId);
+  proofString(input.deviceId);
   proofNumber(input.signInAttempt, 'SIGN_IN_ATTEMPT', true);
   proofNumber(input.runtimeGeneration, 'RUNTIME_GENERATION', true);
   const authenticatedAtWall = proofNumber(input.authenticatedAtWall, 'AUTHENTICATED_AT_WALL');
@@ -454,8 +458,8 @@ function proofFreshness(
   if (checkedTtl <= 0
     || authenticatedAtWall > checkedWall
     || authenticatedAtMonotonic > checkedMonotonic
-    || checkedWall - authenticatedAtWall > checkedTtl
-    || checkedMonotonic - authenticatedAtMonotonic > checkedTtl) {
+    || checkedWall - authenticatedAtWall >= checkedTtl
+    || checkedMonotonic - authenticatedAtMonotonic >= checkedTtl) {
     throw new Error('BIOMETRIC_PASSWORD_PROOF_STALE');
   }
   proofCurrent(input.isCurrent, 'BIOMETRIC_PASSWORD_PROOF_STALE');
@@ -872,41 +876,49 @@ export class BiometricVaultController implements SecureSecretStore {
 
   /** Issues a nominal proof for a fresh password-authenticated scope. */
   issueFreshPasswordScopeProof(input: FreshPasswordScopeProofInput): FreshPasswordScopeProof {
-    const binding = this.requireCompleteBinding();
+    const signingScope = this.requirePasswordSigningScope();
     const clock = this.readClock();
     if (!this.signingAuthority.passwordSessionOwner) {
       throw new Error('BIOMETRIC_PASSWORD_SESSION_OWNER_REQUIRED');
+    }
+    const installationId = normalizedSigningScopeString(input.installationId);
+    const deviceId = normalizedSigningScopeString(input.deviceId);
+    const nowWall = clock.wallNow;
+    const nowMonotonic = clock.monotonicNow;
+    const metadata: FreshPasswordScopeMetadata = {
+      companyId: input.companyId,
+      principalId: input.principalId,
+      installationId,
+      deviceId,
+      signInAttempt: input.signInAttempt,
+      runtimeGeneration: input.runtimeGeneration,
+      authenticatedAtWall: nowWall,
+      authenticatedAtMonotonic: nowMonotonic,
+      isCurrent: input.isCurrent,
+    };
+    proofFreshness(metadata, nowWall, nowMonotonic, this.clock.passwordProofTtlMs);
+    if (signingScope.companyId !== metadata.companyId || signingScope.principalId !== metadata.principalId
+      || signingScope.installationId !== metadata.installationId
+      || signingScope.deviceId !== metadata.deviceId) {
+      throw new Error('BIOMETRIC_PASSWORD_PROOF_SCOPE_MISMATCH');
+    }
+    if (signingScope.signInAttempt !== metadata.signInAttempt) {
+      throw new Error('BIOMETRIC_PASSWORD_PROOF_STALE');
+    }
+    if (signingScope.runtimeGeneration !== metadata.runtimeGeneration) {
+      throw new Error('BIOMETRIC_PASSWORD_PROOF_STALE');
     }
     consumePasswordAuthenticatedSessionResult(
       input.passwordAuthenticatedSessionResult,
       this.signingAuthority.passwordSessionOwner,
     );
-    const metadata: FreshPasswordScopeMetadata = {
-      companyId: input.companyId,
-      principalId: input.principalId,
-      signInAttempt: input.signInAttempt,
-      runtimeGeneration: input.runtimeGeneration,
-      authenticatedAtWall: clock.wallNow,
-      authenticatedAtMonotonic: clock.monotonicNow,
-      isCurrent: input.isCurrent,
-    };
-    proofFreshness(metadata, clock.wallNow, clock.monotonicNow, this.clock.passwordProofTtlMs);
-    if (binding.companyId !== metadata.companyId || binding.principalId !== metadata.principalId) {
-      throw new Error('BIOMETRIC_PASSWORD_PROOF_SCOPE_MISMATCH');
-    }
-    if (binding.signInAttempt === null || binding.signInAttempt !== metadata.signInAttempt) {
-      throw new Error('BIOMETRIC_PASSWORD_PROOF_STALE');
-    }
-    if (binding.runtimeGeneration === null || binding.runtimeGeneration !== metadata.runtimeGeneration) {
-      throw new Error('BIOMETRIC_PASSWORD_PROOF_STALE');
-    }
     const proof = FreshPasswordScopeProof.create(SIGNING_ADOPTION_PROOF_TOKEN);
     this.freshPasswordProofs.add(proof);
     freshPasswordScopeProofData.set(proof, {
       ...metadata,
       owner: this,
-      issuedAtWall: clock.wallNow,
-      issuedAtMonotonic: clock.monotonicNow,
+      issuedAtWall: nowWall,
+      issuedAtMonotonic: nowMonotonic,
     });
     return proof;
   }
@@ -996,7 +1008,8 @@ export class BiometricVaultController implements SecureSecretStore {
     const installationId = proofString(input.installationId);
     const deviceId = proofString(input.deviceId);
     if (binding.installationId === null || binding.installationId !== installationId
-      || binding.deviceId === null || binding.deviceId !== deviceId) {
+      || binding.deviceId === null || binding.deviceId !== deviceId
+      || fresh.installationId !== installationId || fresh.deviceId !== deviceId) {
       throw new Error('BIOMETRIC_SIGNING_ENROLLMENT_SCOPE_STALE');
     }
     const journal = input.journal;
