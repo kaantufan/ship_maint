@@ -541,6 +541,28 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             const authzFingerprint = buildUserAuthorizationVersion(transactionUser);
             const transactionNow = authority.databaseNow;
             const transactionNowSeconds = Math.floor(transactionNow.getTime() / 1_000);
+            const existingDevice = await tx.mobileDevice.findUnique({
+                where: {
+                    companyId_userId_installationId: {
+                        companyId: transactionUser.companyId,
+                        userId: transactionUser.id,
+                        installationId: challenge!.installationId,
+                    },
+                },
+                select: { id: true, publicKey: true },
+            });
+            const existingPublicKey = existingDevice?.publicKey ?? null;
+            const submittedPublicKey = challenge!.publicKey;
+            if (existingDevice
+                && existingPublicKey !== null
+                && submittedPublicKey !== null
+                && !safeEqual(existingPublicKey, submittedPublicKey)) {
+                throw new MobileApiError(
+                    409,
+                    'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT',
+                    'Device signing key changes require re-enrollment',
+                );
+            }
             const device = await tx.mobileDevice.upsert({
                 where: { companyId_userId_installationId: { companyId: transactionUser.companyId, userId: transactionUser.id, installationId: challenge!.installationId } },
                 create: {
@@ -552,7 +574,10 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 },
                 update: {
                     deviceName: challenge!.deviceName, platform: challenge!.platform, osVersion: challenge!.osVersion, appVersion: challenge!.appVersion,
-                    publicKey: challenge!.publicKey, sessionId, refreshTokenHash: null, previousRefreshTokenHash: null, refreshGeneration,
+                    ...(existingDevice && existingPublicKey === null && submittedPublicKey !== null
+                        ? { publicKey: submittedPublicKey }
+                        : {}),
+                    sessionId, refreshTokenHash: null, previousRefreshTokenHash: null, refreshGeneration,
                     refreshExpiresAt: new Date(transactionNow.getTime() + REFRESH_TTL_MS), authzFingerprint, integritySignals: input.integritySignals as Prisma.InputJsonValue,
                     integrityVerified: false, riskLevel: 'UNVERIFIED_METADATA', isActive: true, revokedAt: null, revokeReason: null, lastSeenAt: transactionNow,
                 },

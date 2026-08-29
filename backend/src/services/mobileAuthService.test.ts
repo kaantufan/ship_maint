@@ -12,6 +12,8 @@ const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
 const OTHER_DEVICE_ID = '00000000-0000-4000-8000-000000000008';
 const SUBSCRIPTION_ID = '00000000-0000-4000-8000-000000000006';
 const ENROLLMENT_ID = '00000000-0000-4000-8000-000000000007';
+const DEVICE_PUBLIC_KEY_A = 'device-public-key-a';
+const DEVICE_PUBLIC_KEY_B = 'device-public-key-b';
 const SECRET = 'mobile-auth-test-secret-that-is-long-enough-for-safe-contracts';
 const NOW = new Date('2026-08-12T10:00:00.000Z');
 const MANAGEMENT_PASSWORD_HASH = bcrypt.hashSync('management-password', 4);
@@ -167,6 +169,7 @@ type LoginHarnessOptions = {
     minimumPublicLatencyMs?: number;
     monotonicNowMs?: () => number;
     delay?: (milliseconds: number) => Promise<void>;
+    existingDevice?: { id: string; publicKey: string | null } | null;
 };
 
 function loginHarness(
@@ -179,6 +182,7 @@ function loginHarness(
     const authoritativeLockId = enrollment?.id ?? SUBSCRIPTION_ID;
     let authoritativeTransactionPrincipal = transactionPrincipal;
     const mobileDevice = {
+        findUnique: vi.fn().mockResolvedValue(options.existingDevice ?? null),
         upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     };
@@ -226,7 +230,11 @@ function loginHarness(
     };
 }
 
-async function issueLoginChallenge(service: ReturnType<typeof createMobileAuthService>, principal: { email: string }) {
+async function issueLoginChallenge(
+    service: ReturnType<typeof createMobileAuthService>,
+    principal: { email: string },
+    publicKey?: string,
+) {
     const workspace = await service.discoverWorkspace('fleet.example');
     return service.issueChallenge({
         workspaceToken: workspace.workspaceToken,
@@ -234,6 +242,7 @@ async function issueLoginChallenge(service: ReturnType<typeof createMobileAuthSe
         installationId: '00000000-0000-4000-8000-000000000010',
         deviceName: 'Bridge iPad',
         platform: 'IOS',
+        publicKey,
     });
 }
 
@@ -323,6 +332,7 @@ describe('mobile auth service hostile boundaries', () => {
                 user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
                 mobileDevice: {
                     upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
+                    findUnique: vi.fn().mockResolvedValue(null),
                     updateMany: vi.fn().mockResolvedValue({ count: 1 }),
                 },
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
@@ -522,6 +532,130 @@ describe('mobile auth service hostile boundaries', () => {
             expect(lockSql).toContain('FOR UPDATE OF subscription, company, principal_user');
             expect(lockQuery.values).toStrictEqual([SUBSCRIPTION_ID, COMPANY_ID, USER_ID]);
         }
+    });
+
+    it('preserves the enrolled key across repeated same-installation logins', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const harness = loginHarness(principal, principal, { locked: false }, {
+            existingDevice: { id: DEVICE_ID, publicKey: DEVICE_PUBLIC_KEY_A },
+        });
+
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            const challenge = await issueLoginChallenge(harness.service, principal, DEVICE_PUBLIC_KEY_A);
+            await expect(harness.service.login({
+                challengeToken: challenge.challengeToken, identifier: principal.email,
+                password: 'correct-horse-battery-staple',
+                integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+            }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({ outcome: 'SESSION' });
+        }
+
+        expect(harness.mobileDevice.findUnique).toHaveBeenCalledTimes(2);
+        expect(harness.mobileDevice.findUnique).toHaveBeenNthCalledWith(1, {
+            where: {
+                companyId_userId_installationId: {
+                    companyId: COMPANY_ID, userId: USER_ID,
+                    installationId: '00000000-0000-4000-8000-000000000010',
+                },
+            },
+            select: { id: true, publicKey: true },
+        });
+        for (const [call] of harness.mobileDevice.upsert.mock.calls) {
+            expect(call.update).not.toHaveProperty('publicKey');
+        }
+    });
+
+    it('rejects a different key for an existing installation before session mutation or token issuance', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const existingDevice = { id: DEVICE_ID, publicKey: DEVICE_PUBLIC_KEY_A };
+        const harness = loginHarness(principal, principal, { locked: false }, { existingDevice });
+        const issueAccessToken = vi.spyOn(harness.service.tokenService, 'issueAccessToken');
+        const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
+        const challenge = await issueLoginChallenge(harness.service, principal, DEVICE_PUBLIC_KEY_B);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT',
+            message: 'Device signing key changes require re-enrollment',
+        });
+
+        expect(harness.mobileDevice.findUnique).toHaveBeenCalledOnce();
+        expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        expect(harness.mobileDevice.updateMany).not.toHaveBeenCalled();
+        expect(harness.tx.activityLog.create).not.toHaveBeenCalled();
+        expect(issueAccessToken).not.toHaveBeenCalled();
+        expect(issueRefreshToken).not.toHaveBeenCalled();
+        expect(existingDevice).toStrictEqual({ id: DEVICE_ID, publicKey: DEVICE_PUBLIC_KEY_A });
+
+        const lockCallOrder = harness.tx.$queryRaw.mock.invocationCallOrder.find((order, index) => {
+            const query = harness.tx.$queryRaw.mock.calls[index]?.[0] as { strings?: string[] } | undefined;
+            return (query?.strings?.join(' ') ?? '').includes('FOR UPDATE');
+        });
+        const deviceReadOrder = harness.mobileDevice.findUnique.mock.invocationCallOrder[0];
+        expect(lockCallOrder).toBeDefined();
+        expect(deviceReadOrder).toBeGreaterThan(lockCallOrder ?? Number.POSITIVE_INFINITY);
+    });
+
+    it('does not clear an enrolled key when the login challenge omits a key', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const harness = loginHarness(principal, principal, { locked: false }, {
+            existingDevice: { id: DEVICE_ID, publicKey: DEVICE_PUBLIC_KEY_A },
+        });
+        const challenge = await issueLoginChallenge(harness.service, principal);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({ outcome: 'SESSION' });
+
+        expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        const [upsertArgs] = harness.mobileDevice.upsert.mock.calls[0] ?? [];
+        if (!upsertArgs) throw new Error('expected mobile device upsert arguments');
+        expect(upsertArgs.update).not.toHaveProperty('publicKey');
+        expect(upsertArgs.create).toHaveProperty('publicKey', null);
+    });
+
+    it('binds a submitted key exactly once when an existing installation has no key', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const harness = loginHarness(principal, principal, { locked: false }, {
+            existingDevice: { id: DEVICE_ID, publicKey: null },
+        });
+        const challenge = await issueLoginChallenge(harness.service, principal, DEVICE_PUBLIC_KEY_A);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({ outcome: 'SESSION' });
+
+        const [upsertArgs] = harness.mobileDevice.upsert.mock.calls[0] ?? [];
+        if (!upsertArgs) throw new Error('expected mobile device upsert arguments');
+        expect(upsertArgs.update).toHaveProperty('publicKey', DEVICE_PUBLIC_KEY_A);
+    });
+
+    it('accepts a submitted key when creating a new installation record', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const principal = accountGraph(passwordHash, 'ACTIVE');
+        const harness = loginHarness(principal);
+        const challenge = await issueLoginChallenge(harness.service, principal, DEVICE_PUBLIC_KEY_A);
+
+        await expect(harness.service.login({
+            challengeToken: challenge.challengeToken, identifier: principal.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2)).resolves.toMatchObject({ outcome: 'SESSION' });
+
+        const [upsertArgs] = harness.mobileDevice.upsert.mock.calls[0] ?? [];
+        if (!upsertArgs) throw new Error('expected mobile device upsert arguments');
+        expect(upsertArgs.create).toHaveProperty('publicKey', DEVICE_PUBLIC_KEY_A);
     });
 
     it('creates a contract-v2 read-only session with lifecycle-bound access and refresh claims', async () => {
