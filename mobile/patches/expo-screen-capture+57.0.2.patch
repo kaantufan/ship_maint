@@ -10,9 +10,8 @@ index e76da2f..77dd906 100644
  import android.os.Build
  import android.util.Log
  import android.view.WindowManager
-@@ -47,13 +48,11 @@ class ScreenCaptureModule : Module() {
+@@ -47,12 +48,10 @@ class ScreenCaptureModule : Module() {
      Events(eventName)
- 
      OnCreate {
 -      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 -        screenCaptureCallback = Activity.ScreenCaptureCallback {
@@ -27,8 +26,7 @@ index e76da2f..77dd906 100644
          screenshotEventEmitter = ScreenshotEventEmitter(context) {
            emitEvent()
          }
-@@ -104,21 +103,65 @@ class ScreenCaptureModule : Module() {
- 
+@@ -104,19 +103,63 @@ class ScreenCaptureModule : Module() {
      OnDestroy {
        screenshotEventEmitter?.onHostDestroy()
 -      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -60,7 +58,6 @@ index e76da2f..77dd906 100644
      }
 +    return reactContext.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
    }
- 
    private fun registerCallback() {
 -    if (isRegistered) {
 +    if (isRegistered || !hasScreenCaptureDetectionPermission()) {
