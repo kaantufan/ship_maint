@@ -52,6 +52,8 @@ name: P0 offline submit
       id: assigned-work-card
     timeout: 60000
 - tapOn:
+    id: assigned-work-card
+- tapOn:
     id: start-work
 - tapOn:
     id: checklist-0-affirmative

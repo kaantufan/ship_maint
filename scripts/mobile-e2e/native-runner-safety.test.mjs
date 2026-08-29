@@ -112,6 +112,57 @@ test('simulator cleanup rejects a forged absolute identity before any simctl sid
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('simulator cleanup accepts the canonical tablet identity and deletes only that owned device', () => {
+  const runNonce = crypto.randomBytes(16).toString('hex');
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+  const nativeRoot = path.join(runRoot, 'native');
+  const bin = path.join(runRoot, 'bin');
+  const calls = path.join(runRoot, 'xcrun.calls');
+  const deleted = path.join(runRoot, 'deleted');
+  const udid = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+  const name = `Neryth-Mobile-E2E-tablet-${runNonce.slice(0, 12)}`;
+  const tabletDeviceType = 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB';
+  fs.mkdirSync(nativeRoot, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(bin, { recursive: true, mode: 0o700 });
+  fs.chmodSync(runRoot, 0o700);
+  try {
+    const xcrun = path.join(bin, 'xcrun');
+    fs.writeFileSync(xcrun, `#!/bin/sh
+printf '%s\n' "$*" >>'${calls}'
+if [ "$*" = 'simctl list devices -j' ]; then
+  if [ -e '${deleted}' ]; then
+    printf '%s\n' '{"devices":{}}'
+  else
+    printf '%s\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-1":[{"udid":"${udid}","name":"${name}"}]}}'
+  fi
+elif [ "$*" = 'simctl delete ${udid}' ]; then
+  : >'${deleted}'
+fi
+`, { mode: 0o700 });
+    const identity = path.join(nativeRoot, 'simulator.json');
+    fs.writeFileSync(identity, JSON.stringify({
+      schemaVersion: 2,
+      runNonce,
+      deviceProfile: 'tablet',
+      deviceType: tabletDeviceType,
+      udid,
+      name,
+      runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-1',
+    }), { mode: 0o600 });
+    const result = spawnSync(process.execPath, [
+      path.join(repository, 'scripts/mobile-e2e/simulator-control.mjs'), 'cleanup', identity,
+    ], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).status, 'DELETED');
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), [
+      'simctl list devices -j',
+      `simctl shutdown ${udid}`,
+      `simctl delete ${udid}`,
+      'simctl list devices -j',
+    ]);
+  } finally { fs.rmSync(runRoot, { recursive: true, force: true }); }
+});
+
 test('parent rebuilds Android Maestro summaries from the redacted JUnit artifacts', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   assert.match(

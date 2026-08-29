@@ -145,6 +145,7 @@ const values = {
   MAESTRO_E2E_UNAUTHORIZED_WORK_ORDER_ID: fixture.scope.unauthorizedFacilityWorkOrderId,
   MAESTRO_E2E_OTHER_PRINCIPAL_WORK_ORDER_ID: fixture.scope.otherPrincipalWorkOrderId,
   MAESTRO_E2E_DECOY_WORK_ORDER_ID: fixture.scope.decoyWorkOrderId,
+  MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID: scenarios.multipartConflict.workOrderId,
   MAESTRO_E2E_APPROVAL_WORK_ORDER_ID: scenarios.approval.workOrderId,
   MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID: scenarios.deviceRevocation.targetDeviceId,
   MAESTRO_E2E_DEVICE_PROFILE: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,

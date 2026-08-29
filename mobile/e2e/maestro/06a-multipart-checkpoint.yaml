@@ -43,6 +43,12 @@ name: P1 multipart checkpoint before relaunch
     id: facility-selection-confirm
 - extendedWaitUntil:
     visible:
+      id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}
+    timeout: 60000
+- tapOn:
+    id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}
+- extendedWaitUntil:
+    visible:
       id: assigned-work-card
     timeout: 60000
 - tapOn:

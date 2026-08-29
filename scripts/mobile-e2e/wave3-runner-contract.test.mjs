@@ -55,13 +55,20 @@ test('native runs are profile-bound and never imply physical-device or store evi
   const parent = read('scripts/mobile-e2e/run-local.sh');
   const iosRunner = read('scripts/mobile-e2e/run-ios-simulator.sh');
   const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  const simulatorControl = read('scripts/mobile-e2e/simulator-control.mjs');
   const receipt = read('scripts/mobile-e2e/evidence-receipt.mjs');
+  const tabletDeviceType = 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB';
 
   assert.match(parent, /--device-profile (?:phone\|tablet|\[phone\|tablet\])/);
   assert.match(parent, /NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
   assert.match(iosRunner, /NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
-  assert.match(iosRunner, /device_type='com\.apple\.CoreSimulator\.SimDeviceType\.iPad-Pro-13-inch-M5-12GB'/);
-  assert.doesNotMatch(iosRunner, /device_type='com\.apple\.CoreSimulator\.SimDeviceType\.iPad-Pro-13-inch-M5'/);
+  assert.match(iosRunner, new RegExp(`device_type='${tabletDeviceType.replaceAll('.', '\\.')}'`));
+  assert.equal(iosRunner.split(tabletDeviceType).length - 1, 1, 'iOS runner must have one canonical tablet device identity');
+  assert.match(simulatorControl, new RegExp(`tablet: '${tabletDeviceType.replaceAll('.', '\\.')}'`));
+  assert.equal(simulatorControl.split(tabletDeviceType).length - 1, 1, 'simulator cleanup must have one canonical tablet device identity');
+  for (const source of [iosRunner, simulatorControl]) {
+    assert.doesNotMatch(source, /iPad-Pro-13-inch-M5(?:'|$)/, 'stale unqualified M5 tablet identity must be rejected');
+  }
   assert.match(androidRunner, /NERYTH_MOBILE_E2E_DEVICE_PROFILE/);
   assert.match(receipt, /deviceProfile/);
   assert.match(receipt, /physicalDeviceClaimed/);
@@ -83,6 +90,9 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
   const multipartStart = read('mobile/e2e/maestro/06a-multipart-checkpoint.yaml');
   const multipartRecovery = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
   const deviceDelivery = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
+  const iosRunner = read('scripts/mobile-e2e/run-ios-simulator.sh');
+  const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  const fixtureSource = read('backend/prisma/mobile-e2e-fixture.ts');
 
   assert.match(
     renderedSources.assignedWorkList,
@@ -111,12 +121,46 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
     /- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}\n    timeout:/,
     'clean-state offline flow must wait for its exact assigned work item',
   );
+  const requireOrderedBlocks = (source, blocks, message) => {
+    let cursor = -1;
+    for (const block of blocks) {
+      const index = source.indexOf(block, cursor + 1);
+      assert.ok(index > cursor, `${message}: missing or out-of-order ${block}`);
+      cursor = index + block.length;
+    }
+  };
+  requireOrderedBlocks(offline, [
+    '- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}\n    timeout: 60000',
+    '- tapOn:\n    id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}',
+    '- extendedWaitUntil:\n    visible:\n      id: assigned-work-card\n    timeout: 60000',
+    '- tapOn:\n    id: assigned-work-card',
+    '- tapOn:\n    id: start-work',
+  ], 'offline flow must select and open its exact assigned work before starting');
+
   assert.match(
-    offline,
-    /id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}[\s\S]*?- tapOn:\n    id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}[\s\S]*?- extendedWaitUntil:\n    visible:\n      id: assigned-work-card/,
-    'offline flow must select the work item before the execution card can render',
+    fixtureSource,
+    /multipartConflict:\s*\{[\s\S]*?workOrderId:\s*secondaryWorkOrders\[2\]\.id/,
+    'fixture manifest must publish a dedicated multipart conflict work order',
   );
-  assert.doesNotMatch(offline, /- tapOn:\n    id: assigned-work-card/);
+  for (const [runnerName, runner] of [['iOS', iosRunner], ['Android', androidRunner]]) {
+    assert.match(
+      runner,
+      /MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID:\s*scenarios\.multipartConflict\.workOrderId,/,
+      `${runnerName} runner must export the manifest multipart conflict work order`,
+    );
+    assert.ok(
+      runner.indexOf('MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID:') < runner.indexOf('const safe ='),
+      `${runnerName} conflict work-order export must remain inside the guarded values object`,
+    );
+  }
+  requireOrderedBlocks(multipartStart, [
+    '- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}\n    timeout: 60000',
+    '- tapOn:\n    id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}',
+    '- extendedWaitUntil:\n    visible:\n      id: assigned-work-card\n    timeout: 60000',
+    '- tapOn:\n    id: assigned-work-card',
+    '- tapOn:\n    id: start-work',
+  ], 'multipart checkpoint must select and open its exact conflict work before starting');
+  assert.doesNotMatch(multipartStart, /assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}/);
 
   for (const flow of [offline, relaunch, reconnect, multipartStart, multipartRecovery]) {
     assert.doesNotMatch(flow, /receipt-(?:PENDING_EVIDENCE|APPLIED)/, 'legacy receipt enum ID must not be used');

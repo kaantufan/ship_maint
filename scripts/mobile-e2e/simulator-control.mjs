@@ -8,7 +8,7 @@ const UDID = /^[0-9A-F]{8}-[0-9A-F-]{27}$/;
 const NAME = /^Neryth-Mobile-E2E-(phone|tablet)-([0-9a-f]{12})$/;
 const DEVICE_TYPES = Object.freeze({
   phone: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
-  tablet: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5',
+  tablet: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB',
 });
 
 function run(args, options = {}) {
