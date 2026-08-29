@@ -11,7 +11,8 @@ export type SecretClass =
   | 'REFRESH_TOKEN'
   | 'DELETION_RECEIPT'
   | 'PRIVACY_STATUS_TOKEN'
-  | 'PROVISIONING_MARKER';
+  | 'PROVISIONING_MARKER'
+  | 'SIGNING_ADOPTION_JOURNAL';
 
 export type SecretAccessOptions = {
   requireAuthentication?: boolean;

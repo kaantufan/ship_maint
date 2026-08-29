@@ -5,14 +5,22 @@ import {
 } from '@/security/biometricVault';
 import {
   DeviceSigningKey,
+  decodeSigningAdoptionJournal,
+  encodeSigningAdoptionJournal,
+  isSigningAdoptionProvisionalMarker,
+  readSigningAdoptionJournal,
+  removeSigningAdoptionJournal,
+  signingAdoptionJournalSecretName,
+  signingAdoptionProvisionalMarker,
   signingEnrollmentSecretName,
+  writeSigningAdoptionJournal,
 } from '@/security/deviceSigning';
-import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
+import { scopedSecretName, type SecretClass, type SecureSecretStore } from '@/security/secureStore';
 
 class MemorySecretStore implements SecureSecretStore {
   readonly values = new Map<string, string>();
-  readonly reads: { key: string; requireAuthentication: boolean }[] = [];
-  readonly writes: { key: string; value: string }[] = [];
+  readonly reads: { key: string; secretClass: SecretClass; requireAuthentication: boolean }[] = [];
+  readonly writes: { key: string; value: string; secretClass: SecretClass }[] = [];
   authenticatedInteractions = 0;
   rejectConcurrentAuthentication = false;
   failNextAuthenticatedGet: Error | null = null;
@@ -22,9 +30,9 @@ class MemorySecretStore implements SecureSecretStore {
   private authenticationInProgress = false;
   failSetFor: string | null = null;
 
-  async get(key: string, _secretClass: Parameters<SecureSecretStore['get']>[1], options?: Parameters<SecureSecretStore['get']>[2]) {
+  async get(key: string, secretClass: SecretClass, options?: Parameters<SecureSecretStore['get']>[2]) {
     const authenticated = options?.requireAuthentication === true;
-    this.reads.push({ key, requireAuthentication: authenticated });
+    this.reads.push({ key, secretClass, requireAuthentication: authenticated });
     if (key === this.failNextGetFor) {
       this.failNextGetFor = null;
       throw new Error('STORE_READ_FAILED');
@@ -51,7 +59,7 @@ class MemorySecretStore implements SecureSecretStore {
   async set(
     key: string,
     value: string,
-    _secretClass?: Parameters<SecureSecretStore['set']>[2],
+    secretClass: SecretClass,
     options?: Parameters<SecureSecretStore['set']>[3],
   ) {
     if (key === this.failSetFor || key === this.failNextSetFor) {
@@ -59,7 +67,7 @@ class MemorySecretStore implements SecureSecretStore {
       throw new Error('STORE_WRITE_FAILED');
     }
     if (options?.requireAuthentication) this.authenticatedInteractions += 1;
-    this.writes.push({ key, value });
+    this.writes.push({ key, value, secretClass });
     this.values.set(key, value);
     if (key === this.failGetAfterSetFor) this.failNextGetFor = key;
   }
@@ -752,4 +760,204 @@ describe('signing enrollment lifecycle boundaries', () => {
       signer.destroy();
     },
   );
+});
+
+describe('signing adoption journal primitives', () => {
+  const journalScope = {
+    companyId: scope.companyId,
+    principalId: scope.principalId,
+    installationId: 'installation-alpha',
+  };
+  const adoptionId = '30000000-0000-4000-8000-000000000003';
+
+  async function journalPublicKey(store: MemorySecretStore): Promise<string> {
+    const keyName = await scopedSecretName('SIGNING_KEY', scope.companyId, scope.principalId);
+    const markerName = await scopedSecretName('PROVISIONING_MARKER', scope.companyId, scope.principalId);
+    store.values.set(keyName, signingKey);
+    store.values.set(markerName, 'neryth-signing-v1');
+    const signer = await DeviceSigningKey.loadOrCreate({
+      ...scope,
+      secretStore: store,
+      allowCreate: false,
+    });
+    const publicKey = signer.publicKeySpkiBase64Url();
+    signer.destroy();
+    return publicKey;
+  }
+
+  function input(store: MemorySecretStore) {
+    return { ...journalScope, secretStore: store };
+  }
+
+  it('rejects an existing markerless key for both load modes without repairing it', async () => {
+    const keyName = await scopedSecretName('SIGNING_KEY', scope.companyId, scope.principalId);
+    for (const allowCreate of [false, true]) {
+      const store = new MemorySecretStore();
+      store.values.set(keyName, signingKey);
+      const before = [...store.values.entries()];
+
+      await expect(DeviceSigningKey.loadOrCreate({
+        ...scope,
+        secretStore: store,
+        allowCreate,
+      })).rejects.toThrow('SIGNING_KEY_INCOMPLETE');
+
+      expect([...store.values.entries()]).toEqual(before);
+      expect(store.writes).toHaveLength(0);
+    }
+  });
+
+  it('rejects a provisional marker on the ordinary signing route without any write', async () => {
+    const store = new MemorySecretStore();
+    const keyName = await scopedSecretName('SIGNING_KEY', scope.companyId, scope.principalId);
+    const markerName = await scopedSecretName('PROVISIONING_MARKER', scope.companyId, scope.principalId);
+    store.values.set(keyName, signingKey);
+    store.values.set(markerName, signingAdoptionProvisionalMarker(adoptionId));
+
+    await expect(DeviceSigningKey.loadOrCreate({
+      ...scope,
+      secretStore: store,
+      allowCreate: false,
+    })).rejects.toThrow('SIGNING_KEY_INVALIDATED');
+    expect(store.writes).toHaveLength(0);
+    expect(isSigningAdoptionProvisionalMarker(store.values.get(markerName))).toBe(true);
+    expect(isSigningAdoptionProvisionalMarker('neryth-signing-adopting-v1:bad')).toBe(false);
+  });
+
+  it('round-trips every v1 state and uses one opaque three-scope alias', async () => {
+    const store = new MemorySecretStore();
+    const publicKeySpkiBase64Url = await journalPublicKey(store);
+    const awaiting = {
+      v: 1 as const,
+      state: 'AWAITING_VAULT_PROOF' as const,
+      adoptionId,
+      enrollmentAlias: 'neryth.signing-enrollment.example',
+      publicKeySpkiBase64Url,
+      companyId: journalScope.companyId,
+      principalId: journalScope.principalId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+    };
+    const scoped = {
+      ...awaiting,
+      state: 'TARGET_VERIFIED' as const,
+      vaultSlot: slot,
+    };
+    const records = [
+      awaiting,
+      scoped,
+      { ...scoped, state: 'ENROLLMENT_PUBLIC_ONLY' as const },
+      { ...scoped, state: 'COMMITTED' as const },
+    ];
+
+    for (const record of records) {
+      const encoded = encodeSigningAdoptionJournal(record);
+      expect(encoded.length).toBeLessThanOrEqual(4096);
+      expect(decodeSigningAdoptionJournal(encoded)).toEqual(record);
+      await writeSigningAdoptionJournal({ ...input(store), record });
+      await expect(readSigningAdoptionJournal(input(store))).resolves.toEqual(record);
+    }
+
+    const alias = signingAdoptionJournalSecretName(
+      journalScope.companyId,
+      journalScope.principalId,
+      journalScope.installationId,
+    );
+    expect(alias).toMatch(/^neryth\.signing-adoption-journal\.[a-f0-9]{64}$/);
+    expect(alias).not.toContain(journalScope.companyId);
+    expect(alias).not.toContain(journalScope.principalId);
+    expect(alias).not.toContain(journalScope.installationId);
+    expect(store.values.has(alias)).toBe(true);
+    expect(store.writes.filter((write) => write.key === alias)
+      .every((write) => write.secretClass === 'SIGNING_ADOPTION_JOURNAL')).toBe(true);
+    expect(store.reads.filter((read) => read.key === alias)
+      .every((read) => read.secretClass === 'SIGNING_ADOPTION_JOURNAL')).toBe(true);
+  });
+
+  it('rejects malformed, extra-key, non-canonical, oversized, and scope-mismatched journals', async () => {
+    const store = new MemorySecretStore();
+    const publicKeySpkiBase64Url = await journalPublicKey(store);
+    const awaiting = {
+      v: 1 as const,
+      state: 'AWAITING_VAULT_PROOF' as const,
+      adoptionId,
+      enrollmentAlias: 'neryth.signing-enrollment.example',
+      publicKeySpkiBase64Url,
+      companyId: journalScope.companyId,
+      principalId: journalScope.principalId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+    };
+    const scoped = {
+      ...awaiting,
+      state: 'TARGET_VERIFIED' as const,
+      vaultSlot: slot,
+    };
+    const malformed: unknown[] = [
+      { ...awaiting, extra: true },
+      { ...awaiting, vaultSlot: slot },
+      { ...scoped, vaultSlot: undefined },
+      { ...scoped, state: 'UNKNOWN' },
+      { ...awaiting, adoptionId: '30000000-0000-4000-8000-00000000000A' },
+      { ...awaiting, publicKeySpkiBase64Url: `${publicKeySpkiBase64Url}=` },
+      { ...awaiting, enrollmentAlias: ' ' },
+    ];
+    for (const record of malformed) {
+      expect(() => encodeSigningAdoptionJournal(record as never))
+        .toThrow('SIGNING_ADOPTION_JOURNAL_INVALID');
+      expect(() => decodeSigningAdoptionJournal(JSON.stringify(record)))
+        .toThrow('SIGNING_ADOPTION_JOURNAL_INVALID');
+    }
+    expect(() => encodeSigningAdoptionJournal({
+      ...awaiting,
+      enrollmentAlias: 'a'.repeat(4096),
+    })).toThrow('SIGNING_ADOPTION_JOURNAL_INVALID');
+
+    const differentScope = {
+      ...scoped,
+      companyId: '00000000-0000-4000-8000-000000000099',
+    };
+    const before = [...store.values.entries()];
+    await expect(writeSigningAdoptionJournal({ ...input(store), record: differentScope }))
+      .rejects.toThrow('SIGNING_ADOPTION_JOURNAL_SCOPE_MISMATCH');
+    expect([...store.values.entries()]).toEqual(before);
+
+    const alias = signingAdoptionJournalSecretName(
+      journalScope.companyId,
+      journalScope.principalId,
+      journalScope.installationId,
+    );
+    store.values.set(alias, encodeSigningAdoptionJournal(differentScope));
+    await expect(readSigningAdoptionJournal(input(store)))
+      .rejects.toThrow('SIGNING_ADOPTION_JOURNAL_SCOPE_MISMATCH');
+  });
+
+  it('removes the exact journal alias and confirms a null readback', async () => {
+    const store = new MemorySecretStore();
+    const publicKeySpkiBase64Url = await journalPublicKey(store);
+    const record = {
+      v: 1 as const,
+      state: 'COMMITTED' as const,
+      adoptionId,
+      enrollmentAlias: 'neryth.signing-enrollment.example',
+      publicKeySpkiBase64Url,
+      companyId: journalScope.companyId,
+      principalId: journalScope.principalId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+      vaultSlot: slot,
+    };
+    await writeSigningAdoptionJournal({ ...input(store), record });
+    const alias = signingAdoptionJournalSecretName(
+      journalScope.companyId,
+      journalScope.principalId,
+      journalScope.installationId,
+    );
+    expect(store.values.has(alias)).toBe(true);
+
+    await removeSigningAdoptionJournal(input(store));
+
+    expect(store.values.has(alias)).toBe(false);
+    await expect(readSigningAdoptionJournal(input(store))).resolves.toBeNull();
+  });
 });

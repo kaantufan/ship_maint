@@ -27,6 +27,16 @@ const SIGNING_ENROLLMENT_VERSION = 1 as const;
 const SIGNING_ENROLLMENT_STAGED_MARKER = 'STAGED';
 const SIGNING_ENROLLMENT_ADOPTED_MARKER = 'ADOPTED_PUBLIC';
 const HEX_32_BYTES = /^[a-f0-9]{64}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const SIGNING_ADOPTION_PROVISIONAL_MARKER_PREFIX = 'neryth-signing-adopting-v1:';
+const SIGNING_ADOPTION_PROVISIONAL_MARKER_PATTERN = new RegExp(
+  `^${SIGNING_ADOPTION_PROVISIONAL_MARKER_PREFIX}([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`,
+);
+const SIGNING_ADOPTION_JOURNAL_NAMESPACE = 'neryth-mobile-signing-adoption-journal-v1';
+const SIGNING_ADOPTION_JOURNAL_ALIAS_PREFIX = 'neryth.signing-adoption-journal.';
+export const SIGNING_ADOPTION_JOURNAL_VERSION = 1 as const;
+const SIGNING_ADOPTION_JOURNAL_MAX_LENGTH = 4096;
+const SIGNING_ADOPTION_JOURNAL_INVALID = 'SIGNING_ADOPTION_JOURNAL_INVALID';
 
 export type SigningEnrollmentState = 'STAGED' | 'ADOPTED_PUBLIC';
 
@@ -42,6 +52,46 @@ export type SigningEnrollmentRecord =
       state: 'ADOPTED_PUBLIC';
       publicKeySpkiBase64Url: string;
     }>;
+
+export type SigningAdoptionJournalState =
+  | 'AWAITING_VAULT_PROOF'
+  | 'TARGET_VERIFIED'
+  | 'ENROLLMENT_PUBLIC_ONLY'
+  | 'COMMITTED';
+
+type SigningAdoptionJournalBase = Readonly<{
+  v: typeof SIGNING_ADOPTION_JOURNAL_VERSION;
+  state: SigningAdoptionJournalState;
+  adoptionId: string;
+  enrollmentAlias: string;
+  publicKeySpkiBase64Url: string;
+  companyId: string;
+  principalId: string;
+  installationId: string;
+  deviceId: string;
+}>;
+
+export type SigningAdoptionJournalRecord =
+  | Readonly<SigningAdoptionJournalBase & {
+      state: 'AWAITING_VAULT_PROOF';
+    }>
+  | Readonly<SigningAdoptionJournalBase & {
+      state: Exclude<SigningAdoptionJournalState, 'AWAITING_VAULT_PROOF'>;
+      vaultSlot: string;
+    }>;
+
+/** Compatibility name for callers that model the persisted value as data. */
+export type SigningAdoptionJournalData = SigningAdoptionJournalRecord;
+
+export type SigningAdoptionJournalScope = Readonly<{
+  companyId: string;
+  principalId: string;
+  installationId: string;
+}>;
+
+export type SigningAdoptionJournalStoreInput = Readonly<SigningAdoptionJournalScope & {
+  secretStore: SecureSecretStore;
+}>;
 
 /**
  * The enrollment path must not receive the application's general secret
@@ -98,6 +148,241 @@ function isCanonicalPublicKey(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function invalidSigningAdoptionJournal(): never {
+  throw new Error(SIGNING_ADOPTION_JOURNAL_INVALID);
+}
+
+function normalizedJournalString(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0
+    || value.trim() !== value || value.normalize('NFC') !== value) {
+    return invalidSigningAdoptionJournal();
+  }
+  return value;
+}
+
+function normalizedJournalUuid(value: unknown): string {
+  const normalized = normalizedJournalString(value);
+  if (!UUID_PATTERN.test(normalized) || normalized !== normalized.toLowerCase()) {
+    return invalidSigningAdoptionJournal();
+  }
+  return normalized;
+}
+
+function assertExactJournalKeys(record: Record<string, unknown>, expected: readonly string[]): void {
+  const actual = Object.keys(record).sort();
+  const sortedExpected = [...expected].sort();
+  if (actual.length !== sortedExpected.length
+    || actual.some((key, index) => key !== sortedExpected[index])) {
+    invalidSigningAdoptionJournal();
+  }
+}
+
+function validateSigningAdoptionJournal(value: unknown): SigningAdoptionJournalRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return invalidSigningAdoptionJournal();
+  }
+  const record = value as Record<string, unknown>;
+  if (record.v !== SIGNING_ADOPTION_JOURNAL_VERSION || typeof record.state !== 'string') {
+    return invalidSigningAdoptionJournal();
+  }
+
+  const adoptionId = normalizedJournalUuid(record.adoptionId);
+  const enrollmentAlias = normalizedJournalString(record.enrollmentAlias);
+  const publicKeySpkiBase64Url = record.publicKeySpkiBase64Url;
+  if (typeof publicKeySpkiBase64Url !== 'string' || !isCanonicalPublicKey(publicKeySpkiBase64Url)) {
+    return invalidSigningAdoptionJournal();
+  }
+
+  const base = {
+    v: SIGNING_ADOPTION_JOURNAL_VERSION,
+    adoptionId,
+    enrollmentAlias,
+    publicKeySpkiBase64Url,
+    companyId: normalizedJournalString(record.companyId),
+    principalId: normalizedJournalString(record.principalId),
+    installationId: normalizedJournalString(record.installationId),
+    deviceId: normalizedJournalString(record.deviceId),
+  } as const;
+  if (record.state === 'AWAITING_VAULT_PROOF') {
+    assertExactJournalKeys(record, [
+      'adoptionId', 'companyId', 'deviceId', 'enrollmentAlias', 'installationId',
+      'principalId', 'publicKeySpkiBase64Url', 'state', 'v',
+    ]);
+    return {
+      ...base,
+      state: 'AWAITING_VAULT_PROOF',
+    };
+  }
+  if (record.state !== 'TARGET_VERIFIED'
+    && record.state !== 'ENROLLMENT_PUBLIC_ONLY'
+    && record.state !== 'COMMITTED') {
+    return invalidSigningAdoptionJournal();
+  }
+
+  assertExactJournalKeys(record, [
+    'adoptionId', 'companyId', 'deviceId', 'enrollmentAlias', 'installationId',
+    'principalId', 'publicKeySpkiBase64Url', 'state', 'v', 'vaultSlot',
+  ]);
+  return {
+    ...base,
+    state: record.state,
+    vaultSlot: normalizedJournalString(record.vaultSlot),
+  } as SigningAdoptionJournalRecord;
+}
+
+/** Serializes one canonical, state-dependent signing adoption journal record. */
+export function encodeSigningAdoptionJournal(record: SigningAdoptionJournalRecord): string {
+  const validated = validateSigningAdoptionJournal(record);
+  const encoded = JSON.stringify(validated);
+  if (encoded.length > SIGNING_ADOPTION_JOURNAL_MAX_LENGTH) {
+    return invalidSigningAdoptionJournal();
+  }
+  return encoded;
+}
+
+/** Parses and strictly validates a persisted signing adoption journal record. */
+export function decodeSigningAdoptionJournal(value: string): SigningAdoptionJournalRecord {
+  if (typeof value !== 'string' || value.length === 0 || value.length > SIGNING_ADOPTION_JOURNAL_MAX_LENGTH) {
+    return invalidSigningAdoptionJournal();
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return invalidSigningAdoptionJournal();
+  }
+  return validateSigningAdoptionJournal(parsed);
+}
+
+/** Builds the provisional marker used while an adoption is not committed. */
+export function signingAdoptionProvisionalMarker(adoptionId: string): string {
+  return `${SIGNING_ADOPTION_PROVISIONAL_MARKER_PREFIX}${normalizedJournalUuid(adoptionId)}`;
+}
+
+/** Returns true only for a canonical provisional signing marker. */
+export function isSigningAdoptionProvisionalMarker(value: unknown): value is string {
+  return typeof value === 'string' && SIGNING_ADOPTION_PROVISIONAL_MARKER_PATTERN.test(value);
+}
+
+function normalizedJournalScope(input: SigningAdoptionJournalScope): SigningAdoptionJournalScope {
+  if (!input || typeof input !== 'object') return invalidSigningAdoptionJournal();
+  return {
+    companyId: normalizedJournalString(input.companyId),
+    principalId: normalizedJournalString(input.principalId),
+    installationId: normalizedJournalString(input.installationId),
+  };
+}
+
+function signingAdoptionJournalDigest(scope: SigningAdoptionJournalScope): string {
+  const digestInput = [
+    SIGNING_ADOPTION_JOURNAL_NAMESPACE,
+    scope.companyId.toLowerCase(),
+    scope.principalId.toLowerCase(),
+    scope.installationId.toLowerCase(),
+  ].join('\u0000');
+  return Array.from(
+    sha256(new TextEncoder().encode(digestInput)),
+    (byte) => byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+/** Returns the opaque journal alias derived only from company, principal, and installation scope. */
+export function signingAdoptionJournalSecretName(
+  companyId: string,
+  principalId: string,
+  installationId: string,
+): string {
+  return `${SIGNING_ADOPTION_JOURNAL_ALIAS_PREFIX}${signingAdoptionJournalDigest(
+    normalizedJournalScope({ companyId, principalId, installationId }),
+  )}`;
+}
+
+function assertJournalScope(
+  record: SigningAdoptionJournalRecord,
+  scope: SigningAdoptionJournalScope,
+): void {
+  if (record.companyId !== scope.companyId
+    || record.principalId !== scope.principalId
+    || record.installationId !== scope.installationId) {
+    throw new Error('SIGNING_ADOPTION_JOURNAL_SCOPE_MISMATCH');
+  }
+}
+
+function journalStoreError(code: string): Error {
+  return new Error(code);
+}
+
+/** Reads the exact scope-derived journal alias without creating or repairing it. */
+export async function readSigningAdoptionJournal(
+  input: SigningAdoptionJournalStoreInput,
+): Promise<SigningAdoptionJournalRecord | null> {
+  const scope = normalizedJournalScope(input);
+  const keyName = signingAdoptionJournalSecretName(scope.companyId, scope.principalId, scope.installationId);
+  let stored: string | null;
+  try {
+    stored = await input.secretStore.get(keyName, 'SIGNING_ADOPTION_JOURNAL', { requireAuthentication: false });
+  } catch {
+    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_READ_FAILED');
+  }
+  if (stored === null) return null;
+  const record = decodeSigningAdoptionJournal(stored);
+  assertJournalScope(record, scope);
+  return record;
+}
+
+/** Writes the exact scope-derived journal alias and verifies both bytes and schema on readback. */
+export async function writeSigningAdoptionJournal(input: SigningAdoptionJournalStoreInput & {
+  record: SigningAdoptionJournalRecord;
+}): Promise<void> {
+  const scope = normalizedJournalScope(input);
+  const record = validateSigningAdoptionJournal(input.record);
+  assertJournalScope(record, scope);
+  const keyName = signingAdoptionJournalSecretName(scope.companyId, scope.principalId, scope.installationId);
+  const encoded = encodeSigningAdoptionJournal(record);
+  try {
+    await input.secretStore.set(
+      keyName,
+      encoded,
+      'SIGNING_ADOPTION_JOURNAL',
+      { requireAuthentication: false },
+    );
+  } catch {
+    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_FAILED');
+  }
+  let readback: string | null;
+  try {
+    readback = await input.secretStore.get(keyName, 'SIGNING_ADOPTION_JOURNAL', { requireAuthentication: false });
+  } catch {
+    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_READBACK_FAILED');
+  }
+  if (readback !== encoded) throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_READBACK_FAILED');
+  try {
+    assertJournalScope(decodeSigningAdoptionJournal(readback), scope);
+  } catch {
+    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_WRITE_READBACK_FAILED');
+  }
+}
+
+/** Removes the exact scope-derived journal alias and requires a null readback. */
+export async function removeSigningAdoptionJournal(
+  input: SigningAdoptionJournalStoreInput,
+): Promise<void> {
+  const scope = normalizedJournalScope(input);
+  const keyName = signingAdoptionJournalSecretName(scope.companyId, scope.principalId, scope.installationId);
+  try {
+    await input.secretStore.remove(keyName);
+  } catch {
+    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_REMOVE_FAILED');
+  }
+  let readback: string | null;
+  try {
+    readback = await input.secretStore.get(keyName, 'SIGNING_ADOPTION_JOURNAL', { requireAuthentication: false });
+  } catch {
+    throw journalStoreError('SIGNING_ADOPTION_JOURNAL_REMOVE_FAILED');
+  }
+  if (readback !== null) throw journalStoreError('SIGNING_ADOPTION_JOURNAL_REMOVE_FAILED');
 }
 
 function serializeEnrollmentRecord(record: SigningEnrollmentRecord): string {
@@ -222,19 +507,8 @@ async function readValidatedSigningSecret(input: {
     if (markerReadback !== input.expectedMarker) throw new Error('SIGNING_KEY_INVALIDATED');
   } else {
     if (!HEX_32_BYTES.test(stored)) throw new Error('SIGNING_KEY_INVALIDATED');
-    if (marker !== null && marker !== input.expectedMarker) {
-      throw new Error('SIGNING_KEY_INVALIDATED');
-    }
-    if (marker === null) {
-      await input.secretStore.set(input.markerName, input.expectedMarker, 'PROVISIONING_MARKER');
-      let markerReadback: string | null;
-      try {
-        markerReadback = await input.secretStore.get(input.markerName, 'PROVISIONING_MARKER');
-      } catch {
-        throw new Error('SIGNING_KEY_INVALIDATED');
-      }
-      if (markerReadback !== input.expectedMarker) throw new Error('SIGNING_KEY_INVALIDATED');
-    }
+    if (marker === null) throw new Error('SIGNING_KEY_INCOMPLETE');
+    if (marker !== input.expectedMarker) throw new Error('SIGNING_KEY_INVALIDATED');
   }
   return stored;
 }
