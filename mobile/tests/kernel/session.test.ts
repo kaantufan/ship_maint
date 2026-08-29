@@ -9,6 +9,7 @@ import {
   denyOfflineVaultAccess,
   loadActiveVaultSlot,
   persistActiveVaultSlot,
+  reserveVaultSlot,
   type ActiveVaultSlot,
 } from '@/runtime/sessionLocator';
 import { MobilePublicAuthGateway, MobilePublicAuthTransportError } from '@/runtime/authGateway';
@@ -429,6 +430,44 @@ describe('mobile token session', () => {
     expect(encoded).not.toContain('companyId');
     expect(encoded).not.toContain('principalId');
     expect(encoded).not.toContain('facilityId');
+  });
+
+  it('reserves a slot idempotently without changing the active locator or mutating input', async () => {
+    const first = '10000000-0000-4000-8000-000000000001';
+    const second = '20000000-0000-4000-8000-000000000002';
+    const locator: ActiveVaultSlot = {
+      version: 2,
+      slot: first,
+      slots: [first],
+      offlineDeny: {
+        version: 1,
+        reason: 'EXPLICIT_AUTH_REJECTION',
+        nonce: '90000000-0000-4000-8000-000000000009',
+      },
+    };
+    const before = structuredClone(locator);
+
+    const reserved = reserveVaultSlot(locator, second);
+    expect(reserved).toEqual({ ...locator, slots: [first, second] });
+    expect(reserved.slot).toBe(first);
+    expect(locator).toEqual(before);
+    expect(reserveVaultSlot(reserved, second)).toEqual(reserved);
+    expect(() => reserveVaultSlot(locator, 'not-a-uuid')).toThrow('ACTIVE_VAULT_SLOT_INVALID');
+
+    const fullSlots = Array.from({ length: 16 }, (_, index) =>
+      `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    const fullLocator: ActiveVaultSlot = {
+      version: 2,
+      slot: fullSlots[0]!,
+      slots: fullSlots,
+      offlineDeny: locator.offlineDeny,
+    };
+    const fullBefore = structuredClone(fullLocator);
+    await expect(Promise.resolve().then(() => reserveVaultSlot(
+      fullLocator,
+      '30000000-0000-4000-8000-000000000003',
+    ))).rejects.toThrow('ACTIVE_VAULT_SLOT_LIMIT_EXCEEDED');
+    expect(fullLocator).toEqual(fullBefore);
   });
 
   it('migrates a legacy locator and atomically denies offline access without losing opaque vault slots', async () => {

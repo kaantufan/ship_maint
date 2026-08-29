@@ -91,6 +91,15 @@ export function activateVaultSlot(locator: ActiveVaultSlotInput, slot: string): 
   return { ...normalized, slot, slots };
 }
 
+/** Adds an opaque slot to the directory without changing the active slot. */
+export function reserveVaultSlot(locator: ActiveVaultSlotInput, slot: string): ActiveVaultSlot {
+  if (!OPAQUE_SLOT_PATTERN.test(slot)) throw new Error('ACTIVE_VAULT_SLOT_INVALID');
+  const normalized = normalizeLocator(locator);
+  if (normalized.slots.includes(slot)) return { ...normalized, slots: [...normalized.slots] };
+  if (normalized.slots.length >= 16) throw new Error('ACTIVE_VAULT_SLOT_LIMIT_EXCEEDED');
+  return { ...normalized, slots: [...normalized.slots, slot] };
+}
+
 export function deactivateVaultSlot(locator: ActiveVaultSlotInput): ActiveVaultSlot {
   const normalized = normalizeLocator(locator);
   return { ...normalized, slot: null };

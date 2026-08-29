@@ -96,6 +96,23 @@ type Binding = {
   prompt: BiometricPromptCopy | null;
 };
 
+export type SigningAdoptionScopeBinding =
+  | Readonly<{
+      kind: 'RECOVERY_READ';
+      companyId: string;
+      principalId: string;
+      installationId: string;
+    }>
+  | Readonly<{
+      kind: 'PASSWORD_SESSION';
+      companyId: string;
+      principalId: string;
+      installationId: string;
+      deviceId: string;
+      signInAttempt: number;
+      runtimeGeneration: number;
+    }>;
+
 type PersistedState = Readonly<{
   version: 1;
   state: BiometricVaultState;
@@ -139,6 +156,13 @@ export type BiometricVaultClock = Readonly<{
 export type SigningAdoptionAuthorityConfig = Readonly<{
   passwordSessionOwner?: MobilePublicAuthGateway;
   vaultOpeningAuthority?: VaultOpeningAuthority;
+}>;
+
+export type SigningEnrollmentChallenge = Readonly<{
+  state: 'STAGED' | 'ADOPTED_PUBLIC';
+  enrollmentAlias: string;
+  publicKeySpkiBase64Url: string;
+  challengeKey: DeviceSigningKey;
 }>;
 
 type FreshPasswordScopeMetadata = Omit<FreshPasswordScopeProofInput,
@@ -328,12 +352,74 @@ function proofString(value: unknown, code = 'BIOMETRIC_SIGNING_ADOPTION_PROOF_IN
   return value;
 }
 
+function normalizedSigningScopeString(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+  const normalized = value.trim().normalize('NFC');
+  if (normalized.length === 0 || normalized !== value) {
+    throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+  }
+  return normalized;
+}
+
 function proofNumber(value: unknown, name: string, integer = false): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0
     || (integer && !Number.isSafeInteger(value))) {
     throw new Error(`BIOMETRIC_${name}_INVALID`);
   }
   return value;
+}
+
+function normalizeSigningAdoptionScope(input: SigningAdoptionScopeBinding): SigningAdoptionScopeBinding {
+  if (!input || typeof input !== 'object') {
+    throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+  }
+  const companyId = normalizedSigningScopeString(input.companyId);
+  const principalId = normalizedSigningScopeString(input.principalId);
+  const installationId = normalizedSigningScopeString(input.installationId);
+  if (input.kind === 'RECOVERY_READ') {
+    if (Object.keys(input).some((key) => !['kind', 'companyId', 'principalId', 'installationId'].includes(key))) {
+      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+    }
+    return { kind: input.kind, companyId, principalId, installationId };
+  }
+  if (input.kind !== 'PASSWORD_SESSION'
+    || typeof input.deviceId !== 'string') {
+    throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+  }
+  const deviceId = normalizedSigningScopeString(input.deviceId);
+  const signInAttempt = proofNumber(input.signInAttempt, 'SIGN_IN_ATTEMPT', true);
+  const runtimeGeneration = proofNumber(input.runtimeGeneration, 'RUNTIME_GENERATION', true);
+  if (Object.keys(input).some((key) => ![
+    'kind', 'companyId', 'principalId', 'installationId', 'deviceId', 'signInAttempt',
+    'runtimeGeneration',
+  ].includes(key))) {
+    throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+  }
+  return {
+    kind: input.kind,
+    companyId,
+    principalId,
+    installationId,
+    deviceId,
+    signInAttempt,
+    runtimeGeneration,
+  };
+}
+
+function sameSigningAdoptionScope(
+  left: SigningAdoptionScopeBinding,
+  right: SigningAdoptionScopeBinding,
+): boolean {
+  if (left.kind !== right.kind
+    || left.companyId !== right.companyId
+    || left.principalId !== right.principalId
+    || left.installationId !== right.installationId) return false;
+  return left.kind === 'RECOVERY_READ'
+    ? right.kind === 'RECOVERY_READ'
+    : right.kind === 'PASSWORD_SESSION'
+      && left.deviceId === right.deviceId
+      && left.signInAttempt === right.signInAttempt
+      && left.runtimeGeneration === right.runtimeGeneration;
 }
 
 function proofCurrent(check: unknown, code: string): asserts check is () => boolean {
@@ -613,6 +699,7 @@ function sameJournalIdentity(
  */
 export class BiometricVaultController implements SecureSecretStore {
   private binding: Binding | null = null;
+  private signingAdoptionScope: SigningAdoptionScopeBinding | null = null;
   private cachedBundle: CachedBundle | null = null;
   private readonly freshPasswordProofs = new WeakSet<FreshPasswordScopeProof>();
   private readonly consumedFreshPasswordProofs = new WeakSet<FreshPasswordScopeProof>();
@@ -682,6 +769,30 @@ export class BiometricVaultController implements SecureSecretStore {
     signInAttempt?: number;
     runtimeGeneration?: number;
   }): Promise<void> {
+    const signingMetadataProvided = input.installationId !== undefined
+      || input.deviceId !== undefined
+      || input.signInAttempt !== undefined
+      || input.runtimeGeneration !== undefined;
+    let requestedSigningScope: SigningAdoptionScopeBinding | null = null;
+    if (this.signingAdoptionScope !== null && !signingMetadataProvided) {
+      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
+    }
+    if (signingMetadataProvided) {
+      if (input.installationId === undefined || input.deviceId === undefined
+        || input.signInAttempt === undefined || input.runtimeGeneration === undefined) {
+        throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+      }
+      requestedSigningScope = normalizeSigningAdoptionScope({
+        kind: 'PASSWORD_SESSION',
+        companyId: input.companyId,
+        principalId: input.principalId,
+        installationId: input.installationId,
+        deviceId: input.deviceId,
+        signInAttempt: input.signInAttempt,
+        runtimeGeneration: input.runtimeGeneration,
+      });
+      this.assertSigningScopeCanBind(requestedSigningScope);
+    }
     await this.prepareSlot(input.slot, input.passwordFallbackAllowed, input.prompt ?? null);
     const binding = this.requireBinding();
     const signingLegacy = await scopedSecretName('SIGNING_KEY', input.companyId, input.principalId);
@@ -697,18 +808,28 @@ export class BiometricVaultController implements SecureSecretStore {
       fallbackSigning: await opaqueName('fallback-signing', input.slot, signingLegacy),
       biometricSigning: binding.biometricVault,
     };
+    if (requestedSigningScope !== null) this.signingAdoptionScope = requestedSigningScope;
+  }
+
+  /** Binds the journal scope independently from the active vault slot. */
+  bindSigningAdoptionScope(input: SigningAdoptionScopeBinding): void {
+    const normalized = normalizeSigningAdoptionScope(input);
+    this.assertSigningScopeCanBind(normalized);
+    this.signingAdoptionScope = normalized;
   }
 
   clearBinding(): void {
     this.cachedBundle = null;
     this.binding = null;
+    this.signingAdoptionScope = null;
   }
 
   /** Loads or stages exactly the enrollment alias owned by this controller. */
   async loadOrCreateSigningEnrollment(input: {
     workspace: string;
     identifier: string;
-  }): Promise<DeviceSigningKey> {
+  }): Promise<SigningEnrollmentChallenge> {
+    const enrollmentAlias = signingEnrollmentSecretName(input.workspace, input.identifier);
     const existing = await readEnrollmentRecord(this.base, input.workspace, input.identifier);
     if (existing === null) {
       const privateKeyHex = await createRandomHex(32);
@@ -719,11 +840,26 @@ export class BiometricVaultController implements SecureSecretStore {
         publicKeySpkiBase64Url: publicKeyFromPrivateHex(privateKeyHex),
       };
       await writeEnrollmentRecord(this.base, input.workspace, input.identifier, record);
-      return DeviceSigningKey.fromPrivateKeyHex(privateKeyHex);
+      return {
+        state: SIGNING_ENROLLMENT_STAGED_MARKER,
+        enrollmentAlias,
+        publicKeySpkiBase64Url: record.publicKeySpkiBase64Url,
+        challengeKey: DeviceSigningKey.fromPrivateKeyHex(privateKeyHex),
+      };
     }
     return existing.state === SIGNING_ENROLLMENT_STAGED_MARKER
-      ? DeviceSigningKey.fromPrivateKeyHex(existing.privateKeyHex)
-      : DeviceSigningKey.fromPublicKey(existing.publicKeySpkiBase64Url);
+      ? {
+        state: existing.state,
+        enrollmentAlias,
+        publicKeySpkiBase64Url: existing.publicKeySpkiBase64Url,
+        challengeKey: DeviceSigningKey.fromPrivateKeyHex(existing.privateKeyHex),
+      }
+      : {
+        state: existing.state,
+        enrollmentAlias,
+        publicKeySpkiBase64Url: existing.publicKeySpkiBase64Url,
+        challengeKey: DeviceSigningKey.fromPublicKey(existing.publicKeySpkiBase64Url),
+      };
   }
 
   async loadSigningEnrollmentPublicKey(input: {
@@ -822,6 +958,7 @@ export class BiometricVaultController implements SecureSecretStore {
     input: OpenedVaultSigningAdoptionProofInput,
   ): OpenedVaultSigningAdoptionProof {
     const binding = this.requireCompleteBinding();
+    this.requirePasswordSigningScope();
     const freshProof = input.freshPasswordScopeProof;
     if (!this.freshPasswordProofs.has(freshProof)
       || this.consumedFreshPasswordProofs.has(freshProof)) {
@@ -914,7 +1051,7 @@ export class BiometricVaultController implements SecureSecretStore {
     publicKeySpkiBase64Url?: string;
     record?: SigningAdoptionJournalRecord;
   }): Promise<SigningAdoptionJournalRecord> {
-    const binding = this.requireCompleteBinding();
+    const scope = this.requirePasswordSigningScope();
     this.assertJournalBinding(input.installationId, input.deviceId);
     const enrollmentAlias = signingEnrollmentSecretName(input.workspace, input.identifier);
     const enrolledPublicKey = await this.loadSigningEnrollmentPublicKey({
@@ -933,14 +1070,14 @@ export class BiometricVaultController implements SecureSecretStore {
       adoptionId: input.adoptionId,
       enrollmentAlias,
       publicKeySpkiBase64Url,
-      companyId: binding.companyId!,
-      principalId: binding.principalId!,
+      companyId: scope.companyId,
+      principalId: scope.principalId,
       installationId: input.installationId,
       deviceId: input.deviceId,
     };
     if (record.enrollmentAlias !== enrollmentAlias
-      || record.companyId !== binding.companyId
-      || record.principalId !== binding.principalId
+      || record.companyId !== scope.companyId
+      || record.principalId !== scope.principalId
       || record.installationId !== input.installationId
       || record.deviceId !== input.deviceId
       || record.publicKeySpkiBase64Url !== publicKeySpkiBase64Url
@@ -950,8 +1087,8 @@ export class BiometricVaultController implements SecureSecretStore {
     return createControllerSigningAdoptionJournal(
       this.base,
       {
-        companyId: binding.companyId!,
-        principalId: binding.principalId!,
+        companyId: scope.companyId,
+        principalId: scope.principalId,
         installationId: input.installationId,
       },
       record,
@@ -959,27 +1096,13 @@ export class BiometricVaultController implements SecureSecretStore {
   }
 
   /** Reads the bound journal only; this method never creates or repairs it. */
-  async readSigningAdoptionJournal(input?: {
-    installationId?: string;
-    deviceId?: string;
-  }): Promise<SigningAdoptionJournalRecord | null> {
-    const binding = this.requireCompleteBinding();
-    const installationId = input?.installationId ?? binding.installationId;
-    if (!installationId) throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
-    const deviceId = input?.deviceId ?? binding.deviceId;
-    if (input?.installationId !== undefined && binding.installationId !== null
-      && input.installationId !== binding.installationId) {
-      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
-    }
-    const journal = await readControllerSigningAdoptionJournal(this.base, {
-      companyId: binding.companyId!,
-      principalId: binding.principalId!,
-      installationId,
+  async readSigningAdoptionJournal(): Promise<SigningAdoptionJournalRecord | null> {
+    const scope = this.requireSigningAdoptionScope();
+    return readControllerSigningAdoptionJournal(this.base, {
+      companyId: scope.companyId,
+      principalId: scope.principalId,
+      installationId: scope.installationId,
     });
-    if (journal && deviceId !== undefined && journal.deviceId !== deviceId) {
-      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
-    }
-    return journal;
   }
 
   /** Resumes an exact journal or creates it if that exact record is absent. */
@@ -992,13 +1115,14 @@ export class BiometricVaultController implements SecureSecretStore {
     publicKeySpkiBase64Url?: string;
     record?: SigningAdoptionJournalRecord;
   }): Promise<SigningAdoptionJournalRecord | null> {
+    const scope = this.requirePasswordSigningScope();
     const record = await this.createSigningAdoptionJournal(input);
     return resumeControllerSigningAdoptionJournal(
       this.base,
       {
-        companyId: record.companyId,
-        principalId: record.principalId,
-        installationId: record.installationId,
+        companyId: scope.companyId,
+        principalId: scope.principalId,
+        installationId: scope.installationId,
       },
       record,
     );
@@ -1020,6 +1144,7 @@ export class BiometricVaultController implements SecureSecretStore {
     if (!metadata || metadata.owner !== this) {
       throw new Error('BIOMETRIC_SIGNING_ADOPTION_PROOF_INVALID');
     }
+    this.requirePasswordSigningScope();
     this.assertAdoptionAuthorityCurrent(metadata);
     const binding = this.requireCompleteBinding();
     if (binding.slot !== metadata.slot || binding.companyId !== metadata.companyId
@@ -1036,10 +1161,7 @@ export class BiometricVaultController implements SecureSecretStore {
       throw new Error('SIGNING_ENROLLMENT_SCOPE_CONFLICT');
     }
 
-    let journal = await this.readSigningAdoptionJournal({
-      installationId: metadata.installationId,
-      deviceId: metadata.deviceId,
-    });
+    let journal = await this.readSigningAdoptionJournal();
     if (journal && !sameJournalIdentity(journal, metadata)) {
       throw new Error('BIOMETRIC_SIGNING_ADOPTION_JOURNAL_CONFLICT');
     }
@@ -1605,6 +1727,27 @@ export class BiometricVaultController implements SecureSecretStore {
     };
   }
 
+  private assertSigningScopeCanBind(scope: SigningAdoptionScopeBinding): void {
+    if (this.signingAdoptionScope !== null && !sameSigningAdoptionScope(this.signingAdoptionScope, scope)) {
+      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
+    }
+  }
+
+  private requireSigningAdoptionScope(): SigningAdoptionScopeBinding {
+    if (this.signingAdoptionScope === null) {
+      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+    }
+    return this.signingAdoptionScope;
+  }
+
+  private requirePasswordSigningScope(): Extract<SigningAdoptionScopeBinding, { kind: 'PASSWORD_SESSION' }> {
+    const scope = this.requireSigningAdoptionScope();
+    if (scope.kind !== 'PASSWORD_SESSION') {
+      throw new Error('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+    }
+    return scope;
+  }
+
   private async persistState(state: BiometricVaultState): Promise<void> {
     const binding = this.requireBinding();
     if (state === 'ENABLED') {
@@ -1646,17 +1789,15 @@ export class BiometricVaultController implements SecureSecretStore {
   }
 
   private assertJournalBinding(installationId: string, deviceId: string): void {
-    const binding = this.requireCompleteBinding();
-    proofString(installationId, 'BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
-    proofString(deviceId, 'BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
-    if (binding.installationId !== null && binding.installationId !== installationId) {
+    const scope = this.requirePasswordSigningScope();
+    const normalizedInstallationId = normalizedSigningScopeString(installationId);
+    const normalizedDeviceId = normalizedSigningScopeString(deviceId);
+    if (scope.installationId !== normalizedInstallationId) {
       throw new Error('BIOMETRIC_SIGNING_ENROLLMENT_SCOPE_STALE');
     }
-    if (binding.deviceId !== null && binding.deviceId !== deviceId) {
+    if (scope.deviceId !== normalizedDeviceId) {
       throw new Error('BIOMETRIC_SIGNING_ENROLLMENT_SCOPE_STALE');
     }
-    if (binding.installationId === null) binding.installationId = installationId;
-    if (binding.deviceId === null) binding.deviceId = deviceId;
   }
 
   private assertAdoptionTargetBeforeMutation(

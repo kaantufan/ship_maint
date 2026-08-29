@@ -596,9 +596,10 @@ describe('signing enrollment lifecycle boundaries', () => {
     store: MemorySecretStore,
     controller = signingController(store),
   ) {
-    const signer = await controller.loadOrCreateSigningEnrollment(enrollment);
+    const challenge = await controller.loadOrCreateSigningEnrollment(enrollment);
     return {
-      signer,
+      signer: challenge.challengeKey,
+      challenge,
       name: signingEnrollmentSecretName(enrollment.workspace, enrollment.identifier),
       controller,
     };
@@ -625,7 +626,7 @@ describe('signing enrollment lifecycle boundaries', () => {
     signer: DeviceSigningKey,
     isCurrent: () => boolean = () => true,
   ) {
-    let journal = await controller.readSigningAdoptionJournal({ installationId, deviceId });
+    let journal = await controller.readSigningAdoptionJournal();
     if (!journal) {
       journal = {
         v: 1 as const,
@@ -706,11 +707,13 @@ describe('signing enrollment lifecycle boundaries', () => {
 
     const writesAfterFirstStage = store.writes.length;
     const repeated = await controller.loadOrCreateSigningEnrollment(enrollment);
-    expect(repeated.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
+    expect(repeated.state).toBe('STAGED');
+    expect(repeated.enrollmentAlias).toBe(name);
+    expect(repeated.publicKeySpkiBase64Url).toBe(signer.publicKeySpkiBase64Url());
     expect(store.values.get(name)).toBe(JSON.stringify(staged));
     expect(store.writes).toHaveLength(writesAfterFirstStage);
     signer.destroy();
-    repeated.destroy();
+    repeated.challengeKey.destroy();
   });
 
   it('adopts the target key before finalizing public-only enrollment metadata', async () => {
@@ -744,8 +747,10 @@ describe('signing enrollment lifecycle boundaries', () => {
     expect(adopted.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
 
     const publicOnly = await controller.loadOrCreateSigningEnrollment(enrollment);
-    expect(publicOnly.publicKeySpkiBase64Url()).toBe(signer.publicKeySpkiBase64Url());
-    expect(() => publicOnly.signOperation({ operation: 'must-not-sign' })).toThrow('SIGNING_KEY_PRIVATE_MISSING');
+    expect(publicOnly.state).toBe('ADOPTED_PUBLIC');
+    expect(publicOnly.enrollmentAlias).toBe(name);
+    expect(publicOnly.publicKeySpkiBase64Url).toBe(signer.publicKeySpkiBase64Url());
+    expect(() => publicOnly.challengeKey.signOperation({ operation: 'must-not-sign' })).toThrow('SIGNING_KEY_PRIVATE_MISSING');
 
     const writesAfterAdoption = store.writes.length;
     await expect(controller.adoptSigningEnrollment(proof))
@@ -753,7 +758,7 @@ describe('signing enrollment lifecycle boundaries', () => {
     expect(store.writes).toHaveLength(writesAfterAdoption);
     signer.destroy();
     adopted.destroy();
-    publicOnly.destroy();
+    publicOnly.challengeKey.destroy();
   });
 
   it('keeps enrollment and adoption bridges off the DeviceSigningKey surface', async () => {
@@ -947,7 +952,7 @@ describe('signing enrollment lifecycle boundaries', () => {
     expect(store.values.get(targetKey) ?? store.values.get((await restarted.aliasNamesForTesting()).fallbackSigning!))
       .toMatch(/^[a-f0-9]{64}$/);
     expect(store.values.get(targetMarker)).toBe('neryth-signing-v1');
-    await expect(restarted.readSigningAdoptionJournal({ installationId, deviceId })).resolves.toBeNull();
+    await expect(restarted.readSigningAdoptionJournal()).resolves.toBeNull();
     completed.destroy();
     signer.destroy();
   });
@@ -1095,6 +1100,28 @@ describe('signing enrollment lifecycle boundaries', () => {
     signer.destroy();
   });
 
+  it('rejects adoption mutation after switching to a recovery-read scope without touching storage', async () => {
+    const store = new MemorySecretStore();
+    const { signer, controller } = await stage(store);
+    await bindExact(controller);
+    const proof = await adoptionProof(controller, signer);
+    controller.clearBinding();
+    controller.bindSigningAdoptionScope({
+      kind: 'RECOVERY_READ',
+      companyId: target.companyId,
+      principalId: target.principalId,
+      installationId,
+    });
+    const before = [...store.values.entries()];
+    const writes = store.writes.length;
+
+    await expect(controller.adoptSigningEnrollment(proof))
+      .rejects.toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+    expect([...store.values.entries()]).toEqual(before);
+    expect(store.writes).toHaveLength(writes);
+    signer.destroy();
+  });
+
   it('repeats adopted-public adoption through the protected controller route after aliases are retired', async () => {
     const store = new MemorySecretStore();
     const { signer, name, controller } = await stage(store);
@@ -1237,6 +1264,153 @@ describe('signing adoption journal primitives', () => {
     });
     return controller;
   }
+
+  it('keeps recovery journal reads scope-only and reserves create/resume for password sessions', async () => {
+    const store = new MemorySecretStore();
+    const publicKeySpkiBase64Url = await journalPublicKey(store);
+    const awaiting = {
+      v: 1 as const,
+      state: 'AWAITING_VAULT_PROOF' as const,
+      adoptionId,
+      enrollmentAlias,
+      publicKeySpkiBase64Url,
+      companyId: journalScope.companyId,
+      principalId: journalScope.principalId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+    };
+    const alias = signingAdoptionJournalSecretName(
+      journalScope.companyId,
+      journalScope.principalId,
+      journalScope.installationId,
+    );
+    store.values.set(alias, encodeSigningAdoptionJournal(awaiting));
+    const controller = new BiometricVaultController(store, authenticator());
+
+    controller.bindSigningAdoptionScope({ kind: 'RECOVERY_READ', ...journalScope });
+    await expect(controller.readSigningAdoptionJournal()).resolves.toEqual(awaiting);
+    await expect(controller.createSigningAdoptionJournal({
+      workspace: 'acme',
+      identifier: 'tech@example.com',
+      adoptionId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+      record: awaiting,
+    })).rejects.toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+    await expect(controller.resumeSigningAdoptionJournal({
+      workspace: 'acme',
+      identifier: 'tech@example.com',
+      adoptionId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+      record: awaiting,
+    })).rejects.toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+
+    expect(() => controller.bindSigningAdoptionScope({
+      kind: 'RECOVERY_READ',
+      ...journalScope,
+      companyId: '00000000-0000-4000-8000-000000000099',
+    })).toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
+    controller.clearBinding();
+    await expect(controller.readSigningAdoptionJournal()).rejects
+      .toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_REQUIRED');
+    controller.bindSigningAdoptionScope({
+      kind: 'PASSWORD_SESSION',
+      ...journalScope,
+      deviceId: 'device-alpha',
+      signInAttempt: 1,
+      runtimeGeneration: 1,
+    });
+    await expect(controller.createSigningAdoptionJournal({
+      workspace: 'acme',
+      identifier: 'tech@example.com',
+      adoptionId,
+      installationId: journalScope.installationId,
+      deviceId: 'device-alpha',
+      record: awaiting,
+    })).resolves.toEqual(awaiting);
+  });
+
+  it('requires exact password scope metadata when binding a full principal', async () => {
+    const store = new MemorySecretStore();
+    const controller = new BiometricVaultController(store, authenticator());
+    const passwordScope = {
+      kind: 'PASSWORD_SESSION' as const,
+      ...journalScope,
+      deviceId: 'device-alpha',
+      signInAttempt: 1,
+      runtimeGeneration: 1,
+    };
+    controller.bindSigningAdoptionScope(passwordScope);
+    await expect(controller.bindPrincipal({
+      slot,
+      ...scope,
+      passwordFallbackAllowed: true,
+      installationId: journalScope.installationId,
+      deviceId: 'device-other',
+      signInAttempt: 1,
+      runtimeGeneration: 1,
+    })).rejects.toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
+    await expect(controller.bindPrincipal({
+      slot,
+      ...scope,
+      passwordFallbackAllowed: true,
+      installationId: journalScope.installationId,
+      deviceId: passwordScope.deviceId,
+      signInAttempt: passwordScope.signInAttempt,
+      runtimeGeneration: passwordScope.runtimeGeneration,
+    })).resolves.toBeUndefined();
+  });
+
+  it('rejects metadata-free split-brain rebinding for both recovery and password scopes', async () => {
+    const recoveryStore = new MemorySecretStore();
+    const recoveryController = new BiometricVaultController(recoveryStore, authenticator());
+    recoveryController.bindSigningAdoptionScope({ kind: 'RECOVERY_READ', ...journalScope });
+    const recoveryBefore = [...recoveryStore.values.entries()];
+    const recoveryWrites = recoveryStore.writes.length;
+    await expect(recoveryController.bindPrincipal({
+      slot: '40000000-0000-4000-8000-000000000004',
+      companyId: '00000000-0000-4000-8000-000000000099',
+      principalId: '00000000-0000-4000-8000-000000000098',
+      passwordFallbackAllowed: true,
+    })).rejects.toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
+    expect([...recoveryStore.values.entries()]).toEqual(recoveryBefore);
+    expect(recoveryStore.writes).toHaveLength(recoveryWrites);
+    await expect(recoveryController.readSigningAdoptionJournal()).resolves.toBeNull();
+
+    const passwordStore = new MemorySecretStore();
+    const passwordController = new BiometricVaultController(passwordStore, authenticator());
+    const passwordScope = {
+      kind: 'PASSWORD_SESSION' as const,
+      ...journalScope,
+      deviceId: 'device-alpha',
+      signInAttempt: 1,
+      runtimeGeneration: 1,
+    };
+    passwordController.bindSigningAdoptionScope(passwordScope);
+    await passwordController.bindPrincipal({
+      slot,
+      ...scope,
+      passwordFallbackAllowed: true,
+      installationId: passwordScope.installationId,
+      deviceId: passwordScope.deviceId,
+      signInAttempt: passwordScope.signInAttempt,
+      runtimeGeneration: passwordScope.runtimeGeneration,
+    });
+    const passwordAliases = await passwordController.aliasNamesForTesting();
+    const passwordBefore = [...passwordStore.values.entries()];
+    const passwordWrites = passwordStore.writes.length;
+    await expect(passwordController.bindPrincipal({
+      slot: '40000000-0000-4000-8000-000000000004',
+      companyId: '00000000-0000-4000-8000-000000000099',
+      principalId: '00000000-0000-4000-8000-000000000098',
+      passwordFallbackAllowed: true,
+    })).rejects.toThrow('BIOMETRIC_SIGNING_ADOPTION_SCOPE_STALE');
+    expect(await passwordController.aliasNamesForTesting()).toEqual(passwordAliases);
+    expect([...passwordStore.values.entries()]).toEqual(passwordBefore);
+    expect(passwordStore.writes).toHaveLength(passwordWrites);
+    await expect(passwordController.readSigningAdoptionJournal()).resolves.toBeNull();
+  });
 
   it('rejects an existing markerless key for both load modes without repairing it', async () => {
     const keyName = await scopedSecretName('SIGNING_KEY', scope.companyId, scope.principalId);
