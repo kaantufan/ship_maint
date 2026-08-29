@@ -439,6 +439,72 @@ test('parent selects exactly one native platform and cleans Android ownership be
   assert.match(hostile.stderr, /at most one exact native platform flag/);
 });
 
+test('parent keeps mixed-case and trailing-dot hostname identity bound across config and fixture readback', (t) => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  const configBlock = runner.match(/node - "\$config_path" <<'NODE'\n([\s\S]*?)\nNODE/);
+  const readbackBlock = runner.match(/node - "\$manifest_path" "\$config_path" <<'NODE'\n([\s\S]*?)\nNODE/);
+  assert.ok(configBlock && readbackBlock, 'runner must expose both identity readback heredocs');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-hostname-readback-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const storageRoot = path.join(root, 'storage');
+  fs.mkdirSync(storageRoot, { mode: 0o700 });
+  const configPath = path.join(root, 'config.json');
+  const manifestPath = path.join(root, 'manifest.json');
+  const runNonce = 'a'.repeat(32);
+  const uploadHostname = 'Kaan-MacBook-Pro.local.';
+  const canonicalHostname = 'kaan-macbook-pro.local';
+  const uploadOrigin = 'https://Kaan-MacBook-Pro.local:44001/';
+  const environment = {
+    ...process.env,
+    NERYTH_MOBILE_E2E_RUN_NONCE: runNonce,
+    NERYTH_MOBILE_E2E_SOURCE_COMMIT: 'b'.repeat(40),
+    NERYTH_MOBILE_E2E_SOURCE_TREE: 'c'.repeat(40),
+    NERYTH_MOBILE_E2E_NATIVE_PLATFORM: 'NONE',
+    NERYTH_MOBILE_E2E_DEVICE_PROFILE: 'NONE',
+    DATABASE_URL: `postgresql://neryth_e2e:password@127.0.0.1:5432/neryth_mobile_e2e_${runNonce.slice(0, 12)}`,
+    NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME: uploadHostname,
+    NERYTH_MOBILE_E2E_UPLOAD_ORIGIN: uploadOrigin,
+    NERYTH_MOBILE_E2E_STORAGE_ROOT: storageRoot,
+    AUDIT_COMPANY_ID: '00000000-0000-4000-8000-000000000000',
+    AUDIT_DB_FINGERPRINT: 'd'.repeat(64),
+    NERYTH_MOBILE_E2E_GATEWAY_PORT: '44001',
+    NERYTH_MOBILE_E2E_BACKEND_PORT: '44002',
+  };
+
+  const writeConfig = spawnSync(process.execPath, ['-', configPath], {
+    input: configBlock[1], encoding: 'utf8', env: environment,
+  });
+  assert.equal(writeConfig.status, 0, writeConfig.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).uploadHostname, canonicalHostname);
+
+  fs.writeFileSync(manifestPath, JSON.stringify({
+    schemaVersion: 2,
+    runNonce,
+    nativePlatform: 'NONE',
+    companyId: environment.AUDIT_COMPANY_ID,
+    databaseFingerprint: environment.AUDIT_DB_FINGERPRINT,
+    uploadHostname: canonicalHostname,
+    uploadOrigin: new URL(uploadOrigin).toString(),
+    storageRoot: fs.realpathSync(storageRoot),
+    fixture: {
+      accounts: { readOnly: {}, privacy: {} },
+      scenarios: {
+        baseline: {},
+        multiWork: {},
+        multipartConflict: {},
+        approval: {},
+        deviceRevocation: {},
+        nativeVerification: { baseline: {}, multipartConflict: {}, approval: {} },
+      },
+    },
+  }), { mode: 0o600 });
+  const readback = spawnSync(process.execPath, ['-', manifestPath, configPath], {
+    input: readbackBlock[1], encoding: 'utf8', env: environment,
+  });
+  assert.equal(readback.status, 0, readback.stderr);
+});
+
 test('parent rejects missing, duplicate, unsupported and platformless device profiles before startup', () => {
   const runner = path.join(directory, 'run-local.sh');
   for (const { arguments_: args, message } of [

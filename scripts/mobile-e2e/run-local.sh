@@ -593,13 +593,14 @@ export NERYTH_MOBILE_E2E_TLS_CERT_FILE="$run_root/tls/leaf.cert.pem"
 export NERYTH_MOBILE_E2E_TLS_KEY_FILE="$run_root/tls/leaf.key.pem"
 node - "$config_path" <<'NODE'
 const fs = require('node:fs');
+const normalizeUploadHostname = (value) => value.toLowerCase().replace(/\.$/, '');
 const config = {
   schemaVersion: 1,
   runNonce: process.env.NERYTH_MOBILE_E2E_RUN_NONCE,
   commit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   tree: process.env.NERYTH_MOBILE_E2E_SOURCE_TREE,
   databaseName: new URL(process.env.DATABASE_URL).pathname.slice(1),
-  uploadHostname: process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME,
+  uploadHostname: normalizeUploadHostname(process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME),
   gatewayPort: Number(process.env.NERYTH_MOBILE_E2E_GATEWAY_PORT),
   backendPort: Number(process.env.NERYTH_MOBILE_E2E_BACKEND_PORT),
   apiOrigin: `https://127.0.0.1:${process.env.NERYTH_MOBILE_E2E_GATEWAY_PORT}/`,
@@ -626,6 +627,8 @@ const config = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const nativePlatforms = ['NONE', 'IOS_SIMULATOR', 'ANDROID_EMULATOR'];
 const nativePlatform = process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM;
+const normalizedUploadHostname = process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME
+  .toLowerCase().replace(/\.$/, '');
 if (!nativePlatforms.includes(nativePlatform)) throw new Error('Disposable native platform readback is invalid');
 const normalizedNativePlatform = nativePlatform === 'NONE' ? null : nativePlatform;
 const normalizedDeviceProfile = process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE === 'NONE'
@@ -638,7 +641,7 @@ const expectedConfig = {
   commit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   tree: process.env.NERYTH_MOBILE_E2E_SOURCE_TREE,
   databaseName: databaseUrl.pathname.slice(1),
-  uploadHostname: process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME,
+  uploadHostname: normalizedUploadHostname,
   gatewayPort: Number(process.env.NERYTH_MOBILE_E2E_GATEWAY_PORT),
   backendPort: Number(process.env.NERYTH_MOBILE_E2E_BACKEND_PORT),
   apiOrigin: `https://127.0.0.1:${process.env.NERYTH_MOBILE_E2E_GATEWAY_PORT}/`,
@@ -658,7 +661,7 @@ if (manifest.schemaVersion !== 2 || manifest.runNonce !== process.env.NERYTH_MOB
     || manifest.companyId !== process.env.AUDIT_COMPANY_ID || !uuid.test(manifest.companyId)
     || manifest.databaseFingerprint !== process.env.AUDIT_DB_FINGERPRINT
     || manifest.nativePlatform !== nativePlatform
-    || manifest.uploadHostname !== process.env.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME
+    || manifest.uploadHostname !== normalizedUploadHostname
     || manifest.uploadOrigin !== expectedUploadOrigin
     || manifest.storageRoot !== expectedStorageRoot
     || !manifest.fixture || !manifest.fixture.accounts?.readOnly || !manifest.fixture.accounts?.privacy
