@@ -54,6 +54,7 @@ const mockRuntime = {
   persistDraft: jest.fn(),
   protectPhoto: jest.fn(),
   queueWork: jest.fn(),
+  selectWork: jest.fn(async () => undefined),
   lockVault: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
   requireAuthorityRefresh: jest.fn(),
@@ -730,6 +731,42 @@ test('production My Work does not let a REQUESTER bypass assigned-work unavailab
   expect(view.queryByTestId('request-read-only')).toBeNull();
   expect(view.queryByTestId('requests')).toBeNull();
 });
+
+test.each([
+  ['READY', true, 'RUNNING', 'LOADING', 'assigned-work-list-loading'],
+  ['READY', true, 'RUNNING', 'UNCONFIRMED', 'assigned-work-list-loading'],
+  ['READY', true, 'CANCELLED_STALE', 'STALE', 'assigned-work-retained-stale'],
+  ['OFFLINE_READY', true, 'RUNNING', 'LOADING', 'assigned-work-list-loading'],
+  ['OFFLINE_READY', true, 'COMPLETE', 'STALE', 'assigned-work-retained-stale'],
+  ['READY', true, 'COMPLETE', undefined, 'assigned-work-retained-stale'],
+] as const)(
+  'production My Work fails closed for a REQUESTER retained same-scope work item during %s/%s/%s/%s transition',
+  (phase, online, onlineSyncState, assignedProjectionState, boundedStateTestID) => {
+    const work = { ...technicianWork(), facilityId: '00000000-0000-4000-8000-000000000004' };
+    const snapshotOverrides: Partial<MobileRuntimeSnapshot> = {
+      phase,
+      online,
+      onlineSyncState,
+      onlineStage: 'ASSIGNED_PULL',
+      workItems: [work],
+      selectedWorkLocalId: work.localId,
+      cachedWork: work,
+    };
+    if (assignedProjectionState !== undefined) snapshotOverrides.assignedProjectionState = assignedProjectionState;
+    mockSnapshot = requesterSnapshot(snapshotOverrides);
+    if (assignedProjectionState === undefined) delete mockSnapshot.assignedProjectionState;
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.getByTestId(boundedStateTestID)).toBeOnTheScreen();
+    expect(view.queryByTestId('assigned-work-list')).toBeNull();
+    expect(view.queryByTestId(`assigned-work-item-${work.workOrderId}`)).toBeNull();
+    expect(view.queryByText(work.title)).toBeNull();
+    expect(view.queryByText(work.assetName)).toBeNull();
+    expect(view.queryByLabelText(`${work.title}, ${work.assetName}`)).toBeNull();
+    expect(mockRuntime.selectWork).not.toHaveBeenCalled();
+    expect(mockRuntime.field.getWorkOrder).not.toHaveBeenCalled();
+  },
+);
 
 test('production My Work lets a REQUESTER use WorkBoard only in an online current projection', () => {
   mockSnapshot = requesterSnapshot({

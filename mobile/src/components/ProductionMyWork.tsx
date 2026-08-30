@@ -57,12 +57,13 @@ export function ProductionMyWork() {
     ? snapshot.draft
     : null;
   const assignedProjectionState = snapshot.assignedProjectionState;
+  const requester = snapshot.principal?.role === 'REQUESTER';
   // UNCONFIRMED/LOADING are presentation states only while the online runtime
   // is actively reconciling. A facility switch can leave either value behind
   // for an offline target; that target must remain visibly stale/unavailable,
   // never an endless spinner or an inferred empty projection.
   const onlineReconciliation = snapshot.online && snapshot.onlineSyncState === 'RUNNING';
-  const projectionLoading = snapshot.workItems.length === 0 && (
+  const projectionLoading = (snapshot.workItems.length === 0 || requester) && (
     onlineReconciliation
     && (assignedProjectionState === 'UNCONFIRMED' || assignedProjectionState === 'LOADING')
   );
@@ -91,7 +92,6 @@ export function ProductionMyWork() {
     || snapshot.phase === 'OFFLINE_NO_CACHE'
     || assignedProjectionState === 'STALE'
     || (!snapshot.online && assignedProjectionState !== 'CURRENT');
-  const requester = snapshot.principal?.role === 'REQUESTER';
   const requesterBoardAllowed = requester
     && snapshot.activeFacility !== null
     && !runtimeError
@@ -139,14 +139,14 @@ export function ProductionMyWork() {
   const selectedWorkRunnerAllowed = !requester && selectedWork !== null && !blocked && !loading;
   const detail = useWorkDetail(selectedWorkRunnerAllowed ? selectedWork!.workOrderId : null);
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
-  const assignedWorkList = (
+  const assignedWorkList = !requester ? (
     <AssignedWorkList
       onSelect={(localId) => runtime.selectWork(localId)}
       selectedWorkLocalId={snapshot.selectedWorkLocalId}
       stale={stale || retainedWorkStale}
       workItems={snapshot.workItems}
     />
-  );
+  ) : null;
   const selectedWorkRunner = !requester && selectedWork ? (
     <>
       {selectedDraft && snapshot.draftOrigin === 'RESTORED' ? (
@@ -204,10 +204,10 @@ export function ProductionMyWork() {
       ) : loading ? (
         <AssignedWorkList
           loading
-          onSelect={(localId) => runtime.selectWork(localId)}
-          selectedWorkLocalId={snapshot.selectedWorkLocalId}
+          onSelect={requester ? async () => undefined : (localId) => runtime.selectWork(localId)}
+          selectedWorkLocalId={requester ? null : snapshot.selectedWorkLocalId}
           stale={stale}
-          workItems={snapshot.workItems}
+          workItems={requester ? [] : snapshot.workItems}
         />
       ) : unavailable ? (
         <>
@@ -227,7 +227,9 @@ export function ProductionMyWork() {
               {t('runtime.offlineCachedWork')}
             </Text>
           ) : null}
-          {retainedWorkStale ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" /> : null}
+          {retainedWorkStale || (requester && stale)
+            ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" />
+            : null}
           {assignedWorkList}
           {selectedWorkRunner}
         </>
