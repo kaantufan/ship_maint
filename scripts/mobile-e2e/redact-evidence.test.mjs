@@ -7,6 +7,1164 @@ import test from 'node:test';
 
 import { redactEvidence, redactEvidenceFile, validateRedactedEvidence } from './redact-evidence.mjs';
 
+function assertWellFormedUiXml(xml) {
+  const xmlSpace = (character) => character === ' ' || character === '\t' || character === '\r' || character === '\n';
+  const onlyXmlSpace = (value) => [...value].every(xmlSpace);
+  const illegalXmlCharacter = (value) => [...value].some((character) => {
+    const codePoint = character.codePointAt(0);
+    return !(codePoint === 0x9 || codePoint === 0xa || codePoint === 0xd
+      || (codePoint >= 0x20 && codePoint <= 0xd7ff)
+      || (codePoint >= 0xe000 && codePoint <= 0xfffd)
+      || (codePoint >= 0x10000 && codePoint <= 0x10ffff));
+  });
+  const nameStart = (character) => /^[A-Za-z_\p{ID_Start}]$/u.test(character || '');
+  const nameCharacter = (character) => /^[A-Za-z0-9_.\-\p{ID_Continue}]$/u.test(character || '');
+  const validName = (name) => {
+    const parts = name.split(':');
+    return parts.length <= 2 && parts.every((part) => part.length > 0
+      && nameStart(part[0]) && [...part.slice(1)].every(nameCharacter));
+  };
+  const assertEntities = (value) => {
+    let offset = 0;
+    while (offset < value.length) {
+      const ampersand = value.indexOf('&', offset);
+      if (ampersand < 0) return;
+      const semicolon = value.indexOf(';', ampersand + 1);
+      assert.ok(semicolon >= 0, `unterminated XML entity in ${value}`);
+      const entity = value.slice(ampersand + 1, semicolon);
+      assert.ok(/^(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+)$/.test(entity), `invalid XML entity &${entity};`);
+      if (entity.startsWith('#')) {
+        const codePoint = Number.parseInt(entity.slice(2) || entity.slice(1), entity[1]?.toLowerCase() === 'x' ? 16 : 10);
+        assert.ok(Number.isSafeInteger(codePoint)
+          && (codePoint === 0x9 || codePoint === 0xa || codePoint === 0xd
+            || (codePoint >= 0x20 && codePoint <= 0xd7ff)
+            || (codePoint >= 0xe000 && codePoint <= 0x10ffff)), `illegal XML entity &${entity};`);
+      }
+      offset = semicolon + 1;
+    }
+  };
+  const findTagEnd = (start) => {
+    let quote = '';
+    for (let offset = start + 1; offset < xml.length; offset += 1) {
+      const character = xml[offset];
+      if (quote) {
+        if (character === quote) quote = '';
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === '>') {
+        return offset;
+      }
+    }
+    return -1;
+  };
+  const readName = (start, end) => {
+    if (!nameStart(xml[start])) return undefined;
+    let offset = start + 1;
+    while (offset < end && (nameCharacter(xml[offset]) || xml[offset] === ':')) offset += 1;
+    const value = xml.slice(start, offset);
+    return validName(value) ? { value, end: offset } : undefined;
+  };
+  const parseOpening = (start, end) => {
+    const selfClosing = xml[end - 1] === '/';
+    const contentEnd = selfClosing ? end - 1 : end;
+    const opening = readName(start + 1, contentEnd);
+    assert.ok(opening, `invalid XML opening tag near ${xml.slice(start, end + 1)}`);
+    const names = new Set();
+    let offset = opening.end;
+    if (offset < contentEnd) {
+      assert.equal(xmlSpace(xml[offset]), true, `missing XML space after opening name ${opening.value}`);
+    }
+    while (offset < contentEnd) {
+      while (offset < contentEnd && xmlSpace(xml[offset])) offset += 1;
+      if (offset === contentEnd) break;
+      const attribute = readName(offset, contentEnd);
+      assert.ok(attribute, `invalid XML attribute near ${xml.slice(start, end + 1)}`);
+      assert.equal(names.has(attribute.value), false, `duplicate XML attribute ${attribute.value}`);
+      names.add(attribute.value);
+      offset = attribute.end;
+      while (offset < contentEnd && xmlSpace(xml[offset])) offset += 1;
+      assert.equal(xml[offset], '=', `missing XML attribute assignment for ${attribute.value}`);
+      offset = offset + 1;
+      while (offset < contentEnd && xmlSpace(xml[offset])) offset += 1;
+      const quote = xml[offset];
+      assert.ok(quote === '"' || quote === "'", `unquoted XML attribute ${attribute.value}`);
+      const valueStart = offset + 1;
+      offset = valueStart;
+      while (offset < contentEnd && xml[offset] !== quote) {
+        assert.notEqual(xml[offset], '<', `raw < in XML attribute ${attribute.value}`);
+        offset += 1;
+      }
+      assert.ok(offset < contentEnd, `unterminated XML attribute ${attribute.value}`);
+      assert.equal(illegalXmlCharacter(xml.slice(valueStart, offset)), false, `illegal XML attribute character ${attribute.value}`);
+      assertEntities(xml.slice(valueStart, offset));
+      offset += 1;
+      if (offset < contentEnd) {
+        assert.equal(xmlSpace(xml[offset]), true, `missing XML space after attribute ${attribute.value}`);
+      }
+    }
+    assert.equal(offset, contentEnd, `trailing XML opening-tag data near ${xml.slice(start, end + 1)}`);
+    return { name: opening.value, selfClosing };
+  };
+
+  const stack = [];
+  let rootSeen = false;
+  let rootClosed = false;
+  let declarationSeen = false;
+  let nonDeclarationMarkupSeen = false;
+  let offset = 0;
+  while (offset < xml.length) {
+    if (xml[offset] !== '<') {
+      const next = xml.indexOf('<', offset);
+      const end = next < 0 ? xml.length : next;
+      assert.equal(xml.slice(offset, end).includes(']]>'), false, 'raw ]]> in XML text');
+      assert.equal(illegalXmlCharacter(xml.slice(offset, end)), false, 'illegal XML text character');
+      assertEntities(xml.slice(offset, end));
+      if (stack.length === 0) assert.equal(onlyXmlSpace(xml.slice(offset, end)), true, 'non-whitespace XML outside root');
+      offset = end;
+      continue;
+    }
+    if (xml.startsWith('<!--', offset)) {
+      const close = xml.indexOf('-->', offset + 4);
+      const comment = close < 0 ? '' : xml.slice(offset + 4, close);
+      assert.ok(close >= 0 && !comment.includes('--') && !comment.endsWith('-'), 'malformed XML comment');
+      assert.equal(illegalXmlCharacter(comment), false, 'illegal XML comment character');
+      nonDeclarationMarkupSeen = true;
+      offset = close + 3;
+      continue;
+    }
+    if (xml.startsWith('<![CDATA[', offset)) {
+      const close = xml.indexOf(']]>', offset + 9);
+      assert.ok(close >= 0 && stack.length > 0, 'malformed XML CDATA');
+      assert.equal(illegalXmlCharacter(xml.slice(offset + 9, close)), false, 'illegal XML CDATA character');
+      nonDeclarationMarkupSeen = true;
+      offset = close + 3;
+      continue;
+    }
+    if (xml.startsWith('<?', offset)) {
+      const close = xml.indexOf('?>', offset + 2);
+      assert.ok(close >= 0, 'unterminated XML processing instruction');
+      const body = xml.slice(offset + 2, close);
+      if (/^xml(?:[ \t\r\n]|$)/.test(body)) {
+        assert.equal(offset, 0, 'XML declaration must start at byte zero');
+        assert.equal(declarationSeen, false, 'duplicate XML declaration');
+        assert.equal(nonDeclarationMarkupSeen, false, 'XML declaration must be first markup');
+        assert.match(
+          body,
+          /^xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(['"])1\.[01]\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(['"])[A-Za-z][A-Za-z0-9._-]*\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(['"])(?:yes|no)\3)?[ \t\r\n]*$/,
+          'malformed XML declaration',
+        );
+        declarationSeen = true;
+      } else {
+        const target = /^([A-Za-z_:\p{ID_Start}][A-Za-z0-9_.:\-\p{ID_Continue}]*)(?:([ \t\r\n])[\s\S]*)?$/u.exec(body);
+        assert.ok(target && validName(target[1]) && !/^xml$/i.test(target[1]), 'invalid XML PI target');
+        assert.equal(illegalXmlCharacter(body), false, 'illegal XML PI character');
+        nonDeclarationMarkupSeen = true;
+      }
+      offset = close + 2;
+      continue;
+    }
+    assert.equal(xml.startsWith('<!', offset), false, 'unsupported XML declaration/doctype');
+    const end = findTagEnd(offset);
+    assert.ok(end >= 0, 'unterminated XML tag');
+    const raw = xml.slice(offset, end + 1);
+    if (/^<\//.test(raw)) {
+      const closing = readName(offset + 2, end);
+      assert.ok(closing, `invalid XML closing tag ${raw}`);
+      assert.equal(onlyXmlSpace(xml.slice(closing.end, end)), true, `trailing XML closing-tag data ${raw}`);
+      assert.equal(stack.pop(), closing.value, `mismatched XML closing tag ${raw}`);
+      if (stack.length === 0) rootClosed = true;
+    } else {
+      const opening = parseOpening(offset, end);
+      assert.equal(rootClosed, false, 'multiple XML roots');
+      if (stack.length === 0) {
+        assert.equal(rootSeen, false, 'multiple XML roots');
+        rootSeen = true;
+      }
+      if (!opening.selfClosing) stack.push(opening.name);
+      else if (stack.length === 0) rootClosed = true;
+      nonDeclarationMarkupSeen = true;
+    }
+    offset = end + 1;
+  }
+  assert.equal(rootSeen, true, 'XML root is missing');
+  assert.equal(rootClosed, true, 'XML root is not closed');
+  assert.deepEqual(stack, [], 'XML tags were not balanced');
+}
+
+test('native UI XML keeps boolean password metadata and stays well-formed while redacting real secrets', () => {
+  const secret = 'native-password-actual-secret';
+  const input = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<hierarchy rotation="0">',
+    '  <node index="0" text="Sign in" class="android.widget.EditText" package="com.neryth.cmms"',
+    '      enabled="true" clickable="true" password="false" focused="false" bounds="[0,0][1080,120]" />',
+    '  <node index="1" text="••••••••" class="android.widget.EditText" package="com.neryth.cmms"',
+    '      enabled="true" clickable="true" password="true" focused="true" bounds="[0,120][1080,240]" />',
+    `  <node index="2" text="secret" password="${secret}" enabled="true" />`,
+    '</hierarchy>',
+  ].join('\n');
+
+  const output = redactEvidence(input, [secret]);
+  validateRedactedEvidence(output, [secret]);
+  assert.match(output, /password="false"/);
+  assert.match(output, /password="true"/);
+  assert.match(output, /password="\[REDACTED_VALUE\]"/);
+  assert.doesNotMatch(output, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assertWellFormedUiXml(output);
+});
+
+test('XML boolean exemption is limited to namespace-free nodes inside a native hierarchy', () => {
+  const hostileInput = [
+    '<credential kind="login" password="true"/>',
+    '<hierarchy password="true"/>',
+    '<node password="true"/>',
+    '<foo><node password="true"/></foo>',
+    '<hierarchy><credential kind="login" password="true"/></hierarchy>',
+    '<hierarchy><credential><node password="true"/></credential></hierarchy>',
+    '<android:hierarchy><node password="true"/></android:hierarchy>',
+    '<hierarchy><android:node password="true"/></hierarchy>',
+    '<hierarchy xmlns="urn:hostile"><node password="true"/></hierarchy>',
+    '<hierarchy><node xmlns="urn:hostile" password="true"/></hierarchy>',
+    '<Hierarchy><node password="true"/></Hierarchy>',
+    '<hierarchy><Node password="true"/></hierarchy>',
+  ].join('\n');
+  const hostileOutput = redactEvidence(hostileInput);
+  assert.equal(hostileOutput, '[REDACTED_XML]');
+  assert.doesNotMatch(hostileOutput, /password="(?:true|false)"/);
+  assert.doesNotThrow(() => validateRedactedEvidence(hostileOutput));
+  assert.throws(
+    () => validateRedactedEvidence('<credential kind="login" password="true"/>'),
+    /XML password metadata is outside the native hierarchy contract/,
+  );
+
+  const validNestedInput = [
+    '<hierarchy rotation="0">',
+    '  <node class="android.widget.FrameLayout" password="true">',
+    '    <node class="android.widget.EditText" password="false"/>',
+    '  </node>',
+    '</hierarchy>',
+  ].join('\n');
+  const validNestedOutput = redactEvidence(validNestedInput);
+  assert.match(validNestedOutput, /<node class="android\.widget\.FrameLayout" password="true">/);
+  assert.match(validNestedOutput, /<node class="android\.widget\.EditText" password="false"\/>/);
+  assertWellFormedUiXml(validNestedOutput);
+});
+
+test('large native hierarchies preserve exactly every valid node boolean without broad XML exemptions', () => {
+  const nodeCount = 1_000;
+  const input = [
+    '<hierarchy rotation="0">',
+    ...Array.from({ length: nodeCount }, (_value, index) => (
+      `  <node index="${index}" class="android.widget.EditText" password="${index % 2 === 0 ? 'false' : 'true'}" />`
+    )),
+    '</hierarchy>',
+  ].join('\n');
+  const output = redactEvidence(input);
+  assert.equal((output.match(/password="(?:true|false)"/g) ?? []).length, nodeCount);
+  assert.doesNotMatch(output, /password="\[REDACTED_VALUE\]"/);
+  assertWellFormedUiXml(output);
+});
+
+test('deep native hierarchies preserve every valid boolean with constant-depth parser metadata', () => {
+  const depth = 4_096;
+  const input = [
+    '<hierarchy rotation="0">',
+    ...Array.from({ length: depth }, (_value, index) => (
+      `<node index="${index}" password="${index % 2 === 0 ? 'false' : 'true'}">`
+    )),
+    ...Array.from({ length: depth }, () => '</node>'),
+    '</hierarchy>',
+  ].join('\n');
+  const output = redactEvidence(input);
+  assert.equal(output, input);
+  assert.equal((output.match(/password="(?:true|false)"/g) ?? []).length, depth);
+  assertWellFormedUiXml(output);
+});
+
+test('namespace-qualified secret attributes invalidate XML exemptions and are redacted', () => {
+  const input = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<hierarchy xmlns:auth="urn:neryth:auth" xmlns:password="urn:credential-secret">',
+    '  <node password="true" auth:password="namespace-password-secret"',
+    '      auth:accessToken="namespace-token-secret" xmlns:password="namespace-xml-secret" />',
+    '</hierarchy>',
+  ].join('\n');
+  const output = redactEvidence(input);
+  assert.match(output, /password="\[REDACTED_VALUE\]"/);
+  assert.match(output, /auth:password="\[REDACTED_VALUE\]"/);
+  assert.match(output, /auth:accessToken="\[REDACTED_VALUE\]"/);
+  assert.match(output, /xmlns:password="\[REDACTED_VALUE\]"/);
+  assert.doesNotMatch(output, /namespace-password-secret|namespace-token-secret|namespace-xml-secret/);
+  assertWellFormedUiXml(output);
+});
+
+test('redacts every hostile multi-prefix secret suffix without entropy reliance', () => {
+  const input = [
+    '<hierarchy>',
+    '  <node password="false" a:b:token="plainsecret" a::token="x" π:token="π-secret" :token="z"',
+    '      a:b:PaSsWoRd="p" a::AUTHORIZATION="auth" />',
+    '</hierarchy>',
+  ].join('\n');
+  const output = redactEvidence(input);
+  assert.equal(output, '[REDACTED_XML]');
+  const secretAttributes = [
+    ['a:b:token', 'plainsecret'],
+    ['a::token', 'x'],
+    ['π:token', 'π-secret'],
+    [':token', 'z'],
+    ['a:b:PaSsWoRd', 'p'],
+    ['a::AUTHORIZATION', 'auth'],
+  ];
+  for (const [, secret] of secretAttributes) {
+    const escapedSecret = secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.doesNotMatch(output, new RegExp(escapedSecret));
+  }
+  validateRedactedEvidence(output);
+
+  const validUnicodePrefix = '<hierarchy><node π:token="plainsecret" password="false"/></hierarchy>';
+  const validUnicodeOutput = redactEvidence(validUnicodePrefix);
+  assert.match(validUnicodeOutput, /π:token="\[REDACTED_VALUE\]"/);
+  assert.match(validUnicodeOutput, /password="\[REDACTED_VALUE\]"/);
+  assertWellFormedUiXml(validUnicodeOutput);
+});
+
+test('XML boolean exemption fails closed for truncated, multiple-root, prefixed and suffixed fragments', () => {
+  const hostileInputs = [
+    '<hierarchy><node password="true"/>',
+    '<hierarchy><node password="true"/></hierarchy><hierarchy><node password="false"/></hierarchy>',
+    'diagnostic prefix <hierarchy><node password="true"/></hierarchy>',
+    '<hierarchy><node password="false"/></hierarchy> diagnostic suffix',
+    '<hierarchy><node password="true"/></hierarchy>\n<node password="false"/>',
+  ];
+  for (const input of hostileInputs) {
+    const output = redactEvidence(input);
+    assert.equal(output, '[REDACTED_XML]');
+    assert.doesNotThrow(() => validateRedactedEvidence(output));
+  }
+});
+
+test('XML entity-encoded attribute content is boundedly decoded and fail-safe redacted', () => {
+  const input = [
+    '<hierarchy rotation="0">',
+    '  <node text="{&quot;token&quot;:&quot;plainsecret&quot;}"',
+    '      content-desc="token&#61;plainsecret" resource-id="keep&amp;literal"',
+    '      password="false" />',
+    '  <node text="&#x7b;&quot;auth&#x3a;token&quot;&#x3a;&quot;hex-secret&quot;&#x7d;"',
+    '      content-desc="&amp;#x7b;&amp;quot;token&amp;quot;&amp;#x3a;&amp;quot;deep-secret&amp;quot;&amp;#x7d;"',
+    '      hint="&unknown;unknown-entity-secret" password="true" />',
+    '</hierarchy>',
+  ].join('\n');
+  const output = redactEvidence(input);
+  validateRedactedEvidence(output);
+  for (const secret of ['plainsecret', 'hex-secret', 'deep-secret', 'unknown-entity-secret']) {
+    assert.doesNotMatch(output, new RegExp(secret));
+  }
+  assert.match(output, /text="\[REDACTED_VALUE\]"/g);
+  assert.match(output, /content-desc="\[REDACTED_VALUE\]"/g);
+  assert.match(output, /password="false"/);
+  assert.match(output, /password="true"/);
+  assert.match(output, /resource-id="keep&amp;literal"/);
+  assertWellFormedUiXml(output);
+});
+
+test('XML entity decoding applies the complete credential redaction boundary', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signatureABC123';
+  const highEntropy = 'AbCdEf0123456789'.repeat(4);
+  const input = [
+    '<hierarchy>',
+    `  <node text="crew&#64;example.com" content-desc="crew&amp;#x40;example.com" password="false" />`,
+    `  <node text="id-${uuid.slice(0, -1)}&#x31;" content-desc="${jwt.replaceAll('.', '&#46;')}" password="true" />`,
+    `  <node text="&#x41;${highEntropy.slice(1)}" hint="Save &amp; continue" />`,
+    '</hierarchy>',
+  ].join('\n');
+  assert.throws(
+    () => validateRedactedEvidence(input),
+    /XML attribute contains an unredacted credential/,
+  );
+  const output = redactEvidence(input);
+  validateRedactedEvidence(output);
+  for (const secret of [
+    'crew@example.com', 'crew&#64;example.com', 'crew&amp;#x40;example.com',
+    `&#x41;${highEntropy.slice(1)}`, uuid, jwt, highEntropy,
+  ]) {
+    assert.equal(output.includes(secret), false, secret);
+  }
+  assert.equal((output.match(/text="\[REDACTED_VALUE\]"/g) ?? []).length, 3);
+  assert.match(output, /content-desc="\[REDACTED_VALUE\]"/);
+  assert.match(output, /password="false"/);
+  assert.match(output, /password="true"/);
+  assert.match(output, /hint="Save &amp; continue"/);
+  assertWellFormedUiXml(output);
+});
+
+test('XML entity credentials in malformed or noncanonical regions fail closed', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signatureABC123';
+  const cases = [
+    {
+      input: '<hierarchy><node text="crew&#64;example.com"',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+    {
+      input: '<?xml version="1.0"?><hierarchy><node text="crew&#64;example.com"',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+    {
+      input: '<hierarchy><node text="crew&64;example.com"',
+      secrets: ['crew&64;example.com'],
+    },
+    {
+      input: `<hierarchy><node ??? text="id-${uuid.slice(0, -1)}&#x31;" /></hierarchy>`,
+      secrets: [uuid, `id-${uuid.slice(0, -1)}&#x31;`],
+    },
+    {
+      input: '<hierarchy><node text="crew&#64;example.com" text="safe" /></hierarchy>',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+    {
+      input: '<hierarchy><!-- crew&#64;example.com --></hierarchy>',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+    {
+      input: `<hierarchy><!-- id-${uuid.slice(0, -1)}&#x31; --></hierarchy>`,
+      secrets: [uuid, `id-${uuid.slice(0, -1)}&#x31;`],
+    },
+    {
+      input: '<hierarchy>crew&#64;example.com</hierarchy>',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+    {
+      input: `<hierarchy>${jwt.replaceAll('.', '&#46;')}</hierarchy>`,
+      secrets: [jwt, jwt.replaceAll('.', '&#46;')],
+    },
+    {
+      input: `<hierarchy><![CDATA[${jwt.replaceAll('.', '&#46;')}]]></hierarchy>`,
+      secrets: [jwt, jwt.replaceAll('.', '&#46;')],
+    },
+    {
+      input: '<!-- crew&#64;example.com -->',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+    {
+      input: '<![CDATA[crew&#64;example.com]]>',
+      secrets: ['crew@example.com', 'crew&#64;example.com'],
+    },
+  ];
+  for (const { input, secrets } of cases) {
+    assert.throws(
+      () => validateRedactedEvidence(input),
+      /XML entity-bearing evidence is malformed or outside the UI hierarchy contract/,
+    );
+    const output = redactEvidence(input);
+    assert.equal(output, '[REDACTED_XML]');
+    for (const secret of secrets) assert.equal(output.includes(secret), false, secret);
+    assert.doesNotThrow(() => validateRedactedEvidence(output));
+  }
+});
+
+test('XML entity fail-closed handling does not alter benign non-UI logs or JUnit markup', () => {
+  const samples = [
+    '{"message":"x < y && retry"}',
+    'GET /diagnostic?query=expected<500&safe=1',
+    '<testsuite name="A &amp; B"><testcase/></testsuite>',
+    '<!-- A &amp; B -->',
+    '<!-- A & B --><testsuite/>',
+    '<testsuite><!-- A & B &unknown; --><testcase/></testsuite>',
+    '<testsuite><system-out><![CDATA[A & B &unknown;]]></system-out></testsuite>',
+    '<?audit A & B &unknown;?><root/>',
+  ];
+  for (const input of samples) {
+    const output = redactEvidence(input);
+    assert.equal(output, input);
+    assert.doesNotThrow(() => validateRedactedEvidence(output));
+  }
+});
+
+test('XML candidate classification consumes a complete Misc prolog without hiding secret elements', () => {
+  const cases = [
+    [
+      '<!--a--><!--b--><root><token>abc</token></root>',
+      '<!--a--><!--b--><root><token>[REDACTED_XML_TEXT]</token></root>',
+    ],
+    [
+      '<!--a--><?audit safe?><!--b--><?trace x?><root><token>abc</token></root>',
+      '<!--a--><?audit safe?><!--b--><?trace x?><root><token>[REDACTED_XML_TEXT]</token></root>',
+    ],
+    [
+      '<?audit token=abc?><!--a--><?trace safe?><!--b--><root/>',
+      '<?audit [REDACTED_XML_TEXT]?><!--a--><?trace safe?><!--b--><root/>',
+    ],
+  ];
+  for (const [input, expected] of cases) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+    const output = redactEvidence(input);
+    assert.equal(output, expected, input);
+    assertWellFormedUiXml(output);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output, `${input} must be idempotent`);
+  }
+
+  const benign = '<!--a--><!--b--><?audit A & B?><testsuite><testcase/></testsuite>';
+  assert.equal(redactEvidence(benign), benign);
+  assert.doesNotThrow(() => assertWellFormedUiXml(benign));
+  assert.doesNotThrow(() => validateRedactedEvidence(benign));
+
+  for (const malformed of [
+    '<!--a--><!--b--><root><token>abc</root>',
+    '<!--a--><?audit safe?><root><token>abc</root>',
+    '<!--a--><?xml version="1.0"?><root><token>abc</token></root>',
+    '<!--a--><!--b--><root><token>abc</token></root>tail',
+  ]) {
+    assert.throws(() => validateRedactedEvidence(malformed), /XML|credential|secret/i, malformed);
+    const output = redactEvidence(malformed);
+    assert.equal(output, '[REDACTED_XML]', malformed);
+    validateRedactedEvidence(output);
+  }
+
+  const largeProlog = `${'<!--x-->'.repeat(10_000)}<root><token>abc</token></root>`;
+  const largeOutput = redactEvidence(largeProlog);
+  assert.equal((largeOutput.match(/<!--x-->/g) ?? []).length, 10_000);
+  assert.match(largeOutput, /<root><token>\[REDACTED_XML_TEXT\]<\/token><\/root>$/);
+  assertWellFormedUiXml(largeOutput);
+  validateRedactedEvidence(largeOutput);
+  assert.equal(redactEvidence(largeOutput), largeOutput);
+});
+
+test('XML lexical names fail closed for JWT and high-entropy tokens while benign long names remain intact', async () => {
+  const jwtName = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signatureABC123';
+  const hexName = 'abcdef0123456789abcdef0123456789abcdef01';
+  const hostile = [
+    `<${jwtName}>safe</${jwtName}>`,
+    `<root ${jwtName}="safe"/>`,
+    `<root ${hexName}="safe"/>`,
+    `<?${jwtName} safe?><root/>`,
+  ];
+  for (const input of hostile) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+    const output = redactEvidence(input);
+    assert.equal(output, '[REDACTED_XML]', input);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output, `${input} must be idempotent`);
+  }
+
+  for (const hexNameVariant of ['a'.repeat(40), 'A'.repeat(40), 'aB'.repeat(20)]) {
+    for (const input of [
+      `<${hexNameVariant}>safe</${hexNameVariant}>`,
+      `<root ${hexNameVariant}="ordinary"/>`,
+      `<?${hexNameVariant} safe?><root/>`,
+    ]) {
+      assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+      const output = redactEvidence(input);
+      assert.equal(output, '[REDACTED_XML]', input);
+      assert.doesNotThrow(() => validateRedactedEvidence(output));
+      assert.equal(redactEvidence(output), output);
+    }
+  }
+
+  const benignName = 'diagnostic-node'.repeat(6);
+  const benign = `<${benignName} ${benignName.slice(0, 20)}="safe"/>`;
+  assert.equal(redactEvidence(benign), benign);
+  assert.doesNotThrow(() => assertWellFormedUiXml(benign));
+  assert.doesNotThrow(() => validateRedactedEvidence(benign));
+
+  const rawJwt = `${jwtName} safe`;
+  for (let index = 0; index < 32; index += 1) {
+    assert.throws(() => validateRedactedEvidence(rawJwt), /JWT|credential|secret/i);
+  }
+  await Promise.all(Array.from({ length: 32 }, async () => {
+    assert.throws(() => validateRedactedEvidence(rawJwt), /JWT|credential|secret/i);
+  }));
+  assert.doesNotThrow(() => validateRedactedEvidence('[REDACTED_JWT]'));
+});
+
+test('XML lexical hexadecimal names fail closed at the full universal-token bounds', () => {
+  for (const name of ['f'.repeat(40), 'F'.repeat(128), 'aB'.repeat(64)]) {
+    for (const input of [
+      `<${name}/>`,
+      `<root ${name}="ordinary"/>`,
+      `<?${name}?><root/>`,
+    ]) {
+      assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+      const output = redactEvidence(input);
+      assert.equal(output, '[REDACTED_XML]', input);
+      assert.doesNotThrow(() => validateRedactedEvidence(output));
+    }
+  }
+});
+
+test('strict XML redaction preserves structure across nested text, CDATA and PI boundaries', () => {
+  const knownSecret = 'password123';
+  const cases = [
+    '<root>pass<em>word</em>123</root>',
+    '<root><a>pass</a><b>word123</b></root>',
+    '<root>pass<em><![CDATA[word]]></em>123</root>',
+    '<root>pass<!-- benign -->word123</root>',
+    '<root>pass&amp;#119;ord123</root>',
+    '<root>pass&#x77;ord123</root>',
+    '<root><![CDATA[token&#61;abc]]></root>',
+    '<root><![CDATA[A & B token&#61;abc]]></root>',
+    '<root><!-- token&#61;abc --></root>',
+    '<root><!-- A & B token&#61;abc --></root>',
+  ];
+  for (const input of cases) {
+    assert.throws(() => validateRedactedEvidence(input, [knownSecret]), /XML|Known secret/);
+    const output = redactEvidence(input, [knownSecret]);
+    assertWellFormedUiXml(output);
+    assert.doesNotMatch(output, /password123|pass(?:&|<|!)#?119?ord123/);
+    validateRedactedEvidence(output, [knownSecret]);
+    assert.equal(redactEvidence(output, [knownSecret]), output, `XML output must be idempotent: ${input}`);
+  }
+
+  const parentAndChild = '<token>abc<password>def</password>ghi</token>';
+  const redactedParentAndChild = redactEvidence(parentAndChild);
+  assert.match(redactedParentAndChild, /^<token>\[REDACTED_XML_TEXT\]<password>\[REDACTED_XML_TEXT\]<\/password>\[REDACTED_XML_TEXT\]<\/token>$/);
+  assertWellFormedUiXml(redactedParentAndChild);
+  validateRedactedEvidence(redactedParentAndChild);
+  assert.equal(redactEvidence(redactedParentAndChild), redactedParentAndChild);
+
+  for (const input of [
+    '<root><![CDATA[token&#61;abc]]></root>',
+    '<root><![CDATA[A & B token&#61;abc]]></root>',
+    '<root><![CDATA[token&amp;amp;amp;amp;#61;abc]]></root>',
+  ]) {
+    const encodedCdata = redactEvidence(input);
+    assert.equal(encodedCdata, '<root><![CDATA[[REDACTED_XML_TEXT]]]></root>');
+    assertWellFormedUiXml(encodedCdata);
+    validateRedactedEvidence(encodedCdata);
+    assert.equal(redactEvidence(encodedCdata), encodedCdata);
+  }
+
+  const encodedComment = redactEvidence('<root><!-- token&#61;abc --></root>');
+  assert.equal(encodedComment, '<root><!--[REDACTED_XML_TEXT]--></root>');
+  assertWellFormedUiXml(encodedComment);
+  validateRedactedEvidence(encodedComment);
+  assert.equal(redactEvidence(encodedComment), encodedComment);
+
+  const mixedComment = redactEvidence('<root><!-- A & B token&#61;abc --></root>');
+  assert.equal(mixedComment, '<root><!--[REDACTED_XML_TEXT]--></root>');
+  validateRedactedEvidence(mixedComment);
+  assert.equal(redactEvidence(mixedComment), mixedComment);
+
+  for (const input of [
+    '<root><!--token&amp;amp;amp;amp;#61;abc--></root>',
+    '<?audit token&amp;amp;amp;amp;#61;abc?><root/>',
+  ]) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i);
+    const output = redactEvidence(input);
+    assert.doesNotMatch(output, /token(?:&|=|#)/);
+    assertWellFormedUiXml(output);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output);
+  }
+});
+
+test('bounded lexical XML shadow scans late encoded credentials through large CDATA and PI payloads', () => {
+  const filler = 'x'.repeat(600 * 1024);
+  const cases = [
+    `<root><![CDATA[${filler} token&#61;late]]></root>`,
+    `<?audit ${filler} token&#61;late?><root/>`,
+  ];
+  for (const input of cases) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i);
+    const output = redactEvidence(input);
+    assert.doesNotMatch(output, /token&#61;late|token=late/);
+    assertWellFormedUiXml(output);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output);
+  }
+});
+
+test('lexical XML shadow accepts long zero-padded numeric references without an unbounded lookahead', () => {
+  const decimalReference = `&#${'0'.repeat(64)}61;`;
+  const hexReference = `&#x${'0'.repeat(64)}3D;`;
+  for (const input of [
+    `<root><![CDATA[token${decimalReference}abc]]></root>`,
+    `<root><!--token${hexReference}abc--></root>`,
+    `<?audit token${hexReference}abc?><root/>`,
+  ]) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i);
+    const output = redactEvidence(input);
+    assert.doesNotMatch(output, /token(?:&|=|#)/);
+    assertWellFormedUiXml(output);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output);
+  }
+});
+
+test('lexical XML shadow fails closed when entity decoding reaches its bounded depth', () => {
+  const encodedEquals = (layers) => `&${'amp;'.repeat(layers)}#61;`;
+  for (const [kind, source] of [
+    ['CDATA', (value) => `<root><![CDATA[token${value}abc]]></root>`],
+    ['comment', (value) => `<root><!--token${value}abc--></root>`],
+    ['PI', (value) => `<?audit token${value}abc?><root/>`],
+  ]) {
+    for (const layers of [3, 4, 5, 6]) {
+      const input = source(encodedEquals(layers));
+      assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, `${kind}/${layers}`);
+      const output = redactEvidence(input);
+      assert.doesNotMatch(output, /token(?:&|=|#)/, `${kind}/${layers}`);
+      assertWellFormedUiXml(output);
+      validateRedactedEvidence(output);
+      assert.equal(redactEvidence(output), output, `${kind}/${layers} must be idempotent`);
+    }
+  }
+});
+
+test('XML processing instructions redact only data and preserve their target', () => {
+  const cases = [
+    ['<?audit token=abc?><root/>', '<?audit [REDACTED_XML_TEXT]?><root/>'],
+    ['<?audit authorization: bearer abc?><root/>', '<?audit [REDACTED_XML_TEXT]?><root/>'],
+    ['<?token abc?><root/>', '<?token [REDACTED_XML_TEXT]?><root/>'],
+    ['<?password true?><root/>', '<?password [REDACTED_XML_TEXT]?><root/>'],
+    ['<?auth:token plainsecret?><root/>', '<?auth:token [REDACTED_XML_TEXT]?><root/>'],
+    ['<?audit token&#61;abc?><root/>', '<?audit [REDACTED_XML_TEXT]?><root/>'],
+    ['<?audit A & B token&#61;abc?><root/>', '<?audit [REDACTED_XML_TEXT]?><root/>'],
+    ['<?token [REDACTED_XML_TEXT]-suffix?><root/>', '<?token [REDACTED_XML_TEXT]?><root/>'],
+    ['<root>authorization: bearer abc</root>', '<root>[REDACTED_XML_TEXT]</root>'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i);
+    const output = redactEvidence(input);
+    assert.equal(output, expected);
+    assertWellFormedUiXml(output);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output);
+  }
+
+  for (const input of [
+    '<?audit A & B?><root/>',
+    '<?ns:a safe?><root/>',
+  ]) {
+    assert.equal(redactEvidence(input), input);
+    assert.doesNotThrow(() => assertWellFormedUiXml(input));
+    assert.doesNotThrow(() => validateRedactedEvidence(input));
+  }
+
+  const malformed = ['<?xml?><root/>', '<?audit token=abc?><root></root', '<root><a></root>'];
+  for (const input of malformed) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+    const output = redactEvidence(input);
+    assert.equal(output, '[REDACTED_XML]', input);
+    assert.doesNotThrow(() => validateRedactedEvidence(output));
+  }
+
+  for (const malformedXml of [
+    '<root token="[REDACTED_VALUE]"',
+    '<root token="[REDACTED_VALUE]\'>',
+    '<root></other>',
+    '<root/><other/>',
+    '<root>&unknown;</root>',
+    '<root a="x"b="y"/>',
+    '<?xml version="1.0"encoding="UTF-8"?><root/>',
+    '<?xml\u00a0version="1.0"?><root/>',
+    '<root\u00a0a="x"/>',
+    '<?audit\u00a0safe?><root/>',
+    '<root safe="x\u0001y"/>',
+    '<root>safe\u000Btext</root>',
+    '<root><!--safe\u0001data--></root>',
+    '<root><!--safe---></root>',
+  ]) {
+    assert.throws(() => assertWellFormedUiXml(malformedXml), /XML|root|tag|entity|attribute/i, malformedXml);
+  }
+
+  const legalDeclarations = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><root/>',
+    '<?xml version="1.0" standalone="yes"?><root/>',
+    "<?xml version='1.1' encoding='UTF-8'?><root/>",
+  ];
+  for (const input of legalDeclarations) {
+    assert.equal(redactEvidence(input), input);
+    assert.doesNotThrow(() => validateRedactedEvidence(input));
+    assert.equal(redactEvidence(input), redactEvidence(input));
+  }
+  for (const input of [
+    '<?xml version="2.0"?><root/>',
+    '<?xml encoding="UTF-8" version="1.0"?><root/>',
+    '<?xml version="1.0" version="1.1"?><root/>',
+    '<?xml version="1.0" token="plainsecret"?><root/>',
+    ' <?xml version="1.0"?><root/>',
+    '<?xml\u00a0version="1.0"?><root/>',
+    '<root\u00a0a="x"/>',
+    '<root a="x"b="y"/>',
+    '<?xml version="1.0"encoding="UTF-8"?><root/>',
+    '<root>safe]]>text</root>',
+    '<root>safe\u0000text</root>',
+    '<root>safe\u000Btext</root>',
+    '<root><!--safe\u0001data--></root>',
+    '<root><!--safe---></root>',
+    '<?audit\u00a0safe?><root/>',
+  ]) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+    assert.equal(redactEvidence(input), '[REDACTED_XML]', input);
+  }
+  for (const input of [
+    '<root safe="x\u0001y"/>',
+    '<root safe="x<y"/>',
+    '<root safe="<"/>',
+  ]) {
+    assert.throws(() => validateRedactedEvidence(input), /XML|credential|secret/i, input);
+    const output = redactEvidence(input);
+    assert.equal(output, '<root safe="[REDACTED_VALUE]"/>', input);
+    assert.doesNotThrow(() => assertWellFormedUiXml(output));
+    assert.doesNotThrow(() => validateRedactedEvidence(output));
+  }
+});
+
+test('XML candidate known secrets never cross markup boundaries', () => {
+  const input = '<root>abc</root>';
+  const output = redactEvidence(input, ['abc</root>']);
+  assert.equal(output, '[REDACTED_XML]');
+  validateRedactedEvidence(output, ['abc</root>']);
+  assert.equal(redactEvidence(output, ['abc</root>']), output);
+
+  const structured = '<root>authorization: bearer abc</root>';
+  const structuredOutput = redactEvidence(structured, ['authorization: bearer abc</root>']);
+  assert.equal(structuredOutput, '<root>[REDACTED_XML_TEXT]</root>');
+  assertWellFormedUiXml(structuredOutput);
+  validateRedactedEvidence(structuredOutput, ['authorization: bearer abc</root>']);
+
+  const safeLongName = `<testsuite><${'diagnostic-node'.repeat(6)} /></testsuite>`;
+  assert.equal(redactEvidence(safeLongName), safeLongName);
+  assertWellFormedUiXml(safeLongName);
+  assert.doesNotThrow(() => validateRedactedEvidence(safeLongName));
+});
+
+test('strict XML parser fails closed at a bounded element budget without retaining a hostile tree', () => {
+  const childCount = 50_001;
+  const input = `<root>${'<item/>'.repeat(childCount)}</root>`;
+  assert.throws(() => validateRedactedEvidence(input), /XML evidence exceeds|XML/);
+  const output = redactEvidence(input);
+  assert.equal(output, '[REDACTED_XML]');
+  assert.doesNotThrow(() => validateRedactedEvidence(output));
+  assert.equal(redactEvidence(output), output);
+});
+
+test('redacts qualified, escaped and property-path secret keys without changing delimiters', () => {
+  const input = [
+    '{"auth:token":"plainsecret","a:b:token":"colon-secret","a::token":"double-colon-secret",',
+    ' "π:token":"unicode-prefix-secret",":password":"malformed-prefix-secret",',
+    ' "pass\\u0077ord":"unicode-escaped-secret","auth\\u003Atoken":"escaped-suffix-secret",',
+    ' "broken\\u00ZZ":"malformed-escape-secret","safe":"keep"}',
+    String.raw`{'auth:token':'plainsecret','a:b:token':'single-colon-secret','a::PaSsWoRd':'single-case-secret','broken\q':'malformed-single-secret','safe':'keep'}`,
+    '?auth:token=plainsecret&a:b:token=colon-query-secret&π:token=unicode-query-secret',
+    '&:password=malformed-query-secret&pass%77ord=encoded-password-secret&auth%3Atoken=encoded-suffix-secret',
+    '&pass%2577ord=double-encoded-password-secret&bad%ZZ=malformed-percent-secret&safe=keep&safe%20key=keep',
+    'credentials.password = plainsecret',
+    'session.refresh_token=refresh-property-secret',
+    'obj?.password=optional-property-secret',
+    'κ.password=unicode-property-secret',
+    'obj.κ.password=unicode-final-property-secret',
+    'obj?.[password]=optional-bracket-property-secret',
+    'obj?.["password"]="optional-quoted-bracket-property-secret"',
+    "obj?.['password']='optional-single-bracket-property-secret'",
+    'config[password]=bracket-property-secret',
+    'config["password"]="quoted-bracket-property-secret"',
+    "config['password']='single-quoted-bracket-property-secret'",
+    'safe.path = keep',
+    '{"message":"{\\"password\\":\\"plainsecret\\"}"}',
+    String.raw`payload={\"password\":\"plainsecret\"}`,
+    '?payload=%7B%22password%22%3A%22plainsecret%22%7D',
+  ].join('\n');
+
+  const output = redactEvidence(input);
+  validateRedactedEvidence(output);
+  for (const secret of [
+    'plainsecret', 'colon-secret', 'double-colon-secret', 'unicode-prefix-secret', 'malformed-prefix-secret',
+    'unicode-escaped-secret', 'escaped-suffix-secret', 'malformed-escape-secret', 'single-colon-secret',
+    'single-case-secret', 'malformed-single-secret', 'colon-query-secret', 'unicode-query-secret',
+    'malformed-query-secret', 'encoded-password-secret', 'encoded-suffix-secret', 'double-encoded-password-secret',
+    'malformed-percent-secret', 'refresh-property-secret', 'optional-property-secret', 'unicode-property-secret',
+    'unicode-final-property-secret', 'optional-bracket-property-secret',
+    'optional-quoted-bracket-property-secret', 'optional-single-bracket-property-secret', 'bracket-property-secret',
+    'quoted-bracket-property-secret', 'single-quoted-bracket-property-secret',
+  ]) {
+    assert.doesNotMatch(output, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), secret);
+  }
+  assert.match(output, /"auth:token":"\[REDACTED_JSON\]"/);
+  assert.match(output, /"pass\\u0077ord":"\[REDACTED_JSON\]"/);
+  assert.match(output, /'auth:token':'\[REDACTED_OBJECT\]'/);
+  assert.match(output, /\?auth:token=\[REDACTED_QUERY\]/);
+  assert.match(output, /pass%77ord=\[REDACTED_QUERY\]/);
+  assert.match(output, /auth%3Atoken=\[REDACTED_QUERY\]/);
+  assert.match(output, /safe=keep/);
+  assert.match(output, /safe%20key=keep/);
+  assert.match(output, /credentials\.password = \[REDACTED_PROPERTY\]/);
+  assert.match(output, /obj\?\.password=\[REDACTED_PROPERTY\]/);
+  assert.match(output, /κ\.password=\[REDACTED_PROPERTY\]/);
+  assert.match(output, /obj\.κ\.password=\[REDACTED_PROPERTY\]/);
+  assert.match(output, /obj\?\.\[password\]=\[REDACTED_PROPERTY\]/);
+  assert.match(output, /obj\?\.\["password"\]="\[REDACTED_PROPERTY\]"/);
+  assert.match(output, /obj\?\.\['password'\]='\[REDACTED_PROPERTY\]'/);
+  assert.match(output, /config\[password\]=\[REDACTED_PROPERTY\]/);
+  assert.match(output, /config\["password"\]="\[REDACTED_PROPERTY\]"/);
+  assert.match(output, /safe\.path = keep/);
+
+  const outerJson = JSON.parse(redactEvidence('{"auth:token":"secret","safe":"keep"}'));
+  assert.equal(outerJson.safe, 'keep');
+  const nestedJson = JSON.parse(output.split('\n').find((line) => line.startsWith('{"message"')));
+  assert.equal(nestedJson.message, '{"password":"[REDACTED_JSON]"}');
+  const encodedPayload = new URL(`https://redaction.invalid/${output.split('\n').at(-1)}`).searchParams.get('payload');
+  assert.equal(encodedPayload, '{"password":"[REDACTED_JSON]"}');
+});
+
+test('malformed property brackets do not hide later secret assignments', () => {
+  const input = [
+    'safe[unterminated',
+    'credentials.password=plainsecret',
+    'safe["unterminated',
+    'session.refresh_token=refresh-secret',
+    'safe[unterminated credentials.password=second-secret',
+    'safe["a=b"].password=quoted-bracket-prefix-secret',
+  ].join('\n');
+  const output = redactEvidence(input);
+  validateRedactedEvidence(output);
+  assert.match(output, /credentials\.password=\[REDACTED_PROPERTY\]/g);
+  assert.match(output, /session\.refresh_token=\[REDACTED_PROPERTY\]/g);
+  assert.doesNotMatch(output, /plainsecret|refresh-secret|second-secret|quoted-bracket-prefix-secret/);
+  assert.match(output, /safe\["a=b"\]\.password=\[REDACTED_PROPERTY\]/);
+});
+
+test('redacts primitive and compound JSON/object secret values while preserving safe syntax', () => {
+  const jsonInput = '{"password":123456,"a:b:token":true,"π:refresh_token":null,'
+    + '"challenge_token":987654,"nested":{"password":{"value":"secret"}},"safe":"keep",'
+    + '"items":[{"auth:token":false}]}';
+  const jsonOutput = redactEvidence(jsonInput);
+  validateRedactedEvidence(jsonOutput);
+  const json = JSON.parse(jsonOutput);
+  assert.equal(json.password, '[REDACTED_JSON]');
+  assert.equal(json['a:b:token'], '[REDACTED_JSON]');
+  assert.equal(json['π:refresh_token'], '[REDACTED_JSON]');
+  assert.equal(json.challenge_token, '[REDACTED_JSON]');
+  assert.equal(json.nested.password, '[REDACTED_JSON]');
+  assert.equal(json.items[0]['auth:token'], '[REDACTED_JSON]');
+  assert.equal(json.safe, 'keep');
+
+  const objectOutput = redactEvidence(
+    "{'password':123456,'a:b:token':true,'refresh_token':null,'nested':{'password':[1,2,3]},'safe':'keep'}",
+  );
+  assert.match(objectOutput, /'password':'\[REDACTED_OBJECT\]'/);
+  assert.match(objectOutput, /'a:b:token':'\[REDACTED_OBJECT\]'/);
+  assert.match(objectOutput, /'refresh_token':'\[REDACTED_OBJECT\]'/);
+  assert.match(objectOutput, /'nested':\{'password':'\[REDACTED_OBJECT\]'\}/);
+  assert.match(objectOutput, /'safe':'keep'/);
+
+  const escapedOutput = redactEvidence(String.raw`payload={\"password\":123,\"safe\":true}`);
+  assert.match(escapedOutput, /payload=\{\\"password\\":\\"\[REDACTED_JSON\]\\",\\"safe\\":true\}/);
+  const escapedCompoundOutput = redactEvidence(
+    String.raw`payload={\"password\":{\"nested\":\"compound-secret\"},\"items\":[{\"token\":\"array-secret\"}]}`,
+  );
+  assert.match(escapedCompoundOutput, /payload=\{\\"password\\":\\"\[REDACTED_JSON\]\\",\\"items\\":\[\{\\"token\\":\\"\[REDACTED_JSON\]\\"\}\]\}/);
+  assert.doesNotMatch(escapedCompoundOutput, /compound-secret|array-secret/);
+  const encodedOutput = redactEvidence('?payload=%7B%22auth%3Atoken%22%3Afalse%7D');
+  assert.equal(
+    decodeURIComponent(encodedOutput.slice('?payload='.length)),
+    '{"auth:token":"[REDACTED_JSON]"}',
+  );
+});
+
+test('boundedly redacts nested JSON-string and query encodings without leaking at the depth limit', () => {
+  const base = JSON.stringify({ password: 'plainsecret', safe: 'keep' });
+  for (const depth of [2, 3]) {
+    let input = base;
+    for (let index = 0; index < depth; index += 1) input = JSON.stringify(input);
+    const output = redactEvidence(input);
+    validateRedactedEvidence(output);
+    assert.doesNotMatch(output, /plainsecret/);
+    let observed = JSON.parse(output);
+    for (let index = 0; index < depth; index += 1) observed = JSON.parse(observed);
+    assert.equal(observed.password, '[REDACTED_JSON]');
+    assert.equal(observed.safe, 'keep');
+  }
+
+  let beyondLimit = base;
+  for (let index = 0; index < 7; index += 1) beyondLimit = JSON.stringify(beyondLimit);
+  const boundedOutput = redactEvidence(beyondLimit);
+  validateRedactedEvidence(boundedOutput);
+  assert.doesNotMatch(boundedOutput, /plainsecret/);
+  assert.doesNotThrow(() => JSON.parse(boundedOutput));
+
+  for (const depth of [1, 2, 3]) {
+    let encoded = base;
+    for (let index = 0; index < depth; index += 1) encoded = encodeURIComponent(encoded);
+    const output = redactEvidence(`?payload=${encoded}&safe=keep`);
+    validateRedactedEvidence(output);
+    const payload = new URL(`https://redaction.invalid/${output}`).searchParams.get('payload');
+    let decoded = payload;
+    for (let index = 0; index < depth; index += 1) decoded = decodeURIComponent(decoded);
+    const observed = JSON.parse(decoded);
+    assert.equal(observed.password, '[REDACTED_JSON]');
+    assert.equal(observed.safe, 'keep');
+  }
+  assert.equal(redactEvidence('?safe=%25&keep=1'), '?safe=%25&keep=1');
+  const malformed = redactEvidence('?payload=%7B%22password%22%3A%22bad%ZZ%22%7D&safe=keep');
+  assert.match(malformed, /payload=\[REDACTED_QUERY\]&safe=keep/);
+  assert.doesNotMatch(malformed, /bad/);
+
+  for (const depth of [1, 2, 3, 4]) {
+    let encoded = depth === 1 ? 'x#token=plainsecret' : 'https://redaction.invalid/cb#access_token=plainsecret';
+    for (let index = 0; index < depth; index += 1) encoded = encodeURIComponent(encoded);
+    const output = redactEvidence(`?next=${encoded}&safe=keep`);
+    validateRedactedEvidence(output);
+    assert.doesNotMatch(output, /plainsecret/);
+    assert.match(output, /safe=keep/);
+  }
+  const rawNestedQuery = redactEvidence('?next=?token=plainsecret&safe=keep');
+  assert.equal(rawNestedQuery, '?next=?token=[REDACTED_QUERY]&safe=keep');
+  let deeplyNestedQuery = 'token=plainsecret';
+  for (let index = 0; index < 6; index += 1) deeplyNestedQuery = `?next=${deeplyNestedQuery}`;
+  const boundedNestedQuery = redactEvidence(`?next=${deeplyNestedQuery}&safe=keep`);
+  validateRedactedEvidence(boundedNestedQuery);
+  assert.doesNotMatch(boundedNestedQuery, /plainsecret/);
+});
+
+test('known secrets are redacted through bounded JSON and URL encodings in arbitrary context', () => {
+  const jsonCases = [
+    ['quote', 'abc"defg'],
+    ['backslash', String.raw`abc\defg`],
+    ['newline', 'abc\ndefg'],
+  ];
+  for (const [label, secret] of jsonCases) {
+    const input = JSON.stringify({ message: secret, safe: 'keep' });
+    assert.throws(() => validateRedactedEvidence(input, [secret]), /Known secret remained/);
+    const output = redactEvidence(input, [secret]);
+    assert.equal(output, '{"message":"[REDACTED_KNOWN_SECRET]","safe":"keep"}', label);
+    assert.equal(JSON.parse(output).safe, 'keep', label);
+    validateRedactedEvidence(output, [secret]);
+    assert.equal(redactEvidence(output, [secret]), output, `${label} output must be byte-idempotent`);
+  }
+
+  const querySecret = 'abc/defg';
+  const queryInput = '?message=abc%252Fdefg&safe=keep';
+  assert.throws(() => validateRedactedEvidence(queryInput, [querySecret]), /Known secret remained/);
+  const queryOutput = redactEvidence(queryInput, [querySecret]);
+  assert.equal(queryOutput, '?message=[REDACTED_KNOWN_SECRET]&safe=keep');
+  validateRedactedEvidence(queryOutput, [querySecret]);
+  assert.equal(redactEvidence(queryOutput, [querySecret]), queryOutput);
+});
+
+test('redaction markers remain atomic and byte-idempotent across evidence formats', () => {
+  const cases = [
+    [
+      'property',
+      'ctx.auth.realm.token=[REDACTED_PROPERTY]',
+    ],
+    [
+      'bracket property',
+      'config[password]=[REDACTED_PROPERTY]',
+    ],
+    [
+      'JSON',
+      '{"password":"[REDACTED_JSON]"}',
+    ],
+    [
+      'object',
+      "{'password':'[REDACTED_OBJECT]'}",
+    ],
+    [
+      'query',
+      '?token=[REDACTED_QUERY]',
+    ],
+    [
+      'XML',
+      '<hierarchy><node password="false" text="[REDACTED_VALUE]"/></hierarchy>',
+    ],
+  ];
+  for (const [label, input] of cases) {
+    const output = redactEvidence(input);
+    assert.equal(output, input, `${label} marker should remain unchanged`);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output, `${label} output must be byte-idempotent`);
+  }
+
+  const knownSecretInput = 'ctx.auth.realm.token=lowvalue safe=ok';
+  const knownSecretOutput = redactEvidence(knownSecretInput, ['lowvalue']);
+  assert.equal(knownSecretOutput, 'ctx.auth.realm.token=[REDACTED_KNOWN_SECRET] safe=ok');
+  assert.equal(redactEvidence(knownSecretOutput, ['lowvalue']), knownSecretOutput);
+  validateRedactedEvidence(knownSecretOutput, ['lowvalue']);
+});
+
+test('validator rejects low-entropy secret-key values in every supported syntax', () => {
+  const rawCases = [
+    '{"token":"abc"}',
+    '{token: abc}',
+    '?token=abc',
+    'ctx.token=abc',
+    '<root token="abc"/>',
+    '<hierarchy><node auth:token="abc"/></hierarchy>',
+  ];
+  for (const input of rawCases) {
+    assert.throws(() => validateRedactedEvidence(input), /secret|credential/i, input);
+    const output = redactEvidence(input);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output, `redacted output must be idempotent: ${input}`);
+  }
+
+  const validUiXml = '<hierarchy><node password="false"/></hierarchy>';
+  assert.doesNotThrow(() => validateRedactedEvidence(validUiXml));
+  assert.equal(redactEvidence(validUiXml), validUiXml);
+});
+
+test('marker-looking secret values cannot hide a suffix', () => {
+  const rawCases = [
+    'token=[REDACTED_FAKE]lowvalue',
+    '{token: [REDACTED_FAKE]lowvalue}',
+    'ctx.token=[REDACTED_FAKE]lowvalue',
+    'token=[REDACTED_VALUE]-real-secret',
+  ];
+  for (const input of rawCases) {
+    assert.throws(() => validateRedactedEvidence(input), /secret|credential/i, input);
+    const output = redactEvidence(input);
+    assert.doesNotMatch(output, /lowvalue|real-secret/);
+    validateRedactedEvidence(output);
+    assert.equal(redactEvidence(output), output, `spoof output must be idempotent: ${input}`);
+  }
+
+  for (const input of [
+    'token=[REDACTED_VALUE]',
+    '{token: [REDACTED_VALUE]}',
+    'ctx.token=[REDACTED_PROPERTY]',
+  ]) {
+    assert.doesNotThrow(() => validateRedactedEvidence(input));
+    assert.equal(redactEvidence(input), input);
+  }
+});
+
+test('known-secret matching covers bounded standard and URL-safe base64 variants', () => {
+  const cases = [
+    ['password123', 'cGFzc3dvcmQxMjM'],
+    ['~~~????', 'fn5-Pz8_Pw'],
+  ];
+  for (const [secret, encoded] of cases) {
+    assert.throws(() => validateRedactedEvidence(`message=${encoded}`, [secret]), /Known secret/);
+    const output = redactEvidence(`message=${encoded}`, [secret]);
+    assert.equal(output, 'message=[REDACTED_KNOWN_SECRET]');
+    validateRedactedEvidence(output, [secret]);
+    assert.equal(redactEvidence(output, [secret]), output);
+  }
+});
+
+test('nonmatching deep property chains remain bounded and structurally unchanged', () => {
+  const input = `${'a.'.repeat(16_384)}safe`;
+  assert.equal(redactEvidence(input), input);
+});
+
+test('repeated malformed property brackets recover in linear time without hiding later data', () => {
+  const input = `${'a['.repeat(16_384)}safe\ncredentials.password=bracket-recovery-secret`;
+  const output = redactEvidence(input);
+  assert.match(output, /credentials\.password=\[REDACTED_PROPERTY\]/);
+  assert.doesNotMatch(output, /bracket-recovery-secret/);
+  const newline = input.indexOf('\n');
+  assert.equal(output.slice(0, newline), input.slice(0, newline));
+});
+
+test('unterminated escaped JSON strings do not trigger repeated suffix rescans', () => {
+  const input = '{"safe":"' + '\\"'.repeat(32_768) + 'x\ncredentials.password=escaped-quote-recovery-secret';
+  const output = redactEvidence(input);
+  assert.match(output, /credentials\.password=\[REDACTED_PROPERTY\]/);
+  assert.doesNotMatch(output, /escaped-quote-recovery-secret/);
+});
+
 test('structured redactor removes headers, JSON, query, Prisma and multiline credentials', () => {
   const secret = 'ExactSecretAa1!_0123456789';
   const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtb2JpbGUtdGVzdCJ9.abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
@@ -339,7 +1497,7 @@ test('strict fixture manifest v2 redacts every identity and binds its raw source
     fs.rmSync(output);
     fs.writeFileSync(input, JSON.stringify({ ...value, unexpected: true }), { mode: 0o600 });
     assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);
-    const hostileNested = structuredClone(value);
+    const hostileNested = globalThis.structuredClone(value);
     hostileNested.fixture.scenarios.approval.unexpected = true;
     fs.writeFileSync(input, JSON.stringify(hostileNested), { mode: 0o600 });
     assert.throws(() => redactEvidenceFile(input, output), /strict schema v2 boundary/);

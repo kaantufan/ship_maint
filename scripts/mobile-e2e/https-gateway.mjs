@@ -6,6 +6,7 @@ import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { Transform } from 'node:stream';
+import { clearImmediate, setImmediate } from 'node:timers';
 import { pathToFileURL } from 'node:url';
 
 const OBJECT_PATH_PATTERN = /^\/mobile-private\/[0-9a-f]{64}$/;
@@ -14,6 +15,217 @@ const NONCE_PATTERN = /^[0-9a-f]{32,64}$/;
 const MAX_PROXY_BODY_BYTES = 1024 * 1024;
 const MAX_HEADER_BYTES = 16 * 1024;
 const IDLE_TIMEOUT_MS = 15_000;
+const PROXY_LEDGER_EVENT = 'mobile_e2e_proxy_request';
+const PROXY_LEDGER_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+const PROXY_LEDGER_PATHS = new Set(['/api/v1/mobile/field/my-work']);
+const MAX_LEDGER_PATHNAME_BYTES = 512;
+const MAX_LEDGER_DURATION_MS = 2_147_483_647;
+const MAX_LEDGER_RESPONSE_BYTES = 2_147_483_647;
+const MAX_LEDGER_PENDING_WRITES = 256;
+let proxyLedgerSequence = 0;
+
+function normalizedLedgerMethod(method) {
+  const normalized = typeof method === 'string' ? method.toUpperCase() : '';
+  return PROXY_LEDGER_METHODS.has(normalized) ? normalized : 'OTHER';
+}
+
+function ledgerPathname(requestUrl) {
+  if (typeof requestUrl !== 'string' || requestUrl.length === 0) return '/[invalid-path]';
+  // Fragments are not valid in an origin-form request-target. Reject them
+  // rather than treating a raw target containing one as the canonical route.
+  if (requestUrl.includes('#')) return '/[other]';
+  const separator = requestUrl.indexOf('?');
+  const rawPath = requestUrl.slice(0, separator < 0 ? requestUrl.length : separator);
+  if (Buffer.byteLength(rawPath, 'utf8') > MAX_LEDGER_PATHNAME_BYTES) return '/[path-too-long]';
+  // Node's request.url is origin-form. Do not run it through URL normalization:
+  // dot segments, encoded separators, backslashes and authority-form URLs must not
+  // become a disclosed canonical route while the upstream still receives the raw URL.
+  if (!/^[!-~]*$/.test(rawPath) || !rawPath.startsWith('/')
+      || rawPath.includes('\\') || rawPath.includes('%')) return '/[other]';
+  return PROXY_LEDGER_PATHS.has(rawPath) ? rawPath : '/[other]';
+}
+
+function boundedLedgerStatus(statusCode) {
+  return Number.isSafeInteger(statusCode) && statusCode >= 100 && statusCode <= 599 ? statusCode : 502;
+}
+
+function boundedLedgerDuration(durationMs) {
+  return Number.isSafeInteger(durationMs) && durationMs >= 0
+    ? Math.min(durationMs, MAX_LEDGER_DURATION_MS)
+    : 0;
+}
+
+function boundedLedgerResponseBytes(responseBytes) {
+  return Number.isSafeInteger(responseBytes) && responseBytes >= 0 && responseBytes <= MAX_LEDGER_RESPONSE_BYTES
+    ? responseBytes
+    : undefined;
+}
+
+const proxyLedgerOutputStates = new WeakMap();
+
+function outputIsUnavailable(output) {
+  return output.destroyed === true || output.closed === true || output.writableEnded === true
+    || output.writableFinished === true || output.writableAborted === true;
+}
+
+function detachProxyLedgerOutputState(output, state) {
+  if (!state.active) return;
+  state.active = false;
+  for (const entry of state.pending) {
+    entry.released = true;
+    if (entry.releaseTimer !== undefined) clearImmediate(entry.releaseTimer);
+  }
+  state.pending.clear();
+  if (typeof output.removeListener === 'function') {
+    try { output.removeListener('error', state.onError); } catch { /* failing evidence output is non-fatal */ }
+    try { output.removeListener('close', state.onClose); } catch { /* failing evidence output is non-fatal */ }
+    if (state.drainListenerAttached) {
+      try { output.removeListener('drain', state.onDrain); } catch { /* failing evidence output is non-fatal */ }
+      state.drainListenerAttached = false;
+    }
+  }
+  if (proxyLedgerOutputStates.get(output) === state) proxyLedgerOutputStates.delete(output);
+}
+
+function createProxyLedgerOutputState(output) {
+  if ((typeof output !== 'object' && typeof output !== 'function') || output === null) return undefined;
+  const state = {
+    active: true,
+    output,
+    pending: new Set(),
+    blocked: false,
+    drainListenerAttached: false,
+    onError: undefined,
+    onClose: undefined,
+    onDrain: undefined,
+  };
+  state.onError = () => detachProxyLedgerOutputState(output, state);
+  state.onClose = () => detachProxyLedgerOutputState(output, state);
+  state.onDrain = () => {
+    state.drainListenerAttached = false;
+    state.blocked = false;
+    if (state.pending.size === 0) detachProxyLedgerOutputState(output, state);
+  };
+  proxyLedgerOutputStates.set(output, state);
+  if (typeof output.once !== 'function' || typeof output.removeListener !== 'function') return state;
+  try {
+    output.once('error', state.onError);
+    output.once('close', state.onClose);
+    return state;
+  } catch {
+    detachProxyLedgerOutputState(output, state);
+    return undefined;
+  }
+}
+
+function retainProxyLedgerOutputWrite(output) {
+  let state = proxyLedgerOutputStates.get(output);
+  if (!state?.active) state = createProxyLedgerOutputState(output);
+  if (!state) return undefined;
+  const entry = { state, released: false, releaseTimer: undefined, releaseTurnsRemaining: 0 };
+  state.pending.add(entry);
+  return entry;
+}
+
+function releaseProxyLedgerOutputWrite(entry) {
+  if (!entry || entry.released) return;
+  entry.released = true;
+  if (entry.releaseTimer !== undefined) {
+    clearImmediate(entry.releaseTimer);
+    entry.releaseTimer = undefined;
+  }
+  const { state } = entry;
+  if (!state.active) return;
+  if (entry.failed) {
+    detachProxyLedgerOutputState(state.output, state);
+    return;
+  }
+  state.pending.delete(entry);
+  if (state.pending.size === 0 && !state.blocked) {
+    detachProxyLedgerOutputState(state.output, state);
+  }
+}
+
+function scheduleProxyLedgerOutputWriteRelease(entry, graceTurns = 0) {
+  if (!entry || entry.released) return;
+  entry.releaseTurnsRemaining = Math.max(entry.releaseTurnsRemaining, graceTurns);
+  if (entry.releaseTimer !== undefined) return;
+  const release = () => {
+    entry.releaseTimer = undefined;
+    if (entry.released) return;
+    if (entry.releaseTurnsRemaining > 0) {
+      entry.releaseTurnsRemaining -= 1;
+      entry.releaseTimer = setImmediate(release);
+      return;
+    }
+    releaseProxyLedgerOutputWrite(entry);
+  };
+  entry.releaseTimer = setImmediate(release);
+}
+
+function markProxyLedgerOutputBlocked(state) {
+  state.blocked = true;
+  if (state.drainListenerAttached || typeof state.output.once !== 'function') return;
+  try {
+    state.output.once('drain', state.onDrain);
+    state.drainListenerAttached = true;
+  } catch {
+    // If drain observation is unavailable, remain blocked. Dropping later
+    // ledger entries is safer than allowing an opaque Writable to grow.
+  }
+}
+
+function writeGatewayLine(output, value) {
+  let entry;
+  try {
+    if (typeof output?.write !== 'function') return;
+    if (outputIsUnavailable(output)) {
+      const state = proxyLedgerOutputStates.get(output);
+      if (state?.active) detachProxyLedgerOutputState(output, state);
+      return;
+    }
+    const currentState = proxyLedgerOutputStates.get(output);
+    if (currentState?.active && (currentState.blocked || currentState.pending.size >= MAX_LEDGER_PENDING_WRITES)) return;
+    entry = retainProxyLedgerOutputWrite(output);
+    if (!entry) return;
+    // Do not await or queue stdout: evidence logging must never add backpressure to the proxy.
+    const accepted = output.write(`${JSON.stringify(value)}\n`, (error) => {
+      // Keep the listener through one turn so an error emitted immediately before or after
+      // the write callback remains handled. A callback-only failure still gets bounded cleanup.
+      entry.failed = Boolean(error);
+      scheduleProxyLedgerOutputWriteRelease(entry, error ? 1 : 0);
+    });
+    if (accepted === false && entry.state.active) markProxyLedgerOutputBlocked(entry.state);
+  } catch {
+    // A closed or failing evidence pipe must not change request handling semantics.
+    // The callback may never arrive after a synchronous write failure; defer cleanup one turn
+    // so an error emitted by the write itself is still observed by the temporary listener.
+    if (entry) entry.failed = true;
+    scheduleProxyLedgerOutputWriteRelease(entry, 1);
+  }
+}
+
+function nextProxyLedgerSequence() {
+  if (proxyLedgerSequence < Number.MAX_SAFE_INTEGER) proxyLedgerSequence += 1;
+  return proxyLedgerSequence;
+}
+
+export function createProxyRequestLedger(output = process.stdout) {
+  return ({ method, requestUrl, statusCode, durationMs, responseBytes }) => {
+    const event = {
+      event: PROXY_LEDGER_EVENT,
+      sequence: nextProxyLedgerSequence(),
+      method: normalizedLedgerMethod(method),
+      pathname: ledgerPathname(requestUrl),
+      status: boundedLedgerStatus(statusCode),
+      durationMs: boundedLedgerDuration(durationMs),
+    };
+    const boundedResponseBytes = boundedLedgerResponseBytes(responseBytes);
+    if (boundedResponseBytes !== undefined) event.responseBytes = boundedResponseBytes;
+    writeGatewayLine(output, event);
+    return event;
+  };
+}
 
 function safeEqual(left, right) {
   const a = Buffer.from(left);
@@ -211,22 +423,119 @@ export function proxyBodyLengthAllowed(value) {
   return Number.isSafeInteger(parsed) && parsed <= MAX_PROXY_BODY_BYTES;
 }
 
-function proxyHttp(request, response, config) {
+function proxyHttp(request, response, config, recordProxyRequest) {
+  const startedAt = process.hrtime.bigint();
+  let upstream;
+  let upstreamResponse;
+  let ledgerStatus;
+  let upstreamStatus;
+  let responseBytes = 0;
+  let responseBytesAvailable = false;
+  let responseBytesOverflowed = false;
+  let ledgerRecorded = false;
+  const elapsedMilliseconds = () => {
+    try {
+      const elapsed = process.hrtime.bigint() - startedAt;
+      return Number(elapsed / 1_000_000n);
+    } catch {
+      return 0;
+    }
+  };
+  const recordFailure = (statusCode) => {
+    if (ledgerStatus === undefined) ledgerStatus = statusCode;
+  };
+  const abortUpstream = () => {
+    try { upstreamResponse?.destroy(); } catch { /* upstream teardown is best effort */ }
+    try { upstream?.destroy(); } catch { /* upstream teardown is best effort */ }
+  };
+  const recordCompletion = () => {
+    if (ledgerRecorded) return;
+    ledgerRecorded = true;
+    try {
+      recordProxyRequest({
+        method: request.method,
+        requestUrl: request.url,
+        statusCode: ledgerStatus ?? upstreamStatus ?? (response.headersSent ? response.statusCode : undefined),
+        durationMs: elapsedMilliseconds(),
+        responseBytes: responseBytesAvailable && !responseBytesOverflowed ? responseBytes : undefined,
+      });
+    } catch {
+      // Evidence logging must remain fail-safe even if a test or pipe supplies a bad logger.
+    }
+  };
+  response.once('finish', recordCompletion);
+  response.once('close', () => {
+    if (!response.writableFinished) {
+      recordFailure(499);
+      abortUpstream();
+      recordCompletion();
+    }
+  });
+  response.once('error', () => {
+    recordFailure(502);
+    abortUpstream();
+    recordCompletion();
+  });
+
   const headers = normalizedForwardHeaders(request.headers, config.backendPort, config.hostname);
   if (!proxyBodyLengthAllowed(request.headers['content-length'])) {
+    recordFailure(413);
     request.resume();
     response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_BODY_TOO_LARGE', message: 'Disposable request body exceeded the gateway limit' } }));
     return;
   }
-  const upstream = http.request({ hostname: '127.0.0.1', port: config.backendPort, method: request.method, path: request.url, headers }, (upstreamResponse) => {
+  upstream = http.request({ hostname: '127.0.0.1', port: config.backendPort, method: request.method, path: request.url, headers }, (nextUpstreamResponse) => {
+    upstreamResponse = nextUpstreamResponse;
+    upstreamStatus = boundedLedgerStatus(upstreamResponse.statusCode);
+    responseBytesAvailable = true;
+    if (response.destroyed || response.writableEnded) {
+      abortUpstream();
+      return;
+    }
     response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
-    upstreamResponse.pipe(response);
+    const responseByteCounter = new Transform({
+      transform(chunk, _encoding, callback) {
+        if (!responseBytesOverflowed) {
+          const chunkBytes = chunk?.byteLength;
+          if (!Number.isSafeInteger(chunkBytes) || chunkBytes < 0
+              || chunkBytes > MAX_LEDGER_RESPONSE_BYTES - responseBytes) {
+            responseBytesOverflowed = true;
+          } else {
+            responseBytes += chunkBytes;
+          }
+        }
+        callback(null, chunk);
+      },
+    });
+    responseByteCounter.once('error', () => {
+      recordFailure(502);
+      abortUpstream();
+      if (!response.writableEnded) response.destroy();
+    });
+    upstreamResponse.once('aborted', () => {
+      recordFailure(502);
+      abortUpstream();
+      if (!response.writableEnded) response.destroy();
+    });
+    upstreamResponse.once('error', () => {
+      recordFailure(502);
+      abortUpstream();
+      if (!response.writableEnded) response.destroy();
+    });
+    upstreamResponse.pipe(responseByteCounter).pipe(response);
   });
   upstream.on('error', () => {
-    if (response.writableEnded) return;
+    if (response.destroyed || response.writableEnded) return;
+    recordFailure(502);
     if (!response.headersSent) response.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPSTREAM_UNAVAILABLE', message: 'Disposable backend is unavailable' } }));
+  });
+  request.once('aborted', () => {
+    recordFailure(499);
+    abortUpstream();
+    if (!response.writableEnded && !response.destroyed) response.destroy();
+    recordCompletion();
   });
   upstream.setTimeout(IDLE_TIMEOUT_MS, () => upstream.destroy(new Error('Disposable upstream timed out')));
   let received = 0;
@@ -237,7 +546,13 @@ function proxyHttp(request, response, config) {
     },
   });
   limiter.on('error', () => {
+    recordFailure(413);
     upstream.destroy();
+    // The limiter has detached from the request; keep consuming bytes without
+    // buffering so the client can receive the bounded response and the socket
+    // cannot remain open until the request timeout.
+    request.resume();
+    if (response.writableEnded) return;
     if (!response.headersSent) response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_BODY_TOO_LARGE', message: 'Disposable request body exceeded the gateway limit' } }));
   });
@@ -290,7 +605,8 @@ export function loadGatewayConfig(environment = process.env) {
   };
 }
 
-export function startGateway(config) {
+export function startGateway(config, { output = process.stdout } = {}) {
+  const recordProxyRequest = createProxyRequestLedger(output);
   const server = https.createServer({
     cert: fs.readFileSync(config.certFile), key: fs.readFileSync(config.keyFile), maxHeaderSize: MAX_HEADER_BYTES,
   }, (request, response) => {
@@ -302,14 +618,16 @@ export function startGateway(config) {
       });
       return;
     }
-    proxyHttp(request, response, config);
+    proxyHttp(request, response, config, recordProxyRequest);
   });
   server.on('upgrade', (request, socket, head) => proxyUpgrade(request, socket, head, config));
   server.headersTimeout = 10_000;
   server.requestTimeout = 20_000;
   server.keepAliveTimeout = 5_000;
   server.setTimeout(IDLE_TIMEOUT_MS, (socket) => socket.destroy());
-  server.listen(config.port, '127.0.0.1', () => process.stdout.write(`${JSON.stringify({ ready: true, port: config.port, hostname: config.hostname })}\n`));
+  server.listen(config.port, '127.0.0.1', () => writeGatewayLine(output, {
+    ready: true, port: server.address().port, hostname: config.hostname,
+  }));
   return server;
 }
 
