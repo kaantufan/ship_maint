@@ -183,6 +183,48 @@ type PendingSessionLogin = Readonly<{
   revoke: MobileServerRevocationTask;
 }>;
 
+/**
+ * Redacted progress markers for one online runtime reconciliation.
+ *
+ * These values deliberately describe only the local pipeline boundary. They
+ * must never grow scope, tenant, device, credential, or request payload data.
+ */
+export type MobileOnlineSyncStage =
+  | 'AUTHORITATIVE_SESSION'
+  | 'CACHE_PRE_LEASE'
+  | 'FACILITY_RESOLVE'
+  | 'LEASE_REFRESH'
+  | 'CACHE_POST_LEASE'
+  | 'AUTHORIZATION_LOAD'
+  | 'ASSIGNED_PULL'
+  | 'HYDRATE'
+  | 'EVIDENCE'
+  | 'SYNC_DRAIN'
+  | 'RECEIPT'
+  | 'COMPLETE';
+
+export type MobileOnlineSyncState =
+  | 'IDLE'
+  | 'RUNNING'
+  | 'BLOCKED'
+  | 'COMPLETE'
+  | 'FAILED'
+  | 'CANCELLED_STALE';
+
+/** Authority state for the projection belonging to the active facility. */
+export type MobileAssignedProjectionState =
+  | 'UNCONFIRMED'
+  | 'LOADING'
+  | 'CURRENT'
+  | 'STALE'
+  | 'UNAVAILABLE';
+
+type MobileOnlineAttempt = {
+  readonly id: string;
+  readonly connectivityEpoch: number;
+  stage: MobileOnlineSyncStage;
+};
+
 export type MobileRuntimePhase =
   | 'STARTING'
   | 'SIGNED_OUT'
@@ -221,6 +263,17 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   draftOrigin: MobileWorkDraftOrigin;
   lastSuccessfulSync: string | null;
   errorCode: string | null;
+  /**
+   * Redacted progress state for the current/last online runtime attempt.
+   * These remain optional at the type boundary because older component test
+   * doubles construct partial snapshots; INITIAL_SNAPSHOT and every runtime
+   * publish path always provide all four fields.
+   */
+  onlineSyncState?: MobileOnlineSyncState;
+  onlineStage?: MobileOnlineSyncStage | null;
+  onlineAttemptId?: string | null;
+  /** Facility-scoped assigned-work freshness; never infer it from the global timestamp. */
+  assignedProjectionState?: MobileAssignedProjectionState;
   leaseState: MobileDeviceLeaseState;
   leaseExpiresAt: string | null;
   devices: readonly MobileCurrentPrincipalDevice[];
@@ -295,6 +348,10 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   draftOrigin: 'NONE',
   lastSuccessfulSync: null,
   errorCode: null,
+  onlineSyncState: 'IDLE',
+  onlineStage: null,
+  onlineAttemptId: null,
+  assignedProjectionState: 'UNAVAILABLE',
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
@@ -397,6 +454,11 @@ type BoundedLogoutOperation<T> =
   | Readonly<{ settled: true; value: T }>
   | Readonly<{ settled: false }>;
 
+type AuthorizationDurableBarrierOutcome = Readonly<{
+  offlineDenyConfirmed: boolean;
+  bootstrapQuarantineConfirmed: boolean;
+}>;
+
 type TrackedDeletionClosureArm = Readonly<{
   observed: Promise<DurableDeletionClosureMarker>;
   flight: Promise<void>;
@@ -435,6 +497,11 @@ function logoutPresentation(
 function errorCode(error: unknown): string {
   if (error instanceof MobileApiError || error instanceof MobileTransportError || error instanceof VaultError) return error.code;
   return error instanceof Error ? error.message : 'MOBILE_RUNTIME_ERROR';
+}
+
+function safeAuthorizationErrorCode(error: unknown, fallback: string): string {
+  const candidate = errorCode(error);
+  return /^MOBILE_[A-Z0-9_]{1,127}$/.test(candidate) ? candidate : fallback;
 }
 
 function vaultUnlockErrorCode(error: unknown): string {
@@ -702,6 +769,17 @@ export class ProductionMobileRuntime {
   private signer: DeviceSigningKey | null = null;
   private authorization: MobileOfflineAuthorizationContext | null = null;
   private syncEngine: MobileSyncEngine | null = null;
+  private onlineAttemptSerial = 0;
+  /** Invalidates an online continuation whenever connectivity toggles. */
+  private onlineConnectivityEpoch = 0;
+  /** Coalesced reconnect intent consumed only after the cancelled flight settles. */
+  private onlineReplacementRequested = false;
+  /**
+   * Identity for the online pipeline currently allowed to publish progress.
+   * Snapshot fields contain only the opaque attempt id and stage; scope data
+   * remains private and is still enforced by the existing runtime guards.
+   */
+  private onlineAttempt: MobileOnlineAttempt | null = null;
   private onlineFlight: Promise<void> | null = null;
   private onlineLifecycleGeneration: number | null = null;
   private syncProgressFlight: Promise<number | null> | null = null;
@@ -737,6 +815,12 @@ export class ProductionMobileRuntime {
   }> | null = null;
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
+  /**
+   * Synchronous latch for a security rejection whose durable barriers are
+   * still settling.  Unlike the snapshot phase, this closes authority races
+   * in the same turn in which the exact response owner is confirmed.
+   */
+  private terminalSecurityTransitionInProgress = false;
   private terminalRefreshFlight: Promise<void> | null = null;
   private terminalRefreshOriginFlight: Promise<unknown> | null = null;
   private terminalRefreshConcurrentOnlineFlight: Promise<void> | null = null;
@@ -985,6 +1069,186 @@ export class ProductionMobileRuntime {
     for (const listener of this.listeners) listener();
   }
 
+  /**
+   * Starts an online attempt without notifying listeners yet. The caller
+   * installs `onlineFlight` before publishing this initial state so a
+   * listener cannot synchronously start a competing attempt while the
+   * pipeline is reaching its first await.
+   */
+  private beginOnlineAttempt(): MobileOnlineAttempt {
+    this.onlineAttemptSerial = this.onlineAttemptSerial >= Number.MAX_SAFE_INTEGER
+      ? 1
+      : this.onlineAttemptSerial + 1;
+    const attempt: MobileOnlineAttempt = {
+      id: `online-${this.onlineAttemptSerial}`,
+      connectivityEpoch: this.onlineConnectivityEpoch,
+      stage: 'AUTHORITATIVE_SESSION',
+    };
+    this.onlineAttempt = attempt;
+    this.snapshot = {
+      ...this.snapshot,
+      onlineSyncState: 'RUNNING',
+      onlineStage: attempt.stage,
+      onlineAttemptId: attempt.id,
+      assignedProjectionState: this.snapshot.activeFacility ? 'LOADING' : 'UNAVAILABLE',
+      errorCode: null,
+    };
+    return attempt;
+  }
+
+  private ownsOnlineAttemptIdentity(attempt: MobileOnlineAttempt): boolean {
+    return this.onlineAttempt === attempt
+      && this.snapshot.onlineAttemptId === attempt.id
+      && !this.logoutFenced
+      && !this.refreshTerminalLatched;
+  }
+
+  private ownsOnlineAttempt(attempt: MobileOnlineAttempt): boolean {
+    return this.ownsOnlineAttemptIdentity(attempt)
+      && attempt.connectivityEpoch === this.onlineConnectivityEpoch
+      && this.snapshot.onlineSyncState === 'RUNNING';
+  }
+
+  /**
+   * Security responses keep their own authority boundary.  Connectivity and
+   * RUNNING state are intentionally excluded: a server denial received after
+   * a disconnect still has to fence the exact attempt that issued it, while a
+   * replacement attempt, identity, vault, or session must be protected from
+   * an older response.
+   */
+  private ownsOnlineSecurityResponse(input: {
+    attempt: MobileOnlineAttempt;
+    generation: number;
+    vault: PrincipalVaultSession;
+    session: MemoryAccessSession;
+    facilityId: string | null;
+  }): boolean {
+    return this.ownsOnlineAttemptIdentity(input.attempt)
+      && input.generation === this.runtimeGeneration
+      && input.vault === this.vault
+      && input.session === this.session
+      && this.snapshot.activeFacility?.id === input.facilityId;
+  }
+
+  /** Publishes only progress for the still-authoritative attempt. */
+  private markOnlineStage(
+    attempt: MobileOnlineAttempt,
+    stage: MobileOnlineSyncStage,
+  ): boolean {
+    if (!this.ownsOnlineAttempt(attempt)) return false;
+    const changed = attempt.stage !== stage
+      || this.snapshot.onlineStage !== stage
+      || this.snapshot.assignedProjectionState
+        !== (this.snapshot.activeFacility ? 'LOADING' : 'UNAVAILABLE');
+    attempt.stage = stage;
+    if (changed) {
+      this.publish({
+        onlineSyncState: 'RUNNING',
+        onlineStage: stage,
+        onlineAttemptId: attempt.id,
+        assignedProjectionState: this.snapshot.activeFacility ? 'LOADING' : 'UNAVAILABLE',
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Reports a guard return only when this attempt still owns the snapshot.
+   * A newer attempt (or terminal fence) therefore cannot be overwritten by a
+   * late continuation from this attempt.
+   */
+  private cancelOnlineAttemptIfCurrent(attempt: MobileOnlineAttempt): boolean {
+    if (!this.ownsOnlineAttempt(attempt)) return false;
+    this.publish({
+      onlineSyncState: 'CANCELLED_STALE',
+      onlineStage: attempt.stage,
+      onlineAttemptId: attempt.id,
+      assignedProjectionState: this.activeFacilityRetainedProjectionState(),
+    });
+    return true;
+  }
+
+  private failOnlineAttempt(
+    attempt: MobileOnlineAttempt,
+    failure: unknown,
+    patch: Partial<Pick<MobileRuntimeSnapshot,
+      'phase' | 'online' | 'writeAuthority' | 'leaseState' | 'assignedProjectionState'>> = {},
+    allowCancelledStale = false,
+  ): boolean {
+    const ownsAttempt = allowCancelledStale
+      ? this.ownsOnlineAttemptIdentity(attempt)
+        && (this.snapshot.onlineSyncState === 'RUNNING'
+          || this.snapshot.onlineSyncState === 'CANCELLED_STALE')
+      : this.ownsOnlineAttempt(attempt);
+    if (!ownsAttempt) return false;
+    this.publish({
+      ...patch,
+      onlineSyncState: 'FAILED',
+      onlineStage: attempt.stage,
+      onlineAttemptId: attempt.id,
+      assignedProjectionState: patch.assignedProjectionState
+        ?? this.activeFacilityRetainedProjectionState(),
+      errorCode: errorCode(failure),
+    });
+    return true;
+  }
+
+  private completeOnlineAttempt(
+    attempt: MobileOnlineAttempt,
+    completedAt: string,
+    activeFacilityPullCompleted: boolean,
+  ): boolean {
+    if (!this.ownsOnlineAttempt(attempt)) return false;
+    attempt.stage = 'COMPLETE';
+    const projectionState: MobileAssignedProjectionState = this.snapshot.activeFacility
+      && activeFacilityPullCompleted
+      && this.snapshot.phase !== 'ASSIGNED_WORK_UNAVAILABLE'
+      && this.snapshot.errorCode !== 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE'
+      ? 'CURRENT'
+      : this.activeFacilityRetainedProjectionState();
+    this.publish({
+      onlineSyncState: 'COMPLETE',
+      onlineStage: 'COMPLETE',
+      onlineAttemptId: attempt.id,
+      assignedProjectionState: projectionState,
+      ...(projectionState === 'CURRENT' ? { lastSuccessfulSync: completedAt } : {}),
+    });
+    return true;
+  }
+
+  /**
+   * Classifies only rows retained for the exact active facility.  A terminal
+   * online guard cannot claim stale work merely because some other facility
+   * is selected or because an active facility exists without cached rows.
+   */
+  private activeFacilityRetainedProjectionState(
+    workItems: readonly CachedAssignedWork[] = this.snapshot.workItems,
+    cachedWork: CachedAssignedWork | null = this.snapshot.cachedWork,
+  ): MobileAssignedProjectionState {
+    const activeFacilityId = this.snapshot.activeFacility?.id;
+    if (activeFacilityId === undefined) return 'UNAVAILABLE';
+    const hasRetainedProjection = cachedWork?.facilityId === activeFacilityId
+      || workItems.some((item) => item.facilityId === activeFacilityId);
+    return hasRetainedProjection ? 'STALE' : 'UNAVAILABLE';
+  }
+
+  /**
+   * Finishes an online attempt that cannot claim authoritative completion.
+   * Retained work for the active facility stays visibly stale; without an
+   * active facility-scoped view the projection is unavailable. No cached data
+   * is mutated or relabeled by this terminal transition.
+   */
+  private blockOnlineAttempt(attempt: MobileOnlineAttempt): boolean {
+    if (!this.ownsOnlineAttempt(attempt)) return false;
+    this.publish({
+      onlineSyncState: 'BLOCKED',
+      onlineStage: attempt.stage,
+      onlineAttemptId: attempt.id,
+      assignedProjectionState: this.activeFacilityRetainedProjectionState(),
+    });
+    return true;
+  }
+
   private draftOriginFor(draft: WorkExecutionDraft | null): MobileWorkDraftOrigin {
     if (!draft) return 'NONE';
     return this.currentRuntimeDraftScopes.has(workDraftScopeKey(draft)) ? 'CURRENT' : 'RESTORED';
@@ -1071,7 +1335,8 @@ export class ProductionMobileRuntime {
       try { locator = await loadActiveVaultSlot(this.secrets); } catch { locator = null; }
     }
     const vault = this.vault;
-    this.fenceWriteRuntime();
+    this.terminalSecurityTransitionInProgress = true;
+    this.fenceWriteRuntime(false, true);
     const credentialFence = this.credentialPublicationCoordinator.fence();
     this.unbindAuthoritySession();
     const session = this.session;
@@ -1115,6 +1380,7 @@ export class ProductionMobileRuntime {
       writeAuthority: 'FROZEN',
       errorCode: 'REAUTHENTICATION_REQUIRED',
     });
+    this.terminalSecurityTransitionInProgress = false;
   }
 
   private isRuntimeGenerationCurrent(
@@ -1126,6 +1392,80 @@ export class ProductionMobileRuntime {
       && !this.logoutFenced
       && vault === this.vault
       && session === this.session;
+  }
+
+  private isTerminalSecurityPhase(phase = this.snapshot.phase): boolean {
+    return phase === 'ACCESS_DISABLED'
+      || phase === 'STALE_AUTHORIZATION'
+      || phase === 'REAUTHENTICATION_REQUIRED'
+      || phase === 'LOGOUT_RECOVERY_REQUIRED'
+      || phase === 'SERVER_REVOKE_UNCONFIRMED'
+      || phase === 'SIGNING_OUT'
+      || phase === 'SIGNED_OUT';
+  }
+
+  /**
+   * A terminal security phase remains a boundary after the short-lived
+   * transition latch is cleared.  Otherwise a lifecycle retry or a direct
+   * facility switch could immediately rebuild FULL authority on a state that
+   * already told the caller it must recover or reauthenticate.
+   */
+  private isTerminalSecurityTransitionActive(): boolean {
+    return this.terminalSecurityTransitionInProgress
+      || this.refreshTerminalLatched
+      || this.isTerminalSecurityPhase();
+  }
+
+  /**
+   * A generic runtime ERROR is recoverable through an explicit online retry,
+   * but a facility switch must not rebuild authority on any terminal snapshot
+   * until the caller has crossed the recovery boundary deliberately.
+   */
+  private isFacilitySwitchBlocked(): boolean {
+    return this.isTerminalSecurityTransitionActive() || this.snapshot.phase === 'ERROR';
+  }
+
+  /**
+   * The no-facility screen is an intentional device-recovery boundary.  It
+   * has no active facility or write lease, so principal-scoped list/revoke
+   * operations may still run while the rest of the runtime stays frozen.
+   * Keep every recovery marker exact so a forged STALE snapshot cannot use
+   * this carve-out.
+   */
+  private isNoFacilityDeviceRecoveryState(): boolean {
+    const selection = this.snapshot.facilitySelection;
+    return this.snapshot.phase === 'STALE_AUTHORIZATION'
+      && this.snapshot.activeFacility === null
+      && selection.status === 'UNAVAILABLE'
+      && selection.selectedFacilityId === null
+      && selection.pendingFacilityId === null
+      && selection.revision === null
+      && this.snapshot.errorCode === 'MOBILE_NO_FACILITY_ACCESS'
+      && this.snapshot.writeAuthority === 'FROZEN'
+      && this.snapshot.leaseState === 'NO_LEASE'
+      && this.snapshot.leaseExpiresAt === null;
+  }
+
+  private deviceRecoveryErrorCode(fallback: string | null): string | null {
+    return this.isNoFacilityDeviceRecoveryState()
+      ? 'MOBILE_NO_FACILITY_ACCESS'
+      : fallback;
+  }
+
+  /**
+   * Device management remains available in ACCESS_DISABLED for principal
+   * recovery, but it must stop as soon as an authorization transition owns
+   * the runtime or a security terminal phase has been published.
+   */
+  private isDeviceManagementSecurityBlocked(): boolean {
+    if (this.terminalSecurityTransitionInProgress || this.refreshTerminalLatched) return true;
+    return (this.snapshot.phase === 'STALE_AUTHORIZATION'
+      || this.snapshot.phase === 'REAUTHENTICATION_REQUIRED'
+      || this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+      || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED'
+      || this.snapshot.phase === 'SIGNING_OUT'
+      || this.snapshot.phase === 'SIGNED_OUT')
+      && !this.isNoFacilityDeviceRecoveryState();
   }
 
   private currentDeviceLeaseScope(
@@ -1149,7 +1489,8 @@ export class ProductionMobileRuntime {
   }
 
   private freezeInvalidDeviceLease(reason: Exclude<DeviceLeaseEvaluation, 'VALID'>): void {
-    if (this.logoutFenced || this.refreshTerminalLatched || !this.authorization || !this.vault) return;
+    if (this.logoutFenced || this.isTerminalSecurityTransitionActive()
+      || !this.authorization || !this.vault) return;
     const expiresAt = this.authorization.lease.expiresAt;
     const leaseState: MobileDeviceLeaseState = reason === 'EXPIRED' ? 'EXPIRED' : 'AMBIGUOUS';
     if (!this.authorityRefreshRequired) this.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
@@ -1175,7 +1516,8 @@ export class ProductionMobileRuntime {
     const scope = this.currentDeviceLeaseScope(authorization);
     const vault = this.vault;
     const session = this.session;
-    if (!authorization || !scope || !vault
+    if (this.isTerminalSecurityTransitionActive()
+      || !authorization || !scope || !vault
       || !this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
       this.deviceLeaseManager.disarm();
       return false;
@@ -1524,8 +1866,20 @@ export class ProductionMobileRuntime {
     return (await this.boundedLogoutOperation(pending)).settled;
   }
 
-  private fenceWriteRuntime(publishState = true): number {
-    const generation = ++this.runtimeGeneration;
+  private fenceWriteRuntime(
+    publishState = true,
+    securityFence = false,
+  ): number {
+    // Once an exact security rejection has synchronously fenced the runtime,
+    // unrelated lifecycle callbacks must not advance its owner generation or
+    // overwrite the FROZEN snapshot while its durable barriers are pending.
+    // Security-owned fences explicitly opt into a new generation; the second
+    // parameter is intentionally not a latch-clear switch.
+    const securityTransitionAlreadyFenced = this.terminalSecurityTransitionInProgress
+      && !securityFence;
+    const generation = securityTransitionAlreadyFenced
+      ? this.runtimeGeneration
+      : ++this.runtimeGeneration;
     this.pendingSigningEnrollmentIdentity = null;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
@@ -1538,7 +1892,7 @@ export class ProductionMobileRuntime {
     this.syncEngine = null;
     this.signer?.destroy();
     this.signer = null;
-    if (publishState) {
+    if (publishState && !securityTransitionAlreadyFenced) {
       this.publish({
         writeAuthority: 'VERIFYING',
         leaseState: 'VERIFYING',
@@ -2102,6 +2456,125 @@ export class ProductionMobileRuntime {
     }
   }
 
+  /**
+   * A completed SecureStore call is not enough to prove that the local deny
+   * survived a native failure.  Re-read the opaque locator and accept only an
+   * absent locator or an explicit offline-deny marker with no active slot.
+   */
+  private async confirmOfflineDenyBarrier(): Promise<boolean> {
+    const outcome = await this.boundedLogoutOperation(
+      Promise.resolve().then(() => loadActiveVaultSlot(this.secrets)),
+    );
+    if (!outcome.settled) return false;
+    return outcome.value === null
+      || (outcome.value.slot === null && outcome.value.offlineDeny !== null);
+  }
+
+  /**
+   * Quarantine is confirmed from the exact principal-scoped cache row.  When
+   * no cache row exists, require an exact readback showing that no unquarantined
+   * offline lease remains; otherwise a missing cache row could hide durable
+   * offline authority that was never fenced.
+   */
+  private async confirmBootstrapQuarantineBarrier(
+    vault: PrincipalVaultSession,
+    scope: { companyId: string; principalId: string },
+  ): Promise<boolean> {
+    const cacheOutcome = await this.boundedLogoutOperation(
+      vault.database.getFirstAsync<{ quarantined_at: string | null }>(
+        `SELECT quarantined_at FROM runtime_bootstrap_cache
+         WHERE company_id=? AND principal_id=?`,
+        scope.companyId, scope.principalId,
+      ),
+    );
+    if (!cacheOutcome.settled) return false;
+    if (cacheOutcome.value !== null) return cacheOutcome.value.quarantined_at !== null;
+
+    const leaseOutcome = await this.boundedLogoutOperation(
+      vault.database.getFirstAsync<{ active_leases: number }>(
+        `SELECT COUNT(*) AS active_leases FROM offline_lease
+         WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL`,
+        scope.companyId, scope.principalId,
+      ),
+    );
+    return leaseOutcome.settled
+      && leaseOutcome.value !== null
+      && leaseOutcome.value.active_leases === 0;
+  }
+
+  private async attemptOfflineDenyBarrier(reason: OfflineDenyReason): Promise<boolean> {
+    await this.boundedLogoutOperation(
+      Promise.resolve().then(() => this.persistOfflineDeny(reason)),
+    );
+    // Confirmation is deliberately attempted even when the write rejected or
+    // timed out: persistOfflineDeny may have completed its clear-alias
+    // fail-closed fallback before reporting the bounded failure.
+    return this.confirmOfflineDenyBarrier();
+  }
+
+  private async attemptBootstrapQuarantineBarrier(input: {
+    vault: PrincipalVaultSession;
+    scope: { companyId: string; principalId: string } | null;
+    reason: string;
+  }): Promise<boolean> {
+    if (!input.scope) return false;
+    await this.boundedLogoutOperation(
+      Promise.resolve().then(() => quarantineBootstrapCache(
+        input.vault.database,
+        input.scope!.companyId,
+        input.scope!.principalId,
+        input.reason,
+      )),
+    );
+    return this.confirmBootstrapQuarantineBarrier(input.vault, input.scope);
+  }
+
+  /**
+   * Authorization failures must attempt both durable barriers independently.
+   * Each branch confirms its own postcondition, so a resolved promise without
+   * durable readback can never authorize a terminal stale-authorization state.
+   */
+  private async persistAuthorizationFailureBarriers(input: {
+    vault: PrincipalVaultSession;
+    principal: { companyId: string; principalId: string } | null;
+    denyReason: OfflineDenyReason;
+    quarantineReason: string;
+  }): Promise<AuthorizationDurableBarrierOutcome> {
+    const deny = this.attemptOfflineDenyBarrier(input.denyReason).catch(() => false);
+    const quarantine = this.attemptBootstrapQuarantineBarrier({
+      vault: input.vault,
+      scope: input.principal,
+      reason: input.quarantineReason,
+    }).catch(() => false);
+    const [offlineDenyConfirmed, bootstrapQuarantineConfirmed] = await Promise.all([
+      deny,
+      quarantine,
+    ]);
+    return Object.freeze({ offlineDenyConfirmed, bootstrapQuarantineConfirmed });
+  }
+
+  /**
+   * If both principal-scoped barriers fail, install and read back the native
+   * intent before exposing local recovery.  This path is intentionally
+   * independent of ensureLogoutIntentFence(), whose ownership precondition is
+   * the already-fenced logout state that this recovery is about to establish.
+   */
+  private async beginConfirmedAuthorizationRecoveryIntent(): Promise<LogoutIntentReceipt | null> {
+    const beginOutcome = await this.boundedLogoutOperation(
+      Promise.resolve().then(() => this.dependencies.logoutIntentFence.begin()),
+    );
+    if (!beginOutcome.settled) return null;
+    const readOutcome = await this.boundedLogoutOperation(
+      Promise.resolve().then(() => this.dependencies.logoutIntentFence.read()),
+    );
+    if (!readOutcome.settled || !readOutcome.value
+      || readOutcome.value.version !== beginOutcome.value.version
+      || readOutcome.value.nonce !== beginOutcome.value.nonce) {
+      return null;
+    }
+    return beginOutcome.value;
+  }
+
   private boundedLogoutOperation<T>(attempt: Promise<T>): Promise<BoundedLogoutOperation<T>> {
     let timeout: ReturnType<typeof setTimeout> | null = null;
     const deadline = new Promise<BoundedLogoutOperation<T>>((resolve) => {
@@ -2248,8 +2721,10 @@ export class ProductionMobileRuntime {
     deletionClosureMarker: DurableDeletionClosureMarker | null = null,
     deletionClosureRecoveryBlocked = false,
     resolveDeletionClosureOnRetry = false,
+    recoveryErrorCode = 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
   ): void {
     this.logoutFenced = true;
+    this.terminalSecurityTransitionInProgress = false;
     const generation = ++this.runtimeGeneration;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
@@ -2273,7 +2748,7 @@ export class ProductionMobileRuntime {
       online: this.snapshot.online,
       writeAuthority: 'FROZEN',
       logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
-      errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      errorCode: recoveryErrorCode,
     });
   }
 
@@ -2338,6 +2813,7 @@ export class ProductionMobileRuntime {
     leaseState: MobileDeviceLeaseState = 'NO_LEASE',
     callerFlight?: Promise<unknown>,
   ): Promise<void> {
+    this.terminalSecurityTransitionInProgress = true;
     this.refreshTerminalLatched = true;
     this.releaseForegroundWaiters();
     this.offlineDenyLatched = true;
@@ -2354,7 +2830,7 @@ export class ProductionMobileRuntime {
     this.terminalRefreshOriginFlight = originatingOnlineFlight;
     this.terminalRefreshConcurrentOnlineFlight = concurrentOnlineFlight;
 
-    this.fenceWriteRuntime();
+    this.fenceWriteRuntime(true, true);
     const credentialFence = this.credentialPublicationCoordinator.fence();
     const vault = this.vault;
     const bootstrap = this.bootstrap;
@@ -2446,6 +2922,7 @@ export class ProductionMobileRuntime {
           ? 'REAUTHENTICATION_REQUIRED'
           : 'MOBILE_REFRESH_FENCE_PERSISTENCE_FAILED',
       });
+      this.terminalSecurityTransitionInProgress = false;
     })().finally(() => {
       if (this.terminalRefreshFlight === flight) this.terminalRefreshFlight = null;
       if (this.terminalRefreshOriginFlight === originatingOnlineFlight) this.terminalRefreshOriginFlight = null;
@@ -2502,6 +2979,11 @@ export class ProductionMobileRuntime {
     this.unbindAuthoritySession();
     this.unsubscribeAuthority = session.subscribeAuthority(() => {
       if (session !== this.session) return;
+      // An exact authorization rejection already owns the transition.  A
+      // subscription callback is not allowed to fence its generation again or
+      // start a competing authority-reconciliation flight while the durable
+      // deny/quarantine barriers are settling.
+      if (this.terminalSecurityTransitionInProgress) return;
       const accountAccess = session.currentAccountAccess();
       const revision = session.currentAccountAccessRevision();
       if (!accountAccess || !revision) {
@@ -2676,7 +3158,9 @@ export class ProductionMobileRuntime {
   }
 
   start(): Promise<void> {
-    if (this.refreshTerminalLatched) return this.terminalRefreshFlight ?? Promise.resolve();
+    if (this.refreshTerminalLatched) {
+      return this.terminalRefreshFlight ?? Promise.resolve();
+    }
     if (this.startFlight) return this.startFlight;
     const flight = this.executeStart().finally(() => {
       if (this.startFlight === flight) this.startFlight = null;
@@ -3064,6 +3548,9 @@ export class ProductionMobileRuntime {
       || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED'
       || this.snapshot.phase === 'SIGNING_OUT') {
       throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+    }
+    if (this.terminalSecurityTransitionInProgress) {
+      throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
     }
     if (!this.foreground) throw new Error('MOBILE_SIGN_IN_FOREGROUND_REQUIRED');
     try {
@@ -3564,6 +4051,7 @@ export class ProductionMobileRuntime {
         },
         workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
+        assignedProjectionState: 'UNAVAILABLE',
         draft: null,
         lastSuccessfulSync: null,
         accountAccess: bootstrap.accountAccess,
@@ -3704,6 +4192,9 @@ export class ProductionMobileRuntime {
     const session = this.session;
     const vault = this.vault;
     const api = this.dependencies.createApi(session);
+    if (!api || typeof api.me !== 'function' || typeof api.bootstrap !== 'function') {
+      throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
+    }
     const me = await api.me();
     if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
       || (lifecycleGuard && !lifecycleGuard())) return;
@@ -3791,6 +4282,7 @@ export class ProductionMobileRuntime {
         },
         workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
+        assignedProjectionState: 'UNAVAILABLE',
         draft: null,
         writeAuthority: 'FROZEN',
         leaseState: 'NO_LEASE',
@@ -3815,6 +4307,7 @@ export class ProductionMobileRuntime {
         },
         workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
+        assignedProjectionState: 'UNAVAILABLE',
         draft: null,
         writeAuthority: 'FROZEN',
         leaseState: 'NO_LEASE',
@@ -3838,6 +4331,9 @@ export class ProductionMobileRuntime {
   }
 
   switchFacility(facilityId: string): Promise<FacilitySwitchReceipt> {
+    if (this.isFacilitySwitchBlocked()) {
+      return Promise.reject(new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS'));
+    }
     const activeFlight = this.facilitySwitchFlight;
     if (activeFlight) {
       if (activeFlight.facilityId === facilityId) return activeFlight.flight;
@@ -3892,6 +4388,7 @@ export class ProductionMobileRuntime {
     if (receipt.outcome !== 'SWITCHED' || this.logoutFenced || !this.foreground
       || !this.snapshot.online || !this.vault || !this.session
       || !this.bootstrap || !this.api || typeof this.api.myWork !== 'function'
+      || this.isFacilitySwitchBlocked()
       || !this.isRuntimeGenerationCurrent(generation, this.vault, this.session)) {
       return false;
     }
@@ -3905,6 +4402,9 @@ export class ProductionMobileRuntime {
 
   private async executeFacilitySwitch(facilityId: string): Promise<FacilitySwitchReceipt> {
     if (this.logoutFenced || !this.bootstrap || !this.vault) throw new Error('MOBILE_VAULT_LOCKED');
+    if (this.isFacilitySwitchBlocked()) {
+      throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+    }
     const bootstrap = this.bootstrap;
     const vault = this.vault;
     const session = this.session;
@@ -3922,6 +4422,9 @@ export class ProductionMobileRuntime {
     this.clearEvidenceRetryTimers();
     this.deviceLeaseManager.disarm();
     const generation = ++this.runtimeGeneration;
+    const isCurrent = (): boolean => !this.isFacilitySwitchBlocked()
+      && this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.bootstrap === bootstrap;
     this.authorization = null;
     this.syncEngine = null;
     this.publish({
@@ -3932,6 +4435,7 @@ export class ProductionMobileRuntime {
       writeAuthority: 'VERIFYING',
       leaseState: 'VERIFYING',
       leaseExpiresAt: null,
+      assignedProjectionState: 'UNCONFIRMED',
       deviceListState: 'IDLE',
       deviceActionDeviceId: null,
       errorCode: null,
@@ -3957,6 +4461,9 @@ export class ProductionMobileRuntime {
         } catch {
           throw new Error('MOBILE_FACILITY_TARGET_AUTHORIZATION_UNAVAILABLE');
         }
+        if (!isCurrent()) {
+          throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        }
         const stagedScope: DeviceLeaseScope = Object.freeze({
           companyId: principal.companyId,
           principalId: principal.principalId,
@@ -3976,12 +4483,15 @@ export class ProductionMobileRuntime {
           });
           ownsStagedSigner = true;
         }
+        if (!isCurrent()) {
+          throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        }
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+      if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       const stagedView = await this.loadFacilityView(vault, bootstrap, facility.id, this.snapshot.online);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+      if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       const persisted = await readFacilitySelection({
@@ -3990,7 +4500,7 @@ export class ProductionMobileRuntime {
         principalId: principal.principalId,
         authzVersion: principal.authzVersion,
       });
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+      if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       this.publish({
@@ -4000,7 +4510,7 @@ export class ProductionMobileRuntime {
         },
       });
       await clearQueryScope();
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+      if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       const committed = await commitFacilitySelection({
@@ -4013,7 +4523,7 @@ export class ProductionMobileRuntime {
         expectedRevision: persisted?.revision ?? null,
         now: () => new Date(this.wallNow()).toISOString(),
       });
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || this.bootstrap !== bootstrap) {
+      if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
 
@@ -4025,6 +4535,17 @@ export class ProductionMobileRuntime {
       ownsStagedSigner = false;
       const fullAuthorityAllowed = bootstrap.accountAccess.mode === 'FULL'
         && this.authorityRefreshRequired === null;
+      // An offline facility switch is backed only by the exact target
+      // facility cache.  It cannot claim an unconfirmed online projection,
+      // but retained target rows are still useful and must be labelled stale.
+      // Online switches remain unconfirmed until the subsequent pull proves
+      // the target projection current.
+      const targetProjectionState: MobileAssignedProjectionState = this.snapshot.online
+        ? 'UNCONFIRMED'
+        : stagedView.workItems.length > 0 ? 'STALE' : 'UNAVAILABLE';
+      if (!isCurrent()) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
       this.clearDraftOrigins();
       this.publish({
         activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest },
@@ -4044,6 +4565,7 @@ export class ProductionMobileRuntime {
           : bootstrap.accountAccess.mode === 'FULL' ? 'VERIFYING' : 'FROZEN',
         leaseState: fullAuthorityAllowed ? 'VALID' : 'VERIFYING',
         leaseExpiresAt: stagedAuthorization?.lease.expiresAt ?? null,
+        assignedProjectionState: targetProjectionState,
         errorCode: this.authorityRefreshRequired
           ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED'
           : stagedView.errorCode,
@@ -4057,7 +4579,8 @@ export class ProductionMobileRuntime {
       });
     } catch (error) {
       if (ownsStagedSigner) stagedSigner?.destroy();
-      if (this.isRuntimeGenerationCurrent(generation, vault, session) && this.bootstrap === bootstrap) {
+      if (!this.isFacilitySwitchBlocked()
+        && this.isRuntimeGenerationCurrent(generation, vault, session) && this.bootstrap === bootstrap) {
         this.authorization = previousAuthorization;
         this.signer = previousSigner;
         this.syncEngine = previousAuthorization && previousSigner
@@ -4165,6 +4688,11 @@ export class ProductionMobileRuntime {
     const principal = bootstrap?.principal;
     const presentedPrincipal = this.snapshot.principal;
     const deviceId = this.loginDeviceId;
+    if (this.isDeviceManagementSecurityBlocked()) {
+      throw new Error(this.terminalSecurityTransitionInProgress
+        ? 'MOBILE_SECURITY_TRANSITION_IN_PROGRESS'
+        : 'MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+    }
     if (this.logoutFenced || this.refreshTerminalLatched || !this.foreground
       || !this.snapshot.online || !api || !vault || !session || !bootstrap || !principal
       || !presentedPrincipal || !deviceId || session.currentState() !== 'AUTHENTICATED'
@@ -4191,6 +4719,7 @@ export class ProductionMobileRuntime {
       && this.snapshot.principal?.authzVersion === scope.authzVersion
       && this.snapshot.online
       && this.foreground
+      && !this.isDeviceManagementSecurityBlocked()
       && session.currentState() === 'AUTHENTICATED';
     return { api, scope, vault, session, bootstrap, generation, isCurrent };
   }
@@ -4226,17 +4755,26 @@ export class ProductionMobileRuntime {
       isCurrent: context.isCurrent,
       operation: async () => {
         if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-        this.publish({ deviceListState: 'LOADING', deviceActionDeviceId: null, errorCode: null });
+        this.publish({
+          deviceListState: 'LOADING',
+          deviceActionDeviceId: null,
+          errorCode: this.deviceRecoveryErrorCode(null),
+        });
         try {
           const response = await context.api.listDevices();
           if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
           const devices = this.validateCurrentDeviceList(response.devices, context.scope.deviceId);
-          this.publish({ devices, deviceListState: 'READY', errorCode: null });
+          this.publish({
+            devices,
+            deviceListState: 'READY',
+            errorCode: this.deviceRecoveryErrorCode(null),
+          });
           return devices;
         } catch (error) {
           await this.handleDeviceOperationFailure(error);
           if (context.isCurrent()) this.publish({
-            deviceListState: 'ERROR', errorCode: deviceOperationErrorCode(error),
+            deviceListState: 'ERROR',
+            errorCode: this.deviceRecoveryErrorCode(deviceOperationErrorCode(error)),
           });
           throw error;
         }
@@ -4250,6 +4788,11 @@ export class ProductionMobileRuntime {
       return activeCurrentRevocation.deviceId === deviceId
         ? activeCurrentRevocation.promise
         : Promise.reject(new Error('MOBILE_DEVICE_OPERATION_IN_FLIGHT'));
+    }
+    if (this.isDeviceManagementSecurityBlocked()) {
+      return Promise.reject(new Error(this.terminalSecurityTransitionInProgress
+        ? 'MOBILE_SECURITY_TRANSITION_IN_PROGRESS'
+        : 'MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE'));
     }
     let context: ReturnType<ProductionMobileRuntime['captureDeviceOperationContext']>;
     try { context = this.captureDeviceOperationContext(); } catch (error) { return Promise.reject(error); }
@@ -4287,7 +4830,10 @@ export class ProductionMobileRuntime {
       isCurrent: context.isCurrent,
       operation: async () => {
         if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-        this.publish({ deviceActionDeviceId: deviceId, errorCode: null });
+        this.publish({
+          deviceActionDeviceId: deviceId,
+          errorCode: this.deviceRecoveryErrorCode(null),
+        });
         try {
           await context.api.revokeDevice(deviceId);
           if (!context.isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
@@ -4301,7 +4847,7 @@ export class ProductionMobileRuntime {
             devices,
             deviceListState: 'READY',
             deviceActionDeviceId: null,
-            errorCode: null,
+            errorCode: this.deviceRecoveryErrorCode(null),
           });
         } catch (error) {
           await this.handleDeviceOperationFailure(error);
@@ -4309,7 +4855,7 @@ export class ProductionMobileRuntime {
             this.publish({
               deviceListState: 'ERROR',
               deviceActionDeviceId: null,
-              errorCode: deviceOperationErrorCode(error),
+              errorCode: this.deviceRecoveryErrorCode(deviceOperationErrorCode(error)),
             });
           }
           throw error;
@@ -4326,23 +4872,49 @@ export class ProductionMobileRuntime {
   }
 
   async deliveryAccessToken(forceRefresh = false): Promise<string> {
+    if (this.terminalSecurityTransitionInProgress) {
+      throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+    }
     if (!this.evidencePlaintextCleanupConfirmed) throw new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
     if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
     if (this.snapshot.phase !== 'READY' || !this.vault || !this.bootstrap) {
       throw new Error('MOBILE_DELIVERY_UNAVAILABLE');
     }
-    if (!this.session || this.session.currentState() !== 'AUTHENTICATED') {
+    const session = this.session;
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const generation = this.runtimeGeneration;
+    if (!session || session.currentState() !== 'AUTHENTICATED') {
       throw new Error('SIGN_IN_REQUIRED');
     }
-    if (forceRefresh || !this.session.currentAccessToken()) {
-      return this.session.refresh();
+    const assertCurrent = (): void => {
+      if (this.terminalSecurityTransitionInProgress
+        || this.isDeviceManagementSecurityBlocked()
+        || !this.isRuntimeGenerationCurrent(generation, vault, session)
+        || this.bootstrap !== bootstrap
+        || session.currentState() !== 'AUTHENTICATED'
+        || this.snapshot.phase !== 'READY') {
+        throw new Error(this.terminalSecurityTransitionInProgress
+          ? 'MOBILE_SECURITY_TRANSITION_IN_PROGRESS'
+          : 'MOBILE_RUNTIME_GENERATION_STALE');
+      }
+    };
+    const accessToken = session.currentAccessToken();
+    if (forceRefresh || !accessToken) {
+      const refreshedToken = await session.refresh();
+      assertCurrent();
+      return refreshedToken;
     }
-    return this.session.currentAccessToken()!;
+    assertCurrent();
+    return accessToken;
   }
 
   unlock(prompt: BiometricPromptCopy | null = null): Promise<PrincipalVaultSession> {
     if (!this.foreground) return Promise.reject(new Error('MOBILE_VAULT_UNLOCK_FORBIDDEN'));
     if (!this.evidencePlaintextCleanupConfirmed) return Promise.reject(new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED'));
+    if (this.terminalSecurityTransitionInProgress) {
+      return Promise.reject(new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS'));
+    }
     if (this.refreshTerminalLatched && !this.passwordSessionMayClearOfflineDeny) {
       return Promise.reject(new Error('REAUTHENTICATION_REQUIRED'));
     }
@@ -4426,6 +4998,7 @@ export class ProductionMobileRuntime {
           workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
           cachedWork: null,
           draft: null,
+          assignedProjectionState: 'UNAVAILABLE',
           ...(accountAccess && accountAccessRevision ? { accountAccess, accountAccessRevision } : {}),
           writeAuthority: this.authorityRefreshRequired
             ? 'VERIFYING'
@@ -4845,6 +5418,9 @@ export class ProductionMobileRuntime {
   }
 
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
+    if (this.terminalSecurityTransitionInProgress) {
+      throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+    }
     const active = this.vault;
     if (!active) {
       // A delayed opener may not have published its session yet. Paramless
@@ -4875,6 +5451,7 @@ export class ProductionMobileRuntime {
       workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
       cachedWork: null,
       draft: null,
+      assignedProjectionState: 'UNAVAILABLE',
       writeAuthority: this.authorityRefreshRequired
         ? 'VERIFYING'
         : this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
@@ -4901,6 +5478,7 @@ export class ProductionMobileRuntime {
     const bootstrap = this.bootstrap;
     const session = this.session;
     const isCurrent = () => this.foreground
+      && !this.isTerminalSecurityTransitionActive()
       && this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
       && (lifecycleGuard ? lifecycleGuard() : true);
     if (!isCurrent()) return false;
@@ -5116,6 +5694,7 @@ export class ProductionMobileRuntime {
 
   requestBiometricPasswordFallback(): void {
     if (this.snapshot.biometricState === 'OFF') return;
+    if (this.terminalSecurityTransitionInProgress) return;
     this.fenceWriteRuntime();
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
@@ -5152,19 +5731,53 @@ export class ProductionMobileRuntime {
   }
 
   setOnline(online: boolean): void {
+    if (this.snapshot.online !== online) this.onlineConnectivityEpoch += 1;
+    if (!online) {
+      // A reconnect request is meaningful only while the user remains online
+      // after the old attempt settles.  Going offline again cancels it.
+      this.onlineReplacementRequested = false;
+    } else if (this.onlineFlight
+      && this.onlineAttempt !== null
+      && this.snapshot.onlineSyncState === 'CANCELLED_STALE') {
+      // Keep the old flight permanently stale and remember one replacement;
+      // repeated online notifications coalesce into this boolean.
+      this.onlineReplacementRequested = true;
+    }
+    const phase = this.snapshot.phase;
+    const preservesTerminalPhase = phase === 'ACCESS_DISABLED'
+      || phase === 'STALE_AUTHORIZATION'
+      || phase === 'ERROR';
+    const onlineReconciliationInFlight = this.snapshot.onlineSyncState === 'RUNNING'
+      || this.snapshot.assignedProjectionState === 'LOADING'
+      || this.snapshot.assignedProjectionState === 'UNCONFIRMED';
+    const readyLikeOfflinePhase = phase === 'OFFLINE_READY' || phase === 'OFFLINE_NO_CACHE';
+    const shouldClassifyOffline = !online && !preservesTerminalPhase
+      && (phase === 'READY' || (readyLikeOfflinePhase && onlineReconciliationInFlight));
+    const offlineProjectionState = shouldClassifyOffline
+      ? this.activeFacilityRetainedProjectionState()
+      : null;
+    const retainedOfflineProjection = offlineProjectionState === 'STALE';
+    const shouldCancelOnlineAttempt = !online
+      && this.onlineAttempt !== null
+      && this.snapshot.onlineSyncState === 'RUNNING';
     this.publish({
       online,
       deviceListState: 'IDLE',
       deviceActionDeviceId: null,
+      ...(shouldCancelOnlineAttempt ? { onlineSyncState: 'CANCELLED_STALE' as const } : {}),
+      ...(offlineProjectionState ? {
+        phase: retainedOfflineProjection ? 'OFFLINE_READY' as const : 'OFFLINE_NO_CACHE' as const,
+        assignedProjectionState: offlineProjectionState,
+        errorCode: retainedOfflineProjection ? null : 'OFFLINE_NO_CACHE',
+      } : {}),
     });
     if (online && !this.signInInProgress && this.vault && this.foreground
-      && !this.logoutFenced && !this.refreshTerminalLatched) {
+      && !this.logoutFenced && !this.isTerminalSecurityTransitionActive()) {
       this.activateDeviceLeaseLifecycle();
       void this.resumeOnline();
     }
     if (!online) {
       this.stopSyncProgress();
-      if (this.snapshot.phase === 'READY') this.publish({ phase: 'OFFLINE_READY' });
     }
   }
 
@@ -5205,10 +5818,10 @@ export class ProductionMobileRuntime {
     // Do not let the AppState resume hook start a competing online flight while
     // that transition is waiting to re-enter its foreground epoch.
     if (this.signInInProgress) return;
-    if (this.vault && !this.logoutFenced && !this.refreshTerminalLatched) {
+    if (this.vault && !this.logoutFenced && !this.isTerminalSecurityTransitionActive()) {
       this.activateDeviceLeaseLifecycle();
     }
-    if (this.snapshot.online && this.vault && !this.refreshTerminalLatched) {
+    if (this.snapshot.online && this.vault && !this.isTerminalSecurityTransitionActive()) {
       void this.resumeOnline();
       this.scheduleSyncProgress();
     }
@@ -5216,6 +5829,7 @@ export class ProductionMobileRuntime {
 
   private invalidatePendingUnlockForBackground(): void {
     if (!this.unlockFlight) return;
+    if (this.terminalSecurityTransitionInProgress) return;
     const openedVault = this.vault;
     this.fenceWriteRuntime(false);
     if (openedVault && this.vault === openedVault) {
@@ -5237,6 +5851,7 @@ export class ProductionMobileRuntime {
       workSelectionRevision: null,
       cachedWork: null,
       draft: null,
+      assignedProjectionState: 'UNAVAILABLE',
       writeAuthority: this.authorityRefreshRequired
         ? 'VERIFYING'
         : this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
@@ -5259,12 +5874,26 @@ export class ProductionMobileRuntime {
         await terminal;
         return;
       }
+      // Security terminal publication must win over lifecycle retry.  A
+      // background/foreground joiner may otherwise observe the old flight's
+      // settlement and immediately create a fresh FULL-authority attempt.
+      if (this.isTerminalSecurityTransitionActive()) return;
       if (retryDeferredAuthorityRefresh
         && activeLifecycleGeneration !== null
         && activeLifecycleGeneration !== this.startupLifecycleGeneration
         && this.foreground) {
         await this.resumeOnline();
         return;
+      }
+      if (this.onlineReplacementRequested) {
+        if (this.snapshot.online && this.foreground
+          && !this.isTerminalSecurityTransitionActive()
+          && !this.logoutFenced && !this.refreshTerminalLatched
+          && this.vault && this.session && this.dependencies.authGateway) {
+          await this.resumeOnline();
+          return;
+        }
+        this.onlineReplacementRequested = false;
       }
       if (!retryDeferredAuthorityRefresh) return;
       const pending = this.authorityRefreshRequired;
@@ -5278,7 +5907,7 @@ export class ProductionMobileRuntime {
   }
 
   resumeOnline(): Promise<void> {
-    if (this.refreshTerminalLatched) {
+    if (this.isTerminalSecurityTransitionActive()) {
       return this.terminalRefreshFlight ?? Promise.resolve();
     }
     if (!this.evidencePlaintextCleanupConfirmed || this.logoutFenced) {
@@ -5296,23 +5925,40 @@ export class ProductionMobileRuntime {
       return this.settlePublicOnlineFlight(active, true);
     }
     const lifecycleGeneration = this.startupLifecycleGeneration;
+    if (!this.vault || !this.session || !this.dependencies.authGateway
+      || !this.foreground || !this.snapshot.online) {
+      return Promise.resolve();
+    }
+    // A queued reconnect is a fresh attempt, never a revival of the stale
+    // continuation that was cancelled by the previous connectivity epoch.
+    this.onlineReplacementRequested = false;
+    const attempt = this.beginOnlineAttempt();
     // Publish the epoch before executeOnline can synchronously reach an
     // AccessSession refresh callback. This makes the callback's lifecycle
     // guard authoritative even during the first microtask of the flight.
     this.onlineLifecycleGeneration = lifecycleGeneration;
-    const active = this.executeOnline(lifecycleGeneration).finally(() => {
+    const active = this.executeOnline(lifecycleGeneration, attempt).finally(() => {
       if (this.onlineFlight === active) {
         this.onlineFlight = null;
         this.onlineLifecycleGeneration = null;
       }
+      if (this.onlineAttempt === attempt) this.onlineAttempt = null;
     });
     this.onlineFlight = active;
     this.onlineLifecycleGeneration = lifecycleGeneration;
+    // `beginOnlineAttempt` updates the snapshot synchronously so stage
+    // capture is available before the first await. Notify only after the
+    // flight is registered, avoiding re-entrant duplicate attempts.
+    this.publish({
+      onlineSyncState: 'RUNNING',
+      onlineStage: attempt.stage,
+      onlineAttemptId: attempt.id,
+    });
     return this.settlePublicOnlineFlight(active, false);
   }
 
   requireAuthorityRefresh(eventType: MobileAuthoritySecurityEvent): void {
-    if (this.logoutFenced || this.refreshTerminalLatched || !this.session) return;
+    if (this.logoutFenced || this.isTerminalSecurityTransitionActive() || !this.session) return;
     const epoch = ++this.authorityRefreshEpoch;
     this.authorityRefreshRequired = Object.freeze({ epoch, eventType });
     this.fenceWriteRuntime();
@@ -5327,7 +5973,9 @@ export class ProductionMobileRuntime {
     if (eventType === 'TOKEN_EXPIRED') {
       return this.enterTerminalRefreshState(undefined, 'TERMINAL_REFRESH', 'NO_LEASE');
     }
-    if (this.refreshTerminalLatched) return this.terminalRefreshFlight ?? Promise.resolve();
+    if (this.isTerminalSecurityTransitionActive()) {
+      return this.terminalRefreshFlight ?? Promise.resolve();
+    }
     const bootstrap = this.bootstrap;
     const key = JSON.stringify([
       eventType,
@@ -5390,42 +6038,86 @@ export class ProductionMobileRuntime {
     return true;
   }
 
-  private async executeOnline(lifecycleGeneration = this.startupLifecycleGeneration): Promise<void> {
-    if (this.logoutFenced || this.refreshTerminalLatched
+  private async executeOnline(
+    lifecycleGeneration = this.startupLifecycleGeneration,
+    attempt?: MobileOnlineAttempt,
+  ): Promise<void> {
+    if (this.logoutFenced || this.isTerminalSecurityTransitionActive()
       || !this.vault || !this.session || !this.dependencies.authGateway
       || !this.foreground || !this.snapshot.online) return;
     const vault = this.vault;
     const session = this.session;
-    const generation = this.runtimeGeneration;
+    let generation = this.runtimeGeneration;
+    // Direct callers are not part of the public online-flight path, but keep
+    // their execution observable and fenced just like `resumeOnline`.
+    const onlineAttempt = attempt ?? this.beginOnlineAttempt();
+    let securityFacilityId = this.snapshot.activeFacility?.id ?? null;
     const isOnlineCurrent = () => this.foreground
+      && this.snapshot.online
       && lifecycleGeneration === this.startupLifecycleGeneration
+      && onlineAttempt.connectivityEpoch === this.onlineConnectivityEpoch
       && this.isRuntimeGenerationCurrent(generation, vault, session);
+    const ownsSecurityResponse = () => this.ownsOnlineSecurityResponse({
+      attempt: onlineAttempt,
+      generation,
+      vault,
+      session,
+      facilityId: securityFacilityId,
+    });
     const authorityRefresh = this.authorityRefreshRequired;
     this.authorityRefreshAttempt = authorityRefresh
       ? Object.freeze({ epoch: authorityRefresh.epoch, runtimeGeneration: generation })
       : null;
     try {
+      if (!this.markOnlineStage(onlineAttempt, 'AUTHORITATIVE_SESSION')) return;
       if (!session.currentAccessToken()) {
         await session.refresh();
       }
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
       await this.loadAuthoritativeSession(
         generation,
         isOnlineCurrent,
       );
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
       if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
+      if (!this.markOnlineStage(onlineAttempt, 'CACHE_PRE_LEASE')) return;
       await persistBootstrapCache({
         database: vault.database,
         bootstrap: this.bootstrap,
         receivedMonotonicMs: this.monotonicNow(),
       });
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.markOnlineStage(onlineAttempt, 'FACILITY_RESOLVE')) return;
       const facilitySelected = await this.resolveActiveFacility(generation, isOnlineCurrent);
-      if (!isOnlineCurrent()) return;
-      if (!facilitySelected) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!facilitySelected) {
+        this.blockOnlineAttempt(onlineAttempt);
+        return;
+      }
+      // The authoritative selection may have started with no active facility
+      // (for example after a cold unlock). Rebind the security response scope
+      // only after this exact attempt has resolved its facility; a concurrent
+      // switch still invalidates the captured generation/attempt predicate.
+      securityFacilityId = this.snapshot.activeFacility?.id ?? null;
+      if (!this.markOnlineStage(onlineAttempt, 'LEASE_REFRESH')) return;
       const leaseRefreshed = await this.refreshActiveDeviceLease(generation, isOnlineCurrent);
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.markOnlineStage(onlineAttempt, 'CACHE_POST_LEASE')) return;
       if (leaseRefreshed) {
         if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
         await persistBootstrapCache({
@@ -5433,46 +6125,93 @@ export class ProductionMobileRuntime {
           bootstrap: this.bootstrap,
           receivedMonotonicMs: this.monotonicNow(),
         });
-        if (!isOnlineCurrent()) return;
+        if (!isOnlineCurrent()) {
+          this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+          return;
+        }
       }
+      if (!this.markOnlineStage(onlineAttempt, 'AUTHORIZATION_LOAD')) return;
       const fullAuthorityInstalled = await this.configureUnlockedRuntime(generation, isOnlineCurrent);
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
       if (authorityRefresh) {
-        if (!fullAuthorityInstalled || this.authorityRefreshRequired !== authorityRefresh) return;
+        if (!fullAuthorityInstalled || this.authorityRefreshRequired !== authorityRefresh) {
+          this.blockOnlineAttempt(onlineAttempt);
+          return;
+        }
         this.authorityRefreshRequired = null;
         this.authorityRefreshAttempt = null;
         this.publish({ writeAuthority: 'FULL', errorCode: null });
         this.scheduleSyncProgress();
       }
-      if (this.snapshot.phase === 'ACCESS_DISABLED') return;
+      if (this.snapshot.phase === 'ACCESS_DISABLED') {
+        this.blockOnlineAttempt(onlineAttempt);
+        return;
+      }
+      if (!this.api) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
       const principal = this.bootstrap.principal;
-      let projected = 0;
-      let unavailable = 0;
-      if (this.api) {
-        const puller = new AssignedWorkPuller(vault.database, this.api);
-        for (const facility of this.bootstrap.facilities) {
-          if (!isOnlineCurrent()) return;
-          const result = await puller.pull({
-            companyId: principal.companyId,
-            principalId: principal.principalId,
-            facilityId: facility.id,
-            authzVersion: principal.authzVersion,
-            isRuntimeCurrent: isOnlineCurrent,
-          });
-          projected += result.cached;
-          unavailable += result.unavailable;
+      let activeFacilityProjected = 0;
+      let activeFacilityUnavailable = 0;
+      let activeFacilityPullCompleted = false;
+      if (!this.markOnlineStage(onlineAttempt, 'ASSIGNED_PULL')) return;
+      const puller = new AssignedWorkPuller(vault.database, this.api);
+      for (const facility of this.bootstrap.facilities) {
+        if (!isOnlineCurrent()) {
+          this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+          return;
+        }
+        const result = await puller.pull({
+          companyId: principal.companyId,
+          principalId: principal.principalId,
+          facilityId: facility.id,
+          authzVersion: principal.authzVersion,
+          isRuntimeCurrent: isOnlineCurrent,
+        });
+        if (facility.id === this.snapshot.activeFacility?.id) {
+          activeFacilityPullCompleted = true;
+          activeFacilityProjected += result.cached;
+          activeFacilityUnavailable += result.unavailable;
         }
       }
-      if (!isOnlineCurrent()) return;
-      await this.hydrateWork(true, unavailable > 0 && projected === 0, isOnlineCurrent);
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.markOnlineStage(onlineAttempt, 'HYDRATE')) return;
+      await this.hydrateWork(
+        true,
+        activeFacilityUnavailable > 0 && activeFacilityProjected === 0,
+        isOnlineCurrent,
+      );
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.markOnlineStage(onlineAttempt, 'EVIDENCE')) return;
       await this.resumePendingEvidence(isOnlineCurrent);
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.markOnlineStage(onlineAttempt, 'SYNC_DRAIN')) return;
       await this.syncEngine?.drainReady();
-      if (!isOnlineCurrent()) return;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.markOnlineStage(onlineAttempt, 'RECEIPT')) return;
       await this.refreshDraftReceipt(isOnlineCurrent);
-      if (!isOnlineCurrent()) return;
-      this.publish({ lastSuccessfulSync: new Date(this.wallNow()).toISOString() });
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (!this.completeOnlineAttempt(
+        onlineAttempt,
+        new Date(this.wallNow()).toISOString(),
+        activeFacilityPullCompleted,
+      )) return;
       this.scheduleSyncProgress();
     } catch (error) {
       // A subscriber may have started terminal refresh while this online
@@ -5482,17 +6221,12 @@ export class ProductionMobileRuntime {
         if (terminal && this.terminalRefreshOriginFlight === this.onlineFlight) await terminal;
         return;
       }
-      if (isTerminalRefreshFailure(error)) {
+      if (ownsSecurityResponse() && isTerminalRefreshFailure(error)) {
         await this.enterTerminalRefreshState(undefined, 'TERMINAL_REFRESH', 'NO_LEASE', this.onlineFlight ?? undefined);
         return;
       }
-      if (!isOnlineCurrent()) return;
-      if (isOrdinaryTransportOutage(error)) {
-        this.publish({ online: false });
-        await this.hydrateWork(false, false, isOnlineCurrent);
-        return;
-      }
-      if (error instanceof MobileApiError && error.status === 401) {
+      if (ownsSecurityResponse()
+        && error instanceof MobileApiError && error.status === 401) {
         await this.enterTerminalRefreshState(
           undefined,
           'EXPLICIT_AUTH_REJECTION',
@@ -5501,46 +6235,151 @@ export class ProductionMobileRuntime {
         );
         return;
       }
-      if (isExplicitAuthorizationRejection(error)) {
+      if (ownsSecurityResponse() && isExplicitAuthorizationRejection(error)) {
         const principal = this.bootstrap?.principal;
-        try {
-          await this.persistOfflineDeny('EXPLICIT_AUTH_REJECTION');
-          if (principal) {
-            await quarantineBootstrapCache(
-              vault.database,
-              principal.companyId,
-              principal.principalId,
-              errorCode(error),
-            );
-          }
-        } catch (cause) {
-          this.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', errorCode: errorCode(cause) });
+        // Revoke local mutation authority before any durable deny/quarantine
+        // await.  The runtime generation is the owner token captured by
+        // every local mutation flight; clearing the active signer,
+        // authorization, and sync engine here makes both new and already
+        // running flights stale.  Keep this online attempt alive on the new
+        // generation so it can publish exactly one terminal outcome after
+        // the durable barrier settles.
+        this.terminalSecurityTransitionInProgress = true;
+        generation = this.fenceWriteRuntime(false, true);
+        this.publish({
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+          leaseExpiresAt: null,
+          devices: [],
+          deviceListState: 'IDLE',
+          deviceActionDeviceId: null,
+          draftOrigin: 'NONE',
+        });
+        const authorizationFailureCode = safeAuthorizationErrorCode(
+          error,
+          'MOBILE_AUTHORIZATION_REJECTED',
+        );
+        const durable = await this.persistAuthorizationFailureBarriers({
+          vault,
+          principal: principal ?? null,
+          denyReason: 'EXPLICIT_AUTH_REJECTION',
+          quarantineReason: authorizationFailureCode,
+        });
+        if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+          // Neither principal-scoped barrier was confirmed.  A native intent
+          // is the independent restart-safe recovery fence; if that cannot be
+          // confirmed either, expose only a bounded persistence ERROR.
+          // Claim logout ownership before the native await so a concurrent
+          // sign-in cannot enter between the primary failures and recovery.
+          this.beginLogoutFence();
+          const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+          this.enterColdStartLogoutRecovery(
+            recoveryIntent,
+            null,
+            false,
+            false,
+            'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+          );
           return;
         }
-        if (!isOnlineCurrent()) return;
-        this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
+        if (!ownsSecurityResponse()) return;
+        const terminalPublished = this.failOnlineAttempt(onlineAttempt, new Error(authorizationFailureCode), {
+          phase: 'STALE_AUTHORIZATION',
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+        }, true);
+        if (!terminalPublished) return;
+        this.terminalSecurityTransitionInProgress = false;
+        return;
+      }
+      if (ownsSecurityResponse()
+        && (errorCode(error).includes('AUTHORIZATION') || errorCode(error).includes('SCOPE'))) {
+        const principal = this.bootstrap?.principal;
+        // Do the in-memory fence synchronously, before quarantining durable
+        // authority.  A late local mutation must fail its captured generation
+        // even while this terminal authorization result is waiting on SQLite.
+        this.terminalSecurityTransitionInProgress = true;
+        generation = this.fenceWriteRuntime(false, true);
+        this.publish({
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+          leaseExpiresAt: null,
+          devices: [],
+          deviceListState: 'IDLE',
+          deviceActionDeviceId: null,
+          draftOrigin: 'NONE',
+        });
+        const authorizationFailureCode = safeAuthorizationErrorCode(
+          error,
+          'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+        );
+        const durable = await this.persistAuthorizationFailureBarriers({
+          vault,
+          principal: principal ?? null,
+          denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
+          quarantineReason: authorizationFailureCode,
+        });
+        if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+          this.beginLogoutFence();
+          const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+          this.enterColdStartLogoutRecovery(
+            recoveryIntent,
+            null,
+            false,
+            false,
+            'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+          );
+          return;
+        }
+        if (!ownsSecurityResponse()) return;
+        const terminalPublished = this.failOnlineAttempt(onlineAttempt, new Error(authorizationFailureCode), {
+          phase: 'STALE_AUTHORIZATION',
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+        }, true);
+        if (!terminalPublished) return;
+        this.terminalSecurityTransitionInProgress = false;
+        return;
+      }
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      if (isOrdinaryTransportOutage(error)) {
+        let offlineFailure: unknown = error;
+        let hydrationFailed = false;
+        try {
+          // Let the offline projection settle before publishing the terminal
+          // failure, so observers never see a generic FAILED state while the
+          // retained view is still being classified.
+          await this.hydrateWork(false, false, isOnlineCurrent);
+        } catch (cause) {
+          hydrationFailed = true;
+          offlineFailure = cause;
+        }
+        if (!isOnlineCurrent()) {
+          this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+          return;
+        }
+        if (!this.failOnlineAttempt(onlineAttempt, offlineFailure, {
+          online: false,
+          ...(hydrationFailed ? {
+            phase: 'ERROR' as const,
+            writeAuthority: 'FROZEN' as const,
+            leaseState: 'NO_LEASE' as const,
+          } : {}),
+        })) return;
         return;
       }
       if ((error instanceof MobileApiError && error.status === 404)
         || errorCode(error).startsWith('ASSIGNED_WORK_')) {
-        this.publish({ phase: 'ASSIGNED_WORK_UNAVAILABLE', errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' });
+        if (!this.failOnlineAttempt(onlineAttempt, new Error('ASSIGNED_WORK_PROJECTION_UNAVAILABLE'), {
+          phase: 'ASSIGNED_WORK_UNAVAILABLE',
+          assignedProjectionState: this.activeFacilityRetainedProjectionState(),
+        })) return;
         return;
       }
-      if (errorCode(error).includes('AUTHORIZATION') || errorCode(error).includes('SCOPE')) {
-        const principal = this.bootstrap?.principal;
-        if (principal) {
-          try {
-            await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, errorCode(error));
-          } catch (cause) {
-            try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory latch remains. */ }
-            throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
-          }
-        }
-        if (!isOnlineCurrent()) return;
-        this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
-        return;
-      }
-      this.publish({ phase: 'ERROR', errorCode: errorCode(error) });
+      this.failOnlineAttempt(onlineAttempt, error, { phase: 'ERROR' });
     }
   }
 
@@ -5575,6 +6414,7 @@ export class ProductionMobileRuntime {
         },
         workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
+        assignedProjectionState: 'UNAVAILABLE',
         draft: null,
         writeAuthority: 'FROZEN',
         errorCode: selectionRequired ? null : 'MOBILE_NO_FACILITY_ACCESS',
@@ -5583,7 +6423,13 @@ export class ProductionMobileRuntime {
     }
     const view = await this.loadFacilityView(vault, bootstrap, facility.id, online, projectionUnavailable);
     if (!isCurrent()) return;
-    this.publish(view);
+    const assignedProjectionState = !online || projectionUnavailable
+      ? this.activeFacilityRetainedProjectionState(view.workItems, view.cachedWork)
+      : null;
+    this.publish({
+      ...view,
+      ...(assignedProjectionState ? { assignedProjectionState } : {}),
+    });
   }
 
   private async loadFacilityView(
@@ -5621,6 +6467,8 @@ export class ProductionMobileRuntime {
       facilityId: cachedWork.facilityId,
       localId: cachedWork.localId,
     }) : null;
+    const hasWork = workItems.length > 0;
+    const projectionUnavailableOnline = online && projectionUnavailable;
     return {
       workItems,
       selectedWorkLocalId: cachedWork?.localId ?? null,
@@ -5628,14 +6476,12 @@ export class ProductionMobileRuntime {
       cachedWork,
       draft: draft && 'status' in draft ? draft : null,
       draftOrigin: this.draftOriginFor(draft && 'status' in draft ? draft : null),
-      phase: workItems.length > 0
-        ? online ? 'READY' : 'OFFLINE_READY'
-        : online
-          ? projectionUnavailable ? 'ASSIGNED_WORK_UNAVAILABLE' : 'READY'
-          : 'OFFLINE_NO_CACHE',
-      errorCode: workItems.length > 0 || (online && !projectionUnavailable)
-        ? null
-        : online ? 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' : 'OFFLINE_NO_CACHE',
+      phase: !online
+        ? hasWork ? 'OFFLINE_READY' : 'OFFLINE_NO_CACHE'
+        : projectionUnavailableOnline ? 'ASSIGNED_WORK_UNAVAILABLE' : 'READY',
+      errorCode: projectionUnavailableOnline
+        ? 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE'
+        : !online && !hasWork ? 'OFFLINE_NO_CACHE' : null,
     };
   }
 
@@ -6636,6 +7482,7 @@ export class ProductionMobileRuntime {
 
   private beginLogoutFence(deletionClosureMarker: DurableDeletionClosureMarker | null = null): void {
     this.logoutFenced = true;
+    this.terminalSecurityTransitionInProgress = false;
     this.releaseForegroundWaiters();
     this.logoutCredentialFence = this.credentialPublicationCoordinator.fence();
     this.clearDraftOrigins();
@@ -7279,6 +8126,7 @@ export class ProductionMobileRuntime {
     this.sparseServerStatus = null;
     this.logoutIntentAttempt = null;
     this.logoutFenced = false;
+    this.terminalSecurityTransitionInProgress = false;
     this.logoutIntentClearedState = null;
     this.deletionClosureMarker = null;
     this.deletionClosureRecoveryBlocked = false;

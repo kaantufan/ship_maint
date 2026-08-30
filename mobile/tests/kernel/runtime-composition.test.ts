@@ -20,7 +20,11 @@ import {
   type CachedAssignedWork,
   type WorkExecutionDraft,
 } from '@/features/work-execution';
-import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
+import {
+  createProductionMobileRuntime,
+  ProductionMobileRuntime,
+  type MobileRuntimeDependencies,
+} from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY, loadActiveVaultSlot } from '@/runtime/sessionLocator';
 import { ActiveRefreshCredentialCoordinator, MemoryAccessSession } from '@/auth/session';
 import {
@@ -526,6 +530,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     account_access_mode: string;
     account_access_revision: string;
   } | null = null;
+  offlineLeaseQuarantined = false;
   bootstrapCachePersistenceVisible = true;
   restoreTransactionSnapshotOnFailure = true;
   runs: { sql: string; params: unknown[] }[] = [];
@@ -546,6 +551,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   } | null = null;
   private deferredReceiptRead: { started: () => void; release: Promise<void> } | null = null;
   private deferredTransaction: { started: () => void; release: Promise<void> } | null = null;
+  private nextRunFailure: { pattern: RegExp; error: Error } | null = null;
 
   deferNextTransaction(): { started: Promise<void>; release: () => void } {
     let started!: () => void;
@@ -592,8 +598,17 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     return { started: startedPromise, release };
   }
 
+  failNextRun(pattern: RegExp, error: Error): void {
+    this.nextRunFailure = { pattern, error };
+  }
+
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
+    if (this.nextRunFailure?.pattern.test(sql)) {
+      const failure = this.nextRunFailure;
+      this.nextRunFailure = null;
+      throw failure.error;
+    }
     if (this.deferredRun?.pattern.test(sql)) {
       const deferred = this.deferredRun;
       this.deferredRun = null;
@@ -623,6 +638,16 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       } as typeof bootstrap.leases[0]['lease'];
       this.leaseFixture = persistedLease;
       this.leaseFixtures.set(persistedLease.facilityId, persistedLease);
+    }
+    if (sql.includes('UPDATE offline_lease SET quarantined_at=')) {
+      this.offlineLeaseQuarantined = true;
+    }
+    if (sql.includes('UPDATE runtime_bootstrap_cache SET quarantined_at=')
+      && this.bootstrapCacheFixture) {
+      this.bootstrapCacheFixture = {
+        ...this.bootstrapCacheFixture,
+        quarantined_at: params[0] as string,
+      };
     }
     if (this.facilitySelectionFail && sql.includes('facility_selection')) {
       throw new Error('SIMULATED_FACILITY_SELECTION_CAS_FAILURE');
@@ -756,6 +781,11 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }
     if (sql.includes('FROM work_selection')) return this.workSelection as T | null;
     if (sql.includes('FROM runtime_bootstrap_cache')) return this.bootstrapCacheFixture as T | null;
+    if (sql.includes('SELECT COUNT(*) AS active_leases FROM offline_lease')) {
+      return {
+        active_leases: this.authorizationFixture && !this.offlineLeaseQuarantined ? 1 : 0,
+      } as T;
+    }
     if (this.authorizationFixture && sql.includes('FROM authorization_snapshot')) {
       return {
         authz_version: this.authorizationPrincipal.authzVersion,
@@ -870,6 +900,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       evidenceRetryState: this.evidenceRetryState,
       workStageState: this.workStageState,
       bootstrapCacheFixture: this.bootstrapCacheFixture && { ...this.bootstrapCacheFixture },
+      offlineLeaseQuarantined: this.offlineLeaseQuarantined,
       facilitySelection: this.facilitySelection && { ...this.facilitySelection },
       workSelection: this.workSelection && { ...this.workSelection },
     };
@@ -921,6 +952,7 @@ function cloneRuntimeEvidenceDatabase(source: RuntimeEvidenceDatabase): RuntimeE
     ? cloneJson(source.bootstrapCacheFixture)
     : null;
   copy.bootstrapCachePersistenceVisible = source.bootstrapCachePersistenceVisible;
+  copy.offlineLeaseQuarantined = source.offlineLeaseQuarantined;
   copy.restoreTransactionSnapshotOnFailure = source.restoreTransactionSnapshotOnFailure;
   return copy;
 }
@@ -1289,6 +1321,7 @@ function armFacilitySwitchRuntime(input: {
   database?: RuntimeEvidenceDatabase;
   queryCleaner?: () => Promise<void>;
   refreshLease?: jest.Mock;
+  secrets?: Map<string, string>;
 } = {}) {
   const database = input.database ?? new RuntimeEvidenceDatabase();
   database.authorizationFixture = true;
@@ -1310,6 +1343,7 @@ function armFacilitySwitchRuntime(input: {
       ['neryth.active-vault-slot.v1', JSON.stringify({
         version: 2, slot: vaultId, slots: [vaultId], offlineDeny: null,
       })],
+      ...(input.secrets ? [...input.secrets.entries()] : []),
     ]),
   }).dependencies;
   const authoritativeMe = jest.fn<Promise<MobileMeV2Response>, []>(async () => me);
@@ -1378,6 +1412,75 @@ function armFacilitySwitchRuntime(input: {
       sessionAccessRevision = revision;
     },
   };
+}
+
+async function armOnlinePipelineRuntime(input: {
+  database?: RuntimeEvidenceDatabase;
+  refreshLease?: jest.Mock;
+  myWork?: jest.Mock;
+} = {}) {
+  const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+  const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+  const refreshLease = input.refreshLease ?? jest.fn(async (requestedFacilityId: string) => ({
+    ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === requestedFacilityId)!,
+    accountAccess: multiFacilityBootstrap.accountAccess,
+    accountAccessRevision: multiFacilityBootstrap.accountAccessRevision,
+    authorizationRevision: multiFacilityBootstrap.authorizationRevision,
+  }));
+  const armed = armFacilitySwitchRuntime({
+    ...(input.database === undefined ? {} : { database: input.database }),
+    refreshLease,
+    queryCleaner: async () => undefined,
+    secrets: new Map([
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]),
+  });
+  await (armed.runtime as unknown as {
+    bindBiometricSlot(input: {
+      slot: string;
+      scope: { companyId: string; principalId: string };
+      prompt: null;
+    }): Promise<void>;
+  }).bindBiometricSlot({
+    slot: armed.vault.vaultId,
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    prompt: null,
+  });
+  const myWork = input.myWork ?? jest.fn(async (_facilityId: string, cursor: string | null) => ({
+    protocolVersion: 2,
+    schemaVersion: 1,
+    cursor,
+    nextCursor: null,
+    changes: [],
+  }));
+  armed.authoritativeMe.mockResolvedValue(multiFacilityBootstrap as unknown as MobileMeV2Response);
+  armed.authoritativeBootstrap.mockResolvedValue(multiFacilityBootstrap as unknown as MobileBootstrapV2Response);
+  const api = {
+    me: armed.authoritativeMe,
+    bootstrap: armed.authoritativeBootstrap,
+    refreshLease,
+    myWork,
+    logout: jest.fn(async () => undefined),
+  };
+  (armed.runtime as unknown as {
+    dependencies: { createApi: (session: unknown) => unknown };
+  }).dependencies.createApi = () => api;
+  Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+    api,
+    signer: null,
+    evidencePlaintextCleanupConfirmed: true,
+  });
+  return { ...armed, api, myWork, refreshLease };
+}
+
+async function stopOnlineTestRuntime(
+  runtime: ProductionMobileRuntime,
+  flight?: Promise<unknown>,
+): Promise<void> {
+  runtime.setForeground(false);
+  runtime.setOnline(false);
+  await flight?.catch(() => undefined);
 }
 
 describe('production mobile runtime cold start', () => {
@@ -10645,8 +10748,90 @@ describe('production mobile runtime cold start', () => {
       && snapshot.facilitySelection.status !== 'SELECTED')).toBe(false);
   });
 
-  it('pulls the selected facility after a fresh selection-required switch commits durable state', async () => {
+  it('labels an offline switch to an uncached facility as OFFLINE_NO_CACHE and unavailable', async () => {
     const armed = armFacilitySwitchRuntime();
+    armed.runtime.setOnline(false);
+
+    await expect(armed.runtime.switchFacility(facilityBId)).resolves.toMatchObject({
+      outcome: 'SWITCHED', facilityId: facilityBId,
+    });
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      online: false,
+      phase: 'OFFLINE_NO_CACHE',
+      activeFacility: { id: facilityBId },
+      facilitySelection: { status: 'SELECTED', selectedFacilityId: facilityBId },
+      assignedProjectionState: 'UNAVAILABLE',
+      lastSuccessfulSync: null,
+    });
+  });
+
+  it('labels retained target-facility rows stale during an offline switch', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: facilityBId,
+      localId: '00000000-0000-4000-8000-000000000032',
+      workOrderId: '00000000-0000-4000-8000-000000000033',
+      baseVersion: '1',
+      title: 'Retained hangar work',
+      assetName: 'Aircraft component',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    armed.database.additionalWorkRows.set(retainedWork.localId, {
+      payload: JSON.stringify(retainedWork),
+      syncState: 'CACHED',
+      quarantineReason: null,
+    });
+    armed.runtime.setOnline(false);
+
+    await expect(armed.runtime.switchFacility(facilityBId)).resolves.toMatchObject({
+      outcome: 'SWITCHED', facilityId: facilityBId,
+    });
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      online: false,
+      phase: 'OFFLINE_READY',
+      activeFacility: { id: facilityBId },
+      facilitySelection: { status: 'SELECTED', selectedFacilityId: facilityBId },
+      workItems: [{ localId: retainedWork.localId, facilityId: facilityBId }],
+      assignedProjectionState: 'STALE',
+      lastSuccessfulSync: null,
+    });
+  });
+
+  it('pulls the selected facility after a fresh selection-required switch commits durable state', async () => {
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const refreshLease = jest.fn(async (requestedFacilityId: string) => ({
+      ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === requestedFacilityId)!,
+      accountAccess: multiFacilityBootstrap.accountAccess,
+      accountAccessRevision: multiFacilityBootstrap.accountAccessRevision,
+      authorizationRevision: multiFacilityBootstrap.authorizationRevision,
+    }));
+    const armed = armFacilitySwitchRuntime({
+      refreshLease,
+      queryCleaner: async () => undefined,
+      secrets: new Map([
+        [signingKeyName, '01'.repeat(32)],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]),
+    });
+    await (armed.runtime as unknown as {
+      bindBiometricSlot(input: {
+        slot: string;
+        scope: { companyId: string; principalId: string };
+        prompt: null;
+      }): Promise<void>;
+    }).bindBiometricSlot({
+      slot: armed.vault.vaultId,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      prompt: null,
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { signer: null });
     const workOrderId = '00000000-0000-4000-8000-000000000008';
     const changeId = '00000000-0000-4000-8000-000000000009';
     const changedAt = '2026-08-05T00:00:02.000Z';
@@ -10684,8 +10869,6 @@ describe('production mobile runtime cold start', () => {
         changedAt,
       }] : [],
     }));
-    const loadedSigner = { destroy: jest.fn() };
-    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(loadedSigner as never);
     const onlineMe = multiFacilityBootstrap as unknown as MobileMeV2Response;
     const onlineBootstrap = multiFacilityBootstrap as unknown as MobileBootstrapV2Response;
     armed.authoritativeMe.mockResolvedValue(onlineMe);
@@ -10751,7 +10934,1751 @@ describe('production mobile runtime cold start', () => {
       expect(armed.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
       expect(armed.database.workPayload).not.toBeNull();
     } finally {
-      signerLoad.mockRestore();
+      await stopOnlineTestRuntime(armed.runtime);
+    }
+  });
+
+  it('pulls after selection through the production vault, API parser, and lease refresh graph', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const processSecrets = freshProcessSecretStore(secrets);
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(multiFacilityBootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.leaseFixtures.set(facilityBId, cloneJson(facilityBLease));
+    database.facilitySelection = null;
+
+    const login = {
+      outcome: 'SESSION' as const,
+      accessToken: 'password-access',
+      refreshToken: 'password-refresh',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      deviceId: ids.deviceId,
+      deviceSessionId: '00000000-0000-4000-8000-000000000006',
+      integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    };
+    const { leases: _leases, ...multiMe } = multiFacilityBootstrap;
+    void _leases;
+    const workOrderId = '00000000-0000-4000-8000-000000000008';
+    const changeId = '00000000-0000-4000-8000-000000000009';
+    const changedAt = '2026-08-05T00:00:02.000Z';
+    const projection = {
+      snapshot: true as const,
+      projection: 'ASSIGNED_WORK' as const,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: facilityBId,
+      workOrderId,
+      baseVersion: '1',
+      title: 'Main engine inspection',
+      assetName: 'Main engine',
+      checklistItems: [],
+      meteredPartId: null,
+      expectedVersion: null,
+      updatedAt: changedAt,
+      authzVersion: ids.authzVersion,
+    };
+    const refreshedLease = {
+      ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+      accountAccess: multiFacilityBootstrap.accountAccess,
+      accountAccessRevision: multiFacilityBootstrap.accountAccessRevision,
+      authorizationRevision: multiFacilityBootstrap.authorizationRevision,
+    };
+    const myWork = {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      cursor: null,
+      nextCursor: null,
+      changes: [{
+        sequence: '1',
+        changeId,
+        companyId: ids.companyId,
+        facilityId: facilityBId,
+        entityType: 'WorkOrder' as const,
+        entityId: workOrderId,
+        serverVersion: '1',
+        tombstone: false,
+        payload: projection,
+        changedAt,
+      }],
+    };
+    const fetcher = jest.fn(async (inputUrl: string | URL | Request, init?: RequestInit) => {
+      const requestUrl = new URL(inputUrl.toString());
+      const requestFacilityId = requestUrl.searchParams.get('facilityId');
+      const headerFacilityId = new Headers(init?.headers).get('x-neryth-facility-id');
+      switch (requestUrl.pathname) {
+        case '/api/v1/mobile/auth/workspace':
+          return mobileResponse({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' });
+        case '/api/v1/mobile/auth/challenge':
+          return mobileResponse({
+            challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60,
+            integrityVerification: 'METADATA_ONLY',
+          });
+        case '/api/v1/mobile/auth/login':
+          return mobileResponse(login);
+        case '/api/v1/mobile/auth/refresh':
+          return mobileResponse({
+            accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer',
+            expiresInSeconds: 900, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+          });
+        case '/api/v1/mobile/me':
+          return mobileResponse(multiMe);
+        case '/api/v1/mobile/bootstrap':
+          return mobileResponse(multiFacilityBootstrap);
+        case '/api/v1/mobile/offline-lease/refresh':
+          return mobileResponse(refreshedLease);
+        case '/api/v1/mobile/field/my-work': {
+          expect(requestFacilityId).toBe(headerFacilityId);
+          return mobileResponse(requestFacilityId === facilityBId
+            ? myWork
+            : { ...myWork, changes: [] });
+        }
+        case '/api/v1/mobile/auth/logout':
+          return mobileResponse({ revoked: true });
+        default:
+          throw new Error(`unexpected production graph path: ${inputUrl}`);
+      }
+    });
+    const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+    const authority = createVaultOpeningAuthority();
+    const controller = new BiometricVaultController(
+      processSecrets.store,
+      undefined,
+      undefined,
+      { wallNow: () => Date.parse(changedAt), monotonicNow: () => 1_000, passwordProofTtlMs: 60_000 },
+      { passwordSessionOwner: gateway, vaultOpeningAuthority: authority },
+    );
+    const databaseOpener = {
+      exists: jest.fn(async () => true),
+      open: jest.fn(async () => database),
+    };
+    const openVault = jest.fn((input: Parameters<typeof openOpaquePrincipalVault>[0]) =>
+      openOpaquePrincipalVault({
+        ...input,
+        secretStore: controller,
+        vaultOpeningAuthority: authority,
+        databaseOpener,
+      }));
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({ secretStore: processSecrets.store }).dependencies,
+      authGateway: gateway,
+      secretStore: processSecrets.store,
+      biometricVault: controller,
+      vaultOpeningAuthority: authority,
+      openVault,
+      createApi: (session) => new MobileApiClient('https://api.neryth.test', session, fetcher as typeof fetch),
+      wallNow: () => Date.parse(changedAt),
+      monotonicNow: () => 1_000,
+    });
+
+    try {
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+      await expect(runtime.unlock()).resolves.toBeDefined();
+      expect(runtime.getSnapshot().phase).toBe('FACILITY_SELECTION_REQUIRED');
+      await expect(runtime.switchFacility(facilityBId)).resolves.toMatchObject({ outcome: 'SWITCHED' });
+      await waitForRuntimeCondition(
+        () => runtime.getSnapshot().lastSuccessfulSync !== null,
+        'production graph assigned-work pull',
+      );
+
+      expect(fetcher.mock.calls.filter(([url]) => new URL(url.toString()).pathname
+        === '/api/v1/mobile/offline-lease/refresh')).toHaveLength(1);
+      const myWorkCalls = fetcher.mock.calls.filter(([url]) => new URL(url.toString()).pathname
+        === '/api/v1/mobile/field/my-work');
+      expect(myWorkCalls).toHaveLength(2);
+      expect(myWorkCalls.filter(([url]) => new URL(url.toString()).searchParams.get('facilityId')
+        === ids.facilityId)).toHaveLength(1);
+      expect(myWorkCalls.filter(([url]) => new URL(url.toString()).searchParams.get('facilityId')
+        === facilityBId)).toHaveLength(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        activeFacility: { id: facilityBId },
+        workItems: [{ workOrderId, facilityId: facilityBId, title: projection.title }],
+      });
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+    }
+  });
+
+  it('reports a post-lease cache rejection before any assigned-work pull', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const cachePattern = /INSERT INTO runtime_bootstrap_cache/;
+    const preLease = armed.database.deferNextRun(cachePattern);
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await preLease.started;
+      armed.database.failNextRun(cachePattern, new Error('POST_LEASE_CACHE_PERSIST_REJECTED'));
+      preLease.release();
+
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.refreshLease).toHaveBeenCalledWith(ids.facilityId);
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'FAILED',
+        onlineStage: 'CACHE_POST_LEASE',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'POST_LEASE_CACHE_PERSIST_REJECTED',
+        lastSuccessfulSync: null,
+      });
+    } finally {
+      preLease.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('holds CACHE_POST_LEASE while the post-lease cache write is pending, then completes', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const cachePattern = /INSERT INTO runtime_bootstrap_cache/;
+    const preLease = armed.database.deferNextRun(cachePattern);
+    let postLease: ReturnType<RuntimeEvidenceDatabase['deferNextRun']> | null = null;
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await preLease.started;
+      postLease = armed.database.deferNextRun(cachePattern);
+      preLease.release();
+      await postLease.started;
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'RUNNING',
+        onlineStage: 'CACHE_POST_LEASE',
+        assignedProjectionState: 'LOADING',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.myWork).not.toHaveBeenCalled();
+
+      postLease.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.myWork).toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'COMPLETE',
+        onlineStage: 'COMPLETE',
+        assignedProjectionState: 'CURRENT',
+      });
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
+    } finally {
+      preLease.release();
+      postLease?.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('reports a stale guard return without allowing the pending write to pull or stamp success', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000034',
+      workOrderId: '00000000-0000-4000-8000-000000000035',
+      baseVersion: '1',
+      title: 'Retained vessel work',
+      assetName: 'Bilge pump',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+      }),
+    });
+    const cachePattern = /INSERT INTO runtime_bootstrap_cache/;
+    const preLease = armed.database.deferNextRun(cachePattern);
+    let postLease: ReturnType<RuntimeEvidenceDatabase['deferNextRun']> | null = null;
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await preLease.started;
+      postLease = armed.database.deferNextRun(cachePattern);
+      preLease.release();
+      await postLease.started;
+      expect(armed.runtime.getSnapshot().onlineStage).toBe('CACHE_POST_LEASE');
+
+      armed.runtime.setForeground(false);
+      postLease.release();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'CANCELLED_STALE',
+        onlineStage: 'CACHE_POST_LEASE',
+        assignedProjectionState: 'STALE',
+        lastSuccessfulSync: null,
+      });
+    } finally {
+      preLease.release();
+      postLease?.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('fences local mutations before authorization cleanup and publishes one terminal outcome after the barrier', async () => {
+    const draft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
+    const database = new RuntimeEvidenceDatabase();
+    database.workPayload = JSON.stringify(draft);
+    database.workSyncState = 'LOCAL_DRAFT';
+    const armed = await armOnlinePipelineRuntime({
+      database,
+      myWork: jest.fn(async (_facilityId: string, _cursor: string | null) => {
+        throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+      }),
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        draft,
+        draftOrigin: 'RESTORED',
+        devices: [{ deviceId: ids.deviceId }],
+        deviceListState: 'READY',
+        deviceActionDeviceId: ids.deviceId,
+      }),
+    });
+    const originalPayload = database.workPayload;
+    const mutationGate = database.deferNextRun(/UPDATE work_item SET base_version=/);
+    const mutation = armed.runtime.persistDraft(draft, draft);
+    await mutationGate.started;
+
+    // Match only the quarantine transaction, leaving the pre-lease and
+    // post-lease bootstrap writes free to complete before my-work rejects.
+    const quarantineGate = database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await quarantineGate.started;
+
+      // The synchronous fence is visible while durable deny/quarantine is
+      // still blocked; no terminal failure may leak through this window.
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        onlineSyncState: 'RUNNING',
+        onlineStage: 'ASSIGNED_PULL',
+        draftOrigin: 'NONE',
+        devices: [],
+        deviceListState: 'IDLE',
+        deviceActionDeviceId: null,
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'FAILED')).toBe(false);
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+
+      // A mutation that was already inside SQLite is fenced by the new
+      // generation and rolls back when its deferred write resumes.
+      mutationGate.release();
+      await expect(mutation).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(database.workPayload).toBe(originalPayload);
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'FAILED')).toBe(false);
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+
+      quarantineGate.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(observed.filter((snapshot) => snapshot.onlineSyncState === 'FAILED')).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        onlineStage: 'ASSIGNED_PULL',
+        assignedProjectionState: 'STALE',
+        errorCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+      });
+    } finally {
+      mutationGate.release();
+      quarantineGate.release();
+      await mutation.catch(() => undefined);
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('cancels CACHE_POST_LEASE when connectivity drops before the pending write returns', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const cachePattern = /INSERT INTO runtime_bootstrap_cache/;
+    const preLease = armed.database.deferNextRun(cachePattern);
+    let postLease: ReturnType<RuntimeEvidenceDatabase['deferNextRun']> | null = null;
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await preLease.started;
+      postLease = armed.database.deferNextRun(cachePattern);
+      preLease.release();
+      await postLease.started;
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        onlineSyncState: 'RUNNING',
+        onlineStage: 'CACHE_POST_LEASE',
+        assignedProjectionState: 'LOADING',
+        lastSuccessfulSync: null,
+      });
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'OFFLINE_NO_CACHE',
+        lastSuccessfulSync: null,
+      });
+
+      postLease.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        onlineSyncState: 'CANCELLED_STALE',
+        onlineStage: 'CACHE_POST_LEASE',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'OFFLINE_NO_CACHE',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      preLease.release();
+      postLease?.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    {
+      label: 'explicit authorization rejection',
+      failure: () => new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null),
+      expectedCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+    },
+    {
+      label: 'generic authorization scope rejection',
+      failure: () => new Error('MOBILE_AUTHORIZATION_SCOPE_MISMATCH'),
+      expectedCode: 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+    },
+  ])('does not swallow a deferred $label after connectivity drops', async ({ failure, expectedCode }) => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw failure();
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        assignedProjectionState: 'UNAVAILABLE',
+        onlineSyncState: 'CANCELLED_STALE',
+      });
+
+      releasePull();
+      await quarantine.started;
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        writeAuthority: 'FROZEN',
+        onlineSyncState: 'CANCELLED_STALE',
+      });
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: expectedCode,
+      });
+      expect(observed.filter((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toHaveLength(1);
+      expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+    } finally {
+      releasePull();
+      quarantine.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('publishes one authorization terminal after connectivity drops during the durable barrier', async () => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await quarantine.started;
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'READY',
+        writeAuthority: 'FROZEN',
+        onlineSyncState: 'RUNNING',
+      });
+
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        assignedProjectionState: 'UNAVAILABLE',
+        onlineSyncState: 'CANCELLED_STALE',
+      });
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(observed.filter((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        errorCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+      });
+    } finally {
+      quarantine.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    {
+      label: 'explicit 403',
+      failure: () => new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null),
+      expectedCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+    },
+    {
+      label: 'generic authorization scope failure',
+      failure: () => new Error('MOBILE_AUTHORIZATION_SCOPE_MISMATCH'),
+      expectedCode: 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+    },
+  ])('does not resurrect facility authority while authorization barriers are pending ($label)', async ({
+    failure,
+    expectedCode,
+  }) => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw failure();
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let notifyAuthority: () => void = () => undefined;
+    const session = armed.session as unknown as {
+      subscribeAuthority: (listener: () => void) => () => void;
+    };
+    session.subscribeAuthority = (listener) => {
+      notifyAuthority = listener;
+      return () => undefined;
+    };
+    (armed.runtime as unknown as { bindAuthoritySession(value: unknown): void })
+      .bindAuthoritySession(session);
+    let online: Promise<void> | undefined;
+    let lifecycleJoiner: Promise<void> | undefined;
+    let switching: Promise<unknown> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      releasePull();
+      await quarantine.started;
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        onlineSyncState: 'RUNNING',
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+
+      const generationBeforeAuthorityCallback = (armed.runtime as unknown as {
+        runtimeGeneration: number;
+      }).runtimeGeneration;
+      armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...armed.runtime.getSnapshot(), biometricState: 'ENABLED' },
+      });
+      armed.runtime.requestBiometricPasswordFallback();
+      notifyAuthority();
+      expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
+        .toBe(generationBeforeAuthorityCallback);
+      await expect(armed.runtime.lockVault()).rejects
+        .toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      await expect(armed.runtime.unlock()).rejects
+        .toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      expect(armed.vault.lock).not.toHaveBeenCalled();
+
+      // A background/foreground joiner may attach to the old flight before
+      // its security catch establishes the terminal latch.  It must not
+      // restart reconciliation after the deferred 403 publishes its terminal
+      // state.
+      armed.runtime.setForeground(false);
+      lifecycleJoiner = armed.runtime.resumeOnline();
+      armed.runtime.setForeground(true);
+
+      const selectionBefore = armed.database.facilitySelection;
+      switching = armed.runtime.switchFacility(facilityBId).then(
+        () => undefined,
+        () => undefined,
+      );
+      await switching;
+
+      // A security transition owns the runtime until its durable outcome is
+      // terminal; facility switching must not install a target lease/signer,
+      // publish FULL/VALID, or commit the target selection in this window.
+      expect(armed.runtime.getSnapshot()).not.toMatchObject({
+        activeFacility: { id: facilityBId },
+        writeAuthority: 'FULL',
+        leaseState: 'VALID',
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(armed.database.facilitySelection).toEqual(selectionBefore);
+      expect(armed.myWork).toHaveBeenCalledTimes(1);
+
+      quarantine.release();
+      await expect(Promise.all([online, lifecycleJoiner])).resolves.toEqual([undefined, undefined]);
+      expect(observed.filter((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: expectedCode,
+      });
+    } finally {
+      releasePull();
+      quarantine.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+      await switching?.catch(() => undefined);
+    }
+  });
+
+  it('does not let a superseded online attempt fence a newer attempt identity', async () => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const deny = jest.spyOn(
+      armed.runtime as unknown as { persistOfflineDeny: (reason: string) => Promise<unknown> },
+      'persistOfflineDeny',
+    );
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      const internal = armed.runtime as unknown as {
+        onlineAttempt: unknown;
+        snapshot: ReturnType<ProductionMobileRuntime['getSnapshot']>;
+      };
+      internal.onlineAttempt = { id: 'online-newer', stage: 'ASSIGNED_PULL' };
+      internal.snapshot = { ...armed.runtime.getSnapshot(), onlineAttemptId: 'online-newer' };
+
+      releasePull();
+      await expect(online).resolves.toBeUndefined();
+      expect(deny).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot().phase).not.toBe('STALE_AUTHORIZATION');
+    } finally {
+      releasePull();
+      deny.mockRestore();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('does not let a deferred authorization response fence a newer runtime generation', async () => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const deny = jest.spyOn(
+      armed.runtime as unknown as { persistOfflineDeny: (reason: string) => Promise<unknown> },
+      'persistOfflineDeny',
+    );
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      (armed.runtime as unknown as { fenceWriteRuntime(publishState?: boolean): number })
+        .fenceWriteRuntime(false);
+      releasePull();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(deny).not.toHaveBeenCalled();
+      expect(armed.database.runs.some(({ sql }) => sql.includes('UPDATE runtime_bootstrap_cache SET quarantined_at='))).toBe(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({ onlineSyncState: 'CANCELLED_STALE' });
+      expect(armed.runtime.getSnapshot().phase).not.toBe('STALE_AUTHORIZATION');
+    } finally {
+      releasePull();
+      deny.mockRestore();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('does not swallow a deferred 401 after connectivity drops', async () => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw new MobileApiError(401, 'MOBILE_AUTHENTICATION_REQUIRED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      armed.runtime.setOnline(false);
+      releasePull();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'REAUTHENTICATION_REQUIRED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'REAUTHENTICATION_REQUIRED',
+      });
+    } finally {
+      releasePull();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('keeps facility switching fenced while a 401 terminal refresh barrier is pending', async () => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw new MobileApiError(401, 'MOBILE_AUTHENTICATION_REQUIRED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      releasePull();
+      await quarantine.started;
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        writeAuthority: 'VERIFYING',
+        onlineSyncState: 'RUNNING',
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      const selectionBefore = armed.database.facilitySelection;
+      await expect(armed.runtime.switchFacility(facilityBId))
+        .rejects.toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      expect(armed.database.facilitySelection).toEqual(selectionBefore);
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'REAUTHENTICATION_REQUIRED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+    } finally {
+      releasePull();
+      quarantine.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    {
+      label: '403 authorization rejection',
+      failure: () => new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null),
+      expectedPhase: 'STALE_AUTHORIZATION' as const,
+      expectedSyncState: 'FAILED' as const,
+      expectedCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+    },
+    {
+      label: '401 authentication rejection',
+      failure: () => new MobileApiError(401, 'MOBILE_AUTHENTICATION_REQUIRED', 'private detail', null),
+      expectedPhase: 'REAUTHENTICATION_REQUIRED' as const,
+      expectedSyncState: 'IDLE' as const,
+      expectedCode: 'REAUTHENTICATION_REQUIRED',
+    },
+  ])('rebinds a deferred $label after cold facility resolution', async ({
+    failure,
+    expectedPhase,
+    expectedSyncState,
+    expectedCode,
+  }) => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw failure();
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...armed.runtime.getSnapshot(),
+        phase: 'READY',
+        activeFacility: null,
+        facilitySelection: {
+          status: 'REQUIRED', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+      },
+    });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      expect(armed.myWork).toHaveBeenCalledWith(ids.facilityId, null, 50);
+      expect(armed.runtime.getSnapshot().activeFacility?.id).toBe(ids.facilityId);
+
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        onlineSyncState: 'CANCELLED_STALE',
+      });
+
+      releasePull();
+      if (expectedPhase === 'STALE_AUTHORIZATION') await quarantine.started;
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: expectedPhase,
+        onlineSyncState: expectedSyncState,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: expectedCode,
+      });
+      if (expectedPhase === 'STALE_AUTHORIZATION') {
+        expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+      }
+    } finally {
+      releasePull();
+      quarantine.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('keeps an active-facility cached projection stale when connectivity drops', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000036',
+      workOrderId: '00000000-0000-4000-8000-000000000037',
+      baseVersion: '1',
+      title: 'Cached connectivity boundary',
+      assetName: 'Auxiliary pump',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+      }),
+    });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+
+    try {
+      armed.runtime.setOnline(false);
+
+      expect(observed).toHaveLength(1);
+      expect(observed[0]).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_READY',
+        assignedProjectionState: 'STALE',
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+        lastSuccessfulSync: null,
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('cancels an OFFLINE_NO_CACHE reconnect before its first cache write returns', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const cacheWrite = armed.database.deferNextRun(/INSERT INTO runtime_bootstrap_cache/);
+    let online: Promise<void> | undefined;
+    try {
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'OFFLINE_NO_CACHE',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'OFFLINE_NO_CACHE',
+      });
+
+      armed.runtime.setOnline(true);
+      online = armed.runtime.resumeOnline();
+      await cacheWrite.started;
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'OFFLINE_NO_CACHE',
+        onlineSyncState: 'RUNNING',
+        assignedProjectionState: 'LOADING',
+      });
+
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_NO_CACHE',
+        onlineSyncState: 'CANCELLED_STALE',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'OFFLINE_NO_CACHE',
+        lastSuccessfulSync: null,
+      });
+
+      cacheWrite.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot().onlineSyncState).toBe('CANCELLED_STALE');
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+    } finally {
+      cacheWrite.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('cancels an OFFLINE_READY reconnect while retaining the exact facility projection as stale', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000038',
+      workOrderId: '00000000-0000-4000-8000-000000000039',
+      baseVersion: '1',
+      title: 'Retained reconnect work',
+      assetName: 'Emergency pump',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+      }),
+    });
+    const cacheWrite = armed.database.deferNextRun(/INSERT INTO runtime_bootstrap_cache/);
+    let online: Promise<void> | undefined;
+    try {
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'OFFLINE_READY',
+        assignedProjectionState: 'STALE',
+      });
+
+      armed.runtime.setOnline(true);
+      online = armed.runtime.resumeOnline();
+      await cacheWrite.started;
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'OFFLINE_READY',
+        onlineSyncState: 'RUNNING',
+        assignedProjectionState: 'LOADING',
+      });
+
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_READY',
+        onlineSyncState: 'CANCELLED_STALE',
+        assignedProjectionState: 'STALE',
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+        lastSuccessfulSync: null,
+      });
+
+      cacheWrite.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot().onlineSyncState).toBe('CANCELLED_STALE');
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+    } finally {
+      cacheWrite.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    ['OFFLINE_NO_CACHE', false] as const,
+    ['OFFLINE_READY', true] as const,
+  ])('replaces a cancelled %s reconnect after the old flight settles', async (initialPhase, retained) => {
+    const database = new RuntimeEvidenceDatabase();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000040',
+      workOrderId: '00000000-0000-4000-8000-000000000041',
+      baseVersion: '1',
+      title: 'Reconnect retained work',
+      assetName: 'Generator',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    if (retained) {
+      database.additionalWorkRows.set(retainedWork.localId, {
+        payload: JSON.stringify(retainedWork),
+        syncState: 'CACHED',
+        quarantineReason: null,
+      });
+    }
+    let releaseFirstPull!: () => void;
+    let markFirstPullStarted!: () => void;
+    const firstPullStarted = new Promise<void>((resolve) => { markFirstPullStarted = resolve; });
+    const firstPullRelease = new Promise<void>((resolve) => { releaseFirstPull = resolve; });
+    const myWork = jest.fn(async (facilityId: string, cursor: string | null) => {
+      if (myWork.mock.calls.length === 1 && facilityId === ids.facilityId) {
+        markFirstPullStarted();
+        await firstPullRelease;
+      }
+      return { protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [] };
+    });
+    const armed = await armOnlinePipelineRuntime({ database, myWork });
+    if (retained) {
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(armed.runtime, {
+          workItems: [retainedWork],
+          cachedWork: retainedWork,
+        }),
+      });
+    }
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: initialPhase,
+        assignedProjectionState: retained ? 'STALE' : 'UNAVAILABLE',
+      });
+
+      armed.runtime.setOnline(true);
+      online = armed.runtime.resumeOnline();
+      await firstPullStarted;
+      const firstAttemptId = armed.runtime.getSnapshot().onlineAttemptId;
+      expect(firstAttemptId).not.toBeNull();
+
+      armed.runtime.setOnline(false);
+      armed.runtime.setOnline(true);
+      releaseFirstPull();
+      await waitForRuntimeCondition(
+        () => armed.myWork.mock.calls.filter(([facilityId]) => facilityId === ids.facilityId).length === 2,
+        'replacement active-facility pull',
+      );
+      expect(armed.runtime.getSnapshot().onlineAttemptId).not.toBe(firstAttemptId);
+
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.myWork.mock.calls.filter(([facilityId]) => facilityId === ids.facilityId)).toHaveLength(2);
+      expect(armed.myWork.mock.calls.filter(([facilityId]) => facilityId === facilityBId)).toHaveLength(1);
+      expect(observed.filter((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'READY',
+        onlineSyncState: 'COMPLETE',
+        assignedProjectionState: 'CURRENT',
+      });
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
+    } finally {
+      releaseFirstPull();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    ['empty', false, 'OFFLINE_NO_CACHE', 'UNAVAILABLE'] as const,
+    ['retained', true, 'OFFLINE_READY', 'STALE'] as const,
+  ])('hydrates exact %s assigned projection state during offline unlock', async (
+    _label,
+    retained,
+    expectedPhase,
+    expectedProjection,
+  ) => {
+    const database = new RuntimeEvidenceDatabase();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000042',
+      workOrderId: '00000000-0000-4000-8000-000000000043',
+      baseVersion: '1',
+      title: 'Offline unlock work',
+      assetName: 'Main pump',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    if (retained) {
+      database.additionalWorkRows.set(retainedWork.localId, {
+        payload: JSON.stringify(retainedWork),
+        syncState: 'CACHED',
+        quarantineReason: null,
+      });
+    }
+    const armed = await armOnlinePipelineRuntime({ database });
+    try {
+      armed.runtime.setOnline(false);
+      await armed.runtime.lockVault();
+      await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: expectedPhase,
+        assignedProjectionState: expectedProjection,
+        ...(retained ? { workItems: [{ localId: retainedWork.localId }] } : { workItems: [] }),
+      });
+      if (!retained) expect(armed.runtime.getSnapshot().errorCode).toBe('OFFLINE_NO_CACHE');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime);
+    }
+  });
+
+  it('keeps retained work unavailable rather than CURRENT when the online projection is unusable', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000044',
+      workOrderId: '00000000-0000-4000-8000-000000000045',
+      baseVersion: '1',
+      title: 'Retained unavailable work',
+      assetName: 'Auxiliary generator',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    database.additionalWorkRows.set(retainedWork.localId, {
+      payload: JSON.stringify(retainedWork),
+      syncState: 'CACHED',
+      quarantineReason: null,
+    });
+    const unusableProjection = {
+      snapshot: true as const,
+      projection: 'OWN_REQUEST' as const,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      workOrderId: retainedWork.workOrderId,
+      baseVersion: '2',
+      title: retainedWork.title,
+      assetName: retainedWork.assetName,
+      checklistItems: [],
+      meteredPartId: null,
+      expectedVersion: null,
+      updatedAt: '2026-08-05T00:00:01.000Z',
+      authzVersion: ids.authzVersion,
+    };
+    const myWork = jest.fn(async (facilityId: string, cursor: string | null) => ({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      cursor,
+      nextCursor: null,
+      changes: facilityId === ids.facilityId ? [{
+        sequence: '1',
+        changeId: '00000000-0000-4000-8000-000000000046',
+        companyId: ids.companyId,
+        facilityId,
+        entityType: 'WorkOrder' as const,
+        entityId: retainedWork.workOrderId,
+        serverVersion: '2',
+        tombstone: false,
+        payload: unusableProjection,
+        changedAt: '2026-08-05T00:00:01.000Z',
+      }] : [],
+    }));
+    const armed = await armOnlinePipelineRuntime({ database, myWork });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ASSIGNED_WORK_UNAVAILABLE',
+        onlineSyncState: 'COMPLETE',
+        assignedProjectionState: 'STALE',
+        errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
+        workItems: [{ localId: retainedWork.localId }],
+      });
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+      expect(armed.runtime.getSnapshot().assignedProjectionState).not.toBe('CURRENT');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('allows an explicit online retry from an ordinary recoverable ERROR snapshot', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...armed.runtime.getSnapshot(),
+        phase: 'ERROR',
+        online: true,
+        onlineSyncState: 'FAILED',
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'MOBILE_TRANSPORT_ERROR',
+      },
+    });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'READY',
+        onlineSyncState: 'COMPLETE',
+        assignedProjectionState: 'CURRENT',
+        errorCode: null,
+      });
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('blocks selection-required online reconciliation without claiming completion', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    armed.database.facilitySelection = null;
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'BLOCKED',
+        onlineStage: 'FACILITY_RESOLVE',
+        assignedProjectionState: 'UNAVAILABLE',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('blocks ACCESS_DISABLED reconciliation after publishing its terminal authorization state', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const disabledMe = {
+      ...multiFacilityBootstrap,
+      killSwitches: { ...multiFacilityBootstrap.killSwitches, mobileAccessDisabled: true },
+    };
+    const disabledBootstrap = {
+      ...multiFacilityBootstrap,
+      killSwitches: { ...multiFacilityBootstrap.killSwitches, mobileAccessDisabled: true },
+    };
+    armed.authoritativeMe.mockResolvedValue(disabledMe as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue(
+      disabledBootstrap as unknown as MobileBootstrapV2Response,
+    );
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ACCESS_DISABLED',
+        onlineSyncState: 'BLOCKED',
+        onlineStage: 'AUTHORIZATION_LOAD',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_ACCESS_DISABLED',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('blocks an incomplete authority refresh without pulling assigned work', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    armed.setSessionAuthority(readOnlyAccess, ACCOUNT_REVISION_R2);
+    armed.authoritativeMe.mockResolvedValue({
+      ...multiFacilityBootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+    } as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue({
+      ...multiFacilityBootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      leases: [],
+    } as unknown as MobileBootstrapV2Response);
+    armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'BLOCKED',
+        onlineStage: 'AUTHORIZATION_LOAD',
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('blocks an incomplete authority refresh while retaining cached assigned work as stale', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const retainedWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: '00000000-0000-4000-8000-000000000030',
+      workOrderId: '00000000-0000-4000-8000-000000000031',
+      baseVersion: '1',
+      title: 'Retained authority view',
+      assetName: 'Main engine',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-05T00:00:00.000Z',
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...armed.runtime.getSnapshot(),
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+        selectedWorkLocalId: retainedWork.localId,
+      },
+    });
+    armed.setSessionAuthority(readOnlyAccess, ACCOUNT_REVISION_R2);
+    armed.authoritativeMe.mockResolvedValue({
+      ...multiFacilityBootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+    } as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue({
+      ...multiFacilityBootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      leases: [],
+    } as unknown as MobileBootstrapV2Response);
+    armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'BLOCKED',
+        onlineStage: 'AUTHORIZATION_LOAD',
+        assignedProjectionState: 'STALE',
+        workItems: [retainedWork],
+        cachedWork: retainedWork,
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('fails a missing API at authoritative-session load instead of leaving an online attempt running', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    (armed.runtime as unknown as {
+      dependencies: { createApi: (session: unknown) => unknown };
+    }).dependencies.createApi = () => null;
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api: null });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(armed.myWork).not.toHaveBeenCalled();
+      expect(observed.filter((snapshot) => snapshot.onlineSyncState === 'FAILED')).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ERROR',
+        onlineSyncState: 'FAILED',
+        onlineStage: 'AUTHORITATIVE_SESSION',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_RUNTIME_NOT_BOOTSTRAPPED',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('RUNNING');
+    } finally {
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('publishes explicit authorization failure only after durable quarantine releases', async () => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await quarantine.started;
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', onlineSyncState: 'RUNNING',
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'FAILED')).toBe(false);
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        onlineStage: 'ASSIGNED_PULL',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+      });
+    } finally {
+      quarantine.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('publishes assigned-work unavailability as one terminal failed outcome', async () => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw new MobileApiError(404, 'MOBILE_ASSIGNED_WORK_NOT_FOUND', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(observed.filter((snapshot) => snapshot.onlineSyncState === 'FAILED')).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ASSIGNED_WORK_UNAVAILABLE',
+        onlineSyncState: 'FAILED',
+        onlineStage: 'ASSIGNED_PULL',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
+      });
+    } finally {
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('publishes authorization-scope failure only after quarantine releases', async () => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw new Error('MOBILE_AUTHORIZATION_SCOPE_MISMATCH');
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await quarantine.started;
+
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', onlineSyncState: 'RUNNING',
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'FAILED')).toBe(false);
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        onlineStage: 'ASSIGNED_PULL',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+      });
+    } finally {
+      quarantine.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('attempts and confirms SQLite quarantine when explicit deny persistence fails', async () => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const deny = jest.spyOn(
+      armed.runtime as unknown as { persistOfflineDeny: (reason: string) => Promise<unknown> },
+      'persistOfflineDeny',
+    ).mockRejectedValue(new Error('private deny token detail'));
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await quarantine.started;
+
+      expect(deny).toHaveBeenCalledWith('EXPLICIT_AUTH_REJECTION');
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', onlineSyncState: 'RUNNING',
+      });
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'FAILED')).toBe(false);
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+      });
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain('private deny token detail');
+    } finally {
+      quarantine.release();
+      deny.mockRestore();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('keeps explicit authorization terminal safe when quarantine fails but deny readback succeeds', async () => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null);
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    armed.database.failNextRun(
+      /UPDATE runtime_bootstrap_cache SET quarantined_at=/,
+      new Error('private SQLite detail'),
+    );
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      const secretStore = (armed.runtime as unknown as {
+        dependencies: { secretStore: RuntimeTestSecretStore };
+      }).dependencies.secretStore;
+      expect(await loadActiveVaultSlot(secretStore)).toMatchObject({
+        slot: null,
+        offlineDeny: { reason: 'EXPLICIT_AUTH_REJECTION' },
+      });
+      expect(armed.database.bootstrapCacheFixture?.quarantined_at).toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        onlineSyncState: 'FAILED',
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_FACILITY_ACCESS_DENIED',
+      });
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    {
+      label: 'explicit rejection',
+      failure: () => new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null),
+    },
+    {
+      label: 'generic authorization scope failure',
+      failure: () => new Error('MOBILE_AUTHORIZATION_SCOPE_MISMATCH'),
+    },
+  ])('enters bounded recovery instead of false stale authorization when both barriers fail ($label)', async ({ failure }) => {
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      throw failure();
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const deny = jest.spyOn(
+      armed.runtime as unknown as { persistOfflineDeny: (reason: string) => Promise<unknown> },
+      'persistOfflineDeny',
+    ).mockRejectedValue(new Error('private deny token detail'));
+    armed.database.failNextRun(
+      /UPDATE runtime_bootstrap_cache SET quarantined_at=/,
+      new Error('private SQLite detail'),
+    );
+    const nativeFence = (armed.runtime as unknown as {
+      dependencies: { logoutIntentFence: RuntimeTestLogoutIntentFence };
+    }).dependencies.logoutIntentFence as unknown as {
+      begin: jest.Mock;
+      read: jest.Mock;
+    };
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(deny).toHaveBeenCalled();
+      expect(nativeFence.begin).toHaveBeenCalledTimes(1);
+      expect(nativeFence.read).toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        onlineSyncState: 'IDLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+      });
+      expect((armed.runtime as unknown as { logoutFenced: boolean }).logoutFenced).toBe(true);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(observed.some((snapshot) => snapshot.phase === 'STALE_AUTHORIZATION')).toBe(false);
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain('private deny token detail');
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain('private SQLite detail');
+      await expect(armed.runtime.signIn({
+        workspace: 'acme',
+        identifier: 'tech@example.com',
+        password: 'secret',
+      })).rejects.toThrow('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+
+      const capturedReceipt = await nativeFence.read.mock.results[0]!.value;
+      expect(capturedReceipt).toEqual(expect.objectContaining({
+        version: 1,
+        nonce: expect.any(String),
+      }));
+      const replacement = new ProductionMobileRuntime(
+        (armed.runtime as unknown as { dependencies: MobileRuntimeDependencies }).dependencies,
+      );
+      await replacement.start();
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+      });
+      expect((replacement as unknown as {
+        logoutIntentReceipt: { version: number; nonce: string } | null;
+      }).logoutIntentReceipt).toEqual(capturedReceipt);
+      replacement.setForeground(false);
+    } finally {
+      deny.mockRestore();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('publishes ordinary transport failure after offline hydration instead of before it', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    armed.authoritativeMe.mockRejectedValueOnce(new MobileTransportError());
+    const hydration = armed.database.deferNextGetAll(/FROM work_item/);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await hydration.started;
+
+      expect(armed.runtime.getSnapshot().onlineSyncState).toBe('RUNNING');
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'FAILED')).toBe(false);
+
+      hydration.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        onlineSyncState: 'FAILED',
+        onlineStage: 'AUTHORITATIVE_SESSION',
+        errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+      });
+    } finally {
+      hydration.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
     }
   });
 
@@ -11225,6 +13152,224 @@ describe('production device and lease lifecycle', () => {
       writeAuthority: 'FULL',
     });
     signerLoad.mockRestore();
+  });
+
+  it.each([
+    {
+      label: 'explicit 403',
+      failure: () => new MobileApiError(403, 'MOBILE_FACILITY_ACCESS_DENIED', 'private detail', null),
+    },
+    {
+      label: 'generic authorization scope failure',
+      failure: () => new Error('MOBILE_AUTHORIZATION_SCOPE_MISMATCH'),
+    },
+  ])('fails device and delivery authority closed during a deferred $label barrier', async ({ failure }) => {
+    let releasePull!: () => void;
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    let releaseRevoke!: () => void;
+    let markRevokeStarted!: () => void;
+    const revokeStarted = new Promise<void>((resolve) => { markRevokeStarted = resolve; });
+    const revokeRelease = new Promise<void>((resolve) => { releaseRevoke = resolve; });
+    const myWork = jest.fn(async (_facilityId: string, _cursor: string | null) => {
+      markPullStarted();
+      await pullRelease;
+      throw failure();
+    });
+    const armed = await armOnlinePipelineRuntime({ myWork });
+    const thirdDevice = {
+      ...otherDevice,
+      deviceId: '00000000-0000-4000-8000-000000000101',
+    };
+    const listDevices = jest.fn(async () => ({ devices: [currentDevice, otherDevice, thirdDevice] }));
+    const revokeDevice = jest.fn(async (_deviceId: string) => {
+      markRevokeStarted();
+      await revokeRelease;
+      return { revoked: true as const };
+    });
+    let releaseRefresh!: () => void;
+    let markRefreshStarted!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const refreshRelease = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const refresh = jest.fn(async () => {
+      markRefreshStarted();
+      await refreshRelease;
+      return 'refreshed-token';
+    });
+    Object.assign(armed.api, { listDevices, revokeDevice });
+    Object.assign(armed.session as unknown as Record<string, unknown>, { refresh });
+    (armed.runtime as unknown as { publish(value: unknown): void }).publish({
+      devices: [currentDevice, otherDevice, thirdDevice], deviceListState: 'READY',
+    });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    const quarantine = armed.database.deferNextRun(/UPDATE runtime_bootstrap_cache SET quarantined_at=/);
+    let online: Promise<void> | undefined;
+    let capturedRevoke: Promise<void> | undefined;
+    let capturedDelivery: Promise<string> | undefined;
+    try {
+      // A delivery refresh captured before the fence must not return a token
+      // after the security transition takes ownership of the runtime.
+      capturedDelivery = armed.runtime.deliveryAccessToken(true);
+      await refreshStarted;
+
+      // Capture a device operation before the security fence; its late result
+      // must become stale and never publish after the barrier owns the runtime.
+      capturedRevoke = armed.runtime.revokeDevice(thirdDevice.deviceId);
+      await revokeStarted;
+
+      online = armed.runtime.resumeOnline();
+      await pullStarted;
+      releasePull();
+      await quarantine.started;
+
+      const beforeBarrierDeviceCalls = revokeDevice.mock.calls.length;
+      const beforeBarrierListCalls = listDevices.mock.calls.length;
+      const snapshotAtBarrier = armed.runtime.getSnapshot();
+      const privateRuntime = armed.runtime as unknown as { snapshot: typeof snapshotAtBarrier };
+      // The exact no-facility recovery shape must not bypass an active
+      // authorization-transition latch.
+      const oldDeviceView = {
+        ...snapshotAtBarrier,
+        phase: 'STALE_AUTHORIZATION' as const,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE' as const,
+          selectedFacilityId: null,
+          pendingFacilityId: null,
+          revision: null,
+        },
+        devices: [currentDevice, otherDevice, thirdDevice],
+        deviceListState: 'READY' as const,
+        writeAuthority: 'FROZEN' as const,
+        leaseState: 'NO_LEASE' as const,
+        leaseExpiresAt: null,
+        errorCode: 'MOBILE_NO_FACILITY_ACCESS',
+      };
+      privateRuntime.snapshot = oldDeviceView;
+      const barrierList = armed.runtime.listDevices();
+      const barrierRevoke = armed.runtime.revokeDevice(otherDevice.deviceId);
+      privateRuntime.snapshot = snapshotAtBarrier;
+
+      await expect(barrierList).rejects.toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      await expect(barrierRevoke).rejects.toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      await expect(armed.runtime.deliveryAccessToken()).rejects
+        .toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      await expect(armed.runtime.deliveryAccessToken(true)).rejects
+        .toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      expect(listDevices).toHaveBeenCalledTimes(beforeBarrierListCalls);
+      expect(revokeDevice).toHaveBeenCalledTimes(beforeBarrierDeviceCalls);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(observed.slice(observed.length - 1)[0]).toMatchObject({
+        writeAuthority: 'FROZEN',
+        deviceListState: 'IDLE',
+      });
+
+      releaseRefresh();
+      await expect(capturedDelivery).rejects.toThrow('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+
+      releaseRevoke();
+      await expect(capturedRevoke).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(armed.runtime.getSnapshot().deviceListState).toBe('IDLE');
+
+      quarantine.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        writeAuthority: 'FROZEN',
+        devices: [],
+        deviceListState: 'IDLE',
+      });
+      await expect(armed.runtime.listDevices()).rejects
+        .toThrow('MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+      await expect(armed.runtime.revokeDevice(otherDevice.deviceId)).rejects
+        .toThrow('MOBILE_DEVICE_MANAGEMENT_UNAVAILABLE');
+      await expect(armed.runtime.deliveryAccessToken()).rejects
+        .toThrow('MOBILE_DELIVERY_UNAVAILABLE');
+      await expect(armed.runtime.deliveryAccessToken(true)).rejects
+        .toThrow('MOBILE_DELIVERY_UNAVAILABLE');
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      releasePull();
+      releaseRevoke();
+      releaseRefresh();
+      quarantine.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+      await capturedRevoke?.catch(() => undefined);
+      await capturedDelivery?.catch(() => undefined);
+    }
+  });
+
+  it('keeps exact no-facility recovery device management available without restoring authority', async () => {
+    const armed = armFacilitySwitchRuntime();
+    // The wire principal still has assigned ids (the shared schema requires
+    // at least one); the authoritative facility catalog has no matching
+    // entries, which is the real NO_ASSIGNED_FACILITY resolution.
+    const noFacilityPrincipal = multiFacilityBootstrap.principal;
+    const noFacilityBootstrap = {
+      ...multiFacilityBootstrap,
+      principal: noFacilityPrincipal,
+      facilities: [],
+      leases: [],
+    };
+    const listDevices = jest.fn()
+      .mockResolvedValueOnce({ devices: [currentDevice, otherDevice] })
+      .mockResolvedValueOnce({ devices: [currentDevice] });
+    const revokeDevice = jest.fn(async () => ({ revoked: true as const }));
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap: noFacilityBootstrap,
+      api: { listDevices, revokeDevice },
+      snapshot: {
+        ...armed.runtime.getSnapshot(),
+        principal: noFacilityPrincipal,
+        devices: [currentDevice, otherDevice],
+        deviceListState: 'READY',
+      },
+    });
+    armed.database.facilitySelection = null;
+
+    await expect((armed.runtime as unknown as {
+      resolveActiveFacility(): Promise<boolean>;
+    }).resolveActiveFacility()).resolves.toBe(false);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION',
+      errorCode: 'MOBILE_NO_FACILITY_ACCESS',
+      activeFacility: null,
+      facilitySelection: {
+        status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+      },
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+    });
+
+    await expect(armed.runtime.listDevices()).resolves.toEqual([currentDevice, otherDevice]);
+    await expect(armed.runtime.revokeDevice(otherDevice.deviceId)).resolves.toBeUndefined();
+    expect(listDevices).toHaveBeenCalledTimes(2);
+    expect(revokeDevice).toHaveBeenCalledWith(otherDevice.deviceId);
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION',
+      errorCode: 'MOBILE_NO_FACILITY_ACCESS',
+      activeFacility: null,
+      facilitySelection: {
+        status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+      },
+      devices: [currentDevice],
+      deviceListState: 'READY',
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+    });
+    const privateState = armed.runtime as unknown as {
+      authorization: unknown;
+      signer: unknown;
+      syncEngine: unknown;
+    };
+    expect(privateState.authorization).toBeNull();
+    expect(privateState.signer).toBeNull();
+    expect(privateState.syncEngine).toBeNull();
+    await expect(armed.runtime.deliveryAccessToken()).rejects
+      .toThrow('MOBILE_DELIVERY_UNAVAILABLE');
   });
 
   it('lists strict current-principal devices and same-flights a remote revoke through refresh', async () => {

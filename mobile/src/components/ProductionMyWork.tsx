@@ -1,4 +1,4 @@
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { FoundationPanel } from './FoundationPanel';
 import { WorkExecutionRunner } from './WorkExecutionRunner';
@@ -9,6 +9,36 @@ import { WorkBoard } from './WorkBoard';
 import { SubscriptionStatusCard } from './SubscriptionStatusCard';
 import { AssignedWorkList } from './AssignedWorkList';
 import { FieldStatePanel } from './FieldStatePanel';
+
+const ONLINE_SYNC_STATES = ['IDLE', 'RUNNING', 'COMPLETE', 'FAILED', 'BLOCKED', 'CANCELLED_STALE'] as const;
+const ONLINE_SYNC_STAGES = [
+  'AUTHORITATIVE_SESSION',
+  'CACHE_PRE_LEASE',
+  'FACILITY_RESOLVE',
+  'LEASE_REFRESH',
+  'CACHE_POST_LEASE',
+  'AUTHORIZATION_LOAD',
+  'ASSIGNED_PULL',
+  'HYDRATE',
+  'EVIDENCE',
+  'SYNC_DRAIN',
+  'RECEIPT',
+  'COMPLETE',
+] as const;
+
+function diagnosticSegment(value: string | null | undefined, allowlist: readonly string[], fallback: string): string {
+  if (!value || !allowlist.includes(value)) return fallback;
+  return value.toLowerCase().replace(/_/g, '-');
+}
+
+function onlineSyncDiagnosticTestID(
+  onlineSyncState: string | undefined,
+  onlineStage: string | null | undefined,
+): string {
+  const state = diagnosticSegment(onlineSyncState, ONLINE_SYNC_STATES, 'unknown');
+  const stage = diagnosticSegment(onlineStage, ONLINE_SYNC_STAGES, 'none');
+  return `mobile-online-sync-state-${state}-stage-${stage}`;
+}
 
 export function ProductionMyWork() {
   const { t } = useTranslation();
@@ -26,31 +56,170 @@ export function ProductionMyWork() {
     && snapshot.draft.workOrderId === selectedWork.workOrderId
     ? snapshot.draft
     : null;
-  const detail = useWorkDetail(selectedWork?.workOrderId ?? null);
-  const unavailable = snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE';
+  const assignedProjectionState = snapshot.assignedProjectionState;
+  // UNCONFIRMED/LOADING are presentation states only while the online runtime
+  // is actively reconciling. A facility switch can leave either value behind
+  // for an offline target; that target must remain visibly stale/unavailable,
+  // never an endless spinner or an inferred empty projection.
+  const onlineReconciliation = snapshot.online && snapshot.onlineSyncState === 'RUNNING';
+  const projectionLoading = snapshot.workItems.length === 0 && (
+    onlineReconciliation
+    && (assignedProjectionState === 'UNCONFIRMED' || assignedProjectionState === 'LOADING')
+  );
+  const loading = snapshot.phase === 'STARTING'
+    || snapshot.phase === 'UNLOCKING'
+    || projectionLoading;
+  // A failed online attempt can leave a more specific terminal/stale phase.
+  // Keep that phase's truthful presentation instead of replacing it with a
+  // generic retry panel; only unclassified failures use runtimeError.
+  const runtimeError = snapshot.phase === 'ERROR'
+    || ((snapshot.onlineSyncState === 'FAILED' || snapshot.onlineSyncState === 'BLOCKED')
+      && snapshot.phase !== 'STARTING'
+      && snapshot.phase !== 'UNLOCKING'
+      && snapshot.phase !== 'ASSIGNED_WORK_UNAVAILABLE'
+      && snapshot.phase !== 'OFFLINE_NO_CACHE'
+      && snapshot.phase !== 'OFFLINE_READY'
+      && snapshot.phase !== 'ACCESS_DISABLED'
+      && snapshot.phase !== 'STALE_AUTHORIZATION');
+  const assignedProjectionUnavailable = snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE'
+    || (snapshot.phase === 'READY' && snapshot.online && assignedProjectionState === 'UNAVAILABLE');
+  const unavailable = !runtimeError
+    && !loading
+    && assignedProjectionUnavailable;
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
-  const loading = snapshot.phase === 'STARTING' || snapshot.phase === 'UNLOCKING';
-  const stale = snapshot.phase === 'OFFLINE_NO_CACHE';
+  const stale = snapshot.phase === 'OFFLINE_READY'
+    || snapshot.phase === 'OFFLINE_NO_CACHE'
+    || assignedProjectionState === 'STALE'
+    || (!snapshot.online && assignedProjectionState !== 'CURRENT');
   const requester = snapshot.principal?.role === 'REQUESTER';
-  const writeEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
+  const requesterBoardAllowed = requester
+    && snapshot.activeFacility !== null
+    && !runtimeError
+    && !blocked
+    && !loading
+    && !unavailable
+    && (
+      (snapshot.phase === 'READY' && snapshot.online && assignedProjectionState === 'CURRENT')
+      || (
+        (snapshot.phase === 'READY'
+          || snapshot.phase === 'OFFLINE_READY'
+          || snapshot.phase === 'OFFLINE_NO_CACHE')
+        && !snapshot.online
+      )
+    );
+  const accountWriteEnabled = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
+  const onlineWriteAllowed = snapshot.phase === 'READY'
+    && snapshot.online
+    && assignedProjectionState === 'CURRENT'
+    && !runtimeError
+    && !blocked
+    && !loading
+    && !unavailable;
+  // The runtime's offline mutation guard requires OFFLINE_READY and a valid
+  // device lease. STALE is expected for an offline retained projection, while
+  // UNAVAILABLE means the active facility has no trusted writable projection.
+  const offlineWriteAllowed = snapshot.phase === 'OFFLINE_READY'
+    && !snapshot.online
+    && snapshot.leaseState === 'VALID'
+    && snapshot.leaseExpiresAt !== null
+    && (assignedProjectionState === 'STALE' || assignedProjectionState === 'CURRENT')
+    && !runtimeError
+    && !blocked
+    && !loading
+    && !unavailable;
+  const writeEnabled = accountWriteEnabled && (onlineWriteAllowed || offlineWriteAllowed);
+  const retainedWorkStale = snapshot.workItems.length > 0 && (
+    runtimeError
+    || snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE'
+    || (snapshot.online && assignedProjectionState !== 'CURRENT')
+  );
+  // Do not even hand a hidden/requester/blocked selection to the detail query.
+  // The query has its own role/phase guard, but this boundary keeps a future
+  // query implementation from fetching data for a runner that is not mounted.
+  const selectedWorkRunnerAllowed = !requester && selectedWork !== null && !blocked && !loading;
+  const detail = useWorkDetail(selectedWorkRunnerAllowed ? selectedWork!.workOrderId : null);
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
+  const assignedWorkList = (
+    <AssignedWorkList
+      onSelect={(localId) => runtime.selectWork(localId)}
+      selectedWorkLocalId={snapshot.selectedWorkLocalId}
+      stale={stale || retainedWorkStale}
+      workItems={snapshot.workItems}
+    />
+  );
+  const selectedWorkRunner = !requester && selectedWork ? (
+    <>
+      {selectedDraft && snapshot.draftOrigin === 'RESTORED' ? (
+        <FieldStatePanel state="interruptedDraft" testID="work-interrupted-draft" />
+      ) : null}
+      <WorkExecutionRunner
+        {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
+        cachedWork={selectedWork}
+        initialDraft={selectedDraft}
+        inventoryItems={detail.query.data?.inventoryItems ?? []}
+        onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
+        onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
+        onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
+        onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
+        onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
+        onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}
+        onQueue={(draft) => runtime.queueWork(draft)}
+        role={(snapshot.principal?.role ?? 'VIEWER')}
+        writeEnabled={writeEnabled}
+      />
+    </>
+  ) : null;
+  const retainedWorkSurface = !requester && snapshot.workItems.length > 0 ? (
+    <>
+      {retainedWorkStale ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" /> : null}
+      {assignedWorkList}
+      {selectedWorkRunner}
+    </>
+  ) : null;
   return (
     <>
+      <View
+        accessible={false}
+        collapsable={false}
+        pointerEvents="none"
+        style={{ height: 1, opacity: 0, position: 'absolute', width: 1 }}
+        testID={onlineSyncDiagnosticTestID(snapshot.onlineSyncState, snapshot.onlineStage)}
+      />
       <SubscriptionStatusCard access={snapshot.accountAccess} />
-      {requester ? (
-        <WorkBoard />
-      ) : unavailable ? (
-        <FoundationPanel
-          descriptionKey="runtime.assignedWorkUnavailable.description"
-          titleKey="runtime.assignedWorkUnavailable.title"
-          testID="assigned-work-unavailable"
-        />
+      {runtimeError ? (
+        <>
+          <FieldStatePanel
+            onRetry={() => { void runtime.resumeOnline().catch(() => undefined); }}
+            state="unavailable"
+            testID="assigned-work-runtime-error"
+          />
+          {retainedWorkSurface}
+        </>
       ) : blocked ? (
         <FoundationPanel
           descriptionKey="runtime.authorizationBlocked.description"
           titleKey="runtime.authorizationBlocked.title"
           testID="runtime-authorization-blocked"
         />
+      ) : loading ? (
+        <AssignedWorkList
+          loading
+          onSelect={(localId) => runtime.selectWork(localId)}
+          selectedWorkLocalId={snapshot.selectedWorkLocalId}
+          stale={stale}
+          workItems={snapshot.workItems}
+        />
+      ) : unavailable ? (
+        <>
+          <FoundationPanel
+            descriptionKey="runtime.assignedWorkUnavailable.description"
+            titleKey="runtime.assignedWorkUnavailable.title"
+            testID="assigned-work-unavailable"
+          />
+          {retainedWorkSurface}
+        </>
+      ) : requesterBoardAllowed ? (
+        <WorkBoard />
       ) : (
         <>
           {snapshot.phase === 'OFFLINE_READY' ? (
@@ -58,35 +227,9 @@ export function ProductionMyWork() {
               {t('runtime.offlineCachedWork')}
             </Text>
           ) : null}
-          <AssignedWorkList
-            loading={loading}
-            onSelect={(localId) => runtime.selectWork(localId)}
-            selectedWorkLocalId={snapshot.selectedWorkLocalId}
-            stale={stale}
-            workItems={snapshot.workItems}
-          />
-          {selectedWork ? (
-            <>
-              {selectedDraft && snapshot.draftOrigin === 'RESTORED' ? (
-                <FieldStatePanel state="interruptedDraft" testID="work-interrupted-draft" />
-              ) : null}
-              <WorkExecutionRunner
-                {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
-                cachedWork={selectedWork}
-                initialDraft={selectedDraft}
-                inventoryItems={detail.query.data?.inventoryItems ?? []}
-                onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
-                onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
-                onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
-                onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
-                onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
-                onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}
-                onQueue={(draft) => runtime.queueWork(draft)}
-                role={(snapshot.principal?.role ?? 'VIEWER')}
-                writeEnabled={writeEnabled}
-              />
-            </>
-          ) : null}
+          {retainedWorkStale ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" /> : null}
+          {assignedWorkList}
+          {selectedWorkRunner}
         </>
       )}
     </>

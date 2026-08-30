@@ -63,6 +63,7 @@ const mockRuntime = {
   deliveryAccessToken: jest.fn(async () => 'mobile-access-token'),
   field: {
     createRequest: jest.fn(),
+    getWorkOrder: jest.fn(async () => ({ inventoryItems: [] })),
     authorizeDeepLink: jest.fn(async () => ({ authorized: true, path: '/inbox' })),
     context: jest.fn(() => ({
       deviceId: '00000000-0000-4000-8000-000000000004',
@@ -100,6 +101,10 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   draftOrigin: 'NONE',
   lastSuccessfulSync: null,
   errorCode: null,
+  onlineSyncState: 'IDLE',
+  onlineStage: null,
+  onlineAttemptId: null,
+  assignedProjectionState: 'UNAVAILABLE',
   leaseState: 'NO_LEASE', leaseExpiresAt: null,
   devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null,
   accountAccess: null,
@@ -109,6 +114,99 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   privacyStatus: null,
   logout: null,
 });
+
+const requesterSnapshot = (
+  overrides: Partial<MobileRuntimeSnapshot> = {},
+): MobileRuntimeSnapshot => ({
+  ...signedOut(),
+  phase: 'READY',
+  online: true,
+  principal: {
+    protocolVersion: 2,
+    schemaVersion: 1,
+    companyId: '00000000-0000-4000-8000-000000000001',
+    principalId: '00000000-0000-4000-8000-000000000002',
+    email: 'requester@example.com',
+    displayName: 'Requester',
+    role: 'REQUESTER',
+    assignedFacilityIds: ['00000000-0000-4000-8000-000000000004'],
+    authzVersion: 7,
+    issuedAt: '2026-08-05T09:00:00.000Z',
+  },
+  activeFacility: { id: '00000000-0000-4000-8000-000000000004', name: 'Vessel B' },
+  facilitySelection: {
+    status: 'SELECTED', selectedFacilityId: '00000000-0000-4000-8000-000000000004',
+    pendingFacilityId: null, revision: 2,
+  },
+  assignedProjectionState: 'CURRENT',
+  ...overrides,
+});
+
+const technicianWork = (): MobileRuntimeSnapshot['workItems'][number] => ({
+  companyId: '00000000-0000-4000-8000-000000000001',
+  principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
+  facilityId: '00000000-0000-4000-8000-000000000003',
+  localId: '00000000-0000-4000-8000-000000000010',
+  workOrderId: '00000000-0000-4000-8000-000000000010',
+  baseVersion: '1',
+  title: 'Inspect emergency bilge pump',
+  assetName: 'Bilge pump BP-04',
+  checklistItems: [],
+  meteredPartId: null,
+  meterExpectedVersion: null,
+  updatedAt: '2026-08-30T09:00:00.000Z',
+});
+
+const technicianSnapshot = (
+  overrides: Partial<MobileRuntimeSnapshot> = {},
+): MobileRuntimeSnapshot => {
+  const work = technicianWork();
+  return {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    principal: {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com',
+      displayName: 'Technician',
+      role: 'TECHNICIAN',
+      assignedFacilityIds: ['00000000-0000-4000-8000-000000000003'],
+      authzVersion: 7,
+      issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: work.facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'SELECTED',
+      selectedFacilityId: work.facilityId,
+      pendingFacilityId: null,
+      revision: 1,
+    },
+    workItems: [work],
+    selectedWorkLocalId: work.localId,
+    cachedWork: work,
+    assignedProjectionState: 'CURRENT',
+    onlineSyncState: 'COMPLETE',
+    onlineStage: 'COMPLETE',
+    onlineAttemptId: null,
+    accountAccess: {
+      state: 'ACTIVE',
+      mode: 'FULL',
+      checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+    leaseState: 'VALID',
+    leaseExpiresAt: '2026-09-01T00:00:00.000Z',
+    lastSuccessfulSync: '2026-08-30T09:00:00.000Z',
+    ...overrides,
+  };
+};
 
 beforeEach(async () => {
   mockSnapshot = signedOut();
@@ -143,7 +241,6 @@ test('production sign-in validates and submits workspace credentials without per
 
 test.each([
   ['ASSIGNED_WORK_UNAVAILABLE', 'assigned-work-unavailable', 'Assigned work unavailable'],
-  ['STARTING', 'assigned-work-list-loading', 'Loading assigned work…'],
   ['READY', 'assigned-work-list-empty', 'No work is assigned to this facility.'],
   ['OFFLINE_NO_CACHE', 'assigned-work-list-stale', 'Assigned work could not be refreshed. Reconnect before relying on this list.'],
 ] as const)('production My Work renders honest %s state inside the global vault boundary', async (phase, testID, text) => {
@@ -151,6 +248,8 @@ test.each([
   mockSnapshot = phase === 'READY' ? {
     ...signedOut(),
     phase,
+    lastSuccessfulSync: '2026-08-30T09:00:00.000Z',
+    assignedProjectionState: 'CURRENT',
     principal: {
       protocolVersion: 2, schemaVersion: 1,
       companyId: '00000000-0000-4000-8000-000000000001',
@@ -181,6 +280,658 @@ test.each([
   expect(view.getByTestId(testID)).toBeOnTheScreen();
   expect(view.getByText(text)).toBeOnTheScreen();
   expect(view.queryByText('Inspect emergency bilge pump')).toBeNull();
+});
+
+test.each(['STARTING', 'UNLOCKING'] as const)('production My Work keeps INITIAL-like %s snapshots loading before unavailable', (phase) => {
+  mockSnapshot = { ...signedOut(), phase };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list-loading')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-unavailable')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+});
+
+test.each(['STARTING', 'UNLOCKING'] as const)('production My Work keeps %s loading when a blocked attempt has not reached a ready-like phase', (phase) => {
+  mockSnapshot = {
+    ...signedOut(), phase, onlineSyncState: 'BLOCKED', onlineStage: 'FACILITY_RESOLVE',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list-loading')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+  expect(view.queryByTestId('assigned-work-unavailable')).toBeNull();
+});
+
+test.each([
+  ['RUNNING', 'CACHE_POST_LEASE', 'mobile-online-sync-state-running-stage-cache-post-lease'],
+  ['FAILED', 'AUTHORIZATION_LOAD', 'mobile-online-sync-state-failed-stage-authorization-load'],
+  ['BLOCKED', 'AUTHORIZATION_LOAD', 'mobile-online-sync-state-blocked-stage-authorization-load'],
+] as const)('production My Work exposes bounded native sync diagnostics for %s/%s without sensitive values', (
+  onlineSyncState,
+  onlineStage,
+  expectedTestID,
+) => {
+  const attemptId = 'opaque-attempt-id-must-not-leak';
+  const errorCode = 'PRIVATE_ERROR_CODE_MUST_NOT_LEAK';
+  mockSnapshot = {
+    ...signedOut(), onlineSyncState, onlineStage, onlineAttemptId: attemptId, errorCode,
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+  const marker = view.getByTestId(expectedTestID);
+
+  expect(marker.props).toMatchObject({
+    accessible: false,
+    collapsable: false,
+    pointerEvents: 'none',
+  });
+  expect(marker.props.style).toEqual(expect.objectContaining({
+    height: 1, opacity: 0, position: 'absolute', width: 1,
+  }));
+  expect(marker.props.testID).not.toContain(attemptId);
+  expect(marker.props.testID).not.toContain(errorCode);
+  expect(JSON.stringify(marker.props)).not.toContain(attemptId);
+  expect(JSON.stringify(marker.props)).not.toContain(errorCode);
+});
+
+test('production My Work exposes a generic runtime error with an accessible retry and no false empty state', async () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'ERROR',
+    errorCode: 'MOBILE_INTERNAL_ERROR',
+    assignedProjectionState: 'STALE',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-runtime-error')).toBeOnTheScreen();
+  expect(view.getByText('Data temporarily unavailable')).toBeOnTheScreen();
+  expect(view.getByRole('button', { name: 'Retry' })).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: 'Retry' }));
+  });
+  expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+});
+
+test('production My Work keeps assigned-work unavailability specific when the online attempt failed', () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'ASSIGNED_WORK_UNAVAILABLE',
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'UNAVAILABLE',
+    errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-unavailable')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+});
+
+test('production My Work keeps offline no-cache stale semantics when the online attempt failed', () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'OFFLINE_NO_CACHE',
+    online: false,
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'STALE',
+    errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list-stale')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+});
+
+test.each([
+  ['ACCESS_DISABLED', 'runtime-authorization-blocked'],
+  ['STALE_AUTHORIZATION', 'runtime-authorization-blocked'],
+] as const)('production My Work keeps %s blocked when the online attempt failed', (phase, testID) => {
+  mockSnapshot = {
+    ...signedOut(), phase, onlineSyncState: 'FAILED', assignedProjectionState: 'UNAVAILABLE',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId(testID)).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+});
+
+test('production My Work keeps cached work visible when a generic BLOCKED attempt has stale projection data', () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    onlineSyncState: 'BLOCKED',
+    onlineStage: 'AUTHORIZATION_LOAD',
+    assignedProjectionState: 'STALE',
+    workItems: [{
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      authzVersion: 7,
+      facilityId,
+      localId: workOrderId,
+      workOrderId,
+      baseVersion: '1',
+      title: 'Inspect emergency bilge pump',
+      assetName: 'Bilge pump BP-04',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-30T09:00:00.000Z',
+    }],
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('mobile-online-sync-state-blocked-stage-authorization-load')).toBeOnTheScreen();
+  expect(view.getByTestId('assigned-work-runtime-error')).toBeOnTheScreen();
+  expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+  expect(view.getByTestId(`assigned-work-item-${workOrderId}`)).toBeOnTheScreen();
+  expect(view.getByText('Inspect emergency bilge pump')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+});
+
+test('production My Work exposes a retry error for an empty generic BLOCKED attempt', () => {
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    onlineSyncState: 'BLOCKED',
+    onlineStage: 'FACILITY_RESOLVE',
+    assignedProjectionState: 'UNCONFIRMED',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('mobile-online-sync-state-blocked-stage-facility-resolve')).toBeOnTheScreen();
+  expect(view.getByTestId('assigned-work-runtime-error')).toBeOnTheScreen();
+  expect(view.getByRole('button', { name: 'Retry' })).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
+});
+
+test('production My Work keeps an online empty view in loading until its first projection is authoritative', () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    onlineSyncState: 'RUNNING',
+    onlineStage: 'FACILITY_RESOLVE',
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
+    assignedProjectionState: 'UNCONFIRMED',
+    lastSuccessfulSync: null,
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list-loading')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+  expect(view.queryByText('No work is assigned to this facility.')).toBeNull();
+});
+
+test('production My Work does not reuse facility A sync authority for a fresh empty facility B view', () => {
+  const facilityA = '00000000-0000-4000-8000-000000000003';
+  const facilityB = '00000000-0000-4000-8000-000000000004';
+  const syncedAtA = '2026-08-30T09:00:00.000Z';
+  const principal = {
+    protocolVersion: 2, schemaVersion: 1,
+    companyId: '00000000-0000-4000-8000-000000000001',
+    principalId: '00000000-0000-4000-8000-000000000002',
+    email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN' as const,
+    assignedFacilityIds: [facilityA, facilityB], authzVersion: 7,
+    issuedAt: '2026-08-05T09:00:00.000Z',
+  };
+  const activeFacility = (id: string) => ({ id, name: id === facilityA ? 'Vessel A' : 'Vessel B' });
+  const selection = (id: string, revision: number) => ({
+    status: 'SELECTED' as const, selectedFacilityId: id, pendingFacilityId: null, revision,
+  });
+  mockSnapshot = {
+    ...signedOut(), phase: 'READY', online: true, principal,
+    activeFacility: activeFacility(facilityA), facilitySelection: selection(facilityA, 1),
+    assignedProjectionState: 'CURRENT',
+    lastSuccessfulSync: syncedAtA,
+  };
+  const { element, view } = renderWithQuery(<ProductionMyWork />);
+  expect(view.getByTestId('assigned-work-list-empty')).toBeOnTheScreen();
+
+  mockSnapshot = {
+    ...mockSnapshot,
+    activeFacility: activeFacility(facilityB), facilitySelection: selection(facilityB, 2),
+    workItems: [], assignedProjectionState: 'UNCONFIRMED', lastSuccessfulSync: syncedAtA,
+    onlineSyncState: 'RUNNING', onlineStage: 'FACILITY_RESOLVE',
+  };
+  view.rerender(element(<ProductionMyWork />));
+
+  expect(view.getByTestId('assigned-work-list-loading')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+  expect(view.queryByText('No work is assigned to this facility.')).toBeNull();
+});
+
+test('production My Work shows an authoritative synced empty view as empty', () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
+    assignedProjectionState: 'CURRENT',
+    lastSuccessfulSync: '2026-08-30T09:00:00.000Z',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list-empty')).toBeOnTheScreen();
+  expect(view.getByText('No work is assigned to this facility.')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
+});
+
+test.each(['OFFLINE_READY', 'OFFLINE_NO_CACHE'] as const)(
+  'production My Work does not spin or infer an empty view after an offline facility switch with no cache (%s)',
+  (phase) => {
+    const facilityA = '00000000-0000-4000-8000-000000000003';
+    const facilityB = '00000000-0000-4000-8000-000000000004';
+    const previousSync = '2026-08-30T09:00:00.000Z';
+    mockSnapshot = {
+      ...requesterSnapshot(),
+      phase,
+      online: false,
+      principal: {
+        ...requesterSnapshot().principal!,
+        role: 'TECHNICIAN',
+        assignedFacilityIds: [facilityA, facilityB],
+      },
+      activeFacility: { id: facilityB, name: 'Vessel B' },
+      facilitySelection: {
+        status: 'SELECTED', selectedFacilityId: facilityB, pendingFacilityId: null, revision: 2,
+      },
+      assignedProjectionState: 'UNAVAILABLE',
+      lastSuccessfulSync: previousSync,
+      workItems: [],
+    };
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
+    expect(view.getByTestId('assigned-work-list-stale')).toBeOnTheScreen();
+    expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+    expect(view.queryByTestId('request-composer')).toBeNull();
+    expect(view.queryByTestId('requests')).toBeNull();
+    if (phase === 'OFFLINE_READY') {
+      expect(view.getByTestId('offline-cached-work-label')).toBeOnTheScreen();
+    } else {
+      expect(view.queryByTestId('offline-cached-work-label')).toBeNull();
+    }
+  },
+);
+
+test('production My Work keeps cached technician work visibly stale after an offline facility switch', () => {
+  const facilityA = '00000000-0000-4000-8000-000000000003';
+  const facilityB = '00000000-0000-4000-8000-000000000004';
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  mockSnapshot = {
+    ...requesterSnapshot(),
+    phase: 'OFFLINE_READY',
+    online: false,
+    principal: {
+      ...requesterSnapshot().principal!,
+      role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityA, facilityB],
+    },
+    activeFacility: { id: facilityB, name: 'Vessel B' },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityB, pendingFacilityId: null, revision: 2,
+    },
+    assignedProjectionState: 'STALE',
+    lastSuccessfulSync: '2026-08-30T09:00:00.000Z',
+    workItems: [{
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      authzVersion: 7,
+      facilityId: facilityB,
+      localId: workOrderId,
+      workOrderId,
+      baseVersion: '1',
+      title: 'Inspect emergency bilge pump',
+      assetName: 'Bilge pump BP-04',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-30T09:00:00.000Z',
+    }],
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('offline-cached-work-label')).toBeOnTheScreen();
+  expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+  expect(view.getByTestId(`assigned-work-item-${workOrderId}`)).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+  expect(view.queryByTestId('request-composer')).toBeNull();
+  expect(view.queryByTestId('requests')).toBeNull();
+});
+
+test.each(['READY', 'OFFLINE_READY', 'OFFLINE_NO_CACHE'] as const)(
+  'production My Work keeps a nonblocked offline REQUESTER on the offline WorkBoard (%s)',
+  (phase) => {
+    mockSnapshot = requesterSnapshot({
+      phase,
+      online: false,
+      onlineSyncState: 'IDLE',
+      onlineStage: null,
+      assignedProjectionState: 'UNAVAILABLE',
+      accountAccess: {
+        state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+        dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+        support: { email: null, url: null },
+      },
+      accountAccessRevision: 'a'.repeat(64),
+      writeAuthority: 'FULL',
+    });
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+    expect(view.getByText('Request creation requires a connection in this protocol version. Nothing will be queued silently.')).toBeOnTheScreen();
+    expect(view.queryByTestId('assigned-work-list')).toBeNull();
+    expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
+    expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+    expect(view.queryByTestId('assigned-work-list-stale')).toBeNull();
+    expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+    expect(view.queryByTestId('runtime-authorization-blocked')).toBeNull();
+  },
+);
+
+test.each([
+  ['ACCESS_DISABLED', 'BLOCKED', 'runtime-authorization-blocked'],
+  ['STALE_AUTHORIZATION', 'FAILED', 'runtime-authorization-blocked'],
+] as const)(
+  'production My Work does not let a REQUESTER bypass %s with WorkBoard',
+  (phase, onlineSyncState, expectedTestID) => {
+    mockSnapshot = requesterSnapshot({
+      phase,
+      onlineSyncState,
+      onlineStage: 'AUTHORIZATION_LOAD',
+      assignedProjectionState: 'UNAVAILABLE',
+    });
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.getByTestId(expectedTestID)).toBeOnTheScreen();
+    expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+    expect(view.queryByTestId('request-composer')).toBeNull();
+    expect(view.queryByTestId('request-read-only')).toBeNull();
+    expect(view.queryByTestId('requests')).toBeNull();
+  },
+);
+
+test.each(['FAILED', 'BLOCKED'] as const)(
+  'production My Work does not let a REQUESTER bypass generic %s with WorkBoard',
+  (onlineSyncState) => {
+    mockSnapshot = requesterSnapshot({
+      phase: 'READY',
+      onlineSyncState,
+      onlineStage: 'ASSIGNED_PULL',
+      assignedProjectionState: 'UNAVAILABLE',
+    });
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.getByTestId('assigned-work-runtime-error')).toBeOnTheScreen();
+    expect(view.getByRole('button', { name: 'Retry' })).toBeOnTheScreen();
+    expect(view.queryByTestId('request-composer')).toBeNull();
+    expect(view.queryByTestId('request-read-only')).toBeNull();
+    expect(view.queryByTestId('requests')).toBeNull();
+  },
+);
+
+test('production My Work does not let a REQUESTER bypass online reconciliation loading with WorkBoard', () => {
+  mockSnapshot = requesterSnapshot({
+    phase: 'READY',
+    onlineSyncState: 'RUNNING',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'LOADING',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list-loading')).toBeOnTheScreen();
+  expect(view.queryByTestId('request-composer')).toBeNull();
+  expect(view.queryByTestId('request-read-only')).toBeNull();
+  expect(view.queryByTestId('requests')).toBeNull();
+});
+
+test('production My Work does not let a REQUESTER bypass assigned-work unavailability with WorkBoard', () => {
+  mockSnapshot = requesterSnapshot({
+    phase: 'READY',
+    onlineSyncState: 'COMPLETE',
+    onlineStage: 'COMPLETE',
+    assignedProjectionState: 'UNAVAILABLE',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-unavailable')).toBeOnTheScreen();
+  expect(view.queryByTestId('request-composer')).toBeNull();
+  expect(view.queryByTestId('request-read-only')).toBeNull();
+  expect(view.queryByTestId('requests')).toBeNull();
+});
+
+test('production My Work lets a REQUESTER use WorkBoard only in an online current projection', () => {
+  mockSnapshot = requesterSnapshot({
+    accountAccess: {
+      state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+    phase: 'READY',
+    online: true,
+    onlineSyncState: 'COMPLETE',
+    onlineStage: 'COMPLETE',
+    assignedProjectionState: 'CURRENT',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+  expect(view.getByTestId('requests-loading')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+});
+
+test('production My Work leaves an actual assigned work list visible', () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  const workOrderId = '00000000-0000-4000-8000-000000000010';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    online: true,
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A' },
+    facilitySelection: {
+      status: 'SELECTED', selectedFacilityId: facilityId, pendingFacilityId: null, revision: 1,
+    },
+    assignedProjectionState: 'CURRENT',
+    workItems: [{
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      authzVersion: 7,
+      facilityId,
+      localId: workOrderId,
+      workOrderId,
+      baseVersion: '1',
+      title: 'Inspect emergency bilge pump',
+      assetName: 'Bilge pump BP-04',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: '2026-08-30T09:00:00.000Z',
+    }],
+    selectedWorkLocalId: null,
+    lastSuccessfulSync: null,
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+  expect(view.getByTestId(`assigned-work-item-${workOrderId}`)).toBeOnTheScreen();
+  expect(view.getByText('Inspect emergency bilge pump')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+});
+
+test.each([
+  ['ASSIGNED_WORK_UNAVAILABLE', 'FAILED', 'assigned-work-unavailable'],
+  ['READY', 'COMPLETE', 'assigned-work-unavailable'],
+  ['READY', 'FAILED', 'assigned-work-runtime-error'],
+] as const)(
+  'production My Work keeps retained assigned work unavailable and read-only for %s/%s',
+  (phase, onlineSyncState, unavailableTestID) => {
+    mockSnapshot = technicianSnapshot({
+      phase,
+      online: true,
+      onlineSyncState,
+      onlineStage: 'ASSIGNED_PULL',
+      assignedProjectionState: 'UNAVAILABLE',
+      errorCode: onlineSyncState === 'FAILED' ? 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' : null,
+    });
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.getByTestId(unavailableTestID)).toBeOnTheScreen();
+    expect(view.getByTestId('assigned-work-retained-stale')).toBeOnTheScreen();
+    expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+    expect(view.getByTestId('assigned-work-item-00000000-0000-4000-8000-000000000010')).toBeOnTheScreen();
+    expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
+    expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+
+    fireEvent.press(view.getByTestId('assigned-work-card'));
+    expect(view.getByTestId('work-detail')).toBeOnTheScreen();
+    expect(view.getByTestId('work-read-only')).toBeOnTheScreen();
+    expect(view.queryByTestId('start-work')).toBeNull();
+  },
+);
+
+test('production My Work enables an authorized technician runner only for online READY/CURRENT authority', () => {
+  mockSnapshot = technicianSnapshot();
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.queryByTestId('assigned-work-retained-stale')).toBeNull();
+  expect(view.getByTestId('assigned-work-card')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('assigned-work-card'));
+  expect(view.getByTestId('start-work')).toBeOnTheScreen();
+  expect(view.queryByTestId('work-read-only')).toBeNull();
+  expect(view.queryByTestId('work-read-only-detail')).toBeNull();
+});
+
+test('production My Work preserves offline execution only for a valid OFFLINE_READY lease', () => {
+  mockSnapshot = technicianSnapshot({
+    phase: 'OFFLINE_READY',
+    online: false,
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'STALE',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('offline-cached-work-label')).toBeOnTheScreen();
+  expect(view.getByTestId('assigned-work-card')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('assigned-work-card'));
+  expect(view.getByTestId('start-work')).toBeOnTheScreen();
+  expect(view.queryByTestId('work-read-only')).toBeNull();
+});
+
+test('production My Work makes offline retained work read-only when the device lease is no longer valid', () => {
+  mockSnapshot = technicianSnapshot({
+    phase: 'OFFLINE_READY',
+    online: false,
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'STALE',
+    leaseState: 'EXPIRED',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-card')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('assigned-work-card'));
+  expect(view.getByTestId('work-read-only')).toBeOnTheScreen();
+  expect(view.queryByTestId('start-work')).toBeNull();
+});
+
+test('production My Work does not expose retained unavailable assigned work to a REQUESTER', () => {
+  const work = { ...technicianWork(), facilityId: '00000000-0000-4000-8000-000000000004' };
+  mockSnapshot = requesterSnapshot({
+    phase: 'ASSIGNED_WORK_UNAVAILABLE',
+    online: true,
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'UNAVAILABLE',
+    errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
+    workItems: [work],
+    selectedWorkLocalId: work.localId,
+    cachedWork: work,
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-unavailable')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-runtime-error')).toBeNull();
+  expect(view.queryByTestId('assigned-work-retained-stale')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+  expect(view.queryByTestId('assigned-work-card')).toBeNull();
+  expect(view.queryByTestId('request-composer')).toBeNull();
+  expect(view.queryByTestId('requests')).toBeNull();
+  expect(view.queryByText('Inspect emergency bilge pump')).toBeNull();
+});
+
+test('production My Work does not fetch hidden selected work details for a REQUESTER retained-unavailable snapshot', async () => {
+  const facilityId = '00000000-0000-4000-8000-000000000004';
+  const work = { ...technicianWork(), facilityId };
+  mockSnapshot = requesterSnapshot({
+    phase: 'ASSIGNED_WORK_UNAVAILABLE',
+    online: true,
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'UNAVAILABLE',
+    activeFacility: {
+      id: facilityId,
+      name: 'Vessel B',
+      manifest: {
+        protocolVersion: 2,
+        schemaVersion: 1,
+        companyId: '00000000-0000-4000-8000-000000000001',
+        facilityId,
+        sector: 'MARITIME',
+        capabilities: { 'work-orders.read': true },
+        terminology: {},
+        authzVersion: 7,
+        issuedAt: '2026-08-05T09:00:00.000Z',
+      },
+    },
+    workItems: [work],
+    selectedWorkLocalId: work.localId,
+    cachedWork: work,
+  });
+  renderWithQuery(<ProductionMyWork />);
+
+  await act(async () => { await Promise.resolve(); });
+  expect(mockRuntime.field.getWorkOrder).not.toHaveBeenCalled();
 });
 
 test('request retries reuse one idempotency ID and mint a new one only after confirmed success', async () => {
