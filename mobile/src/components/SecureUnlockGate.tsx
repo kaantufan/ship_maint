@@ -3,6 +3,7 @@ import { AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import type { PrincipalVaultSession } from '@/db/vault';
+import { isOperationalForeground } from '@/runtime/appState';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
 
 export type UnlockState =
@@ -42,9 +43,7 @@ export function SecureUnlockGate({
     state: initialState,
   });
   const session = useRef<PrincipalVaultSession | null>(null);
-  const appIsForeground = useRef(
-    AppState.currentState !== 'inactive' && AppState.currentState !== 'background',
-  );
+  const appIsForeground = useRef(isOperationalForeground(AppState.currentState));
   const unlockGeneration = useRef(0);
   const pendingBackgroundClose = useRef<Promise<void> | null>(null);
   const lockRef = useRef(lock);
@@ -76,7 +75,7 @@ export function SecureUnlockGate({
 
   useEffect(() => {
     const handleAppStateChange = (nextState: AppStateStatus) => {
-      if (nextState === 'active') {
+      if (isOperationalForeground(nextState)) {
         appIsForeground.current = true;
         return;
       }
@@ -138,9 +137,13 @@ export function SecureUnlockGate({
       setGate({ observedInitialState: initialState, state: 'UNLOCKED' });
     } catch (error) {
       if (mounted.current && !unlockGuard.cancelled) {
+        const attemptIsCurrent = appIsForeground.current
+          && attemptGeneration === unlockGeneration.current;
         setGate({
           observedInitialState: initialState,
-          state: isTransientBiometricError(error) ? 'BIOMETRIC_RETRY' : 'KEY_UNAVAILABLE',
+          state: attemptIsCurrent
+            ? isTransientBiometricError(error) ? 'BIOMETRIC_RETRY' : 'KEY_UNAVAILABLE'
+            : 'LOCKED',
         });
       }
     }

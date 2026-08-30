@@ -4,6 +4,7 @@ import type {
   MobileAccountAccess,
   MobileCurrentPrincipalDevice,
   MobileInboxItem,
+  MobileLoginV2Response,
   MobileMeV2Response,
   MobilePrincipalSnapshot,
   MobileSyncRecoveryAction,
@@ -125,7 +126,10 @@ import {
   persistBootstrapCache,
   quarantineBootstrapCache,
 } from './bootstrapCache';
-import { MobilePublicAuthGateway } from './authGateway';
+import {
+  MobilePublicAuthGateway,
+  createRetryablePreDispatchAuthTransportError,
+} from './authGateway';
 import {
   ACTIVE_REFRESH_TOKEN_KEY,
   activateVaultSlot,
@@ -171,6 +175,13 @@ import {
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 type MobileServerRevocationTask = (signal?: AbortSignal) => Promise<unknown>;
+type PendingSessionLoginResult = Extract<MobileLoginV2Response, { outcome: 'SESSION' }>;
+type PendingSessionLogin = Readonly<{
+  result: Promise<PendingSessionLoginResult | null>;
+  isSettled: () => boolean;
+  requestRevoke: () => void;
+  revoke: MobileServerRevocationTask;
+}>;
 
 export type MobileRuntimePhase =
   | 'STARTING'
@@ -385,6 +396,13 @@ function processSharedActiveRefreshCredentialCoordinator(): ActiveRefreshCredent
 type BoundedLogoutOperation<T> =
   | Readonly<{ settled: true; value: T }>
   | Readonly<{ settled: false }>;
+
+type TrackedDeletionClosureArm = Readonly<{
+  observed: Promise<DurableDeletionClosureMarker>;
+  flight: Promise<void>;
+  isSettled: () => boolean;
+  markStale: () => void;
+}>;
 
 type LogoutIntentReadOutcome =
   | Readonly<{ status: 'READ'; receipt: LogoutIntentReceipt | null }>
@@ -665,6 +683,18 @@ export class ProductionMobileRuntime {
   private deletionClosureRecoveryBlocked = false;
   private coldStartLogoutNeedsDeletionResolution = false;
   private signInAttempt = 0;
+  /**
+   * Sign-in owns shared vault, biometric, locator, and session-transition state.
+   * Reserve that ownership synchronously, before the first await, so a second
+   * public call cannot stale the first attempt by incrementing signInAttempt.
+   */
+  private signInInProgress = false;
+  /**
+   * A password SESSION can be accepted by the server while its sign-in
+   * continuation is fenced locally. Keep the exact response alive until the
+   * logout intent can compensate that newly-created device session.
+   */
+  private pendingSessionLogin: PendingSessionLogin | null = null;
   private pendingSigningEnrollmentIdentity: PendingSigningEnrollmentIdentity | null = null;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
@@ -673,6 +703,7 @@ export class ProductionMobileRuntime {
   private authorization: MobileOfflineAuthorizationContext | null = null;
   private syncEngine: MobileSyncEngine | null = null;
   private onlineFlight: Promise<void> | null = null;
+  private onlineLifecycleGeneration: number | null = null;
   private syncProgressFlight: Promise<number | null> | null = null;
   private syncProgressTimer: ReturnType<typeof setTimeout> | null = null;
   private syncProgressGeneration = 0;
@@ -710,6 +741,17 @@ export class ProductionMobileRuntime {
   private terminalRefreshOriginFlight: Promise<unknown> | null = null;
   private terminalRefreshConcurrentOnlineFlight: Promise<void> | null = null;
   private startFlight: Promise<void> | null = null;
+  /**
+   * Invalidates stale cold-start continuations when the app backgrounds.
+   * This is intentionally separate from runtimeGeneration: backgrounding must
+   * not tear down an already-authorized runtime or regress its authority
+   * snapshot, while an already-dispatched credential rotation is allowed to
+   * settle atomically before later API/vault work is resumed in foreground.
+   */
+  private startupLifecycleGeneration = 0;
+  private startupSession: MemoryAccessSession | null = null;
+  private startupSessionLifecycleGeneration: number | null = null;
+  private readonly foregroundWaiters = new Set<() => void>();
   private evidencePlaintextCleanupConfirmed = false;
   private evidencePlaintextCleanupFlight: Promise<void> | null = null;
   private biometricSettingsFlight: Promise<void> | null = null;
@@ -722,6 +764,7 @@ export class ProductionMobileRuntime {
   } | null = null;
   private authorityBootstrapRefreshRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
+  private pendingDeletionRecoveryFlight: Promise<void> | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
   private foreground = true;
   private readonly deviceLeaseManager: DeviceLeaseManager;
@@ -894,6 +937,7 @@ export class ProductionMobileRuntime {
       runtimeGeneration: number;
     };
     prompt: BiometricPromptCopy | null;
+    isCurrent?: () => boolean;
   }): Promise<void> {
     if (!this.biometricVault) return;
     const fallbackAllowed = this.passwordFallbackAllowed(input.scope)
@@ -910,6 +954,9 @@ export class ProductionMobileRuntime {
       await this.biometricVault.prepareSlot(input.slot, false, input.prompt);
     }
     const state = await this.biometricVault.currentState();
+    if (input.isCurrent && !input.isCurrent()) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
     this.publish({ biometricState: state });
     if (state === 'INVALIDATED' && !fallbackAllowed) throw new Error('BIOMETRIC_KEY_INVALIDATED');
     if (state === 'ENABLED' && !fallbackAllowed && !input.prompt) {
@@ -917,9 +964,11 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private async refreshBiometricState(): Promise<void> {
+  private async refreshBiometricState(isCurrent?: () => boolean): Promise<void> {
     if (!this.biometricVault) return;
-    this.publish({ biometricState: await this.biometricVault.currentState() });
+    const state = await this.biometricVault.currentState();
+    if (isCurrent && !isCurrent()) return;
+    this.publish({ biometricState: state });
   }
 
   private publish(patch: Partial<MobileRuntimeSnapshot>): void {
@@ -964,11 +1013,53 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private requestSessionRefresh(refreshToken: string): Promise<unknown> {
-    if (this.logoutFenced) return Promise.reject(new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED'));
-    if (this.refreshTerminalLatched) return Promise.reject(new Error('REAUTHENTICATION_REQUIRED'));
-    if (!this.dependencies.authGateway) return Promise.reject(new Error('MOBILE_API_ORIGIN_REQUIRED'));
-    return this.dependencies.authGateway.refresh(refreshToken);
+  private requestSessionRefresh(
+    refreshToken: string,
+    lifecycleGuard?: () => boolean,
+  ): Promise<unknown> {
+    return (async () => {
+      if (this.logoutFenced) throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+      if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
+      if (lifecycleGuard && !lifecycleGuard()) {
+        await this.waitForForegroundOrInvalidation();
+        if (this.logoutFenced) throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+        if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
+        if (!lifecycleGuard()) {
+          // The request reached the refresh callback after its owning online
+          // or startup lifecycle had been fenced. Report a retryable
+          // pre-dispatch outcome so MemoryAccessSession keeps its authority
+          // instead of interpreting a stale callback as token compromise.
+          throw createRetryablePreDispatchAuthTransportError();
+        }
+      }
+      if (!this.dependencies.authGateway) throw new Error('MOBILE_API_ORIGIN_REQUIRED');
+      return this.dependencies.authGateway.refresh(refreshToken);
+    })();
+  }
+
+  private isSessionRefreshLifecycleCurrent(): boolean {
+    if (!this.foreground || this.logoutFenced || this.refreshTerminalLatched) return false;
+    if (this.onlineLifecycleGeneration !== null) {
+      return this.onlineLifecycleGeneration === this.startupLifecycleGeneration;
+    }
+    if (this.startupSessionLifecycleGeneration !== null) {
+      return this.startupSessionLifecycleGeneration === this.startupLifecycleGeneration;
+    }
+    return true;
+  }
+
+  private waitForForegroundOrInvalidation(): Promise<void> {
+    if (this.foreground || this.logoutFenced || this.refreshTerminalLatched) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.foregroundWaiters.add(resolve);
+    });
+  }
+
+  private releaseForegroundWaiters(): void {
+    if (this.foregroundWaiters.size === 0) return;
+    const waiters = [...this.foregroundWaiters];
+    this.foregroundWaiters.clear();
+    for (const resolve of waiters) resolve();
   }
 
   private async failClosedForSigningReauthentication(
@@ -1205,6 +1296,28 @@ export class ProductionMobileRuntime {
     return session.publishLogin(login, isCurrent);
   }
 
+  /**
+   * A replacement login must not fence an older credential publication while
+   * that publication is in its durable set/readback transaction. Waiting for
+   * the already-queued flights preserves the atomicity of the older server
+   * rotation and lets the new login become the next coordinator owner.
+   */
+  private async settleCredentialPublicationFlights(): Promise<boolean> {
+    while (true) {
+      const pending = this.credentialPublicationCoordinator.pendingFlights();
+      if (pending.length === 0) return true;
+      const outcome = await this.boundedLogoutOperation(Promise.allSettled(pending));
+      if (!outcome.settled) {
+        // Do not strand a replacement sign-in behind a native operation that
+        // never settles. Fence the exact pending queue so a late completion
+        // cannot publish the superseded credential after this attempt has
+        // failed closed.
+        this.credentialPublicationCoordinator.fence();
+        return false;
+      }
+    }
+  }
+
   private closeVaultSession(vault: PrincipalVaultSession): Promise<void> {
     if (this.closedVaultSessions.has(vault)) return Promise.resolve();
     const active = this.vaultCloseFlights.get(vault);
@@ -1219,7 +1332,199 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
-  private fenceWriteRuntime(): number {
+  private async closeVaultSessionRetaining(vault: PrincipalVaultSession): Promise<boolean> {
+    this.pendingVaultLock = vault;
+    try {
+      await this.closeVaultSession(vault);
+      if (this.pendingVaultLock === vault) this.pendingVaultLock = null;
+      return true;
+    } catch {
+      this.pendingVaultLock = vault;
+      return false;
+    }
+  }
+
+  /**
+   * Durable deletion arming is a native/SecureStore transaction, not a
+   * cancellable promise. Keep the exact staged vault owned until that
+   * transaction settles so a bounded caller cannot retry with a second vault
+   * while the first marker write is still in flight.
+   */
+  private trackDeletionClosureArm(
+    receipt: DurableDeletionReceipt,
+    vault: PrincipalVaultSession,
+  ): TrackedDeletionClosureArm {
+    if (this.pendingDeletionRecoveryFlight) {
+      throw new Error('MOBILE_DELETION_CLOSURE_BUSY');
+    }
+    let settled = false;
+    let stale = false;
+    let staleCloseFlight: Promise<void> | null = null;
+    const closeStagedVault = (): Promise<void> => {
+      if (!staleCloseFlight) {
+        staleCloseFlight = this.closeVaultSessionRetaining(vault).then(() => undefined);
+      }
+      return staleCloseFlight;
+    };
+    const armFlight = Promise.resolve().then(() => this.deletionReceiptStore.armLocalClosure(
+      receipt,
+      this.randomId(),
+    ));
+    const observed = armFlight.then(
+      (marker) => {
+        settled = true;
+        return marker;
+      },
+      (error) => {
+        settled = true;
+        throw error;
+      },
+    );
+    let tracked!: Promise<void>;
+    tracked = observed.then(
+      () => stale
+        ? closeStagedVault()
+        : undefined,
+      () => stale
+        ? closeStagedVault()
+        : undefined,
+    ).finally(() => {
+      if (this.pendingDeletionRecoveryFlight === tracked) {
+        this.pendingDeletionRecoveryFlight = null;
+      }
+    });
+    this.pendingDeletionRecoveryFlight = tracked;
+    return {
+      observed,
+      flight: tracked,
+      isSettled: () => settled,
+      markStale: () => {
+        if (stale) return;
+        stale = true;
+        // Do not wait for a potentially hung marker write before closing the
+        // native vault. The marker flight remains tracked for late
+        // reconciliation, while this exact handle is fenced immediately.
+        void closeStagedVault();
+      },
+    };
+  }
+
+  private stageDeletionRecoveryVault(vault: PrincipalVaultSession): void {
+    if (this.vault === vault) this.vault = null;
+    this.pendingVaultLock = vault;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.stopSyncProgress();
+    this.signer?.destroy();
+    this.signer = null;
+  }
+
+  private publishDeletionReceiptRecovery(
+    receipt: DurableDeletionReceipt,
+    error = 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+  ): void {
+    this.deletionClosureRecoveryBlocked = true;
+    this.activatePrivacyReceipt(receipt, null, 'STATUS_RECOVERY_REQUIRED', true);
+    this.publish({ errorCode: error });
+  }
+
+  /**
+   * Once a deletion receipt has been accepted, no later lifecycle or
+   * authority fence may leave the captured SQLCipher handle mounted. Detach
+   * the exact handle, fence all capabilities, and retain a bounded close
+   * owner for the public recovery retry. The durable receipt remains the
+   * source of truth while the local closure is unfinished.
+   */
+  private async fenceAcceptedDeletionReceipt(
+    receipt: DurableDeletionReceipt,
+    vault: PrincipalVaultSession,
+  ): Promise<void> {
+    const ownsVault = this.vault === vault || this.pendingVaultLock === vault;
+    if (ownsVault) {
+      if (this.vault === vault) this.stageDeletionRecoveryVault(vault);
+      else this.pendingVaultLock = vault;
+      if (!this.logoutFenced) this.fenceWriteRuntime(false);
+      // The accepted receipt is already durable. Do not let a native lock
+      // timeout hide the exact handle; closeVaultSessionRetaining keeps it
+      // retry-owned for the next foreground/public recovery attempt.
+      await this.boundedLogoutOperation(this.closeVaultSessionRetaining(vault));
+    } else if (!this.logoutFenced) {
+      // lockVault may have detached and successfully closed this exact handle
+      // before the server's 202 response arrived. The receipt still owns a
+      // security transition even though there is no local pointer left to
+      // close, so fence the remaining in-memory authority as well.
+      this.fenceWriteRuntime(false);
+    }
+
+    this.unbindAuthoritySession();
+    try { this.session?.requireSignIn(); } catch { /* The durable fence remains authoritative. */ }
+    this.session = null;
+    this.api = null;
+    this.bootstrap = null;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.signer?.destroy();
+    this.signer = null;
+    this.loginInstallationId = null;
+    this.loginDeviceId = null;
+
+    // Preserve the same durable denial semantics as logout even when the
+    // vault owner was already consumed by an earlier lifecycle boundary.
+    const fallbackLocator: ActiveVaultSlot = {
+      version: 2,
+      slot: vault.vaultId,
+      slots: [vault.vaultId],
+      offlineDeny: null,
+    };
+    await this.boundedLogoutOperation(
+      this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED', fallbackLocator),
+    );
+    await this.boundedLogoutOperation(
+      this.removeRefreshCredentialThroughFence(this.credentialPublicationCoordinator.fence()),
+    );
+    this.publishDeletionReceiptRecovery(receipt);
+  }
+
+  private async retainDeletionRecoveryVault(vault: PrincipalVaultSession): Promise<boolean> {
+    if (this.pendingVaultLock && this.pendingVaultLock !== vault) return false;
+    if (this.pendingDeletionRecoveryFlight
+      && !await this.settlePendingDeletionRecoveryFlight()) return false;
+    if (this.pendingDeletionRecoveryFlight) return false;
+    const closeAttempt = this.closeVaultSessionRetaining(vault);
+    let tracked!: Promise<void>;
+    tracked = closeAttempt.then(() => undefined).finally(() => {
+      if (this.pendingDeletionRecoveryFlight === tracked) {
+        this.pendingDeletionRecoveryFlight = null;
+      }
+    });
+    this.pendingDeletionRecoveryFlight = tracked;
+    const outcome = await this.boundedLogoutOperation(closeAttempt);
+    return outcome.settled && outcome.value;
+  }
+
+  private trackPendingDeletionRecoveryFlight(
+    openFlight: Promise<PrincipalVaultSession>,
+  ): void {
+    if (this.pendingDeletionRecoveryFlight) return;
+    let closeFlight!: Promise<void>;
+    closeFlight = openFlight.then(
+      (lateVault) => this.closeVaultSessionRetaining(lateVault).then(() => undefined),
+      () => undefined,
+    ).finally(() => {
+      if (this.pendingDeletionRecoveryFlight === closeFlight) {
+        this.pendingDeletionRecoveryFlight = null;
+      }
+    });
+    this.pendingDeletionRecoveryFlight = closeFlight;
+  }
+
+  private async settlePendingDeletionRecoveryFlight(): Promise<boolean> {
+    const pending = this.pendingDeletionRecoveryFlight;
+    if (!pending) return true;
+    return (await this.boundedLogoutOperation(pending)).settled;
+  }
+
+  private fenceWriteRuntime(publishState = true): number {
     const generation = ++this.runtimeGeneration;
     this.pendingSigningEnrollmentIdentity = null;
     this.passwordAuthentication = null;
@@ -1233,15 +1538,17 @@ export class ProductionMobileRuntime {
     this.syncEngine = null;
     this.signer?.destroy();
     this.signer = null;
-    this.publish({
-      writeAuthority: 'VERIFYING',
-      leaseState: 'VERIFYING',
-      leaseExpiresAt: null,
-      devices: [],
-      deviceListState: 'IDLE',
-      deviceActionDeviceId: null,
-      draftOrigin: 'NONE',
-    });
+    if (publishState) {
+      this.publish({
+        writeAuthority: 'VERIFYING',
+        leaseState: 'VERIFYING',
+        leaseExpiresAt: null,
+        devices: [],
+        deviceListState: 'IDLE',
+        deviceActionDeviceId: null,
+        draftOrigin: 'NONE',
+      });
+    }
     return generation;
   }
 
@@ -1415,6 +1722,22 @@ export class ProductionMobileRuntime {
     const deadline = this.privacyStatusDeadline;
     const statusSession = this.snapshot.privacyStatus;
     const durableBinding = this.privacyStatusDurableBinding;
+    const hasDeletionClosureRecovery = Boolean(
+      this.pendingVaultLock || this.pendingDeletionRecoveryFlight || this.deletionClosureRecoveryBlocked,
+    );
+    if (this.logoutFenced && hasDeletionClosureRecovery) {
+      return this.retryLogoutRecovery();
+    }
+    // A durable receipt can leave the UI in a privacy-only recovery card
+    // without an API/session (for example, a deferred vault close failed).
+    // The card's retry action must drive the owned local-closure/start retry;
+    // a token refresh is impossible and would strand the exact vault handle.
+    if (this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
+      && statusSession?.requestState === 'STATUS_RECOVERY_REQUIRED'
+      && !token
+      && hasDeletionClosureRecovery) {
+      return this.start();
+    }
     if (this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
       && statusSession?.requestState === 'STATUS_RECOVERY_REQUIRED'
       && !token && this.api && this.session && this.bootstrap) {
@@ -1469,13 +1792,19 @@ export class ProductionMobileRuntime {
       companyId: bootstrap.principal.companyId,
       principalId: bootstrap.principal.principalId,
     };
+    const lifecycleGeneration = this.startupLifecycleGeneration;
     const isCurrent = () => generation === this.runtimeGeneration
+      && lifecycleGeneration === this.startupLifecycleGeneration
+      && this.foreground
       && this.api === api && this.session === session && this.bootstrap === bootstrap && this.vault === vault;
+    let stagedVault: PrincipalVaultSession | null = null;
+    let recoveredReceipt: DurableDeletionReceipt | null = null;
     const operation = (async () => {
       const durable = await this.deletionReceiptStore.loadForScope(scope);
       if (!isCurrent()) return;
       if (durable.state !== 'READY') throw new Error('MOBILE_DELETION_AUTHORITY_UNAVAILABLE');
       try {
+        if (!isCurrent()) return;
         const response = await api.recoverCurrentDeletionRequest();
         if (!isCurrent()) return;
         if (!response.deletionRequest) {
@@ -1485,13 +1814,50 @@ export class ProductionMobileRuntime {
         const receipt = durable.authority.kind === 'INTENT'
           ? await this.deletionReceiptStore.recoverIntent(durable.authority, response.deletionRequest)
           : await this.deletionReceiptStore.commitStatus(scope, response.deletionRequest);
+        recoveredReceipt = receipt;
+        if (!isCurrent() && receipt.closureState === 'PENDING' && vault) {
+          // The receipt is durable even if an authority listener fenced this
+          // operation while /deletion/status was in flight. Close the exact
+          // captured vault before exposing retryable privacy recovery.
+          await this.fenceAcceptedDeletionReceipt(receipt, vault);
+          return;
+        }
         if (!isCurrent()) return;
         if (receipt.closureState === 'PENDING' && vault) {
-          const marker = await this.deletionReceiptStore.armLocalClosure(
-            receipt,
-            this.randomId(),
-          );
-          if (!isCurrent()) return;
+          stagedVault = vault;
+          this.stageDeletionRecoveryVault(vault);
+          const detachedIsCurrent = () => generation === this.runtimeGeneration
+            && lifecycleGeneration === this.startupLifecycleGeneration
+            && this.foreground
+            && this.api === api
+            && this.session === session
+            && this.bootstrap === bootstrap
+            && this.vault === null
+            && this.pendingVaultLock === vault;
+          const trackedArm = this.trackDeletionClosureArm(receipt, vault);
+          const armOutcome = await this.boundedLogoutOperation(trackedArm.observed);
+          if (!armOutcome.settled) {
+            // A bounded false outcome covers both a timeout and a settled
+            // rejection. Mark the exact staged handle stale for either case
+            // before observing the rejection so its close ownership is never
+            // lost while the recovery card is published.
+            trackedArm.markStale();
+            if (trackedArm.isSettled()) await trackedArm.observed;
+            if (detachedIsCurrent()) this.publishDeletionReceiptRecovery(receipt);
+            return;
+          }
+          if (!detachedIsCurrent()) {
+            trackedArm.markStale();
+            await this.retainDeletionRecoveryVault(vault);
+            return;
+          }
+          if (this.pendingDeletionRecoveryFlight === trackedArm.flight) {
+            this.pendingDeletionRecoveryFlight = null;
+          }
+          if (this.pendingVaultLock === vault) this.pendingVaultLock = null;
+          const marker = armOutcome.value;
+          this.vault = vault;
+          stagedVault = null;
           this.beginLogoutFence(marker);
           await this.executeLogout(async () => Object.freeze({ deletionAccepted: true }));
           return;
@@ -1503,6 +1869,26 @@ export class ProductionMobileRuntime {
         }
         this.activatePrivacyReceipt(refreshed.authority, refreshed.credential);
       } catch (error) {
+        if (stagedVault) {
+          const recoveryVault = stagedVault;
+          const lifecycleStillCurrent = generation === this.runtimeGeneration
+            && lifecycleGeneration === this.startupLifecycleGeneration
+            && this.foreground
+            && this.api === api
+            && this.session === session
+            && this.bootstrap === bootstrap
+            && this.vault === null;
+          await this.retainDeletionRecoveryVault(recoveryVault);
+          stagedVault = null;
+          if (lifecycleStillCurrent) {
+            const current = recoveredReceipt
+              ?? (durable.authority.kind === 'RECEIPT' ? durable.authority : null);
+            if (current) this.publishDeletionReceiptRecovery(current);
+            else this.publishDeletionIntentRecovery();
+            return;
+          }
+          return;
+        }
         if (!isCurrent()) return;
         const current = durable.authority.kind === 'RECEIPT' ? durable.authority : null;
         if (current) {
@@ -1722,7 +2108,10 @@ export class ProductionMobileRuntime {
       timeout = setTimeout(() => resolve({ settled: false }), this.logoutQuiescenceTimeoutMs);
     });
     return Promise.race([
-      attempt.then((value): BoundedLogoutOperation<T> => ({ settled: true, value })),
+      attempt.then(
+        (value): BoundedLogoutOperation<T> => ({ settled: true, value }),
+        (): BoundedLogoutOperation<T> => ({ settled: false }),
+      ),
       deadline,
     ]).finally(() => {
       if (timeout) clearTimeout(timeout);
@@ -1824,6 +2213,18 @@ export class ProductionMobileRuntime {
       && this.logoutIntentGeneration === generation
       && generation === this.runtimeGeneration
       && this.logoutFenced);
+  }
+
+  private async ensureLogoutIntentFenceReadback(): Promise<boolean> {
+    if (!await this.ensureLogoutIntentFence()) return false;
+    const expected = this.logoutIntentReceipt;
+    if (!expected) return false;
+    const outcome = await this.readLogoutIntentFence();
+    return outcome.status === 'READ'
+      && outcome.receipt?.version === expected.version
+      && outcome.receipt?.nonce === expected.nonce
+      && this.logoutFenced
+      && this.logoutIntentGeneration === this.runtimeGeneration;
   }
 
   private async readLogoutIntentFence(): Promise<LogoutIntentReadOutcome> {
@@ -1938,6 +2339,7 @@ export class ProductionMobileRuntime {
     callerFlight?: Promise<unknown>,
   ): Promise<void> {
     this.refreshTerminalLatched = true;
+    this.releaseForegroundWaiters();
     this.offlineDenyLatched = true;
     this.passwordSessionMayClearOfflineDeny = false;
     this.passwordAuthentication = null;
@@ -2060,25 +2462,32 @@ export class ProductionMobileRuntime {
   private async retryPendingVaultClosure(
     exclusion?: Promise<unknown> | readonly Promise<unknown>[],
   ): Promise<void> {
-    const pendingVault = this.pendingVaultLock;
     const pendingQueryCleanup = this.pendingQueryScopeCleanup;
-    if (!pendingVault && !pendingQueryCleanup) return;
+    if (!this.pendingVaultLock && !pendingQueryCleanup && !this.pendingDeletionRecoveryFlight) return;
     if (!await this.quiesceLogoutFlights(exclusion)) throw new Error('MOBILE_VAULT_CLOSURE_QUIESCENCE_TIMEOUT');
+    // A bounded late open may have completed while the quiescence barrier was
+    // draining. Re-read ownership after the barrier so a failed late close
+    // cannot be overwritten by a fresh vault open.
+    const pendingVault = this.pendingVaultLock;
     let cleanupFailure: unknown = null;
     if (pendingQueryCleanup) {
-      try {
-        await pendingQueryCleanup();
+      const cleanupOutcome = await this.boundedLogoutOperation(
+        Promise.resolve().then(() => pendingQueryCleanup()),
+      );
+      if (cleanupOutcome.settled) {
         if (this.pendingQueryScopeCleanup === pendingQueryCleanup) this.pendingQueryScopeCleanup = null;
-      } catch (cause) {
-        cleanupFailure = cause;
+      } else {
+        cleanupFailure = new Error('MOBILE_QUERY_SCOPE_CLEANUP_RETRY_FAILED');
       }
     }
     if (pendingVault) {
-      try {
-        await this.closeVaultSession(pendingVault);
+      const closeOutcome = await this.boundedLogoutOperation(
+        this.closeVaultSession(pendingVault),
+      );
+      if (closeOutcome.settled) {
         if (this.pendingVaultLock === pendingVault) this.pendingVaultLock = null;
-      } catch (cause) {
-        cleanupFailure ??= cause;
+      } else {
+        cleanupFailure ??= new Error('MOBILE_VAULT_CLOSURE_RETRY_FAILED');
       }
     }
     if (cleanupFailure) throw new Error('MOBILE_LOCAL_CLOSURE_RETRY_FAILED', { cause: cleanupFailure });
@@ -2106,10 +2515,25 @@ export class ProductionMobileRuntime {
         );
         return;
       }
+      const lifecycleGeneration = this.startupLifecycleGeneration;
       const generation = this.fenceWriteRuntime();
-      if (!this.sessionAuthorityMatchesBootstrap(session)) this.authorityBootstrapRefreshRequired = true;
+      if (!this.foreground || !this.sessionAuthorityMatchesBootstrap(session)) {
+        this.authorityBootstrapRefreshRequired = true;
+      }
+      // Credential rotation and in-memory session authority have already
+      // committed atomically. Defer authoritative API/cache publication until
+      // the app is foreground again in this same lifecycle epoch.
+      if (!this.foreground) return;
       const vault = this.vault;
-      const flight = this.reconcileSessionAuthority(session, generation, accountAccess, revision)
+      const lifecycleGuard = () => this.foreground
+        && lifecycleGeneration === this.startupLifecycleGeneration;
+      const flight = this.reconcileSessionAuthority(
+        session,
+        generation,
+        accountAccess,
+        revision,
+        lifecycleGuard,
+      )
         .catch((error) => {
           if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
           this.publish({
@@ -2130,9 +2554,11 @@ export class ProductionMobileRuntime {
     generation: number,
     accountAccess: Exclude<ReturnType<MemoryAccessSession['currentAccountAccess']>, null>,
     accountAccessRevision: string,
+    lifecycleGuard?: () => boolean,
   ): Promise<void> {
     const vault = this.vault;
     const currentBootstrap = this.bootstrap;
+    if (lifecycleGuard && !lifecycleGuard()) return;
     if (vault && currentBootstrap) {
       try {
         await persistAuthorization({
@@ -2147,14 +2573,19 @@ export class ProductionMobileRuntime {
         await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED');
         throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+        || (lifecycleGuard && !lifecycleGuard())) return;
     }
     const api = this.api;
     if (!api) throw new Error('SIGN_IN_REQUIRED');
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
     const me = await api.me();
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
     const bootstrap = await api.bootstrap();
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
     assertMeBootstrapCoherent(me, bootstrap);
     assertSessionAuthorityCoherent(session, me, bootstrap);
     if (vault) {
@@ -2168,8 +2599,10 @@ export class ProductionMobileRuntime {
         await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED');
         throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+        || (lifecycleGuard && !lifecycleGuard())) return;
     }
+    if (lifecycleGuard && !lifecycleGuard()) return;
     this.bootstrap = bootstrap;
     this.authorityBootstrapRefreshRequired = false;
     this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? this.loginDeviceId;
@@ -2183,11 +2616,14 @@ export class ProductionMobileRuntime {
       });
       return;
     }
-    if (!await this.resolveActiveFacility(generation)) return;
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-    await this.configureUnlockedRuntime(generation);
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-    await this.hydrateWork(this.snapshot.online);
+    if (lifecycleGuard && !lifecycleGuard()) return;
+    if (!await this.resolveActiveFacility(generation, lifecycleGuard)) return;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
+    await this.configureUnlockedRuntime(generation, lifecycleGuard);
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
+    await this.hydrateWork(this.snapshot.online, false, lifecycleGuard);
   }
 
   private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<number> {
@@ -2217,7 +2653,9 @@ export class ProductionMobileRuntime {
     const cleanup = await Promise.allSettled([
       previousSession?.logout() ?? Promise.resolve(),
       quiesced ? Promise.resolve().then(previousQueryScopeCleaner) : Promise.resolve(),
-      quiesced ? previousVault?.lock() ?? Promise.resolve() : Promise.resolve(),
+      quiesced && previousVault
+        ? this.closeVaultSession(previousVault)
+        : Promise.resolve(),
       previousSession
         ? Promise.resolve()
         : this.removeRefreshCredentialThroughFence(credentialFence),
@@ -2242,6 +2680,8 @@ export class ProductionMobileRuntime {
     if (this.startFlight) return this.startFlight;
     const flight = this.executeStart().finally(() => {
       if (this.startFlight === flight) this.startFlight = null;
+      this.startupSession = null;
+      this.startupSessionLifecycleGeneration = null;
     });
     this.startFlight = flight;
     return flight;
@@ -2264,22 +2704,37 @@ export class ProductionMobileRuntime {
   }
 
   private async executeStart(): Promise<void> {
+    while (true) {
+      const startupLifecycleGeneration = this.startupLifecycleGeneration;
+      await this.executeStartAttempt(startupLifecycleGeneration);
+      if (this.logoutFenced || this.refreshTerminalLatched) return;
+      if (startupLifecycleGeneration === this.startupLifecycleGeneration && this.foreground) return;
+      await this.waitForForegroundOrInvalidation();
+      if (this.logoutFenced || this.refreshTerminalLatched) return;
+    }
+  }
+
+  private async executeStartAttempt(startupLifecycleGeneration: number): Promise<void> {
+    this.startupSessionLifecycleGeneration = startupLifecycleGeneration;
     if (this.refreshTerminalLatched) {
       await this.terminalRefreshFlight;
       return;
     }
     const startGeneration = this.runtimeGeneration;
-    const isStartCurrent = () => startGeneration === this.runtimeGeneration && !this.logoutFenced;
-    if (!isStartCurrent()) return;
+    const isStartLifecycleCurrent = () => startGeneration === this.runtimeGeneration
+      && startupLifecycleGeneration === this.startupLifecycleGeneration
+      && !this.logoutFenced;
+    const isStartCurrent = () => isStartLifecycleCurrent() && this.foreground;
+    if (!isStartLifecycleCurrent()) return;
     const pendingLogout = await this.readLogoutIntentFence();
-    if (!isStartCurrent()) return;
+    if (!isStartLifecycleCurrent()) return;
     let plaintextCleanupFailed = false;
     try {
       await this.ensureEvidencePlaintextCleanup();
     } catch {
       plaintextCleanupFailed = true;
     }
-    if (!isStartCurrent()) return;
+    if (!isStartLifecycleCurrent()) return;
     if (pendingLogout.status === 'FAILED') {
       // An unreadable, corrupt, or timed-out native fence is ambiguous. Do not
       // inspect SecureStore until retry owns a canonical durable intent.
@@ -2331,6 +2786,7 @@ export class ProductionMobileRuntime {
       return;
     }
     if (deletionAuthority.state === 'READY' && deletionAuthority.authority.kind === 'RECEIPT') {
+      const deletionReceipt = deletionAuthority.authority;
       if (deletionAuthority.authority.closureState === 'COMPLETE') {
         try {
           await this.removeRefreshCredentialIfCurrent(isStartCurrent);
@@ -2340,29 +2796,9 @@ export class ProductionMobileRuntime {
         return;
       }
       try {
-        const locator = await loadActiveVaultSlot(this.secrets);
-        if (!isStartCurrent()) return;
-        if (!locator?.slot || locator.offlineDeny) throw new Error('MOBILE_DELETION_VAULT_RECOVERY_REQUIRED');
-        const recoveredVault = await this.dependencies.openVault({
-          slot: locator.slot,
-          expectedScope: {
-            companyId: deletionAuthority.authority.companyId,
-            principalId: deletionAuthority.authority.principalId,
-          },
-          secretStore: this.secrets,
-          vaultOpeningAuthority: this.vaultOpeningAuthority,
-        });
-        if (!isStartCurrent()) {
-          await recoveredVault.lock().catch(() => undefined);
-          return;
-        }
-        if (recoveredVault.scope.companyId !== deletionAuthority.authority.companyId
-          || recoveredVault.scope.principalId !== deletionAuthority.authority.principalId) {
-          await recoveredVault.lock().catch(() => undefined);
-          throw new Error('MOBILE_DELETION_VAULT_SCOPE_MISMATCH');
-        }
-        this.vault = recoveredVault;
+        await this.retryPendingVaultClosure();
       } catch {
+        this.deletionClosureRecoveryBlocked = true;
         try {
           await this.removeRefreshCredentialIfCurrent(isStartCurrent);
         } catch { /* Receipt remains fail closed. */ }
@@ -2371,12 +2807,123 @@ export class ProductionMobileRuntime {
         this.publish({ errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE' });
         return;
       }
-      const marker = await this.deletionReceiptStore.armLocalClosure(
-        deletionAuthority.authority,
-        this.randomId(),
-      );
       if (!isStartCurrent()) return;
-      this.beginLogoutFence(marker);
+      let recoveredVault: PrincipalVaultSession | null = null;
+      const retainRecoveredVault = async (): Promise<boolean> => {
+        const opened = recoveredVault;
+        if (!opened) return true;
+        const closed = await this.retainDeletionRecoveryVault(opened);
+        recoveredVault = null;
+        return closed;
+      };
+      let deletionClosureMarker: DurableDeletionClosureMarker | null = null;
+      try {
+        const locator = await loadActiveVaultSlot(this.secrets);
+        if (!isStartCurrent()) return;
+        if (!locator?.slot || locator.offlineDeny) throw new Error('MOBILE_DELETION_VAULT_RECOVERY_REQUIRED');
+        const slot = locator.slot;
+        const openFlight = Promise.resolve().then(() => this.dependencies.openVault({
+          slot,
+          expectedScope: {
+            companyId: deletionAuthority.authority.companyId,
+            principalId: deletionAuthority.authority.principalId,
+          },
+          secretStore: this.secrets,
+          vaultOpeningAuthority: this.vaultOpeningAuthority,
+        }));
+        let openSettled = false;
+        const observedOpen = openFlight.then(
+          (opened) => { openSettled = true; return opened; },
+          (error) => { openSettled = true; throw error; },
+        );
+        const openOutcome = await this.boundedLogoutOperation(observedOpen);
+        if (!openOutcome.settled) {
+          if (!openSettled) {
+            // Keep the unresolved native opener single-flight. If it later
+            // returns a handle, the tracker owns and closes that exact handle
+            // before any public retry can start another open.
+            this.trackPendingDeletionRecoveryFlight(observedOpen);
+            this.deletionClosureRecoveryBlocked = true;
+            try {
+              await this.removeRefreshCredentialIfCurrent(isStartCurrent);
+            } catch { /* Receipt remains fail closed. */ }
+            if (!isStartCurrent()) return;
+            this.activatePrivacyReceipt(deletionAuthority.authority, null, 'STATUS_RECOVERY_REQUIRED', true);
+            this.publish({ errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE' });
+            return;
+          }
+          // A settled rejection is handled by the surrounding recovery catch;
+          // awaiting it here preserves the original failure boundary.
+          await observedOpen;
+        }
+        const openedVault = openOutcome.settled ? openOutcome.value : await observedOpen;
+        recoveredVault = openedVault;
+        // The handle is staged before armLocalClosure. Background and retry
+        // paths can therefore close/retain it even while durable arming is
+        // still in flight.
+        this.pendingVaultLock = openedVault;
+        if (!isStartCurrent()) {
+          await retainRecoveredVault();
+          return;
+        }
+        if (openedVault.scope.companyId !== deletionAuthority.authority.companyId
+          || openedVault.scope.principalId !== deletionAuthority.authority.principalId) {
+          this.deletionClosureRecoveryBlocked = true;
+          const closed = await retainRecoveredVault();
+          if (!closed) {
+            throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+          }
+          throw new Error('MOBILE_DELETION_VAULT_SCOPE_MISMATCH');
+        }
+        const trackedArm = this.trackDeletionClosureArm(deletionReceipt, openedVault);
+        const armOutcome = await this.boundedLogoutOperation(trackedArm.observed);
+        if (!armOutcome.settled) {
+          // A bounded false outcome covers both a timeout and a settled
+          // rejection. The exact handle must enter tracked close ownership in
+          // either case; otherwise a fast native rejection can leave the vault
+          // open while the recovery card has already been published.
+          trackedArm.markStale();
+          if (!trackedArm.isSettled()) {
+            this.deletionClosureRecoveryBlocked = true;
+            try {
+              await this.removeRefreshCredentialIfCurrent(isStartCurrent);
+            } catch { /* Receipt remains fail closed. */ }
+            if (!isStartCurrent()) return;
+            this.activatePrivacyReceipt(deletionAuthority.authority, null, 'STATUS_RECOVERY_REQUIRED', true);
+            this.publish({ errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE' });
+            return;
+          }
+          // A settled rejection is handled by the surrounding recovery catch.
+          await trackedArm.observed;
+        }
+        if (this.pendingDeletionRecoveryFlight === trackedArm.flight) {
+          this.pendingDeletionRecoveryFlight = null;
+        }
+        if (this.pendingVaultLock === openedVault) this.pendingVaultLock = null;
+        deletionClosureMarker = armOutcome.settled ? armOutcome.value : await trackedArm.observed;
+        if (!isStartCurrent()) {
+          trackedArm.markStale();
+          await retainRecoveredVault();
+          return;
+        }
+      } catch {
+        await retainRecoveredVault();
+        this.deletionClosureRecoveryBlocked = true;
+        try {
+          await this.removeRefreshCredentialIfCurrent(isStartCurrent);
+        } catch { /* Receipt remains fail closed. */ }
+        if (!isStartCurrent()) return;
+        this.activatePrivacyReceipt(deletionAuthority.authority, null, 'STATUS_RECOVERY_REQUIRED', true);
+        this.publish({ errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE' });
+        return;
+      }
+      if (!recoveredVault || !deletionClosureMarker || !isStartCurrent()) {
+        await retainRecoveredVault();
+        return;
+      }
+      this.vault = recoveredVault;
+      recoveredVault = null;
+      this.beginLogoutFence(deletionClosureMarker);
       await this.executeLogout(async () => Object.freeze({ deletionAccepted: true }));
       return;
     }
@@ -2444,14 +2991,18 @@ export class ProductionMobileRuntime {
         return;
       }
       if (!isStartCurrent()) return;
-      const session = new AccessSession(
+      const session = this.startupSession ?? new AccessSession(
         null,
         this.credentialSecretStore,
-        (refreshToken) => this.requestSessionRefresh(refreshToken),
+        (refreshToken) => this.requestSessionRefresh(
+          refreshToken,
+          () => this.isSessionRefreshLifecycleCurrent(),
+        ),
         ACTIVE_REFRESH_TOKEN_KEY,
         this.credentialPublicationCoordinator,
       );
       this.session = session;
+      if (!this.startupSession) this.startupSession = session;
       if (!this.snapshot.online) {
         this.publish({
           phase: 'LOCKED_OFFLINE',
@@ -2465,9 +3016,9 @@ export class ProductionMobileRuntime {
         return;
       }
       if (!isStartCurrent()) return;
-      await session.refresh();
+      if (!session.currentAccessToken()) await session.refresh();
       if (!isStartCurrent() || this.session !== session) return;
-      await this.loadAuthoritativeSession(startGeneration);
+      await this.loadAuthoritativeSession(startGeneration, isStartCurrent);
       if (!isStartCurrent() || this.session !== session) return;
       this.bindAuthoritySession(session);
       this.publish({
@@ -2502,6 +3053,10 @@ export class ProductionMobileRuntime {
   }
 
   async signIn(input: SignInInput): Promise<void> {
+    if (this.signInInProgress) throw new Error('MOBILE_AUTHENTICATION_IN_PROGRESS');
+    this.signInInProgress = true;
+    let pendingSessionLogin: PendingSessionLogin | null = null;
+    try {
     if (this.logoutFlight) await this.logoutFlight;
     if (this.logoutFenced || this.pendingLogoutClosure || this.logoutRecoveryHandle
       || this.sparseLogoutSteps.size > 0
@@ -2510,6 +3065,7 @@ export class ProductionMobileRuntime {
       || this.snapshot.phase === 'SIGNING_OUT') {
       throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
     }
+    if (!this.foreground) throw new Error('MOBILE_SIGN_IN_FOREGROUND_REQUIRED');
     try {
       await this.ensureEvidencePlaintextCleanup();
     } catch {
@@ -2520,11 +3076,23 @@ export class ProductionMobileRuntime {
     const signInAttempt = ++this.signInAttempt;
     this.pendingSigningEnrollmentIdentity = null;
     let signInRuntimeGeneration = this.runtimeGeneration;
+    let signInLifecycleGeneration = this.startupLifecycleGeneration;
     const signInAttemptOwnsLifecycle = () => signInAttempt === this.signInAttempt && !this.logoutFenced;
     const signInAttemptIsCurrent = () => signInAttemptOwnsLifecycle()
       && signInRuntimeGeneration === this.runtimeGeneration;
+    const signInDispatchIsCurrent = () => signInAttemptIsCurrent()
+      && this.foreground
+      && signInLifecycleGeneration === this.startupLifecycleGeneration;
+    const resumeSignInAfterNetwork = async (): Promise<boolean> => {
+      if (signInDispatchIsCurrent()) return true;
+      if (!signInAttemptOwnsLifecycle()) return false;
+      await this.waitForForegroundOrInvalidation();
+      if (!signInAttemptOwnsLifecycle() || !this.foreground) return false;
+      signInLifecycleGeneration = this.startupLifecycleGeneration;
+      return true;
+    };
     if (this.terminalRefreshFlight) await this.terminalRefreshFlight;
-    if (!signInAttemptIsCurrent()) return;
+    if (!signInDispatchIsCurrent()) return;
     try {
       await this.retryPendingVaultClosure();
     } catch (error) {
@@ -2532,7 +3100,7 @@ export class ProductionMobileRuntime {
       this.publish({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
       return;
     }
-    if (!signInAttemptIsCurrent()) return;
+    if (!signInDispatchIsCurrent()) return;
     if (!this.dependencies.authGateway) {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
@@ -2540,6 +3108,23 @@ export class ProductionMobileRuntime {
     const previousSnapshot = this.snapshot;
     const previousLoginInstallationId = this.loginInstallationId;
     const previousLoginDeviceId = this.loginDeviceId;
+    const cancelPreDispatchSignIn = (): void => {
+      enrollmentChallenge?.challengeKey.destroy();
+      enrollmentChallenge = null;
+      this.biometricVault.clearBinding();
+      this.loginInstallationId = previousLoginInstallationId;
+      this.loginDeviceId = previousLoginDeviceId;
+      if (!signInAttemptOwnsLifecycle()) return;
+      // Do not overwrite a newer authority/recovery publication that raced
+      // the stale pre-login continuation.
+      if (this.snapshot.phase !== 'AUTHENTICATING') return;
+      this.publish({
+        ...previousSnapshot,
+        phase: previousSnapshot.phase === 'STARTING' || previousSnapshot.phase === 'AUTHENTICATING'
+          ? 'SIGNED_OUT' : previousSnapshot.phase,
+        errorCode: null,
+      });
+    };
     this.publish({ phase: 'AUTHENTICATING', errorCode: null, online: true });
     let enrollmentChallenge: Awaited<ReturnType<BiometricVaultController['loadOrCreateSigningEnrollment']>> | null = null;
     let nonSessionCleanupStarted = false;
@@ -2548,28 +3133,49 @@ export class ProductionMobileRuntime {
     let previousVaultClosed = true;
     let previousFlightsQuiesced = false;
     let previousSessionClosed = true;
+    let previousSessionToClose: MemoryAccessSession | null = null;
+    let loginSession: AccessSession | null = null;
+    let loginApi: MobileApiClient | null = null;
+    let identityTransitionGeneration = this.runtimeGeneration;
+    let loginCredentialCommitStarted = false;
+    let loginCredentialCommitted = false;
+    let identityDenyCommitted = false;
+    let existingLocator: ActiveVaultSlot | null = null;
     try {
-      const existingLocator = await loadActiveVaultSlot(this.secrets);
-      if (!signInAttemptIsCurrent()) return;
+      existingLocator = await loadActiveVaultSlot(this.secrets);
+      if (!signInDispatchIsCurrent()) {
+        cancelPreDispatchSignIn();
+        return;
+      }
       const installationId = await loadOrCreateInstallationId(this.secrets, this.randomId);
-      if (!signInAttemptIsCurrent()) return;
+      if (!signInDispatchIsCurrent()) {
+        cancelPreDispatchSignIn();
+        return;
+      }
       enrollmentChallenge = await this.biometricVault.loadOrCreateSigningEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
       });
-      if (!signInAttemptIsCurrent()) {
-        enrollmentChallenge.challengeKey.destroy();
-        enrollmentChallenge = null;
+      if (!signInDispatchIsCurrent()) {
+        cancelPreDispatchSignIn();
         return;
       }
       const workspace = await this.dependencies.authGateway.discoverWorkspace(input.workspace);
-      if (!signInAttemptIsCurrent()) {
-        enrollmentChallenge.challengeKey.destroy();
-        enrollmentChallenge = null;
+      if (!signInAttemptIsCurrent() || !this.foreground
+        || signInLifecycleGeneration !== this.startupLifecycleGeneration) {
+        cancelPreDispatchSignIn();
+        return;
+      }
+      if (!signInDispatchIsCurrent()) {
+        cancelPreDispatchSignIn();
         return;
       }
       let challenge: Awaited<ReturnType<MobilePublicAuthGateway['challenge']>>;
       try {
+        if (!signInDispatchIsCurrent()) {
+          cancelPreDispatchSignIn();
+          return;
+        }
         challenge = await this.dependencies.authGateway.challenge({
           workspaceToken: workspace.workspaceToken,
           identifier: input.identifier,
@@ -2583,14 +3189,100 @@ export class ProductionMobileRuntime {
       } finally {
         enrollmentChallenge.challengeKey.destroy();
       }
-      if (!signInAttemptIsCurrent()) return;
-      const login = await this.dependencies.authGateway.login({
-        challengeToken: challenge.challengeToken,
-        identifier: input.identifier,
-        password: input.password,
+      if (!signInAttemptIsCurrent()) {
+        // Challenge is the last pre-login network boundary. If the app was
+        // fenced while it was in flight, unwind the AUTHENTICATING marker so
+        // a stale promise cannot leave the sign-in surface spinning forever.
+        if (!this.foreground || signInLifecycleGeneration !== this.startupLifecycleGeneration) {
+          cancelPreDispatchSignIn();
+        }
+        return;
+      }
+      if (!signInDispatchIsCurrent()) {
+        cancelPreDispatchSignIn();
+        return;
+      }
+      let resolvePendingSessionLogin!: (result: PendingSessionLoginResult | null) => void;
+      let pendingSessionLoginSettled = false;
+      let pendingSessionLoginResult: PendingSessionLoginResult | null = null;
+      let pendingSessionRevokeRequested = false;
+      let pendingSessionRevokeFlight: Promise<unknown> | null = null;
+      const pendingSessionResult = new Promise<PendingSessionLoginResult | null>((resolve) => {
+        resolvePendingSessionLogin = resolve;
       });
-      if (!signInAttemptIsCurrent()) return;
+      const authGateway = this.dependencies.authGateway;
+      if (!authGateway) throw new Error('MOBILE_API_ORIGIN_REQUIRED');
+      const revokeAcceptedSession = (signal?: AbortSignal): Promise<unknown> => {
+        const acceptedSession = pendingSessionLoginResult;
+        if (!acceptedSession) return Promise.resolve(Object.freeze({ revoked: true as const }));
+        if (!pendingSessionRevokeFlight) {
+          const flight = (async () => {
+            try {
+              return await authGateway.logout(acceptedSession.accessToken, signal);
+            } catch (error) {
+              // The endpoint is exact-session and idempotent: a late retry can
+              // observe the already-revoked device after the first response
+              // was lost. Do not turn that confirmed terminal state into a
+              // second recovery requirement.
+              if (error instanceof MobileApiError
+                && ((error.status === 404 && error.code === 'MOBILE_DEVICE_NOT_FOUND')
+                  || (error.status === 401 && error.code === 'MOBILE_DEVICE_REVOKED'))) {
+                return Object.freeze({ revoked: true as const });
+              }
+              throw error;
+            }
+          })();
+          pendingSessionRevokeFlight = flight;
+          void flight.catch(() => {
+            if (pendingSessionRevokeFlight === flight) pendingSessionRevokeFlight = null;
+          });
+        }
+        return pendingSessionRevokeFlight;
+      };
+      pendingSessionLogin = {
+        result: pendingSessionResult,
+        isSettled: () => pendingSessionLoginSettled,
+        requestRevoke: () => {
+          pendingSessionRevokeRequested = true;
+        },
+        revoke: async (signal) => {
+          pendingSessionRevokeRequested = true;
+          if (!pendingSessionLoginSettled) {
+            await pendingSessionResult;
+            if (!pendingSessionLoginResult) return Object.freeze({ revoked: true as const });
+          }
+          return revokeAcceptedSession(signal);
+        },
+      };
+      this.pendingSessionLogin = pendingSessionLogin;
+      let login: Awaited<ReturnType<MobilePublicAuthGateway['login']>>;
+      try {
+        login = await authGateway.login({
+          challengeToken: challenge.challengeToken,
+          identifier: input.identifier,
+          password: input.password,
+        });
+      } catch (error) {
+        pendingSessionLoginSettled = true;
+        resolvePendingSessionLogin(null);
+        throw error;
+      }
+      pendingSessionLoginSettled = true;
+      pendingSessionLoginResult = login.outcome === 'SESSION' ? login : null;
+      resolvePendingSessionLogin(pendingSessionLoginResult);
+      // Logout may have already completed its sparse server step while the
+      // login response was still pending. A late accepted SESSION still needs
+      // its exact server-side compensation, but must never re-enter local
+      // authority publication.
+      if (pendingSessionRevokeRequested && pendingSessionLoginResult) {
+        const lateServerRevoke = this.createSparseServerLogoutTask(revokeAcceptedSession, null);
+        void lateServerRevoke().catch(() => {
+          void this.publishLateSessionRevocationRecovery(signInAttempt, lateServerRevoke);
+        });
+      }
+      if (!signInAttemptOwnsLifecycle()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       if (login.outcome === 'RESTRICTED') {
+        if (!(await resumeSignInAfterNetwork())) return;
         this.clearPendingSigningEnrollmentIdentity(signInAttempt);
         nonSessionCleanupStarted = true;
         await this.clearRuntimeForNonSessionOutcome('ACCOUNT_RESTRICTED');
@@ -2607,9 +3299,11 @@ export class ProductionMobileRuntime {
         return;
       }
       if (login.outcome === 'PRIVACY_ONLY') {
+        if (!(await resumeSignInAfterNetwork())) return;
         this.clearPendingSigningEnrollmentIdentity(signInAttempt);
         nonSessionCleanupStarted = true;
         signInRuntimeGeneration = await this.clearRuntimeForNonSessionOutcome('PRIVACY_ONLY');
+        if (!(await resumeSignInAfterNetwork())) return;
         if (!signInAttemptIsCurrent()) return;
         const durationMs = login.expiresInSeconds * 1_000;
         const issuedAtWall = this.wallNow();
@@ -2648,14 +3342,79 @@ export class ProductionMobileRuntime {
           generation: this.runtimeGeneration,
           token: login.privacyStatusToken,
         });
+        if (!(await resumeSignInAfterNetwork())) return;
         if (!signInAttemptIsCurrent() || this.snapshot.phase !== 'PRIVACY_STATUS_ONLY') return;
         await this.refreshPrivacyStatus();
         return;
       }
+      // A SESSION response is an accepted credential-rotation boundary. The
+      // refresh credential must be durably owned before any foreground waiter:
+      // the server may already have invalidated the previous refresh token.
+      loginSession = new AccessSession(
+        null,
+        this.credentialSecretStore,
+        (refreshToken) => this.requestSessionRefresh(
+          refreshToken,
+          () => this.isSessionRefreshLifecycleCurrent(),
+        ),
+        ACTIVE_REFRESH_TOKEN_KEY,
+        this.credentialPublicationCoordinator,
+      );
+      loginApi = this.dependencies.createApi(loginSession);
+      previousSessionToClose = this.session;
+      previousVaultToClose = this.vault;
+      previousVaultClosed = previousVaultToClose === null;
+      previousSessionClosed = previousSessionToClose === null;
+      loginCredentialCommitStarted = true;
+      // The shared credential coordinator must fence A before B publishes: an
+      // old AccessSession.requireSignIn() itself raises a coordinator fence,
+      // so closing A after B would invalidate B's freshly committed owner.
+      // This local fence is synchronous and network-free; the accepted B
+      // credential is still durably committed before any API continuation.
+      identityTransitionGeneration = this.fenceWriteRuntime();
+      signInRuntimeGeneration = identityTransitionGeneration;
+      identityTransitionStarted = true;
+      this.unbindAuthoritySession();
+      if (previousSessionToClose) {
+        previousSessionToClose.requireSignIn();
+        previousSessionClosed = true;
+      }
+      if (previousVaultToClose) {
+        this.pendingVaultLock = previousVaultToClose;
+        if (this.vault === previousVaultToClose) this.vault = null;
+      }
+      this.api = null;
+      this.bootstrap = null;
+      this.session = null;
+      if (!(await this.settleCredentialPublicationFlights())) {
+        throw new Error('MOBILE_ACTIVE_REFRESH_CREDENTIAL_QUIESCENCE_TIMEOUT');
+      }
+      if (!signInAttemptOwnsLifecycle()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      await this.publishSessionLogin(loginSession, login, signInAttemptOwnsLifecycle);
+      loginCredentialCommitted = true;
+      if (!signInAttemptOwnsLifecycle()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (!loginSession || !loginApi) throw new Error('MOBILE_LOGIN_SESSION_UNAVAILABLE');
+      const session = loginSession;
+      const api = loginApi;
+      // Expose only the newly authenticated in-memory owner after its exact
+      // durable publication. AppState can now pause the post-login pipeline
+      // without losing the credential/session pairing.
+      this.session = session;
+
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInAttemptIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (!signInDispatchIsCurrent()) {
+        if (!(await resumeSignInAfterNetwork())) return;
+        if (!signInDispatchIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
       const me = await this.dependencies.authGateway.me(login.accessToken);
-      if (!signInAttemptIsCurrent()) return;
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInDispatchIsCurrent()) {
+        if (!(await resumeSignInAfterNetwork())) return;
+        if (!signInDispatchIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
       const bootstrap = await this.dependencies.authGateway.bootstrap(login.accessToken);
-      if (!signInAttemptIsCurrent()) return;
+      if (!(await resumeSignInAfterNetwork())) return;
       assertMeBootstrapCoherent(me, bootstrap);
       if (!sameAccountAccess(login.accountAccess, me.accountAccess)
         || !sameAccountAccess(login.accountAccess, bootstrap.accountAccess)
@@ -2663,42 +3422,21 @@ export class ProductionMobileRuntime {
         || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
         throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
       }
-      const session = new AccessSession(
-        null,
-        this.credentialSecretStore,
-        (refreshToken) => this.requestSessionRefresh(refreshToken),
-        ACTIVE_REFRESH_TOKEN_KEY,
-        this.credentialPublicationCoordinator,
-      );
-      const api = this.dependencies.createApi(session);
-      const previousVault = this.vault;
-      const previousSession = this.session;
-      previousVaultToClose = previousVault;
-      previousVaultClosed = previousVault === null;
-      previousSessionClosed = previousSession === null;
-      const generation = this.fenceWriteRuntime();
-      signInRuntimeGeneration = generation;
-      // The write fence has invalidated the previous authority. Do not let a
-      // later durable journal failure restore the old FULL snapshot.
-      identityTransitionStarted = true;
-      this.unbindAuthoritySession();
-      if (previousSession) {
-        previousSession.requireSignIn();
-        previousSessionClosed = true;
-      }
-      if (previousVault) {
-        this.pendingVaultLock = previousVault;
-      }
-      this.biometricVault.clearBinding();
-      this.loginInstallationId = installationId;
-      this.loginDeviceId = login.deviceId;
       // Fence the previous identity durably before creating any durable state
       // for the next one. A crash can therefore never leave B's signing
       // journal without A's offline deny barrier.
       await this.persistOfflineDeny('IDENTITY_TRANSITION', existingLocator);
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInDispatchIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      this.biometricVault.clearBinding();
+      this.loginInstallationId = installationId;
+      this.loginDeviceId = login.deviceId;
+      identityDenyCommitted = true;
       const quiesced = await this.quiesceLogoutFlights();
       if (!quiesced) throw new Error('MOBILE_IDENTITY_TRANSITION_QUIESCENCE_TIMEOUT');
       previousFlightsQuiesced = true;
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInDispatchIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       this.vault = null;
       this.authorization = null;
       this.syncEngine = null;
@@ -2706,14 +3444,16 @@ export class ProductionMobileRuntime {
       this.signer?.destroy();
       this.signer = null;
       this.clearEvidenceRetryTimers();
-      if (previousVault) {
-        try { await previousVault.lock(); } catch (cause) {
-          this.pendingVaultLock = previousVault;
+      if (previousVaultToClose) {
+        try { await this.closeVaultSession(previousVaultToClose); } catch (cause) {
+          this.pendingVaultLock = previousVaultToClose;
           throw new Error('MOBILE_IDENTITY_TRANSITION_VAULT_LOCK_FAILED', { cause });
         }
-        if (this.pendingVaultLock === previousVault) this.pendingVaultLock = null;
+        if (this.pendingVaultLock === previousVaultToClose) this.pendingVaultLock = null;
         previousVaultClosed = true;
       }
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInDispatchIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       this.biometricVault.bindSigningAdoptionScope({
         kind: 'PASSWORD_SESSION',
         companyId: bootstrap.principal.companyId,
@@ -2721,10 +3461,13 @@ export class ProductionMobileRuntime {
         installationId,
         deviceId: login.deviceId,
         signInAttempt,
-        runtimeGeneration: generation,
+        runtimeGeneration: identityTransitionGeneration,
       });
       const durableJournal = await this.biometricVault.readSigningAdoptionJournal();
-      if (!signInAttemptIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInAttemptIsCurrent() || !signInDispatchIsCurrent()) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
       let signingJournal: SigningAdoptionJournalRecord | null = null;
       if (enrollmentChallenge === null) {
         throw new Error('SIGNING_ENROLLMENT_CHALLENGE_MISSING');
@@ -2748,6 +3491,7 @@ export class ProductionMobileRuntime {
           record: durableJournal,
         });
       } else if (enrollmentChallenge.state === 'STAGED') {
+        if (!signInDispatchIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
         signingJournal = await this.biometricVault.createSigningAdoptionJournal({
           workspace: input.workspace,
           identifier: input.identifier,
@@ -2757,7 +3501,11 @@ export class ProductionMobileRuntime {
           publicKeySpkiBase64Url: enrollmentChallenge.publicKeySpkiBase64Url,
         });
       }
-      if (!signInAttemptIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      if (!(await resumeSignInAfterNetwork())) return;
+      if (!signInAttemptIsCurrent() || !signInDispatchIsCurrent()) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      if (!(await resumeSignInAfterNetwork())) return;
       if (signingJournal && this.dependencies.authGateway instanceof MobilePublicAuthGateway) {
         const freshPasswordScopeProof = this.biometricVault.issueFreshPasswordScopeProof({
           passwordAuthenticatedSessionResult: login,
@@ -2766,7 +3514,7 @@ export class ProductionMobileRuntime {
           installationId,
           deviceId: login.deviceId,
           signInAttempt,
-          runtimeGeneration: generation,
+          runtimeGeneration: identityTransitionGeneration,
           isCurrent: () => signInAttemptIsCurrent(),
         });
         this.pendingSigningEnrollmentIdentity = Object.freeze({
@@ -2782,13 +3530,11 @@ export class ProductionMobileRuntime {
           journal: signingJournal,
           freshPasswordScopeProof,
           signInAttempt,
-          runtimeGeneration: generation,
+          runtimeGeneration: identityTransitionGeneration,
         });
       }
       if (!this.pendingSigningEnrollmentIdentity) this.biometricVault.clearBinding();
-      // Durable signing state is established and read back before publishing
-      // the authenticated session to the rest of the runtime.
-      await this.publishSessionLogin(session, login, signInAttemptIsCurrent);
+      if (!(await resumeSignInAfterNetwork())) return;
       if (!signInAttemptIsCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       this.passwordSessionMayClearOfflineDeny = true;
       this.session = session;
@@ -2830,6 +3576,50 @@ export class ProductionMobileRuntime {
       enrollmentChallenge?.challengeKey.destroy();
       this.clearPendingSigningEnrollmentIdentity(signInAttempt);
       if (!signInAttemptOwnsLifecycle()) return;
+      if (loginCredentialCommitStarted && !identityTransitionStarted) {
+        // A failed login publication has already crossed the server's
+        // credential boundary. Do not restore the old in-memory authority;
+        // fence and detach it before reporting the failure.
+        identityTransitionGeneration = this.fenceWriteRuntime();
+        signInRuntimeGeneration = identityTransitionGeneration;
+        identityTransitionStarted = true;
+        this.unbindAuthoritySession();
+        if (previousSessionToClose) {
+          previousSessionToClose.requireSignIn();
+          previousSessionClosed = true;
+        }
+        if (previousVaultToClose && this.vault === previousVaultToClose) {
+          this.vault = null;
+          this.pendingVaultLock = previousVaultToClose;
+        }
+        this.session = null;
+        this.api = null;
+        this.bootstrap = null;
+        try {
+          await this.persistOfflineDeny('IDENTITY_TRANSITION', existingLocator);
+        } catch {
+          try { await this.removeRefreshCredentialIfCurrent(() => true); } catch { /* Fail closed below. */ }
+        }
+      }
+      if (loginCredentialCommitStarted && !identityDenyCommitted) {
+        try {
+          await this.persistOfflineDeny('IDENTITY_TRANSITION', existingLocator);
+          identityDenyCommitted = true;
+        } catch {
+          try { await this.removeRefreshCredentialIfCurrent(() => true); } catch { /* Fail closed below. */ }
+        }
+      }
+      const lifecycleStale = !this.foreground
+        || signInLifecycleGeneration !== this.startupLifecycleGeneration;
+      // Only a pre-login attempt may restore the snapshot it interrupted.
+      // Once non-session cleanup or the identity transition has fenced the
+      // old authority, restoring a prior READY snapshot would resurrect a
+      // closed/invalid session while that cleanup error is unwinding.
+      if (lifecycleStale && !nonSessionCleanupStarted && !identityTransitionStarted
+        && !loginCredentialCommitStarted && !loginCredentialCommitted) {
+        cancelPreDispatchSignIn();
+        return;
+      }
       const reportedError = error;
       if (nonSessionCleanupStarted) {
         this.publish({
@@ -2839,7 +3629,7 @@ export class ProductionMobileRuntime {
           writeAuthority: 'FROZEN',
           errorCode: errorCode(reportedError),
         });
-      } else if (!identityTransitionStarted) {
+      } else if (!identityTransitionStarted && !loginCredentialCommitStarted && !loginCredentialCommitted) {
         this.biometricVault.clearBinding();
         this.loginInstallationId = previousLoginInstallationId;
         this.loginDeviceId = previousLoginDeviceId;
@@ -2855,8 +3645,11 @@ export class ProductionMobileRuntime {
         this.biometricVault?.clearBinding();
         this.unbindAuthoritySession();
         if (!previousSessionClosed) {
-          this.session?.requireSignIn();
+          previousSessionToClose?.requireSignIn();
           previousSessionClosed = true;
+        }
+        if (loginCredentialCommitted && loginSession) {
+          try { loginSession.requireSignIn(); } catch { /* The detached session is cleared below. */ }
         }
         this.session = null;
         this.api = null;
@@ -2867,12 +3660,19 @@ export class ProductionMobileRuntime {
         this.stopSyncProgress();
         this.signer?.destroy();
         this.signer = null;
-        if (previousVaultToClose && !previousVaultClosed && previousFlightsQuiesced) {
-          try {
-            await previousVaultToClose.lock();
-            if (this.pendingVaultLock === previousVaultToClose) this.pendingVaultLock = null;
-            previousVaultClosed = true;
-          } catch {
+        if (previousVaultToClose && !previousVaultClosed) {
+          if (!previousFlightsQuiesced && !this.hasPendingLogoutFlights()) {
+            previousFlightsQuiesced = await this.quiesceLogoutFlights();
+          }
+          if (previousFlightsQuiesced) {
+            try {
+              await this.closeVaultSession(previousVaultToClose);
+              if (this.pendingVaultLock === previousVaultToClose) this.pendingVaultLock = null;
+              previousVaultClosed = true;
+            } catch {
+              this.pendingVaultLock = previousVaultToClose;
+            }
+          } else {
             this.pendingVaultLock = previousVaultToClose;
           }
         }
@@ -2890,20 +3690,30 @@ export class ProductionMobileRuntime {
         });
       }
     }
+    } finally {
+      if (this.pendingSessionLogin === pendingSessionLogin) this.pendingSessionLogin = null;
+      this.signInInProgress = false;
+    }
   }
 
-  private async loadAuthoritativeSession(expectedGeneration = this.runtimeGeneration): Promise<void> {
+  private async loadAuthoritativeSession(
+    expectedGeneration = this.runtimeGeneration,
+    lifecycleGuard?: () => boolean,
+  ): Promise<void> {
     if (!this.session) throw new Error('SIGN_IN_REQUIRED');
     const session = this.session;
     const vault = this.vault;
     const api = this.dependencies.createApi(session);
     const me = await api.me();
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
     const bootstrap = await api.bootstrap();
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
     assertMeBootstrapCoherent(me, bootstrap);
     assertSessionAuthorityCoherent(session, me, bootstrap);
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      || (lifecycleGuard && !lifecycleGuard())) return;
     this.api = api;
     this.bootstrap = bootstrap;
     this.authorityBootstrapRefreshRequired = false;
@@ -2945,11 +3755,16 @@ export class ProductionMobileRuntime {
     };
   }
 
-  private async resolveActiveFacility(expectedGeneration = this.runtimeGeneration): Promise<boolean> {
+  private async resolveActiveFacility(
+    expectedGeneration = this.runtimeGeneration,
+    lifecycleGuard?: () => boolean,
+  ): Promise<boolean> {
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
-    if (!vault || !bootstrap || !this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      && (lifecycleGuard?.() ?? true);
+    if (!vault || !bootstrap || !isCurrent()) return false;
     const principal = bootstrap.principal;
     const resolution = await resolveFacilitySelection({
       database: vault.database,
@@ -2960,8 +3775,9 @@ export class ProductionMobileRuntime {
       availableFacilityIds: bootstrap.facilities.map(({ id }) => id),
       now: () => new Date(this.wallNow()).toISOString(),
     });
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+    if (!isCurrent()) return false;
     if (resolution.status === 'UNAVAILABLE') {
+      if (!isCurrent()) return false;
       this.clearDraftOrigins();
       this.authorization = null;
       this.syncEngine = null;
@@ -2984,6 +3800,7 @@ export class ProductionMobileRuntime {
       return false;
     }
     if (resolution.status === 'REQUIRED') {
+      if (!isCurrent()) return false;
       this.clearDraftOrigins();
       this.authorization = null;
       this.syncEngine = null;
@@ -3009,6 +3826,7 @@ export class ProductionMobileRuntime {
     const facility = bootstrap.facilities.find((entry) => entry.id === resolution.facilityId
       && principal.assignedFacilityIds.includes(entry.id));
     if (!facility) throw new Error('MOBILE_FACILITY_SELECTION_AUTHORITY_STALE');
+    if (!isCurrent()) return false;
     this.publish({
       activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest },
       facilitySelection: {
@@ -3256,15 +4074,52 @@ export class ProductionMobileRuntime {
     expectedGeneration: number,
     vault: PrincipalVaultSession,
     session: MemoryAccessSession | null,
+    lifecycleGuard?: () => boolean,
   ): MobileSyncEngine | null {
-    if (!this.api) return null;
+    const api = this.api;
+    if (!api) return null;
+    // Engines created by facility switching or rollback do not have a caller
+    // supplied online-flight guard, but they still outlive arbitrary native
+    // SQLite awaits. Capture their lifecycle epoch at creation so a late
+    // drain cannot dispatch submit/poll after AppState backgrounding. The
+    // normal online/unlock paths provide a stricter operation guard below.
+    const engineLifecycleGeneration = this.startupLifecycleGeneration;
+    const engineLifecycleGuard = lifecycleGuard ?? (() => this.foreground
+      && this.startupLifecycleGeneration === engineLifecycleGeneration);
+    const isCurrent = () => this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      && engineLifecycleGuard();
+    // MobileSyncEngine can spend an arbitrary amount of time in SQLite before
+    // it dispatches a queued or accepted batch. Keep the engine implementation
+    // unchanged, but give it an API facade that re-checks the exact runtime
+    // owner immediately before either network dispatch. A background event
+    // must therefore turn a late drain into a stale local operation rather
+    // than allowing submit/poll to escape the online lifecycle fence.
+    const guardedApi = (() => {
+      const facade = Object.create(api) as MobileApiClient;
+      facade.submitBatchWire = (wireBatchJson, signal) => {
+        if (!isCurrent()) return Promise.reject(new Error('MOBILE_RUNTIME_GENERATION_STALE'));
+        return api.submitBatchWire(wireBatchJson, signal);
+      };
+      facade.pollBatch = (batchId, signal, expectedProtocolVersion) => {
+        if (!isCurrent()) return Promise.reject(new Error('MOBILE_RUNTIME_GENERATION_STALE'));
+        return api.pollBatch(batchId, signal, expectedProtocolVersion);
+      };
+      facade.changes = (facilityId, cursor, limit = 100, signal) => {
+        if (!isCurrent()) return Promise.reject(new Error('MOBILE_RUNTIME_GENERATION_STALE'));
+        return api.changes(facilityId, cursor, limit, signal).then((page) => {
+          if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+          return page;
+        });
+      };
+      return facade;
+    })();
     return new MobileSyncEngine(
       vault.database,
-      this.api,
+      guardedApi,
       async (batch) => {
         const currentBootstrap = this.bootstrap;
         const currentVault = this.vault;
-        if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+        if (!isCurrent()
           || !currentBootstrap || !currentVault
           || batch.companyId !== currentBootstrap.principal.companyId
           || batch.principalId !== currentBootstrap.principal.principalId
@@ -3272,7 +4127,7 @@ export class ProductionMobileRuntime {
           || !currentBootstrap.principal.assignedFacilityIds.includes(batch.facilityId)) {
           throw new Error('OFFLINE_AUTHORIZATION_SCOPE_MISMATCH');
         }
-        return loadOfflineAuthorizationContext({
+        const authorization = await loadOfflineAuthorizationContext({
           database: currentVault.database,
           companyId: batch.companyId,
           principalId: batch.principalId,
@@ -3283,6 +4138,8 @@ export class ProductionMobileRuntime {
           monotonicNow: this.monotonicNow,
           wallNow: this.wallNow,
         });
+        if (!isCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        return authorization;
       },
       this.wallNow,
     );
@@ -3484,6 +4341,7 @@ export class ProductionMobileRuntime {
   }
 
   unlock(prompt: BiometricPromptCopy | null = null): Promise<PrincipalVaultSession> {
+    if (!this.foreground) return Promise.reject(new Error('MOBILE_VAULT_UNLOCK_FORBIDDEN'));
     if (!this.evidencePlaintextCleanupConfirmed) return Promise.reject(new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED'));
     if (this.refreshTerminalLatched && !this.passwordSessionMayClearOfflineDeny) {
       return Promise.reject(new Error('REAUTHENTICATION_REQUIRED'));
@@ -3539,7 +4397,13 @@ export class ProductionMobileRuntime {
     try {
       return await this.unlockActiveVault(prompt, unlockGeneration, unlockSession, exclusion);
     } catch (error) {
-      try { await this.refreshBiometricState(); } catch { /* The bounded unlock code remains authoritative. */ }
+      if (this.foreground) {
+        try {
+          await this.refreshBiometricState(
+            () => unlockGeneration === this.runtimeGeneration && !this.logoutFenced && this.foreground,
+          );
+        } catch { /* The bounded unlock code remains authoritative. */ }
+      }
       const code = vaultUnlockErrorCode(error);
       const requiresPasswordReauthentication = code === 'REAUTHENTICATION_REQUIRED';
       if (unlockGeneration === this.runtimeGeneration && !this.logoutFenced) {
@@ -3551,7 +4415,7 @@ export class ProductionMobileRuntime {
           errorCode: code,
         });
       } else if (!this.logoutFenced && unlockSession && this.session === unlockSession
-        && unlockSession.currentState() === 'AUTHENTICATED' && !this.vault) {
+        && unlockSession.currentState() === 'AUTHENTICATED' && !this.vault && this.foreground) {
         const accountAccess = unlockSession.currentAccountAccess();
         const accountAccessRevision = unlockSession.currentAccountAccessRevision();
         if (!this.sessionAuthorityMatchesBootstrap(unlockSession)) {
@@ -3589,10 +4453,22 @@ export class ProductionMobileRuntime {
     let openedVaultCommitted = false;
     let selectedSlot: string | null = null;
     let signingAdoptionProofAttempted = false;
+    const isUnlockRuntimeCurrent = (): boolean => generation === this.runtimeGeneration
+      && !this.logoutFenced
+      && this.foreground
+      && session === this.session;
     const assertUnlockCurrent = async (): Promise<void> => {
-      if (generation === this.runtimeGeneration && !this.logoutFenced && session === this.session && this.vault === null) return;
+      if (isUnlockRuntimeCurrent() && (this.vault === null || this.vault === openedVault)) return;
       if (openedVault) {
         const staleVault = openedVault;
+        if (this.vault === staleVault) {
+          this.vault = null;
+          this.authorization = null;
+          this.syncEngine = null;
+          this.stopSyncProgress();
+          this.signer?.destroy();
+          this.signer = null;
+        }
         try {
           await this.closeVaultSession(staleVault);
           if (this.pendingVaultLock === staleVault) this.pendingVaultLock = null;
@@ -3672,6 +4548,7 @@ export class ProductionMobileRuntime {
           installationId,
         });
         const durableJournal = await this.biometricVault.readSigningAdoptionJournal();
+        await assertUnlockCurrent();
         this.biometricVault.clearBinding();
         if (durableJournal !== null) {
           await this.failClosedForSigningReauthentication(slot);
@@ -3681,7 +4558,8 @@ export class ProductionMobileRuntime {
       if (!expectedScope) {
         if (!slot.slot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
         selectedSlot = slot.slot;
-        await this.bindBiometricSlot({ slot: slot.slot, prompt });
+        await this.bindBiometricSlot({ slot: slot.slot, prompt, isCurrent: isUnlockRuntimeCurrent });
+        await assertUnlockCurrent();
         openedVault = await this.dependencies.openVault({
           slot: slot.slot,
           secretStore: this.secrets,
@@ -3692,7 +4570,13 @@ export class ProductionMobileRuntime {
         const candidateSlots = journalBoundSlot === null ? slot.slots : [journalBoundSlot];
         for (const candidate of candidateSlots) {
           try {
-            await this.bindBiometricSlot({ slot: candidate, scope: expectedScope, prompt });
+            await this.bindBiometricSlot({
+              slot: candidate,
+              scope: expectedScope,
+              prompt,
+              isCurrent: isUnlockRuntimeCurrent,
+            });
+            await assertUnlockCurrent();
             openedVault = await this.dependencies.openVault({
               slot: candidate,
               expectedScope,
@@ -3724,7 +4608,13 @@ export class ProductionMobileRuntime {
           slot = reserveVaultSlot(slot, created);
           await persistActiveVaultSlot(this.secrets, slot);
           await assertUnlockCurrent();
-          await this.bindBiometricSlot({ slot: created, scope: expectedScope, prompt });
+          await this.bindBiometricSlot({
+            slot: created,
+            scope: expectedScope,
+            prompt,
+            isCurrent: isUnlockRuntimeCurrent,
+          });
+          await assertUnlockCurrent();
           openedVault = await this.dependencies.openVault({
             slot: created,
             expectedScope,
@@ -3741,6 +4631,7 @@ export class ProductionMobileRuntime {
         slot: selectedSlot,
         scope: vault.scope,
         prompt,
+        isCurrent: isUnlockRuntimeCurrent,
         ...(signingBinding ? { signingBinding } : {}),
       });
       await assertUnlockCurrent();
@@ -3801,7 +4692,9 @@ export class ProductionMobileRuntime {
       }
       if (this.passwordFallbackAllowed(vault.scope)) {
         await this.biometricVault?.migrateLegacyAliases();
-        await this.refreshBiometricState();
+        await assertUnlockCurrent();
+        await this.refreshBiometricState(isUnlockRuntimeCurrent);
+        await assertUnlockCurrent();
       }
       await assertUnlockCurrent();
       let resolvedBootstrap = this.bootstrap;
@@ -3871,7 +4764,7 @@ export class ProductionMobileRuntime {
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
-      const facilitySelected = await this.resolveActiveFacility(generation);
+      const facilitySelected = await this.resolveActiveFacility(generation, isUnlockRuntimeCurrent);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
@@ -3880,12 +4773,12 @@ export class ProductionMobileRuntime {
         openedVault = null;
         return vault;
       }
-      await this.configureUnlockedRuntime(generation);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
+      await this.configureUnlockedRuntime(generation, isUnlockRuntimeCurrent);
+      if (!isUnlockRuntimeCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       if (this.snapshot.online) await this.resumeOnline();
-      else await this.hydrateWork(false);
+      else await this.hydrateWork(false, false, isUnlockRuntimeCurrent);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
@@ -3931,7 +4824,10 @@ export class ProductionMobileRuntime {
     }
     if (!this.snapshot.online) throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
     try {
-      await this.loadAuthoritativeSession(generation);
+      await this.loadAuthoritativeSession(
+        generation,
+        () => this.foreground && this.isRuntimeGenerationCurrent(generation, null, session),
+      );
     } catch (error) {
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
         this.publish({ online: false });
@@ -3939,7 +4835,7 @@ export class ProductionMobileRuntime {
       }
       throw error;
     }
-    if (!this.isRuntimeGenerationCurrent(generation, null, session)) {
+    if (!this.foreground || !this.isRuntimeGenerationCurrent(generation, null, session)) {
       throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     }
     if (!this.sessionAuthorityMatchesBootstrap(session)) {
@@ -3996,19 +4892,25 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private async configureUnlockedRuntime(expectedGeneration = this.runtimeGeneration): Promise<boolean> {
+  private async configureUnlockedRuntime(
+    expectedGeneration = this.runtimeGeneration,
+    lifecycleGuard?: () => boolean,
+  ): Promise<boolean> {
     if (!this.vault || !this.bootstrap || !this.api && this.snapshot.online) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+    const isCurrent = () => this.foreground
+      && this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      && (lifecycleGuard ? lifecycleGuard() : true);
+    if (!isCurrent()) return false;
     const principal = bootstrap.principal;
     if (this.vault.scope.companyId !== principal.companyId || this.vault.scope.principalId !== principal.principalId) {
       throw new Error('VAULT_SCOPE_MISMATCH');
     }
     if (bootstrap.killSwitches.mobileAccessDisabled) {
       await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, 'MOBILE_ACCESS_DISABLED');
-      if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+      if (!isCurrent()) return false;
       this.publish({
         phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null,
         errorCode: 'MOBILE_ACCESS_DISABLED',
@@ -4043,9 +4945,12 @@ export class ProductionMobileRuntime {
       return false;
     }
     const deviceId = this.loginDeviceId ?? bootstrap.leases[0]?.lease.deviceId;
+    let authorizationLoadAttempted = false;
+    let stagedAuthorization: MobileOfflineAuthorizationContext | null = null;
     if (facility && deviceId) {
+      authorizationLoadAttempted = true;
       try {
-        this.authorization = await loadOfflineAuthorizationContext({
+        stagedAuthorization = await loadOfflineAuthorizationContext({
           database: vault.database,
           companyId: principal.companyId,
           principalId: principal.principalId,
@@ -4056,10 +4961,17 @@ export class ProductionMobileRuntime {
           wallNow: this.wallNow,
         });
       } catch {
-        this.authorization = null;
+        stagedAuthorization = null;
       }
     }
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return false;
+    if (!isCurrent()) return false;
+    if (authorizationLoadAttempted) {
+      // Keep the awaited lease local until the exact foreground/lifecycle
+      // owner is still current. Generation alone does not fence an online
+      // flight across a background transition.
+      if (!isCurrent()) return false;
+      this.authorization = stagedAuthorization;
+    }
     if (!this.authorization) {
       this.publish({
         writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null,
@@ -4069,7 +4981,7 @@ export class ProductionMobileRuntime {
     }
     this.loginDeviceId ??= this.authorization.deviceId;
     if (!this.activateDeviceLeaseLifecycle(expectedGeneration)) {
-      if (this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+      if (isCurrent()) {
         this.publish({ writeAuthority: 'FROZEN' });
       }
       return false;
@@ -4080,21 +4992,22 @@ export class ProductionMobileRuntime {
       secretStore: this.secrets,
       allowCreate: false,
     });
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+    if (!isCurrent()) {
       loadedSigner.destroy();
       return false;
     }
     this.signer?.destroy();
     this.signer = loadedSigner;
     if (this.api && this.authorization) {
-      this.syncEngine = this.createSyncEngine(expectedGeneration, vault, session);
-      if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+      this.syncEngine = this.createSyncEngine(expectedGeneration, vault, session, lifecycleGuard);
+      if (!isCurrent()) {
         this.syncEngine = null;
         this.signer?.destroy();
         this.signer = null;
         return false;
       }
     }
+    if (!isCurrent()) return false;
     if (this.authorityRefreshRequired) {
       this.publish({ writeAuthority: 'VERIFYING', errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED' });
       return true;
@@ -4244,7 +5157,8 @@ export class ProductionMobileRuntime {
       deviceListState: 'IDLE',
       deviceActionDeviceId: null,
     });
-    if (online && this.vault && this.foreground && !this.logoutFenced && !this.refreshTerminalLatched) {
+    if (online && !this.signInInProgress && this.vault && this.foreground
+      && !this.logoutFenced && !this.refreshTerminalLatched) {
       this.activateDeviceLeaseLifecycle();
       void this.resumeOnline();
     }
@@ -4258,11 +5172,22 @@ export class ProductionMobileRuntime {
     if (this.foreground === foreground) return;
     this.foreground = foreground;
     if (!foreground) {
+      this.startupLifecycleGeneration += 1;
+      this.invalidatePendingUnlockForBackground();
+      const pendingDeletionVault = this.pendingVaultLock;
+      if (pendingDeletionVault) {
+        // A deletion-recovery vault can be staged locally while its durable
+        // arm/open flight is still settling. Fence and begin closing that
+        // exact handle immediately; the tracked recovery flight keeps its
+        // ownership until the close succeeds or is retried.
+        void this.closeVaultSessionRetaining(pendingDeletionVault);
+      }
       this.stopSyncProgress();
       this.deviceLeaseManager.disarm();
       if (!this.biometricSettingsFlight) this.biometricVault?.clearBinding();
       return;
     }
+    this.releaseForegroundWaiters();
     if (this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
       && this.privacyStatusToken && this.privacyStatusDeadline) {
       if (this.isPrivacyStatusExpired(this.privacyStatusDeadline)) {
@@ -4276,6 +5201,10 @@ export class ProductionMobileRuntime {
       }
       return;
     }
+    // A password login owns the runtime transition after its server response.
+    // Do not let the AppState resume hook start a competing online flight while
+    // that transition is waiting to re-enter its foreground epoch.
+    if (this.signInInProgress) return;
     if (this.vault && !this.logoutFenced && !this.refreshTerminalLatched) {
       this.activateDeviceLeaseLifecycle();
     }
@@ -4285,16 +5214,56 @@ export class ProductionMobileRuntime {
     }
   }
 
+  private invalidatePendingUnlockForBackground(): void {
+    if (!this.unlockFlight) return;
+    const openedVault = this.vault;
+    this.fenceWriteRuntime(false);
+    if (openedVault && this.vault === openedVault) {
+      this.vault = null;
+      this.pendingVaultLock = openedVault;
+      void this.closeVaultSession(openedVault).then(
+        () => {
+          if (this.pendingVaultLock === openedVault) this.pendingVaultLock = null;
+        },
+        () => {
+          this.pendingVaultLock = openedVault;
+        },
+      );
+    }
+    this.publish({
+      phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+      workItems: [],
+      selectedWorkLocalId: null,
+      workSelectionRevision: null,
+      cachedWork: null,
+      draft: null,
+      writeAuthority: this.authorityRefreshRequired
+        ? 'VERIFYING'
+        : this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+      leaseExpiresAt: null,
+      errorCode: this.authorityRefreshRequired ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED' : null,
+    });
+  }
+
   private settlePublicOnlineFlight(
     active: Promise<void>,
     retryDeferredAuthorityRefresh: boolean,
   ): Promise<void> {
+    const activeLifecycleGeneration = this.onlineLifecycleGeneration;
     return active.then(async () => {
       const terminal = this.terminalRefreshFlight;
       if (terminal && this.terminalRefreshConcurrentOnlineFlight === active) {
         // The registered online flight has settled, so a terminal flight that
         // was draining it can now finish without creating a circular wait.
         await terminal;
+        return;
+      }
+      if (retryDeferredAuthorityRefresh
+        && activeLifecycleGeneration !== null
+        && activeLifecycleGeneration !== this.startupLifecycleGeneration
+        && this.foreground) {
+        await this.resumeOnline();
         return;
       }
       if (!retryDeferredAuthorityRefresh) return;
@@ -4326,10 +5295,19 @@ export class ProductionMobileRuntime {
       const active = this.onlineFlight;
       return this.settlePublicOnlineFlight(active, true);
     }
-    const active = this.executeOnline().finally(() => {
-      if (this.onlineFlight === active) this.onlineFlight = null;
+    const lifecycleGeneration = this.startupLifecycleGeneration;
+    // Publish the epoch before executeOnline can synchronously reach an
+    // AccessSession refresh callback. This makes the callback's lifecycle
+    // guard authoritative even during the first microtask of the flight.
+    this.onlineLifecycleGeneration = lifecycleGeneration;
+    const active = this.executeOnline(lifecycleGeneration).finally(() => {
+      if (this.onlineFlight === active) {
+        this.onlineFlight = null;
+        this.onlineLifecycleGeneration = null;
+      }
     });
     this.onlineFlight = active;
+    this.onlineLifecycleGeneration = lifecycleGeneration;
     return this.settlePublicOnlineFlight(active, false);
   }
 
@@ -4371,18 +5349,25 @@ export class ProductionMobileRuntime {
     return tracked;
   }
 
-  private async refreshActiveDeviceLease(expectedGeneration: number): Promise<boolean> {
+  private async refreshActiveDeviceLease(
+    expectedGeneration: number,
+    lifecycleGuard?: () => boolean,
+  ): Promise<boolean> {
     const api = this.api;
     const bootstrap = this.bootstrap;
     const vault = this.vault;
     const session = this.session;
     const facilityId = this.snapshot.activeFacility?.id;
     const deviceId = this.loginDeviceId;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      && (lifecycleGuard?.() ?? true)
+      && this.bootstrap === bootstrap
+      && this.snapshot.activeFacility?.id === facilityId;
     if (!api || typeof api.refreshLease !== 'function' || !bootstrap || !vault || !facilityId || !deviceId
       || bootstrap.accountAccess.mode !== 'FULL') return false;
+    if (!isCurrent()) return false;
     const response = await api.refreshLease(facilityId);
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
-      || this.bootstrap !== bootstrap || this.snapshot.activeFacility?.id !== facilityId) return false;
+    if (!isCurrent()) return false;
     if (response.lease.companyId !== bootstrap.principal.companyId
       || response.lease.principalId !== bootstrap.principal.principalId
       || response.lease.authzVersion !== bootstrap.principal.authzVersion
@@ -4405,13 +5390,16 @@ export class ProductionMobileRuntime {
     return true;
   }
 
-  private async executeOnline(): Promise<void> {
+  private async executeOnline(lifecycleGeneration = this.startupLifecycleGeneration): Promise<void> {
     if (this.logoutFenced || this.refreshTerminalLatched
       || !this.vault || !this.session || !this.dependencies.authGateway
       || !this.foreground || !this.snapshot.online) return;
     const vault = this.vault;
     const session = this.session;
     const generation = this.runtimeGeneration;
+    const isOnlineCurrent = () => this.foreground
+      && lifecycleGeneration === this.startupLifecycleGeneration
+      && this.isRuntimeGenerationCurrent(generation, vault, session);
     const authorityRefresh = this.authorityRefreshRequired;
     this.authorityRefreshAttempt = authorityRefresh
       ? Object.freeze({ epoch: authorityRefresh.epoch, runtimeGeneration: generation })
@@ -4420,21 +5408,24 @@ export class ProductionMobileRuntime {
       if (!session.currentAccessToken()) {
         await session.refresh();
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
-      await this.loadAuthoritativeSession(generation);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (!isOnlineCurrent()) return;
+      await this.loadAuthoritativeSession(
+        generation,
+        isOnlineCurrent,
+      );
+      if (!isOnlineCurrent()) return;
       if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
       await persistBootstrapCache({
         database: vault.database,
         bootstrap: this.bootstrap,
         receivedMonotonicMs: this.monotonicNow(),
       });
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
-      const facilitySelected = await this.resolveActiveFacility(generation);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (!isOnlineCurrent()) return;
+      const facilitySelected = await this.resolveActiveFacility(generation, isOnlineCurrent);
+      if (!isOnlineCurrent()) return;
       if (!facilitySelected) return;
-      const leaseRefreshed = await this.refreshActiveDeviceLease(generation);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      const leaseRefreshed = await this.refreshActiveDeviceLease(generation, isOnlineCurrent);
+      if (!isOnlineCurrent()) return;
       if (leaseRefreshed) {
         if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
         await persistBootstrapCache({
@@ -4442,10 +5433,10 @@ export class ProductionMobileRuntime {
           bootstrap: this.bootstrap,
           receivedMonotonicMs: this.monotonicNow(),
         });
-        if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+        if (!isOnlineCurrent()) return;
       }
-      const fullAuthorityInstalled = await this.configureUnlockedRuntime(generation);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      const fullAuthorityInstalled = await this.configureUnlockedRuntime(generation, isOnlineCurrent);
+      if (!isOnlineCurrent()) return;
       if (authorityRefresh) {
         if (!fullAuthorityInstalled || this.authorityRefreshRequired !== authorityRefresh) return;
         this.authorityRefreshRequired = null;
@@ -4460,28 +5451,27 @@ export class ProductionMobileRuntime {
       if (this.api) {
         const puller = new AssignedWorkPuller(vault.database, this.api);
         for (const facility of this.bootstrap.facilities) {
-          if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+          if (!isOnlineCurrent()) return;
           const result = await puller.pull({
             companyId: principal.companyId,
             principalId: principal.principalId,
             facilityId: facility.id,
             authzVersion: principal.authzVersion,
-            isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
-              && this.foreground,
+            isRuntimeCurrent: isOnlineCurrent,
           });
           projected += result.cached;
           unavailable += result.unavailable;
         }
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
-      await this.hydrateWork(true, unavailable > 0 && projected === 0);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
-      await this.resumePendingEvidence();
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (!isOnlineCurrent()) return;
+      await this.hydrateWork(true, unavailable > 0 && projected === 0, isOnlineCurrent);
+      if (!isOnlineCurrent()) return;
+      await this.resumePendingEvidence(isOnlineCurrent);
+      if (!isOnlineCurrent()) return;
       await this.syncEngine?.drainReady();
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
-      await this.refreshDraftReceipt();
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      if (!isOnlineCurrent()) return;
+      await this.refreshDraftReceipt(isOnlineCurrent);
+      if (!isOnlineCurrent()) return;
       this.publish({ lastSuccessfulSync: new Date(this.wallNow()).toISOString() });
       this.scheduleSyncProgress();
     } catch (error) {
@@ -4496,10 +5486,10 @@ export class ProductionMobileRuntime {
         await this.enterTerminalRefreshState(undefined, 'TERMINAL_REFRESH', 'NO_LEASE', this.onlineFlight ?? undefined);
         return;
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!isOnlineCurrent()) return;
       if (isOrdinaryTransportOutage(error)) {
         this.publish({ online: false });
-        await this.hydrateWork(false);
+        await this.hydrateWork(false, false, isOnlineCurrent);
         return;
       }
       if (error instanceof MobileApiError && error.status === 401) {
@@ -4527,7 +5517,7 @@ export class ProductionMobileRuntime {
           this.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', errorCode: errorCode(cause) });
           return;
         }
-        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+        if (!isOnlineCurrent()) return;
         this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
         return;
       }
@@ -4546,7 +5536,7 @@ export class ProductionMobileRuntime {
             throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
           }
         }
-        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+        if (!isOnlineCurrent()) return;
         this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
         return;
       }
@@ -4554,15 +5544,25 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private async hydrateWork(online: boolean, projectionUnavailable = false): Promise<void> {
+  private async hydrateWork(
+    online: boolean,
+    projectionUnavailable = false,
+    lifecycleGuard?: () => boolean,
+  ): Promise<void> {
     if (!this.vault || !this.bootstrap) return;
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
     const generation = this.runtimeGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && (lifecycleGuard?.() ?? true)
+      && this.bootstrap === bootstrap
+      && this.vault === vault;
+    if (!isCurrent()) return;
     const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id
       && bootstrap.principal.assignedFacilityIds.includes(entry.id));
     if (!facility) {
+      if (!isCurrent()) return;
       const selectionRequired = bootstrap.facilities.length > 0;
       this.publish({
         phase: selectionRequired ? 'FACILITY_SELECTION_REQUIRED' : 'STALE_AUTHORIZATION',
@@ -4582,7 +5582,7 @@ export class ProductionMobileRuntime {
       return;
     }
     const view = await this.loadFacilityView(vault, bootstrap, facility.id, online, projectionUnavailable);
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!isCurrent()) return;
     this.publish(view);
   }
 
@@ -5387,13 +6387,18 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private async resumePendingEvidence(): Promise<void> {
+  private async resumePendingEvidence(lifecycleGuard?: () => boolean): Promise<void> {
     if (this.logoutFenced || !this.vault || !this.api || !this.bootstrap || !this.authorization || !this.signer
       || !this.snapshot.activeFacility) return;
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const generation = this.runtimeGeneration;
     const session = this.session;
+    const lifecycleGeneration = this.startupLifecycleGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.foreground
+      && this.startupLifecycleGeneration === lifecycleGeneration
+      && (lifecycleGuard?.() ?? true);
     const drafts = await loadDurableWorkDrafts({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -5401,19 +6406,23 @@ export class ProductionMobileRuntime {
       authzVersion: bootstrap.principal.authzVersion,
       facilityId: this.snapshot.activeFacility.id,
     });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!isCurrent()) return;
     await Promise.all(drafts
       .filter((draft) => draft.status === 'PENDING_EVIDENCE' && workDraftEvidenceItems(draft).length > 0)
       .map(async (draft) => {
         try {
-          await this.resumePendingEvidenceDraft(draft);
+          await this.resumePendingEvidenceDraft(draft, isCurrent);
         } catch (error) {
+          if (!isCurrent()) return;
           await this.quarantineFailedEvidenceDraft(draft, error);
         }
       }));
   }
 
-  private async resumePendingEvidenceDraft(draft: WorkExecutionDraft): Promise<void> {
+  private async resumePendingEvidenceDraft(
+    draft: WorkExecutionDraft,
+    lifecycleGuard?: () => boolean,
+  ): Promise<void> {
     const evidenceItems = workDraftEvidenceItems(draft);
     if (this.logoutFenced || draft.status !== 'PENDING_EVIDENCE' || evidenceItems.length < 1 || !this.vault || !this.api
       || !this.bootstrap || !this.authorization || !this.signer) return;
@@ -5424,10 +6433,15 @@ export class ProductionMobileRuntime {
     const authorization = this.authorization;
     const signer = this.signer;
     const syncEngine = this.syncEngine;
+    const lifecycleGeneration = this.startupLifecycleGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.foreground
+      && this.startupLifecycleGeneration === lifecycleGeneration
+      && (lifecycleGuard?.() ?? true);
     const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
     for (const evidence of evidenceItems) {
       const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!isCurrent()) return;
       if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
         this.scheduleEvidenceRetry(key, vault, durableRetryAt, draft);
         return;
@@ -5448,7 +6462,7 @@ export class ProductionMobileRuntime {
           scope: evidence,
           record: evidence,
         });
-        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+        if (!isCurrent()) return;
         const receipt = await uploadSanitizedEvidence({
           transport: (this.dependencies.createAttachmentTransport ?? ((client) => new HttpAttachmentTransport(client)))(api),
           request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
@@ -5457,10 +6471,10 @@ export class ProductionMobileRuntime {
           evidence,
           maxStatusPolls: 5,
           waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
-          isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          isRuntimeCurrent: () => isCurrent()
             && this.snapshot.writeAuthority === 'FULL',
         });
-        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+        if (!isCurrent()) return;
         if (!isAvailableAttachmentReceipt(receipt)) {
           if (receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
             const terminal: WorkExecutionDraft = {
@@ -5471,10 +6485,10 @@ export class ProductionMobileRuntime {
             await persistWorkDraft(
               vault.database,
               terminal,
-              () => this.isRuntimeGenerationCurrent(generation, vault, session)
+              () => isCurrent()
                 && this.snapshot.writeAuthority === 'FULL',
             );
-            if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+            if (isCurrent()) {
               this.markDraftCurrent(terminal);
               if (this.isSelectedWorkScopeCurrent(draft)) {
                 this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
@@ -5483,6 +6497,7 @@ export class ProductionMobileRuntime {
             return;
           }
           const retryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
+          if (!isCurrent()) return;
           if (retryAt === null) throw new Error('ATTACHMENT_UPLOAD_RETRY_MISSING');
           this.scheduleEvidenceRetry(key, vault, retryAt, draft);
           return;
@@ -5499,17 +6514,20 @@ export class ProductionMobileRuntime {
         authzVersion: bootstrap.principal.authzVersion,
         offlineLeaseToken: authorization.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
-        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        isRuntimeCurrent: () => isCurrent()
           && this.snapshot.writeAuthority === 'FULL',
       }, draft, receipts);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!isCurrent()) return;
       this.markDraftCurrent(sealed);
-      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: sealed });
+      if (isCurrent() && this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: sealed });
+      if (!isCurrent()) return;
       await syncEngine?.kick(sealed.batchId!);
-      await this.refreshDraftReceipt();
+      if (!isCurrent()) return;
+      await this.refreshDraftReceipt(isCurrent);
+      if (!isCurrent()) return;
       this.scheduleSyncProgress();
     })().catch(async (error) => {
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!isCurrent()) return;
       if (!isRetryableEvidenceUploadError(error)) throw error;
       let retryAt = this.wallNow() + 30_000;
       try {
@@ -5518,13 +6536,13 @@ export class ProductionMobileRuntime {
           evidence: activeEvidence,
           errorCode: errorCode(error),
           now: () => new Date(this.wallNow()),
-          isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          isRuntimeCurrent: () => isCurrent()
             && this.snapshot.writeAuthority === 'FULL',
         });
       } catch (retryError) {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
       }
-      if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+      if (isCurrent()) {
         this.scheduleEvidenceRetry(key, vault, retryAt, draft);
         if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
       }
@@ -5533,12 +6551,17 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
-  private async refreshDraftReceipt(): Promise<void> {
+  private async refreshDraftReceipt(lifecycleGuard?: () => boolean): Promise<void> {
     if (this.logoutFenced || !this.vault || !this.bootstrap || !this.snapshot.activeFacility) return;
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const generation = this.runtimeGeneration;
     const session = this.session;
+    const lifecycleGeneration = this.startupLifecycleGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.foreground
+      && this.startupLifecycleGeneration === lifecycleGeneration
+      && (lifecycleGuard?.() ?? true);
     const drafts = await loadDurableWorkDrafts({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -5546,12 +6569,12 @@ export class ProductionMobileRuntime {
       authzVersion: bootstrap.principal.authzVersion,
       facilityId: this.snapshot.activeFacility.id,
     });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!isCurrent()) return;
     await Promise.all(drafts.filter((draft) => draft.batchId).map((draft) => {
       const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
       const existing = this.receiptFlights.get(key);
       if (existing) return existing;
-      const flight = this.refreshOneDraftReceipt(draft).finally(() => {
+      const flight = this.refreshOneDraftReceipt(draft, isCurrent).finally(() => {
         if (this.receiptFlights.get(key) === flight) this.receiptFlights.delete(key);
       });
       this.receiptFlights.set(key, flight);
@@ -5559,11 +6582,20 @@ export class ProductionMobileRuntime {
     }));
   }
 
-  private async refreshOneDraftReceipt(draft: WorkExecutionDraft): Promise<void> {
+  private async refreshOneDraftReceipt(
+    draft: WorkExecutionDraft,
+    lifecycleGuard?: () => boolean,
+  ): Promise<void> {
     if (!draft.batchId || this.logoutFenced) return;
     const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
+    const lifecycleGeneration = this.startupLifecycleGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.foreground
+      && this.startupLifecycleGeneration === lifecycleGeneration
+      && (lifecycleGuard?.() ?? true);
+    if (!isCurrent()) return;
     const status = await readWorkReceiptState({ database: vault.database, batchId: draft.batchId });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!isCurrent()) return;
     if (status === draft.status) return;
     let updated = { ...draft, status, updatedAt: new Date(this.wallNow()).toISOString() };
     if (status === 'APPLIED' && this.authorization && this.signer && this.bootstrap) {
@@ -5577,32 +6609,34 @@ export class ProductionMobileRuntime {
         authzVersion: this.bootstrap.principal.authzVersion,
         offlineLeaseToken: this.authorization.leaseToken,
         role: this.bootstrap.principal.role as WorkExecutionRole,
-        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        isRuntimeCurrent: () => isCurrent()
           && this.snapshot.writeAuthority === 'FULL',
       }, updated);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+      if (!isCurrent()) return;
       this.markDraftCurrent(updated);
-      if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
-      if (this.isRuntimeGenerationCurrent(generation, vault, session)
+      if (isCurrent() && this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
+      if (isCurrent()
         && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
-        await this.refreshOneDraftReceipt(updated);
+        if (!isCurrent()) return;
+        await this.refreshOneDraftReceipt(updated, isCurrent);
       }
       return;
     }
     await persistWorkDraft(
       vault.database,
       updated,
-      () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      () => isCurrent()
         && this.snapshot.writeAuthority === 'FULL',
     );
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    if (!isCurrent()) return;
     this.markDraftCurrent(updated);
-    if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
+    if (isCurrent() && this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
   }
 
   private beginLogoutFence(deletionClosureMarker: DurableDeletionClosureMarker | null = null): void {
     this.logoutFenced = true;
+    this.releaseForegroundWaiters();
     this.logoutCredentialFence = this.credentialPublicationCoordinator.fence();
     this.clearDraftOrigins();
     this.signInAttempt += 1;
@@ -5654,6 +6688,7 @@ export class ProductionMobileRuntime {
       if (this.onlineFlight) flights.push(this.onlineFlight);
       if (this.biometricSettingsFlight) flights.push(this.biometricSettingsFlight);
       if (this.unlockFlight?.promise) flights.push(this.unlockFlight.promise);
+      if (this.pendingDeletionRecoveryFlight) flights.push(this.pendingDeletionRecoveryFlight);
       if (this.facilitySwitchFlight?.flight) flights.push(this.facilitySwitchFlight.flight);
       const excluded = exclusion
         ? new Set(Array.isArray(exclusion) ? exclusion : [exclusion])
@@ -5668,6 +6703,76 @@ export class ProductionMobileRuntime {
     while (this.authorityFlights.size > 0) {
       await Promise.allSettled([...this.authorityFlights]);
     }
+  }
+
+  private hasPendingLogoutFlights(): boolean {
+    return this.uploadFlights.size > 0
+      || this.receiptFlights.size > 0
+      || this.workSelectionFlights.size > 0
+      || this.workQueueFlights.size > 0
+      || this.workCorrectionFlights.size > 0
+      || this.syncRecoveryFlights.size > 0
+      || this.evidenceCaptureFlights.size > 0
+      || this.vaultOperationFlights.size > 0
+      || this.authorityFlights.size > 0
+      || this.credentialPublicationCoordinator.pendingFlights().length > 0
+      || this.syncProgressFlight !== null
+      || this.onlineFlight !== null
+      || this.biometricSettingsFlight !== null
+      || this.unlockFlight?.promise !== undefined
+      || this.pendingDeletionRecoveryFlight !== null
+      || this.facilitySwitchFlight?.flight !== undefined;
+  }
+
+  private async publishLateSessionRevocationRecovery(
+    signInAttempt: number,
+    serverRevoke: () => Promise<void>,
+  ): Promise<void> {
+    // A late response belongs to the sign-in that requested logout. Do not let
+    // it fence a newer authenticated attempt if the caller has already moved
+    // on to another identity. beginLogoutFence increments signInAttempt once,
+    // so the fenced predecessor is still allowed to finish its compensation.
+    if (this.signInAttempt !== signInAttempt
+      && this.signInAttempt !== signInAttempt + 1) return;
+    const activeLogout = this.logoutFlight;
+    if (activeLogout) await activeLogout.catch(() => undefined);
+    const activeRecovery = this.logoutRecoveryFlight;
+    if (activeRecovery) await activeRecovery.catch(() => undefined);
+    if (this.signInAttempt !== signInAttempt
+      && this.signInAttempt !== signInAttempt + 1) return;
+    if (!this.logoutFenced && this.snapshot.phase !== 'SIGNED_OUT') return;
+    // A newer logout recovery already owns the server step. A late response
+    // from an older sign-in must never replace that exact retry ownership.
+    if (this.sparseLogoutSteps.has('SERVER')) return;
+
+    const serverStatus = this.sparseServerStatus ?? 'REJECTED';
+    if (!this.logoutFenced) this.beginLogoutFence();
+    const retryWithDurableIntent = async (): Promise<void> => {
+      if (!await this.ensureLogoutIntentFenceReadback()) {
+        this.pendingDurableLogoutContinuation = retryWithDurableIntent;
+        this.publishLogoutDurableFenceRecovery();
+        return;
+      }
+      if (this.sparseLogoutSteps.has('SERVER')) return;
+      this.sparseServerStatus = serverStatus;
+      this.sparseLogoutSteps.set('SERVER', serverRevoke);
+      this.pendingDurableLogoutContinuation = null;
+      await this.publishLogoutRecovery({
+        ...INITIAL_SNAPSHOT,
+        phase: 'SERVER_REVOKE_UNCONFIRMED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation(
+          'SERVER_UNCONFIRMED',
+          ['SERVER'],
+          null,
+          this.sparseServerStatus,
+        ),
+        errorCode: 'MOBILE_SERVER_REVOKE_UNCONFIRMED',
+      });
+    };
+    this.pendingDurableLogoutContinuation = retryWithDurableIntent;
+    await retryWithDurableIntent();
   }
 
   private async quiesceAuthorityFlights(): Promise<boolean> {
@@ -5741,17 +6846,21 @@ export class ProductionMobileRuntime {
   private async executeLogout(serverRevocation?: MobileServerRevocationTask): Promise<void> {
     const apiAtIntent = this.api;
     const sessionAtIntent = this.session;
+    const pendingSessionLoginAtIntent = this.pendingSessionLogin;
     const vaultAtIntent = this.vault;
     const bootstrapAtIntent = this.bootstrap;
     const signerAtIntent = this.signer;
     const queryScopeCleanerAtIntent = this.queryScopeCleaner;
+    pendingSessionLoginAtIntent?.requestRevoke();
+    const serverLogoutTaskAtIntent = serverRevocation
+      ?? (pendingSessionLoginAtIntent?.isSettled() ? pendingSessionLoginAtIntent.revoke : null)
+      ?? (apiAtIntent ? (signal?: AbortSignal) => apiAtIntent.logout(signal) : null);
     if (!await this.ensureLogoutIntentFence()) {
-      this.pendingDurableLogoutContinuation = () => this.executeLogout(serverRevocation);
+      this.pendingDurableLogoutContinuation = () => this.executeLogout(serverLogoutTaskAtIntent ?? undefined);
       this.publishLogoutDurableFenceRecovery();
       return;
     }
-    const serverLogoutTask = serverRevocation
-      ?? (apiAtIntent ? (signal?: AbortSignal) => apiAtIntent.logout(signal) : null);
+    const serverLogoutTask = serverLogoutTaskAtIntent;
     let serverLogoutFlight: Promise<unknown> | null = null;
     if (serverLogoutTask) {
       try { serverLogoutFlight = Promise.resolve(serverLogoutTask()); } catch (error) {
@@ -5815,7 +6924,7 @@ export class ProductionMobileRuntime {
           ...(signerAtIntent ? ['SIGNING_KEY' as const] : []),
           'QUERY_SCOPE',
           ...(vaultAtIntent ? ['VAULT' as const] : []),
-          ...(apiAtIntent ? ['SERVER' as const] : []),
+          ...(serverLogoutTaskAtIntent ? ['SERVER' as const] : []),
         ];
       await this.publishLogoutRecovery({
         ...INITIAL_SNAPSHOT,
@@ -5931,13 +7040,17 @@ export class ProductionMobileRuntime {
           if (!result.pendingPreserved) throw new Error('EVIDENCE_PENDING_NOT_PRESERVED');
         });
       }
-      this.sparseLogoutSteps.set('SESSION_SECRET', () => input.session?.logout()
-        ?? this.removeRefreshCredentialThroughFence(
-          this.logoutCredentialFence ?? this.credentialPublicationCoordinator.fence(),
-        ).then(() => undefined));
+    this.sparseLogoutSteps.set('SESSION_SECRET', () => {
+      if (input.session && typeof input.session.logout === 'function') {
+        return input.session.logout();
+      }
+      return this.removeRefreshCredentialThroughFence(
+        this.logoutCredentialFence ?? this.credentialPublicationCoordinator.fence(),
+      ).then(() => undefined);
+    });
       if (input.signer) this.sparseLogoutSteps.set('SIGNING_KEY', async () => input.signer!.destroy());
       this.sparseLogoutSteps.set('QUERY_SCOPE', () => Promise.resolve(input.queryScopeCleaner()));
-      if (input.vault) this.sparseLogoutSteps.set('VAULT', () => input.vault!.lock());
+      if (input.vault) this.sparseLogoutSteps.set('VAULT', () => this.closeVaultSession(input.vault!));
       if (input.serverLogoutTask) {
         this.sparseLogoutSteps.set(
           'SERVER',
@@ -6197,6 +7310,20 @@ export class ProductionMobileRuntime {
     const generation = this.runtimeGeneration;
     const isCurrent = () => generation === this.runtimeGeneration
       && this.logoutFenced && this.coldStartLogoutNeedsDeletionResolution;
+    if (!await this.settlePendingDeletionRecoveryFlight() || !isCurrent()) {
+      this.publishLogoutDurableFenceRecovery();
+      return false;
+    }
+    try {
+      await this.retryPendingVaultClosure();
+    } catch {
+      this.publishLogoutDurableFenceRecovery();
+      return false;
+    }
+    if (!isCurrent()) {
+      this.publishLogoutDurableFenceRecovery();
+      return false;
+    }
     const armedOutcome = await this.boundedLogoutOperation(
       this.deletionReceiptStore.loadArmedLocalClosure(),
     );
@@ -6221,7 +7348,7 @@ export class ProductionMobileRuntime {
       this.publishLogoutDurableFenceRecovery();
       return false;
     }
-    const openFlight = this.dependencies.openVault({
+    const openFlight = Promise.resolve().then(() => this.dependencies.openVault({
       slot: armed.marker.vaultSlot,
       expectedScope: {
         companyId: armed.marker.companyId,
@@ -6229,20 +7356,20 @@ export class ProductionMobileRuntime {
       },
       secretStore: this.secrets,
       vaultOpeningAuthority: this.vaultOpeningAuthority,
-    });
+    }));
     const vaultOutcome = await this.boundedLogoutOperation(openFlight);
     if (!vaultOutcome.settled) {
-      void openFlight.then((lateVault) => lateVault.lock()).catch(() => undefined);
+      this.trackPendingDeletionRecoveryFlight(openFlight);
       this.publishLogoutDurableFenceRecovery();
       return false;
     }
     if (!isCurrent()) {
-      await vaultOutcome.value.lock().catch(() => undefined);
+      await this.retainDeletionRecoveryVault(vaultOutcome.value);
       return false;
     }
     if (vaultOutcome.value.scope.companyId !== armed.marker.companyId
       || vaultOutcome.value.scope.principalId !== armed.marker.principalId) {
-      await vaultOutcome.value.lock().catch(() => undefined);
+      await this.retainDeletionRecoveryVault(vaultOutcome.value);
       this.deletionClosureRecoveryBlocked = true;
       this.publishLogoutDurableFenceRecovery();
       return false;
@@ -6391,8 +7518,10 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const generation = this.runtimeGeneration;
+    const lifecycleGeneration = this.startupLifecycleGeneration;
     const loginDeviceId = this.loginDeviceId;
     const isCurrent = () => this.runtimeGeneration === generation
+      && this.startupLifecycleGeneration === lifecycleGeneration
       && this.api === api
       && this.session === session
       && this.vault === vault
@@ -6416,6 +7545,7 @@ export class ProductionMobileRuntime {
       reason = '';
       throw new Error('MOBILE_DELETION_REASON_INVALID');
     }
+    let acceptedReceipt: DurableDeletionReceipt | null = null;
     try {
       const result = await api.createDeletionRequest({
         protocolVersion: 2,
@@ -6427,16 +7557,46 @@ export class ProductionMobileRuntime {
       currentPassword = '';
       reason = '';
       const { receipt } = await this.deletionReceiptStore.accept(intent, result);
+      acceptedReceipt = receipt;
       if (!isCurrent()) {
-        throw new Error('MOBILE_DELETION_AUTHORITY_STALE');
+        // A response may arrive after backgrounding or an independent
+        // authority fence. The server-side receipt is already durable, so
+        // every stale outcome must fail closed and retain this exact vault;
+        // never leave a READY runtime with an accepted deletion pending.
+        await this.fenceAcceptedDeletionReceipt(receipt, vault);
+        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
       }
-      const marker = await this.deletionReceiptStore.armLocalClosure(
-        receipt,
-        this.randomId(),
-      );
-      if (!isCurrent()) {
-        throw new Error('MOBILE_DELETION_AUTHORITY_STALE');
+      this.stageDeletionRecoveryVault(vault);
+      const closureGeneration = this.fenceWriteRuntime(false);
+      const closureIsCurrent = () => closureGeneration === this.runtimeGeneration
+        && this.startupLifecycleGeneration === lifecycleGeneration
+        && this.foreground
+        && this.api === api
+        && this.session === session
+        && this.bootstrap === bootstrap
+        && this.vault === null
+        && this.pendingVaultLock === vault;
+      const trackedArm = this.trackDeletionClosureArm(receipt, vault);
+      const armOutcome = await this.boundedLogoutOperation(trackedArm.observed);
+      if (!armOutcome.settled) {
+        // Treat a settled rejection like a timeout: retain the exact accepted
+        // receipt/vault close ownership before exposing local recovery.
+        trackedArm.markStale();
+        this.publishDeletionReceiptRecovery(receipt);
+        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
       }
+      if (!closureIsCurrent()) {
+        trackedArm.markStale();
+        await this.retainDeletionRecoveryVault(vault);
+        if (!this.logoutFenced) this.publishDeletionReceiptRecovery(receipt);
+        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+      }
+      if (this.pendingDeletionRecoveryFlight === trackedArm.flight) {
+        this.pendingDeletionRecoveryFlight = null;
+      }
+      if (this.pendingVaultLock === vault) this.pendingVaultLock = null;
+      const marker = armOutcome.value;
+      this.vault = vault;
       this.beginLogoutFence(marker);
       await this.executeLogout(async () => Object.freeze({ deletionAccepted: true }));
       return result;
@@ -6446,6 +7606,18 @@ export class ProductionMobileRuntime {
       if (error instanceof MobileApiError
         && error.status === 401 && error.code === 'MOBILE_CURRENT_PASSWORD_INVALID') {
         await this.deletionReceiptStore.clearIntent(intent).catch(() => undefined);
+      } else if (!this.logoutFenced && this.vault === null && this.pendingVaultLock === vault) {
+        // Once the receipt is accepted, all subsequent failures are local
+        // closure recovery. Keep the exact vault owned and expose a retryable
+        // privacy state; never let the generic intent-recovery path erase the
+        // durable receipt.
+        await this.retainDeletionRecoveryVault(vault);
+        const durable = await this.deletionReceiptStore.loadForScope(scope).catch(() => null);
+        if (durable?.state === 'READY' && durable.authority.kind === 'RECEIPT') {
+          this.publishDeletionReceiptRecovery(durable.authority, 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+        } else if (acceptedReceipt) {
+          this.publishDeletionReceiptRecovery(acceptedReceipt, 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+        }
       } else if (this.runtimeGeneration === generation) {
         this.publishDeletionIntentRecovery();
       }

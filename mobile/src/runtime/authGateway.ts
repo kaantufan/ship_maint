@@ -5,6 +5,7 @@ import {
   CanonicalApiErrorSchema,
   MobileBootstrapV2ResponseSchema,
   MobileChallengeResponseSchema,
+  MobileDeviceRevocationResponseSchema,
   MobileLoginV2ResponseSchema,
   MobileMeV2ResponseSchema,
   MobileRefreshV2ResponseSchema,
@@ -73,6 +74,16 @@ function createPublicAuthTransportError(
     RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS.add(error);
   }
   return error;
+}
+
+/**
+ * Creates the trusted retryable outcome for a lifecycle fence that prevented
+ * a refresh request from being dispatched. Keep this factory narrow so a
+ * caller cannot manufacture dispatch provenance by invoking the public error
+ * constructor directly.
+ */
+export function createRetryablePreDispatchAuthTransportError(): MobilePublicAuthTransportError {
+  return createPublicAuthTransportError('NOT_DISPATCHED');
 }
 
 export function isRetryablePreDispatchTransportError(error: unknown): boolean {
@@ -276,5 +287,15 @@ export class MobilePublicAuthGateway {
       ...parsed.leases.map(({ lease }) => lease),
     ]);
     return parsed;
+  }
+
+  async logout(accessToken: string, signal?: AbortSignal) {
+    if (typeof accessToken !== 'string' || accessToken.length === 0) {
+      throw new MobileProtocolError();
+    }
+    return parsePublicProtocolBoundary(
+      MobileDeviceRevocationResponseSchema,
+      await this.request('/api/v1/mobile/auth/logout', {}, accessToken, signal),
+    );
   }
 }

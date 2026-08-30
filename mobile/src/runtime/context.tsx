@@ -4,6 +4,7 @@ import * as Linking from 'expo-linking';
 import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type PropsWithChildren } from 'react';
 import { openOpaquePrincipalVault } from '@/db/vault';
+import { isOperationalForeground } from './appState';
 import { createProductionMobileRuntime, type ProductionMobileRuntime } from './composition';
 import { createRuntimeConnectivityArbiter } from './connectivity';
 import {
@@ -67,6 +68,15 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
     });
   }, [apiOrigin, injected]);
 
+  useEffect(() => {
+    let observedEvent = false;
+    const subscription = AppState.addEventListener('change', (state) => {
+      observedEvent = true;
+      runtime.setForeground(isOperationalForeground(state));
+    });
+    if (!observedEvent) runtime.setForeground(isOperationalForeground(AppState.currentState));
+    return () => subscription.remove();
+  }, [runtime]);
   useEffect(() => { void runtime.start(); }, [runtime]);
   useEffect(() => {
     const disposableE2e = isDisposableMobileE2eEnabled();
@@ -109,13 +119,6 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
       linkSubscription?.remove();
     };
   }, [apiOrigin, runtime]);
-  useEffect(() => {
-    runtime.setForeground(AppState.currentState === 'active');
-    const subscription = AppState.addEventListener('change', (state) => {
-      runtime.setForeground(state === 'active');
-    });
-    return () => subscription.remove();
-  }, [runtime]);
   return <MobileRuntimeContext.Provider value={runtime}>{children}</MobileRuntimeContext.Provider>;
 }
 

@@ -82,7 +82,13 @@ test('all durable drafts progress independently while only the selected draft is
   const queueStart = runtime.indexOf('queueWork(draft: WorkExecutionDraft)');
   const queueEnd = runtime.indexOf('private stopSyncProgress()', queueStart);
   const queueLifecycle = runtime.slice(queueStart, queueEnd);
-  const resumeStart = runtime.indexOf('private async resumePendingEvidence()');
+  // Keep this declaration lookup tolerant of lifecycle parameters (including
+  // nested function types such as `() => boolean`) while still anchoring the
+  // slice to the actual private method, not a call site or comment.
+  const resumeDeclaration = runtime.match(
+    /private\s+async\s+resumePendingEvidence\s*\([^{}]*\)\s*:\s*Promise<void>\s*\{/,
+  );
+  const resumeStart = resumeDeclaration?.index ?? -1;
   const resumeEnd = runtime.indexOf('private async resumePendingEvidenceDraft', resumeStart);
   const resumeLifecycle = runtime.slice(resumeStart, resumeEnd);
   const trackingStart = runtime.indexOf('private trackVaultOperation<T>');
@@ -95,8 +101,12 @@ test('all durable drafts progress independently while only the selected draft is
   assert.match(queueLifecycle, /void this\.trackVaultOperation\(\(\) => this\.resumePendingEvidence\(\)\)\.catch\(\(error\) => \{/);
   assert.match(queueLifecycle, /if \(this\.isSelectedWorkScopeCurrent\(draft\)\) this\.publish\(\{ errorCode: errorCode\(error\) \}\)/);
   assert.match(resumeLifecycle, /const drafts = await loadDurableWorkDrafts\(/);
-  assert.match(resumeLifecycle, /if \(!this\.isRuntimeGenerationCurrent\(generation, vault, session\)\) return/);
-  assert.match(resumeLifecycle, /\.map\(async \(draft\) => \{\s*try \{\s*await this\.resumePendingEvidenceDraft\(draft\);\s*\} catch \(error\) \{\s*await this\.quarantineFailedEvidenceDraft\(draft, error\);\s*\}/);
+  assert.match(resumeLifecycle, /const isCurrent = \(\) => this\.isRuntimeGenerationCurrent\(generation, vault, session\)/);
+  assert.match(resumeLifecycle, /&& this\.foreground/);
+  assert.match(resumeLifecycle, /&& this\.startupLifecycleGeneration === lifecycleGeneration/);
+  assert.match(resumeLifecycle, /if \(!isCurrent\(\)\) return/);
+  assert.match(resumeLifecycle, /\.filter\(\(draft\) => draft\.status === 'PENDING_EVIDENCE' && workDraftEvidenceItems\(draft\)\.length > 0\)/);
+  assert.match(resumeLifecycle, /\.map\(async \(draft\) => \{[\s\S]*?await this\.resumePendingEvidenceDraft\(draft, isCurrent\);[\s\S]*?if \(!isCurrent\(\)\) return;[\s\S]*?await this\.quarantineFailedEvidenceDraft\(draft, error\);/);
   assert.match(trackingLifecycle, /flight = Promise\.resolve\(\)\.then\(operation\)\.finally\(\(\) => \{/);
   assert.match(trackingLifecycle, /this\.vaultOperationFlights\.add\(flight\)/);
   assert.match(trackingLifecycle, /this\.vaultOperationFlights\.delete\(flight\)/);

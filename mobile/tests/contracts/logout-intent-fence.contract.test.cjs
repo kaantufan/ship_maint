@@ -87,9 +87,17 @@ test('runtime reads the native intent before credential bootstrap and commits it
 
   const logoutBody = source.slice(logout, source.indexOf('private async completeScopedLogout', logout));
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') >= 0);
-  assert.match(logoutBody, /pendingDurableLogoutContinuation = \(\) => this\.executeLogout\(serverRevocation\)/);
+  assert.match(logoutBody, /pendingDurableLogoutContinuation = \(\) => this\.executeLogout\(serverLogoutTaskAtIntent \?\? undefined\)/);
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('serverLogoutTask()'));
   assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('this.session = null'));
+
+  const lateRecoveryStart = source.indexOf('private async publishLateSessionRevocationRecovery(');
+  const lateRecoveryEnd = source.indexOf('private async quiesceAuthorityFlights', lateRecoveryStart);
+  assert.ok(lateRecoveryStart >= 0 && lateRecoveryEnd > lateRecoveryStart);
+  const lateRecovery = source.slice(lateRecoveryStart, lateRecoveryEnd);
+  assert.match(lateRecovery, /ensureLogoutIntentFenceReadback\(\)/);
+  assert.ok(lateRecovery.indexOf('ensureLogoutIntentFenceReadback()')
+    < lateRecovery.indexOf("sparseLogoutSteps.set('SERVER'"));
 
   const currentRevoke = source.slice(
     source.indexOf('private revokeCurrentDeviceAndClose('),
