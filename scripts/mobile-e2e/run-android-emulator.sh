@@ -11,7 +11,9 @@ required_env=(
   NERYTH_MOBILE_E2E_RUN_ROOT NERYTH_MOBILE_E2E_RUN_NONCE
   NERYTH_MOBILE_E2E_SOURCE_COMMIT NERYTH_MOBILE_E2E_MANIFEST
   NERYTH_MOBILE_E2E_CA_CERT_FILE NERYTH_MOBILE_E2E_GATEWAY_PORT
-  NERYTH_MOBILE_E2E_UPLOAD_ORIGIN NERYTH_MOBILE_E2E_NATIVE_STARTED_AT
+  NERYTH_MOBILE_E2E_UPLOAD_ORIGIN NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME
+  NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE
+  NERYTH_MOBILE_E2E_NATIVE_STARTED_AT
   NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256 NERYTH_MOBILE_E2E_NATIVE_PLATFORM
   NERYTH_MOBILE_E2E_DEVICE_PROFILE
 )
@@ -40,6 +42,12 @@ process.stdout.write(value.expectedSanitizedSha256);' "$fixture_path")" \
   || mobile_e2e_die 'Android E2E native platform contract is invalid'
 [[ "$NERYTH_MOBILE_E2E_DEVICE_PROFILE" =~ ^(phone|tablet)$ ]] \
   || mobile_e2e_die 'Android E2E device profile is invalid'
+[[ -f "$NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE" && ! -L "$NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE" ]] \
+  || mobile_e2e_die 'Android E2E capability secret file is unsafe'
+capability_secret="$(<"$NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE")" \
+  || mobile_e2e_die 'Android E2E capability secret could not be read'
+[[ "$capability_secret" =~ ^[0-9a-f]{64}$ ]] \
+  || mobile_e2e_die 'Android E2E capability secret is invalid'
 camera_hash_status='PASS'
 if [[ "$fixture_expected_sha" == '0000000000000000000000000000000000000000000000000000000000000000' ]]; then
   [[ "${NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY:-}" == 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' ]] \
@@ -237,6 +245,26 @@ ca_fingerprint="$(openssl x509 -in "$NERYTH_MOBILE_E2E_CA_CERT_FILE" -noout -fin
   | sed 's/^sha256 Fingerprint=//I;s/://g' | tr '[:upper:]' '[:lower:]')"
 [[ "$ca_fingerprint" =~ ^[0-9a-f]{64}$ ]] || mobile_e2e_die 'Android E2E CA fingerprint is invalid'
 run_ca_cert_file="$NERYTH_MOBILE_E2E_CA_CERT_FILE"
+harness_provenance_url="${NERYTH_MOBILE_E2E_UPLOAD_ORIGIN%/}/__neryth_e2e/provenance"
+record_harness_marker() {
+  local actor="$1" phase_name="$2" state="$3"
+  case "$actor:$phase_name" in
+    native-maestro:offline|native-maestro:relaunch|native-maestro:reconnect|native-maestro:account|\
+      native-maestro:multi-work|native-maestro:multipart-checkpoint|native-maestro:multipart-conflict|\
+      native-maestro:approval|native-maestro:device-delivery|native-maestro:accessibility) ;; \
+    *) return 2 ;;
+  esac
+  case "$state" in
+    start|complete|failed) ;; *) return 2 ;;
+  esac
+  curl --silent --fail --connect-timeout 2 --max-time 5 --noproxy '*' \
+    --cacert "$run_ca_cert_file" \
+    --resolve "$NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME:$NERYTH_MOBILE_E2E_GATEWAY_PORT:127.0.0.1" \
+    --header 'content-type: application/json' \
+    --data-binary "{\"actor\":\"$actor\",\"phase\":\"$phase_name\",\"state\":\"$state\"}" \
+    --header @- "$harness_provenance_url" >/dev/null 2>/dev/null \
+    <<<"x-neryth-e2e-control-secret: $capability_secret"
+}
 
 export EXPO_PUBLIC_NERYTH_API_ORIGIN="https://127.0.0.1:$NERYTH_MOBILE_E2E_GATEWAY_PORT/"
 export EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN="$NERYTH_MOBILE_E2E_UPLOAD_ORIGIN"
@@ -525,6 +553,10 @@ export MAESTRO_E2E_METER_READING='101'
 
 run_maestro() {
   local stage="$1" flow="$2" expected_flow="$3" application_pid evidence_bytes_before
+  if [[ -n "${harness_provenance_url:-}" ]]; then
+    record_harness_marker native-maestro "$stage" start \
+      || mobile_e2e_die 'Android Maestro start provenance could not be recorded'
+  fi
   if ! maestro --device "$serial" test --no-ansi --format JUNIT \
       --output "$native_dir/maestro-android-$stage.xml" \
       --debug-output "$native_dir/maestro-debug/android-$stage" --flatten-debug-output \
@@ -567,14 +599,26 @@ run_maestro() {
       printf 'NERYTH_MOBILE_LOGCAT_NO_MATCH\n' \
         >"$native_dir/android-failure-logcat.raw.log"
     fi
+    if [[ -n "${harness_provenance_url:-}" ]]; then
+      record_harness_marker native-maestro "$stage" failed || true
+    fi
     printf 'Android Maestro %s failed; bounded log tail follows\n' "$stage" >&2
     tail -c 4194304 "$native_dir/maestro-android-$stage.raw.log" >&2 || true
     return 1
   fi
-  node "$script_dir/evidence-receipt.mjs" maestro-junit \
-    --input "$native_dir/maestro-android-$stage.xml" \
-    --output "$native_dir/maestro-android-$stage-summary.json" \
-    --expected-flow "$expected_flow"
+  if ! node "$script_dir/evidence-receipt.mjs" maestro-junit \
+      --input "$native_dir/maestro-android-$stage.xml" \
+      --output "$native_dir/maestro-android-$stage-summary.json" \
+      --expected-flow "$expected_flow"; then
+    if [[ -n "${harness_provenance_url:-}" ]]; then
+      record_harness_marker native-maestro "$stage" failed || true
+    fi
+    return 1
+  fi
+  if [[ -n "${harness_provenance_url:-}" ]]; then
+    record_harness_marker native-maestro "$stage" complete \
+      || mobile_e2e_die 'Android Maestro completion provenance could not be recorded'
+  fi
 }
 
 run_maestro offline 01-offline-submit.yaml 'P0 offline submit'

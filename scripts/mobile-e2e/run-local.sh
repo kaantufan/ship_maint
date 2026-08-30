@@ -591,6 +591,34 @@ else
 fi
 export NERYTH_MOBILE_E2E_TLS_CERT_FILE="$run_root/tls/leaf.cert.pem"
 export NERYTH_MOBILE_E2E_TLS_KEY_FILE="$run_root/tls/leaf.key.pem"
+
+harness_provenance_url="${NERYTH_MOBILE_E2E_UPLOAD_ORIGIN%/}/__neryth_e2e/provenance"
+record_harness_marker() {
+  local actor="$1" phase_name="$2" state="$3"
+  local control_secret
+  case "$actor:$phase_name" in
+    verifier:protocol-verification|native-maestro:offline|native-maestro:relaunch|native-maestro:reconnect|\
+      native-maestro:account|native-maestro:multi-work|native-maestro:multipart-checkpoint|\
+      native-maestro:multipart-conflict|native-maestro:approval|native-maestro:device-delivery|\
+      native-maestro:accessibility) ;; \
+    *) mobile_e2e_die 'invalid disposable harness provenance actor or phase' ;;
+  esac
+  case "$state" in
+    start|complete|failed) ;; *) mobile_e2e_die 'invalid disposable harness provenance state' ;;
+  esac
+  [[ -f "$NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE" && ! -L "$NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE" ]] \
+    || return 1
+  control_secret="$(<"$NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE")" \
+    || return 1
+  [[ "$control_secret" =~ ^[0-9a-f]{64}$ ]] || return 1
+  curl --silent --fail --connect-timeout 2 --max-time 5 --noproxy '*' \
+    --cacert "$NERYTH_MOBILE_E2E_CA_CERT_FILE" \
+    --resolve "$NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME:$NERYTH_MOBILE_E2E_GATEWAY_PORT:127.0.0.1" \
+    --header 'content-type: application/json' \
+    --data-binary "{\"actor\":\"$actor\",\"phase\":\"$phase_name\",\"state\":\"$state\"}" \
+    --header @- "$harness_provenance_url" >/dev/null 2>/dev/null \
+    <<<"x-neryth-e2e-control-secret: $control_secret"
+}
 node - "$config_path" <<'NODE'
 const fs = require('node:fs');
 const normalizeUploadHostname = (value) => value.toLowerCase().replace(/\.$/, '');
@@ -722,7 +750,14 @@ curl --silent --fail --cacert "$NERYTH_MOBILE_E2E_CA_CERT_FILE" \
 mobile_e2e_failpoint after-readiness
 phase='runtime-ready'
 
-node "$script_dir/verify-backend.mjs" >"$verification_log"
+record_harness_marker verifier protocol-verification start
+if node "$script_dir/verify-backend.mjs" >"$verification_log"; then
+  record_harness_marker verifier protocol-verification complete
+else
+  verifier_status="$?"
+  record_harness_marker verifier protocol-verification failed || true
+  exit "$verifier_status"
+fi
 phase='protocol-verified'
 mobile_e2e_failpoint after-attachment
 

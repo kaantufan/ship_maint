@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -13,12 +13,15 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
+  createHarnessProvenanceLedger,
   createProxyRequestLedger,
+  isHarnessProvenancePath,
   isAllowedUpgradePath,
   normalizedForwardHeaders,
   proxyBodyLengthAllowed,
   startGateway,
   uploadCapability,
+  validateHarnessProvenanceMarker,
   validateUploadRequest,
 } from './https-gateway.mjs';
 
@@ -174,11 +177,15 @@ test('proxy request ledger keeps a fixed safe shape under bad fields', () => {
     durationMs: -1,
     responseBytes: Number.MAX_SAFE_INTEGER,
   });
-  assert.deepEqual(Object.keys(event).sort(), ['durationMs', 'event', 'method', 'pathname', 'sequence', 'status']);
+  assert.deepEqual(Object.keys(event).sort(), [
+    'durationMs', 'event', 'method', 'monotonicMs', 'pathname', 'sequence', 'status', 'wallTime',
+  ]);
   assert.equal(event.method, 'OTHER');
   assert.equal(event.pathname, '/api/v1/mobile/field/my-work');
   assert.equal(event.status, 502);
   assert.equal(event.durationMs, 0);
+  assert.ok(Number.isSafeInteger(event.monotonicMs) && event.monotonicMs >= 0);
+  assert.match(event.wallTime, /^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.\d{3}Z$/);
   assert.doesNotMatch(lines[0], /token=query-secret|query-secret|Authorization|secret/);
 
   const trailingSlashEvent = ledger({
@@ -219,6 +226,439 @@ test('proxy request ledger keeps a fixed safe shape under bad fields', () => {
   assert.doesNotThrow(() => failingOutputLedger({
     method: 'GET', requestUrl: '/api/v1/mobile/field/my-work', statusCode: 200, durationMs: 1,
   }));
+});
+
+test('harness provenance markers accept only the bounded actor and phase allowlist', () => {
+  assert.deepEqual(validateHarnessProvenanceMarker({
+    actor: 'verifier', phase: 'protocol-verification', state: 'start',
+  }), { actor: 'verifier', phase: 'protocol-verification', state: 'start' });
+  assert.deepEqual(validateHarnessProvenanceMarker({
+    actor: 'native-maestro', phase: 'multipart-conflict', state: 'failed',
+  }), { actor: 'native-maestro', phase: 'multipart-conflict', state: 'failed' });
+  for (const marker of [
+    { actor: 'backend', phase: 'protocol-verification', state: 'start' },
+    { actor: 'verifier', phase: 'offline', state: 'start' },
+    { actor: 'native-maestro', phase: 'protocol-verification', state: 'start' },
+    { actor: 'native-maestro', phase: 'offline', state: 'running' },
+    { actor: 'native-maestro', phase: 'offline', state: 'start', rawId: 'secret-id' },
+    { actor: 'native-maestro', phase: 'offline', state: 'start', headers: 'authorization' },
+    { actor: 'native-maestro', phase: 'offline', state: 'start', body: 'request-secret' },
+    { actor: 'native-maestro', phase: 'offline', state: 'start', hostname: 'secret.local' },
+  ]) {
+    assert.throws(() => validateHarnessProvenanceMarker(marker), /invalid/);
+  }
+  assert.equal(isHarnessProvenancePath('/__neryth_e2e/provenance'), true);
+  assert.equal(isHarnessProvenancePath('/__neryth_e2e/provenance?unexpected=secret'), true);
+  assert.equal(isHarnessProvenancePath('/__neryth_e2e/provenance/../api'), false);
+  assert.equal(isHarnessProvenancePath('/__neryth_e2e/provenance#secret'), false);
+});
+
+test('provenance and proxy ledgers share ordered redacted timestamps', async () => {
+  const lines = [];
+  const output = { write(line, callback) { lines.push(line); callback?.(); return true; } };
+  const proxyLedger = createProxyRequestLedger(output);
+  const provenanceLedger = createHarnessProvenanceLedger(output);
+  const first = proxyLedger({
+    method: 'GET', requestUrl: '/api/v1/mobile/field/my-work?authorization=secret', statusCode: 200, durationMs: 2,
+  });
+  const start = await provenanceLedger({ actor: 'verifier', phase: 'protocol-verification', state: 'start' });
+  const complete = await provenanceLedger({ actor: 'verifier', phase: 'protocol-verification', state: 'complete' });
+  const last = proxyLedger({
+    method: 'POST', requestUrl: '/api/v1/mobile/field/my-work?token=secret', statusCode: 204, durationMs: 3,
+  });
+  assert.deepEqual(lines.map((line) => JSON.parse(line).sequence), [
+    first.sequence, start.sequence, complete.sequence, last.sequence,
+  ]);
+  assert.ok(first.sequence < start.sequence && start.sequence < complete.sequence && complete.sequence < last.sequence);
+  for (const event of [first, start, complete, last]) {
+    assert.ok(Number.isSafeInteger(event.sequence) && event.sequence > 0);
+    assert.ok(Number.isSafeInteger(event.monotonicMs) && event.monotonicMs >= 0);
+    assert.match(event.wallTime, /^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.\d{3}Z$/);
+  }
+  assert.deepEqual(Object.keys(start).sort(), [
+    'actor', 'event', 'monotonicMs', 'phase', 'sequence', 'state', 'wallTime',
+  ]);
+  const serialized = lines.join('');
+  for (const secret of ['authorization', 'token=secret', 'secret.local', 'request-secret', 'raw-id']) {
+    assert.doesNotMatch(serialized, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+});
+
+test('harness provenance fails closed on an unavailable logger while proxy logging remains fail-open', async () => {
+  const output = { write() { throw new Error('closed evidence pipe'); } };
+  const provenanceLedger = createHarnessProvenanceLedger(output);
+  await assert.rejects(
+    provenanceLedger({ actor: 'verifier', phase: 'protocol-verification', state: 'start' }),
+    /unavailable/,
+  );
+  const proxyLedger = createProxyRequestLedger(output);
+  assert.doesNotThrow(() => proxyLedger({
+    method: 'GET', requestUrl: '/api/v1/mobile/field/my-work?secret=value', statusCode: 200, durationMs: 1,
+  }));
+});
+
+test('provenance control endpoint rejects invalid or oversized payloads without proxying upstream', async () => {
+  const root = fs.mkdtempSync('/tmp/neryth-mobile-e2e.gateway-provenance-test-');
+  fs.chmodSync(root, 0o700);
+  let upstream;
+  let gateway;
+  let upstreamRequests = 0;
+  const lines = [];
+  const output = { write(line, callback) { lines.push(line); callback?.(); return true; } };
+  const hostname = 'neryth-gateway-provenance-test.local';
+  const controlSecret = 'c'.repeat(64);
+  const certPath = path.join(root, 'tls');
+  try {
+    execFileSync(path.join(scriptDirectory, 'generate-certs.sh'), [root, hostname], { stdio: 'ignore' });
+    upstream = http.createServer((request, response) => {
+      upstreamRequests += 1;
+      request.resume();
+      response.end();
+    });
+    const backendPort = await listen(upstream);
+    gateway = startGateway({
+      certFile: path.join(certPath, 'leaf.cert.pem'),
+      keyFile: path.join(certPath, 'leaf.key.pem'),
+      hostname,
+      port: 0,
+      backendPort,
+      secret: controlSecret,
+      uploadOrigin: `https://${hostname}:0/`,
+    }, { output });
+    await once(gateway, 'listening');
+    const gatewayPort = gateway.address().port;
+    const ca = fs.readFileSync(path.join(certPath, 'ca.cert.pem'));
+    const unauthorized = await gatewayRequest({
+      port: gatewayPort,
+      ca,
+      requestPath: '/__neryth_e2e/provenance',
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ actor: 'native-maestro', phase: 'offline', state: 'complete' }),
+    });
+    assert.equal(unauthorized.statusCode, 403);
+    const requestPath = '/__neryth_e2e/provenance?unexpected=secret';
+    const invalid = await gatewayRequest({
+      port: gatewayPort,
+      ca,
+      requestPath,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', 'x-neryth-e2e-control-secret': controlSecret,
+      },
+      body: JSON.stringify({ actor: 'native-maestro', phase: 'offline', state: 'start', body: 'request-secret' }),
+    });
+    assert.equal(invalid.statusCode, 400);
+    const wrongMethod = await gatewayRequest({
+      port: gatewayPort,
+      ca,
+      requestPath: '/__neryth_e2e/provenance',
+      method: 'GET',
+      headers: { 'x-neryth-e2e-control-secret': controlSecret },
+    });
+    assert.equal(wrongMethod.statusCode, 405);
+    const oversizedBody = Buffer.alloc(1025, 0x78);
+    const oversized = await gatewayRequest({
+      port: gatewayPort,
+      ca,
+      requestPath: '/__neryth_e2e/provenance',
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': String(oversizedBody.byteLength),
+        'x-neryth-e2e-control-secret': controlSecret,
+      },
+      body: oversizedBody,
+    });
+    assert.equal(oversized.statusCode, 413);
+    const chunked = await new Promise((resolve, reject) => {
+      const request = https.request({
+        hostname: '127.0.0.1', port: gatewayPort, path: '/__neryth_e2e/provenance', method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-neryth-e2e-control-secret': controlSecret },
+        ca, rejectUnauthorized: true,
+      }, (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.once('end', () => resolve({ statusCode: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      request.once('error', reject);
+      request.write(Buffer.alloc(700, 0x78));
+      request.end(Buffer.alloc(700, 0x79));
+    });
+    assert.equal(chunked.statusCode, 413);
+    const valid = await gatewayRequest({
+      port: gatewayPort,
+      ca,
+      requestPath: '/__neryth_e2e/provenance',
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json; charset=utf-8', 'x-neryth-e2e-control-secret': controlSecret,
+      },
+      body: JSON.stringify({ actor: 'native-maestro', phase: 'offline', state: 'complete' }),
+    });
+    assert.equal(valid.statusCode, 204);
+    await setImmediate();
+    assert.equal(upstreamRequests, 0);
+    const events = lines.map((line) => JSON.parse(line)).filter((entry) => entry.event === 'mobile_e2e_harness_provenance');
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].actor, 'native-maestro');
+    assert.deepEqual(events[0].phase, 'offline');
+    assert.deepEqual(events[0].state, 'complete');
+    assert.ok(Number.isSafeInteger(events[0].sequence));
+    assert.doesNotMatch(lines.join(''), new RegExp(
+      `request-secret|unexpected=secret|neryth-gateway-provenance-test\\.local|authorization|headers|rawId|${controlSecret}`,
+    ));
+  } finally {
+    await close(gateway);
+    await close(upstream);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('provenance endpoint waits for a delayed ledger callback before returning 204', async () => {
+  const root = fs.mkdtempSync('/tmp/neryth-mobile-e2e.gateway-provenance-delayed-test-');
+  fs.chmodSync(root, 0o700);
+  let upstream;
+  let gateway;
+  let markerCallback;
+  const lines = [];
+  const output = {
+    write(line, callback) {
+      lines.push(line);
+      const event = JSON.parse(line).event;
+      if (event === 'mobile_e2e_harness_provenance') markerCallback = callback;
+      else callback?.();
+      return true;
+    },
+  };
+  const hostname = 'neryth-gateway-provenance-delayed.local';
+  const controlSecret = 'd'.repeat(64);
+  try {
+    execFileSync(path.join(scriptDirectory, 'generate-certs.sh'), [root, hostname], { stdio: 'ignore' });
+    upstream = http.createServer((request, response) => {
+      request.resume();
+      response.end();
+    });
+    const backendPort = await listen(upstream);
+    gateway = startGateway({
+      certFile: path.join(root, 'tls', 'leaf.cert.pem'),
+      keyFile: path.join(root, 'tls', 'leaf.key.pem'),
+      hostname,
+      port: 0,
+      backendPort,
+      secret: controlSecret,
+      uploadOrigin: `https://${hostname}:0/`,
+    }, { output });
+    await once(gateway, 'listening');
+    const requestPromise = gatewayRequest({
+      port: gateway.address().port,
+      ca: fs.readFileSync(path.join(root, 'tls', 'ca.cert.pem')),
+      requestPath: '/__neryth_e2e/provenance',
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', 'x-neryth-e2e-control-secret': controlSecret,
+      },
+      body: JSON.stringify({ actor: 'verifier', phase: 'protocol-verification', state: 'start' }),
+    });
+    let settled = false;
+    void requestPromise.then(() => { settled = true; });
+    await delay(25);
+    assert.equal(typeof markerCallback, 'function');
+    assert.equal(settled, false);
+    markerCallback();
+    const response = await requestPromise;
+    assert.equal(response.statusCode, 204);
+    assert.equal(settled, true);
+    assert.equal(lines.filter((line) => JSON.parse(line).event === 'mobile_e2e_harness_provenance').length, 1);
+  } finally {
+    await close(gateway);
+    await close(upstream);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('provenance endpoint returns 503 on a callback EPIPE and cleans up strict listeners', async () => {
+  const root = fs.mkdtempSync('/tmp/neryth-mobile-e2e.gateway-provenance-callback-error-test-');
+  fs.chmodSync(root, 0o700);
+  let upstream;
+  let gateway;
+  let provenanceWrites = 0;
+  const output = {
+    write(line, callback) {
+      if (JSON.parse(line).event === 'mobile_e2e_harness_provenance') {
+        provenanceWrites += 1;
+        process.nextTick(() => callback?.(Object.assign(new Error('EPIPE'), { code: 'EPIPE' })));
+      } else callback?.();
+      return true;
+    },
+  };
+  const hostname = 'neryth-gateway-provenance-callback-error.local';
+  const controlSecret = 'e'.repeat(64);
+  try {
+    execFileSync(path.join(scriptDirectory, 'generate-certs.sh'), [root, hostname], { stdio: 'ignore' });
+    upstream = http.createServer((request, response) => {
+      request.resume();
+      response.end();
+    });
+    const backendPort = await listen(upstream);
+    gateway = startGateway({
+      certFile: path.join(root, 'tls', 'leaf.cert.pem'),
+      keyFile: path.join(root, 'tls', 'leaf.key.pem'),
+      hostname,
+      port: 0,
+      backendPort,
+      secret: controlSecret,
+      uploadOrigin: `https://${hostname}:0/`,
+    }, { output });
+    await once(gateway, 'listening');
+    const response = await gatewayRequest({
+      port: gateway.address().port,
+      ca: fs.readFileSync(path.join(root, 'tls', 'ca.cert.pem')),
+      requestPath: '/__neryth_e2e/provenance',
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', 'x-neryth-e2e-control-secret': controlSecret,
+      },
+      body: JSON.stringify({ actor: 'verifier', phase: 'protocol-verification', state: 'complete' }),
+    });
+    assert.equal(response.statusCode, 503);
+    assert.equal(provenanceWrites, 1);
+    await delay(25);
+  } finally {
+    await close(gateway);
+    await close(upstream);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('provenance endpoint returns 503 on stream error or close without an unhandled error', async () => {
+  for (const eventName of ['error', 'close']) {
+    const root = fs.mkdtempSync(`/tmp/neryth-mobile-e2e.gateway-provenance-${eventName}-test-`);
+    fs.chmodSync(root, 0o700);
+    let upstream;
+    let gateway;
+    const output = new (class extends EventEmitter {
+      write(line, callback) {
+        if (JSON.parse(line).event === 'mobile_e2e_harness_provenance') {
+          process.nextTick(() => {
+            if (eventName === 'error') this.emit('error', Object.assign(new Error('EPIPE'), { code: 'EPIPE' }));
+            else this.emit('close');
+          });
+        } else callback?.();
+        return true;
+      }
+    })();
+    const hostname = `neryth-gateway-provenance-${eventName}.local`;
+    const controlSecret = 'f'.repeat(64);
+    try {
+      execFileSync(path.join(scriptDirectory, 'generate-certs.sh'), [root, hostname], { stdio: 'ignore' });
+      upstream = http.createServer((request, response) => {
+        request.resume();
+        response.end();
+      });
+      const backendPort = await listen(upstream);
+      gateway = startGateway({
+        certFile: path.join(root, 'tls', 'leaf.cert.pem'),
+        keyFile: path.join(root, 'tls', 'leaf.key.pem'),
+        hostname,
+        port: 0,
+        backendPort,
+        secret: controlSecret,
+        uploadOrigin: `https://${hostname}:0/`,
+      }, { output });
+      await once(gateway, 'listening');
+      const response = await gatewayRequest({
+        port: gateway.address().port,
+        ca: fs.readFileSync(path.join(root, 'tls', 'ca.cert.pem')),
+        requestPath: '/__neryth_e2e/provenance',
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json', 'x-neryth-e2e-control-secret': controlSecret,
+        },
+        body: JSON.stringify({ actor: 'verifier', phase: 'protocol-verification', state: 'failed' }),
+      });
+      assert.equal(response.statusCode, 503);
+      await delay(25);
+      assert.equal(output.listenerCount('error'), 0);
+      assert.equal(output.listenerCount('close'), 0);
+    } finally {
+      await close(gateway);
+      await close(upstream);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('strict provenance writer waits for callback and drain after false backpressure, then supports the next write', async () => {
+  class ControlledOutput extends EventEmitter {
+    constructor() {
+      super();
+      this.writes = [];
+    }
+
+    write(line, callback) {
+      this.writes.push({ line, callback });
+      return this.writes.length === 1 ? false : true;
+    }
+  }
+
+  const output = new ControlledOutput();
+  const ledger = createHarnessProvenanceLedger(output);
+  const firstPromise = ledger({ actor: 'verifier', phase: 'protocol-verification', state: 'start' });
+  await setImmediate();
+  assert.equal(output.writes.length, 1);
+  output.writes[0].callback();
+  await setImmediate();
+  let firstSettled = false;
+  void firstPromise.then(() => { firstSettled = true; });
+  assert.equal(firstSettled, false);
+  output.emit('drain');
+  const first = await firstPromise;
+  assert.equal(first.state, 'start');
+
+  const secondPromise = ledger({ actor: 'verifier', phase: 'protocol-verification', state: 'complete' });
+  await setImmediate();
+  output.writes[1].callback();
+  const second = await secondPromise;
+  assert.equal(second.state, 'complete');
+  await delay(25);
+  assert.equal(output.listenerCount('error'), 0);
+  assert.equal(output.listenerCount('close'), 0);
+  assert.equal(output.listenerCount('drain'), 0);
+});
+
+test('strict provenance writer bounds a stalled callback or drain and cleans up listeners', async () => {
+  class StalledOutput extends EventEmitter {
+    write() { return false; }
+  }
+
+  const output = new StalledOutput();
+  const ledger = createHarnessProvenanceLedger(output);
+  await assert.rejects(
+    ledger({ actor: 'verifier', phase: 'protocol-verification', state: 'start' }),
+    (error) => error?.statusCode === 503,
+  );
+  await delay(25);
+  assert.equal(output.listenerCount('error'), 0);
+  assert.equal(output.listenerCount('close'), 0);
+  assert.equal(output.listenerCount('drain'), 0);
+});
+
+test('local verifier and Android Maestro runners bracket traffic with explicit provenance markers', () => {
+  const localRunner = fs.readFileSync(path.join(scriptDirectory, 'run-local.sh'), 'utf8');
+  const androidRunner = fs.readFileSync(path.join(scriptDirectory, 'run-android-emulator.sh'), 'utf8');
+  const verifierStart = localRunner.indexOf('record_harness_marker verifier protocol-verification start');
+  const verifierCommand = localRunner.indexOf('if node "$script_dir/verify-backend.mjs"');
+  const verifierComplete = localRunner.indexOf('record_harness_marker verifier protocol-verification complete');
+  const maestroStart = androidRunner.indexOf('record_harness_marker native-maestro "$stage" start');
+  const maestroCommand = androidRunner.indexOf('if ! maestro --device "$serial"');
+  const maestroComplete = androidRunner.indexOf('record_harness_marker native-maestro "$stage" complete');
+  assert.ok(verifierStart >= 0 && verifierStart < verifierCommand && verifierCommand < verifierComplete);
+  assert.ok(maestroStart >= 0 && maestroStart < maestroCommand && maestroCommand < maestroComplete);
+  assert.match(localRunner, /--header @- "\$harness_provenance_url"/);
+  assert.match(androidRunner, /--header @- "\$harness_provenance_url"/);
+  assert.match(localRunner, /x-neryth-e2e-control-secret: \$control_secret/);
+  assert.match(androidRunner, /x-neryth-e2e-control-secret: \$capability_secret/);
 });
 
 test('proxy ledger drops while a real Writable is stalled and cleans up after drain', async () => {
@@ -268,7 +708,9 @@ test('proxy ledger drops while a real Writable is stalled and cleans up after dr
     assert.ok(output.listenerCount('drain') <= baselineDrainListeners + 1);
     assert.deepEqual(warnings, []);
     const event = JSON.parse(output.chunks[0]);
-    assert.deepEqual(Object.keys(event).sort(), ['durationMs', 'event', 'method', 'pathname', 'sequence', 'status']);
+    assert.deepEqual(Object.keys(event).sort(), [
+      'durationMs', 'event', 'method', 'monotonicMs', 'pathname', 'sequence', 'status', 'wallTime',
+    ]);
     assert.equal(event.pathname, '/api/v1/mobile/field/my-work');
     assert.doesNotMatch(output.chunks[0], /stalled-secret|token=/);
 
@@ -475,10 +917,10 @@ test('HTTPS proxy ledger records the safe pathname for success and upstream fail
     const events = lines.map((line) => JSON.parse(line)).filter((entry) => entry.event === 'mobile_e2e_proxy_request');
     assert.equal(events.length, 2);
     assert.deepEqual(Object.keys(events[0]).sort(), [
-      'durationMs', 'event', 'method', 'pathname', 'responseBytes', 'sequence', 'status',
+      'durationMs', 'event', 'method', 'monotonicMs', 'pathname', 'responseBytes', 'sequence', 'status', 'wallTime',
     ]);
     assert.deepEqual(Object.keys(events[1]).sort(), [
-      'durationMs', 'event', 'method', 'pathname', 'sequence', 'status',
+      'durationMs', 'event', 'method', 'monotonicMs', 'pathname', 'sequence', 'status', 'wallTime',
     ]);
     assert.equal(events[0].method, 'GET');
     assert.equal(events[0].pathname, '/api/v1/mobile/field/my-work');
@@ -491,6 +933,8 @@ test('HTTPS proxy ledger records the safe pathname for success and upstream fail
     for (const event of events) {
       assert.ok(Number.isSafeInteger(event.sequence) && event.sequence > 0);
       assert.ok(Number.isSafeInteger(event.durationMs) && event.durationMs >= 0 && event.durationMs <= 2_147_483_647);
+      assert.ok(Number.isSafeInteger(event.monotonicMs) && event.monotonicMs >= 0);
+      assert.match(event.wallTime, /^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.\d{3}Z$/);
     }
     const serializedLines = lines.join('');
     for (const secret of [querySecret, headerSecret, bodySecret, responseBody, 'facility-secret', 'company-secret']) {

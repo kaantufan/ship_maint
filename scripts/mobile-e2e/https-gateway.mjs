@@ -16,13 +16,46 @@ const MAX_PROXY_BODY_BYTES = 1024 * 1024;
 const MAX_HEADER_BYTES = 16 * 1024;
 const IDLE_TIMEOUT_MS = 15_000;
 const PROXY_LEDGER_EVENT = 'mobile_e2e_proxy_request';
+const HARNESS_PROVENANCE_EVENT = 'mobile_e2e_harness_provenance';
 const PROXY_LEDGER_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const PROXY_LEDGER_PATHS = new Set(['/api/v1/mobile/field/my-work']);
 const MAX_LEDGER_PATHNAME_BYTES = 512;
 const MAX_LEDGER_DURATION_MS = 2_147_483_647;
 const MAX_LEDGER_RESPONSE_BYTES = 2_147_483_647;
 const MAX_LEDGER_PENDING_WRITES = 256;
-let proxyLedgerSequence = 0;
+const MAX_PROVENANCE_BODY_BYTES = 1024;
+const MAX_PROVENANCE_PENDING_WRITES = 32;
+const PROVENANCE_WRITE_TIMEOUT_MS = 1_000;
+const HARNESS_PROVENANCE_PATH = '/__neryth_e2e/provenance';
+const HARNESS_PROVENANCE_ACTORS = new Set(['verifier', 'native-maestro']);
+const HARNESS_PROVENANCE_PHASES = new Set([
+  'protocol-verification',
+  'offline',
+  'relaunch',
+  'reconnect',
+  'account',
+  'multi-work',
+  'multipart-checkpoint',
+  'multipart-conflict',
+  'approval',
+  'device-delivery',
+  'accessibility',
+]);
+const HARNESS_PROVENANCE_STATES = new Set(['start', 'complete', 'failed']);
+const HARNESS_PROVENANCE_ACTOR_PHASES = new Map([
+  ['verifier', new Set(['protocol-verification'])],
+  ['native-maestro', new Set([
+    'offline', 'relaunch', 'reconnect', 'account', 'multi-work',
+    'multipart-checkpoint', 'multipart-conflict', 'approval', 'device-delivery', 'accessibility',
+  ])],
+]);
+const MONOTONIC_ORIGIN = process.hrtime.bigint();
+let ledgerSequence = 0;
+
+export const MOBILE_E2E_PROVENANCE_PATH = HARNESS_PROVENANCE_PATH;
+export const MOBILE_E2E_PROVENANCE_ACTORS = Object.freeze([...HARNESS_PROVENANCE_ACTORS]);
+export const MOBILE_E2E_PROVENANCE_PHASES = Object.freeze([...HARNESS_PROVENANCE_PHASES]);
+export const MOBILE_E2E_PROVENANCE_STATES = Object.freeze([...HARNESS_PROVENANCE_STATES]);
 
 function normalizedLedgerMethod(method) {
   const normalized = typeof method === 'string' ? method.toUpperCase() : '';
@@ -62,6 +95,7 @@ function boundedLedgerResponseBytes(responseBytes) {
 }
 
 const proxyLedgerOutputStates = new WeakMap();
+const provenanceLedgerOutputStates = new WeakMap();
 
 function outputIsUnavailable(output) {
   return output.destroyed === true || output.closed === true || output.writableEnded === true
@@ -178,16 +212,16 @@ function markProxyLedgerOutputBlocked(state) {
 function writeGatewayLine(output, value) {
   let entry;
   try {
-    if (typeof output?.write !== 'function') return;
+    if (typeof output?.write !== 'function') return false;
     if (outputIsUnavailable(output)) {
       const state = proxyLedgerOutputStates.get(output);
       if (state?.active) detachProxyLedgerOutputState(output, state);
-      return;
+      return false;
     }
     const currentState = proxyLedgerOutputStates.get(output);
-    if (currentState?.active && (currentState.blocked || currentState.pending.size >= MAX_LEDGER_PENDING_WRITES)) return;
+    if (currentState?.active && (currentState.blocked || currentState.pending.size >= MAX_LEDGER_PENDING_WRITES)) return false;
     entry = retainProxyLedgerOutputWrite(output);
-    if (!entry) return;
+    if (!entry) return false;
     // Do not await or queue stdout: evidence logging must never add backpressure to the proxy.
     const accepted = output.write(`${JSON.stringify(value)}\n`, (error) => {
       // Keep the listener through one turn so an error emitted immediately before or after
@@ -196,34 +230,373 @@ function writeGatewayLine(output, value) {
       scheduleProxyLedgerOutputWriteRelease(entry, error ? 1 : 0);
     });
     if (accepted === false && entry.state.active) markProxyLedgerOutputBlocked(entry.state);
+    return true;
   } catch {
     // A closed or failing evidence pipe must not change request handling semantics.
     // The callback may never arrive after a synchronous write failure; defer cleanup one turn
     // so an error emitted by the write itself is still observed by the temporary listener.
     if (entry) entry.failed = true;
     scheduleProxyLedgerOutputWriteRelease(entry, 1);
+    return false;
   }
 }
 
-function nextProxyLedgerSequence() {
-  if (proxyLedgerSequence < Number.MAX_SAFE_INTEGER) proxyLedgerSequence += 1;
-  return proxyLedgerSequence;
+function provenanceUnavailableError() {
+  return Object.assign(new Error('Harness provenance logger is unavailable'), { statusCode: 503 });
+}
+
+function removeOutputListener(output, eventName, listener) {
+  try {
+    if (typeof output.removeListener === 'function') {
+      output.removeListener(eventName, listener);
+    } else if (typeof output.off === 'function') {
+      output.off(eventName, listener);
+    }
+  } catch {
+    // Evidence cleanup is best effort; never expose stream errors to callers.
+  }
+}
+
+function addOutputListener(output, eventName, listener) {
+  if (typeof output.on === 'function') {
+    output.on(eventName, listener);
+    return true;
+  }
+  if (typeof output.once === 'function') {
+    output.once(eventName, listener);
+    return true;
+  }
+  return false;
+}
+
+function strictOutputCanManageListeners(output) {
+  return (typeof output.on === 'function' || typeof output.once === 'function')
+    && (typeof output.removeListener === 'function' || typeof output.off === 'function');
+}
+
+function detachProvenanceLedgerOutputState(state) {
+  if (!state?.active) return;
+  state.active = false;
+  if (state.cleanupTimer !== undefined) {
+    clearImmediate(state.cleanupTimer);
+    state.cleanupTimer = undefined;
+  }
+  const { output } = state;
+  if (state.errorListenerAttached) removeOutputListener(output, 'error', state.onError);
+  if (state.closeListenerAttached) removeOutputListener(output, 'close', state.onClose);
+  if (state.drainListenerAttached) removeOutputListener(output, 'drain', state.onDrain);
+  state.errorListenerAttached = false;
+  state.closeListenerAttached = false;
+  state.drainListenerAttached = false;
+  if (provenanceLedgerOutputStates.get(output) === state) provenanceLedgerOutputStates.delete(output);
+}
+
+function scheduleProvenanceLedgerOutputStateCleanup(state, graceTurns = 2) {
+  if (!state?.active || state.pending.size > 0 || state.cleanupTimer !== undefined) return;
+  let turnsRemaining = Math.max(1, graceTurns);
+  const cleanup = () => {
+    state.cleanupTimer = undefined;
+    if (!state.active || state.pending.size > 0) return;
+    if (turnsRemaining > 0) {
+      turnsRemaining -= 1;
+      state.cleanupTimer = setImmediate(cleanup);
+      return;
+    }
+    detachProvenanceLedgerOutputState(state);
+  };
+  state.cleanupTimer = setImmediate(cleanup);
+}
+
+function createProvenanceLedgerOutputState(output) {
+  if ((typeof output !== 'object' && typeof output !== 'function') || output === null) return undefined;
+  const state = {
+    active: true,
+    output,
+    pending: new Set(),
+    faulted: false,
+    cleanupTimer: undefined,
+    errorListenerAttached: false,
+    closeListenerAttached: false,
+    drainListenerAttached: false,
+    onError: undefined,
+    onClose: undefined,
+    onDrain: undefined,
+  };
+  state.onError = () => failProvenanceLedgerOutputState(state);
+  state.onClose = () => failProvenanceLedgerOutputState(state);
+  state.onDrain = () => {
+    state.drainListenerAttached = false;
+    removeOutputListener(output, 'drain', state.onDrain);
+    for (const operation of state.pending) {
+      operation.drained = true;
+      maybeCompleteProvenanceWrite(operation);
+    }
+  };
+  provenanceLedgerOutputStates.set(output, state);
+  try {
+    // A normal Writable supports removeListener. If a custom output does not
+    // expose listeners, callback-only success remains supported, while stream
+    // failures are observed whenever the event API is available.
+    if (strictOutputCanManageListeners(output)) {
+      state.errorListenerAttached = addOutputListener(output, 'error', state.onError);
+      state.closeListenerAttached = addOutputListener(output, 'close', state.onClose);
+    }
+  } catch {
+    detachProvenanceLedgerOutputState(state);
+    return undefined;
+  }
+  return state;
+}
+
+function settleProvenanceWriteFailure(operation) {
+  if (!operation || operation.settled) return;
+  operation.settled = true;
+  if (operation.timer !== undefined) {
+    clearTimeout(operation.timer);
+    operation.timer = undefined;
+  }
+  if (operation.settlementTimer !== undefined) {
+    clearImmediate(operation.settlementTimer);
+    operation.settlementTimer = undefined;
+  }
+  const { state } = operation;
+  state.pending.delete(operation);
+  operation.reject(provenanceUnavailableError());
+  scheduleProvenanceLedgerOutputStateCleanup(state, 2);
+}
+
+function settleProvenanceWriteSuccess(operation) {
+  if (!operation || operation.settled) return;
+  try {
+    if (outputIsUnavailable(operation.state.output)) {
+      failProvenanceLedgerOutputState(operation.state);
+      return;
+    }
+  } catch {
+    failProvenanceLedgerOutputState(operation.state);
+    return;
+  }
+  operation.settled = true;
+  if (operation.timer !== undefined) {
+    clearTimeout(operation.timer);
+    operation.timer = undefined;
+  }
+  if (operation.settlementTimer !== undefined) {
+    clearImmediate(operation.settlementTimer);
+    operation.settlementTimer = undefined;
+  }
+  const { state } = operation;
+  state.pending.delete(operation);
+  operation.resolve();
+  scheduleProvenanceLedgerOutputStateCleanup(state, 2);
+}
+
+function failProvenanceLedgerOutputState(state) {
+  if (!state?.active) return;
+  state.faulted = true;
+  for (const operation of [...state.pending]) settleProvenanceWriteFailure(operation);
+  scheduleProvenanceLedgerOutputStateCleanup(state, 2);
+}
+
+function maybeCompleteProvenanceWrite(operation) {
+  if (!operation || operation.settled || operation.settlementTimer !== undefined
+      || !operation.writeReturned || !operation.callbackDone || (operation.needsDrain && !operation.drained)) return;
+  try {
+    if (outputIsUnavailable(operation.state.output)) {
+      failProvenanceLedgerOutputState(operation.state);
+      return;
+    }
+  } catch {
+    failProvenanceLedgerOutputState(operation.state);
+    return;
+  }
+  // Keep error/close listeners alive for two turns after the callback. This
+  // handles streams that report a callback failure and emit EPIPE/close just
+  // after it, before the endpoint is allowed to answer 204.
+  let turnsRemaining = 2;
+  const settle = () => {
+    operation.settlementTimer = undefined;
+    if (operation.settled) return;
+    if (turnsRemaining > 0) {
+      turnsRemaining -= 1;
+      operation.settlementTimer = setImmediate(settle);
+      return;
+    }
+    settleProvenanceWriteSuccess(operation);
+  };
+  operation.settlementTimer = setImmediate(settle);
+}
+
+function writeProvenanceGatewayLine(output, value) {
+  return new Promise((resolve, reject) => {
+    let state;
+    let operation;
+    try {
+      if (typeof output?.write !== 'function') throw provenanceUnavailableError();
+      if (outputIsUnavailable(output)) throw provenanceUnavailableError();
+      state = provenanceLedgerOutputStates.get(output);
+      if (!state?.active) state = createProvenanceLedgerOutputState(output);
+      if (!state || state.faulted || state.pending.size >= MAX_PROVENANCE_PENDING_WRITES) {
+        throw provenanceUnavailableError();
+      }
+      operation = {
+        state,
+        callbackDone: false,
+        writeReturned: false,
+        needsDrain: false,
+        drained: false,
+        settled: false,
+        timer: undefined,
+        settlementTimer: undefined,
+        resolve,
+        reject,
+      };
+      state.pending.add(operation);
+      operation.timer = setTimeout(() => failProvenanceLedgerOutputState(state), PROVENANCE_WRITE_TIMEOUT_MS);
+      if (!state.drainListenerAttached && strictOutputCanManageListeners(output)) {
+        state.drainListenerAttached = addOutputListener(output, 'drain', state.onDrain);
+        if (!state.drainListenerAttached) {
+          failProvenanceLedgerOutputState(state);
+          return;
+        }
+      }
+      const accepted = output.write(`${JSON.stringify(value)}\n`, (error) => {
+        if (operation.settled || operation.callbackDone) return;
+        operation.callbackDone = true;
+        if (error) {
+          failProvenanceLedgerOutputState(state);
+          return;
+        }
+        try {
+          if (outputIsUnavailable(output)) {
+            failProvenanceLedgerOutputState(state);
+            return;
+          }
+        } catch {
+          failProvenanceLedgerOutputState(state);
+          return;
+        }
+        maybeCompleteProvenanceWrite(operation);
+      });
+      operation.needsDrain = accepted === false;
+      operation.writeReturned = true;
+      if (operation.needsDrain && !operation.drained && !state.drainListenerAttached) {
+        if (!strictOutputCanManageListeners(output)) {
+          failProvenanceLedgerOutputState(state);
+          return;
+        }
+        state.drainListenerAttached = addOutputListener(output, 'drain', state.onDrain);
+        if (!state.drainListenerAttached) {
+          failProvenanceLedgerOutputState(state);
+          return;
+        }
+      }
+      if (operation.needsDrain && operation.drained === false && state.drainListenerAttached === false) {
+        failProvenanceLedgerOutputState(state);
+        return;
+      }
+      maybeCompleteProvenanceWrite(operation);
+    } catch {
+      if (state && operation && !operation.settled) failProvenanceLedgerOutputState(state);
+      else reject(provenanceUnavailableError());
+    }
+  });
+}
+
+function nextLedgerSequence() {
+  if (ledgerSequence < Number.MAX_SAFE_INTEGER) ledgerSequence += 1;
+  return ledgerSequence;
+}
+
+function ledgerTimestamps() {
+  let monotonicMs = 0;
+  try {
+    const elapsed = process.hrtime.bigint() - MONOTONIC_ORIGIN;
+    monotonicMs = Number(elapsed / 1_000_000n);
+    if (!Number.isSafeInteger(monotonicMs) || monotonicMs < 0) monotonicMs = 0;
+  } catch {
+    // A monotonic clock failure must not affect proxy handling or evidence output.
+  }
+  let wallTime = '1970-01-01T00:00:00.000Z';
+  try {
+    const candidate = new Date().toISOString();
+    if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.\d{3}Z$/.test(candidate)) {
+      wallTime = candidate;
+    }
+  } catch {
+    // Keep the event shape bounded even if a hostile test replaces Date globally.
+  }
+  return { monotonicMs, wallTime };
+}
+
+function addLedgerTimestamps(event) {
+  return { ...event, ...ledgerTimestamps() };
+}
+
+function exactObjectKeys(value, expected) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === expected.length
+    && expected.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+export function validateHarnessProvenanceMarker(value) {
+  const expectedKeys = ['actor', 'phase', 'state'];
+  if (!exactObjectKeys(value, expectedKeys)
+      || typeof value.actor !== 'string' || typeof value.phase !== 'string' || typeof value.state !== 'string'
+      || !HARNESS_PROVENANCE_ACTORS.has(value.actor)
+      || !HARNESS_PROVENANCE_PHASES.has(value.phase)
+      || !HARNESS_PROVENANCE_STATES.has(value.state)
+      || !HARNESS_PROVENANCE_ACTOR_PHASES.get(value.actor)?.has(value.phase)) {
+    throw Object.assign(new Error('Harness provenance marker is invalid'), { statusCode: 400 });
+  }
+  return { actor: value.actor, phase: value.phase, state: value.state };
+}
+
+export function isHarnessProvenancePath(requestUrl) {
+  if (typeof requestUrl !== 'string' || requestUrl.length === 0 || requestUrl.includes('#')) return false;
+  const separator = requestUrl.indexOf('?');
+  const rawPath = requestUrl.slice(0, separator < 0 ? requestUrl.length : separator);
+  return rawPath === HARNESS_PROVENANCE_PATH;
+}
+
+function boundedProvenanceContentLength(value) {
+  if (value === undefined) return true;
+  return typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
+    && Number.isSafeInteger(Number(value)) && Number(value) <= MAX_PROVENANCE_BODY_BYTES;
+}
+
+function provenanceResponse(response, statusCode, code, message) {
+  if (response.writableEnded || response.destroyed) return;
+  response.writeHead(statusCode, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  response.end(JSON.stringify({ error: { code, message } }));
 }
 
 export function createProxyRequestLedger(output = process.stdout) {
   return ({ method, requestUrl, statusCode, durationMs, responseBytes }) => {
-    const event = {
+    const event = addLedgerTimestamps({
       event: PROXY_LEDGER_EVENT,
-      sequence: nextProxyLedgerSequence(),
+      sequence: nextLedgerSequence(),
       method: normalizedLedgerMethod(method),
       pathname: ledgerPathname(requestUrl),
       status: boundedLedgerStatus(statusCode),
       durationMs: boundedLedgerDuration(durationMs),
-    };
+    });
     const boundedResponseBytes = boundedLedgerResponseBytes(responseBytes);
     if (boundedResponseBytes !== undefined) event.responseBytes = boundedResponseBytes;
     writeGatewayLine(output, event);
     return event;
+  };
+}
+
+export function createHarnessProvenanceLedger(output = process.stdout) {
+  return (marker) => {
+    const normalized = validateHarnessProvenanceMarker(marker);
+    const event = addLedgerTimestamps({
+      event: HARNESS_PROVENANCE_EVENT,
+      sequence: nextLedgerSequence(),
+      ...normalized,
+    });
+    return writeProvenanceGatewayLine(output, event).then(() => event);
   };
 }
 
@@ -423,6 +796,79 @@ export function proxyBodyLengthAllowed(value) {
   return Number.isSafeInteger(parsed) && parsed <= MAX_PROXY_BODY_BYTES;
 }
 
+async function receiveHarnessProvenance(request, response, recordHarnessProvenance, config) {
+  request.setTimeout(IDLE_TIMEOUT_MS, () => request.destroy(new Error('Disposable provenance timed out')));
+  if (request.url !== HARNESS_PROVENANCE_PATH) {
+    request.resume();
+    provenanceResponse(response, 400, 'MOBILE_E2E_PROVENANCE_PATH_INVALID', 'Disposable provenance path is invalid');
+    return;
+  }
+  const controlSecret = request.headers['x-neryth-e2e-control-secret'];
+  if (typeof controlSecret !== 'string' || typeof config?.secret !== 'string'
+      || !safeEqual(controlSecret, config.secret)) {
+    request.resume();
+    provenanceResponse(response, 403, 'MOBILE_E2E_PROVENANCE_UNAUTHORIZED', 'Disposable provenance authorization is invalid');
+    return;
+  }
+  if (request.method !== 'POST') {
+    request.resume();
+    provenanceResponse(response, 405, 'MOBILE_E2E_PROVENANCE_METHOD_NOT_ALLOWED', 'Disposable provenance method is not allowed');
+    return;
+  }
+  const contentType = request.headers['content-type'];
+  if (typeof contentType !== 'string' || contentType.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    request.resume();
+    provenanceResponse(response, 415, 'MOBILE_E2E_PROVENANCE_CONTENT_TYPE_INVALID', 'Disposable provenance content type is invalid');
+    return;
+  }
+  if (!boundedProvenanceContentLength(request.headers['content-length'])) {
+    request.resume();
+    provenanceResponse(response, 413, 'MOBILE_E2E_PROVENANCE_BODY_TOO_LARGE', 'Disposable provenance body exceeded the gateway limit');
+    return;
+  }
+
+  const chunks = [];
+  let received = 0;
+  let oversized = false;
+  try {
+    for await (const chunk of request) {
+      const buffer = Buffer.from(chunk);
+      received += buffer.byteLength;
+      if (received <= MAX_PROVENANCE_BODY_BYTES) chunks.push(buffer);
+      else oversized = true;
+    }
+  } catch {
+    provenanceResponse(response, 400, 'MOBILE_E2E_PROVENANCE_BODY_INVALID', 'Disposable provenance body is invalid');
+    return;
+  }
+  if (oversized) {
+    provenanceResponse(response, 413, 'MOBILE_E2E_PROVENANCE_BODY_TOO_LARGE', 'Disposable provenance body exceeded the gateway limit');
+    return;
+  }
+
+  let marker;
+  try {
+    marker = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    provenanceResponse(response, 400, 'MOBILE_E2E_PROVENANCE_BODY_INVALID', 'Disposable provenance body is invalid');
+    return;
+  }
+  try {
+    await recordHarnessProvenance(marker);
+  } catch (error) {
+    if (error?.statusCode === 400) {
+      provenanceResponse(response, 400, 'MOBILE_E2E_PROVENANCE_MARKER_INVALID', 'Disposable provenance marker is invalid');
+    } else {
+      provenanceResponse(response, 503, 'MOBILE_E2E_PROVENANCE_UNAVAILABLE', 'Disposable provenance is unavailable');
+    }
+    return;
+  }
+  if (!response.writableEnded && !response.destroyed) {
+    response.writeHead(204, { 'cache-control': 'no-store', 'content-length': '0' });
+    response.end();
+  }
+}
+
 function proxyHttp(request, response, config, recordProxyRequest) {
   const startedAt = process.hrtime.bigint();
   let upstream;
@@ -607,9 +1053,16 @@ export function loadGatewayConfig(environment = process.env) {
 
 export function startGateway(config, { output = process.stdout } = {}) {
   const recordProxyRequest = createProxyRequestLedger(output);
+  const recordHarnessProvenance = createHarnessProvenanceLedger(output);
   const server = https.createServer({
     cert: fs.readFileSync(config.certFile), key: fs.readFileSync(config.keyFile), maxHeaderSize: MAX_HEADER_BYTES,
   }, (request, response) => {
+    if (isHarnessProvenancePath(request.url || '')) {
+      void receiveHarnessProvenance(request, response, recordHarnessProvenance, config).catch(() => {
+        provenanceResponse(response, 400, 'MOBILE_E2E_PROVENANCE_BODY_INVALID', 'Disposable provenance body is invalid');
+      });
+      return;
+    }
     const pathname = new URL(request.url || '/', config.uploadOrigin).pathname;
     if (OBJECT_PATH_PATTERN.test(pathname)) {
       void receiveUpload(request, response, config).catch(() => {
@@ -626,7 +1079,7 @@ export function startGateway(config, { output = process.stdout } = {}) {
   server.keepAliveTimeout = 5_000;
   server.setTimeout(IDLE_TIMEOUT_MS, (socket) => socket.destroy());
   server.listen(config.port, '127.0.0.1', () => writeGatewayLine(output, {
-    ready: true, port: server.address().port, hostname: config.hostname,
+    ready: true, port: server.address().port,
   }));
   return server;
 }
