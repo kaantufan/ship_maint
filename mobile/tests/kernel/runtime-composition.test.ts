@@ -10658,6 +10658,152 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
+  it('does not let periodic progress drain while a registered online flight owns reconciliation', async () => {
+    jest.useFakeTimers();
+    try {
+      const runtime = new ProductionMobileRuntime({ ...dependencies({}).dependencies, wallNow: Date.now });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      };
+      const drainReady = jest.fn().mockResolvedValue([]);
+      const nextProgressAt = jest.fn().mockResolvedValue(null);
+      const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never)
+        .mockResolvedValue(undefined as never);
+      let releaseOnlineFlight!: () => void;
+      const onlineFlight = new Promise<void>((resolve) => { releaseOnlineFlight = resolve; });
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(runtime),
+        vault,
+        syncEngine: { drainReady, nextProgressAt },
+        onlineFlight,
+      });
+
+      (runtime as unknown as { scheduleSyncProgress(): void }).scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+
+      expect(drainReady).not.toHaveBeenCalled();
+      expect(refreshDraftReceipt).not.toHaveBeenCalled();
+
+      releaseOnlineFlight();
+      (runtime as unknown as Record<string, unknown>).onlineFlight = null;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('waits for an already-running periodic progress flight before registering online reconciliation', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    let releaseProgress!: () => void;
+    const progressFlight = new Promise<number | null>((resolve) => {
+      releaseProgress = () => {
+        (armed.runtime as unknown as Record<string, unknown>).syncProgressFlight = null;
+        resolve(null);
+      };
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      syncProgressFlight: progressFlight,
+    });
+
+    const online = armed.runtime.resumeOnline();
+    try {
+      await Promise.resolve();
+      expect(armed.authoritativeMe).not.toHaveBeenCalled();
+      expect((armed.runtime as unknown as { onlineFlight: Promise<void> | null }).onlineFlight).toBeNull();
+
+      releaseProgress();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseProgress();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('keeps the selected accepted draft through pull, hydrate, drain, and receipt without scheduler interleave', async () => {
+    jest.useFakeTimers();
+    const batchId = '00000000-0000-4000-8000-000000000024';
+    const operationIds = [
+      '00000000-0000-4000-8000-000000000025',
+      '00000000-0000-4000-8000-000000000026',
+      '00000000-0000-4000-8000-000000000027',
+    ];
+    const draft: WorkExecutionDraft = {
+      ...pendingEvidenceDraft(),
+      evidence: null,
+      evidenceItems: [],
+      status: 'ACCEPTED',
+      batchId,
+      submissionOperationIds: operationIds,
+      submissionBatchIds: [batchId],
+      submissionStage: 2,
+    };
+    const database = new RuntimeEvidenceDatabase();
+    database.workPayload = JSON.stringify(draft);
+    database.workSyncState = 'ACCEPTED';
+    database.workSelection = {
+      company_id: draft.companyId,
+      principal_id: draft.principalId,
+      authz_version: draft.authzVersion,
+      facility_id: draft.facilityId,
+      selected_work_local_id: draft.localId,
+      revision: 1,
+      updated_at: draft.updatedAt,
+    };
+    database.syncReceipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+
+    let markPullStarted!: () => void;
+    let releasePull!: () => void;
+    const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
+    const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
+    let drainReady: jest.Mock | undefined;
+    const myWork = jest.fn(async (facilityId: string, cursor: string | null) => {
+      if (facilityId === ids.facilityId) {
+        markPullStarted();
+        drainReady = jest.fn().mockResolvedValue([]);
+        Object.assign(armedRuntime as unknown as Record<string, unknown>, {
+          syncEngine: {
+            drainReady,
+            nextProgressAt: jest.fn().mockResolvedValue(null),
+          },
+        });
+        await pullRelease;
+      }
+      return { protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [] };
+    });
+    let armedRuntime!: ProductionMobileRuntime;
+    let online: Promise<void> | undefined;
+
+    try {
+      const armed = await armOnlinePipelineRuntime({ database, myWork });
+      armedRuntime = armed.runtime;
+      Object.assign(armedRuntime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(armedRuntime, { draft }),
+      });
+      online = armedRuntime.resumeOnline();
+      await pullStarted;
+
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toBeDefined();
+      expect(drainReady).not.toHaveBeenCalled();
+
+      releasePull();
+      await expect(online).resolves.toBeUndefined();
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      expect((armedRuntime as unknown as { syncProgressTimer: ReturnType<typeof setTimeout> | null })
+        .syncProgressTimer).not.toBeNull();
+      expect(armedRuntime.getSnapshot()).toMatchObject({
+        selectedWorkLocalId: draft.localId,
+        workItems: [{ localId: draft.localId }],
+        draft: { localId: draft.localId, status: 'APPLIED' },
+      });
+    } finally {
+      releasePull();
+      if (armedRuntime) await stopOnlineTestRuntime(armedRuntime, online);
+      jest.useRealTimers();
+    }
+  });
+
   it('fences a facility-created sync engine after deferred SQLite work crosses background', async () => {
     const batchId = '00000000-0000-4000-8000-000000000036';
     const operationId = '00000000-0000-4000-8000-000000000037';

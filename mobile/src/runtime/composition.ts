@@ -7893,6 +7893,17 @@ export class ProductionMobileRuntime {
       const active = this.onlineFlight;
       return this.settlePublicOnlineFlight(active, true);
     }
+    if (this.syncProgressFlight) {
+      const active = this.syncProgressFlight;
+      // Periodic queue progress and the full reconnect pipeline share the
+      // same durable work rows.  Let the already-started progress flight
+      // settle before registering an online owner; otherwise ASSIGNED_PULL /
+      // HYDRATE can race a receipt drain and hide the selected local draft.
+      return active.then(
+        () => this.resumeOnline(),
+        () => this.resumeOnline(),
+      );
+    }
     const lifecycleGeneration = this.startupLifecycleGeneration;
     if (!this.vault || !this.session || !this.dependencies.authGateway
       || !this.foreground || !this.snapshot.online) {
@@ -7907,11 +7918,18 @@ export class ProductionMobileRuntime {
     // guard authoritative even during the first microtask of the flight.
     this.onlineLifecycleGeneration = lifecycleGeneration;
     const active = this.executeOnline(lifecycleGeneration, attempt).finally(() => {
+      let scheduleProgress = false;
       if (this.onlineFlight === active) {
         this.onlineFlight = null;
         this.onlineLifecycleGeneration = null;
+        scheduleProgress = true;
       }
       if (this.onlineAttempt === attempt) this.onlineAttempt = null;
+      // `executeOnline` schedules its next periodic pass before this finally
+      // block, while `onlineFlight` is still registered.  Re-arm after the
+      // owner is released so a timer that was suppressed during reconnect is
+      // not lost.
+      if (scheduleProgress && this.snapshot.onlineSyncState === 'COMPLETE') this.scheduleSyncProgress();
     });
     this.onlineFlight = active;
     this.onlineLifecycleGeneration = lifecycleGeneration;
@@ -9261,6 +9279,7 @@ export class ProductionMobileRuntime {
       && this.snapshot.writeAuthority === 'FULL'
       && this.snapshot.accountAccess?.mode === 'FULL'
       && this.syncEngine !== null
+      && this.onlineFlight === null
       && (this.snapshot.phase === 'READY' || this.snapshot.phase === 'OFFLINE_READY');
   }
 
