@@ -106,6 +106,7 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   onlineStage: null,
   onlineAttemptId: null,
   assignedProjectionState: 'UNAVAILABLE',
+  terminalWorkReceipt: null,
   leaseState: 'NO_LEASE', leaseExpiresAt: null,
   devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null,
   accountAccess: null,
@@ -157,6 +158,20 @@ const technicianWork = (): MobileRuntimeSnapshot['workItems'][number] => ({
   meteredPartId: null,
   meterExpectedVersion: null,
   updatedAt: '2026-08-30T09:00:00.000Z',
+});
+
+const terminalReceipt = (): NonNullable<MobileRuntimeSnapshot['terminalWorkReceipt']> => ({
+  companyId: '00000000-0000-4000-8000-000000000001',
+  principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
+  authorizationRevision: 'wire-revision-a',
+  facilityId: '00000000-0000-4000-8000-000000000003',
+  localId: '00000000-0000-4000-8000-000000000010',
+  workOrderId: '00000000-0000-4000-8000-000000000010',
+  correctionForOperationId: null,
+  batchId: '00000000-0000-4000-8000-000000000011',
+  schemaVersion: 1,
+  createdAt: '2026-08-30T09:00:00.000Z',
 });
 
 const technicianSnapshot = (
@@ -833,6 +848,77 @@ test('production My Work leaves an actual assigned work list visible', () => {
   expect(view.getByTestId(`assigned-work-item-${workOrderId}`)).toBeOnTheScreen();
   expect(view.getByText('Inspect emergency bilge pump')).toBeOnTheScreen();
   expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+});
+
+test.each([
+  ['READY', true, 'CURRENT'],
+  ['OFFLINE_READY', false, 'STALE'],
+] as const)('production My Work exposes an exact terminal receipt without assigned rows in safe %s scope', (
+  phase,
+  online,
+  assignedProjectionState,
+) => {
+  mockSnapshot = technicianSnapshot({
+    phase,
+    online,
+    assignedProjectionState,
+    workItems: [],
+    selectedWorkLocalId: null,
+    cachedWork: null,
+    draft: null,
+    terminalWorkReceipt: terminalReceipt(),
+    errorCode: null,
+    onlineSyncState: 'COMPLETE',
+    onlineStage: 'COMPLETE',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('sync-center')).toBeOnTheScreen();
+  expect(view.getByTestId('receipt-applied-work')).toBeOnTheScreen();
+  expect(view.getByText('Applied')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list-stale')).toBeNull();
+  expect(view.queryByText('Inspect emergency bilge pump')).toBeNull();
+  expect(mockRuntime.field.getWorkOrder).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['requester', requesterSnapshot({ terminalWorkReceipt: terminalReceipt() })],
+  ['loading', technicianSnapshot({
+    terminalWorkReceipt: terminalReceipt(),
+    onlineSyncState: 'RUNNING', onlineStage: 'ASSIGNED_PULL', assignedProjectionState: 'LOADING',
+    workItems: [], selectedWorkLocalId: null, cachedWork: null, draft: null,
+  })],
+  ['unavailable', technicianSnapshot({
+    terminalWorkReceipt: terminalReceipt(), assignedProjectionState: 'UNAVAILABLE',
+    workItems: [], selectedWorkLocalId: null, cachedWork: null, draft: null,
+  })],
+  ['stale-security', technicianSnapshot({
+    terminalWorkReceipt: terminalReceipt(), assignedProjectionState: 'STALE',
+    workItems: [], selectedWorkLocalId: null, cachedWork: null, draft: null,
+  })],
+  ['foreign-scope', technicianSnapshot({
+    terminalWorkReceipt: { ...terminalReceipt(), facilityId: '00000000-0000-4000-8000-000000000004' },
+    workItems: [], selectedWorkLocalId: null, cachedWork: null, draft: null,
+  })],
+  ['blocked', technicianSnapshot({
+    terminalWorkReceipt: terminalReceipt(), phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN',
+    workItems: [], selectedWorkLocalId: null, cachedWork: null, draft: null,
+  })],
+  ['error', technicianSnapshot({
+    terminalWorkReceipt: terminalReceipt(), phase: 'ERROR', errorCode: 'MOBILE_INTERNAL_ERROR',
+    workItems: [], selectedWorkLocalId: null, cachedWork: null, draft: null,
+  })],
+] as const)('production My Work hides a terminal receipt for %s state and never mounts execution surfaces', (_state, snapshot) => {
+  mockSnapshot = snapshot;
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.queryByTestId('receipt-applied-work')).toBeNull();
+  expect(view.queryByTestId('sync-center')).toBeNull();
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+  expect(view.queryByText('Inspect emergency bilge pump')).toBeNull();
+  expect(mockRuntime.field.getWorkOrder).not.toHaveBeenCalled();
 });
 
 test.each([

@@ -48,6 +48,7 @@ import {
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
 import { DeletionReceiptStore, deletionReceiptStoreKeys } from '@/privacy/deletionReceiptStore';
 import { TrustedClock } from '@/sync/trustedClock';
+import type { TerminalWorkReceipt } from '@/sync/terminalWorkReceipt';
 
 jest.mock('@/evidence', () => {
   const actual = jest.requireActual('@/evidence');
@@ -533,6 +534,9 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   syncReceipt: { state: string; change_state: string | null } | null = null;
   syncReceipts = new Map<string, { state: string; change_state: string | null }>();
   syncReceiptReads: string[] = [];
+  terminalReceiptFixture: Record<string, unknown> | null = null;
+  terminalBatchFixture: Record<string, unknown> | null = null;
+  terminalJournalFixtures: Record<string, unknown>[] = [];
   workStageState: 'SEALED' | 'APPLIED' = 'SEALED';
   correctionSource: {
     op_id: string;
@@ -586,6 +590,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   private deferredReceiptRead: { started: () => void; release: Promise<void> } | null = null;
   private deferredTransaction: { started: () => void; release: Promise<void> } | null = null;
   private nextRunFailure: { pattern: RegExp; error: Error } | null = null;
+  private nextGetFirstFailure: { pattern: RegExp; error: Error } | null = null;
 
   deferNextTransaction(): { started: Promise<void>; release: () => void } {
     let started!: () => void;
@@ -650,6 +655,10 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
 
   failNextRun(pattern: RegExp, error: Error): void {
     this.nextRunFailure = { pattern, error };
+  }
+
+  failNextGetFirst(pattern: RegExp, error: Error): void {
+    this.nextGetFirstFailure = { pattern, error };
   }
 
   private leaseRows(): [string, typeof bootstrap.leases[0]['lease']][] {
@@ -797,8 +806,8 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       };
     }
     if (sql.includes('UPDATE work_item SET tombstone=1')) {
-      const [reason, , companyId, principalId, authzVersion] = params as [
-        string, string, string, string, number,
+      const [, companyId, principalId, authzVersion] = params as [
+        string, string, string, number,
       ];
       const shouldRetire = (row: {
         payload: string;
@@ -823,14 +832,14 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       };
       if (primary && shouldRetire(primary)) {
         this.workTombstone = true;
-        this.workQuarantineReason = reason;
+        this.workQuarantineReason = 'SERVER_TOMBSTONE';
       }
       for (const [localId, row] of this.additionalWorkRows) {
         if (!shouldRetire(row)) continue;
         this.additionalWorkRows.set(localId, {
           ...row,
           tombstone: true,
-          quarantineReason: reason,
+          quarantineReason: 'SERVER_TOMBSTONE',
         });
       }
       return { changes: 1, lastInsertRowId: 0 };
@@ -1029,6 +1038,11 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     return { changes: 1, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {
+    if (this.nextGetFirstFailure?.pattern.test(sql)) {
+      const failure = this.nextGetFirstFailure;
+      this.nextGetFirstFailure = null;
+      throw failure.error;
+    }
     if (this.deferredGetFirst?.pattern.test(sql)) {
       const deferred = this.deferredGetFirst;
       this.deferredGetFirst = null;
@@ -1165,6 +1179,20 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
       } as T;
     }
+    if (sql.includes('FROM terminal_work_receipt')) {
+      const [companyId, principalId, authzVersion, authorizationRevision, facilityId] = params as [
+        string, string, number, string, string,
+      ];
+      const receipt = this.terminalReceiptFixture;
+      if (!receipt
+        || receipt.company_id !== companyId
+        || receipt.principal_id !== principalId
+        || receipt.authz_version !== authzVersion
+        || receipt.authorization_revision !== authorizationRevision
+        || receipt.facility_id !== facilityId) return null;
+      return receipt as T;
+    }
+    if (sql.includes('FROM sync_batch b')) return this.terminalBatchFixture as T | null;
     if (sql.includes('FROM sync_batch_runtime')) {
       const batchId = params[0] as string;
       this.syncReceiptReads.push(batchId);
@@ -1255,6 +1283,9 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
             ?? this.authorizationRevision,
         })) as T[];
     }
+    if (sql.includes('FROM operation_envelope e') && sql.includes('WHERE e.batch_id=?')) {
+      return this.terminalJournalFixtures as T[];
+    }
     if (!sql.includes('FROM work_item')) return [] as T[];
     const rows = [
       ...(this.workPayload ? [{
@@ -1313,6 +1344,9 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       bootstrapCacheFixture: this.bootstrapCacheFixture && { ...this.bootstrapCacheFixture },
       syncCheckpointPersistenceVisible: this.syncCheckpointPersistenceVisible,
       syncCheckpoint: this.syncCheckpoint && { ...this.syncCheckpoint },
+      terminalReceiptFixture: this.terminalReceiptFixture ? cloneJson(this.terminalReceiptFixture) : null,
+      terminalBatchFixture: this.terminalBatchFixture ? cloneJson(this.terminalBatchFixture) : null,
+      terminalJournalFixtures: cloneJson(this.terminalJournalFixtures),
       offlineLeaseQuarantined: this.offlineLeaseQuarantined,
       facilitySelection: this.facilitySelection && { ...this.facilitySelection },
       workSelection: this.workSelection && { ...this.workSelection },
@@ -1416,6 +1450,13 @@ function cloneRuntimeEvidenceDatabase(source: RuntimeEvidenceDatabase): RuntimeE
   copy.syncReceipts = new Map(
     [...source.syncReceipts].map(([key, value]) => [key, cloneJson(value)]),
   );
+  copy.terminalReceiptFixture = source.terminalReceiptFixture
+    ? cloneJson(source.terminalReceiptFixture)
+    : null;
+  copy.terminalBatchFixture = source.terminalBatchFixture
+    ? cloneJson(source.terminalBatchFixture)
+    : null;
+  copy.terminalJournalFixtures = cloneJson(source.terminalJournalFixtures);
   copy.workStageState = source.workStageState;
   copy.correctionSource = source.correctionSource ? cloneJson(source.correctionSource) : null;
   copy.bootstrapCacheFixture = source.bootstrapCacheFixture
@@ -1508,6 +1549,66 @@ function readySnapshot(runtime: ProductionMobileRuntime, patch: Record<string, u
     } : {}),
     ...patch,
   };
+}
+
+function terminalReceiptFor(overrides: Partial<TerminalWorkReceipt> = {}): TerminalWorkReceipt {
+  return {
+    companyId: ids.companyId,
+    principalId: ids.principalId,
+    authzVersion: ids.authzVersion,
+    authorizationRevision: bootstrap.authorizationRevision,
+    facilityId: ids.facilityId,
+    localId: '00000000-0000-4000-8000-000000000020',
+    workOrderId: '00000000-0000-4000-8000-000000000020',
+    correctionForOperationId: null,
+    batchId: '00000000-0000-4000-8000-000000000021',
+    schemaVersion: 1,
+    createdAt: '2026-08-05T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function armTerminalReceiptFixture(
+  database: RuntimeEvidenceDatabase,
+  receipt: TerminalWorkReceipt,
+  input: { runtimeState?: string; convergenceState?: string } = {},
+): void {
+  database.terminalReceiptFixture = {
+    company_id: receipt.companyId,
+    principal_id: receipt.principalId,
+    authz_version: receipt.authzVersion,
+    authorization_revision: receipt.authorizationRevision,
+    facility_id: receipt.facilityId,
+    local_id: receipt.localId,
+    work_order_id: receipt.workOrderId,
+    correction_for_operation_id: receipt.correctionForOperationId,
+    batch_id: receipt.batchId,
+    schema_version: receipt.schemaVersion,
+    created_at: receipt.createdAt,
+  };
+  database.terminalBatchFixture = {
+    company_id: receipt.companyId,
+    principal_id: receipt.principalId,
+    authz_version: receipt.authzVersion,
+    authorization_revision: receipt.authorizationRevision,
+    facility_id: receipt.facilityId,
+    operation_count: 1,
+    runtime_state: input.runtimeState ?? 'TERMINAL',
+    convergence_state: input.convergenceState ?? 'CONVERGED',
+  };
+  database.terminalJournalFixtures = [{
+    op_id: `${receipt.batchId}-operation`,
+    company_id: receipt.companyId,
+    principal_id: receipt.principalId,
+    authz_version: receipt.authzVersion,
+    facility_id: receipt.facilityId,
+    schema_version: receipt.schemaVersion,
+    operation_type: 'WORK_ORDER_COMPLETION_SUBMIT',
+    entity_type: 'WorkOrder',
+    entity_id: receipt.workOrderId,
+    correction_for_operation_id: null,
+    status: 'APPLIED',
+  }];
 }
 
 const LOGOUT_STEP_ERRORS: Readonly<Record<Exclude<MobileLogoutRetryStep, 'SERVER'>, MobileLogoutErrorCode>> = {
@@ -15228,6 +15329,317 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
+  it('keeps a terminal receipt after assigned-work tombstoning, cold relaunch, and a second reconnect', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const receipt = terminalReceiptFor();
+    armTerminalReceiptFixture(database, receipt);
+    database.workPayload = JSON.stringify({
+      companyId: receipt.companyId,
+      principalId: receipt.principalId,
+      authzVersion: receipt.authzVersion,
+      facilityId: receipt.facilityId,
+      localId: receipt.localId,
+      workOrderId: receipt.workOrderId,
+      baseVersion: '1',
+      title: 'Completed work',
+      assetName: 'Main pump',
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+      updatedAt: receipt.createdAt,
+    });
+    database.workSyncState = 'APPLIED';
+    database.workTombstone = false;
+    let tombstoneSent = false;
+    const tombstonePage = {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      cursor: null,
+      nextCursor: null,
+      changes: [{
+        sequence: '1',
+        changeId: '00000000-0000-4000-8000-000000000025',
+        companyId: receipt.companyId,
+        facilityId: receipt.facilityId,
+        entityType: 'WorkOrder',
+        entityId: receipt.workOrderId,
+        serverVersion: '2',
+        tombstone: true,
+        payload: {},
+        changedAt: '2026-08-05T00:00:00.000Z',
+      }],
+    };
+    const myWork = jest.fn(async (facilityId: string, cursor: string | null) => {
+      if (facilityId === receipt.facilityId && !tombstoneSent) {
+        tombstoneSent = true;
+        return tombstonePage;
+      }
+      return { protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [] };
+    });
+    const armed = await armOnlinePipelineRuntime({ database, myWork });
+    let replacement: Awaited<ReturnType<typeof armOnlinePipelineRuntime>> | undefined;
+    let reconnect: Promise<void> | undefined;
+    try {
+      // The durable row starts as a visible assigned projection. The real
+      // reconnect pull, rather than a fixture flip, must write its tombstone.
+      expect(database.workTombstone).toBe(false);
+      armed.runtime.setOnline(false);
+      await armed.runtime.lockVault();
+      await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_READY',
+        workItems: [{ localId: receipt.localId }],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        terminalWorkReceipt: receipt,
+      });
+
+      armed.runtime.setOnline(true);
+      const firstReconnect = armed.runtime.resumeOnline();
+      await expect(firstReconnect).resolves.toBeUndefined();
+      expect(myWork).toHaveBeenCalled();
+      expect(database.workTombstone).toBe(true);
+      expect(database.runs.some(({ sql }) => sql.includes('UPDATE work_item SET tombstone=1'))).toBe(true);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'READY',
+        onlineSyncState: 'COMPLETE',
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: receipt,
+        lastSuccessfulSync: '2026-08-05T00:00:00.000Z',
+      });
+      expect(database.syncCheckpoint).toMatchObject({
+        company_id: receipt.companyId,
+        principal_id: receipt.principalId,
+        authz_version: receipt.authzVersion,
+        facility_id: receipt.facilityId,
+        authorization_revision: receipt.authorizationRevision,
+        last_successful_sync: '2026-08-05T00:00:00.000Z',
+      });
+
+      // Lock and relaunch against a durable clone after the tombstone has
+      // committed. Both offline hydration and a later reconnect must retain
+      // only the immutable terminal projection.
+      const coldDatabase = cloneRuntimeEvidenceDatabase(database);
+      replacement = await armOnlinePipelineRuntime({ database: coldDatabase });
+      armed.runtime.setOnline(false);
+      await armed.runtime.lockVault();
+      await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_READY',
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: receipt,
+      });
+
+      replacement.runtime.setOnline(false);
+      await replacement.runtime.lockVault();
+      await expect(replacement.runtime.unlock()).resolves.toBe(replacement.vault);
+      expect(replacement.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        phase: 'OFFLINE_READY',
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: receipt,
+      });
+
+      replacement.runtime.setOnline(true);
+      reconnect = replacement.runtime.resumeOnline();
+      await expect(reconnect).resolves.toBeUndefined();
+      expect(replacement.runtime.getSnapshot()).toMatchObject({
+        online: true,
+        phase: 'READY',
+        onlineSyncState: 'COMPLETE',
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: receipt,
+      });
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime);
+      if (replacement) await stopOnlineTestRuntime(replacement.runtime, reconnect);
+    }
+  });
+
+  it.each([
+    ['read failure', (database: RuntimeEvidenceDatabase, _receipt: TerminalWorkReceipt) => {
+      database.failNextGetFirst(
+        /FROM terminal_work_receipt/,
+        new Error('SIMULATED_TERMINAL_RECEIPT_READ_FAILURE'),
+      );
+    }],
+    ['corrupt binding', (database: RuntimeEvidenceDatabase, _receipt: TerminalWorkReceipt) => {
+      database.terminalReceiptFixture = {
+        ...database.terminalReceiptFixture,
+        // Keep the indexed authority scope exact; corrupt the immutable
+        // producer binding so journal validation must fail closed.
+        work_order_id: '00000000-0000-4000-8000-000000000099',
+      };
+    }],
+  ] as const)('does not publish a fresh checkpoint or COMPLETE when terminal receipt %s', async (
+    _label,
+    corrupt,
+  ) => {
+    const database = new RuntimeEvidenceDatabase();
+    const receipt = terminalReceiptFor();
+    armTerminalReceiptFixture(database, receipt);
+    corrupt(database, receipt);
+    const armed = await armOnlinePipelineRuntime({ database });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'FAILED',
+        phase: 'ERROR',
+        lastSuccessfulSync: null,
+        terminalWorkReceipt: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+      expect(database.syncCheckpoint).toBeNull();
+    } finally {
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('fences an online A receipt read before a public A-to-B switch and never re-publishes A', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const receipt = terminalReceiptFor();
+    armTerminalReceiptFixture(database, receipt);
+    const armed = await armOnlinePipelineRuntime({ database });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let online: Promise<void> | undefined;
+    let switching: Promise<unknown> | undefined;
+    let receiptRead: ReturnType<RuntimeEvidenceDatabase['deferNextGetFirst']> | undefined;
+    try {
+      armed.runtime.setOnline(false);
+      await armed.runtime.lockVault();
+      await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'OFFLINE_READY',
+        activeFacility: { id: ids.facilityId },
+        terminalWorkReceipt: receipt,
+        lastSuccessfulSync: null,
+      });
+      expect(database.syncCheckpoint).toBeNull();
+
+      // Start the old facility's online pipeline first. Its exact terminal
+      // receipt read remains in flight while the public switch fences A.
+      receiptRead = database.deferNextGetFirst(/FROM terminal_work_receipt/);
+      armed.runtime.setOnline(true);
+      online = armed.runtime.resumeOnline();
+      await receiptRead.started;
+
+      const switchStart = observed.length;
+      switching = armed.runtime.switchFacility(facilityBId);
+      // The switch is public and fences A synchronously. Drop connectivity
+      // before its independent completion can schedule a detached B pull.
+      armed.runtime.setOnline(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        facilitySelection: { status: 'SWITCHING', pendingFacilityId: facilityBId },
+        terminalWorkReceipt: null,
+        lastSuccessfulSync: null,
+      });
+      expect(database.syncCheckpoint).toBeNull();
+
+      receiptRead.release();
+      await expect(online).resolves.toBeUndefined();
+      await expect(switching).resolves.toMatchObject({
+        outcome: 'SWITCHED',
+        facilityId: facilityBId,
+      });
+      const postSwitchSnapshots = observed.slice(switchStart);
+      expect(postSwitchSnapshots.every((snapshot) => snapshot.terminalWorkReceipt === null)).toBe(true);
+      expect(postSwitchSnapshots.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        activeFacility: { id: facilityBId },
+        terminalWorkReceipt: null,
+        lastSuccessfulSync: null,
+      });
+      expect(database.syncCheckpoint).toBeNull();
+    } finally {
+      receiptRead?.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+      await switching?.catch(() => undefined);
+    }
+  });
+
+  it.each([
+    ['lockVault', (runtime: ProductionMobileRuntime) => runtime.lockVault()],
+    ['logout', (runtime: ProductionMobileRuntime) => runtime.logout()],
+    ['authorization refresh', (runtime: ProductionMobileRuntime) => {
+      runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+    }],
+    ['device revoke', (runtime: ProductionMobileRuntime) => runtime.handleAuthorityEvent('DEVICE_REVOKED')],
+  ] as const)('public %s synchronously clears a terminal receipt and fences a late refresh', async (
+    _label,
+    trigger,
+  ) => {
+    const database = new RuntimeEvidenceDatabase();
+    const receipt = terminalReceiptFor();
+    armTerminalReceiptFixture(database, receipt);
+    const armed = await armOnlinePipelineRuntime({ database });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    let receiptRead: ReturnType<RuntimeEvidenceDatabase['deferNextGetFirst']> | undefined;
+    let online: Promise<void> | undefined;
+    let securityFlight: Promise<unknown> | undefined;
+    try {
+      // Establish the exact A receipt through the public offline hydration
+      // path; no private snapshot publication is used as a precondition.
+      armed.runtime.setOnline(false);
+      await armed.runtime.lockVault();
+      await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'OFFLINE_READY',
+        activeFacility: { id: ids.facilityId },
+        terminalWorkReceipt: receipt,
+      });
+
+      // The old A online attempt owns a deferred receipt read. Each public
+      // security path below must fence it before the read can resolve.
+      receiptRead = database.deferNextGetFirst(/FROM terminal_work_receipt/);
+      armed.runtime.setOnline(true);
+      online = armed.runtime.resumeOnline();
+      await receiptRead.started;
+
+      const fenceStart = observed.length;
+      securityFlight = Promise.resolve(trigger(armed.runtime));
+      expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+
+      receiptRead.release();
+      await expect(securityFlight).resolves.toBeUndefined();
+      await expect(online).resolves.toBeUndefined();
+
+      const postFenceSnapshots = observed.slice(fenceStart);
+      expect(postFenceSnapshots.every((snapshot) => snapshot.terminalWorkReceipt === null)).toBe(true);
+      expect(postFenceSnapshots.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+      expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+      expect(database.syncCheckpoint).toBeNull();
+    } finally {
+      receiptRead?.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+      await securityFlight?.catch(() => undefined);
+    }
+  });
+
   it('does not hydrate a checkpoint from another authority partition', async () => {
     const scope: {
       company_id: string;
@@ -16134,9 +16546,15 @@ describe('production mobile runtime cold start', () => {
 
   it('does not publish or restore stale state when authority changes during the selection transaction', async () => {
     const database = new RuntimeEvidenceDatabase();
-    const transaction = database.deferNextTransaction();
+    // Facility switching now loads the exact terminal receipt in its own
+    // exclusive read before the selection CAS. Release that read first, then
+    // arm the gate for the transaction whose stale result must be fenced.
+    const receiptRead = database.deferNextTransaction();
     const armed = armFacilitySwitchRuntime({ database });
     const switching = armed.runtime.switchFacility(facilityBId);
+    await receiptRead.started;
+    receiptRead.release();
+    const transaction = database.deferNextTransaction();
     await transaction.started;
     (armed.runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
     Object.assign(armed.runtime as unknown as Record<string, unknown>, {
@@ -17193,6 +17611,68 @@ describe('deterministic runtime composition regression matrix', () => {
     expect(tracked.terminalRefreshFlight).toBeNull();
     expect(tracked.authorityFlights.size).toBe(0);
     expect(tracked.credentialPublicationCoordinator.pendingFlights()).toHaveLength(0);
+  });
+
+  it('C1: publishes a loaded terminal receipt only for the merged current scope and safe phase', () => {
+    const armed = armFacilitySwitchRuntime();
+    const publisher = armed.runtime as unknown as {
+      publish(patch: Record<string, unknown>, options?: { allowLoadedTerminalWorkReceipt?: boolean }): void;
+    };
+    const receipt = terminalReceiptFor();
+
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+    publisher.publish({ terminalWorkReceipt: receipt }, { allowLoadedTerminalWorkReceipt: true });
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toEqual(receipt);
+
+    // A receipt may be read during the RECEIPT stage. The UI still hides it
+    // while RUNNING, but the runtime must not erase the exact loaded value
+    // before COMPLETE can publish.
+    publisher.publish({ onlineSyncState: 'RUNNING', onlineStage: 'RECEIPT' });
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toEqual(receipt);
+
+    publisher.publish({ phase: 'STARTING' });
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+  });
+
+  it.each([
+    ['company', { principal: { ...multiFacilityBootstrap.principal, companyId: 'foreign-company' } }],
+    ['principal', { principal: { ...multiFacilityBootstrap.principal, principalId: 'foreign-principal' } }],
+    ['authz', { principal: { ...multiFacilityBootstrap.principal, authzVersion: 8 } }],
+    ['facility', { activeFacility: { id: facilityBId, name: 'Hangar B' } }],
+  ] as const)('C1: clears a terminal receipt on merged %s scope change', (_dimension, patch) => {
+    const armed = armFacilitySwitchRuntime();
+    const publisher = armed.runtime as unknown as {
+      publish(patch: Record<string, unknown>, options?: { allowLoadedTerminalWorkReceipt?: boolean }): void;
+    };
+    publisher.publish({ terminalWorkReceipt: terminalReceiptFor() }, { allowLoadedTerminalWorkReceipt: true });
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).not.toBeNull();
+
+    publisher.publish(patch);
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+  });
+
+  it('C1: rejects a foreign authorization revision and an unsafe blocked publication', () => {
+    const armed = armFacilitySwitchRuntime();
+    const publisher = armed.runtime as unknown as {
+      publish(patch: Record<string, unknown>, options?: { allowLoadedTerminalWorkReceipt?: boolean }): void;
+    };
+    publisher.publish({ terminalWorkReceipt: terminalReceiptFor() }, { allowLoadedTerminalWorkReceipt: true });
+
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap: { ...multiFacilityBootstrap, authorizationRevision: 'fingerprint-v2' },
+    });
+    publisher.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN' });
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+  });
+
+  it('C1: does not allow an explicit receipt patch to bypass the load guard', () => {
+    const armed = armFacilitySwitchRuntime();
+    const publisher = armed.runtime as unknown as {
+      publish(patch: Record<string, unknown>, options?: { allowLoadedTerminalWorkReceipt?: boolean }): void;
+    };
+
+    publisher.publish({ terminalWorkReceipt: terminalReceiptFor() });
+    expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
   });
 
   it('I1: keeps an external session terminal fence behind an active vault operation', async () => {

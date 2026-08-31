@@ -133,6 +133,7 @@ async function fieldProjectionVault(
     applied_at TEXT
   ) STRICT`);
   for (const migration of VAULT_MIGRATIONS.filter(({ id }) => id < 14)) {
+    for (const statement of migration.statements) await database.execAsync(statement);
     await database.runAsync(
       `INSERT INTO migration_journal(migration_id,checksum,state,started_at,applied_at)
        VALUES (?,?,'APPLIED',?,?)`,
@@ -821,7 +822,7 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
   });
 
   it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {

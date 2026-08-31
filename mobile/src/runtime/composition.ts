@@ -102,6 +102,11 @@ import {
 } from '@/sync/authorization';
 import { MobileSyncEngine } from '@/sync/engine';
 import {
+  isTerminalWorkReceiptFailure,
+  loadTerminalWorkReceipt,
+  type TerminalWorkReceipt,
+} from '@/sync/terminalWorkReceipt';
+import {
   executeDurableSyncRecovery,
   listSyncRecoveryReceipts,
   type DurableSyncRecoveryReceipt,
@@ -280,6 +285,8 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   onlineAttemptId?: string | null;
   /** Facility-scoped assigned-work freshness; never infer it from the global timestamp. */
   assignedProjectionState?: MobileAssignedProjectionState;
+  /** Read-only terminal completion projection, independent of assigned-work rows. */
+  terminalWorkReceipt: TerminalWorkReceipt | null;
   leaseState: MobileDeviceLeaseState;
   leaseExpiresAt: string | null;
   devices: readonly MobileCurrentPrincipalDevice[];
@@ -365,6 +372,7 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   onlineStage: null,
   onlineAttemptId: null,
   assignedProjectionState: 'UNAVAILABLE',
+  terminalWorkReceipt: null,
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
@@ -789,6 +797,14 @@ function logoutPresentation(
 function errorCode(error: unknown): string {
   if (error instanceof MobileApiError || error instanceof MobileTransportError || error instanceof VaultError) return error.code;
   return error instanceof Error ? error.message : 'MOBILE_RUNTIME_ERROR';
+}
+
+function assertTerminalReceiptDrain(
+  settled: readonly PromiseSettledResult<void>[] | undefined,
+): void {
+  const failure = settled?.find((result): result is PromiseRejectedResult =>
+    result.status === 'rejected' && isTerminalWorkReceiptFailure(result.reason));
+  if (failure) throw failure.reason;
 }
 
 function safeAuthorizationErrorCode(error: unknown, fallback: string): string {
@@ -1505,16 +1521,53 @@ export class ProductionMobileRuntime {
     this.publish({ biometricState: state });
   }
 
-  private publish(patch: Partial<MobileRuntimeSnapshot>): void {
-    let normalized = patch;
+  private publish(
+    patch: Partial<MobileRuntimeSnapshot>,
+    options: { allowLoadedTerminalWorkReceipt?: boolean } = {},
+  ): void {
+    let normalized: Partial<MobileRuntimeSnapshot> = { ...patch };
     if (Object.prototype.hasOwnProperty.call(patch, 'draft')) {
       if (patch.draft === null) {
-        normalized = { ...patch, draftOrigin: 'NONE' };
+        normalized = { ...normalized, draftOrigin: 'NONE' };
       } else if (patch.draft && patch.draftOrigin === undefined) {
         this.markDraftCurrent(patch.draft);
-        normalized = { ...patch, draftOrigin: 'CURRENT' };
+        normalized = { ...normalized, draftOrigin: 'CURRENT' };
       }
     }
+
+    // Receipt state is a projection of an immutable, exact-scope binding. It
+    // must be sanitized against the *merged* snapshot, after all patch
+    // normalization. This prevents a later draft branch or a partial
+    // transition patch from reintroducing a receipt that was just cleared.
+    const next = { ...this.snapshot, ...normalized };
+    const receipt = next.terminalWorkReceipt;
+    const bootstrap = this.bootstrap;
+    const principal = next.principal;
+    const activeFacility = next.activeFacility;
+    const receiptScopeIsCurrent = receipt !== null
+      && bootstrap !== null
+      && principal !== null
+      && activeFacility !== null
+      && principal.companyId === bootstrap.principal.companyId
+      && principal.principalId === bootstrap.principal.principalId
+      && principal.authzVersion === bootstrap.principal.authzVersion
+      && receipt.companyId === principal.companyId
+      && receipt.principalId === principal.principalId
+      && receipt.authzVersion === principal.authzVersion
+      && receipt.facilityId === activeFacility.id
+      && receipt.authorizationRevision === bootstrap.authorizationRevision;
+    const receiptPatchIsExplicit = Object.prototype.hasOwnProperty.call(patch, 'terminalWorkReceipt');
+    const receiptPresentationIsSafe = receipt === null || (
+      receiptScopeIsCurrent
+      && (next.phase === 'READY' || next.phase === 'OFFLINE_READY')
+      && next.errorCode === null
+      && next.writeAuthority === 'FULL'
+      && (!receiptPatchIsExplicit || options.allowLoadedTerminalWorkReceipt === true)
+    );
+    normalized = {
+      ...normalized,
+      terminalWorkReceipt: receiptPresentationIsSafe ? receipt : null,
+    };
     this.snapshot = { ...this.snapshot, ...normalized };
     for (const listener of this.listeners) listener();
   }
@@ -1542,6 +1595,7 @@ export class ProductionMobileRuntime {
       onlineAttemptId: attempt.id,
       assignedProjectionState: this.snapshot.activeFacility ? 'LOADING' : 'UNAVAILABLE',
       errorCode: null,
+      terminalWorkReceipt: null,
     };
     return attempt;
   }
@@ -6308,7 +6362,14 @@ export class ProductionMobileRuntime {
       if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
-      const stagedView = await this.loadFacilityView(vault, bootstrap, facility.id, this.snapshot.online);
+      const stagedView = await this.loadFacilityView(
+        vault,
+        bootstrap,
+        facility.id,
+        this.snapshot.online,
+        false,
+        isCurrent,
+      );
       if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
@@ -6386,6 +6447,7 @@ export class ProductionMobileRuntime {
         cachedWork: stagedView.cachedWork,
         draft: stagedView.draft,
         draftOrigin: this.draftOriginFor(stagedView.draft),
+        terminalWorkReceipt: stagedView.terminalWorkReceipt,
         phase: stagedView.phase,
         writeAuthority: fullAuthorityAllowed
           ? 'FULL'
@@ -6397,7 +6459,7 @@ export class ProductionMobileRuntime {
         errorCode: this.authorityRefreshRequired
           ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED'
           : stagedView.errorCode,
-      });
+      }, { allowLoadedTerminalWorkReceipt: true });
       if (fullAuthorityAllowed) {
         this.activateDeviceLeaseLifecycle(generation);
         this.scheduleSyncProgress();
@@ -8256,7 +8318,8 @@ export class ProductionMobileRuntime {
         return;
       }
       if (!this.markOnlineStage(onlineAttempt, 'SYNC_DRAIN')) return;
-      await this.syncEngine?.drainReady();
+      const drained = await this.syncEngine?.drainReady();
+      assertTerminalReceiptDrain(drained);
       if (!isOnlineCurrent()) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
@@ -8582,7 +8645,14 @@ export class ProductionMobileRuntime {
       wallNow: this.wallNow,
     });
     if (!isCurrent()) return;
-    const view = await this.loadFacilityView(vault, bootstrap, facility.id, online, projectionUnavailable);
+    const view = await this.loadFacilityView(
+      vault,
+      bootstrap,
+      facility.id,
+      online,
+      projectionUnavailable,
+      isCurrent,
+    );
     if (!isCurrent()) return;
     const assignedProjectionState = !online || projectionUnavailable
       ? this.activeFacilityRetainedProjectionState(view.workItems, view.cachedWork)
@@ -8591,7 +8661,7 @@ export class ProductionMobileRuntime {
       ...view,
       lastSuccessfulSync,
       ...(assignedProjectionState ? { assignedProjectionState } : {}),
-    });
+    }, { allowLoadedTerminalWorkReceipt: true });
   }
 
   private async loadFacilityView(
@@ -8600,8 +8670,12 @@ export class ProductionMobileRuntime {
     facilityId: string,
     online: boolean,
     projectionUnavailable = false,
+    lifecycleGuard?: () => boolean,
   ): Promise<Pick<MobileRuntimeSnapshot,
-    'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'draftOrigin' | 'phase' | 'errorCode'>> {
+    'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'draftOrigin'
+    | 'phase' | 'errorCode'> & {
+      terminalWorkReceipt: TerminalWorkReceipt | null;
+    }> {
     const workItems = await loadCachedAssignedWork({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -8629,7 +8703,24 @@ export class ProductionMobileRuntime {
       facilityId: cachedWork.facilityId,
       localId: cachedWork.localId,
     }) : null;
+    if (lifecycleGuard && !lifecycleGuard()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    const terminalReceipt = await loadTerminalWorkReceipt({
+      database: vault.database,
+      scope: {
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        authzVersion: bootstrap.principal.authzVersion,
+        authorizationRevision: bootstrap.authorizationRevision,
+        facilityId,
+      },
+      ...(lifecycleGuard ? { isCurrent: lifecycleGuard } : {}),
+      wallNow: this.wallNow,
+    });
+    if (terminalReceipt.bindingRequired) {
+      throw new Error('MOBILE_TERMINAL_WORK_RECEIPT_BINDING_MISSING');
+    }
     const hasWork = workItems.length > 0;
+    const hasTerminalReceipt = terminalReceipt.receipt !== null;
     const projectionUnavailableOnline = online && projectionUnavailable;
     return {
       workItems,
@@ -8638,12 +8729,13 @@ export class ProductionMobileRuntime {
       cachedWork,
       draft: draft && 'status' in draft ? draft : null,
       draftOrigin: this.draftOriginFor(draft && 'status' in draft ? draft : null),
+      terminalWorkReceipt: terminalReceipt.receipt,
       phase: !online
-        ? hasWork ? 'OFFLINE_READY' : 'OFFLINE_NO_CACHE'
+        ? hasWork || hasTerminalReceipt ? 'OFFLINE_READY' : 'OFFLINE_NO_CACHE'
         : projectionUnavailableOnline ? 'ASSIGNED_WORK_UNAVAILABLE' : 'READY',
       errorCode: projectionUnavailableOnline
         ? 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE'
-        : !online && !hasWork ? 'OFFLINE_NO_CACHE' : null,
+        : !online && !hasWork && !hasTerminalReceipt ? 'OFFLINE_NO_CACHE' : null,
     };
   }
 
@@ -8941,6 +9033,7 @@ export class ProductionMobileRuntime {
         schemaVersion: 1,
         deviceId: this.authorization!.deviceId,
         authzVersion: bootstrap.principal.authzVersion,
+        authorizationRevision: bootstrap.authorizationRevision,
         offlineLeaseToken: this.authorization!.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
         now: () => new Date(this.wallNow()),
@@ -9308,7 +9401,8 @@ export class ProductionMobileRuntime {
   private async progressSync(vault: PrincipalVaultSession, generation: number): Promise<number | null> {
     try {
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
-      await this.syncEngine!.drainReady();
+      const drained = await this.syncEngine!.drainReady();
+      assertTerminalReceiptDrain(drained);
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
       await this.refreshDraftReceipt();
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
@@ -9521,6 +9615,7 @@ export class ProductionMobileRuntime {
         schemaVersion: 1,
         deviceId: authorization.deviceId,
         authzVersion: bootstrap.principal.authzVersion,
+        authorizationRevision: bootstrap.authorizationRevision,
         offlineLeaseToken: authorization.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
         isRuntimeCurrent: () => isCurrent()
@@ -9571,6 +9666,27 @@ export class ProductionMobileRuntime {
       && this.foreground
       && this.startupLifecycleGeneration === lifecycleGeneration
       && (lifecycleGuard?.() ?? true);
+    const terminalReceipt = await loadTerminalWorkReceipt({
+      database: vault.database,
+      scope: {
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        authzVersion: bootstrap.principal.authzVersion,
+        authorizationRevision: bootstrap.authorizationRevision,
+        facilityId: this.snapshot.activeFacility.id,
+      },
+      isCurrent,
+      wallNow: this.wallNow,
+    });
+    if (!isCurrent()) return;
+    if (terminalReceipt.bindingRequired) {
+      throw new Error('MOBILE_TERMINAL_WORK_RECEIPT_BINDING_MISSING');
+    }
+    this.publish(
+      { terminalWorkReceipt: terminalReceipt.receipt },
+      { allowLoadedTerminalWorkReceipt: true },
+    );
+    if (!isCurrent()) return;
     const drafts = await loadDurableWorkDrafts({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -9616,6 +9732,7 @@ export class ProductionMobileRuntime {
         schemaVersion: 1,
         deviceId: this.authorization.deviceId,
         authzVersion: this.bootstrap.principal.authzVersion,
+        authorizationRevision: this.bootstrap.authorizationRevision,
         offlineLeaseToken: this.authorization.leaseToken,
         role: this.bootstrap.principal.role as WorkExecutionRole,
         isRuntimeCurrent: () => isCurrent()

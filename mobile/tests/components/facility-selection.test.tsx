@@ -96,6 +96,7 @@ function requiredSnapshot(): MobileRuntimeSnapshot {
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FROZEN',
     biometricState: 'OFF',
+    terminalWorkReceipt: null,
     privacyStatus: null,
     logout: null,
   };

@@ -2,7 +2,13 @@ import { DatabaseSync } from 'node:sqlite';
 import type { MobileChangePage } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
 import { migrateVault } from '@/db/migrations';
-import { loadCachedAssignedWork, persistWorkDraft, restoreWorkDraft, startDraft } from '@/features/work-execution';
+import {
+  loadCachedAssignedWork,
+  loadDurableWorkDrafts,
+  persistWorkDraft,
+  restoreWorkDraft,
+  startDraft,
+} from '@/features/work-execution';
 import { applyAssignedWorkPage, AssignedWorkPuller } from '@/runtime/assignedWork';
 
 class AssignedWorkDatabase implements SqlDatabase {
@@ -367,6 +373,87 @@ describe('assigned-work production projection cache', () => {
     await expect(database.getFirstAsync<{ tombstone: number; sync_state: string; payload_json: string }>(
       'SELECT tombstone,sync_state,payload_json FROM work_item WHERE local_id=?', ids.workOrderId,
     )).resolves.toEqual({ tombstone: 1, sync_state: 'LOCAL_DRAFT', payload_json: '{"draft":"must-preserve"}' });
+    await database.closeAsync();
+  });
+
+  it('reproduces an applied work row being tombstoned by a fresh assigned snapshot', async () => {
+    const database = new RealAssignedWorkDatabase();
+    await migrateVault(database);
+    await seedBootstrapCache(database);
+    const appliedDraft = {
+      ...startDraft({
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        authzVersion: ids.authzVersion,
+        facilityId: ids.facilityId,
+        localId: ids.workOrderId,
+        workOrderId: ids.workOrderId,
+        baseVersion: '7',
+        title: 'Applied work that must retain a terminal receipt',
+        assetName: 'Pump P-01',
+        checklistItems: [{ id: ids.checklistId, description: 'Inspect', expectedCompleted: false }],
+        meteredPartId: ids.partId,
+        meterExpectedVersion: 4,
+        updatedAt: '2026-08-05T00:00:00.000Z',
+      }, '2026-08-05T00:00:00.000Z'),
+      status: 'APPLIED' as const,
+    };
+    await seedWorkRow(database, 'APPLIED', 0, JSON.stringify(appliedDraft));
+
+    await expect(applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: page(),
+    })).resolves.toMatchObject({ cached: 1 });
+
+    await expect(database.getFirstAsync<{ tombstone: number; sync_state: string }>(
+      'SELECT tombstone,sync_state FROM work_item WHERE local_id=?', ids.workOrderId,
+    )).resolves.toEqual({ tombstone: 1, sync_state: 'APPLIED' });
+
+    await database.runAsync(
+      `UPDATE work_item SET tombstone=0,sync_state='APPLIED',quarantine_reason=NULL
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.workOrderId,
+    );
+    await database.runAsync(
+      `UPDATE my_work_cursor SET cursor=NULL
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId,
+    );
+    const tombstonePage: MobileChangePage = {
+      ...page(),
+      changes: [{ ...page().changes[0]!, tombstone: true }],
+    };
+    await expect(applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: tombstonePage,
+    })).resolves.toMatchObject({ cached: 0 });
+    await expect(database.getFirstAsync<{ tombstone: number; sync_state: string }>(
+      'SELECT tombstone,sync_state FROM work_item WHERE local_id=?', ids.workOrderId,
+    )).resolves.toEqual({ tombstone: 1, sync_state: 'QUARANTINED' });
+    await expect(loadCachedAssignedWork({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+    })).resolves.toEqual([]);
+    await expect(loadDurableWorkDrafts({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+    })).resolves.toEqual([]);
     await database.closeAsync();
   });
 

@@ -27,6 +27,8 @@ export type WorkSubmissionContext = {
   schemaVersion: number;
   deviceId: string;
   authzVersion: number;
+  /** Full bootstrap authorization revision captured when the batch is sealed. */
+  authorizationRevision: string;
   offlineLeaseToken: string;
   role: WorkExecutionRole;
   randomId?: () => string;
@@ -333,6 +335,9 @@ export async function sealQueuedWorkForSync(
     || draft.facilityId !== context.authorization.lease.facilityId) {
     throw new Error('WORK_EXECUTION_SCOPE_MISMATCH');
   }
+  if (!context.authorizationRevision || context.authorizationRevision.trim().length === 0) {
+    throw new Error('WORK_AUTHORIZATION_REVISION_REQUIRED');
+  }
   if (draft.status !== 'PENDING_EVIDENCE' || draft.batchId) throw new Error('WORK_DRAFT_NOT_READY_TO_SEAL');
   validateCompletionDraft(draft);
   const evidenceItems = workDraftEvidenceItems(draft);
@@ -571,6 +576,14 @@ export async function sealQueuedWorkForSync(
     companyId: draft.companyId,
     facilityId: draft.facilityId,
     authzVersion: context.authzVersion,
+    authorizationRevision: context.authorizationRevision,
+    ...(currentStage === totalStages - 1 ? {
+      terminalWorkReceiptBinding: {
+        localId: prepared.localId,
+        workOrderId: prepared.workOrderId,
+        correctionForOperationId: prepared.correctionForOpId,
+      },
+    } : {}),
     offlineLeaseToken: context.offlineLeaseToken,
     authorization: context.authorization,
     operations,

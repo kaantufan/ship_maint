@@ -192,6 +192,7 @@ function scoped(
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FULL',
     biometricState: 'OFF',
+    terminalWorkReceipt: null,
     privacyStatus: null,
     logout: null,
   };

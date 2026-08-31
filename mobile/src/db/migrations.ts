@@ -1027,7 +1027,72 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        ON runtime_sync_checkpoint(
          company_id,principal_id,authz_version,facility_id,authorization_revision,
          last_successful_sync
+      )`,
+    ],
+  },
+  {
+    id: 17,
+    statements: [
+      `ALTER TABLE sync_batch ADD COLUMN authz_version INTEGER
+       CHECK (authz_version IS NULL OR authz_version > 0)`,
+      `ALTER TABLE sync_batch ADD COLUMN authorization_revision TEXT
+       CHECK (authorization_revision IS NULL OR length(authorization_revision) > 0)`,
+      `ALTER TABLE operation_envelope ADD COLUMN correction_for_operation_id TEXT
+       CHECK (correction_for_operation_id IS NULL OR length(correction_for_operation_id) > 0)`,
+      `CREATE TABLE IF NOT EXISTS terminal_work_receipt (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        authorization_revision TEXT NOT NULL CHECK (length(authorization_revision) > 0),
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
+        correction_for_operation_id TEXT CHECK (
+          correction_for_operation_id IS NULL OR length(correction_for_operation_id) > 0
+        ),
+        batch_id TEXT NOT NULL UNIQUE REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+        created_at TEXT NOT NULL CHECK (
+          length(created_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',created_at)=created_at
+        ),
+        PRIMARY KEY (company_id,principal_id,authz_version,authorization_revision,facility_id,batch_id)
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS terminal_work_receipt_scope_idx
+       ON terminal_work_receipt(
+         company_id,principal_id,authz_version,authorization_revision,facility_id,
+         created_at DESC,batch_id,local_id
        )`,
+      `CREATE INDEX IF NOT EXISTS terminal_work_receipt_journal_op_idx
+       ON operation_envelope(batch_id,correction_for_operation_id,operation_type,entity_type,entity_id)`,
+      `CREATE TRIGGER IF NOT EXISTS terminal_work_receipt_scope_guard
+       BEFORE INSERT ON terminal_work_receipt
+       WHEN NOT EXISTS (
+         SELECT 1 FROM sync_batch b
+         WHERE b.batch_id=NEW.batch_id
+           AND b.company_id=NEW.company_id AND b.principal_id=NEW.principal_id
+           AND b.authz_version=NEW.authz_version AND b.facility_id=NEW.facility_id
+           AND b.authorization_revision=NEW.authorization_revision
+       ) OR NOT EXISTS (
+         SELECT 1 FROM operation_envelope e
+         WHERE e.batch_id=NEW.batch_id
+           AND e.company_id=NEW.company_id AND e.principal_id=NEW.principal_id
+           AND e.authz_version=NEW.authz_version AND e.facility_id=NEW.facility_id
+           AND e.schema_version=NEW.schema_version
+           AND (
+             (NEW.correction_for_operation_id IS NULL
+               AND e.operation_type='WORK_ORDER_COMPLETION_SUBMIT'
+               AND e.entity_type='WorkOrder' AND e.entity_id=NEW.work_order_id)
+             OR (NEW.correction_for_operation_id IS NOT NULL
+               AND e.correction_for_operation_id=NEW.correction_for_operation_id)
+           )
+       )
+       BEGIN SELECT RAISE(ABORT, 'terminal work receipt scope mismatch'); END`,
+      `CREATE TRIGGER IF NOT EXISTS terminal_work_receipt_immutable_update_guard
+       BEFORE UPDATE ON terminal_work_receipt
+       BEGIN SELECT RAISE(ABORT, 'terminal work receipt is immutable'); END`,
+      `CREATE TRIGGER IF NOT EXISTS terminal_work_receipt_immutable_delete_guard
+       BEFORE DELETE ON terminal_work_receipt
+       BEGIN SELECT RAISE(ABORT, 'terminal work receipt is append only'); END`,
     ],
   },
 ];

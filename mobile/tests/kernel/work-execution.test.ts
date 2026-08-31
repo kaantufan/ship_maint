@@ -24,9 +24,21 @@ class WorkDatabase implements SqlDatabase {
   committed = false;
   operationRows: {
     op_id: string; batch_id: string; company_id: string; principal_id: string; authz_version: number;
-    facility_id: string; operation_type: string; entity_type: string; entity_id: string;
-    base_version: string | null; payload_json: string; state: string;
+    facility_id: string; schema_version: number; operation_type: string; entity_type: string; entity_id: string;
+    base_version: string | null; payload_json: string; correction_for_operation_id: string | null;
+    state: string; status: string;
   }[] = [];
+  batchRows = new Map<string, {
+    company_id: string;
+    principal_id: string;
+    authz_version: number;
+    facility_id: string;
+    authorization_revision: string | null;
+    operation_count: number;
+    runtime_state: string | null;
+    convergence_state: string | null;
+  }>();
+  terminalReceiptRows = new Map<string, Record<string, unknown>>();
   stages = new Map<number, { state: string; operation_ids_json: string; batch_id: string | null }>();
   durableEvidence: { server_id: string | null; sync_state: string; payload_json: string } | null = {
     server_id: ids.attachmentId,
@@ -63,8 +75,25 @@ class WorkDatabase implements SqlDatabase {
     if (sql.includes('INSERT INTO operation_envelope')) {
       this.operationRows.push({
         op_id: params[0], batch_id: params[1], principal_id: params[3], company_id: params[4],
-        facility_id: params[5], authz_version: params[6], operation_type: params[9], entity_type: params[10],
-        entity_id: params[11], base_version: params[12], payload_json: params[17], state: 'QUEUED',
+        facility_id: params[5], authz_version: params[6], schema_version: params[8],
+        operation_type: params[9], entity_type: params[10],
+        entity_id: params[11], base_version: params[12], payload_json: params[17],
+        correction_for_operation_id: params[19] ?? null, state: 'QUEUED', status: 'QUEUED',
+      });
+    }
+    if (sql.includes('INSERT INTO sync_batch(')) {
+      this.batchRows.set(params[0], {
+        company_id: params[1], principal_id: params[2], facility_id: params[3],
+        authz_version: params[4], authorization_revision: params[5],
+        operation_count: params[8], runtime_state: null, convergence_state: null,
+      });
+    }
+    if (sql.includes('INSERT INTO terminal_work_receipt(')) {
+      this.terminalReceiptRows.set(params[8], {
+        company_id: params[0], principal_id: params[1], authz_version: params[2],
+        authorization_revision: params[3], facility_id: params[4], local_id: params[5],
+        work_order_id: params[6], correction_for_operation_id: params[7], batch_id: params[8],
+        schema_version: params[9], created_at: params[10],
       });
     }
     if (sql.includes('DELETE FROM work_submission_stage')) this.stages.clear();
@@ -86,22 +115,34 @@ class WorkDatabase implements SqlDatabase {
       this.evidenceReads.push({ sql, params });
       return (this.durableEvidenceByLocalId.get(params.at(-1)) ?? this.durableEvidence) as T;
     }
+    if (sql.includes('FROM sync_batch b')) {
+      return (this.batchRows.get(params[0]) ?? null) as T | null;
+    }
+    if (sql.includes('FROM terminal_work_receipt')) {
+      return (this.terminalReceiptRows.get(params.at(-1)) ?? null) as T | null;
+    }
     if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
     if (sql.includes('FROM work_submission_stage')) {
       return (this.stages.get(params[5]) ?? null) as T | null;
     }
     if (sql.includes('FROM operation_envelope e') && sql.includes('JOIN operation_status')) {
-      return (this.operationRows.find((row) => row.op_id === params[0]
+      const source = this.operationRows.find((row) => row.op_id === params[0]
         && row.company_id === params[1] && row.principal_id === params[2]
-        && row.authz_version === params[3] && row.facility_id === params[4]) ?? null) as T | null;
+        && row.authz_version === params[3] && row.facility_id === params[4]) ?? null;
+      return (source ? { ...source, status: source.state } : null) as T | null;
     }
     if (sql.includes('FROM work_item') && this.storedPayload) return { payload_json: this.storedPayload } as T;
     return null;
   }
   async getAllAsync<T>(sql: string, ...params: any[]) {
+    if (sql.includes('FROM operation_envelope') && sql.includes('WHERE e.batch_id=?')) {
+      return this.operationRows.filter((row) => row.batch_id === params[0])
+        .map((row) => ({ ...row, status: row.state })) as T[];
+    }
     if (sql.includes('FROM operation_envelope')) {
       const requested = new Set(params.slice(4));
-      return this.operationRows.filter((row) => requested.has(row.op_id)) as T[];
+      return this.operationRows.filter((row) => requested.has(row.op_id))
+        .map((row) => ({ ...row, status: row.state })) as T[];
     }
     return [] as T[];
   }
@@ -112,6 +153,8 @@ class WorkDatabase implements SqlDatabase {
       receipt: this.receipt && { ...this.receipt },
       committed: this.committed,
       operationRows: this.operationRows.map((row) => ({ ...row })),
+      batchRows: new Map([...this.batchRows].map(([key, row]) => [key, { ...row }])),
+      terminalReceiptRows: new Map([...this.terminalReceiptRows].map(([key, row]) => [key, { ...row }])),
       stages: new Map([...this.stages].map(([key, value]) => [key, { ...value }])),
     };
     try {
@@ -123,6 +166,8 @@ class WorkDatabase implements SqlDatabase {
       this.receipt = snapshot.receipt;
       this.committed = snapshot.committed;
       this.operationRows = snapshot.operationRows;
+      this.batchRows = snapshot.batchRows;
+      this.terminalReceiptRows = snapshot.terminalReceiptRows;
       this.stages = snapshot.stages;
       throw error;
     }
@@ -184,6 +229,7 @@ function context(database: SqlDatabase, role: 'TECHNICIAN' | 'VIEWER' | 'REQUEST
       killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false },
     },
     protocolVersion: 2, schemaVersion: 1, deviceId: ids.deviceId, authzVersion: 7,
+    authorizationRevision: 'authorization-revision-a',
     offlineLeaseToken: 'signed-lease', role,
     randomId: () => `00000000-0000-4000-8000-${String(id++).padStart(12, '0')}`,
     now: () => new Date('2026-08-05T01:00:00.000Z'),

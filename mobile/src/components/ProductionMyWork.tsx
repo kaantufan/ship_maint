@@ -9,6 +9,8 @@ import { WorkBoard } from './WorkBoard';
 import { SubscriptionStatusCard } from './SubscriptionStatusCard';
 import { AssignedWorkList } from './AssignedWorkList';
 import { FieldStatePanel } from './FieldStatePanel';
+import { SyncCenter } from './SyncCenter';
+import { canExecuteAssignedWork } from '@/features/work-execution';
 
 const ONLINE_SYNC_STATES = ['IDLE', 'RUNNING', 'COMPLETE', 'FAILED', 'BLOCKED', 'CANCELLED_STALE'] as const;
 const ONLINE_SYNC_STAGES = [
@@ -128,6 +130,35 @@ export function ProductionMyWork() {
     && !loading
     && !unavailable;
   const writeEnabled = accountWriteEnabled && (onlineWriteAllowed || offlineWriteAllowed);
+  const terminalReceipt = snapshot.terminalWorkReceipt;
+  const terminalReceiptScopeMatches = terminalReceipt !== null
+    && snapshot.principal !== null
+    && snapshot.activeFacility !== null
+    && terminalReceipt.companyId === snapshot.principal.companyId
+    && terminalReceipt.principalId === snapshot.principal.principalId
+    && terminalReceipt.authzVersion === snapshot.principal.authzVersion
+    && terminalReceipt.facilityId === snapshot.activeFacility.id;
+  // A terminal completion is a read-only, scope-bound success surface. It is
+  // intentionally independent of assigned rows, but must never become a
+  // fallback that bypasses an unsafe runtime or an unexecutable role.
+  const terminalReceiptSurfaceAllowed = terminalReceiptScopeMatches
+    && snapshot.workItems.length === 0
+    && snapshot.principal !== null
+    && canExecuteAssignedWork(snapshot.principal.role)
+    && (snapshot.phase === 'READY' || snapshot.phase === 'OFFLINE_READY')
+    && snapshot.errorCode === null
+    && snapshot.onlineSyncState !== 'RUNNING'
+    && (snapshot.phase !== 'READY' || assignedProjectionState !== 'STALE')
+    && snapshot.selectedWorkLocalId === null
+    && snapshot.cachedWork === null
+    && snapshot.draft === null
+    && !runtimeError
+    && !loading
+    && !unavailable
+    && !blocked;
+  const terminalReceiptSurface = terminalReceiptSurfaceAllowed
+    ? <SyncCenter state="APPLIED" />
+    : null;
   const retainedWorkStale = snapshot.workItems.length > 0 && (
     runtimeError
     || snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE'
@@ -218,6 +249,8 @@ export function ProductionMyWork() {
           />
           {retainedWorkSurface}
         </>
+      ) : terminalReceiptSurface ? (
+        terminalReceiptSurface
       ) : requesterBoardAllowed ? (
         <WorkBoard />
       ) : (
