@@ -122,12 +122,20 @@ async function persistFull(
   revision: string,
   lease = leaseResponse({ revision }),
 ) {
+  return persistFullLeases(database, revision, [lease]);
+}
+
+async function persistFullLeases(
+  database: SqlDatabase,
+  revision: string,
+  leases: readonly MobileLeaseV2Response[],
+) {
   return persistAuthorization({
     database,
     principal,
     accountAccess: fullAccess,
     accountAccessRevision: revision,
-    leases: [lease],
+    leases,
     receivedMonotonicMs: 100,
   });
 }
@@ -263,6 +271,96 @@ describe('monotonic mobile authority quarantine on real SQLite', () => {
       monotonicNow: () => 300,
       wallNow: () => Date.parse('2026-08-05T00:00:00.200Z'),
     })).resolves.toMatchObject({ lease: { leaseId: nextLeaseId }, leaseToken: 'lease-b-new-id' });
+  });
+
+  it('quarantines active leases missing from the candidate lease set while retaining same-id rotation', async () => {
+    const retainedLease = leaseResponse({ token: 'lease-a-initial' });
+    const retiredLease = leaseResponse({
+      leaseId: '00000000-0000-4000-8000-000000000008',
+      revision: REVISION_A,
+      token: 'lease-b-initial',
+    });
+    await persistFullLeases(database, REVISION_A, [retainedLease, retiredLease]);
+
+    await persistFullLeases(database, REVISION_A, [{ ...retainedLease, leaseToken: 'lease-a-rotated' }]);
+
+    await expect(database.getAllAsync<{
+      lease_id: string;
+      lease_token: string;
+      quarantined_at: string | null;
+    }>('SELECT lease_id,lease_token,quarantined_at FROM offline_lease ORDER BY lease_id'))
+      .resolves.toEqual([
+        { lease_id: ids.leaseId, lease_token: 'lease-a-rotated', quarantined_at: null },
+        { lease_id: retiredLease.lease.leaseId, lease_token: 'lease-b-initial', quarantined_at: expect.any(String) },
+      ]);
+
+    await expect(loadOfflineAuthorizationContext({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      deviceId: ids.deviceId,
+      leaseToken: 'lease-a-rotated',
+      killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false },
+      monotonicNow: () => 300,
+      wallNow: () => Date.parse('2026-08-05T00:00:00.200Z'),
+    })).resolves.toMatchObject({ leaseToken: 'lease-a-rotated' });
+    await expect(loadOfflineAuthorizationContext({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      deviceId: ids.deviceId,
+      leaseToken: 'lease-b-initial',
+      killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false },
+      monotonicNow: () => 300,
+      wallNow: () => Date.parse('2026-08-05T00:00:00.200Z'),
+    })).rejects.toThrow('OFFLINE_AUTHORIZATION_STALE');
+  });
+
+  it('quarantines every active lease when the candidate lease set is empty', async () => {
+    await persistFullLeases(database, REVISION_A, [
+      leaseResponse({ token: 'lease-a-initial' }),
+      leaseResponse({ leaseId: '00000000-0000-4000-8000-000000000008', token: 'lease-b-initial' }),
+    ]);
+
+    await persistFullLeases(database, REVISION_A, []);
+
+    await expect(database.getAllAsync<{ quarantined_at: string | null }>(
+      'SELECT quarantined_at FROM offline_lease ORDER BY lease_id',
+    )).resolves.toEqual([
+      { quarantined_at: expect.any(String) },
+      { quarantined_at: expect.any(String) },
+    ]);
+  });
+
+  it('fails closed without resurrecting an active cross-scope lease-id collision', async () => {
+    const crossScopeLeaseId = '00000000-0000-4000-8000-000000000009';
+    await database.runAsync(
+      `INSERT INTO offline_lease(lease_id,company_id,principal_id,facility_id,device_id,authz_version,
+        issued_at,expires_at,lease_token,allowed_operations_json,quarantined_at,account_access_revision)
+       VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?)`,
+      crossScopeLeaseId,
+      '00000000-0000-4000-8000-000000000099', ids.principalId, ids.facilityId, ids.deviceId,
+      principal.authzVersion, principal.issuedAt, '2026-08-12T00:00:00.000Z',
+      'cross-scope-token', JSON.stringify(['WORK_ORDER_START']), REVISION_A,
+    );
+
+    await expect(persistFull(database, REVISION_A, leaseResponse({
+      leaseId: crossScopeLeaseId,
+      token: 'candidate-token',
+    }))).rejects.toThrow('OFFLINE_LEASE_MONOTONIC_QUARANTINE');
+
+    await expect(database.getFirstAsync<{
+      company_id: string;
+      lease_token: string;
+      quarantined_at: string | null;
+    }>('SELECT company_id,lease_token,quarantined_at FROM offline_lease WHERE lease_id=?', crossScopeLeaseId))
+      .resolves.toEqual({
+        company_id: '00000000-0000-4000-8000-000000000099',
+        lease_token: 'cross-scope-token',
+        quarantined_at: null,
+      });
   });
 
   it('rejects direct SQL resurrection attempts through migration 8 guards', async () => {

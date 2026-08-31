@@ -25,6 +25,7 @@ export type FieldProjectionScope = {
   companyId: string;
   principalId: string;
   authzVersion: number;
+  authorizationRevision: string;
   facilityId: string;
   deviceId: string;
   role: FieldProjectionRole;
@@ -95,6 +96,7 @@ export function canonicalFieldQueryHash(query: unknown): string {
 
 export function canonicalFieldCapabilityFingerprint(scope: FieldProjectionScope): string {
   return utf8Sha256(canonicalJson({
+    authorizationRevision: scope.authorizationRevision,
     deviceId: scope.deviceId,
     role: scope.role,
     capabilities: scope.capabilities,
@@ -106,6 +108,7 @@ export function fieldAuthorizationFingerprint(scope: FieldProjectionScope): stri
     companyId: scope.companyId,
     principalId: scope.principalId,
     authzVersion: scope.authzVersion,
+    authorizationRevision: scope.authorizationRevision,
     facilityId: scope.facilityId,
     deviceId: scope.deviceId,
     role: scope.role,

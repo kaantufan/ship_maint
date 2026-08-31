@@ -12,6 +12,7 @@ import type {
   MobileSyncRecoveryCommandResponse,
   MobileWorkOrderDetailResponse,
 } from '@neryth/shared/mobile';
+import { MobileBootstrapV2ResponseSchema } from '@neryth/shared/mobile';
 import {
   ActiveRefreshCredentialCoordinator,
   MemoryAccessSession as AccessSession,
@@ -162,6 +163,11 @@ import {
   resolveFacilitySelection,
 } from './facilitySelection';
 import {
+  loadLastSuccessfulSync,
+  persistLastSuccessfulSync,
+  type RuntimeSyncCheckpointScope,
+} from './syncCheckpoint';
+import {
   MobileFieldOperationsRuntime,
   type MobileClientSyncRecoveryCommand,
   type MobileFieldContext,
@@ -304,6 +310,13 @@ type PendingSigningEnrollmentIdentity = Readonly<{
 export type MobileRuntimeDependencies = {
   authGateway: MobilePublicAuthGateway | null;
   secretStore?: SecureSecretStore;
+  /**
+   * Stable process identity for wrappers backed by the same native
+   * credential namespace. Production passes the underlying SecureStore
+   * adapter so independently constructed biometric wrappers cannot each
+   * claim the same durable pending-authority marker.
+   */
+  credentialStoreProcessScope?: object;
   credentialPublicationCoordinator?: ActiveRefreshCredentialCoordinator;
   vaultOpeningAuthority?: VaultOpeningAuthority;
   logoutIntentFence: LogoutIntentFence;
@@ -372,6 +385,253 @@ const DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS = 15_000;
 const DEFAULT_LOGOUT_SERVER_TIMEOUT_MS = 3_000;
 const PASSWORD_AUTHENTICATION_FRESH_MS = 5 * 60_000;
 const MAX_PRIVACY_STATUS_TIMER_MS = 2_147_000_000;
+const PENDING_AUTHORITATIVE_AUTHORITY_KEY = 'neryth.pending-authority.v1';
+
+type PendingAuthoritativeAuthorityMarker = Readonly<{
+  version: 1;
+  nonce: string;
+  vaultSlot: string;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+  authorizationRevision: string;
+  accountAccessRevision: string;
+  role: MobilePrincipalSnapshot['role'];
+  assignedFacilityIds: readonly string[];
+  authorityFingerprint: string;
+}>;
+
+type PendingAuthoritativeAuthorityScope = Omit<PendingAuthoritativeAuthorityMarker, 'version' | 'nonce'>;
+
+type PendingAuthoritativeAuthorityOwner = Readonly<{
+  marker: PendingAuthoritativeAuthorityMarker;
+  encoded: string;
+}>;
+
+type PendingAuthoritativeAuthorityProcessOwner = Readonly<{
+  owner: object;
+  encoded: string;
+}>;
+
+const PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_OWNERS_KEY = Symbol.for(
+  'neryth.mobile.pending-authority-process-owners.v1',
+);
+
+function processPendingAuthoritativeAuthorityOwners(): WeakMap<object, PendingAuthoritativeAuthorityProcessOwner> {
+  const host = globalThis as object;
+  let existing: unknown;
+  try {
+    existing = Reflect.get(host, PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_OWNERS_KEY);
+    if (existing instanceof WeakMap) {
+      return existing as WeakMap<object, PendingAuthoritativeAuthorityProcessOwner>;
+    }
+    if (existing !== undefined) throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    const registry = new WeakMap<object, PendingAuthoritativeAuthorityProcessOwner>();
+    const installed = Reflect.defineProperty(host, PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_OWNERS_KEY, {
+      configurable: false,
+      enumerable: false,
+      value: registry,
+      writable: false,
+    });
+    if (!installed || Reflect.get(host, PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_OWNERS_KEY) !== registry) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    return registry;
+  } catch (cause) {
+    if (cause instanceof Error && cause.message === 'MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT') throw cause;
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT', { cause });
+  }
+}
+
+function canonicalizeAuthorityValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeAuthorityValue);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => [key, canonicalizeAuthorityValue(entry)]),
+  );
+}
+
+async function pendingAuthoritativeAuthorityFingerprint(input: {
+  principal: MobilePrincipalSnapshot;
+  accountAccess: MobileAccountAccess;
+  accountAccessRevision: string;
+  authorizationRevision: string;
+  facilities: MobileMeV2Response['facilities'];
+  protocolSupport: MobileMeV2Response['protocolSupport'];
+  killSwitches: ReturnTypeOfBootstrap['killSwitches'];
+  deliveryReadiness: MobileMeV2Response['deliveryReadiness'];
+  offlineLeasePolicy: MobileMeV2Response['offlineLeasePolicy'];
+}): Promise<string> {
+  // The receipt is compared across two independently parsed wire responses.
+  // Canonicalize every object recursively so an equivalent response cannot
+  // acquire a different owner merely because a server changed object-key
+  // insertion order.  Arrays that represent sets are sorted explicitly.
+  const canonicalAuthorityGraph = JSON.stringify(canonicalizeAuthorityValue({
+    principal: {
+      protocolVersion: input.principal.protocolVersion,
+      schemaVersion: input.principal.schemaVersion,
+      companyId: input.principal.companyId,
+      principalId: input.principal.principalId,
+      role: input.principal.role,
+      assignedFacilityIds: [...input.principal.assignedFacilityIds].sort(),
+      authzVersion: input.principal.authzVersion,
+    },
+    accountAccess: input.accountAccess,
+    accountAccessRevision: input.accountAccessRevision,
+    authorizationRevision: input.authorizationRevision,
+    facilities: [...input.facilities]
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map(({ id, manifest }) => ({
+        id,
+        manifest: {
+          protocolVersion: manifest.protocolVersion,
+          schemaVersion: manifest.schemaVersion,
+          companyId: manifest.companyId,
+          facilityId: manifest.facilityId,
+          sector: manifest.sector,
+          capabilities: manifest.capabilities,
+          terminology: manifest.terminology,
+          authzVersion: manifest.authzVersion,
+        },
+      })),
+    protocolSupport: {
+      current: input.protocolSupport.current,
+      minimum: input.protocolSupport.minimum,
+      supported: [...input.protocolSupport.supported].sort((left, right) => left - right),
+    },
+    killSwitches: {
+      mobileAccessDisabled: input.killSwitches.mobileAccessDisabled,
+      offlineWritesDisabled: input.killSwitches.offlineWritesDisabled,
+      pushRegistrationDisabled: input.killSwitches.pushRegistrationDisabled,
+      pushDeliveryDisabled: input.killSwitches.pushDeliveryDisabled,
+      fieldOperationsDisabled: input.killSwitches.fieldOperationsDisabled,
+      realtimeDisabled: input.killSwitches.realtimeDisabled,
+    },
+    deliveryReadiness: input.deliveryReadiness,
+    offlineLeasePolicy: input.offlineLeasePolicy,
+  }));
+  return Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    `neryth-mobile-authority-v1\u0000${canonicalAuthorityGraph}`,
+    { encoding: Crypto.CryptoEncoding.HEX },
+  );
+}
+
+async function pendingAuthoritativeAuthorityScopeFrom(input: {
+  vaultSlot: string;
+  principal: MobilePrincipalSnapshot;
+  accountAccess: MobileAccountAccess;
+  accountAccessRevision: string;
+  authorizationRevision: string;
+  facilities: MobileMeV2Response['facilities'];
+  protocolSupport: MobileMeV2Response['protocolSupport'];
+  killSwitches: ReturnTypeOfBootstrap['killSwitches'];
+  deliveryReadiness: MobileMeV2Response['deliveryReadiness'];
+  offlineLeasePolicy: MobileMeV2Response['offlineLeasePolicy'];
+}): Promise<PendingAuthoritativeAuthorityScope> {
+  return {
+    vaultSlot: input.vaultSlot,
+    companyId: input.principal.companyId,
+    principalId: input.principal.principalId,
+    authzVersion: input.principal.authzVersion,
+    authorizationRevision: input.authorizationRevision,
+    accountAccessRevision: input.accountAccessRevision,
+    role: input.principal.role,
+    assignedFacilityIds: Object.freeze([...input.principal.assignedFacilityIds].sort()),
+    authorityFingerprint: await pendingAuthoritativeAuthorityFingerprint(input),
+  };
+}
+
+function parsePendingAuthoritativeAuthorityMarker(
+  encoded: string,
+): PendingAuthoritativeAuthorityMarker {
+  try {
+    const parsed = JSON.parse(encoded) as Record<string, unknown>;
+    if (parsed.version !== 1
+      || typeof parsed.nonce !== 'string' || parsed.nonce.length < 1 || parsed.nonce.length > 256
+      || typeof parsed.vaultSlot !== 'string' || parsed.vaultSlot.length < 1 || parsed.vaultSlot.length > 256
+      || typeof parsed.companyId !== 'string' || parsed.companyId.length < 1 || parsed.companyId.length > 256
+      || typeof parsed.principalId !== 'string' || parsed.principalId.length < 1 || parsed.principalId.length > 256
+      || !Number.isSafeInteger(parsed.authzVersion) || (parsed.authzVersion as number) < 0
+      || typeof parsed.authorizationRevision !== 'string'
+      || parsed.authorizationRevision.length < 1 || parsed.authorizationRevision.length > 512
+      || typeof parsed.accountAccessRevision !== 'string'
+      || !/^[a-f0-9]{64}$/.test(parsed.accountAccessRevision)
+      || !['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'].includes(parsed.role as string)
+      || !Array.isArray(parsed.assignedFacilityIds)
+      || parsed.assignedFacilityIds.length < 1
+      || parsed.assignedFacilityIds.some((facilityId) => typeof facilityId !== 'string'
+        || facilityId.length < 1 || facilityId.length > 256)
+      || new Set(parsed.assignedFacilityIds as string[]).size !== parsed.assignedFacilityIds.length
+      || typeof parsed.authorityFingerprint !== 'string'
+      || !/^[a-f0-9]{64}$/.test(parsed.authorityFingerprint)
+      || Object.keys(parsed).some((key) => ![
+        'version', 'nonce', 'vaultSlot', 'companyId', 'principalId', 'authzVersion', 'authorizationRevision',
+        'accountAccessRevision', 'role', 'assignedFacilityIds', 'authorityFingerprint',
+      ].includes(key))) {
+      throw new Error('invalid');
+    }
+    return Object.freeze({
+      version: 1,
+      nonce: parsed.nonce,
+      vaultSlot: parsed.vaultSlot,
+      companyId: parsed.companyId,
+      principalId: parsed.principalId,
+      authzVersion: parsed.authzVersion as number,
+      authorizationRevision: parsed.authorizationRevision,
+      accountAccessRevision: parsed.accountAccessRevision,
+      role: parsed.role as MobilePrincipalSnapshot['role'],
+      assignedFacilityIds: Object.freeze([...(parsed.assignedFacilityIds as string[])]),
+      authorityFingerprint: parsed.authorityFingerprint,
+    });
+  } catch {
+    throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_INVALID');
+  }
+}
+
+function pendingAuthoritativeAuthorityMarkerMatchesScope(
+  marker: PendingAuthoritativeAuthorityMarker,
+  scope: PendingAuthoritativeAuthorityScope,
+): boolean {
+  return marker.companyId === scope.companyId
+    && marker.vaultSlot === scope.vaultSlot
+    && marker.principalId === scope.principalId
+    && marker.authzVersion === scope.authzVersion
+    && marker.authorizationRevision === scope.authorizationRevision
+    && marker.accountAccessRevision === scope.accountAccessRevision
+    && marker.role === scope.role
+    && marker.assignedFacilityIds.length === scope.assignedFacilityIds.length
+    && marker.assignedFacilityIds.every((facilityId, index) => facilityId === scope.assignedFacilityIds[index])
+    && marker.authorityFingerprint === scope.authorityFingerprint;
+}
+
+async function pendingAuthoritativeAuthorityMarkerMatches(
+  marker: PendingAuthoritativeAuthorityMarker,
+  bootstrap: ReturnTypeOfBootstrap,
+): Promise<boolean> {
+  return pendingAuthoritativeAuthorityMarkerMatchesScope(marker, await pendingAuthoritativeAuthorityScopeFrom({
+    vaultSlot: marker.vaultSlot,
+    principal: bootstrap.principal,
+    accountAccess: bootstrap.accountAccess,
+    accountAccessRevision: bootstrap.accountAccessRevision,
+    authorizationRevision: bootstrap.authorizationRevision,
+    facilities: bootstrap.facilities,
+    protocolSupport: bootstrap.protocolSupport,
+    killSwitches: bootstrap.killSwitches,
+    deliveryReadiness: bootstrap.deliveryReadiness,
+    offlineLeasePolicy: bootstrap.offlineLeasePolicy,
+  }));
+}
+
+function pendingAuthoritativeAuthorityMarkerEquals(
+  left: PendingAuthoritativeAuthorityMarker,
+  right: PendingAuthoritativeAuthorityMarker,
+): boolean {
+  return left.nonce === right.nonce
+    && pendingAuthoritativeAuthorityMarkerMatchesScope(left, right);
+}
 
 // The active refresh credential is stored under one fixed native alias. Keep
 // its coordinator in a Symbol.for-backed process slot so overlapping runtime
@@ -470,6 +730,38 @@ type LogoutIntentReadOutcome =
   | Readonly<{ status: 'READ'; receipt: LogoutIntentReceipt | null }>
   | Readonly<{ status: 'FAILED' }>;
 
+type AuthoritativeSessionLoadResult = Readonly<{
+  scopeContracted: boolean;
+  authorityFenced: boolean;
+  generation: number;
+  securityFacilityId: string | null;
+  pendingAuthorityMarker: PendingAuthoritativeAuthorityOwner | null;
+}>;
+
+type AuthoritativeTransitionOutcome = Readonly<{
+  committed: boolean;
+  recoveryRequired: boolean;
+}>;
+
+type AuthoritativeTransitionOwner = {
+  readonly oldVault: PrincipalVaultSession;
+  readonly oldScope: Readonly<{ companyId: string; principalId: string }>;
+  candidateBootstrap: ReturnTypeOfBootstrap | null;
+  generation: number;
+  readonly session: MemoryAccessSession | null;
+  readonly queryScopeCleaner: () => Promise<void> | void;
+  readonly attempt: MobileOnlineAttempt | null;
+  readonly authorityRefreshEpoch: number | null;
+  pendingAuthorityMarker: PendingAuthoritativeAuthorityOwner | null;
+  readonly completion: Promise<AuthoritativeTransitionOutcome>;
+  readonly resolveCompletion: (outcome: AuthoritativeTransitionOutcome) => void;
+  transitionFlight: Promise<AuthoritativeTransitionOutcome> | null;
+  lockRequested: boolean;
+  closeRequested: boolean;
+  completed: boolean;
+  closeFlight: Promise<void> | null;
+};
+
 const LOGOUT_PRESENTATION_STEPS: Readonly<Record<MobileLogoutRetryStep, MobileLogoutPresentationStep>> = {
   PENDING_QUEUE: 'PENDING_OPERATIONS',
   EVIDENCE: 'EVIDENCE',
@@ -502,6 +794,10 @@ function errorCode(error: unknown): string {
 function safeAuthorizationErrorCode(error: unknown, fallback: string): string {
   const candidate = errorCode(error);
   return /^MOBILE_[A-Z0-9_]{1,127}$/.test(candidate) ? candidate : fallback;
+}
+
+function isPendingAuthorityOwnerConflict(error: unknown): boolean {
+  return errorCode(error) === 'MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT';
 }
 
 function vaultUnlockErrorCode(error: unknown): string {
@@ -568,6 +864,12 @@ function isExplicitAuthorizationRejection(error: unknown): error is MobileApiErr
   return error instanceof MobileApiError && (error.status === 401 || error.status === 403);
 }
 
+function isMobileAccessDisabledRejection(error: unknown): error is MobileApiError {
+  return error instanceof MobileApiError
+    && error.status === 403
+    && error.code === 'MOBILE_ACCESS_DISABLED';
+}
+
 function isExplicitDeviceRevocation(error: unknown): error is MobileApiError {
   return error instanceof MobileApiError && error.code === 'MOBILE_DEVICE_REVOKED';
 }
@@ -597,6 +899,101 @@ function sameAccountAccess(left: MobileAccountAccess | null, right: MobileAccoun
     && left.dates.readOnlyEndsAt === right.dates.readOnlyEndsAt
     && left.support.email === right.support.email
     && left.support.url === right.support.url;
+}
+
+type AuthoritativePrincipalScope = Readonly<Pick<MobilePrincipalSnapshot,
+  'companyId' | 'principalId' | 'authzVersion' | 'role' | 'assignedFacilityIds'>>;
+
+type AuthoritativeScopeComparison = Readonly<{
+  identityChanged: boolean;
+  authorizationVersionChanged: boolean;
+  authorizationRevisionChanged: boolean;
+  roleChanged: boolean;
+  assignedFacilitySetContracted: boolean;
+  selectedFacilityLost: boolean;
+  accountAccessChanged: boolean;
+  accountAccessRevisionChanged: boolean;
+  accountAccessModeChanged: boolean;
+  mobileAccessDisabled: boolean;
+  fieldOperationsDisabled: boolean;
+  offlineWritesDisabled: boolean;
+  requiresContraction: boolean;
+  requiresFence: boolean;
+}>;
+
+function compareAuthoritativePrincipalScope(input: {
+  previous: AuthoritativePrincipalScope | null;
+  next: AuthoritativePrincipalScope;
+  previousAuthorizationRevision: string | null;
+  nextAuthorizationRevision: string;
+  previousAccountAccess: MobileAccountAccess | null;
+  nextAccountAccess: MobileAccountAccess;
+  previousAccountAccessRevision: string | null;
+  nextAccountAccessRevision: string;
+  previousKillSwitches: ReturnTypeOfBootstrap['killSwitches'] | null;
+  nextKillSwitches: ReturnTypeOfBootstrap['killSwitches'];
+  selectedFacilityId: string | null;
+  nextFacilityIds: readonly string[];
+}): AuthoritativeScopeComparison {
+  const previousAssigned = new Set(input.previous?.assignedFacilityIds ?? []);
+  const nextAssigned = new Set(input.next.assignedFacilityIds);
+  const identityChanged = input.previous !== null
+    && (input.previous.companyId !== input.next.companyId
+      || input.previous.principalId !== input.next.principalId);
+  const authorizationVersionChanged = input.previous !== null
+    && input.previous.authzVersion !== input.next.authzVersion;
+  const authorizationRevisionChanged = input.previousAuthorizationRevision !== null
+    && input.previousAuthorizationRevision !== input.nextAuthorizationRevision;
+  const roleChanged = input.previous !== null && input.previous.role !== input.next.role;
+  const assignedFacilitySetContracted = input.previous !== null
+    && [...previousAssigned].some((facilityId) => !nextAssigned.has(facilityId));
+  const nextFacilityCatalog = new Set(input.nextFacilityIds);
+  const selectedFacilityLost = input.selectedFacilityId !== null
+    && (!nextAssigned.has(input.selectedFacilityId)
+      || !nextFacilityCatalog.has(input.selectedFacilityId));
+  const accountAccessChanged = input.previousAccountAccess !== null
+    && !sameAccountAccess(input.previousAccountAccess, input.nextAccountAccess);
+  const accountAccessRevisionChanged = input.previousAccountAccessRevision !== null
+    && input.previousAccountAccessRevision !== input.nextAccountAccessRevision;
+  const accountAccessModeChanged = input.previousAccountAccess?.mode !== undefined
+    && input.previousAccountAccess.mode !== input.nextAccountAccess.mode;
+  const mobileAccessDisabled = input.previousKillSwitches !== null
+    && !input.previousKillSwitches.mobileAccessDisabled
+    && input.nextKillSwitches.mobileAccessDisabled;
+  const fieldOperationsDisabled = input.previousKillSwitches !== null
+    && !input.previousKillSwitches.fieldOperationsDisabled
+    && input.nextKillSwitches.fieldOperationsDisabled;
+  const offlineWritesDisabled = input.previousKillSwitches !== null
+    && !input.previousKillSwitches.offlineWritesDisabled
+    && input.nextKillSwitches.offlineWritesDisabled;
+  const requiresContraction = identityChanged
+    || authorizationVersionChanged
+    || authorizationRevisionChanged
+    || roleChanged
+    || assignedFacilitySetContracted
+    || selectedFacilityLost
+    || mobileAccessDisabled
+    || fieldOperationsDisabled;
+  return Object.freeze({
+    identityChanged,
+    authorizationVersionChanged,
+    authorizationRevisionChanged,
+    roleChanged,
+    assignedFacilitySetContracted,
+    selectedFacilityLost,
+    accountAccessChanged,
+    accountAccessRevisionChanged,
+    accountAccessModeChanged,
+    mobileAccessDisabled,
+    fieldOperationsDisabled,
+    offlineWritesDisabled,
+    requiresContraction,
+    requiresFence: requiresContraction
+      || accountAccessChanged
+      || accountAccessRevisionChanged
+      || accountAccessModeChanged
+      || offlineWritesDisabled,
+  });
 }
 
 function sameWorkDraftScope(left: WorkExecutionDraft, right: WorkExecutionDraft): boolean {
@@ -708,11 +1105,56 @@ function assertSessionAuthorityCoherent(
   }
 }
 
+/**
+ * The shared helper protects the principal identity, but the runtime also
+ * needs the complete authority graph before it can install a candidate over
+ * a fenced vault.  Issuance timestamps are response freshness metadata: the
+ * API creates a new timestamp for each request, so compare them within each
+ * response (every manifest must be issued with its principal) rather than
+ * treating two sequential requests as different authorization scopes.
+ */
+async function assertAuthoritativeMeBootstrapCoherent(
+  me: MobileMeV2Response,
+  bootstrap: ReturnTypeOfBootstrap,
+): Promise<void> {
+  assertMeBootstrapCoherent(me, bootstrap);
+  const meIssuedAt = me.principal.issuedAt;
+  const bootstrapIssuedAt = bootstrap.principal.issuedAt;
+  if (me.facilities.some(({ manifest }) => manifest.issuedAt !== meIssuedAt)
+    || bootstrap.facilities.some(({ manifest }) => manifest.issuedAt !== bootstrapIssuedAt)
+    || me.authorizationRevision !== bootstrap.authorizationRevision
+    || me.accountAccessRevision !== bootstrap.accountAccessRevision
+    || await pendingAuthoritativeAuthorityFingerprint({
+      principal: me.principal,
+      accountAccess: me.accountAccess,
+      accountAccessRevision: me.accountAccessRevision,
+      authorizationRevision: me.authorizationRevision,
+      facilities: me.facilities,
+      protocolSupport: me.protocolSupport,
+      killSwitches: me.killSwitches,
+      deliveryReadiness: me.deliveryReadiness,
+      offlineLeasePolicy: me.offlineLeasePolicy,
+    }) !== await pendingAuthoritativeAuthorityFingerprint({
+      principal: bootstrap.principal,
+      accountAccess: bootstrap.accountAccess,
+      accountAccessRevision: bootstrap.accountAccessRevision,
+      authorizationRevision: bootstrap.authorizationRevision,
+      facilities: bootstrap.facilities,
+      protocolSupport: bootstrap.protocolSupport,
+      killSwitches: bootstrap.killSwitches,
+      deliveryReadiness: bootstrap.deliveryReadiness,
+      offlineLeasePolicy: bootstrap.offlineLeasePolicy,
+    })) {
+    throw new Error('MOBILE_BOOTSTRAP_AUTHORIZATION_MISMATCH');
+  }
+}
+
 export class ProductionMobileRuntime {
   private snapshot: MobileRuntimeSnapshot = INITIAL_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private readonly secrets: SecureSecretStore;
   private readonly credentialSecretStore: SecureSecretStore;
+  private readonly credentialStoreProcessScope: object;
   private readonly biometricVault: BiometricVaultController;
   private readonly vaultOpeningAuthority: VaultOpeningAuthority;
   private readonly wallNow: () => number;
@@ -800,6 +1242,9 @@ export class ProductionMobileRuntime {
   private logoutOfflineDenyAttempt: Promise<boolean> | null = null;
   private logoutRefreshSecretRemoved = false;
   private logoutRefreshSecretAttempt: Promise<boolean> | null = null;
+  /** `undefined` means uncaptured; `null` is an exact confirmed absence. */
+  private logoutPendingAuthorityMarker: string | null | undefined;
+  private logoutPendingAuthorityMarkerRemovalAttempted = false;
   private logoutIntentReceipt: LogoutIntentReceipt | null = null;
   private logoutIntentGeneration: number | null = null;
   private logoutIntentAttempt: Promise<boolean> | null = null;
@@ -821,6 +1266,7 @@ export class ProductionMobileRuntime {
    * in the same turn in which the exact response owner is confirmed.
    */
   private terminalSecurityTransitionInProgress = false;
+  private authoritativeTransitionOwner: AuthoritativeTransitionOwner | null = null;
   private terminalRefreshFlight: Promise<void> | null = null;
   private terminalRefreshOriginFlight: Promise<unknown> | null = null;
   private terminalRefreshConcurrentOnlineFlight: Promise<void> | null = null;
@@ -847,6 +1293,8 @@ export class ProductionMobileRuntime {
     authenticatedAtMonotonic: number;
   } | null = null;
   private authorityBootstrapRefreshRequired = false;
+  private pendingAuthoritativeAuthorityOwner: PendingAuthoritativeAuthorityOwner | null = null;
+  private readonly pendingAuthoritativeAuthorityProcessOwner = Object.freeze({});
   private pendingVaultLock: PrincipalVaultSession | null = null;
   private pendingDeletionRecoveryFlight: Promise<void> | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
@@ -859,11 +1307,11 @@ export class ProductionMobileRuntime {
   private loginInstallationId: string | null = null;
   private loginDeviceId: string | null = null;
   private queryScopeCleaner: () => Promise<void> | void = () => undefined;
-  private unlockFlight: Readonly<{
+  private unlockFlight: {
     generation: number;
     scopeKey: string;
     promise: Promise<PrincipalVaultSession>;
-  }> | null = null;
+  } | null = null;
   private readonly vaultOperationFlights = new Set<Promise<unknown>>();
   private readonly vaultCloseFlights = new WeakMap<PrincipalVaultSession, Promise<void>>();
   private readonly closedVaultSessions = new WeakSet<PrincipalVaultSession>();
@@ -905,6 +1353,8 @@ export class ProductionMobileRuntime {
       ?? new ActiveRefreshCredentialCoordinator(ACTIVE_REFRESH_TOKEN_KEY);
     this.credentialOwner = this.credentialPublicationCoordinator.createOwner();
     this.credentialSecretStore = dependencies.secretStore ?? expoSecureSecretStore;
+    this.credentialStoreProcessScope = dependencies.credentialStoreProcessScope
+      ?? this.credentialSecretStore as object;
     this.vaultOpeningAuthority = dependencies.vaultOpeningAuthority ?? createVaultOpeningAuthority();
     this.biometricVault = dependencies.biometricVault
       ?? new BiometricVaultController(
@@ -1127,7 +1577,7 @@ export class ProductionMobileRuntime {
       && input.generation === this.runtimeGeneration
       && input.vault === this.vault
       && input.session === this.session
-      && this.snapshot.activeFacility?.id === input.facilityId;
+      && (this.snapshot.activeFacility?.id ?? null) === input.facilityId;
   }
 
   /** Publishes only progress for the still-authoritative attempt. */
@@ -1200,12 +1650,7 @@ export class ProductionMobileRuntime {
   ): boolean {
     if (!this.ownsOnlineAttempt(attempt)) return false;
     attempt.stage = 'COMPLETE';
-    const projectionState: MobileAssignedProjectionState = this.snapshot.activeFacility
-      && activeFacilityPullCompleted
-      && this.snapshot.phase !== 'ASSIGNED_WORK_UNAVAILABLE'
-      && this.snapshot.errorCode !== 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE'
-      ? 'CURRENT'
-      : this.activeFacilityRetainedProjectionState();
+    const projectionState = this.onlineCompletionProjectionState(activeFacilityPullCompleted);
     this.publish({
       onlineSyncState: 'COMPLETE',
       onlineStage: 'COMPLETE',
@@ -1214,6 +1659,17 @@ export class ProductionMobileRuntime {
       ...(projectionState === 'CURRENT' ? { lastSuccessfulSync: completedAt } : {}),
     });
     return true;
+  }
+
+  private onlineCompletionProjectionState(
+    activeFacilityPullCompleted: boolean,
+  ): MobileAssignedProjectionState {
+    return this.snapshot.activeFacility
+      && activeFacilityPullCompleted
+      && this.snapshot.phase !== 'ASSIGNED_WORK_UNAVAILABLE'
+      && this.snapshot.errorCode !== 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE'
+      ? 'CURRENT'
+      : this.activeFacilityRetainedProjectionState();
   }
 
   /**
@@ -1394,6 +1850,29 @@ export class ProductionMobileRuntime {
       && session === this.session;
   }
 
+  /**
+   * An authoritative transition owns the old vault even after a synchronous
+   * listener asks us to lock it.  That lifecycle action must not make the
+   * already-dispatched me/bootstrap pair look stale before its captured
+   * old-scope barrier has settled.
+   */
+  private isAuthoritativeLoadOwnerCurrent(
+    generation: number,
+    vault: PrincipalVaultSession | null,
+    session: MemoryAccessSession | null,
+  ): boolean {
+    if (this.isRuntimeGenerationCurrent(generation, vault, session)) return true;
+    const owner = this.authoritativeTransitionOwner;
+    return owner !== null
+      && !owner.completed
+      && owner.closeRequested
+      && owner.oldVault === vault
+      && owner.generation === generation
+      && owner.session === session
+      && this.vault === null
+      && !this.logoutFenced;
+  }
+
   private isTerminalSecurityPhase(phase = this.snapshot.phase): boolean {
     return phase === 'ACCESS_DISABLED'
       || phase === 'STALE_AUTHORIZATION'
@@ -1511,12 +1990,15 @@ export class ProductionMobileRuntime {
       && this.deviceLeaseManager.status(scope, authorization) === 'VALID');
   }
 
-  private activateDeviceLeaseLifecycle(expectedGeneration = this.runtimeGeneration): boolean {
+  private activateDeviceLeaseLifecycle(
+    expectedGeneration = this.runtimeGeneration,
+    allowAuthoritativeTransition = false,
+  ): boolean {
     const authorization = this.authorization;
     const scope = this.currentDeviceLeaseScope(authorization);
     const vault = this.vault;
     const session = this.session;
-    if (this.isTerminalSecurityTransitionActive()
+    if ((this.isTerminalSecurityTransitionActive() && !allowAuthoritativeTransition)
       || !authorization || !scope || !vault
       || !this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
       this.deviceLeaseManager.disarm();
@@ -1579,6 +2061,282 @@ export class ProductionMobileRuntime {
 
   private trackCredentialPublication<T>(operation: () => Promise<T>): Promise<T> {
     return this.credentialPublicationCoordinator.runExclusive(operation);
+  }
+
+  /**
+   * A cold-start authority response can arrive before a vault is mounted.  A
+   * small, opaque SecureStore receipt closes the process-death window between
+   * publishing that response and committing its encrypted bootstrap graph.
+   * It is intentionally separate from logout/active-slot markers: the
+   * pending receipt means "online authority recovery required", not logout.
+   */
+  private async readPendingAuthoritativeAuthorityMarker(): Promise<PendingAuthoritativeAuthorityMarker | null> {
+    return this.trackCredentialPublication(async () => {
+      let encoded = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      return encoded === null ? null : parsePendingAuthoritativeAuthorityMarker(encoded);
+    });
+  }
+
+  private async ensurePendingAuthoritativeAuthorityMarker(
+    scope: PendingAuthoritativeAuthorityScope,
+  ): Promise<PendingAuthoritativeAuthorityOwner> {
+    const nonce = this.randomId();
+    if (typeof nonce !== 'string' || nonce.length < 1 || nonce.length > 256) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_INVALID');
+    }
+    const marker: PendingAuthoritativeAuthorityMarker = Object.freeze({
+      version: 1,
+      nonce,
+      vaultSlot: scope.vaultSlot,
+      companyId: scope.companyId,
+      principalId: scope.principalId,
+      authzVersion: scope.authzVersion,
+      authorizationRevision: scope.authorizationRevision,
+      accountAccessRevision: scope.accountAccessRevision,
+      role: scope.role,
+      assignedFacilityIds: Object.freeze([...scope.assignedFacilityIds]),
+      authorityFingerprint: scope.authorityFingerprint,
+    });
+    const encoded = JSON.stringify(marker);
+    return this.trackCredentialPublication(async () => {
+      const owners = processPendingAuthoritativeAuthorityOwners();
+      const activeOwner = owners.get(this.credentialStoreProcessScope);
+      if (activeOwner && activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      const existing = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (existing !== null) {
+        const existingMarker = parsePendingAuthoritativeAuthorityMarker(existing);
+        if ((activeOwner && activeOwner.encoded !== existing)
+          || !pendingAuthoritativeAuthorityMarkerMatchesScope(existingMarker, scope)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+        }
+        owners.set(this.credentialStoreProcessScope, Object.freeze({
+          owner: this.pendingAuthoritativeAuthorityProcessOwner,
+          encoded: existing,
+        }));
+        return Object.freeze({ marker: existingMarker, encoded: existing });
+      }
+      if (activeOwner) {
+        // An owner cannot silently replace a receipt that disappeared outside
+        // the coordinator. Keep the transition behind a bounded recovery path.
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
+      }
+      await this.credentialSecretStore.set(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        encoded,
+        'PROVISIONING_MARKER',
+      );
+      const readback = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (readback !== encoded) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+      const confirmed = parsePendingAuthoritativeAuthorityMarker(readback);
+      if (!pendingAuthoritativeAuthorityMarkerMatchesScope(confirmed, scope)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      owners.set(this.credentialStoreProcessScope, Object.freeze({
+        owner: this.pendingAuthoritativeAuthorityProcessOwner,
+        encoded: readback,
+      }));
+      return Object.freeze({ marker: confirmed, encoded: readback });
+    });
+  }
+
+  private async clearPendingAuthoritativeAuthorityMarker(
+    bootstrap: ReturnTypeOfBootstrap,
+    targetVault: PrincipalVaultSession,
+    owner: PendingAuthoritativeAuthorityOwner | null = this.pendingAuthoritativeAuthorityOwner,
+  ): Promise<void> {
+    await this.trackCredentialPublication(async () => {
+      const owners = processPendingAuthoritativeAuthorityOwners();
+      const activeOwner = owners.get(this.credentialStoreProcessScope);
+      let encoded = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (encoded === null) {
+        if (owner !== null || activeOwner) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
+        return;
+      }
+      if (!activeOwner
+        || activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+        || !owner
+        || activeOwner.encoded !== owner.encoded) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      let effectiveOwner = owner;
+      let marker = parsePendingAuthoritativeAuthorityMarker(encoded);
+      if (encoded !== effectiveOwner.encoded
+        || !pendingAuthoritativeAuthorityMarkerEquals(marker, owner.marker)
+        || !await pendingAuthoritativeAuthorityMarkerMatches(marker, bootstrap)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      const locator = await loadActiveVaultSlot(this.secrets);
+      if (!locator
+        || locator.slot !== targetVault.vaultId
+        || !locator.slots.includes(marker.vaultSlot)
+        || !locator.slots.includes(targetVault.vaultId)
+        || targetVault.scope.companyId !== marker.companyId
+        || targetVault.scope.principalId !== marker.principalId
+        || !(bootstrap.killSwitches.mobileAccessDisabled
+          ? await this.confirmBootstrapQuarantineBarrier(targetVault, targetVault.scope)
+          : await this.confirmBootstrapCandidatePersisted(targetVault, bootstrap))) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_TARGET_MISMATCH');
+      }
+      if (marker.vaultSlot !== targetVault.vaultId) {
+        // A cold principal recovery can only discover the matching opaque
+        // slot by opening the locator candidates. Once that vault proves its
+        // scope and becomes active, rotate the same nonce to the exact target
+        // before removal; a crash between these writes leaves a valid fence.
+        const targetScope = await pendingAuthoritativeAuthorityScopeFrom({
+          vaultSlot: targetVault.vaultId,
+          principal: bootstrap.principal,
+          accountAccess: bootstrap.accountAccess,
+          accountAccessRevision: bootstrap.accountAccessRevision,
+          authorizationRevision: bootstrap.authorizationRevision,
+          facilities: bootstrap.facilities,
+          protocolSupport: bootstrap.protocolSupport,
+          killSwitches: bootstrap.killSwitches,
+          deliveryReadiness: bootstrap.deliveryReadiness,
+          offlineLeasePolicy: bootstrap.offlineLeasePolicy,
+        });
+        marker = Object.freeze({
+          version: 1 as const,
+          nonce: marker.nonce,
+          ...targetScope,
+        });
+        encoded = JSON.stringify(marker);
+        await this.credentialSecretStore.set(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          encoded,
+          'PROVISIONING_MARKER',
+        );
+        const reboundReadback = await this.credentialSecretStore.get(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          'PROVISIONING_MARKER',
+        );
+        if (reboundReadback !== encoded
+          || !pendingAuthoritativeAuthorityMarkerEquals(
+            parsePendingAuthoritativeAuthorityMarker(reboundReadback ?? ''),
+            marker,
+          )) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+        }
+        effectiveOwner = Object.freeze({ marker, encoded });
+        owners.set(this.credentialStoreProcessScope, Object.freeze({
+          owner: this.pendingAuthoritativeAuthorityProcessOwner,
+          encoded,
+        }));
+        if (this.pendingAuthoritativeAuthorityOwner?.encoded === owner.encoded) {
+          this.pendingAuthoritativeAuthorityOwner = effectiveOwner;
+        }
+      }
+      await this.credentialSecretStore.remove(PENDING_AUTHORITATIVE_AUTHORITY_KEY);
+      const readback = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (readback !== null) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_REMOVE_FAILED');
+      owners.delete(this.credentialStoreProcessScope);
+      if (this.pendingAuthoritativeAuthorityOwner?.encoded === effectiveOwner.encoded) {
+        this.pendingAuthoritativeAuthorityOwner = null;
+      }
+    });
+  }
+
+  /**
+   * Logout is the only transition stronger than a pending authority install.
+   * Once local closure has removed the refresh credential, deactivated the
+   * locator, and closed every vault/query owner, it may retire an orphaned
+   * marker without a candidate bootstrap. The exact bytes are captured under
+   * the credential coordinator so a retry cannot erase a replacement marker.
+   */
+  private async clearPendingAuthoritativeAuthorityMarkerForLogout(): Promise<void> {
+    if (!this.logoutFenced || !this.logoutOfflineDenyCommitted || !this.logoutRefreshSecretRemoved
+      || this.vault !== null || this.pendingVaultLock !== null || this.pendingQueryScopeCleanup !== null) {
+      throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+    }
+    await this.trackCredentialPublication(async () => {
+      if (!this.logoutFenced || !this.logoutOfflineDenyCommitted || !this.logoutRefreshSecretRemoved
+        || this.vault !== null || this.pendingVaultLock !== null || this.pendingQueryScopeCleanup !== null) {
+        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+      }
+      const refreshSecret = await this.credentialSecretStore.get(
+        ACTIVE_REFRESH_TOKEN_KEY,
+        'REFRESH_TOKEN',
+      );
+      const locator = await loadActiveVaultSlot(this.secrets);
+      if (refreshSecret !== null || locator?.slot) {
+        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+      }
+
+      const owners = processPendingAuthoritativeAuthorityOwners();
+      const activeOwner = owners.get(this.credentialStoreProcessScope);
+      const encoded = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (this.logoutPendingAuthorityMarker === undefined) {
+        if (encoded !== null) parsePendingAuthoritativeAuthorityMarker(encoded);
+        this.logoutPendingAuthorityMarker = encoded;
+      }
+      const captured = this.logoutPendingAuthorityMarker;
+      const confirmedPriorRemoval = captured !== null
+        && this.logoutPendingAuthorityMarkerRemovalAttempted
+        && encoded === null;
+      if (encoded !== captured && !confirmedPriorRemoval) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      if (captured === null) {
+        if (activeOwner || this.pendingAuthoritativeAuthorityOwner) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
+        }
+        return;
+      }
+
+      const marker = parsePendingAuthoritativeAuthorityMarker(captured);
+      const localOwner = this.pendingAuthoritativeAuthorityOwner;
+      if (activeOwner && (activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+        || activeOwner.encoded !== captured)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      if (localOwner && (!activeOwner
+        || localOwner.encoded !== captured
+        || !pendingAuthoritativeAuthorityMarkerEquals(localOwner.marker, marker))) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      if (!localOwner && activeOwner) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+
+      if (encoded !== null) {
+        // Native stores may commit and then reject. Record the attempt before
+        // awaiting so a later exact-null retry can confirm that partial
+        // success without mistaking absence for a replacement marker.
+        this.logoutPendingAuthorityMarkerRemovalAttempted = true;
+        await this.credentialSecretStore.remove(PENDING_AUTHORITATIVE_AUTHORITY_KEY);
+        const readback = await this.credentialSecretStore.get(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          'PROVISIONING_MARKER',
+        );
+        if (readback !== null) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_REMOVE_FAILED');
+      }
+      if (activeOwner?.owner === this.pendingAuthoritativeAuthorityProcessOwner
+        && activeOwner.encoded === captured) {
+        owners.delete(this.credentialStoreProcessScope);
+      }
+      if (localOwner?.encoded === captured) this.pendingAuthoritativeAuthorityOwner = null;
+      this.logoutPendingAuthorityMarker = null;
+      this.logoutPendingAuthorityMarkerRemovalAttempted = false;
+    });
   }
 
   private async removeRefreshCredentialThroughFence(
@@ -1904,6 +2662,368 @@ export class ProductionMobileRuntime {
       });
     }
     return generation;
+  }
+
+  /**
+   * Atomically retires an old assigned-work view when authoritative principal
+   * scope contracts.  Durable rows stay in the vault for recovery, but no
+   * listener can observe the new identity alongside the old projection or
+   * private write authority.
+   */
+  private createAuthoritativeTransitionOwner(input: {
+    oldVault: PrincipalVaultSession;
+    generation: number;
+    candidateBootstrap?: ReturnTypeOfBootstrap | null;
+    session?: MemoryAccessSession | null;
+    queryScopeCleaner?: (() => Promise<void> | void) | undefined;
+    attempt?: MobileOnlineAttempt | null | undefined;
+    authorityRefreshEpoch?: number | null | undefined;
+    pendingAuthorityMarker?: PendingAuthoritativeAuthorityOwner | null;
+  }): AuthoritativeTransitionOwner {
+    let resolveCompletion!: (outcome: AuthoritativeTransitionOutcome) => void;
+    const completion = new Promise<AuthoritativeTransitionOutcome>((resolve) => {
+      resolveCompletion = resolve;
+    });
+    return {
+      oldVault: input.oldVault,
+      oldScope: Object.freeze({ ...input.oldVault.scope }),
+      candidateBootstrap: input.candidateBootstrap ?? null,
+      generation: input.generation,
+      session: input.session ?? this.session,
+      queryScopeCleaner: input.queryScopeCleaner ?? this.queryScopeCleaner,
+      attempt: input.attempt ?? null,
+      authorityRefreshEpoch: input.authorityRefreshEpoch ?? null,
+      pendingAuthorityMarker: input.pendingAuthorityMarker ?? null,
+      completion,
+      resolveCompletion,
+      transitionFlight: null,
+      lockRequested: false,
+      closeRequested: false,
+      completed: false,
+      closeFlight: null,
+    };
+  }
+
+  private fenceAuthoritativeScopeContraction(
+    bootstrap: ReturnTypeOfBootstrap,
+    clearProjection = true,
+    publishAuthorityIdentity = true,
+    transitionContext?: {
+      session?: MemoryAccessSession | null;
+      queryScopeCleaner?: (() => Promise<void> | void) | undefined;
+      attempt?: MobileOnlineAttempt | null | undefined;
+      authorityRefreshEpoch?: number | null | undefined;
+    },
+  ): number {
+    const existingOwner = this.authoritativeTransitionOwner;
+    const oldVault = this.vault ?? existingOwner?.oldVault ?? null;
+    const generation = existingOwner?.generation === this.runtimeGeneration
+      ? existingOwner.generation
+      : this.fenceWriteRuntime(false);
+    let owner: AuthoritativeTransitionOwner | null = null;
+    if (clearProjection && oldVault && !this.terminalSecurityTransitionInProgress) {
+      owner = existingOwner && existingOwner.oldVault === oldVault
+        ? existingOwner
+        : this.createAuthoritativeTransitionOwner({
+          oldVault,
+          candidateBootstrap: null,
+          generation,
+          session: transitionContext?.session ?? this.session,
+          queryScopeCleaner: transitionContext?.queryScopeCleaner ?? this.queryScopeCleaner,
+          attempt: transitionContext?.attempt ?? null,
+          authorityRefreshEpoch: transitionContext?.authorityRefreshEpoch ?? null,
+          pendingAuthorityMarker: this.pendingAuthoritativeAuthorityOwner,
+        });
+      owner.candidateBootstrap = bootstrap;
+      owner.pendingAuthorityMarker = this.pendingAuthoritativeAuthorityOwner;
+      owner.generation = generation;
+      this.authoritativeTransitionOwner = owner;
+    }
+    const phase = clearProjection && this.vault && !(owner?.closeRequested)
+      ? 'STALE_AUTHORIZATION' as const
+      : this.snapshot.phase;
+    this.publish({
+      ...(publishAuthorityIdentity && !(owner?.closeRequested) ? {
+        principal: bootstrap.principal,
+        accountAccess: bootstrap.accountAccess,
+        accountAccessRevision: bootstrap.accountAccessRevision,
+      } : {}),
+      ...(clearProjection ? {
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE' as const,
+          selectedFacilityId: null,
+          pendingFacilityId: null,
+          revision: null,
+        },
+        workItems: [],
+        selectedWorkLocalId: null,
+        workSelectionRevision: null,
+        cachedWork: null,
+        draft: null,
+        draftOrigin: 'NONE' as const,
+        assignedProjectionState: 'UNAVAILABLE' as const,
+        lastSuccessfulSync: null,
+      } : {}),
+      phase,
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+      leaseExpiresAt: null,
+      devices: [],
+      deviceListState: 'IDLE',
+      deviceActionDeviceId: null,
+      errorCode: null,
+    });
+    if (owner && owner.candidateBootstrap) this.beginAuthoritativeTransition(owner);
+    return generation;
+  }
+
+  private completeAuthoritativeTransition(
+    owner: AuthoritativeTransitionOwner,
+    outcome: AuthoritativeTransitionOutcome,
+  ): void {
+    if (owner.completed) return;
+    owner.completed = true;
+    owner.resolveCompletion(outcome);
+    if (!owner.closeRequested && this.authoritativeTransitionOwner === owner) {
+      this.authoritativeTransitionOwner = null;
+    }
+    if (owner.closeRequested) void this.closeAuthoritativeTransitionVault(owner);
+  }
+
+  private async runAuthoritativeTransition(
+    owner: AuthoritativeTransitionOwner,
+  ): Promise<AuthoritativeTransitionOutcome> {
+    let outcome: AuthoritativeTransitionOutcome;
+    try {
+      const candidateBootstrap = owner.candidateBootstrap;
+      if (!candidateBootstrap) {
+        // A provisional owner is installed before the first safe /me publish.
+        // It cannot commit a candidate graph until bootstrap has been proved;
+        // its completion is instead driven by the old-scope barrier in the
+        // caller's failure path.
+        throw new Error('MOBILE_AUTHORITY_TRANSITION_CANDIDATE_MISSING');
+      }
+      // The cleaner is part of the old-scope transition owner.  It must settle
+      // before durable work begins so a cleanup failure cannot leave an
+      // unquarantined candidate graph behind.
+      await owner.queryScopeCleaner();
+      // Retire the old cache/lease/work authority in its own committed
+      // transaction before writing the candidate graph.  A process death
+      // between those two transactions therefore sees a quarantined old
+      // scope, never an unquarantined cached projection.
+      const oldScopeQuarantined = await this.attemptBootstrapQuarantineBarrier({
+        vault: owner.oldVault,
+        scope: owner.oldScope,
+        reason: 'AUTHORITY_PERSISTENCE_FAILED',
+      });
+      if (!oldScopeQuarantined) {
+        const durable = await this.persistAuthorizationFailureBarriers({
+          vault: owner.oldVault,
+          principal: owner.oldScope,
+          denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
+          quarantineReason: 'AUTHORITY_PERSISTENCE_FAILED',
+        });
+        if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+          this.beginLogoutFence();
+          const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+          this.enterColdStartLogoutRecovery(
+            recoveryIntent,
+            null,
+            false,
+            false,
+            'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+          );
+          outcome = Object.freeze({ committed: false, recoveryRequired: true });
+        } else {
+          outcome = Object.freeze({ committed: false, recoveryRequired: false });
+        }
+      } else {
+        // A terminal mobile-access revocation must not be written back into
+        // the retired cache graph.  The candidate's lease IDs may be the
+        // same wire IDs as the graph we just quarantined, and reopening that
+        // row would make ACCESS_DISABLED depend on a second transaction.
+        // The in-memory terminal state is sufficient; the old graph remains
+        // durably quarantined and the next relaunch cannot unlock it.
+        if (!candidateBootstrap.killSwitches.mobileAccessDisabled) {
+          await persistBootstrapCache({
+            database: owner.oldVault.database,
+            bootstrap: candidateBootstrap,
+            receivedMonotonicMs: this.monotonicNow(),
+          });
+          if (!await this.confirmBootstrapCandidatePersisted(owner.oldVault, candidateBootstrap)) {
+            throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
+          }
+        }
+        if (owner.pendingAuthorityMarker) {
+          await this.clearPendingAuthoritativeAuthorityMarker(
+            candidateBootstrap,
+            owner.oldVault,
+            owner.pendingAuthorityMarker,
+          );
+        }
+        this.authorityBootstrapRefreshRequired = false;
+        outcome = Object.freeze({ committed: true, recoveryRequired: false });
+      }
+    } catch (error) {
+      const authorizationFailureCode = safeAuthorizationErrorCode(
+        error,
+        'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+      );
+      this.terminalSecurityTransitionInProgress = true;
+      const durable = await this.persistAuthorizationFailureBarriers({
+        vault: owner.oldVault,
+        principal: owner.oldScope,
+        denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
+        quarantineReason: authorizationFailureCode,
+      });
+      if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+        this.beginLogoutFence();
+        const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+        this.enterColdStartLogoutRecovery(
+          recoveryIntent,
+          null,
+          false,
+          false,
+          'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+        );
+        outcome = Object.freeze({ committed: false, recoveryRequired: true });
+      } else {
+        if (!owner.lockRequested && !this.logoutFenced) {
+          this.publish({
+            phase: 'STALE_AUTHORIZATION',
+            writeAuthority: 'FROZEN',
+            leaseState: 'NO_LEASE',
+            leaseExpiresAt: null,
+            lastSuccessfulSync: null,
+            errorCode: authorizationFailureCode,
+          });
+        }
+        outcome = Object.freeze({ committed: false, recoveryRequired: false });
+      }
+    } finally {
+      if (!this.logoutFenced) this.terminalSecurityTransitionInProgress = false;
+    }
+    this.completeAuthoritativeTransition(owner, outcome!);
+    return outcome!;
+  }
+
+  private beginAuthoritativeTransition(owner: AuthoritativeTransitionOwner): Promise<AuthoritativeTransitionOutcome> {
+    if (owner.transitionFlight) return owner.transitionFlight;
+    let flight!: Promise<AuthoritativeTransitionOutcome>;
+    flight = this.runAuthoritativeTransition(owner).finally(() => {
+      if (owner.transitionFlight === flight) owner.transitionFlight = null;
+    });
+    owner.transitionFlight = flight;
+    return flight;
+  }
+
+  private releaseAuthoritativeTransition(owner: AuthoritativeTransitionOwner): void {
+    if (this.authoritativeTransitionOwner === owner) this.authoritativeTransitionOwner = null;
+  }
+
+  private requestAuthoritativeTransitionClose(owner: AuthoritativeTransitionOwner): void {
+    if (owner.completed) {
+      void this.closeAuthoritativeTransitionVault(owner);
+      return;
+    }
+    owner.closeRequested = true;
+    if (this.vault === owner.oldVault) {
+      this.pendingVaultLock = owner.oldVault;
+      this.vault = null;
+      this.authorization = null;
+      this.syncEngine = null;
+      this.stopSyncProgress();
+      this.signer?.destroy();
+      this.signer = null;
+    }
+  }
+
+  private async settleProvisionalAuthoritativeTransitionFailure(
+    owner: AuthoritativeTransitionOwner,
+    error: unknown,
+  ): Promise<void> {
+    if (owner.completed || owner.candidateBootstrap !== null) return;
+    this.terminalSecurityTransitionInProgress = true;
+    try {
+      try {
+        await owner.queryScopeCleaner();
+      } catch {
+        // The captured cleaner is best-effort here; the durable old-scope
+        // barrier below remains mandatory even when query cleanup is broken.
+      }
+      const durable = await this.persistAuthorizationFailureBarriers({
+        vault: owner.oldVault,
+        principal: owner.oldScope,
+        denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
+        quarantineReason: safeAuthorizationErrorCode(
+          error,
+          'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+        ),
+      });
+      if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+        this.beginLogoutFence();
+        const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+        this.enterColdStartLogoutRecovery(
+          recoveryIntent,
+          null,
+          false,
+          false,
+          'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+        );
+        this.completeAuthoritativeTransition(owner, { committed: false, recoveryRequired: true });
+        return;
+      }
+      if (!owner.closeRequested && !this.logoutFenced) {
+        this.publish({
+          phase: 'STALE_AUTHORIZATION',
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+          leaseExpiresAt: null,
+          lastSuccessfulSync: null,
+          errorCode: safeAuthorizationErrorCode(error, 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH'),
+        });
+      }
+      this.completeAuthoritativeTransition(owner, { committed: false, recoveryRequired: false });
+    } finally {
+      if (!this.logoutFenced) this.terminalSecurityTransitionInProgress = false;
+    }
+  }
+
+  private async settleAuthoritativeTransition(
+    owner: AuthoritativeTransitionOwner,
+  ): Promise<AuthoritativeTransitionOutcome> {
+    return owner.completion;
+  }
+
+  private async closeAuthoritativeTransitionVault(owner: AuthoritativeTransitionOwner): Promise<void> {
+    if (owner.closeFlight) return owner.closeFlight;
+    let flight!: Promise<void>;
+    flight = (async () => {
+    const active = owner.oldVault;
+    if (this.vault === active) {
+      this.pendingVaultLock = active;
+      this.vault = null;
+      this.authorization = null;
+      this.syncEngine = null;
+      this.stopSyncProgress();
+      this.signer?.destroy();
+      this.signer = null;
+    }
+    this.biometricVault?.clearBinding();
+    if (!await this.quiesceLogoutFlights()) return;
+    try {
+      await this.closeVaultSession(active);
+      if (this.pendingVaultLock === active) this.pendingVaultLock = null;
+    } catch {
+      // Keep the exact handle for the bounded closure retry path.
+    }
+    })().finally(() => {
+      if (owner.closeFlight === flight) owner.closeFlight = null;
+      this.releaseAuthoritativeTransition(owner);
+    });
+    owner.closeFlight = flight;
+    return flight;
   }
 
   private clearPrivacyStatusCredentials(): void {
@@ -2502,9 +3622,107 @@ export class ProductionMobileRuntime {
       && leaseOutcome.value.active_leases === 0;
   }
 
-  private async attemptOfflineDenyBarrier(reason: OfflineDenyReason): Promise<boolean> {
+  /**
+   * A successful cache transaction is not enough to release an authority
+   * marker. Read the exact principal-scoped row back, validate the stored
+   * bootstrap graph, and compare every durable field with the candidate that
+   * was just installed. This keeps a no-op/partial database adapter from
+   * making the next process believe the replacement authority is durable.
+   */
+  private async confirmBootstrapCandidatePersisted(
+    vault: PrincipalVaultSession,
+    candidate: ReturnTypeOfBootstrap,
+  ): Promise<boolean> {
+    const outcome = await this.boundedLogoutOperation(
+      vault.database.getFirstAsync<{
+        company_id: string;
+        principal_id: string;
+        authz_version: number;
+        bootstrap_json: string;
+        quarantined_at: string | null;
+        account_access_mode: string;
+        account_access_revision: string | null;
+      }>(
+        `SELECT company_id,principal_id,authz_version,bootstrap_json,quarantined_at,
+           account_access_mode,account_access_revision
+         FROM runtime_bootstrap_cache WHERE company_id=? AND principal_id=?`,
+        candidate.principal.companyId,
+        candidate.principal.principalId,
+      ),
+    );
+    const row = outcome.settled ? outcome.value : null;
+    if (!row || row.quarantined_at !== null
+      || row.company_id !== candidate.principal.companyId
+      || row.principal_id !== candidate.principal.principalId
+      || row.authz_version !== candidate.principal.authzVersion
+      || row.account_access_mode !== candidate.accountAccess.mode
+      || row.account_access_revision !== candidate.accountAccessRevision) return false;
+    try {
+      const persisted = MobileBootstrapV2ResponseSchema.parse(JSON.parse(row.bootstrap_json));
+      const expected = MobileBootstrapV2ResponseSchema.parse(candidate);
+      // persistBootstrapCache stores the schema-normalized candidate JSON. A
+      // JSON equality check therefore covers leases, manifests, capabilities,
+      // kill switches, and all other graph fields, not only the marker scope.
+      return JSON.stringify(canonicalizeAuthorityValue(persisted))
+        === JSON.stringify(canonicalizeAuthorityValue(expected));
+    } catch {
+      return false;
+    }
+  }
+
+  private async confirmSessionAuthorityFence(input: {
+    vault: PrincipalVaultSession;
+    bootstrap: ReturnTypeOfBootstrap;
+    accountAccess: MobileAccountAccess;
+    accountAccessRevision: string;
+  }): Promise<boolean> {
+    const { vault, bootstrap, accountAccess, accountAccessRevision } = input;
+    const snapshot = await vault.database.getFirstAsync<{
+      company_id: string;
+      principal_id: string;
+      authz_version: number;
+      role: string;
+      snapshot_json: string;
+      account_access_mode: string;
+      account_access_revision: string | null;
+    }>(
+      `SELECT company_id,principal_id,authz_version,role,snapshot_json,
+         account_access_mode,account_access_revision
+       FROM authorization_snapshot WHERE company_id=? AND principal_id=?`,
+      bootstrap.principal.companyId,
+      bootstrap.principal.principalId,
+    );
+    const activeLeases = await vault.database.getFirstAsync<{ active_leases: number }>(
+      `SELECT COUNT(*) AS active_leases FROM offline_lease
+       WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL`,
+      bootstrap.principal.companyId,
+      bootstrap.principal.principalId,
+    );
+    if (!snapshot
+      || snapshot.company_id !== bootstrap.principal.companyId
+      || snapshot.principal_id !== bootstrap.principal.principalId
+      || snapshot.authz_version !== bootstrap.principal.authzVersion
+      || snapshot.role !== bootstrap.principal.role
+      || snapshot.account_access_mode !== accountAccess.mode
+      || snapshot.account_access_revision !== accountAccessRevision
+      || !activeLeases
+      || activeLeases.active_leases !== 0) return false;
+    try {
+      return JSON.stringify(canonicalizeAuthorityValue(JSON.parse(snapshot.snapshot_json)))
+        === JSON.stringify(canonicalizeAuthorityValue(bootstrap.principal));
+    } catch {
+      return false;
+    }
+  }
+
+  private async attemptOfflineDenyBarrier(
+    reason: OfflineDenyReason,
+    knownLocator?: ActiveVaultSlot | null,
+  ): Promise<boolean> {
     await this.boundedLogoutOperation(
-      Promise.resolve().then(() => this.persistOfflineDeny(reason)),
+      Promise.resolve().then(() => knownLocator === undefined
+        ? this.persistOfflineDeny(reason)
+        : this.persistOfflineDeny(reason, knownLocator)),
     );
     // Confirmation is deliberately attempted even when the write rejected or
     // timed out: persistOfflineDeny may have completed its clear-alias
@@ -2551,6 +3769,87 @@ export class ProductionMobileRuntime {
       quarantine,
     ]);
     return Object.freeze({ offlineDenyConfirmed, bootstrapQuarantineConfirmed });
+  }
+
+  private async applyMobileAccessDisabledBarrier(input: {
+    vault: PrincipalVaultSession | null;
+    scope: { companyId: string; principalId: string } | null;
+  }): Promise<{ generation: number; durable: boolean }> {
+    this.terminalSecurityTransitionInProgress = true;
+    const generation = this.fenceWriteRuntime(false, true);
+    const retainedBootstrap = input.vault ? this.bootstrap : null;
+    if (!input.vault) this.bootstrap = null;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.stopSyncProgress();
+    this.signer?.destroy();
+    this.signer = null;
+    this.clearDraftOrigins();
+    this.publish({
+      ...(retainedBootstrap ? {} : {
+        principal: null,
+        accountAccess: null,
+        accountAccessRevision: null,
+      }),
+      activeFacility: null,
+      facilitySelection: {
+        status: 'UNAVAILABLE',
+        selectedFacilityId: null,
+        pendingFacilityId: null,
+        revision: null,
+      },
+      workItems: [],
+      selectedWorkLocalId: null,
+      workSelectionRevision: null,
+      cachedWork: null,
+      draft: null,
+      draftOrigin: 'NONE',
+      assignedProjectionState: 'UNAVAILABLE',
+      lastSuccessfulSync: null,
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+      leaseExpiresAt: null,
+      devices: [],
+      deviceListState: 'IDLE',
+      deviceActionDeviceId: null,
+      errorCode: null,
+    });
+    let durable = false;
+    if (input.vault && input.scope) {
+      const barriers = await this.persistAuthorizationFailureBarriers({
+        vault: input.vault,
+        principal: input.scope,
+        denyReason: 'EXPLICIT_AUTH_REJECTION',
+        quarantineReason: 'MOBILE_ACCESS_DISABLED',
+      });
+      durable = barriers.offlineDenyConfirmed || barriers.bootstrapQuarantineConfirmed;
+    } else {
+      let locator: ActiveVaultSlot | null = null;
+      try { locator = await loadActiveVaultSlot(this.secrets); } catch { locator = null; }
+      if (locator) durable = await this.attemptOfflineDenyBarrier('EXPLICIT_AUTH_REJECTION', locator);
+    }
+    if (durable) {
+      this.publish({
+        phase: 'ACCESS_DISABLED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+        lastSuccessfulSync: null,
+        errorCode: 'MOBILE_ACCESS_DISABLED',
+      });
+    } else {
+      this.beginLogoutFence();
+      const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+      this.enterColdStartLogoutRecovery(
+        recoveryIntent,
+        null,
+        false,
+        false,
+        'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+      );
+    }
+    if (!this.logoutFenced) this.terminalSecurityTransitionInProgress = false;
+    return { generation, durable };
   }
 
   /**
@@ -2737,6 +4036,8 @@ export class ProductionMobileRuntime {
     this.coldStartLogoutNeedsDeletionResolution = resolveDeletionClosureOnRetry;
     this.logoutOfflineDenyCommitted = false;
     this.logoutRefreshSecretRemoved = false;
+    this.logoutPendingAuthorityMarker = undefined;
+    this.logoutPendingAuthorityMarkerRemovalAttempted = false;
     this.offlineDenyLatched = true;
     this.passwordSessionMayClearOfflineDeny = false;
     this.pendingDurableLogoutContinuation = deletionClosureMarker && !deletionClosureRecoveryBlocked
@@ -3039,73 +4340,262 @@ export class ProductionMobileRuntime {
     lifecycleGuard?: () => boolean,
   ): Promise<void> {
     const vault = this.vault;
-    const currentBootstrap = this.bootstrap;
-    if (lifecycleGuard && !lifecycleGuard()) return;
-    if (vault && currentBootstrap) {
-      try {
+    const oldVaultScope = vault ? { ...vault.scope } : null;
+    let currentGeneration = generation;
+    let authoritativeGraphTransitionPending = false;
+    // A synchronous subscriber may replace the registered cleaner while the
+    // safe authoritative snapshot is being published.  Retain the cleaner
+    // belonging to the scope that was active at the transition boundary.
+    const queryScopeCleanerAtAuthority = this.queryScopeCleaner;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(currentGeneration, vault, session)
+      && (lifecycleGuard?.() ?? true);
+    try {
+      if (!isCurrent()) return;
+      const installedBootstrap = this.bootstrap;
+      const sessionAuthorityChanged = installedBootstrap !== null
+        && (!sameAccountAccess(accountAccess, installedBootstrap.accountAccess)
+          || accountAccessRevision !== installedBootstrap.accountAccessRevision);
+      if (vault && installedBootstrap && sessionAuthorityChanged) {
+        // AccessSession has already committed the rotated credential and its
+        // account authority before notifying this subscriber. Fence the
+        // encrypted graph before any /me or /bootstrap await so a delayed
+        // verification (or process loss) cannot reopen the previous FULL
+        // lease. The verified bootstrap later replaces this conservative
+        // empty-lease graph in one exact transaction.
+        authoritativeGraphTransitionPending = true;
         await persistAuthorization({
           database: vault.database,
-          principal: currentBootstrap.principal,
+          principal: installedBootstrap.principal,
           accountAccess,
           accountAccessRevision,
           leases: [],
           receivedMonotonicMs: this.monotonicNow(),
         });
-      } catch (cause) {
-        await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED');
-        throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+        if (!await this.confirmSessionAuthorityFence({
+          vault,
+          bootstrap: installedBootstrap,
+          accountAccess,
+          accountAccessRevision,
+        })) {
+          throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+        }
+        if (!isCurrent()) return;
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-        || (lifecycleGuard && !lifecycleGuard())) return;
-    }
-    const api = this.api;
-    if (!api) throw new Error('SIGN_IN_REQUIRED');
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
-    const me = await api.me();
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
-    const bootstrap = await api.bootstrap();
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
-    assertMeBootstrapCoherent(me, bootstrap);
-    assertSessionAuthorityCoherent(session, me, bootstrap);
-    if (vault) {
-      try {
+      let authoritativeTransitionHandled = false;
+      const authoritativeSession = await this.loadAuthoritativeSession(
+        currentGeneration,
+        () => this.isRuntimeGenerationCurrent(currentGeneration, vault, session)
+          && (lifecycleGuard?.() ?? true),
+        this.api,
+        {
+          queryScopeCleaner: queryScopeCleanerAtAuthority,
+          onAuthoritativeContraction: () => { authoritativeGraphTransitionPending = true; },
+        },
+      );
+      if (!authoritativeSession) return;
+      currentGeneration = authoritativeSession.generation;
+      authoritativeGraphTransitionPending = authoritativeSession.authorityFenced;
+      const transitionOwner = this.authoritativeTransitionOwner;
+      if (authoritativeSession.scopeContracted
+        && transitionOwner?.candidateBootstrap === this.bootstrap) {
+        const transition = await this.settleAuthoritativeTransition(transitionOwner);
+        authoritativeTransitionHandled = true;
+        authoritativeGraphTransitionPending = false;
+        if (!transition.committed || transitionOwner.closeRequested || this.vault !== vault) return;
+      }
+      if (!isCurrent()) return;
+
+      const bootstrap = this.bootstrap;
+      if (!bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
+      if (!sameAccountAccess(accountAccess, bootstrap.accountAccess)
+        || accountAccessRevision !== bootstrap.accountAccessRevision) {
+        throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
+      }
+      if (vault && !authoritativeTransitionHandled) {
+        // Persist the verified candidate graph only after the safe in-memory
+        // install.  This keeps the listener boundary identical to the online
+        // path while ensuring a failed write cannot revive the old authority.
         await persistBootstrapCache({
           database: vault.database,
           bootstrap,
           receivedMonotonicMs: this.monotonicNow(),
         });
-      } catch (cause) {
-        await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED');
-        throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+        if (!await this.confirmBootstrapCandidatePersisted(vault, bootstrap)) {
+          throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
+        }
+        if (authoritativeSession.pendingAuthorityMarker) {
+          await this.clearPendingAuthoritativeAuthorityMarker(
+            bootstrap,
+            vault,
+            authoritativeSession.pendingAuthorityMarker,
+          );
+        }
+        if (authoritativeSession.authorityFenced && !authoritativeSession.scopeContracted) {
+          this.publishIdentity(bootstrap);
+        }
+        authoritativeGraphTransitionPending = false;
+        this.authorityBootstrapRefreshRequired = authoritativeSession.pendingAuthorityMarker !== null
+          && this.pendingAuthoritativeAuthorityOwner !== null;
+        if (!isCurrent()) return;
       }
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-        || (lifecycleGuard && !lifecycleGuard())) return;
+      if (!isCurrent()) return;
+      if (!vault) {
+        if (authoritativeSession.authorityFenced && !authoritativeSession.scopeContracted) {
+          this.publishIdentity(bootstrap);
+        }
+        // A no-vault response may only live in memory while its pending
+        // receipt is present.  Do not clear the refresh fence until unlock
+        // proves the exact candidate graph in the encrypted vault.
+        this.authorityBootstrapRefreshRequired = authoritativeSession.pendingAuthorityMarker !== null;
+        this.publish({
+          accountAccess: bootstrap.accountAccess,
+          accountAccessRevision: bootstrap.accountAccessRevision,
+          writeAuthority: bootstrap.accountAccess.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
+          errorCode: null,
+        });
+        return;
+      }
+      if (!await this.resolveActiveFacility(currentGeneration, lifecycleGuard)) return;
+      if (!isCurrent()) return;
+      await this.configureUnlockedRuntime(
+        currentGeneration,
+        lifecycleGuard,
+        authoritativeSession.scopeContracted,
+      );
+      if (!isCurrent()) return;
+      // A read-only authority graph deliberately freezes in-flight draft rows.
+      // Keep the already-mounted draft visible as a stale local recovery view;
+      // re-hydrating it from the newly frozen partition would erase that view
+      // before the user can finish the online recovery flow.  A runtime with
+      // no mounted draft may still refresh its read-only cached projection.
+      if (bootstrap.accountAccess.mode !== 'FULL' && this.snapshot.draft !== null) {
+        const draft = this.snapshot.draft;
+        const evidenceItems = workDraftEvidenceItems(draft);
+        if (draft.evidenceItems.length !== evidenceItems.length) {
+          this.publish({ draft: { ...draft, evidenceItems } });
+        }
+      }
+      if (bootstrap.accountAccess.mode === 'FULL' || this.snapshot.draft === null) {
+        await this.hydrateWork(this.snapshot.online, false, lifecycleGuard);
+      }
+    } catch (error) {
+      const code = errorCode(error);
+      if (isPendingAuthorityOwnerConflict(error)) {
+        const provisionalTransition = this.authoritativeTransitionOwner;
+        if (provisionalTransition?.candidateBootstrap === null
+          && provisionalTransition.oldVault === vault) {
+          this.completeAuthoritativeTransition(provisionalTransition, {
+            committed: false,
+            recoveryRequired: false,
+          });
+        }
+        if (this.vault === vault && this.session === session) {
+          this.publish({
+            phase: 'STALE_AUTHORIZATION',
+            writeAuthority: 'FROZEN',
+            leaseState: 'NO_LEASE',
+            leaseExpiresAt: null,
+            errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+          });
+        }
+        return;
+      }
+      if (isMobileAccessDisabledRejection(error)) {
+        await this.applyMobileAccessDisabledBarrier({
+          vault,
+          scope: oldVaultScope,
+        });
+        return;
+      }
+      const requiresDurableBarrier = authoritativeGraphTransitionPending
+        || code.includes('AUTHORIZATION')
+        || code.includes('SCOPE');
+      if (!requiresDurableBarrier) throw error;
+
+      // Reconcile owns the same fail-closed boundary as executeOnline.  Use
+      // only the captured old-vault scope for durable readback; a candidate
+      // response must never redirect quarantine to a new principal.
+      this.terminalSecurityTransitionInProgress = true;
+      const provisionalTransition = this.authoritativeTransitionOwner;
+      if (provisionalTransition?.candidateBootstrap === null
+        && provisionalTransition.oldVault === vault) {
+        // The safe /me publish already fenced the in-memory graph and the
+        // provisional owner retained the old vault.  Do not turn the old
+        // bootstrap back into a candidate merely because bootstrap failed.
+        currentGeneration = provisionalTransition.generation;
+      } else if (this.bootstrap) {
+        currentGeneration = this.fenceAuthoritativeScopeContraction(this.bootstrap, true);
+      } else {
+        currentGeneration = this.fenceWriteRuntime(false, true);
+        this.publish({
+          activeFacility: null,
+          facilitySelection: {
+            status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+          },
+          workItems: [],
+          selectedWorkLocalId: null,
+          workSelectionRevision: null,
+          cachedWork: null,
+          draft: null,
+          draftOrigin: 'NONE',
+          assignedProjectionState: 'UNAVAILABLE',
+          lastSuccessfulSync: null,
+          phase: 'STALE_AUTHORIZATION',
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+          leaseExpiresAt: null,
+        });
+      }
+      const authorizationFailureCode = safeAuthorizationErrorCode(
+        error,
+        'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+      );
+      try {
+        if (vault && oldVaultScope) {
+          const durable = await this.persistAuthorizationFailureBarriers({
+            vault,
+            principal: oldVaultScope,
+            denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
+            quarantineReason: authorizationFailureCode,
+          });
+          if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+            this.beginLogoutFence();
+            const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+            this.enterColdStartLogoutRecovery(
+              recoveryIntent,
+              null,
+              false,
+              false,
+              'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+            );
+            if (provisionalTransition?.candidateBootstrap === null) {
+              this.completeAuthoritativeTransition(provisionalTransition, {
+                committed: false,
+                recoveryRequired: true,
+              });
+            }
+            return;
+          }
+        }
+        if (provisionalTransition?.candidateBootstrap === null) {
+          this.completeAuthoritativeTransition(provisionalTransition, {
+            committed: false,
+            recoveryRequired: false,
+          });
+        }
+        if (this.isRuntimeGenerationCurrent(currentGeneration, vault, session)) {
+          this.publish({
+            phase: 'STALE_AUTHORIZATION',
+            writeAuthority: 'FROZEN',
+            leaseState: 'NO_LEASE',
+            leaseExpiresAt: null,
+            errorCode: authorizationFailureCode,
+          });
+        }
+      } finally {
+        if (!this.logoutFenced) this.terminalSecurityTransitionInProgress = false;
+      }
     }
-    if (lifecycleGuard && !lifecycleGuard()) return;
-    this.bootstrap = bootstrap;
-    this.authorityBootstrapRefreshRequired = false;
-    this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? this.loginDeviceId;
-    this.publishIdentity(bootstrap);
-    if (!vault) {
-      this.publish({
-        accountAccess: bootstrap.accountAccess,
-        accountAccessRevision: bootstrap.accountAccessRevision,
-        writeAuthority: bootstrap.accountAccess.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
-        errorCode: null,
-      });
-      return;
-    }
-    if (lifecycleGuard && !lifecycleGuard()) return;
-    if (!await this.resolveActiveFacility(generation, lifecycleGuard)) return;
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
-    await this.configureUnlockedRuntime(generation, lifecycleGuard);
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
-    await this.hydrateWork(this.snapshot.online, false, lifecycleGuard);
   }
 
   private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<number> {
@@ -3204,7 +4694,7 @@ export class ProductionMobileRuntime {
       await this.terminalRefreshFlight;
       return;
     }
-    const startGeneration = this.runtimeGeneration;
+    let startGeneration = this.runtimeGeneration;
     const isStartLifecycleCurrent = () => startGeneration === this.runtimeGeneration
       && startupLifecycleGeneration === this.startupLifecycleGeneration
       && !this.logoutFenced;
@@ -3454,6 +4944,48 @@ export class ProductionMobileRuntime {
         () => this.credentialSecretStore.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN'),
       ) !== null;
       if (!isStartCurrent()) return;
+      let pendingAuthorityMarker: PendingAuthoritativeAuthorityMarker | null = null;
+      try {
+        pendingAuthorityMarker = await this.readPendingAuthoritativeAuthorityMarker();
+      } catch {
+        // A corrupt/unreadable pending receipt is ambiguous.  Keep the
+        // process behind the native recovery fence rather than attempting an
+        // offline vault open with an unknown authority transition.
+        this.beginLogoutFence();
+        const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+        this.enterColdStartLogoutRecovery(
+          recoveryIntent,
+          null,
+          false,
+          false,
+          'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+        );
+        return;
+      }
+      if (pendingAuthorityMarker && !this.snapshot.online) {
+        this.authorityBootstrapRefreshRequired = true;
+        this.publish({
+          phase: 'LOCKED_OFFLINE',
+          online: false,
+          principal: null,
+          activeFacility: null,
+          facilitySelection: {
+            status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+          },
+          workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
+          cachedWork: null,
+          draft: null,
+          assignedProjectionState: 'UNAVAILABLE',
+          lastSuccessfulSync: null,
+          accountAccess: null,
+          accountAccessRevision: null,
+          writeAuthority: 'UNKNOWN',
+          leaseState: 'NO_LEASE',
+          leaseExpiresAt: null,
+          errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+        });
+        return;
+      }
       if (this.refreshTerminalLatched) {
         await this.terminalRefreshFlight;
         return;
@@ -3502,7 +5034,20 @@ export class ProductionMobileRuntime {
       if (!isStartCurrent()) return;
       if (!session.currentAccessToken()) await session.refresh();
       if (!isStartCurrent() || this.session !== session) return;
-      await this.loadAuthoritativeSession(startGeneration, isStartCurrent);
+      const authoritativeSession = await this.loadAuthoritativeSession(
+        startGeneration,
+        isStartCurrent,
+        undefined,
+        { activeVaultSlot: slot },
+      );
+      if (authoritativeSession) {
+        startGeneration = authoritativeSession.generation;
+        // The marker itself gates offline unlock.  A normal online cold start
+        // can proceed directly to the vault commit; forcing a second /me
+        // refresh here would turn a harmless first install into a duplicate
+        // authority flight before the vault is even opened.
+        this.authorityBootstrapRefreshRequired = false;
+      }
       if (!isStartCurrent() || this.session !== session) return;
       this.bindAuthoritySession(session);
       this.publish({
@@ -3902,7 +5447,7 @@ export class ProductionMobileRuntime {
       }
       const bootstrap = await this.dependencies.authGateway.bootstrap(login.accessToken);
       if (!(await resumeSignInAfterNetwork())) return;
-      assertMeBootstrapCoherent(me, bootstrap);
+      await assertAuthoritativeMeBootstrapCoherent(me, bootstrap);
       if (!sameAccountAccess(login.accountAccess, me.accountAccess)
         || !sameAccountAccess(login.accountAccess, bootstrap.accountAccess)
         || login.accountAccessRevision !== me.accountAccessRevision
@@ -4187,29 +5732,293 @@ export class ProductionMobileRuntime {
   private async loadAuthoritativeSession(
     expectedGeneration = this.runtimeGeneration,
     lifecycleGuard?: () => boolean,
-  ): Promise<void> {
+    apiOverride?: MobileApiClient | null,
+    transitionContext?: {
+      queryScopeCleaner?: () => Promise<void> | void;
+      attempt?: MobileOnlineAttempt | null;
+      authorityRefreshEpoch?: number | null;
+      activeVaultSlot?: ActiveVaultSlot | null;
+      onAuthoritativeContraction?: () => void;
+    },
+  ): Promise<AuthoritativeSessionLoadResult | null> {
     if (!this.session) throw new Error('SIGN_IN_REQUIRED');
     const session = this.session;
     const vault = this.vault;
-    const api = this.dependencies.createApi(session);
+    const api = apiOverride ?? this.dependencies.createApi(session);
     if (!api || typeof api.me !== 'function' || typeof api.bootstrap !== 'function') {
       throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
     }
     const me = await api.me();
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
+    // Once the authoritative request has dispatched, a lifecycle transition
+    // may cancel only the caller's normal online continuation.  It must not
+    // discard the verified `me` response before bootstrap can complete the
+    // atomic authority install; doing so would leave the old vault scope
+    // usable after a contraction.
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return null;
+    const previousBootstrap = this.bootstrap;
+    const previousPrincipal = previousBootstrap?.principal ?? this.snapshot.principal;
+    // An open vault without an installed bootstrap graph cannot prove that
+    // the local projection belongs to the response now in flight.  Treat that
+    // partial-resource state as a contraction boundary: the verified
+    // candidate may replace it only after the same safe publish and durable
+    // old-scope barrier used by a known scope change.
+    const unprovenOpenVaultAuthority = Boolean(vault && !previousBootstrap);
+    const selectedFacilityId = this.snapshot.facilitySelection.status === 'SELECTED'
+      ? this.snapshot.facilitySelection.selectedFacilityId
+      : this.snapshot.activeFacility?.id ?? null;
+    let activeVaultSlot = transitionContext?.activeVaultSlot ?? null;
+    if (!vault && activeVaultSlot === null) {
+      activeVaultSlot = await loadActiveVaultSlot(this.secrets);
+    }
+    const pendingAuthorityVaultSlot = vault?.vaultId
+      ?? activeVaultSlot?.slot
+      ?? activeVaultSlot?.slots[0]
+      ?? null;
+    const pendingAuthorityScope = pendingAuthorityVaultSlot
+      ? await pendingAuthoritativeAuthorityScopeFrom({
+        vaultSlot: pendingAuthorityVaultSlot,
+        principal: me.principal,
+        accountAccess: me.accountAccess,
+        accountAccessRevision: me.accountAccessRevision,
+        authorizationRevision: me.authorizationRevision,
+        facilities: me.facilities,
+        protocolSupport: me.protocolSupport,
+        killSwitches: me.killSwitches,
+        deliveryReadiness: me.deliveryReadiness,
+        offlineLeasePolicy: me.offlineLeasePolicy,
+      })
+      : null;
+    let pendingAuthorityMarker: PendingAuthoritativeAuthorityOwner | null = null;
+    // `requiresFence` is deliberately broader than `requiresContraction`.
+    // Account-access revision/mode changes and the offline-write kill switch
+    // may leave the cached projection readable, but they must still revoke
+    // every private write capability before bootstrap proves the replacement
+    // graph.  Keeping this separate prevents a delayed bootstrap from
+    // leaving a FULL signer/lease alive in those narrower authority changes.
+    let meRequiresAuthorityFence = unprovenOpenVaultAuthority;
+    let meRequiresProjectionContraction = unprovenOpenVaultAuthority;
+    let meTransitionErrorCode: string | null = null;
+    if (previousBootstrap) {
+      const meScopeComparison = compareAuthoritativePrincipalScope({
+        previous: previousPrincipal,
+        next: me.principal,
+        previousAuthorizationRevision: previousBootstrap.authorizationRevision,
+        nextAuthorizationRevision: me.authorizationRevision,
+        previousAccountAccess: previousBootstrap.accountAccess,
+        nextAccountAccess: me.accountAccess,
+        previousAccountAccessRevision: previousBootstrap.accountAccessRevision,
+        nextAccountAccessRevision: me.accountAccessRevision,
+        previousKillSwitches: previousBootstrap.killSwitches,
+        nextKillSwitches: me.killSwitches,
+        selectedFacilityId,
+        nextFacilityIds: me.facilities.map(({ id }) => id),
+      });
+      // Account-access/read-only refreshes still fence private writes, but
+      // retain the established local projection until their normal durable
+      // refresh path completes.  The synchronous /me boundary clears that
+      // projection only for an actual authority contraction; every broader
+      // `requiresFence` result still closes the signer, lease, and mutation
+      // runtime before bootstrap can be delayed or abandoned.
+      meRequiresAuthorityFence ||= meScopeComparison.requiresFence;
+      meRequiresProjectionContraction ||= meScopeComparison.requiresContraction;
+      if (meScopeComparison.identityChanged) {
+        meTransitionErrorCode = 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH';
+      }
+      if (meScopeComparison.requiresFence) transitionContext?.onAuthoritativeContraction?.();
+    }
+    if (unprovenOpenVaultAuthority) transitionContext?.onAuthoritativeContraction?.();
+    // A verified /me authority fence closes writes synchronously, before the
+    // bootstrap request can be delayed or the lifecycle can change.  The
+    // candidate body is not trusted yet, so only the old projection (when the
+    // scope truly contracts) and private authority are handled here; the
+    // candidate graph is installed below after full me/bootstrap coherence
+    // and exact marker matching.
+    let generationAfterMe = expectedGeneration;
+    if (meRequiresAuthorityFence) {
+      generationAfterMe = this.fenceWriteRuntime(false, true);
+      // Install the transition owner before publishing the first safe
+      // identity snapshot.  A synchronous subscriber may lock, background,
+      // or replace connectivity from that publish; the owner must retain the
+      // exact old vault/cleaner so the later candidate or failure path cannot
+      // silently return with the old durable graph still usable.
+      if (vault && !this.authoritativeTransitionOwner) {
+        this.authoritativeTransitionOwner = this.createAuthoritativeTransitionOwner({
+          oldVault: vault,
+          generation: generationAfterMe,
+          session,
+          queryScopeCleaner: transitionContext?.queryScopeCleaner,
+          attempt: transitionContext?.attempt ?? null,
+          authorityRefreshEpoch: transitionContext?.authorityRefreshEpoch ?? null,
+        });
+      }
+      this.publish({
+        ...(meRequiresProjectionContraction ? {
+          principal: me.principal,
+          accountAccess: me.accountAccess,
+          accountAccessRevision: me.accountAccessRevision,
+        } : {}),
+        ...(meRequiresProjectionContraction ? {
+          activeFacility: null,
+          facilitySelection: {
+            status: 'UNAVAILABLE' as const,
+            selectedFacilityId: null,
+            pendingFacilityId: null,
+            revision: null,
+          },
+          workItems: [],
+          selectedWorkLocalId: null,
+          workSelectionRevision: null,
+          cachedWork: null,
+          draft: null,
+          draftOrigin: 'NONE' as const,
+          assignedProjectionState: 'UNAVAILABLE' as const,
+          lastSuccessfulSync: null,
+          phase: vault ? 'STALE_AUTHORIZATION' as const : this.snapshot.phase,
+        } : {}),
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+        errorCode: meTransitionErrorCode,
+      });
+    }
+    if (!this.isAuthoritativeLoadOwnerCurrent(generationAfterMe, vault, session)) return null;
+    // Persist an independent receipt immediately after the validated /me
+    // response whenever an active encrypted slot exists.  This includes an
+    // already-open vault: process death before bootstrap or its old-scope
+    // quarantine must not leave that slot silently unlockable offline.
+    if (pendingAuthorityScope
+      && (meRequiresAuthorityFence || (!vault && activeVaultSlot?.slots.length))) {
+      try {
+        pendingAuthorityMarker = await this.ensurePendingAuthoritativeAuthorityMarker(pendingAuthorityScope);
+        const pendingOwner = this.authoritativeTransitionOwner;
+        if (pendingOwner && pendingOwner.oldVault === vault) {
+          pendingOwner.pendingAuthorityMarker = pendingAuthorityMarker;
+        }
+      } catch (cause) {
+        // The existing receipt is already the durable restart fence. A losing
+        // live runtime must not rewrite its locator or encrypted target while
+        // the exact owner is still completing the transition.
+        if (isPendingAuthorityOwnerConflict(cause)) throw cause;
+        const durable = vault
+          ? await this.persistAuthorizationFailureBarriers({
+            vault,
+            principal: vault.scope,
+            denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
+            quarantineReason: 'AUTHORITY_PERSISTENCE_FAILED',
+          }).then((result) => result.offlineDenyConfirmed || result.bootstrapQuarantineConfirmed)
+            .catch(() => false)
+          : activeVaultSlot
+            ? await this.attemptOfflineDenyBarrier('IDENTITY_TRANSITION', activeVaultSlot).catch(() => false)
+            : false;
+        if (!durable) {
+          this.beginLogoutFence();
+          const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+          this.enterColdStartLogoutRecovery(
+            recoveryIntent,
+            null,
+            false,
+            false,
+            'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+          );
+        }
+        throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+      }
+    }
+    try {
     const bootstrap = await api.bootstrap();
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
-    assertMeBootstrapCoherent(me, bootstrap);
+    if (!this.isAuthoritativeLoadOwnerCurrent(generationAfterMe, vault, session)) {
+      return null;
+    }
+    await assertAuthoritativeMeBootstrapCoherent(me, bootstrap);
     assertSessionAuthorityCoherent(session, me, bootstrap);
-    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
-      || (lifecycleGuard && !lifecycleGuard())) return;
+    if (!this.isAuthoritativeLoadOwnerCurrent(generationAfterMe, vault, session)) {
+      return null;
+    }
+    // The encrypted vault is principal-scoped.  A response for another
+    // company/principal is a terminal scope mismatch, never a candidate that
+    // may be written into the currently open vault.
+    if (vault
+      && (bootstrap.principal.companyId !== vault.scope.companyId
+        || bootstrap.principal.principalId !== vault.scope.principalId)) {
+      throw new Error('MOBILE_AUTHORIZATION_SCOPE_MISMATCH');
+    }
+    // The receipt is bound to the `me` response, not merely to the bootstrap
+    // body.  This closes the revision-only mismatch window even when the
+    // shared principal fields happen to collide.
+    if (pendingAuthorityMarker) {
+      const bootstrapAuthorityScope = await pendingAuthoritativeAuthorityScopeFrom({
+        vaultSlot: pendingAuthorityMarker.marker.vaultSlot,
+        principal: bootstrap.principal,
+        accountAccess: bootstrap.accountAccess,
+        accountAccessRevision: bootstrap.accountAccessRevision,
+        authorizationRevision: bootstrap.authorizationRevision,
+        facilities: bootstrap.facilities,
+        protocolSupport: bootstrap.protocolSupport,
+        killSwitches: bootstrap.killSwitches,
+        deliveryReadiness: bootstrap.deliveryReadiness,
+        offlineLeasePolicy: bootstrap.offlineLeasePolicy,
+      });
+      const marker = await this.readPendingAuthoritativeAuthorityMarker();
+      if (!marker
+        || marker.nonce !== pendingAuthorityMarker.marker.nonce
+        || !pendingAuthoritativeAuthorityMarkerMatchesScope(marker, pendingAuthorityMarker.marker)
+        || !pendingAuthoritativeAuthorityMarkerMatchesScope(marker, bootstrapAuthorityScope)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+    }
+    const scopeComparison = compareAuthoritativePrincipalScope({
+      previous: previousPrincipal,
+      next: bootstrap.principal,
+      previousAuthorizationRevision: previousBootstrap?.authorizationRevision ?? null,
+      nextAuthorizationRevision: bootstrap.authorizationRevision,
+      previousAccountAccess: previousBootstrap?.accountAccess ?? this.snapshot.accountAccess,
+      nextAccountAccess: bootstrap.accountAccess,
+      previousAccountAccessRevision: previousBootstrap?.accountAccessRevision ?? this.snapshot.accountAccessRevision,
+      nextAccountAccessRevision: bootstrap.accountAccessRevision,
+      previousKillSwitches: previousBootstrap?.killSwitches ?? null,
+      nextKillSwitches: bootstrap.killSwitches,
+      selectedFacilityId,
+      nextFacilityIds: bootstrap.facilities.map(({ id }) => id),
+    });
+    const scopeContracted = unprovenOpenVaultAuthority || scopeComparison.requiresContraction;
+    const authorityFenced = unprovenOpenVaultAuthority || scopeComparison.requiresFence;
     this.api = api;
     this.bootstrap = bootstrap;
-    this.authorityBootstrapRefreshRequired = false;
+    this.pendingAuthoritativeAuthorityOwner = pendingAuthorityMarker;
     this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? this.loginDeviceId;
-    this.publishIdentity(bootstrap);
+    const generation = scopeContracted
+      ? this.fenceAuthoritativeScopeContraction(bootstrap, true, true, {
+        session,
+        queryScopeCleaner: transitionContext?.queryScopeCleaner,
+        attempt: transitionContext?.attempt,
+        authorityRefreshEpoch: transitionContext?.authorityRefreshEpoch,
+      })
+      : authorityFenced
+        ? this.fenceAuthoritativeScopeContraction(bootstrap, false, false)
+      : generationAfterMe;
+    if (!authorityFenced) this.publishIdentity(bootstrap);
+    // Any authoritative fence deliberately changes the generation before
+    // returning its transition metadata.  The caller must rebind its captured
+    // generation and then re-run its lifecycle guard; applying the old guard
+    // here would discard the verified transition as stale before that rebind.
+    if (!this.isAuthoritativeLoadOwnerCurrent(generation, vault, session)
+      || (!authorityFenced && lifecycleGuard && !lifecycleGuard())) return null;
+    return Object.freeze({
+      scopeContracted,
+      authorityFenced,
+      generation,
+      securityFacilityId: this.snapshot.activeFacility?.id ?? null,
+      pendingAuthorityMarker,
+    });
+    } catch (error) {
+      const provisionalOwner = this.authoritativeTransitionOwner;
+      if (provisionalOwner
+        && provisionalOwner.candidateBootstrap === null
+        && provisionalOwner.oldVault === vault) {
+        await this.settleProvisionalAuthoritativeTransitionFailure(provisionalOwner, error);
+      }
+      throw error;
+    }
   }
 
   private publishIdentity(bootstrap: ReturnTypeOfBootstrap): void {
@@ -4238,6 +6047,7 @@ export class ProductionMobileRuntime {
       phase: this.snapshot.phase,
       accountAccessMode: this.snapshot.accountAccess?.mode ?? null,
       accountAccessRevision: this.snapshot.accountAccessRevision,
+      authorizationRevision: this.bootstrap?.authorizationRevision ?? null,
       writeAuthority,
       deviceId: this.loginDeviceId,
       principal: this.bootstrap?.principal ?? null,
@@ -4418,6 +6228,13 @@ export class ProductionMobileRuntime {
     const previousSigner = this.signer;
     const clearQueryScope = this.queryScopeCleaner;
     const previousFacilityId = previousSnapshot.activeFacility?.id ?? null;
+    const targetCheckpointScope: RuntimeSyncCheckpointScope = {
+      companyId: principal.companyId,
+      principalId: principal.principalId,
+      authzVersion: principal.authzVersion,
+      facilityId: facility.id,
+      authorizationRevision: bootstrap.authorizationRevision,
+    };
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
     this.deviceLeaseManager.disarm();
@@ -4438,6 +6255,7 @@ export class ProductionMobileRuntime {
       assignedProjectionState: 'UNCONFIRMED',
       deviceListState: 'IDLE',
       deviceActionDeviceId: null,
+      lastSuccessfulSync: null,
       errorCode: null,
     });
     let stagedSigner: DeviceSigningKey | null = previousSigner;
@@ -4491,6 +6309,15 @@ export class ProductionMobileRuntime {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
       const stagedView = await this.loadFacilityView(vault, bootstrap, facility.id, this.snapshot.online);
+      if (!isCurrent()) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      const targetLastSuccessfulSync = await loadLastSuccessfulSync({
+        database: vault.database,
+        scope: targetCheckpointScope,
+        isCurrent,
+        wallNow: this.wallNow,
+      });
       if (!isCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
@@ -4566,6 +6393,7 @@ export class ProductionMobileRuntime {
         leaseState: fullAuthorityAllowed ? 'VALID' : 'VERIFYING',
         leaseExpiresAt: stagedAuthorization?.lease.expiresAt ?? null,
         assignedProjectionState: targetProjectionState,
+        lastSuccessfulSync: targetLastSuccessfulSync,
         errorCode: this.authorityRefreshRequired
           ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED'
           : stagedView.errorCode,
@@ -4966,19 +6794,23 @@ export class ProductionMobileRuntime {
       unlockGeneration: attempt.generation,
       unlockSession: attempt.session,
     };
+    const currentUnlockGeneration = (): number => this.unlockFlight?.promise === exclusion
+      ? this.unlockFlight.generation
+      : unlockGeneration;
     try {
       return await this.unlockActiveVault(prompt, unlockGeneration, unlockSession, exclusion);
     } catch (error) {
       if (this.foreground) {
         try {
           await this.refreshBiometricState(
-            () => unlockGeneration === this.runtimeGeneration && !this.logoutFenced && this.foreground,
+            () => currentUnlockGeneration() === this.runtimeGeneration
+              && !this.logoutFenced && this.foreground,
           );
         } catch { /* The bounded unlock code remains authoritative. */ }
       }
       const code = vaultUnlockErrorCode(error);
       const requiresPasswordReauthentication = code === 'REAUTHENTICATION_REQUIRED';
-      if (unlockGeneration === this.runtimeGeneration && !this.logoutFenced) {
+      if (currentUnlockGeneration() === this.runtimeGeneration && !this.logoutFenced) {
         this.publish({
           phase: requiresPasswordReauthentication
             ? 'REAUTHENTICATION_REQUIRED'
@@ -5018,10 +6850,11 @@ export class ProductionMobileRuntime {
 
   private async unlockActiveVault(
     prompt: BiometricPromptCopy | null,
-    generation: number,
+    initialGeneration: number,
     session: MemoryAccessSession | null,
     exclusion: Promise<unknown>,
   ): Promise<PrincipalVaultSession> {
+    let generation = initialGeneration;
     let openedVault: PrincipalVaultSession | null = null;
     let openedVaultCommitted = false;
     let selectedSlot: string | null = null;
@@ -5052,11 +6885,25 @@ export class ProductionMobileRuntime {
     };
     try {
       await this.retryPendingVaultClosure(exclusion);
+      const pendingAuthorityMarker = await this.readPendingAuthoritativeAuthorityMarker();
+      if (pendingAuthorityMarker && !this.snapshot.online) {
+        throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      }
+      if (this.authorityBootstrapRefreshRequired && !this.snapshot.online) {
+        throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      }
       if (!await this.quiesceAuthorityFlights()) {
         throw new Error('MOBILE_UNLOCK_AUTHORITY_QUIESCENCE_TIMEOUT');
       }
       await assertUnlockCurrent();
-      await this.refreshPendingAuthorityBeforeUnlock(generation, session);
+      generation = await this.refreshPendingAuthorityBeforeUnlock(generation, session);
+      if (this.unlockFlight?.promise === exclusion) {
+        // An authoritative refresh can advance the runtime while this unlock
+        // remains the owner. Rebind the public flight token to that current
+        // generation so a concurrent caller cannot misclassify it as stale.
+        this.unlockFlight.generation = generation;
+        this.unlockFlight.scopeKey = this.unlockScopeKey();
+      }
       await assertUnlockCurrent();
       let slot = await loadActiveVaultSlot(this.secrets);
       await assertUnlockCurrent();
@@ -5291,17 +7138,35 @@ export class ProductionMobileRuntime {
         }
         resolvedBootstrap = cached.bootstrap;
       } else {
-        try {
-          await persistBootstrapCache({
-            database: vault.database,
-            bootstrap: this.bootstrap,
-            receivedMonotonicMs: this.monotonicNow(),
-          });
-          await assertUnlockCurrent();
-        } catch (cause) {
-          try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED', slot); } catch { /* Bounded error below. */ }
-          await assertUnlockCurrent();
-          throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+        // A terminal mobile-access revocation is not a candidate graph to
+        // write back into the retired cache.  Its wire lease IDs can be the
+        // same IDs that the quarantine transaction just retired; attempting
+        // the insert first would throw OFFLINE_LEASE_MONOTONIC_QUARANTINE
+        // and hide the established ACCESS_DISABLED contract below.
+        if (!this.bootstrap.killSwitches.mobileAccessDisabled) {
+          try {
+            await persistBootstrapCache({
+              database: vault.database,
+              bootstrap: this.bootstrap,
+              receivedMonotonicMs: this.monotonicNow(),
+            });
+            if (!await this.confirmBootstrapCandidatePersisted(vault, this.bootstrap)) {
+              throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
+            }
+            await assertUnlockCurrent();
+          } catch (cause) {
+            // An existing offline-deny/password-recovery transition keeps its
+            // established public reason even when the candidate graph
+            // readback fails.  The durable marker remains the authority; do
+            // not relabel this bounded retry as a fresh persistence failure.
+            const denyReason: OfflineDenyReason = slot.offlineDeny || this.offlineDenyLatched
+              || this.pendingAuthoritativeAuthorityOwner !== null
+              ? 'IDENTITY_TRANSITION'
+              : 'AUTHORITY_PERSISTENCE_FAILED';
+            try { await this.persistOfflineDeny(denyReason, slot); } catch { /* Bounded error below. */ }
+            await assertUnlockCurrent();
+            throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED', { cause });
+          }
         }
       }
       if (slot.offlineDeny || this.offlineDenyLatched) {
@@ -5330,12 +7195,39 @@ export class ProductionMobileRuntime {
         await assertUnlockCurrent();
         this.passwordSessionMayClearOfflineDeny = false;
       }
+      const disabledAuthority = resolvedBootstrap?.killSwitches.mobileAccessDisabled === true;
+      if (resolvedBootstrap && !disabledAuthority) {
+        await this.clearPendingAuthoritativeAuthorityMarker(
+          resolvedBootstrap,
+          vault,
+          this.pendingAuthoritativeAuthorityOwner,
+        );
+        await assertUnlockCurrent();
+      }
       this.vault = vault;
       openedVaultCommitted = true;
       this.bootstrap = resolvedBootstrap;
       if (resolvedBootstrap) this.publishIdentity(resolvedBootstrap);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      if (disabledAuthority) {
+        await this.configureUnlockedRuntime(generation, isUnlockRuntimeCurrent);
+        if (!isUnlockRuntimeCurrent()) {
+          throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        }
+        if (this.snapshot.phase === 'ACCESS_DISABLED') {
+          if (resolvedBootstrap) {
+            await this.clearPendingAuthoritativeAuthorityMarker(
+              resolvedBootstrap,
+              vault,
+              this.pendingAuthoritativeAuthorityOwner,
+            );
+            await assertUnlockCurrent();
+          }
+          openedVault = null;
+          return vault;
+        }
       }
       const facilitySelected = await this.resolveActiveFacility(generation, isUnlockRuntimeCurrent);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
@@ -5350,8 +7242,29 @@ export class ProductionMobileRuntime {
       if (!isUnlockRuntimeCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
-      if (this.snapshot.online) await this.resumeOnline();
-      else await this.hydrateWork(false, false, isUnlockRuntimeCurrent);
+      const authorityRefreshAtUnlock = this.authorityRefreshRequired;
+      // A revoked mobile-access graph is terminal.  configureUnlockedRuntime
+      // has already quarantined the old cache and published ACCESS_DISABLED;
+      // starting a second online pass here can rotate the same lease IDs and
+      // overwrite the established terminal contract with a generic stale
+      // generation error.
+      if (this.snapshot.phase === 'ACCESS_DISABLED') {
+        openedVault = null;
+        return vault;
+      }
+      if (this.snapshot.online) {
+        await this.resumeOnline();
+        if (this.unlockFlight?.promise === exclusion
+          && authorityRefreshAtUnlock !== null
+          && this.vault === vault
+          && this.session === session
+          && !this.logoutFenced
+          && !['STALE_AUTHORIZATION', 'ERROR', 'REAUTHENTICATION_REQUIRED'].includes(this.snapshot.phase)) {
+          generation = this.runtimeGeneration;
+          this.unlockFlight.generation = generation;
+          this.unlockFlight.scopeKey = this.unlockScopeKey();
+        }
+      } else await this.hydrateWork(false, false, isUnlockRuntimeCurrent);
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
@@ -5390,17 +7303,22 @@ export class ProductionMobileRuntime {
   private async refreshPendingAuthorityBeforeUnlock(
     generation: number,
     session: MemoryAccessSession | null,
-  ): Promise<void> {
-    if (!this.authorityBootstrapRefreshRequired) return;
+  ): Promise<number> {
+    let currentGeneration = generation;
+    if (!this.authorityBootstrapRefreshRequired) return currentGeneration;
     if (!session || session !== this.session || session.currentState() !== 'AUTHENTICATED') {
       throw new Error('SIGN_IN_REQUIRED');
     }
     if (!this.snapshot.online) throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
     try {
-      await this.loadAuthoritativeSession(
-        generation,
-        () => this.foreground && this.isRuntimeGenerationCurrent(generation, null, session),
+      const authoritativeSession = await this.loadAuthoritativeSession(
+        currentGeneration,
+        () => this.foreground && this.isRuntimeGenerationCurrent(currentGeneration, null, session),
       );
+      if (authoritativeSession) {
+        currentGeneration = authoritativeSession.generation;
+        this.authorityBootstrapRefreshRequired = authoritativeSession.pendingAuthorityMarker !== null;
+      }
     } catch (error) {
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
         this.publish({ online: false });
@@ -5408,20 +7326,52 @@ export class ProductionMobileRuntime {
       }
       throw error;
     }
-    if (!this.foreground || !this.isRuntimeGenerationCurrent(generation, null, session)) {
+    if (!this.foreground || !this.isRuntimeGenerationCurrent(currentGeneration, null, session)) {
       throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     }
     if (!this.sessionAuthorityMatchesBootstrap(session)) {
       throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
     }
-    this.authorityBootstrapRefreshRequired = false;
+    this.authorityBootstrapRefreshRequired = this.pendingAuthoritativeAuthorityOwner !== null;
+    return currentGeneration;
   }
 
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
+    const active = this.vault;
+    const authoritativeTransition = this.authoritativeTransitionOwner;
+    if (authoritativeTransition
+      && active === authoritativeTransition.oldVault
+      && !authoritativeTransition.completed
+      && authoritativeTransition.lockRequested
+      && (!expectedSession || expectedSession === active)) {
+      return authoritativeTransition.completion
+        .then(() => this.closeAuthoritativeTransitionVault(authoritativeTransition));
+    }
+    if (authoritativeTransition
+      && active === authoritativeTransition.oldVault
+      && !authoritativeTransition.completed
+      && !authoritativeTransition.lockRequested
+      && (!expectedSession || expectedSession === active)) {
+      authoritativeTransition.lockRequested = true;
+      this.requestAuthoritativeTransitionClose(authoritativeTransition);
+      this.biometricVault?.clearBinding();
+      this.publish({
+        phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+        workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+        errorCode: null,
+      });
+      return authoritativeTransition.completion
+        .then(() => this.closeAuthoritativeTransitionVault(authoritativeTransition));
+    }
     if (this.terminalSecurityTransitionInProgress) {
       throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
     }
-    const active = this.vault;
     if (!active) {
       // A delayed opener may not have published its session yet. Paramless
       // and expected-session locks both fence that opener so it cannot
@@ -5472,13 +7422,14 @@ export class ProductionMobileRuntime {
   private async configureUnlockedRuntime(
     expectedGeneration = this.runtimeGeneration,
     lifecycleGuard?: () => boolean,
+    allowAuthoritativeTransition = false,
   ): Promise<boolean> {
     if (!this.vault || !this.bootstrap || !this.api && this.snapshot.online) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
     const isCurrent = () => this.foreground
-      && !this.isTerminalSecurityTransitionActive()
+      && (!this.isTerminalSecurityTransitionActive() || allowAuthoritativeTransition)
       && this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
       && (lifecycleGuard ? lifecycleGuard() : true);
     if (!isCurrent()) return false;
@@ -5558,7 +7509,7 @@ export class ProductionMobileRuntime {
       return false;
     }
     this.loginDeviceId ??= this.authorization.deviceId;
-    if (!this.activateDeviceLeaseLifecycle(expectedGeneration)) {
+    if (!this.activateDeviceLeaseLifecycle(expectedGeneration, allowAuthoritativeTransition)) {
       if (isCurrent()) {
         this.publish({ writeAuthority: 'FROZEN' });
       }
@@ -5771,6 +7722,14 @@ export class ProductionMobileRuntime {
         errorCode: retainedOfflineProjection ? null : 'OFFLINE_NO_CACHE',
       } : {}),
     });
+    if (!online) {
+      const authoritativeTransition = this.authoritativeTransitionOwner;
+      if (authoritativeTransition
+        && !authoritativeTransition.completed
+        && this.vault === authoritativeTransition.oldVault) {
+        this.requestAuthoritativeTransitionClose(authoritativeTransition);
+      }
+    }
     if (online && !this.signInInProgress && this.vault && this.foreground
       && !this.logoutFenced && !this.isTerminalSecurityTransitionActive()) {
       this.activateDeviceLeaseLifecycle();
@@ -5786,6 +7745,12 @@ export class ProductionMobileRuntime {
     this.foreground = foreground;
     if (!foreground) {
       this.startupLifecycleGeneration += 1;
+      const authoritativeTransition = this.authoritativeTransitionOwner;
+      if (authoritativeTransition
+        && !authoritativeTransition.completed
+        && this.vault === authoritativeTransition.oldVault) {
+        this.requestAuthoritativeTransitionClose(authoritativeTransition);
+      }
       this.invalidatePendingUnlockForBackground();
       const pendingDeletionVault = this.pendingVaultLock;
       if (pendingDeletionVault) {
@@ -5909,6 +7874,10 @@ export class ProductionMobileRuntime {
   resumeOnline(): Promise<void> {
     if (this.isTerminalSecurityTransitionActive()) {
       return this.terminalRefreshFlight ?? Promise.resolve();
+    }
+    const authoritativeTransition = this.authoritativeTransitionOwner;
+    if (authoritativeTransition && !authoritativeTransition.completed) {
+      return this.settleAuthoritativeTransition(authoritativeTransition).then(() => undefined);
     }
     if (!this.evidencePlaintextCleanupConfirmed || this.logoutFenced) {
       return Promise.resolve();
@@ -6052,6 +8021,7 @@ export class ProductionMobileRuntime {
     // their execution observable and fenced just like `resumeOnline`.
     const onlineAttempt = attempt ?? this.beginOnlineAttempt();
     let securityFacilityId = this.snapshot.activeFacility?.id ?? null;
+    const queryScopeCleanerAtAuthority = this.queryScopeCleaner;
     const isOnlineCurrent = () => this.foreground
       && this.snapshot.online
       && lifecycleGeneration === this.startupLifecycleGeneration
@@ -6064,6 +8034,7 @@ export class ProductionMobileRuntime {
       session,
       facilityId: securityFacilityId,
     });
+    let authoritativeGraphTransitionPending = false;
     const authorityRefresh = this.authorityRefreshRequired;
     this.authorityRefreshAttempt = authorityRefresh
       ? Object.freeze({ epoch: authorityRefresh.epoch, runtimeGeneration: generation })
@@ -6077,21 +8048,84 @@ export class ProductionMobileRuntime {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
       }
-      await this.loadAuthoritativeSession(
+      const authoritativeSession = await this.loadAuthoritativeSession(
         generation,
         isOnlineCurrent,
+        undefined,
+        {
+          attempt: onlineAttempt,
+          queryScopeCleaner: queryScopeCleanerAtAuthority,
+          authorityRefreshEpoch: authorityRefresh?.epoch ?? null,
+          onAuthoritativeContraction: () => { authoritativeGraphTransitionPending = true; },
+        },
       );
+      if (authoritativeSession) {
+        generation = authoritativeSession.generation;
+        securityFacilityId = authoritativeSession.securityFacilityId;
+        authoritativeGraphTransitionPending = authoritativeSession.authorityFenced;
+        if (authorityRefresh && this.authorityRefreshAttempt?.epoch === authorityRefresh.epoch) {
+          this.authorityRefreshAttempt = Object.freeze({
+            epoch: authorityRefresh.epoch,
+            runtimeGeneration: generation,
+          });
+        }
+      }
+      let authoritativeTransitionHandled = false;
+      const transitionOwner = this.authoritativeTransitionOwner;
+      if (authoritativeSession?.scopeContracted
+        && transitionOwner?.candidateBootstrap === this.bootstrap) {
+        const transition = await this.settleAuthoritativeTransition(transitionOwner);
+        authoritativeTransitionHandled = true;
+        authoritativeGraphTransitionPending = false;
+        if (!transition.committed || transitionOwner.closeRequested || this.vault !== vault) return;
+      }
+      // A mobile-access kill switch is already a terminal authority result.
+      // Do not rotate leases or write the disabled candidate back into the
+      // just-quarantined graph; configureUnlockedRuntime performs the exact
+      // cache quarantine and publishes ACCESS_DISABLED at the authorization
+      // stage.
+      if (this.bootstrap?.killSwitches.mobileAccessDisabled) {
+        if (!this.markOnlineStage(onlineAttempt, 'AUTHORIZATION_LOAD')) return;
+        await this.configureUnlockedRuntime(
+          generation,
+          isOnlineCurrent,
+          authoritativeSession?.scopeContracted ?? false,
+        );
+        if (!isOnlineCurrent()) {
+          this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+          return;
+        }
+        this.blockOnlineAttempt(onlineAttempt);
+        return;
+      }
       if (!isOnlineCurrent()) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
       }
       if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
-      if (!this.markOnlineStage(onlineAttempt, 'CACHE_PRE_LEASE')) return;
-      await persistBootstrapCache({
-        database: vault.database,
-        bootstrap: this.bootstrap,
-        receivedMonotonicMs: this.monotonicNow(),
-      });
+      if (!authoritativeTransitionHandled) {
+        if (!this.markOnlineStage(onlineAttempt, 'CACHE_PRE_LEASE')) return;
+        await persistBootstrapCache({
+          database: vault.database,
+          bootstrap: this.bootstrap,
+          receivedMonotonicMs: this.monotonicNow(),
+        });
+        if (!await this.confirmBootstrapCandidatePersisted(vault, this.bootstrap)) {
+          throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
+        }
+        if (authoritativeSession?.pendingAuthorityMarker) {
+          await this.clearPendingAuthoritativeAuthorityMarker(
+            this.bootstrap,
+            vault,
+            authoritativeSession.pendingAuthorityMarker,
+          );
+        }
+      }
+      if (authoritativeSession?.authorityFenced && !authoritativeSession.scopeContracted) {
+        this.publishIdentity(this.bootstrap);
+      }
+      this.authorityBootstrapRefreshRequired = false;
+      authoritativeGraphTransitionPending = false;
       if (!isOnlineCurrent()) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
@@ -6125,13 +8159,20 @@ export class ProductionMobileRuntime {
           bootstrap: this.bootstrap,
           receivedMonotonicMs: this.monotonicNow(),
         });
+        if (!await this.confirmBootstrapCandidatePersisted(vault, this.bootstrap)) {
+          throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
+        }
         if (!isOnlineCurrent()) {
           this.cancelOnlineAttemptIfCurrent(onlineAttempt);
           return;
         }
       }
       if (!this.markOnlineStage(onlineAttempt, 'AUTHORIZATION_LOAD')) return;
-      const fullAuthorityInstalled = await this.configureUnlockedRuntime(generation, isOnlineCurrent);
+      const fullAuthorityInstalled = await this.configureUnlockedRuntime(
+        generation,
+        isOnlineCurrent,
+        authoritativeSession?.scopeContracted ?? false,
+      );
       if (!isOnlineCurrent()) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
@@ -6167,6 +8208,7 @@ export class ProductionMobileRuntime {
           principalId: principal.principalId,
           facilityId: facility.id,
           authzVersion: principal.authzVersion,
+          authorizationRevision: this.bootstrap.authorizationRevision,
           isRuntimeCurrent: isOnlineCurrent,
         });
         if (facility.id === this.snapshot.activeFacility?.id) {
@@ -6207,11 +8249,31 @@ export class ProductionMobileRuntime {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
       }
-      if (!this.completeOnlineAttempt(
-        onlineAttempt,
-        new Date(this.wallNow()).toISOString(),
-        activeFacilityPullCompleted,
-      )) return;
+      const completedAt = new Date(this.wallNow()).toISOString();
+      const activeFacility = this.snapshot.activeFacility;
+      const projectionState = this.onlineCompletionProjectionState(activeFacilityPullCompleted);
+      if (projectionState === 'CURRENT' && activeFacility !== null) {
+        const principal = this.bootstrap.principal;
+        await persistLastSuccessfulSync({
+          database: vault.database,
+          scope: {
+            companyId: principal.companyId,
+            principalId: principal.principalId,
+            authzVersion: principal.authzVersion,
+            facilityId: activeFacility.id,
+            authorizationRevision: this.bootstrap.authorizationRevision,
+          },
+          completedAt,
+          isCurrent: isOnlineCurrent,
+        });
+        // The durable marker may commit just before a new owner takes over;
+        // never publish COMPLETE over that newer owner.
+        if (!isOnlineCurrent()) {
+          this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+          return;
+        }
+      }
+      if (!this.completeOnlineAttempt(onlineAttempt, completedAt, activeFacilityPullCompleted)) return;
       this.scheduleSyncProgress();
     } catch (error) {
       // A subscriber may have started terminal refresh while this online
@@ -6219,6 +8281,50 @@ export class ProductionMobileRuntime {
       if (this.refreshTerminalLatched) {
         const terminal = this.terminalRefreshFlight;
         if (terminal && this.terminalRefreshOriginFlight === this.onlineFlight) await terminal;
+        return;
+      }
+      if (isPendingAuthorityOwnerConflict(error)) {
+        const provisionalTransition = this.authoritativeTransitionOwner;
+        if (provisionalTransition?.candidateBootstrap === null
+          && provisionalTransition.oldVault === vault) {
+          this.completeAuthoritativeTransition(provisionalTransition, {
+            committed: false,
+            recoveryRequired: false,
+          });
+        }
+        if (this.ownsOnlineAttemptIdentity(onlineAttempt)) {
+          this.failOnlineAttempt(onlineAttempt, new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED'), {
+            phase: 'STALE_AUTHORIZATION',
+            writeAuthority: 'FROZEN',
+            leaseState: 'NO_LEASE',
+          }, true);
+        }
+        return;
+      }
+      if (ownsSecurityResponse() && isMobileAccessDisabledRejection(error)) {
+        // The standard mobile auth middleware reports the kill switch as a
+        // typed 403 before /me or /bootstrap can provide a candidate graph.
+        // Retire only the captured old principal scope; never re-persist its
+        // lease/cache rows as a synthetic disabled candidate.
+        securityFacilityId = null;
+        const barrier = await this.applyMobileAccessDisabledBarrier({
+          vault,
+          scope: { ...vault.scope },
+        });
+        generation = barrier.generation;
+        if (!barrier.durable) return;
+        if (this.ownsOnlineAttemptIdentity(onlineAttempt)) {
+          this.publish({
+            onlineSyncState: 'BLOCKED',
+            onlineStage: onlineAttempt.stage,
+            onlineAttemptId: onlineAttempt.id,
+            assignedProjectionState: 'UNAVAILABLE',
+            phase: 'ACCESS_DISABLED',
+            writeAuthority: 'FROZEN',
+            leaseState: 'NO_LEASE',
+            errorCode: 'MOBILE_ACCESS_DISABLED',
+          });
+        }
         return;
       }
       if (ownsSecurityResponse() && isTerminalRefreshFailure(error)) {
@@ -6236,7 +8342,7 @@ export class ProductionMobileRuntime {
         return;
       }
       if (ownsSecurityResponse() && isExplicitAuthorizationRejection(error)) {
-        const principal = this.bootstrap?.principal;
+        const authorityScope = { ...vault.scope };
         // Revoke local mutation authority before any durable deny/quarantine
         // await.  The runtime generation is the owner token captured by
         // every local mutation flight; clearing the active signer,
@@ -6261,7 +8367,7 @@ export class ProductionMobileRuntime {
         );
         const durable = await this.persistAuthorizationFailureBarriers({
           vault,
-          principal: principal ?? null,
+          principal: authorityScope,
           denyReason: 'EXPLICIT_AUTH_REJECTION',
           quarantineReason: authorizationFailureCode,
         });
@@ -6293,8 +8399,13 @@ export class ProductionMobileRuntime {
         return;
       }
       if (ownsSecurityResponse()
-        && (errorCode(error).includes('AUTHORIZATION') || errorCode(error).includes('SCOPE'))) {
-        const principal = this.bootstrap?.principal;
+        && (authoritativeGraphTransitionPending
+          || errorCode(error).includes('AUTHORIZATION')
+          || errorCode(error).includes('SCOPE'))) {
+        const authorityScope = { ...vault.scope };
+        const identityScopeMismatch = errorCode(error) === 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH';
+        const partialAuthorityTransition = authoritativeGraphTransitionPending;
+        if (identityScopeMismatch || partialAuthorityTransition) securityFacilityId = null;
         // Do the in-memory fence synchronously, before quarantining durable
         // authority.  A late local mutation must fail its captured generation
         // even while this terminal authorization result is waiting on SQLite.
@@ -6309,13 +8420,31 @@ export class ProductionMobileRuntime {
           deviceActionDeviceId: null,
           draftOrigin: 'NONE',
         });
+        if (identityScopeMismatch || partialAuthorityTransition) {
+          this.publish({
+            activeFacility: null,
+            facilitySelection: {
+              status: 'UNAVAILABLE',
+              selectedFacilityId: null,
+              pendingFacilityId: null,
+              revision: null,
+            },
+            workItems: [],
+            selectedWorkLocalId: null,
+            workSelectionRevision: null,
+            cachedWork: null,
+            draft: null,
+            assignedProjectionState: 'UNAVAILABLE',
+            lastSuccessfulSync: null,
+          });
+        }
         const authorizationFailureCode = safeAuthorizationErrorCode(
           error,
           'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
         );
         const durable = await this.persistAuthorizationFailureBarriers({
           vault,
-          principal: principal ?? null,
+          principal: authorityScope,
           denyReason: 'AUTHORITY_PERSISTENCE_FAILED',
           quarantineReason: authorizationFailureCode,
         });
@@ -6421,6 +8550,20 @@ export class ProductionMobileRuntime {
       });
       return;
     }
+    const checkpointScope: RuntimeSyncCheckpointScope = {
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      facilityId: facility.id,
+      authorizationRevision: bootstrap.authorizationRevision,
+    };
+    const lastSuccessfulSync = await loadLastSuccessfulSync({
+      database: vault.database,
+      scope: checkpointScope,
+      isCurrent,
+      wallNow: this.wallNow,
+    });
+    if (!isCurrent()) return;
     const view = await this.loadFacilityView(vault, bootstrap, facility.id, online, projectionUnavailable);
     if (!isCurrent()) return;
     const assignedProjectionState = !online || projectionUnavailable
@@ -6428,6 +8571,7 @@ export class ProductionMobileRuntime {
       : null;
     this.publish({
       ...view,
+      lastSuccessfulSync,
       ...(assignedProjectionState ? { assignedProjectionState } : {}),
     });
   }
@@ -7494,6 +9638,8 @@ export class ProductionMobileRuntime {
     this.biometricVault?.clearBinding();
     this.logoutOfflineDenyCommitted = false;
     this.logoutRefreshSecretRemoved = false;
+    this.logoutPendingAuthorityMarker = undefined;
+    this.logoutPendingAuthorityMarkerRemovalAttempted = false;
     this.logoutIntentReceipt = null;
     this.logoutIntentGeneration = null;
     this.logoutIntentAttempt = null;
@@ -8101,6 +10247,13 @@ export class ProductionMobileRuntime {
         return;
       }
     }
+    try {
+      await this.clearPendingAuthoritativeAuthorityMarkerForLogout();
+    } catch {
+      this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
     const intentFenceCleared = !this.logoutIntentReceipt
       && this.logoutIntentClearedState?.generation === this.runtimeGeneration;
     if (!intentFenceCleared && !await this.clearLogoutIntentFence()) {
@@ -8125,6 +10278,8 @@ export class ProductionMobileRuntime {
     this.sparsePendingPreserved = null;
     this.sparseServerStatus = null;
     this.logoutIntentAttempt = null;
+    this.logoutPendingAuthorityMarker = undefined;
+    this.logoutPendingAuthorityMarkerRemovalAttempted = false;
     this.logoutFenced = false;
     this.terminalSecurityTransitionInProgress = false;
     this.logoutIntentClearedState = null;
@@ -8504,6 +10659,7 @@ export function createProductionMobileRuntime(input: {
     }
   }
   const credentialPublicationCoordinator = processSharedActiveRefreshCredentialCoordinator();
+  const credentialStoreProcessScope = input.secretStore ?? expoSecureSecretStore;
   const vaultOpeningAuthority = createVaultOpeningAuthority();
   const biometricVault = new BiometricVaultController(
     input.secretStore ?? expoSecureSecretStore,
@@ -8518,6 +10674,7 @@ export function createProductionMobileRuntime(input: {
   return new ProductionMobileRuntime({
     authGateway: gateway,
     credentialPublicationCoordinator,
+    credentialStoreProcessScope,
     logoutIntentFence: nativeLogoutIntentFence,
     ...(privacyStatusApi ? { privacyStatusGateway: privacyStatusApi } : {}),
     openVault: (vaultInput) => input.openVault({

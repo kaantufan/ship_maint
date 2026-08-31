@@ -1,5 +1,7 @@
+import { DatabaseSync } from 'node:sqlite';
 import type { MobileChangePage } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
+import { migrateVault } from '@/db/migrations';
 import { loadCachedAssignedWork, persistWorkDraft, restoreWorkDraft, startDraft } from '@/features/work-execution';
 import { applyAssignedWorkPage, AssignedWorkPuller } from '@/runtime/assignedWork';
 
@@ -38,6 +40,17 @@ class AssignedWorkDatabase implements SqlDatabase {
   }
   async getFirstAsync<T>(sql: string, ...params: any[]) {
     this.reads.push({ sql, params });
+    if (sql.includes('FROM runtime_bootstrap_cache')) {
+      return {
+        company_id: ids.companyId,
+        principal_id: ids.principalId,
+        authz_version: ids.authzVersion,
+        bootstrap_json: JSON.stringify(bootstrapAuthority()),
+        quarantined_at: null,
+        account_access_mode: 'FULL',
+        account_access_revision: 'a'.repeat(64),
+      } as T;
+    }
     if (sql.includes('FROM my_work_cursor')) return (this.cursor === null ? null : { cursor: this.cursor }) as T | null;
     if (sql.includes('FROM work_item')) {
       const row = this.cachedRows.find(({ local_id }) => local_id === params[4]);
@@ -90,6 +103,33 @@ class AssignedWorkDatabase implements SqlDatabase {
   async closeAsync() {}
 }
 
+class RealAssignedWorkDatabase implements SqlDatabase {
+  private readonly connection = new DatabaseSync(':memory:');
+
+  async execAsync(sql: string) { this.connection.exec(sql); }
+  async runAsync(sql: string, ...params: any[]) {
+    const result = this.connection.prepare(sql).run(...params);
+    return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
+  }
+  async getFirstAsync<T>(sql: string, ...params: any[]) {
+    return (this.connection.prepare(sql).get(...params) ?? null) as T | null;
+  }
+  async getAllAsync<T>(sql: string, ...params: any[]) {
+    return this.connection.prepare(sql).all(...params) as T[];
+  }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    this.connection.exec('BEGIN IMMEDIATE');
+    try {
+      await task(this);
+      this.connection.exec('COMMIT');
+    } catch (error) {
+      this.connection.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  async closeAsync() { this.connection.close(); }
+}
+
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',
@@ -100,6 +140,60 @@ const ids = {
   checklistId: '00000000-0000-4000-8000-000000000006',
   partId: '00000000-0000-4000-8000-000000000007',
 };
+const AUTHORIZATION_REVISION = 'wire-revision-a';
+
+function bootstrapAuthority() {
+  return {
+    principal: {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      email: 'tech@example.com',
+      displayName: 'Tech',
+      role: 'TECHNICIAN' as const,
+      assignedFacilityIds: [ids.facilityId],
+      authzVersion: ids.authzVersion,
+      issuedAt: '2026-08-05T00:00:00.000Z',
+    },
+    facilities: [{
+      id: ids.facilityId,
+      name: 'Vessel A',
+      manifest: {
+        protocolVersion: 2,
+        schemaVersion: 1,
+        companyId: ids.companyId,
+        facilityId: ids.facilityId,
+        sector: 'MARITIME' as const,
+        capabilities: { 'work-orders.read': true },
+        terminology: { asset: 'Equipment' },
+        authzVersion: ids.authzVersion,
+        issuedAt: '2026-08-05T00:00:00.000Z',
+      },
+    }],
+    authorizationRevision: AUTHORIZATION_REVISION,
+    protocolSupport: { current: 2, minimum: 1, supported: [1, 2] },
+    killSwitches: {
+      mobileAccessDisabled: false,
+      offlineWritesDisabled: false,
+      pushRegistrationDisabled: false,
+      pushDeliveryDisabled: false,
+      fieldOperationsDisabled: false,
+      realtimeDisabled: false,
+    },
+    deliveryReadiness: { pushProviderVerified: false, integrityProviderVerified: false },
+    offlineLeasePolicy: { defaultDays: 7, maximumDays: 30, requiresCurrentAuthorization: true },
+    accountAccess: {
+      state: 'ACTIVE' as const,
+      mode: 'FULL' as const,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+      checkoutEnabled: false as const,
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    leases: [],
+  };
+}
 
 function page(overrides: Record<string, unknown> = {}): MobileChangePage {
   return {
@@ -143,6 +237,33 @@ function page(overrides: Record<string, unknown> = {}): MobileChangePage {
   };
 }
 
+async function seedBootstrapCache(database: RealAssignedWorkDatabase): Promise<void> {
+  await database.runAsync(
+    `INSERT INTO runtime_bootstrap_cache(
+      company_id,principal_id,authz_version,bootstrap_json,received_monotonic_ms,cached_at,
+      quarantined_at,quarantine_reason,account_access_mode,account_access_revision
+    ) VALUES (?,?,?,?,?,?,NULL,NULL,?,?)`,
+    ids.companyId, ids.principalId, ids.authzVersion, JSON.stringify(bootstrapAuthority()), 100,
+    '2026-08-05T00:00:00.000Z', 'FULL', 'a'.repeat(64),
+  );
+}
+
+async function seedWorkRow(
+  database: RealAssignedWorkDatabase,
+  syncState: string,
+  tombstone: number,
+  payload: string,
+): Promise<void> {
+  await database.runAsync(
+    `INSERT INTO work_item(
+      company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
+      tombstone,sync_state,quarantine_reason,payload_json,updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.workOrderId, ids.workOrderId,
+    '1', '1', tombstone, syncState, null, payload, '2026-08-05T00:00:00.000Z',
+  );
+}
+
 describe('assigned-work production projection cache', () => {
   it('rolls back a stale assigned-work page when authority changes inside the cache transaction', async () => {
     const database = new AssignedWorkDatabase();
@@ -154,6 +275,7 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       authzVersion: ids.authzVersion,
       facilityId: ids.facilityId,
+      authorizationRevision: AUTHORIZATION_REVISION,
       page: page(),
       isRuntimeCurrent: () => current,
     });
@@ -163,6 +285,24 @@ describe('assigned-work production projection cache', () => {
     gate.release();
 
     await expect(flight).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.cachedPayload).toBeNull();
+    expect(database.cursor).toBeNull();
+    expect(database.writes).toEqual([]);
+  });
+
+  it('rejects a page from a different full authorization revision before any cache write', async () => {
+    const database = new AssignedWorkDatabase();
+
+    await expect(applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: 'wire-revision-b',
+      page: page(),
+    })).rejects.toThrow('MY_WORK_AUTHORIZATION_STALE');
+
     expect(database.cachedPayload).toBeNull();
     expect(database.cursor).toBeNull();
     expect(database.writes).toEqual([]);
@@ -179,11 +319,55 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       facilityId: ids.facilityId,
       authzVersion: 9,
+      authorizationRevision: AUTHORIZATION_REVISION,
     });
 
     expect(outcome).toEqual({ cached: 1, unavailable: 0, nextCursor: 'opaque-next-cursor' });
     expect(api.myWork).toHaveBeenCalledTimes(1);
     expect(database.cachedPayload).toMatchObject({ workOrderId: ids.workOrderId });
+  });
+
+  it('only an existing CACHED row may be reopened by a fresh page', async () => {
+    const database = new RealAssignedWorkDatabase();
+    await migrateVault(database);
+    await seedBootstrapCache(database);
+    await seedWorkRow(database, 'CACHED', 1, JSON.stringify({ old: 'cached' }));
+
+    await expect(applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: page(),
+    })).resolves.toMatchObject({ cached: 1 });
+    await expect(database.getFirstAsync<{ tombstone: number; sync_state: string }>(
+      'SELECT tombstone,sync_state FROM work_item WHERE local_id=?', ids.workOrderId,
+    )).resolves.toEqual({ tombstone: 0, sync_state: 'CACHED' });
+
+    await database.runAsync(
+      `UPDATE work_item SET sync_state='LOCAL_DRAFT',tombstone=0,payload_json=?
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      '{"draft":"must-preserve"}', ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.workOrderId,
+    );
+    await database.runAsync(
+      `UPDATE my_work_cursor SET cursor=NULL WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId,
+    );
+    await applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: page(),
+    });
+    await expect(database.getFirstAsync<{ tombstone: number; sync_state: string; payload_json: string }>(
+      'SELECT tombstone,sync_state,payload_json FROM work_item WHERE local_id=?', ids.workOrderId,
+    )).resolves.toEqual({ tombstone: 1, sync_state: 'LOCAL_DRAFT', payload_json: '{"draft":"must-preserve"}' });
+    await database.closeAsync();
   });
 
   it('caches the exact shared projection with a stable work-order local identity', async () => {
@@ -194,6 +378,7 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       facilityId: ids.facilityId,
       authzVersion: 9,
+      authorizationRevision: AUTHORIZATION_REVISION,
       page: page(),
     });
     expect(outcome).toEqual({ cached: 1, unavailable: 0, nextCursor: 'opaque-next-cursor' });
@@ -218,6 +403,7 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       facilityId: ids.facilityId,
       authzVersion: 9,
+      authorizationRevision: AUTHORIZATION_REVISION,
       page: page({ checklistItems: [], meteredPartId: null, expectedVersion: null }),
     });
 
@@ -238,6 +424,7 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       facilityId: ids.facilityId,
       authzVersion: 9,
+      authorizationRevision: AUTHORIZATION_REVISION,
       page: page(),
     });
     const upsert = database.writes.find(({ sql }) => sql.includes('INSERT INTO work_item'));
@@ -366,6 +553,7 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       facilityId: ids.facilityId,
       authzVersion: 9,
+      authorizationRevision: AUTHORIZATION_REVISION,
       page: page({ projection: 'FACILITY_WORK' }),
     })).resolves.toMatchObject({ cached: 1, unavailable: 0 });
 
@@ -376,6 +564,7 @@ describe('assigned-work production projection cache', () => {
       principalId: ids.principalId,
       facilityId: ids.facilityId,
       authzVersion: 9,
+      authorizationRevision: AUTHORIZATION_REVISION,
       page: page({ projection: 'OWN_REQUEST' }),
     })).resolves.toMatchObject({ cached: 0, unavailable: 1 });
     expect(requesterDatabase.cachedPayload).toBeNull();
@@ -393,6 +582,7 @@ describe('assigned-work production projection cache', () => {
         principalId: ids.principalId,
         facilityId: ids.facilityId,
         authzVersion: 9,
+        authorizationRevision: AUTHORIZATION_REVISION,
         page: page(hostile),
       })).rejects.toThrow('MY_WORK_AUTHORIZATION_MISMATCH');
       expect(database.cursor).toBeNull();

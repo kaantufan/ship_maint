@@ -44,6 +44,7 @@ export function DeliveryBridge() {
       scope.principalId,
       scope.facilityId,
       scope.authzVersion,
+      scope.authorizationRevision,
       scope.deviceId,
       scope.role,
       scope.capabilityFingerprint,

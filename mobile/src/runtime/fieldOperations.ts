@@ -39,6 +39,8 @@ export type MobileFieldContext = {
   phase: string;
   accountAccessMode: MobileAccountAccessMode | null;
   accountAccessRevision: string | null;
+  /** Full wire authorization revision for the current bootstrap authority epoch. */
+  authorizationRevision: string | null;
   writeAuthority: 'UNKNOWN' | 'VERIFYING' | 'FULL' | 'FROZEN';
   deviceId: string | null;
   principal: {
@@ -116,10 +118,12 @@ export function canRecoverSyncOperation(context: MobileFieldContext): boolean {
 
 export function fieldProjectionScope(context: MobileFieldContext): FieldProjectionScope | null {
   if (!context.principal || !context.facility?.manifest || !context.deviceId) return null;
+  if (!context.authorizationRevision) return null;
   return {
     companyId: context.principal.companyId,
     principalId: context.principal.principalId,
     authzVersion: context.principal.authzVersion,
+    authorizationRevision: context.authorizationRevision,
     facilityId: context.facility.id,
     deviceId: context.deviceId,
     role: context.principal.role,
@@ -243,7 +247,7 @@ export class MobileFieldOperationsRuntime {
       return this.projectionCache.resolve({
         authorized: false, mode: 'OFFLINE',
         scope: scope ?? {
-          companyId: '', principalId: '', authzVersion: 0, facilityId: '', deviceId: '',
+          companyId: '', principalId: '', authzVersion: 0, authorizationRevision: '', facilityId: '', deviceId: '',
           role: 'VIEWER', capabilities: {},
         },
         kind: input.kind, query: input.query, isCurrent: () => false,

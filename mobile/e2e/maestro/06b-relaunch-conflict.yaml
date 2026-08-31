@@ -15,10 +15,22 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 60000
 - tapOn:
     id: secure-unlock-action
+- scrollUntilVisible:
+    element:
+      id: receipt-pending-evidence
+    direction: DOWN
+    timeout: 60000
 - extendedWaitUntil:
     visible:
       id: receipt-pending-evidence
     timeout: 60000
+- tapOn:
+    id: tab-label-more
+- scrollUntilVisible:
+    element:
+      id: "sync-attention-.*"
+    direction: DOWN
+    timeout: 240000
 - extendedWaitUntil:
     visible:
       id: "sync-attention-.*"

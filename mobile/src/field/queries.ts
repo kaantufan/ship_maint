@@ -16,6 +16,7 @@ function useFieldScope() {
     principalId: projectionScope?.principalId ?? null,
     facilityId: projectionScope?.facilityId ?? null,
     authzVersion: projectionScope?.authzVersion ?? null,
+    authorizationRevision: projectionScope?.authorizationRevision ?? null,
     deviceId: projectionScope?.deviceId ?? null,
     role: projectionScope?.role ?? null,
     capabilityFingerprint: projectionScope ? canonicalFieldCapabilityFingerprint(projectionScope) : null,
@@ -31,7 +32,8 @@ export function useRequests() {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'requests', scope.companyId, scope.principalId, scope.facilityId,
-      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+      scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.enabled,
     queryFn: ({ signal }) => scope.runtime.field.listRequestsProjection(50, signal),
@@ -45,7 +47,8 @@ export function useAssets(search: string) {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'assets', scope.companyId, scope.principalId, scope.facilityId,
-      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+      scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.enabled,
     queryFn: ({ signal }) => scope.runtime.field.searchAssetsProjection(normalizedSearch, 50, signal),
@@ -58,7 +61,8 @@ export function useAssetDetail(assetId: string | null) {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'asset', scope.companyId, scope.principalId, scope.facilityId,
-      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+      scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.enabled && Boolean(assetId),
     queryFn: ({ signal }) => scope.runtime.field.getAssetProjection(assetId!, signal),
@@ -71,7 +75,7 @@ export function useInbox() {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'inbox', scope.companyId, scope.principalId,
-      scope.facilityId, scope.authzVersion, scope.deviceId, scope.role,
+      scope.facilityId, scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
       scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.enabled,
@@ -88,11 +92,12 @@ export function useSyncRecoveryReceipts() {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'sync-recovery-receipts', scope.companyId, scope.principalId,
-      scope.facilityId, scope.authzVersion, scope.deviceId, scope.role,
+      scope.facilityId, scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
       scope.capabilityFingerprint, queryHash,
     ],
     enabled: ['READY', 'OFFLINE_READY'].includes(scope.snapshot.phase)
-      && Boolean(scope.companyId && scope.principalId && scope.facilityId && scope.authzVersion && scope.deviceId),
+      && Boolean(scope.companyId && scope.principalId && scope.facilityId && scope.authzVersion
+        && scope.authorizationRevision && scope.deviceId),
     queryFn: () => scope.runtime.syncRecoveryReceipts(),
   }) };
 }
@@ -103,7 +108,8 @@ export function useWorkDetail(workOrderId: string | null) {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'work-order', scope.companyId, scope.principalId, scope.facilityId,
-      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+      scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.onlineEnabled && canReadWork(scope.fieldContext) && Boolean(workOrderId),
     queryFn: ({ signal }) => scope.runtime.field.getWorkOrder(workOrderId!, signal),
@@ -116,7 +122,8 @@ export function useRequestDetail(requestId: string | null) {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'request', scope.companyId, scope.principalId, scope.facilityId,
-      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+      scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.enabled && Boolean(requestId),
     queryFn: ({ signal }) => scope.runtime.field.getRequestProjection(requestId!, signal),
@@ -130,7 +137,8 @@ export function useOperationalProjection() {
   return { ...scope, query: useQuery({
     queryKey: [
       'mobile-field', 'operations', scope.companyId, scope.principalId, scope.facilityId,
-      scope.authzVersion, scope.deviceId, scope.role, scope.capabilityFingerprint, queryHash,
+      scope.authzVersion, scope.authorizationRevision, scope.deviceId, scope.role,
+      scope.capabilityFingerprint, queryHash,
     ],
     enabled: scope.onlineEnabled && isAdmin,
     queryFn: ({ signal }) => scope.runtime.field.operationalProjection(signal),

@@ -113,6 +113,7 @@ function scope(role: FieldProjectionScope['role'] = 'REQUESTER'): FieldProjectio
     companyId: COMPANY_ID,
     principalId: PRINCIPAL_ID,
     authzVersion: 7,
+    authorizationRevision: 'wire-revision-a',
     facilityId: FACILITY_ID,
     deviceId: DEVICE_ID,
     role,
@@ -139,6 +140,7 @@ describe('FieldProjectionCache', () => {
     const base = scope('TECHNICIAN');
     const fingerprint = canonicalFieldCapabilityFingerprint(base);
     expect(canonicalFieldCapabilityFingerprint({ ...base, deviceId: `${DEVICE_ID}-changed` })).not.toBe(fingerprint);
+    expect(canonicalFieldCapabilityFingerprint({ ...base, authorizationRevision: 'wire-revision-b' })).not.toBe(fingerprint);
     expect(canonicalFieldCapabilityFingerprint({ ...base, role: 'MANAGER' })).not.toBe(fingerprint);
     expect(canonicalFieldCapabilityFingerprint({ ...base, capabilities: { ...base.capabilities, 'inventory.read': false } })).not.toBe(fingerprint);
     expect(canonicalFieldCapabilityFingerprint({ ...base, capabilities: {
@@ -416,6 +418,7 @@ describe('FieldProjectionCache', () => {
 
   test.each([
     ['authzVersion', (value: FieldProjectionScope) => ({ ...value, authzVersion: 8 })],
+    ['authorization revision', (value: FieldProjectionScope) => ({ ...value, authorizationRevision: 'wire-revision-b' })],
     ['role', (value: FieldProjectionScope) => ({ ...value, role: 'MANAGER' as const })],
     ['device', (value: FieldProjectionScope) => ({ ...value, deviceId: `${DEVICE_ID}-replacement` })],
     ['capabilities', (value: FieldProjectionScope) => ({

@@ -1,6 +1,7 @@
 import {
   MobileAccountAccessRevisionSchema,
   MobileAccountAccessSchema,
+  MobileBootstrapV2ResponseSchema,
   MobileLeaseV2ResponseSchema,
   MobilePrincipalSnapshotSchema,
   OfflineAuthorizationLeaseSchema,
@@ -23,16 +24,193 @@ export type MobileOfflineAuthorizationContext = {
   killSwitches: { mobileAccessDisabled: boolean; offlineWritesDisabled: boolean };
 };
 
-type PersistAuthorizationInput = {
+export type PersistAuthorizationInput = {
   database: SqlDatabase;
   principal: MobilePrincipalSnapshot;
   accountAccess: MobileAccountAccess;
   accountAccessRevision: string;
+  /** Full wire authorization revision. Required when persisting the bootstrap cache. */
+  authorizationRevision?: string;
   leases: readonly MobileLeaseV2Response[];
   receivedMonotonicMs: number;
 };
 
-type BootstrapCacheWrite = { bootstrapJson: string; cachedAt: string };
+export type BootstrapCacheWrite = { bootstrapJson: string; cachedAt: string };
+
+export type PersistAuthorizationWithBootstrapCacheInput = PersistAuthorizationInput & {
+  authorizationRevision: string;
+  bootstrapCache: BootstrapCacheWrite;
+};
+
+type RuntimeBootstrapCacheRow = {
+  company_id: string;
+  principal_id: string;
+  authz_version: number;
+  bootstrap_json: string;
+  quarantined_at: string | null;
+  account_access_mode: string;
+  account_access_revision: string | null;
+};
+
+type ParsedBootstrap = ReturnType<typeof MobileBootstrapV2ResponseSchema.parse>;
+
+/**
+ * The trusted clock must start no earlier than any credential it may validate.
+ * A refreshed lease can legitimately be issued after the principal snapshot;
+ * anchoring only to principal.issuedAt would make that fresh lease appear to
+ * come from the future and fail closed as AMBIGUOUS.
+ *
+ * Keep the original wire representation for durable readback while validating
+ * the date values before selecting the latest one. A malformed timestamp must
+ * never become a trusted clock anchor.
+ */
+export function trustedIssuedAtForAuthorization(
+  principal: Pick<MobilePrincipalSnapshot, 'issuedAt'>,
+  leases: readonly MobileLeaseV2Response[],
+): string {
+  const issuedAtValues = [principal.issuedAt, ...leases.map((entry) => entry.lease.issuedAt)];
+  let latest: { value: string; epochMs: number } | null = null;
+  for (const value of issuedAtValues) {
+    const epochMs = Date.parse(value);
+    if (!Number.isFinite(epochMs)) throw new Error('AUTHORIZATION_ISSUED_AT_INVALID');
+    if (latest === null || epochMs > latest.epochMs) latest = { value, epochMs };
+  }
+  if (latest === null) throw new Error('AUTHORIZATION_ISSUED_AT_INVALID');
+  return latest.value;
+}
+
+function assertAuthorizationRevision(value: string | undefined): string {
+  if (typeof value !== 'string' || value.length < 1) {
+    throw new Error('AUTHORIZATION_REVISION_INVALID');
+  }
+  return value;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+}
+
+/**
+ * Return the confidentiality-bearing portion of a bootstrap response.
+ * Issuance timestamps, display labels, lease tokens, account billing/write
+ * metadata, and delivery/protocol hints may rotate without changing the read
+ * authorization epoch.  Role, facility assignment/capabilities, and the
+ * mobile/field read kill switches must remain exact.
+ */
+function bootstrapAuthorityGraph(bootstrap: ParsedBootstrap): string {
+  return canonicalJson({
+    principal: {
+      protocolVersion: bootstrap.principal.protocolVersion,
+      schemaVersion: bootstrap.principal.schemaVersion,
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
+      role: bootstrap.principal.role,
+      assignedFacilityIds: [...bootstrap.principal.assignedFacilityIds].sort(),
+      authzVersion: bootstrap.principal.authzVersion,
+    },
+    facilities: [...bootstrap.facilities]
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map(({ id, manifest }) => ({
+        id,
+        manifest: {
+          protocolVersion: manifest.protocolVersion,
+          schemaVersion: manifest.schemaVersion,
+          companyId: manifest.companyId,
+          facilityId: manifest.facilityId,
+          sector: manifest.sector,
+          capabilities: manifest.capabilities,
+          authzVersion: manifest.authzVersion,
+        },
+      })),
+    authorizationRevision: bootstrap.authorizationRevision,
+    killSwitches: {
+      mobileAccessDisabled: bootstrap.killSwitches.mobileAccessDisabled,
+      fieldOperationsDisabled: bootstrap.killSwitches.fieldOperationsDisabled,
+    },
+  });
+}
+
+function isExactRuntimeBootstrapAuthority(input: {
+  row: RuntimeBootstrapCacheRow | null;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+  authorizationRevision: string;
+  candidateBootstrap: ParsedBootstrap;
+}): boolean {
+  const { row } = input;
+  if (!row || row.quarantined_at !== null
+    || row.company_id !== input.companyId
+    || row.principal_id !== input.principalId
+    || row.authz_version !== input.authzVersion) return false;
+  try {
+    const bootstrap = MobileBootstrapV2ResponseSchema.parse(JSON.parse(row.bootstrap_json));
+    return bootstrap.principal.companyId === input.companyId
+      && bootstrap.principal.principalId === input.principalId
+      && bootstrap.principal.authzVersion === input.authzVersion
+      && bootstrap.authorizationRevision === input.authorizationRevision
+      && row.account_access_mode === bootstrap.accountAccess.mode
+      && row.account_access_revision === bootstrap.accountAccessRevision
+      && bootstrapAuthorityGraph(bootstrap) === bootstrapAuthorityGraph(input.candidateBootstrap);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Retires all loader-visible rows in the candidate wire partition.  The
+ * payload and sync state remain available for forensic/recovery workflows;
+ * tombstoning is the only visibility transition for this cleanup.
+ */
+async function retireCandidateWirePartitionInTransaction(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+  reason: string;
+  now: string;
+}): Promise<void> {
+  const { database, companyId, principalId, authzVersion, reason, now } = input;
+  const retireVisibleWorkSql = `UPDATE work_item SET tombstone=1,quarantine_reason=?,updated_at=?
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND tombstone=0
+       AND (sync_state NOT IN ('QUARANTINED','FROZEN')
+         OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
+           AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))`;
+  await database.runAsync(
+    retireVisibleWorkSql,
+    reason, now, companyId, principalId, authzVersion,
+  );
+  await database.runAsync(
+    `UPDATE my_work_cursor SET cursor=NULL,updated_at=?
+     WHERE company_id=? AND principal_id=? AND authz_version=?`,
+    now, companyId, principalId, authzVersion,
+  );
+  await database.runAsync(
+    `DELETE FROM work_selection
+     WHERE company_id=? AND principal_id=? AND authz_version=?`,
+    companyId, principalId, authzVersion,
+  );
+  await database.runAsync(
+    `UPDATE field_projection_cache SET invalidated_at=?,invalidation_reason=?
+     WHERE invalidated_at IS NULL AND company_id=? AND principal_id=? AND authz_version=?`,
+    now, reason, companyId, principalId, authzVersion,
+  );
+
+  const residual = await database.getFirstAsync<{ count: number }>(
+    `SELECT count(*) AS count FROM work_item
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND tombstone=0
+       AND (sync_state NOT IN ('QUARANTINED','FROZEN')
+         OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
+           AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))`,
+    companyId, principalId, authzVersion,
+  );
+  if (residual && Number(residual.count) > 0) {
+    throw new Error('AUTHORIZATION_PARTITION_RETIREMENT_INCOMPLETE');
+  }
+}
 
 export async function quarantineWritableAuthorityInTransaction(input: {
   database: SqlDatabase;
@@ -90,14 +268,44 @@ async function persistAuthorizationGraph(
   const principal = MobilePrincipalSnapshotSchema.parse(input.principal);
   const accountAccess = MobileAccountAccessSchema.parse(input.accountAccess);
   const accountAccessRevision = MobileAccountAccessRevisionSchema.parse(input.accountAccessRevision);
+  const authorizationRevision = bootstrapCache
+    ? assertAuthorizationRevision(input.authorizationRevision)
+    : input.authorizationRevision;
+  let candidateBootstrap: ParsedBootstrap | null = null;
+  if (bootstrapCache) {
+    try {
+      candidateBootstrap = MobileBootstrapV2ResponseSchema.parse(JSON.parse(bootstrapCache.bootstrapJson));
+    } catch {
+      throw new Error('AUTHORIZATION_BOOTSTRAP_INVALID');
+    }
+    if (candidateBootstrap.authorizationRevision !== authorizationRevision
+      || candidateBootstrap.principal.companyId !== principal.companyId
+      || candidateBootstrap.principal.principalId !== principal.principalId
+      || candidateBootstrap.principal.authzVersion !== principal.authzVersion
+      || candidateBootstrap.principal.role !== principal.role
+      || candidateBootstrap.principal.assignedFacilityIds.length !== principal.assignedFacilityIds.length
+      || candidateBootstrap.principal.assignedFacilityIds.some((id) => !principal.assignedFacilityIds.includes(id))
+      || canonicalJson(candidateBootstrap.accountAccess) !== canonicalJson(accountAccess)
+      || candidateBootstrap.accountAccessRevision !== accountAccessRevision) {
+      throw new Error('AUTHORIZATION_BOOTSTRAP_MISMATCH');
+    }
+  }
   const leases = input.leases.map((entry) => MobileLeaseV2ResponseSchema.parse(entry));
+  // Keep the positional comparison intentional: the separately supplied lease
+  // list must remain the same ordered wire payload as the cached bootstrap.
+  // The combined writer has one production caller, which passes bootstrap.leases
+  // directly; a reordered or independently assembled list fails closed.
+  if (candidateBootstrap && (candidateBootstrap.leases.length !== leases.length
+    || candidateBootstrap.leases.some((entry, index) => canonicalJson(entry) !== canonicalJson(leases[index])))) {
+    throw new Error('AUTHORIZATION_BOOTSTRAP_MISMATCH');
+  }
   if (!Number.isFinite(input.receivedMonotonicMs) || input.receivedMonotonicMs < 0) {
     throw new Error('AUTHORIZATION_MONOTONIC_TIME_INVALID');
   }
   if (accountAccess.mode !== 'FULL' && leases.length > 0) throw new Error('LEASE_ACCOUNT_ACCESS_MISMATCH');
   for (const entry of leases) {
     if (entry.accountAccessRevision !== accountAccessRevision
-      || JSON.stringify(entry.accountAccess) !== JSON.stringify(accountAccess)
+      || canonicalJson(entry.accountAccess) !== canonicalJson(accountAccess)
       || entry.lease.companyId !== principal.companyId
       || entry.lease.principalId !== principal.principalId
       || entry.lease.authzVersion !== principal.authzVersion
@@ -105,6 +313,9 @@ async function persistAuthorizationGraph(
       throw new Error('LEASE_SCOPE_MISMATCH');
     }
   }
+  // Only derive the clock anchor after the complete graph has passed scope,
+  // access-revision, and lease validation above.
+  const trustedIssuedAt = trustedIssuedAtForAuthorization(principal, leases);
   const facilities = JSON.stringify(principal.assignedFacilityIds);
   let leaseMonotonicQuarantineDetected = false;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
@@ -117,16 +328,43 @@ async function persistAuthorizationGraph(
        WHERE company_id=? AND principal_id=?`,
       principal.companyId, principal.principalId,
     );
+    const previousBootstrap = bootstrapCache
+      ? await transaction.getFirstAsync<RuntimeBootstrapCacheRow>(
+        `SELECT company_id,principal_id,authz_version,bootstrap_json,quarantined_at,
+           account_access_mode,account_access_revision
+         FROM runtime_bootstrap_cache WHERE company_id=? AND principal_id=?`,
+        principal.companyId, principal.principalId,
+      )
+      : null;
     const now = new Date().toISOString();
     const authorizationVersionChanged = previous !== null
       && previous.authz_version !== principal.authzVersion;
     const authorityRevisionChanged = previous !== null
       && previous.account_access_revision !== accountAccessRevision;
+    const candidateWireRevisionChanged = Boolean(bootstrapCache && !isExactRuntimeBootstrapAuthority({
+      row: previousBootstrap,
+      companyId: principal.companyId,
+      principalId: principal.principalId,
+      authzVersion: principal.authzVersion,
+      authorizationRevision: authorizationRevision!,
+      candidateBootstrap: candidateBootstrap!,
+    }));
     const quarantineReason = accountAccess.mode !== 'FULL'
       ? 'ACCOUNT_ACCESS_NOT_FULL'
       : authorizationVersionChanged
         ? 'AUTHORIZATION_VERSION_CHANGED'
-        : authorityRevisionChanged ? 'ACCOUNT_ACCESS_REVISION_CHANGED' : null;
+        : authorityRevisionChanged ? 'ACCOUNT_ACCESS_REVISION_CHANGED'
+          : candidateWireRevisionChanged ? 'AUTHORIZATION_REVISION_CHANGED' : null;
+    if (candidateWireRevisionChanged) {
+      await retireCandidateWirePartitionInTransaction({
+        database: transaction,
+        companyId: principal.companyId,
+        principalId: principal.principalId,
+        authzVersion: principal.authzVersion,
+        reason: 'AUTHORIZATION_REVISION_CHANGED',
+        now,
+      });
+    }
     if (quarantineReason) {
       await quarantineWritableAuthorityInTransaction({
         database: transaction,
@@ -145,7 +383,7 @@ async function persistAuthorizationGraph(
          trusted_issued_at=excluded.trusted_issued_at,received_monotonic_ms=excluded.received_monotonic_ms,
          account_access_mode=excluded.account_access_mode,account_access_revision=excluded.account_access_revision`,
       principal.companyId, principal.principalId, principal.authzVersion, principal.role,
-      JSON.stringify(principal), principal.issuedAt, Math.floor(input.receivedMonotonicMs),
+      JSON.stringify(principal), trustedIssuedAt, Math.floor(input.receivedMonotonicMs),
       accountAccess.mode, accountAccessRevision,
     );
     if (bootstrapCache) {
@@ -164,13 +402,17 @@ async function persistAuthorizationGraph(
       );
     }
     if (!quarantineReason) {
-      await transaction.runAsync(
-        `UPDATE offline_lease SET quarantined_at=?
-         WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL
+      const leaseQuarantineWhere = leases.length === 0
+        ? 'company_id=? AND principal_id=? AND quarantined_at IS NULL'
+        : `company_id=? AND principal_id=? AND quarantined_at IS NULL
            AND (account_access_revision IS NULL OR account_access_revision<>? OR authz_version<>?
-             OR facility_id NOT IN (SELECT value FROM json_each(?)) OR expires_at<=?)`,
-        now, principal.companyId, principal.principalId, accountAccessRevision,
-        principal.authzVersion, facilities, principal.issuedAt,
+             OR facility_id NOT IN (SELECT value FROM json_each(?)) OR expires_at<=?
+             OR lease_id NOT IN (SELECT value FROM json_each(?)))`;
+      await transaction.runAsync(
+        `UPDATE offline_lease SET quarantined_at=? WHERE ${leaseQuarantineWhere}`,
+        now, principal.companyId, principal.principalId,
+        ...(leases.length === 0 ? [] : [accountAccessRevision, principal.authzVersion, facilities,
+          principal.issuedAt, JSON.stringify(leases.map((entry) => entry.lease.leaseId))]),
       );
     }
     if (accountAccess.mode === 'FULL') {
@@ -214,6 +456,7 @@ async function persistAuthorizationGraph(
     await transaction.runAsync(
       `UPDATE work_item SET sync_state='FROZEN',quarantine_reason='AUTHORIZATION_REVOKED',updated_at=?
        WHERE company_id=? AND principal_id=? AND tombstone=0 AND sync_state<>'CACHED'
+         AND sync_state NOT IN ('FROZEN','QUARANTINED','APPLIED','REJECTED','CONFLICT')
          AND (facility_id NOT IN (SELECT value FROM json_each(?))
            OR ? NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN'))`,
       now, principal.companyId, principal.principalId, facilities, principal.role,
@@ -227,7 +470,7 @@ export async function persistAuthorization(input: PersistAuthorizationInput): Pr
 }
 
 export async function persistAuthorizationWithBootstrapCache(
-  input: PersistAuthorizationInput & { bootstrapCache: BootstrapCacheWrite },
+  input: PersistAuthorizationWithBootstrapCacheInput,
 ): Promise<void> {
   return persistAuthorizationGraph(input, input.bootstrapCache);
 }

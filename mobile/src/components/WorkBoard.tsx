@@ -83,13 +83,17 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
   const invalidateCurrentScope = () => {
     const scope = fieldProjectionScope(runtime.field.context());
     if (!scope) return Promise.resolve();
+    const currentQueryPartition = [
+      scope.companyId,
+      scope.principalId,
+      scope.facilityId,
+      scope.authzVersion,
+      scope.authorizationRevision,
+      scope.deviceId,
+    ] as const;
     return queryClient.invalidateQueries({
       predicate: ({ queryKey }) => queryKey[0] === 'mobile-field'
-        && queryKey[2] === scope.companyId
-        && queryKey[3] === scope.principalId
-        && queryKey[4] === scope.facilityId
-        && queryKey[5] === scope.authzVersion
-        && queryKey[6] === scope.deviceId,
+        && currentQueryPartition.every((dimension, index) => queryKey[index + 2] === dimension),
     });
   };
 

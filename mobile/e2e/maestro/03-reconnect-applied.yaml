@@ -10,6 +10,11 @@ name: P0 reconnect to immutable applied receipt
     timeout: 60000
 - tapOn:
     id: secure-unlock-action
+- scrollUntilVisible:
+    element:
+      id: receipt-applied-work
+    direction: DOWN
+    timeout: 240000
 - extendedWaitUntil:
     visible:
       id: receipt-applied-work

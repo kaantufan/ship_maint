@@ -143,6 +143,7 @@ function scoped(
     phase: 'READY',
     accountAccessMode: 'FULL',
     accountAccessRevision: 'a'.repeat(64),
+    authorizationRevision: 'wire-revision-a',
     writeAuthority: 'FULL',
     deviceId: '00000000-0000-4000-8000-000000000005',
     principal: { companyId: COMPANY_ID, principalId, role, authzVersion },
@@ -275,6 +276,7 @@ test('purges field data on facility, authz, principal, and revoked-access transi
       companyId: context.principal!.companyId,
       principalId: context.principal!.principalId,
       authzVersion: context.principal!.authzVersion,
+      authorizationRevision: context.authorizationRevision!,
       facilityId: context.facility!.id,
       deviceId: context.deviceId!,
       role: context.principal!.role,
@@ -282,7 +284,8 @@ test('purges field data on facility, authz, principal, and revoked-access transi
     };
     const key = [
       'mobile-field', label, projectionScope.companyId, projectionScope.principalId,
-      projectionScope.facilityId, projectionScope.authzVersion, projectionScope.deviceId,
+      projectionScope.facilityId, projectionScope.authzVersion, projectionScope.authorizationRevision,
+      projectionScope.deviceId,
       projectionScope.role, canonicalFieldCapabilityFingerprint(projectionScope), 'query-hash',
     ];
     client.setQueryData(key, { secret: label });

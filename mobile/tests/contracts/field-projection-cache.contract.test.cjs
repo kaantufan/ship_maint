@@ -62,14 +62,16 @@ test('field projection runtime keeps forbidden paths I/O free and validates befo
   assert.match(cache, /beforePersistenceCheck/);
   assert.doesNotMatch(cache, /getDatabase/);
   assert.match(cache, /FIELD_PROJECTION_AUTHORITY_RETIRED/);
+  assert.match(cache, /authorizationRevision/);
 });
 
-test('query and delivery scopes include device, role, capabilities, and canonical query hash', () => {
+test('query and delivery scopes include full authorization revision, device, role, capabilities, and canonical query hash', () => {
   const queries = read('src/field/queries.ts');
   const delivery = read('src/delivery/DeliveryBridge.tsx');
-  for (const dimension of ['scope.deviceId', 'scope.role', 'scope.capabilityFingerprint']) {
+  for (const dimension of ['scope.authorizationRevision', 'scope.deviceId', 'scope.role', 'scope.capabilityFingerprint']) {
     assert.match(queries, new RegExp(dimension.replace('.', '\\.')));
   }
+  assert.match(delivery, /scope\.authorizationRevision/);
   assert.match(queries, /canonicalFieldQueryHash/);
   assert.match(delivery, /fieldAuthorizationFingerprint/);
   assert.match(delivery, /await queryClient\.cancelQueries\([\s\S]*queryClient\.removeQueries/);

@@ -62,6 +62,25 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
     /id: camera-use-photo[\s\S]*?- scrollUntilVisible:[\s\S]*?id: evidence-ready[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000[\s\S]*?- openLink:/,
     'the remounted work form must scroll back to the protected-evidence confirmation before asserting visibility',
   );
+  const checklistIds = [
+    'checklist-0-affirmative',
+    'checklist-1-affirmative',
+    'checklist-2-affirmative',
+  ];
+  let checklistCursor = offlineFlow.indexOf('- tapOn:\n    id: start-work');
+  assert.ok(checklistCursor >= 0, 'offline flow must start work before completing its checklist');
+  for (const checklistId of checklistIds) {
+    const scrollBlock = `- scrollUntilVisible:\n    element:\n      id: ${checklistId}\n    direction: DOWN\n    timeout: 20000`;
+    const tapBlock = `- tapOn:\n    id: ${checklistId}`;
+    const scrollIndex = offlineFlow.indexOf(scrollBlock, checklistCursor + 1);
+    assert.ok(
+      scrollIndex > checklistCursor,
+      `offline flow must scroll ${checklistId} into the viewport before tapping it`,
+    );
+    const tapIndex = offlineFlow.indexOf(tapBlock, scrollIndex + scrollBlock.length);
+    assert.ok(tapIndex > scrollIndex, `offline flow must tap ${checklistId} after scrolling to it`);
+    checklistCursor = tapIndex + tapBlock.length;
+  }
 });
 
 test('native Maestro login blocks scroll password and submit controls into the exact viewport', () => {
@@ -143,6 +162,89 @@ test('native Maestro login blocks scroll password and submit controls into the e
     12,
     'the attested native login ceiling must cover the verifier and native login calls exactly',
   );
+});
+
+test('native Maestro recovery flows scroll receipt and conflict attention into the exact viewport', () => {
+  const recoveryFlows = [
+    {
+      file: '02-relaunch-recovery.yaml',
+      receiptId: 'receipt-pending-evidence',
+      receiptTimeout: 60000,
+    },
+    {
+      file: '03-reconnect-applied.yaml',
+      receiptId: 'receipt-applied-work',
+      receiptTimeout: 240000,
+    },
+    {
+      file: '06b-relaunch-conflict.yaml',
+      receiptId: 'receipt-pending-evidence',
+      receiptTimeout: 60000,
+      attentionId: '"sync-attention-.*"',
+      attentionTimeout: 240000,
+    },
+  ];
+  const requireScrolledBeforeWait = (source, id, timeout, message, afterIndex = -1) => {
+    const scrollBlock = `- scrollUntilVisible:\n    element:\n      id: ${id}\n    direction: DOWN\n    timeout: ${timeout}`;
+    const waitBlock = `- extendedWaitUntil:\n    visible:\n      id: ${id}\n    timeout: ${timeout}`;
+    const scrollIndex = source.indexOf(scrollBlock, afterIndex + 1);
+    const waitIndex = source.indexOf(waitBlock, scrollIndex + scrollBlock.length);
+    assert.ok(scrollIndex > afterIndex, `${message} must scroll its target into the viewport after its prerequisite`);
+    assert.ok(waitIndex > scrollIndex, `${message} must wait for its target after scrolling`);
+    return { scrollIndex, waitIndex, waitEnd: waitIndex + waitBlock.length };
+  };
+
+  for (const recovery of recoveryFlows) {
+    const source = read(`mobile/e2e/maestro/${recovery.file}`);
+    const unlockTapBlock = '- tapOn:\n    id: secure-unlock-action';
+    const unlockTapIndex = source.indexOf(unlockTapBlock);
+    assert.ok(unlockTapIndex >= 0, `${recovery.file} must unlock the retained vault before recovery assertions`);
+    const receipt = requireScrolledBeforeWait(
+      source,
+      recovery.receiptId,
+      recovery.receiptTimeout,
+      `${recovery.file} receipt`,
+      unlockTapIndex,
+    );
+    assert.ok(
+      receipt.waitIndex > unlockTapIndex,
+      `${recovery.file} receipt wait must occur after the retained-vault unlock tap`,
+    );
+    if (recovery.attentionId) {
+      const moreNavigationBlock = '- tapOn:\n    id: tab-label-more';
+      const moreNavigationIndex = source.indexOf(moreNavigationBlock, receipt.waitEnd);
+      assert.ok(
+        moreNavigationIndex > receipt.waitEnd,
+        `${recovery.file} must navigate to the rendered More tab after its exact pending receipt`,
+      );
+      const attention = requireScrolledBeforeWait(
+        source,
+        recovery.attentionId,
+        recovery.attentionTimeout,
+        `${recovery.file} sync attention`,
+        moreNavigationIndex,
+      );
+      assert.ok(
+        attention.scrollIndex > moreNavigationIndex,
+        `${recovery.file} must scroll sync attention only after navigating to More`,
+      );
+      const attentionStateAssertion = '- assertVisible:\n    id: "sync-attention-state-.*"';
+      const attentionStateIndex = source.indexOf(attentionStateAssertion, attention.waitEnd);
+      assert.ok(
+        attentionStateIndex > attention.waitEnd,
+        `${recovery.file} must retain the exact rendered sync-attention state assertion`,
+      );
+      const conflictCorrectionAssertion = '- assertVisible: "(?i)conflict|correction"';
+      const conflictCorrectionIndex = source.indexOf(
+        conflictCorrectionAssertion,
+        attentionStateIndex + attentionStateAssertion.length,
+      );
+      assert.ok(
+        conflictCorrectionIndex > attentionStateIndex,
+        `${recovery.file} must retain the exact conflict/correction assertion`,
+      );
+    }
+  }
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {

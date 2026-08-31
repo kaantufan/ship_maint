@@ -1011,6 +1011,25 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        BEGIN SELECT RAISE(ABORT, 'invalid field projection is retained'); END`,
     ],
   },
+  {
+    id: 16,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS runtime_sync_checkpoint (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL CHECK (authz_version > 0),
+        facility_id TEXT NOT NULL,
+        authorization_revision TEXT NOT NULL CHECK (length(authorization_revision) > 0),
+        last_successful_sync TEXT NOT NULL CHECK (length(last_successful_sync)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', last_successful_sync)=last_successful_sync),
+        PRIMARY KEY (company_id,principal_id,authz_version,facility_id)
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS runtime_sync_checkpoint_scope_idx
+       ON runtime_sync_checkpoint(
+         company_id,principal_id,authz_version,facility_id,authorization_revision,
+         last_successful_sync
+       )`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

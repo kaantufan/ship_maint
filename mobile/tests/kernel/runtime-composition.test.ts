@@ -1,4 +1,5 @@
 import { MobileApiClient, MobileApiError, MobileTransportError } from '@/api/client';
+import { DatabaseSync } from 'node:sqlite';
 import type { CameraCapturedPicture } from 'expo-camera';
 import type {
   MobileBootstrapV2Response,
@@ -9,6 +10,7 @@ import type {
 import { MOBILE_CURRENT_PROTOCOL_VERSION } from '@neryth/shared/mobile';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
+import { migrateVault } from '@/db/migrations';
 import { createVaultOpeningAuthority, openOpaquePrincipalVault, type PrincipalVaultSession } from '@/db/vault';
 import * as evidenceRuntime from '@/evidence';
 import * as recoveryJournal from '@/sync/recoveryJournal';
@@ -25,6 +27,7 @@ import {
   ProductionMobileRuntime,
   type MobileRuntimeDependencies,
 } from '@/runtime/composition';
+import { persistBootstrapCache } from '@/runtime/bootstrapCache';
 import { ACTIVE_REFRESH_TOKEN_KEY, loadActiveVaultSlot } from '@/runtime/sessionLocator';
 import { ActiveRefreshCredentialCoordinator, MemoryAccessSession } from '@/auth/session';
 import {
@@ -42,7 +45,7 @@ import {
   signingAdoptionJournalSecretName,
   signingEnrollmentSecretName,
 } from '@/security/deviceSigning';
-import { scopedSecretName } from '@/security/secureStore';
+import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
 import { DeletionReceiptStore, deletionReceiptStoreKeys } from '@/privacy/deletionReceiptStore';
 import { TrustedClock } from '@/sync/trustedClock';
 
@@ -475,10 +478,17 @@ async function waitForRuntimeCondition(
 class RuntimeEvidenceDatabase implements SqlDatabase {
   authorizationFixture = false;
   authorizationPrincipal = me.principal;
+  authorizationTrustedIssuedAt = me.principal.issuedAt;
   authorizationRevision = ACCOUNT_REVISION_R1;
   authorizationMode = 'FULL';
+  authorizationReceivedMonotonicMs = 0;
+  authorizationPersistenceVisible = true;
   leaseFixture = bootstrap.leases[0]!.lease;
   leaseFixtures = new Map<string, typeof bootstrap.leases[0]['lease']>();
+  leaseAccountAccessRevisions = new Map<string, string>([
+    [bootstrap.leases[0]!.lease.leaseId, ACCOUNT_REVISION_R1],
+  ]);
+  leaseQuarantineAt = new Map<string, string>();
   unavailableLeaseFacilities = new Set<string>();
   facilitySelection: {
     company_id: string;
@@ -501,11 +511,23 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   workPayload: string | null = null;
   workSyncState: string | null = null;
   workQuarantineReason: string | null = null;
+  workTombstone = false;
   additionalWorkRows = new Map<string, {
     payload: string;
     syncState: string;
     quarantineReason: string | null;
+    tombstone: boolean;
   }>();
+  workCursor: {
+    company_id: string;
+    principal_id: string;
+    authz_version: number;
+    cursor: string | null;
+    updated_at: string;
+  } | null = null;
+  fieldProjectionInvalidatedAt: string | null = null;
+  fieldProjectionInvalidationReason: string | null = null;
+  fieldProjectionCacheRows = 0;
   evidenceRetryAt: string | null = null;
   evidenceRetryState: string | null = null;
   syncReceipt: { state: string; change_state: string | null } | null = null;
@@ -527,16 +549,28 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     received_monotonic_ms: number;
     cached_at: string;
     quarantined_at: string | null;
+    quarantine_reason?: string | null;
     account_access_mode: string;
     account_access_revision: string;
   } | null = null;
   offlineLeaseQuarantined = false;
   bootstrapCachePersistenceVisible = true;
+  syncCheckpointPersistenceVisible = true;
+  syncCheckpoint: {
+    company_id: string;
+    principal_id: string;
+    authz_version: number;
+    facility_id: string;
+    authorization_revision: string;
+    last_successful_sync: string;
+  } | null = null;
   restoreTransactionSnapshotOnFailure = true;
-  runs: { sql: string; params: unknown[] }[] = [];
+  runs: { sql: string; params: unknown[]; transactionId: number | null }[] = [];
+  transactionCount = 0;
+  private activeTransactionId: number | null = null;
   private deferredRun: {
     pattern: RegExp;
-    started: () => void;
+    started: (sql: string) => void;
     release: Promise<void>;
   } | null = null;
   private deferredGetFirst: {
@@ -562,13 +596,29 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     return { started: startedPromise, release };
   }
 
-  deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
-    let started!: () => void;
+  deferNextRun(pattern: RegExp): {
+    started: Promise<void>;
+    release: () => void;
+    readonly sql: string | null;
+  } {
+    let resolveStarted!: () => void;
     let release!: () => void;
-    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    let startedSql: string | null = null;
+    const startedPromise = new Promise<void>((resolve) => { resolveStarted = resolve; });
     const releasePromise = new Promise<void>((resolve) => { release = resolve; });
-    this.deferredRun = { pattern, started, release: releasePromise };
-    return { started: startedPromise, release };
+    this.deferredRun = {
+      pattern,
+      started: (sql) => {
+        startedSql = sql;
+        resolveStarted();
+      },
+      release: releasePromise,
+    };
+    return {
+      started: startedPromise,
+      release,
+      get sql() { return startedSql; },
+    };
   }
 
   deferNextGetFirst(pattern: RegExp): { started: Promise<void>; release: () => void } {
@@ -602,6 +652,52 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     this.nextRunFailure = { pattern, error };
   }
 
+  private leaseRows(): [string, typeof bootstrap.leases[0]['lease']][] {
+    return [...this.leaseFixtures.entries()];
+  }
+
+  private leaseIsQuarantined(key: string): boolean {
+    return this.leaseQuarantineAt.has(key);
+  }
+
+  private leaseRowForId(leaseId: string): [string, typeof bootstrap.leases[0]['lease']] | null {
+    return this.leaseRows().find(([, lease]) => lease.leaseId === leaseId) ?? null;
+  }
+
+  private activeLeaseRowForFacility(
+    companyId: string,
+    principalId: string,
+    facilityId: string,
+    deviceId: string,
+  ): [string, typeof bootstrap.leases[0]['lease']] | null {
+    const rows = this.leaseRows()
+      .filter(([, lease]) => lease.companyId === companyId
+        && lease.principalId === principalId
+        && lease.facilityId === facilityId
+        && lease.deviceId === deviceId)
+      .sort(([leftKey, left], [rightKey, right]) => {
+        const leftActive = this.leaseIsQuarantined(leftKey) ? 0 : 1;
+        const rightActive = this.leaseIsQuarantined(rightKey) ? 0 : 1;
+        if (leftActive !== rightActive) return rightActive - leftActive;
+        return right.expiresAt.localeCompare(left.expiresAt);
+      });
+    return rows[0] ?? null;
+  }
+
+  private markLeaseRowsQuarantined(
+    now: string,
+    companyId: string,
+    principalId: string,
+    shouldQuarantine: (lease: typeof bootstrap.leases[0]['lease']) => boolean,
+  ): void {
+    for (const [key, lease] of this.leaseRows()) {
+      if (lease.companyId !== companyId || lease.principalId !== principalId
+        || this.leaseIsQuarantined(key) || !shouldQuarantine(lease)) continue;
+      this.leaseQuarantineAt.set(key, now);
+      this.offlineLeaseQuarantined = true;
+    }
+  }
+
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
     if (this.nextRunFailure?.pattern.test(sql)) {
@@ -612,15 +708,17 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     if (this.deferredRun?.pattern.test(sql)) {
       const deferred = this.deferredRun;
       this.deferredRun = null;
-      deferred.started();
+      deferred.started(sql);
       await deferred.release;
     }
-    this.runs.push({ sql, params });
-    if (sql.includes('INSERT INTO authorization_snapshot')) {
+    this.runs.push({ sql, params, transactionId: this.activeTransactionId });
+    if (sql.includes('INSERT INTO authorization_snapshot') && this.authorizationPersistenceVisible) {
       this.authorizationFixture = true;
       this.authorizationPrincipal = JSON.parse(params[4]);
+      this.authorizationTrustedIssuedAt = params[5] as string;
       this.authorizationRevision = params[8];
       this.authorizationMode = params[7];
+      this.authorizationReceivedMonotonicMs = params[6] as number;
     }
     if (sql.includes('INSERT INTO offline_lease')) {
       const persistedLease = {
@@ -636,18 +734,140 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         expiresAt: params[7],
         allowedOperationTypes: JSON.parse(params[9]),
       } as typeof bootstrap.leases[0]['lease'];
+      const existingLeaseRow = this.leaseRowForId(persistedLease.leaseId);
+      const existingLease = existingLeaseRow?.[1] ?? null;
+      const existingLeaseKey = existingLeaseRow?.[0] ?? null;
+      const existingRevision = existingLease
+        ? this.leaseAccountAccessRevisions.get(existingLease.leaseId) ?? ACCOUNT_REVISION_R1
+        : null;
+      // Match the production ON CONFLICT ... WHERE clause. A quarantined row
+      // or a scope/revision mismatch must not be overwritten by a candidate
+      // lease; a different lease ID is a new row and remains insertable even
+      // when an older row for the same facility is quarantined.
+      if ((existingLease && existingLeaseKey !== null && this.leaseIsQuarantined(existingLeaseKey))
+        || (existingLease && (existingLease.companyId !== persistedLease.companyId
+          || existingLease.principalId !== persistedLease.principalId
+          || existingLease.facilityId !== persistedLease.facilityId
+          || existingLease.deviceId !== persistedLease.deviceId
+          || existingLease.authzVersion !== persistedLease.authzVersion
+          || existingRevision !== params[10]))) {
+        return { changes: 0, lastInsertRowId: 0 };
+      }
       this.leaseFixture = persistedLease;
-      this.leaseFixtures.set(persistedLease.facilityId, persistedLease);
+      this.leaseFixtures.set(existingLeaseKey ?? persistedLease.leaseId, persistedLease);
+      this.leaseAccountAccessRevisions.set(persistedLease.leaseId, params[10] as string);
     }
-    if (sql.includes('UPDATE offline_lease SET quarantined_at=')) {
+    if (sql.includes('UPDATE offline_lease SET quarantined_at=?')
+      && sql.includes('WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL')
+      && !sql.includes('account_access_revision IS NULL')) {
+      const [now, companyId, principalId] = params as [string, string, string];
+      // The real statement proves that no active rows remain even when this
+      // fixture has not materialized individual lease rows. Keep the fallback
+      // COUNT readback aligned with that durable SQLite result.
       this.offlineLeaseQuarantined = true;
+      this.markLeaseRowsQuarantined(now, companyId, principalId, () => true);
+    }
+    if (sql.includes('UPDATE offline_lease SET quarantined_at=?')
+      && sql.includes('account_access_revision IS NULL OR account_access_revision<>?')) {
+      const [now, companyId, principalId, accountAccessRevision, authzVersion,
+        facilitiesJson, issuedAt, candidateLeaseIdsJson] = params as [
+        string, string, string, string, number, string, string, string | undefined,
+      ];
+      let facilities: string[] = [];
+      try { facilities = JSON.parse(facilitiesJson) as string[]; } catch { /* Invalid SQL fixture input. */ }
+      let candidateLeaseIds: string[] | null = null;
+      if (candidateLeaseIdsJson !== undefined) {
+        try { candidateLeaseIds = JSON.parse(candidateLeaseIdsJson) as string[]; } catch { candidateLeaseIds = []; }
+      }
+      this.markLeaseRowsQuarantined(now, companyId, principalId, (lease) =>
+        (this.leaseAccountAccessRevisions.get(lease.leaseId) ?? ACCOUNT_REVISION_R1) !== accountAccessRevision
+        || lease.authzVersion !== authzVersion
+        || !facilities.includes(lease.facilityId)
+        || lease.expiresAt <= issuedAt
+        || (candidateLeaseIds !== null && !candidateLeaseIds.includes(lease.leaseId)));
     }
     if (sql.includes('UPDATE runtime_bootstrap_cache SET quarantined_at=')
       && this.bootstrapCacheFixture) {
       this.bootstrapCacheFixture = {
         ...this.bootstrapCacheFixture,
         quarantined_at: params[0] as string,
+        ...(sql.includes("quarantine_reason='OFFLINE_LEASE_MONOTONIC_QUARANTINE'")
+          ? { quarantine_reason: 'OFFLINE_LEASE_MONOTONIC_QUARANTINE' }
+          : { quarantine_reason: params[1] as string }),
       };
+    }
+    if (sql.includes('UPDATE work_item SET tombstone=1')) {
+      const [reason, , companyId, principalId, authzVersion] = params as [
+        string, string, string, string, number,
+      ];
+      const shouldRetire = (row: {
+        payload: string;
+        syncState: string;
+        quarantineReason: string | null;
+        tombstone: boolean;
+      }): boolean => {
+        if (row.tombstone || row.syncState === 'FROZEN') return false;
+        let payload: { companyId?: string; principalId?: string; authzVersion?: number; status?: string } = {};
+        try { payload = JSON.parse(row.payload) as typeof payload; } catch { return false; }
+        if (payload.companyId !== companyId || payload.principalId !== principalId
+          || payload.authzVersion !== authzVersion) return false;
+        return row.syncState !== 'QUARANTINED'
+          || (row.quarantineReason === 'WORK_TERMINAL'
+            && ['CONFLICT', 'REJECTED', 'QUARANTINED'].includes(payload.status ?? ''));
+      };
+      const primary = this.workPayload === null ? null : {
+        payload: this.workPayload,
+        syncState: this.workSyncState ?? 'CACHED',
+        quarantineReason: this.workQuarantineReason,
+        tombstone: this.workTombstone,
+      };
+      if (primary && shouldRetire(primary)) {
+        this.workTombstone = true;
+        this.workQuarantineReason = reason;
+      }
+      for (const [localId, row] of this.additionalWorkRows) {
+        if (!shouldRetire(row)) continue;
+        this.additionalWorkRows.set(localId, {
+          ...row,
+          tombstone: true,
+          quarantineReason: reason,
+        });
+      }
+      return { changes: 1, lastInsertRowId: 0 };
+    }
+    if (sql.includes('UPDATE my_work_cursor SET cursor=NULL')) {
+      const [, companyId, principalId, authzVersion] = params as [string, string, string, number];
+      if (this.workCursor
+        && this.workCursor.company_id === companyId
+        && this.workCursor.principal_id === principalId
+        && this.workCursor.authz_version === authzVersion) {
+        this.workCursor = { ...this.workCursor, cursor: null };
+      }
+      return { changes: 1, lastInsertRowId: 0 };
+    }
+    if (sql.includes('DELETE FROM work_selection')) {
+      const [companyId, principalId, authzVersion] = params as [string, string, number];
+      if (this.workSelection
+        && this.workSelection.company_id === companyId
+        && this.workSelection.principal_id === principalId
+        && this.workSelection.authz_version === authzVersion) {
+        this.workSelection = null;
+      }
+      return { changes: 1, lastInsertRowId: 0 };
+    }
+    if (sql.includes('UPDATE field_projection_cache SET invalidated_at=')) {
+      const [invalidatedAt, reason, companyId, principalId, authzVersion] = params as [
+        string, string, string, string, number,
+      ];
+      if (companyId === ids.companyId && principalId === ids.principalId
+        && authzVersion === this.authorizationPrincipal.authzVersion) {
+        this.fieldProjectionInvalidatedAt = invalidatedAt;
+        this.fieldProjectionInvalidationReason = reason;
+      }
+      return { changes: 1, lastInsertRowId: 0 };
+    }
+    if (sql.includes('INSERT INTO field_projection_cache')) {
+      this.fieldProjectionCacheRows += 1;
     }
     if (this.facilitySelectionFail && sql.includes('facility_selection')) {
       throw new Error('SIMULATED_FACILITY_SELECTION_CAS_FAILURE');
@@ -713,7 +933,12 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         primaryLocalId = primaryPayload?.localId ?? null;
       } catch { /* corrupt fixture */ }
       const existing = primaryLocalId === localId
-        ? { payload: this.workPayload!, syncState: this.workSyncState, quarantineReason: this.workQuarantineReason }
+        ? {
+          payload: this.workPayload!,
+          syncState: this.workSyncState,
+          quarantineReason: this.workQuarantineReason,
+          tombstone: this.workTombstone,
+        }
         : this.additionalWorkRows.get(localId);
       if (existing) {
         let parsed: { baseVersion?: string; updatedAt?: string } | null = null;
@@ -722,11 +947,17 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
           || parsed?.baseVersion !== expectedBaseVersion
           || parsed.updatedAt !== expectedUpdatedAt) return { changes: 0, lastInsertRowId: 0 };
       }
-      const next = { payload: params[3], syncState: params[1], quarantineReason: params[2] };
+      const next = {
+        payload: params[3],
+        syncState: params[1],
+        quarantineReason: params[2],
+        tombstone: existing?.tombstone ?? false,
+      };
       if (!existing || primaryLocalId === localId) {
         this.workPayload = next.payload;
         this.workSyncState = next.syncState;
         this.workQuarantineReason = next.quarantineReason;
+        this.workTombstone = next.tombstone;
       } else {
         this.additionalWorkRows.set(localId, next);
       }
@@ -736,16 +967,32 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       const localId = params[4] as string;
       const assignedWorkProjectionInsert = sql.includes("0,'CACHED'");
       const next = assignedWorkProjectionInsert
-        ? { payload: params[8], syncState: 'CACHED', quarantineReason: null }
-        : { payload: params[9], syncState: params[7], quarantineReason: params[8] };
+        ? { payload: params[8], syncState: 'CACHED', quarantineReason: null, tombstone: false }
+        : { payload: params[9], syncState: params[7], quarantineReason: params[8], tombstone: false };
       let primaryLocalId: string | null = null;
       try { primaryLocalId = this.workPayload ? JSON.parse(this.workPayload).localId ?? null : null; } catch { /* corrupt fixture */ }
-      if (!this.workPayload || primaryLocalId === localId) {
-        this.workSyncState = next.syncState;
-        this.workQuarantineReason = next.quarantineReason;
-        this.workPayload = next.payload;
+      const primaryRow = this.workPayload && primaryLocalId === localId
+        ? {
+          payload: this.workPayload,
+          syncState: this.workSyncState ?? 'CACHED',
+          quarantineReason: this.workQuarantineReason,
+          tombstone: this.workTombstone,
+        }
+        : null;
+      const existing = primaryRow ?? this.additionalWorkRows.get(localId) ?? null;
+      const isPrimary = primaryRow !== null;
+      const persisted = assignedWorkProjectionInsert && existing
+        ? existing.syncState === 'CACHED'
+          ? next
+          : { ...existing, tombstone: true }
+        : next;
+      if (isPrimary || (!existing && this.workPayload === null)) {
+        this.workSyncState = persisted.syncState;
+        this.workQuarantineReason = persisted.quarantineReason;
+        this.workPayload = persisted.payload;
+        this.workTombstone = persisted.tombstone;
       } else {
-        this.additionalWorkRows.set(localId, next);
+        this.additionalWorkRows.set(localId, persisted);
       }
     }
     if (sql.includes("evidence_upload_attempt_v12 SET state='RETRYABLE'")
@@ -754,15 +1001,30 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       this.evidenceRetryAt = params[0];
     }
     if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) this.workStageState = 'APPLIED';
-    if (this.bootstrapCachePersistenceVisible && sql.includes('INSERT INTO runtime_bootstrap_cache')) {
-      this.bootstrapCacheFixture = {
-        bootstrap_json: params[3],
-        received_monotonic_ms: params[4],
-        cached_at: params[5],
-        quarantined_at: null,
-        account_access_mode: params[6],
-        account_access_revision: params[7],
-      };
+    if (sql.includes('INSERT INTO runtime_bootstrap_cache')) {
+      if (this.bootstrapCachePersistenceVisible) {
+        this.bootstrapCacheFixture = {
+          bootstrap_json: params[3],
+          received_monotonic_ms: params[4],
+          cached_at: params[5],
+          quarantined_at: null,
+          quarantine_reason: null,
+          account_access_mode: params[6],
+          account_access_revision: params[7],
+        };
+      }
+    }
+    if (sql.includes('INSERT INTO runtime_sync_checkpoint')) {
+      if (this.syncCheckpointPersistenceVisible) {
+        this.syncCheckpoint = {
+          company_id: params[0] as string,
+          principal_id: params[1] as string,
+          authz_version: params[2] as number,
+          facility_id: params[3] as string,
+          authorization_revision: params[4] as string,
+          last_successful_sync: params[5] as string,
+        };
+      }
     }
     return { changes: 1, lastInsertRowId: 0 };
   }
@@ -779,27 +1041,112 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       const source = this.correctionSource;
       return (source && source.op_id === params[0] ? source : null) as T | null;
     }
+    if (sql.includes('SELECT count(*) AS count FROM work_selection')) {
+      return { count: this.workSelection ? 1 : 0 } as T;
+    }
     if (sql.includes('FROM work_selection')) return this.workSelection as T | null;
-    if (sql.includes('FROM runtime_bootstrap_cache')) return this.bootstrapCacheFixture as T | null;
-    if (sql.includes('SELECT COUNT(*) AS active_leases FROM offline_lease')) {
+    if (sql.includes('FROM my_work_cursor')) {
+      const [companyId, principalId, authzVersion] = params as [string, string, number];
+      const count = this.workCursor
+        && this.workCursor.company_id === companyId
+        && this.workCursor.principal_id === principalId
+        && this.workCursor.authz_version === authzVersion
+        && this.workCursor.cursor !== null
+        ? 1
+        : 0;
+      return { count } as T;
+    }
+    if (sql.includes('FROM field_projection_cache')) {
+      const count = this.fieldProjectionCacheRows > 0 && this.fieldProjectionInvalidatedAt === null
+        ? this.fieldProjectionCacheRows
+        : 0;
+      return { count } as T;
+    }
+    if (sql.includes('FROM runtime_bootstrap_cache')) {
+      if (!this.bootstrapCacheFixture && this.bootstrapCachePersistenceVisible
+        && this.authorizationFixture && this.leaseFixtures.size > 0) {
+        // Fixtures that explicitly arm authorization and lease rows represent
+        // an existing durable graph; synthesize its cache row when the test
+        // omitted that companion field.  A real cache-write failure is kept
+        // distinct by bootstrapCachePersistenceVisible below.
+        const cachedBootstrap = this.leaseFixtures.has(facilityBId)
+          ? multiFacilityBootstrap
+          : bootstrap;
+        this.bootstrapCacheFixture = {
+          bootstrap_json: JSON.stringify(cachedBootstrap),
+          received_monotonic_ms: 900,
+          cached_at: '2026-08-27T09:00:00.000Z',
+          quarantined_at: null,
+          quarantine_reason: null,
+          account_access_mode: cachedBootstrap.accountAccess.mode,
+          account_access_revision: cachedBootstrap.accountAccessRevision,
+        };
+      }
+      const fixture = this.bootstrapCacheFixture;
+      if (!fixture) return null;
+      let principal: { companyId?: string; principalId?: string; authzVersion?: number } = {};
+      try {
+        principal = (JSON.parse(fixture.bootstrap_json) as { principal?: typeof principal }).principal ?? {};
+      } catch { /* Invalid body is returned for the loader's quarantine path. */ }
       return {
-        active_leases: this.authorizationFixture && !this.offlineLeaseQuarantined ? 1 : 0,
+        company_id: principal.companyId ?? '',
+        principal_id: principal.principalId ?? '',
+        authz_version: principal.authzVersion ?? 0,
+        ...fixture,
+      } as T;
+    }
+    if (sql.includes('FROM runtime_sync_checkpoint')) {
+      const [companyId, principalId, authzVersion, facilityId] = params as [
+        string, string, number, string,
+      ];
+      const checkpoint = this.syncCheckpoint;
+      if (!checkpoint
+        || checkpoint.company_id !== companyId
+        || checkpoint.principal_id !== principalId
+        || checkpoint.authz_version !== authzVersion
+        || checkpoint.facility_id !== facilityId) return null;
+      return checkpoint as T;
+    }
+    if (sql.includes('SELECT COUNT(*) AS active_leases FROM offline_lease')) {
+      const [companyId, principalId] = params as [string, string];
+      const activeRows = this.leaseRows().filter(([key, lease]) =>
+        lease.companyId === companyId && lease.principalId === principalId
+        && !this.leaseIsQuarantined(key)).length;
+      return {
+        active_leases: this.authorizationFixture
+          ? activeRows || (this.leaseFixtures.size === 0 && !this.offlineLeaseQuarantined ? 1 : 0)
+          : 0,
       } as T;
     }
     if (this.authorizationFixture && sql.includes('FROM authorization_snapshot')) {
       return {
+        company_id: this.authorizationPrincipal.companyId,
+        principal_id: this.authorizationPrincipal.principalId,
         authz_version: this.authorizationPrincipal.authzVersion,
+        role: this.authorizationPrincipal.role,
         snapshot_json: JSON.stringify(this.authorizationPrincipal),
-        trusted_issued_at: this.authorizationPrincipal.issuedAt,
-        received_monotonic_ms: 0,
+        trusted_issued_at: this.authorizationTrustedIssuedAt,
+        received_monotonic_ms: this.authorizationReceivedMonotonicMs,
         account_access_mode: this.authorizationMode,
         account_access_revision: this.authorizationRevision,
       } as T;
     }
     if (this.authorizationFixture && sql.includes('FROM offline_lease')) {
-      if (this.unavailableLeaseFacilities.has(params[2])) return null;
-      const requestedFacilityId = params.find((value) => this.leaseFixtures.has(value));
-      const lease = requestedFacilityId ? this.leaseFixtures.get(requestedFacilityId)! : this.leaseFixture;
+      const requestedFacilityId = params[2] as string;
+      const requestedDeviceId = params[3] as string;
+      if (this.unavailableLeaseFacilities.has(requestedFacilityId)) return null;
+      const selectedRow = this.activeLeaseRowForFacility(
+        params[0] as string,
+        params[1] as string,
+        requestedFacilityId,
+        requestedDeviceId,
+      );
+      const fallbackMatches = this.leaseFixture.companyId === params[0]
+        && this.leaseFixture.principalId === params[1]
+        && this.leaseFixture.facilityId === requestedFacilityId
+        && this.leaseFixture.deviceId === requestedDeviceId;
+      if (!selectedRow && !fallbackMatches) return null;
+      const [selectedKey, lease] = selectedRow ?? ['', this.leaseFixture];
       return {
         lease_id: lease.leaseId,
         company_id: lease.companyId,
@@ -810,8 +1157,11 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         issued_at: lease.issuedAt,
         expires_at: lease.expiresAt,
         lease_token: 'signed-lease',
-        account_access_revision: this.authorizationRevision,
-        quarantined_at: null,
+        account_access_revision: this.leaseAccountAccessRevisions.get(lease.leaseId)
+          ?? this.authorizationRevision,
+        quarantined_at: selectedKey && this.leaseIsQuarantined(selectedKey)
+          ? this.leaseQuarantineAt.get(selectedKey) ?? '2026-08-05T00:00:00.000Z'
+          : null,
         allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
       } as T;
     }
@@ -830,15 +1180,38 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         ? { state: this.evidenceRetryState, retry_at: this.evidenceRetryAt }
         : null) as T | null;
     }
+    if (sql.includes('SELECT count(*) AS count FROM work_item')) {
+      const [companyId, principalId, authzVersion] = params as [string, string, number];
+      const rows = [
+        ...(this.workPayload ? [{
+          payload: this.workPayload,
+          syncState: this.workSyncState ?? 'CACHED',
+          quarantineReason: this.workQuarantineReason,
+          tombstone: this.workTombstone,
+        }] : []),
+        ...this.additionalWorkRows.values(),
+      ];
+      const count = rows.filter((row) => {
+        if (row.tombstone || row.syncState === 'FROZEN') return false;
+        let payload: { companyId?: string; principalId?: string; authzVersion?: number; status?: string } = {};
+        try { payload = JSON.parse(row.payload) as typeof payload; } catch { return false; }
+        if (payload.companyId !== companyId || payload.principalId !== principalId
+          || payload.authzVersion !== authzVersion) return false;
+        return row.syncState !== 'QUARANTINED'
+          || (row.quarantineReason === 'WORK_TERMINAL'
+            && ['CONFLICT', 'REJECTED', 'QUARANTINED'].includes(payload.status ?? ''));
+      }).length;
+      return { count } as T;
+    }
     if (sql.includes('FROM work_item')) {
       const requestedLocalId = params[4] as string | undefined;
       const additional = requestedLocalId ? this.additionalWorkRows.get(requestedLocalId) : null;
-      if (additional) {
+      if (additional && !additional.tombstone) {
         return (sql.includes('SELECT local_id')
           ? { local_id: requestedLocalId }
           : { payload_json: additional.payload }) as T;
       }
-      if (this.workPayload) {
+      if (this.workPayload && !this.workTombstone) {
         let primaryLocalId: string | null = null;
         try { primaryLocalId = JSON.parse(this.workPayload).localId ?? null; } catch { /* corrupt fixture */ }
         if (!requestedLocalId || requestedLocalId === primaryLocalId) {
@@ -859,19 +1232,44 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }
     if (sql.includes('PRAGMA cipher_version')) return [{ cipher_version: '4.5.0' }] as T[];
     if (sql.includes('PRAGMA cipher_integrity_check')) return [{ integrity: 'ok' }] as T[];
+    if (sql.includes('FROM offline_lease')) {
+      const [companyId, principalId] = _params as [string, string];
+      return this.leaseRows()
+        .filter(([key, lease]) => lease.companyId === companyId
+          && lease.principalId === principalId
+          && !this.leaseIsQuarantined(key))
+        .sort(([, left], [, right]) => left.leaseId.localeCompare(right.leaseId))
+        .map(([key, lease]) => ({
+          lease_id: lease.leaseId,
+          company_id: lease.companyId,
+          principal_id: lease.principalId,
+          facility_id: lease.facilityId,
+          device_id: lease.deviceId,
+          authz_version: lease.authzVersion,
+          issued_at: lease.issuedAt,
+          expires_at: lease.expiresAt,
+          lease_token: 'signed-lease',
+          allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
+          quarantined_at: null,
+          account_access_revision: this.leaseAccountAccessRevisions.get(lease.leaseId)
+            ?? this.authorizationRevision,
+        })) as T[];
+    }
     if (!sql.includes('FROM work_item')) return [] as T[];
     const rows = [
       ...(this.workPayload ? [{
         payload: this.workPayload,
         syncState: this.workSyncState,
         quarantineReason: this.workQuarantineReason,
+        tombstone: this.workTombstone,
       }] : []),
       ...this.additionalWorkRows.values(),
     ];
     return rows.flatMap((row) => {
       const terminalEvidence = row.syncState === 'QUARANTINED'
         && row.quarantineReason === 'WORK_TERMINAL';
-      if (row.syncState === 'FROZEN' || row.syncState === 'QUARANTINED' && !terminalEvidence) return [];
+      if (row.tombstone || row.syncState === 'FROZEN'
+        || row.syncState === 'QUARANTINED' && !terminalEvidence) return [];
       try {
         const localId = (JSON.parse(row.payload) as { localId: string }).localId;
         return [{ local_id: localId, payload_json: row.payload }];
@@ -881,25 +1279,40 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }) as T[];
   }
   async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const transactionId = ++this.transactionCount;
     if (this.deferredTransaction) {
       const deferred = this.deferredTransaction;
       this.deferredTransaction = null;
       deferred.started();
       await deferred.release;
     }
+    const previousTransactionId = this.activeTransactionId;
+    this.activeTransactionId = transactionId;
     const snapshot = {
       authorizationFixture: this.authorizationFixture,
       authorizationPrincipal: { ...this.authorizationPrincipal },
       authorizationRevision: this.authorizationRevision,
       authorizationMode: this.authorizationMode,
+      authorizationReceivedMonotonicMs: this.authorizationReceivedMonotonicMs,
+      leaseFixture: { ...this.leaseFixture },
+      leaseFixtures: new Map([...this.leaseFixtures].map(([key, lease]) => [key, { ...lease }])),
+      leaseAccountAccessRevisions: new Map(this.leaseAccountAccessRevisions),
+      leaseQuarantineAt: new Map(this.leaseQuarantineAt),
       workPayload: this.workPayload,
       workSyncState: this.workSyncState,
       workQuarantineReason: this.workQuarantineReason,
+      workTombstone: this.workTombstone,
       additionalWorkRows: new Map([...this.additionalWorkRows].map(([key, row]) => [key, { ...row }])),
+      workCursor: this.workCursor && { ...this.workCursor },
+      fieldProjectionInvalidatedAt: this.fieldProjectionInvalidatedAt,
+      fieldProjectionInvalidationReason: this.fieldProjectionInvalidationReason,
+      fieldProjectionCacheRows: this.fieldProjectionCacheRows,
       evidenceRetryAt: this.evidenceRetryAt,
       evidenceRetryState: this.evidenceRetryState,
       workStageState: this.workStageState,
       bootstrapCacheFixture: this.bootstrapCacheFixture && { ...this.bootstrapCacheFixture },
+      syncCheckpointPersistenceVisible: this.syncCheckpointPersistenceVisible,
+      syncCheckpoint: this.syncCheckpoint && { ...this.syncCheckpoint },
       offlineLeaseQuarantined: this.offlineLeaseQuarantined,
       facilitySelection: this.facilitySelection && { ...this.facilitySelection },
       workSelection: this.workSelection && { ...this.workSelection },
@@ -909,9 +1322,56 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     } catch (error) {
       if (this.restoreTransactionSnapshotOnFailure) Object.assign(this, snapshot);
       throw error;
+    } finally {
+      this.activeTransactionId = previousTransactionId;
     }
   }
   async closeAsync() {}
+}
+
+/**
+ * Exercises the production bootstrap/lease SQL against SQLite itself.  The
+ * larger runtime matrix intentionally uses the deterministic evidence fake,
+ * but monotonic lease conflicts must also be covered by the real schema and
+ * trigger path so a fake cannot accidentally bless an impossible graph.
+ */
+class RealSqliteRuntimeDatabase implements SqlDatabase {
+  private readonly connection = new DatabaseSync(':memory:');
+
+  async execAsync(sql: string): Promise<void> {
+    this.connection.exec(sql);
+  }
+
+  async runAsync(sql: string, ...params: any[]): Promise<{ changes: number; lastInsertRowId: number }> {
+    const result = this.connection.prepare(sql).run(...params);
+    return {
+      changes: Number(result.changes),
+      lastInsertRowId: Number(result.lastInsertRowid),
+    };
+  }
+
+  async getFirstAsync<T>(sql: string, ...params: any[]): Promise<T | null> {
+    return (this.connection.prepare(sql).get(...params) ?? null) as T | null;
+  }
+
+  async getAllAsync<T>(sql: string, ...params: any[]): Promise<T[]> {
+    return this.connection.prepare(sql).all(...params) as T[];
+  }
+
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>): Promise<void> {
+    this.connection.exec('BEGIN IMMEDIATE');
+    try {
+      await task(this);
+      this.connection.exec('COMMIT');
+    } catch (error) {
+      this.connection.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async closeAsync(): Promise<void> {
+    this.connection.close();
+  }
 }
 
 function cloneJson<T>(value: T): T {
@@ -926,20 +1386,30 @@ function cloneRuntimeEvidenceDatabase(source: RuntimeEvidenceDatabase): RuntimeE
   const copy = new RuntimeEvidenceDatabase();
   copy.authorizationFixture = source.authorizationFixture;
   copy.authorizationPrincipal = cloneJson(source.authorizationPrincipal);
+  copy.authorizationTrustedIssuedAt = source.authorizationTrustedIssuedAt;
   copy.authorizationRevision = source.authorizationRevision;
   copy.authorizationMode = source.authorizationMode;
+  copy.authorizationReceivedMonotonicMs = source.authorizationReceivedMonotonicMs;
+  copy.authorizationPersistenceVisible = source.authorizationPersistenceVisible;
   copy.leaseFixture = cloneJson(source.leaseFixture);
   copy.leaseFixtures = new Map(
     [...source.leaseFixtures].map(([key, value]) => [key, cloneJson(value)]),
   );
+  copy.leaseAccountAccessRevisions = new Map(source.leaseAccountAccessRevisions);
+  copy.leaseQuarantineAt = new Map(source.leaseQuarantineAt);
   copy.facilitySelection = source.facilitySelection ? cloneJson(source.facilitySelection) : null;
   copy.workSelection = source.workSelection ? cloneJson(source.workSelection) : null;
   copy.workPayload = source.workPayload;
   copy.workSyncState = source.workSyncState;
   copy.workQuarantineReason = source.workQuarantineReason;
+  copy.workTombstone = source.workTombstone;
   copy.additionalWorkRows = new Map(
     [...source.additionalWorkRows].map(([key, value]) => [key, cloneJson(value)]),
   );
+  copy.workCursor = source.workCursor ? cloneJson(source.workCursor) : null;
+  copy.fieldProjectionInvalidatedAt = source.fieldProjectionInvalidatedAt;
+  copy.fieldProjectionInvalidationReason = source.fieldProjectionInvalidationReason;
+  copy.fieldProjectionCacheRows = source.fieldProjectionCacheRows;
   copy.evidenceRetryAt = source.evidenceRetryAt;
   copy.evidenceRetryState = source.evidenceRetryState;
   copy.syncReceipt = source.syncReceipt ? cloneJson(source.syncReceipt) : null;
@@ -952,6 +1422,8 @@ function cloneRuntimeEvidenceDatabase(source: RuntimeEvidenceDatabase): RuntimeE
     ? cloneJson(source.bootstrapCacheFixture)
     : null;
   copy.bootstrapCachePersistenceVisible = source.bootstrapCachePersistenceVisible;
+  copy.syncCheckpointPersistenceVisible = source.syncCheckpointPersistenceVisible;
+  copy.syncCheckpoint = source.syncCheckpoint ? cloneJson(source.syncCheckpoint) : null;
   copy.offlineLeaseQuarantined = source.offlineLeaseQuarantined;
   copy.restoreTransactionSnapshotOnFailure = source.restoreTransactionSnapshotOnFailure;
   return copy;
@@ -1132,6 +1604,24 @@ function armScopedLogoutRuntime(runtime: ProductionMobileRuntime) {
   return { clearQueryScope, database, lock, serverLogout };
 }
 
+function pendingAuthorityMarkerBytes(
+  vaultSlot = '10000000-0000-4000-8000-000000000001',
+): string {
+  return JSON.stringify({
+    version: 1,
+    nonce: '20000000-0000-4000-8000-000000000001',
+    vaultSlot,
+    companyId: ids.companyId,
+    principalId: ids.principalId,
+    authzVersion: bootstrap.principal.authzVersion,
+    authorizationRevision: bootstrap.authorizationRevision,
+    accountAccessRevision: bootstrap.accountAccessRevision,
+    role: bootstrap.principal.role,
+    assignedFacilityIds: [...bootstrap.principal.assignedFacilityIds].sort(),
+    authorityFingerprint: '1'.repeat(64),
+  });
+}
+
 function armEvidenceRuntime(
   runtime: ProductionMobileRuntime,
   database: RuntimeEvidenceDatabase,
@@ -1176,6 +1666,20 @@ function armEvidenceRuntime(
     },
     signer: { destroy: jest.fn() },
   });
+  // A durable work draft without its matching bootstrap graph is an
+  // intentionally incoherent fixture. Seed the prior graph before an
+  // authority refresh so revision retirement can distinguish an equivalent
+  // refresh from a new wire partition.
+  if (database.workPayload !== null && database.bootstrapCacheFixture === null) {
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 0,
+      cached_at: '2026-08-05T00:00:00.000Z',
+      quarantined_at: null,
+      account_access_mode: fullAccess.mode,
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+  }
   database.workSelection = {
     company_id: draft.companyId,
     principal_id: draft.principalId,
@@ -1322,12 +1826,25 @@ function armFacilitySwitchRuntime(input: {
   queryCleaner?: () => Promise<void>;
   refreshLease?: jest.Mock;
   secrets?: Map<string, string>;
+  secretStore?: RuntimeTestSecretStore;
+  credentialStoreProcessScope?: object;
+  vaultId?: string;
 } = {}) {
   const database = input.database ?? new RuntimeEvidenceDatabase();
   database.authorizationFixture = true;
   database.authorizationPrincipal = multiFacilityBootstrap.principal;
   database.leaseFixtures.set(ids.facilityId, bootstrap.leases[0]!.lease);
   database.leaseFixtures.set(facilityBId, facilityBLease);
+  if (!database.bootstrapCacheFixture) {
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(multiFacilityBootstrap),
+      received_monotonic_ms: 900,
+      cached_at: '2026-08-27T09:00:00.000Z',
+      quarantined_at: null,
+      account_access_mode: multiFacilityBootstrap.accountAccess.mode,
+      account_access_revision: multiFacilityBootstrap.accountAccessRevision,
+    };
+  }
   database.facilitySelection = {
     company_id: ids.companyId,
     principal_id: ids.principalId,
@@ -1336,20 +1853,25 @@ function armFacilitySwitchRuntime(input: {
     revision: 1,
     updated_at: '2026-08-27T09:00:00.000Z',
   };
-  const vaultId = '10000000-0000-4000-8000-000000000001';
-  const runtimeDependencies = dependencies({
-    secrets: new Map([
-      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
-      ['neryth.active-vault-slot.v1', JSON.stringify({
-        version: 2, slot: vaultId, slots: [vaultId], offlineDeny: null,
-      })],
-      ...(input.secrets ? [...input.secrets.entries()] : []),
-    ]),
-  }).dependencies;
-  const authoritativeMe = jest.fn<Promise<MobileMeV2Response>, []>(async () => me);
-  const authoritativeBootstrap = jest.fn<Promise<MobileBootstrapV2Response>, []>(async () => bootstrap);
+  const vaultId = input.vaultId ?? '10000000-0000-4000-8000-000000000001';
+  const runtimeDependencies = (input.secretStore
+    ? dependencies({ secretStore: input.secretStore })
+    : dependencies({
+      secrets: new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: vaultId, slots: [vaultId], offlineDeny: null,
+        })],
+        ...(input.secrets ? [...input.secrets.entries()] : []),
+      ]),
+    })).dependencies;
+  const authoritativeMe = jest.fn<Promise<MobileMeV2Response>, []>(async () => multiFacilityBootstrap);
+  const authoritativeBootstrap = jest.fn<Promise<MobileBootstrapV2Response>, []>(async () => multiFacilityBootstrap);
   const runtime = new ProductionMobileRuntime({
     ...runtimeDependencies,
+    ...(input.credentialStoreProcessScope
+      ? { credentialStoreProcessScope: input.credentialStoreProcessScope }
+      : {}),
     wallNow: () => Date.parse('2026-08-05T00:00:00.000Z'),
     monotonicNow: () => 1_000,
     createApi: () => ({
@@ -1361,7 +1883,7 @@ function armFacilitySwitchRuntime(input: {
       }),
       logout: async () => undefined,
     }) as never,
-  });
+  } as never);
   const vault = {
     database,
     databaseName: 'neryth-facility-switch.db',
@@ -1483,7 +2005,294 @@ async function stopOnlineTestRuntime(
   await flight?.catch(() => undefined);
 }
 
+async function armRealSqliteDisabledUnlockRuntime() {
+  const database = new RealSqliteRuntimeDatabase();
+  await migrateVault(database);
+  await persistBootstrapCache({
+    database,
+    bootstrap: multiFacilityBootstrap,
+    receivedMonotonicMs: 900,
+  });
+  const slot = '10000000-0000-4000-8000-000000000001';
+  const secrets = new Map([
+    [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+    [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+    ['neryth.active-vault-slot.v1', JSON.stringify({
+      version: 2, slot, slots: [slot], offlineDeny: null,
+    })],
+  ]);
+  const fixture = dependencies({ secrets });
+  const disabledMe = {
+    ...multiFacilityBootstrap,
+    killSwitches: { ...multiFacilityBootstrap.killSwitches, mobileAccessDisabled: true },
+  } as unknown as MobileMeV2Response;
+  const disabledBootstrap = {
+    ...multiFacilityBootstrap,
+    killSwitches: { ...multiFacilityBootstrap.killSwitches, mobileAccessDisabled: true },
+  } as unknown as MobileBootstrapV2Response;
+  const authoritativeMe = jest.fn(async () => disabledMe);
+  const authoritativeBootstrap = jest.fn(async () => disabledBootstrap);
+  const api = {
+    me: authoritativeMe,
+    bootstrap: authoritativeBootstrap,
+    logout: jest.fn(async () => undefined),
+  };
+  const runtime = new ProductionMobileRuntime({
+    ...fixture.dependencies,
+    createApi: () => api as never,
+  });
+  const vault = {
+    database,
+    databaseName: 'neryth-real-sqlite-disabled.db',
+    vaultId: slot,
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  };
+  fixture.dependencies.openVault.mockResolvedValue(vault);
+  const session = {
+    currentState: () => 'AUTHENTICATED' as const,
+    currentAccessToken: () => 'access-token',
+    currentAccountAccess: () => fullAccess,
+    currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+  };
+  Object.assign(runtime as unknown as Record<string, unknown>, {
+    snapshot: readySnapshot(runtime, {
+      phase: 'LOCKED',
+      online: true,
+      principal: multiFacilityBootstrap.principal,
+      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      facilitySelection: {
+        status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 1,
+      },
+      writeAuthority: 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+    }),
+    vault: null,
+    bootstrap: multiFacilityBootstrap,
+    session,
+    api,
+    loginDeviceId: ids.deviceId,
+    authorityBootstrapRefreshRequired: true,
+  });
+  return {
+    database,
+    fixture,
+    runtime,
+    vault,
+    secrets,
+    authoritativeMe,
+    authoritativeBootstrap,
+  };
+}
+
 describe('production mobile runtime cold start', () => {
+  it('quarantines the old real-SQL graph and publishes ACCESS_DISABLED without reinserting a disabled lease', async () => {
+    const armed = await armRealSqliteDisabledUnlockRuntime();
+    const configure = jest.spyOn(
+      armed.runtime as unknown as { configureUnlockedRuntime: (...args: any[]) => Promise<boolean> },
+      'configureUnlockedRuntime',
+    );
+
+    try {
+      let unlockError: unknown = null;
+      try { await armed.runtime.unlock(); } catch (error) { unlockError = error; }
+      if (unlockError) throw unlockError;
+
+      expect(configure).toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ACCESS_DISABLED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'MOBILE_ACCESS_DISABLED',
+      });
+      const cache = await armed.database.getFirstAsync<{
+        quarantined_at: string | null;
+        quarantine_reason: string | null;
+      }>(
+        `SELECT quarantined_at,quarantine_reason FROM runtime_bootstrap_cache
+         WHERE company_id=? AND principal_id=?`,
+        ids.companyId,
+        ids.principalId,
+      );
+      expect(cache).toMatchObject({
+        quarantined_at: expect.any(String),
+        quarantine_reason: 'MOBILE_ACCESS_DISABLED',
+      });
+      const lease = await armed.database.getFirstAsync<{ quarantined_at: string | null }>(
+        `SELECT quarantined_at FROM offline_lease
+         WHERE lease_id=?`,
+        ids.leaseId,
+      );
+      expect(lease?.quarantined_at).toEqual(expect.any(String));
+      expect(armed.authoritativeMe).toHaveBeenCalledTimes(1);
+      expect(armed.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    } finally {
+      configure.mockRestore();
+      await armed.database.closeAsync();
+    }
+  });
+
+  it('leaves a central no-vault pending-authority marker before bootstrap failure blocks relaunch', async () => {
+    const armed = await armRealSqliteDisabledUnlockRuntime();
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    let markBootstrapStarted!: () => void;
+    let releaseBootstrap!: () => void;
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    const bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
+    armed.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markBootstrapStarted();
+      await bootstrapGate;
+      throw new MobileTransportError();
+    });
+
+    try {
+      const unlock = armed.runtime.unlock().then(
+        () => ({ error: null as unknown }),
+        (error: unknown) => ({ error }),
+      );
+      await bootstrapStarted;
+      expect(armed.secrets.get(pendingAuthorityKey)).toEqual(expect.any(String));
+      releaseBootstrap();
+      const unlockOutcome = await unlock;
+      expect(unlockOutcome.error).toEqual(expect.objectContaining({
+        message: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      }));
+
+      const replacementSecrets = freshProcessSecretStore(armed.secrets).store;
+      const replacement = new ProductionMobileRuntime({
+        ...armed.fixture.dependencies,
+        secretStore: replacementSecrets,
+        createApi: () => ({
+          me: armed.authoritativeMe,
+          bootstrap: armed.authoritativeBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      replacement.setOnline(false);
+      await replacement.start();
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE',
+        principal: null,
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      });
+      await expect(replacement.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      expect(armed.fixture.dependencies.openVault).not.toHaveBeenCalled();
+      const cache = await armed.database.getFirstAsync<{ quarantined_at: string | null }>(
+        `SELECT quarantined_at FROM runtime_bootstrap_cache WHERE company_id=? AND principal_id=?`,
+        ids.companyId,
+        ids.principalId,
+      );
+      expect(cache?.quarantined_at).toBeNull();
+    } finally {
+      releaseBootstrap();
+      await armed.database.closeAsync();
+    }
+  });
+
+  it('maps an exact /me MOBILE_ACCESS_DISABLED 403 to terminal access denial over real SQLite', async () => {
+    const armed = await armRealSqliteDisabledUnlockRuntime();
+    armed.authoritativeMe.mockRejectedValueOnce(
+      new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'private disabled detail', null),
+    );
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      vault: armed.vault,
+      authorityBootstrapRefreshRequired: false,
+      evidencePlaintextCleanupConfirmed: true,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 1,
+        },
+      }),
+    });
+
+    try {
+      await expect(armed.runtime.resumeOnline()).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ACCESS_DISABLED',
+        onlineSyncState: 'BLOCKED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        errorCode: 'MOBILE_ACCESS_DISABLED',
+      });
+      expect(armed.authoritativeBootstrap).not.toHaveBeenCalled();
+      const cache = await armed.database.getFirstAsync<{ quarantined_at: string | null; quarantine_reason: string | null }>(
+        `SELECT quarantined_at,quarantine_reason FROM runtime_bootstrap_cache
+         WHERE company_id=? AND principal_id=?`,
+        ids.companyId,
+        ids.principalId,
+      );
+      expect(cache).toMatchObject({
+        quarantined_at: expect.any(String),
+        quarantine_reason: 'MOBILE_ACCESS_DISABLED',
+      });
+      const lease = await armed.database.getFirstAsync<{ quarantined_at: string | null }>(
+        `SELECT quarantined_at FROM offline_lease WHERE lease_id=?`,
+        ids.leaseId,
+      );
+      expect(lease?.quarantined_at).toEqual(expect.any(String));
+    } finally {
+      await armed.database.closeAsync();
+    }
+  });
+
+  it('maps an exact /bootstrap MOBILE_ACCESS_DISABLED 403 without writing a disabled candidate lease', async () => {
+    const armed = await armRealSqliteDisabledUnlockRuntime();
+    armed.authoritativeMe.mockResolvedValueOnce(multiFacilityBootstrap as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockRejectedValueOnce(
+      new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'private disabled detail', null),
+    );
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      vault: armed.vault,
+      authorityBootstrapRefreshRequired: false,
+      evidencePlaintextCleanupConfirmed: true,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 1,
+        },
+      }),
+    });
+
+    try {
+      await expect(armed.runtime.resumeOnline()).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'ACCESS_DISABLED',
+        onlineSyncState: 'BLOCKED',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        errorCode: 'MOBILE_ACCESS_DISABLED',
+      });
+      const cache = await armed.database.getFirstAsync<{ quarantined_at: string | null; quarantine_reason: string | null }>(
+        `SELECT quarantined_at,quarantine_reason FROM runtime_bootstrap_cache
+         WHERE company_id=? AND principal_id=?`,
+        ids.companyId,
+        ids.principalId,
+      );
+      expect(cache).toMatchObject({
+        quarantined_at: expect.any(String),
+        quarantine_reason: 'MOBILE_ACCESS_DISABLED',
+      });
+    } finally {
+      await armed.database.closeAsync();
+    }
+  });
+
   it('forwards the disposable camera fixture through the production factory', () => {
     const captureCameraFixture = jest.fn<CameraCapturedPicture, []>(() => ({
       uri: 'file:///fixture.jpg',
@@ -2621,7 +3430,13 @@ describe('production mobile runtime cold start', () => {
   it('fences writes synchronously and withholds read-only authority until durable quarantine commits', async () => {
     const database = new RuntimeEvidenceDatabase();
     const gate = database.deferNextTransaction();
-    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]) }).dependencies);
     const readOnlyMe = { ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2 };
     const readOnlyBootstrap = {
       ...readOnlyMe,
@@ -2636,7 +3451,7 @@ describe('production mobile runtime cold start', () => {
     };
     const signer = { destroy: jest.fn() };
     const vault = {
-      database, databaseName: 'neryth-test.db', vaultId: 'vault',
+      database, databaseName: 'neryth-test.db', vaultId: slot,
       scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
     };
     Object.assign(runtime as unknown as Record<string, unknown>, {
@@ -2674,6 +3489,79 @@ describe('production mobile runtime cold start', () => {
     });
   });
 
+  it('rejects a false-success session authority fence before authoritative API dispatch', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(bootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.authorizationMode = 'FULL';
+    database.authorizationPersistenceVisible = false;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: '2026-08-27T09:00:00.000Z',
+      quarantined_at: null,
+      quarantine_reason: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+    const fixture = dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]) });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    let notify: () => void = () => undefined;
+    const session = {
+      currentState: () => 'AUTHENTICATED',
+      currentAccountAccess: () => readOnlyAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R2,
+      subscribeAuthority: (listener: () => void) => { notify = listener; return () => undefined; },
+    };
+    const meRequest = jest.fn(async () => ({
+      ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
+    }));
+    const bootstrapRequest = jest.fn(async () => ({
+      ...bootstrap, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2, leases: [],
+    }));
+    const vault = {
+      database,
+      databaseName: 'neryth-session-fence-readback.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: bootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      }),
+      vault,
+      bootstrap,
+      session,
+      api: { me: meRequest, bootstrap: bootstrapRequest },
+      signer: { destroy: jest.fn() },
+      syncEngine: { drainReady: jest.fn() },
+    });
+    (runtime as unknown as { bindAuthoritySession(value: unknown): void }).bindAuthoritySession(session);
+
+    notify();
+    await settleAuthorityFlights(runtime);
+
+    expect(meRequest).not.toHaveBeenCalled();
+    expect(bootstrapRequest).not.toHaveBeenCalled();
+    expect(database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION',
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+      errorCode: 'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+    });
+  });
+
   it('keeps FULL R1 writes frozen until a coherent FULL R2 graph is durable', async () => {
     const database = new RuntimeEvidenceDatabase();
     database.authorizationFixture = true;
@@ -2683,7 +3571,13 @@ describe('production mobile runtime cold start', () => {
       leaseId: '00000000-0000-4000-8000-000000000077',
     };
     const gate = database.deferNextTransaction();
-    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]) }).dependencies);
     const fullMeR2 = { ...me, accountAccessRevision: ACCOUNT_REVISION_R2 };
     const fullBootstrapR2 = {
       ...fullMeR2,
@@ -2704,7 +3598,7 @@ describe('production mobile runtime cold start', () => {
     const nextSigner = { destroy: jest.fn() };
     const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(nextSigner as never);
     const vault = {
-      database, databaseName: 'neryth-test.db', vaultId: 'vault',
+      database, databaseName: 'neryth-test.db', vaultId: slot,
       scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
     };
     Object.assign(runtime as unknown as Record<string, unknown>, {
@@ -2789,7 +3683,15 @@ describe('production mobile runtime cold start', () => {
     database.workPayload = JSON.stringify(draft);
     database.workSyncState = 'PENDING_EVIDENCE';
     const runtime = new ProductionMobileRuntime({
-      ...dependencies({}).dependencies,
+      ...dependencies({ secrets: new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2,
+          slot: '10000000-0000-4000-8000-000000000001',
+          slots: ['10000000-0000-4000-8000-000000000001'],
+          offlineDeny: null,
+        })],
+      ]) }).dependencies,
       createAttachmentTransport: () => ({}) as never,
     });
     armEvidenceRuntime(runtime, database, draft);
@@ -3326,10 +4228,292 @@ describe('production mobile runtime cold start', () => {
       activeFacility: null,
       facilitySelection: { status: 'UNAVAILABLE', selectedFacilityId: null },
     });
-    expect(fixture.writes).toEqual([{ key: ACTIVE_REFRESH_TOKEN_KEY, value: 'refresh-rotated' }]);
+    expect(fixture.writes).toEqual([
+      { key: ACTIVE_REFRESH_TOKEN_KEY, value: 'refresh-rotated' },
+      { key: 'neryth.pending-authority.v1', value: expect.any(String) },
+    ]);
+    expect(JSON.parse(fixture.writes[1]!.value)).toMatchObject({
+      version: 1,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: me.principal.authzVersion,
+      authorizationRevision: me.authorizationRevision,
+    });
     expect(JSON.stringify(fixture.writes)).not.toContain('access-rotated');
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
+
+  it('durably blocks offline relaunch after a cold-start authority candidate publish', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    secrets.set(signingKeyName, '01'.repeat(32));
+    secrets.set(signingMarkerName, 'neryth-signing-v1');
+    const database = new RuntimeEvidenceDatabase();
+    const oldDraft = {
+      ...pendingEvidenceDraft(),
+      title: 'F-old cold-start title',
+      assetName: 'F-old cold-start asset',
+      status: 'LOCAL_DRAFT' as const,
+    };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(me.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+    database.leaseFixtures = new Map([[ids.facilityId, cloneJson(bootstrap.leases[0]!.lease)]]);
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'LOCAL_DRAFT';
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: oldDraft.updatedAt,
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+    const candidatePrincipal = {
+      ...me.principal,
+      authzVersion: me.principal.authzVersion + 1,
+    };
+    const candidateFacility = {
+      ...me.facilities[0]!,
+      manifest: { ...me.facilities[0]!.manifest, authzVersion: candidatePrincipal.authzVersion },
+    };
+    const candidateBootstrap = {
+      ...bootstrap,
+      principal: candidatePrincipal,
+      facilities: [candidateFacility],
+      leases: [{
+        ...bootstrap.leases[0]!,
+        lease: {
+          ...bootstrap.leases[0]!.lease,
+          leaseId: '00000000-0000-4000-8000-000000000009',
+          authzVersion: candidatePrincipal.authzVersion,
+        },
+        authorizationRevision: 'fingerprint-v2',
+      }],
+      authorizationRevision: 'fingerprint-v2',
+    } as unknown as MobileBootstrapV2Response;
+    const candidateMe = {
+      ...me,
+      principal: candidatePrincipal,
+      facilities: [candidateFacility],
+      authorizationRevision: 'fingerprint-v2',
+    } as unknown as MobileMeV2Response;
+    const fixture = dependencies({ secrets });
+    const gateway = realSessionAuthGateway({ me: candidateMe, bootstrap: candidateBootstrap });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: gateway,
+      createApi: () => ({
+        me: async () => candidateMe,
+        bootstrap: async () => candidateBootstrap,
+        logout: async () => undefined,
+      }) as never,
+    });
+    await runtime.start();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      principal: { companyId: ids.companyId, principalId: ids.principalId, authzVersion: candidatePrincipal.authzVersion },
+      activeFacility: null,
+      workItems: [],
+      cachedWork: null,
+      draft: null,
+      assignedProjectionState: 'UNAVAILABLE',
+      writeAuthority: 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+    });
+    expect(secrets.get(pendingAuthorityKey)).toEqual(expect.any(String));
+    expect(JSON.parse(secrets.get(pendingAuthorityKey)!)).toMatchObject({
+      version: 1,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: candidatePrincipal.authzVersion,
+      authorizationRevision: 'fingerprint-v2',
+    });
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+
+    const replacementSecrets = freshProcessSecretStore(secrets).store;
+    const replacement = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      secretStore: replacementSecrets,
+      authGateway: gateway,
+      createApi: () => ({
+        me: async () => candidateMe,
+        bootstrap: async () => candidateBootstrap,
+        logout: async () => undefined,
+      }) as never,
+    });
+    replacement.setOnline(false);
+    await replacement.start();
+    expect(replacement.getSnapshot()).toMatchObject({
+      phase: 'LOCKED_OFFLINE',
+      principal: null,
+      activeFacility: null,
+      workItems: [],
+      cachedWork: null,
+      draft: null,
+      assignedProjectionState: 'UNAVAILABLE',
+      writeAuthority: 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+    });
+    await expect(replacement.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+    expect(database.bootstrapCacheFixture?.quarantined_at).toBeNull();
+
+    const vault = {
+      database,
+      databaseName: 'neryth-cold-start.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    fixture.dependencies.openVault.mockResolvedValue(vault);
+    await expect(runtime.unlock()).resolves.toBe(vault);
+    expect(secrets.get(pendingAuthorityKey)).toBeUndefined();
+  });
+
+  it.each(['offline', 'background'] as const)(
+    'leaves a cold-start authority marker before bootstrap failure and blocks old-slot relaunch (%s)',
+    async (lifecycleDrop) => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const database = new RuntimeEvidenceDatabase();
+    const oldDraft = {
+      ...pendingEvidenceDraft(),
+      title: 'F-old rejected bootstrap title',
+      assetName: 'F-old rejected bootstrap asset',
+      status: 'LOCAL_DRAFT' as const,
+    };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(me.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+    database.leaseFixtures = new Map([[ids.facilityId, cloneJson(bootstrap.leases[0]!.lease)]]);
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'LOCAL_DRAFT';
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: oldDraft.updatedAt,
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+    const candidatePrincipal = {
+      ...me.principal,
+      authzVersion: me.principal.authzVersion + 1,
+    };
+    const candidateFacility = {
+      ...me.facilities[0]!,
+      manifest: { ...me.facilities[0]!.manifest, authzVersion: candidatePrincipal.authzVersion },
+    };
+    const candidateMe = {
+      ...me,
+      principal: candidatePrincipal,
+      facilities: [candidateFacility],
+      authorizationRevision: 'fingerprint-v2',
+    } as unknown as MobileMeV2Response;
+    let markBootstrapStarted!: () => void;
+    let rejectBootstrap!: (reason?: unknown) => void;
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    const bootstrapGate = new Promise<MobileBootstrapV2Response>((_resolve, reject) => {
+      rejectBootstrap = reject;
+    });
+    const fixture = dependencies({ secrets });
+    const oldVault = {
+      database,
+      databaseName: 'neryth-cold-rejected-bootstrap.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    fixture.dependencies.openVault.mockResolvedValue(oldVault);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: async () => candidateMe,
+        bootstrap: async () => {
+          markBootstrapStarted();
+          return bootstrapGate;
+        },
+        logout: async () => undefined,
+      }) as never,
+    });
+
+    const start = runtime.start();
+    await bootstrapStarted;
+    const markerBeforeFailure = secrets.get(pendingAuthorityKey);
+    if (lifecycleDrop === 'offline') runtime.setOnline(false);
+    else runtime.setForeground(false);
+    rejectBootstrap(new MobileTransportError());
+    if (lifecycleDrop === 'offline') await start;
+
+    // The receipt must precede bootstrap dispatch; otherwise a process death
+    // in this window leaves the old encrypted slot eligible for offline open.
+    expect(markerBeforeFailure).toEqual(expect.any(String));
+    expect(JSON.parse(markerBeforeFailure!)).toMatchObject({
+      version: 1,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: candidatePrincipal.authzVersion,
+      authorizationRevision: 'fingerprint-v2',
+    });
+
+    const replacementSecrets = freshProcessSecretStore(secrets).store;
+    const replacement = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      secretStore: replacementSecrets,
+      createApi: () => ({
+        me: async () => candidateMe,
+        bootstrap: async () => candidateMe as unknown as MobileBootstrapV2Response,
+        logout: async () => undefined,
+      }) as never,
+    });
+    replacement.setOnline(false);
+    await replacement.start();
+    expect(replacement.getSnapshot()).toMatchObject({
+      phase: 'LOCKED_OFFLINE',
+      principal: null,
+      activeFacility: null,
+      workItems: [],
+      cachedWork: null,
+      draft: null,
+      assignedProjectionState: 'UNAVAILABLE',
+      writeAuthority: 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(replacement.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    consoleError.mockRestore();
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+    expect(database.bootstrapCacheFixture?.quarantined_at).toBeNull();
+    if (lifecycleDrop === 'background') {
+      runtime.setForeground(true);
+      await start;
+    }
+    },
+  );
 
   it('atomically denies retained offline vaults after an explicit rejection and survives restart ambiguity', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
@@ -3613,6 +4797,9 @@ describe('production mobile runtime cold start', () => {
     const unlock = runtime.unlock();
     await persistenceRead.started;
     persistenceRead.release();
+    const candidatePersistenceRead = database.deferNextGetFirst(/FROM authorization_snapshot/);
+    await candidatePersistenceRead.started;
+    candidatePersistenceRead.release();
     const configureRead = database.deferNextGetFirst(/FROM authorization_snapshot/);
     await configureRead.started;
     expect((runtime as unknown as { vault: unknown }).vault).not.toBeNull();
@@ -3723,10 +4910,6 @@ describe('production mobile runtime cold start', () => {
     let releaseResume!: () => void;
     const resumeStarted = new Promise<void>((resolve) => { markResumeStarted = resolve; });
     const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve; });
-    let markFreshResumeStarted!: () => void;
-    let releaseFreshResume!: () => void;
-    const freshResumeStarted = new Promise<void>((resolve) => { markFreshResumeStarted = resolve; });
-    const freshResumeGate = new Promise<void>((resolve) => { releaseFreshResume = resolve; });
     const backgroundMe = {
       ...me,
       principal: { ...me.principal, principalId: '00000000-0000-0000-0000-000000000299' },
@@ -3741,10 +4924,6 @@ describe('production mobile runtime cold start', () => {
         markResumeStarted();
         await resumeGate;
         return backgroundMe;
-      }
-      if (meCalls === 3) {
-        markFreshResumeStarted();
-        await freshResumeGate;
       }
       return me;
     });
@@ -3762,6 +4941,21 @@ describe('production mobile runtime cold start', () => {
     await runtime.start();
 
     const database = new RuntimeEvidenceDatabase();
+    const oldDraft = { ...pendingEvidenceDraft(), status: 'CACHED' as const };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(bootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: oldDraft.updatedAt,
+      quarantined_at: null,
+      account_access_mode: bootstrap.accountAccess.mode,
+      account_access_revision: bootstrap.accountAccessRevision,
+    };
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'CACHED';
     Object.assign(runtime as unknown as Record<string, unknown>, {
       vault: {
         database,
@@ -3774,22 +4968,30 @@ describe('production mobile runtime cold start', () => {
     const staleResume = runtime.resumeOnline();
     await resumeStarted;
     runtime.setForeground(false);
-    runtime.setForeground(true);
-    const foregroundResume = runtime.resumeOnline();
     releaseResume();
-    await freshResumeStarted;
     await staleResume;
 
-    expect(apiMe).toHaveBeenCalledTimes(3);
+    expect(apiMe).toHaveBeenCalledTimes(2);
+    // The verified B response fences A across the lifecycle drop; a fresh
+    // bootstrap retry is not allowed to resurrect the old authority.
     expect(apiBootstrap).toHaveBeenCalledTimes(1);
-    expect(runtime.getSnapshot().principal?.principalId).toBe(ids.principalId);
-
-    releaseFreshResume();
-    await foregroundResume;
-
-    expect(apiMe).toHaveBeenCalledTimes(3);
-    expect(apiBootstrap).toHaveBeenCalledTimes(2);
-    expect(runtime.getSnapshot().principal?.principalId).toBe(ids.principalId);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION',
+      activeFacility: null,
+      workItems: [],
+      cachedWork: null,
+      draft: null,
+      assignedProjectionState: 'UNAVAILABLE',
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+      errorCode: 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+    });
+    expect(database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+    expect(database.leaseQuarantineAt.size).toBe(1);
+    // Cached work remains encrypted and recoverable, but the cache/lease
+    // barriers make it unreachable to an offline replacement runtime.
+    expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+    expect(database.workSyncState).toBe('CACHED');
   });
 
   it('rejects a stale unlock after its final online hydration await without republishing the old principal', async () => {
@@ -3989,7 +5191,8 @@ describe('production mobile runtime cold start', () => {
     const observedPhases: string[] = [];
     const unsubscribe = runtime.subscribe(() => { observedPhases.push(runtime.getSnapshot().phase); });
 
-    await expect(runtime.unlock()).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    const firstUnlock = runtime.unlock();
+    await expect(firstUnlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
     expect(authorityGate).not.toBeNull();
     await authorityGate!.started;
     expect(lockFirst).toHaveBeenCalledTimes(1);
@@ -4001,6 +5204,8 @@ describe('production mobile runtime cold start', () => {
       writeAuthority,
       errorCode: 'MOBILE_VAULT_UNLOCK_FAILED',
     });
+    expect((runtime as unknown as { authorityBootstrapRefreshRequired: boolean })
+      .authorityBootstrapRefreshRequired).toBe(accountAccess.mode === 'READ_ONLY');
     expect(observedPhases).not.toContain('READY');
 
     if (disconnectBeforeRetry) runtime.setOnline(false);
@@ -4027,6 +5232,8 @@ describe('production mobile runtime cold start', () => {
     } else {
       await expect(secondUnlock).resolves.toMatchObject({ databaseName: 'neryth-refresh-second.db' });
     }
+    expect((runtime as unknown as { authorityBootstrapRefreshRequired: boolean })
+      .authorityBootstrapRefreshRequired).toBe(false);
     expect(lockSecond).not.toHaveBeenCalled();
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'READY', accountAccess, accountAccessRevision: revision,
@@ -4465,6 +5672,125 @@ describe('production mobile runtime cold start', () => {
     expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
     expect(await loadActiveVaultSlot(secretStore)).toMatchObject({ slot: null });
     expect(JSON.stringify(runtime.getSnapshot())).not.toMatch(/PRIVATE_MARKER_FAILURE|PRIVATE_REMOVE_FAILURE/);
+  });
+
+  it('removes an orphaned pending-authority marker before completing local logout', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    const owner = await (runtime as unknown as {
+      ensurePendingAuthoritativeAuthorityMarker(scope: {
+        vaultSlot: string;
+        companyId: string;
+        principalId: string;
+        authzVersion: number;
+        authorizationRevision: string;
+        accountAccessRevision: string;
+        role: typeof bootstrap.principal.role;
+        assignedFacilityIds: readonly string[];
+        authorityFingerprint: string;
+      }): Promise<unknown>;
+    }).ensurePendingAuthoritativeAuthorityMarker({
+      vaultSlot: slot,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: bootstrap.principal.authzVersion,
+      authorizationRevision: bootstrap.authorizationRevision,
+      accountAccessRevision: bootstrap.accountAccessRevision,
+      role: bootstrap.principal.role,
+      assignedFacilityIds: [...bootstrap.principal.assignedFacilityIds].sort(),
+      authorityFingerprint: '1'.repeat(64),
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      pendingAuthoritativeAuthorityOwner: owner,
+    });
+    armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect((await loadActiveVaultSlot(fixture.dependencies.secretStore))?.slot).toBeNull();
+    expect(secrets.has(pendingAuthorityKey)).toBe(false);
+  });
+
+  it('keeps logout recovery owned until pending-authority removal has exact null readback', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, pendingAuthorityMarkerBytes(slot)],
+    ]);
+    let blockPendingMarkerRemoval = true;
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => secrets.get(key) ?? null,
+      set: async (key, value) => { secrets.set(key, value); },
+      remove: async (key) => {
+        if (blockPendingMarkerRemoval && key === pendingAuthorityKey) return;
+        secrets.delete(key);
+      },
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({ secretStore }).dependencies);
+    armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot().phase).not.toBe('SIGNED_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(secrets.has(pendingAuthorityKey)).toBe(true);
+
+    blockPendingMarkerRemoval = false;
+    await runtime.retryLogoutRecovery();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(secrets.has(pendingAuthorityKey)).toBe(false);
+  });
+
+  it('recovers when pending-authority removal commits before its first readback fails', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, pendingAuthorityMarkerBytes(slot)],
+    ]);
+    let failFirstAbsentMarkerReadback = true;
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => {
+        if (key === pendingAuthorityKey && !secrets.has(key) && failFirstAbsentMarkerReadback) {
+          failFirstAbsentMarkerReadback = false;
+          throw new Error('PRIVATE_POST_REMOVE_READBACK_FAILURE');
+        }
+        return secrets.get(key) ?? null;
+      },
+      set: async (key, value) => { secrets.set(key, value); },
+      remove: async (key) => { secrets.delete(key); },
+    };
+    const runtime = new ProductionMobileRuntime(dependencies({ secretStore }).dependencies);
+    armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot().phase).not.toBe('SIGNED_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(secrets.has(pendingAuthorityKey)).toBe(false);
+
+    await runtime.retryLogoutRecovery();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_POST_REMOVE_READBACK_FAILURE');
   });
 
   it('checks an independent durable logout intent before any credential read after every SecureStore barrier rejects', async () => {
@@ -6089,7 +7415,11 @@ describe('production mobile runtime cold start', () => {
     const runtime = new ProductionMobileRuntime(fixture.dependencies);
     await runtime.start();
     runtime.setOnline(false);
-    await runtime.unlock();
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+
+    runtime.setOnline(true);
+    await expect(runtime.unlock()).resolves.toBeDefined();
     expect(fixture.dependencies.openVault.mock.calls.map(([input]) => input.slot)).toEqual([slotB, slotA]);
     expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toEqual({
       version: 2,
@@ -6097,6 +7427,13 @@ describe('production mobile runtime cold start', () => {
       slots: [slotA, slotB],
       offlineDeny: null,
     });
+    expect(secrets.get('neryth.pending-authority.v1')).toBeUndefined();
+
+    const relaunched = new ProductionMobileRuntime(fixture.dependencies);
+    relaunched.setOnline(false);
+    await relaunched.start();
+    await expect(relaunched.unlock()).resolves.toBeDefined();
+    expect(relaunched.getSnapshot().phase).toBe('OFFLINE_NO_CACHE');
   });
 
   it('keeps A active during B authentication and publishes the verified B identity together', async () => {
@@ -10786,6 +12123,7 @@ describe('production mobile runtime cold start', () => {
       payload: JSON.stringify(retainedWork),
       syncState: 'CACHED',
       quarantineReason: null,
+      tombstone: false,
     });
     armed.runtime.setOnline(false);
 
@@ -10801,6 +12139,122 @@ describe('production mobile runtime cold start', () => {
       assignedProjectionState: 'STALE',
       lastSuccessfulSync: null,
     });
+  });
+
+  it('clears facility A last-success marker immediately and after an offline switch to uncached B', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const facilityALastSuccessfulSync = '2026-08-04T22:00:00.000Z';
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...armed.runtime.getSnapshot(), lastSuccessfulSync: facilityALastSuccessfulSync },
+    });
+    armed.runtime.setOnline(false);
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+
+    try {
+      const switching = armed.runtime.switchFacility(facilityBId);
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+      await expect(switching).resolves.toMatchObject({
+        outcome: 'SWITCHED', facilityId: facilityBId,
+      });
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        activeFacility: { id: facilityBId },
+        lastSuccessfulSync: null,
+      });
+      expect(observed.some((snapshot) => snapshot.activeFacility?.id === facilityBId
+        && snapshot.lastSuccessfulSync === facilityALastSuccessfulSync)).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('hydrates the exact target-facility checkpoint after an offline switch instead of retaining A', async () => {
+    const armed = armFacilitySwitchRuntime();
+    const facilityALastSuccessfulSync = '2026-08-04T22:00:00.000Z';
+    const facilityBLastSuccessfulSync = '2026-08-04T23:00:00.000Z';
+    armed.database.syncCheckpoint = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: multiFacilityBootstrap.principal.authzVersion,
+      facility_id: facilityBId,
+      authorization_revision: multiFacilityBootstrap.authorizationRevision,
+      last_successful_sync: facilityBLastSuccessfulSync,
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...armed.runtime.getSnapshot(), lastSuccessfulSync: facilityALastSuccessfulSync },
+    });
+    armed.runtime.setOnline(false);
+
+    const switching = armed.runtime.switchFacility(facilityBId);
+    expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+    await expect(switching).resolves.toMatchObject({
+      outcome: 'SWITCHED', facilityId: facilityBId,
+    });
+    expect(armed.runtime.getSnapshot()).toMatchObject({
+      activeFacility: { id: facilityBId },
+      lastSuccessfulSync: facilityBLastSuccessfulSync,
+    });
+  });
+
+  it.each([
+    { label: 'without a target checkpoint', targetTimestamp: null },
+    { label: 'with the exact target checkpoint', targetTimestamp: '2026-08-04T23:00:00.000Z' },
+  ])('does not expose facility A marker during an online switch ($label)', async ({ targetTimestamp }) => {
+    const database = new RuntimeEvidenceDatabase();
+    const facilityALastSuccessfulSync = '2026-08-04T22:00:00.000Z';
+    if (targetTimestamp) {
+      database.syncCheckpoint = {
+        company_id: ids.companyId,
+        principal_id: ids.principalId,
+        authz_version: multiFacilityBootstrap.principal.authzVersion,
+        facility_id: facilityBId,
+        authorization_revision: multiFacilityBootstrap.authorizationRevision,
+        last_successful_sync: targetTimestamp,
+      };
+    }
+    let releaseFacilityBPull!: () => void;
+    let facilityBPullStarted!: () => void;
+    const facilityBPullStartedPromise = new Promise<void>((resolve) => { facilityBPullStarted = resolve; });
+    const facilityBPullRelease = new Promise<void>((resolve) => { releaseFacilityBPull = resolve; });
+    const myWork = jest.fn(async (requestedFacilityId: string, cursor: string | null) => {
+      if (requestedFacilityId === facilityBId) {
+        facilityBPullStarted();
+        await facilityBPullRelease;
+      }
+      return {
+        protocolVersion: 2,
+        schemaVersion: 1,
+        cursor,
+        nextCursor: null,
+        changes: [],
+      };
+    });
+    const armed = await armOnlinePipelineRuntime({ database, myWork });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...armed.runtime.getSnapshot(), lastSuccessfulSync: facilityALastSuccessfulSync },
+    });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    const switching = armed.runtime.switchFacility(facilityBId);
+
+    try {
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+      await expect(switching).resolves.toMatchObject({
+        outcome: 'SWITCHED', facilityId: facilityBId,
+      });
+      await facilityBPullStartedPromise;
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        activeFacility: { id: facilityBId },
+        lastSuccessfulSync: targetTimestamp,
+      });
+      expect(observed.some((snapshot) => snapshot.activeFacility?.id === facilityBId
+        && snapshot.lastSuccessfulSync === facilityALastSuccessfulSync)).toBe(false);
+    } finally {
+      releaseFacilityBPull();
+      const onlineFlight = (armed.runtime as unknown as { onlineFlight: Promise<void> | null }).onlineFlight;
+      await stopOnlineTestRuntime(armed.runtime, onlineFlight ?? undefined);
+      unsubscribe();
+    }
   });
 
   it('pulls the selected facility after a fresh selection-required switch commits durable state', async () => {
@@ -11134,6 +12588,1483 @@ describe('production mobile runtime cold start', () => {
       });
     } finally {
       preLease.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    ['after me', 'offline'],
+    ['after me', 'background'],
+    ['after bootstrap', 'offline'],
+    ['after bootstrap', 'background'],
+  ] as const)(
+    'does not abandon an authoritative contraction when lifecycle drops %s (%s)',
+    async (dropPoint, lifecycleDrop) => {
+      const armed = await armOnlinePipelineRuntime();
+      const oldDraft = {
+        ...pendingEvidenceDraft(),
+        title: 'F-old lifecycle title',
+        assetName: 'F-old lifecycle asset',
+        status: 'LOCAL_DRAFT' as const,
+      };
+      const oldWork: CachedAssignedWork = {
+        companyId: oldDraft.companyId,
+        principalId: oldDraft.principalId,
+        authzVersion: oldDraft.authzVersion,
+        facilityId: oldDraft.facilityId,
+        localId: oldDraft.localId,
+        workOrderId: oldDraft.workOrderId,
+        baseVersion: oldDraft.baseVersion,
+        title: oldDraft.title,
+        assetName: oldDraft.assetName,
+        checklistItems: oldDraft.checklist.map(({ id, description, expectedCompleted }) => ({
+          id, description, expectedCompleted,
+        })),
+        meteredPartId: oldDraft.meter?.partId ?? null,
+        meterExpectedVersion: oldDraft.meter?.expectedVersion ?? null,
+        updatedAt: oldDraft.updatedAt,
+      };
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(armed.runtime, {
+          principal: me.principal,
+          activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+          facilitySelection: {
+            status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+          },
+          workItems: [oldWork],
+          selectedWorkLocalId: oldWork.localId,
+          workSelectionRevision: 4,
+          cachedWork: oldWork,
+          draft: oldDraft,
+          draftOrigin: 'CURRENT',
+          assignedProjectionState: 'CURRENT',
+        }),
+      });
+
+      const contractedPrincipal = {
+        ...multiFacilityBootstrap.principal,
+        assignedFacilityIds: [facilityBId],
+        authzVersion: ids.authzVersion + 1,
+      };
+      const contractedFacility = {
+        ...facilityB,
+        manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+      };
+      const contractedBootstrap = {
+        ...multiFacilityBootstrap,
+        principal: contractedPrincipal,
+        facilities: [contractedFacility],
+        leases: [{
+          ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+          lease: { ...facilityBLease, authzVersion: ids.authzVersion + 1 },
+          authorizationRevision: 'fingerprint-v2',
+          accountAccess: fullAccess,
+          accountAccessRevision: ACCOUNT_REVISION_R1,
+        }],
+        authorizationRevision: 'fingerprint-v2',
+      };
+      const contractedMe = {
+        ...me,
+        principal: contractedPrincipal,
+        facilities: [contractedFacility],
+        authorizationRevision: 'fingerprint-v2',
+      };
+
+      let releaseMe!: () => void;
+      let markMeStarted!: () => void;
+      const meGate = new Promise<void>((resolve) => { releaseMe = resolve; });
+      const meStarted = new Promise<void>((resolve) => { markMeStarted = resolve; });
+      let releaseBootstrap!: () => void;
+      let markBootstrapStarted!: () => void;
+      const bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
+      const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+      armed.authoritativeMe.mockImplementationOnce(async () => {
+        markMeStarted();
+        if (dropPoint === 'after me') await meGate;
+        return contractedMe as unknown as MobileMeV2Response;
+      });
+      armed.authoritativeBootstrap.mockImplementationOnce(async () => {
+        markBootstrapStarted();
+        await bootstrapGate;
+        return contractedBootstrap as unknown as MobileBootstrapV2Response;
+      });
+
+      let online: Promise<void> | undefined;
+      try {
+        online = armed.runtime.resumeOnline();
+        await meStarted;
+        if (dropPoint === 'after me') {
+          releaseMe();
+          if (lifecycleDrop === 'offline') armed.runtime.setOnline(false);
+          else armed.runtime.setForeground(false);
+          await waitForRuntimeCondition(
+            () => armed.authoritativeBootstrap.mock.calls.length === 1,
+            'bootstrap dispatch after lifecycle drop',
+          );
+        } else {
+          await bootstrapStarted;
+          if (lifecycleDrop === 'offline') armed.runtime.setOnline(false);
+          else armed.runtime.setForeground(false);
+        }
+        releaseBootstrap();
+
+        await expect(online).resolves.toBeUndefined();
+        expect(armed.runtime.getSnapshot()).toMatchObject({
+          phase: 'STALE_AUTHORIZATION',
+          principal: { authzVersion: ids.authzVersion + 1, assignedFacilityIds: [facilityBId] },
+          activeFacility: null,
+          facilitySelection: {
+            status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+          },
+          workItems: [],
+          selectedWorkLocalId: null,
+          cachedWork: null,
+          draft: null,
+          assignedProjectionState: 'UNAVAILABLE',
+          lastSuccessfulSync: null,
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+        });
+        expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+        expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain(oldDraft.title);
+        expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain(oldDraft.assetName);
+      } finally {
+        releaseMe();
+        releaseBootstrap();
+        await stopOnlineTestRuntime(armed.runtime, online);
+      }
+    },
+  );
+
+  it('durably fences the old scope when a contracted me response is followed by a lifecycle transport failure', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const armed = await armOnlinePipelineRuntime({ database });
+    const oldDraft = {
+      ...pendingEvidenceDraft(),
+      title: 'F-old partial-authority title',
+      assetName: 'F-old partial-authority asset',
+      status: 'LOCAL_DRAFT' as const,
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        workItems: [],
+        selectedWorkLocalId: oldDraft.localId,
+        workSelectionRevision: 4,
+        cachedWork: null,
+        draft: oldDraft,
+        draftOrigin: 'CURRENT',
+        assignedProjectionState: 'CURRENT',
+      }),
+    });
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedFacility = {
+      ...facilityB,
+      manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+    };
+    const contractedMe = {
+      ...me,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    armed.authoritativeMe.mockResolvedValueOnce(contractedMe as unknown as MobileMeV2Response);
+    let releaseBootstrap!: () => void;
+    let markBootstrapStarted!: () => void;
+    const bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    armed.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markBootstrapStarted();
+      await bootstrapGate;
+      throw new MobileTransportError();
+    });
+
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await bootstrapStarted;
+      armed.runtime.setOnline(false);
+      releaseBootstrap();
+
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain(oldDraft.title);
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain(oldDraft.assetName);
+    } finally {
+      releaseBootstrap();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('fences a partial open-vault graph when contracted me is followed by a bootstrap failure', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const oldDraft = {
+      ...pendingEvidenceDraft(),
+      title: 'F-old partial-resource title',
+      assetName: 'F-old partial-resource asset',
+      status: 'LOCAL_DRAFT' as const,
+    };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(multiFacilityBootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.leaseFixtures.set(facilityBId, cloneJson(facilityBLease));
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(multiFacilityBootstrap),
+      received_monotonic_ms: 900,
+      cached_at: oldDraft.updatedAt,
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'LOCAL_DRAFT';
+
+    const armed = await armOnlinePipelineRuntime({ database });
+    const oldSigner = { destroy: jest.fn() };
+    const oldSyncEngine = { drainReady: jest.fn(async () => undefined) };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      // Simulate a resource graph that opened the vault but lost its in-memory
+      // bootstrap before the next authoritative refresh began.
+      bootstrap: null,
+      signer: oldSigner,
+      syncEngine: oldSyncEngine,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        workItems: [],
+        selectedWorkLocalId: oldDraft.localId,
+        workSelectionRevision: 4,
+        cachedWork: null,
+        draft: oldDraft,
+        draftOrigin: 'CURRENT',
+        assignedProjectionState: 'CURRENT',
+      }),
+    });
+
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    armed.authoritativeMe.mockResolvedValueOnce({
+      ...me,
+      principal: contractedPrincipal,
+      facilities: [{
+        ...facilityB,
+        manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+      }],
+    } as unknown as MobileMeV2Response);
+    let releaseBootstrap!: () => void;
+    let markBootstrapStarted!: () => void;
+    let rejectBootstrap!: (error: Error) => void;
+    const bootstrapGate = new Promise<void>((resolve, reject) => {
+      releaseBootstrap = resolve;
+      rejectBootstrap = reject;
+    });
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    armed.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markBootstrapStarted();
+      await bootstrapGate;
+      throw new MobileTransportError();
+    });
+
+    const online = armed.runtime.resumeOnline();
+    let replacement: ProductionMobileRuntime | null = null;
+    try {
+      await bootstrapStarted;
+      armed.runtime.setForeground(false);
+      rejectBootstrap(new MobileTransportError());
+
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        activeFacility: null,
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        lastSuccessfulSync: null,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain(oldDraft.title);
+      expect(JSON.stringify(armed.runtime.getSnapshot())).not.toContain(oldDraft.assetName);
+      expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+      expect(armed.database.leaseQuarantineAt.size).toBeGreaterThan(0);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
+
+      const replacementDatabase = cloneRuntimeEvidenceDatabase(armed.database);
+      const slot = armed.vault.vaultId;
+      const replacementSecrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+      ]);
+      const replacementFixture = dependencies({ secrets: replacementSecrets });
+      const replacementVault = {
+        database: replacementDatabase,
+        databaseName: 'neryth-partial-resource-replacement.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      replacementFixture.dependencies.openVault.mockResolvedValue(replacementVault);
+      replacement = new ProductionMobileRuntime(replacementFixture.dependencies);
+      replacement.setOnline(false);
+      await replacement.start();
+      await expect(replacement.unlock()).resolves.toBe(replacementVault);
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'OFFLINE_NO_CACHE',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+      });
+      expect(JSON.stringify(replacement.getSnapshot())).not.toContain(oldDraft.title);
+      expect(JSON.stringify(replacement.getSnapshot())).not.toContain(oldDraft.assetName);
+    } finally {
+      releaseBootstrap();
+      await online.catch(() => undefined);
+      replacement?.setForeground(false);
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('fences a partial open-vault graph before committing a coherent replacement bootstrap', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(multiFacilityBootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.leaseFixtures.set(facilityBId, cloneJson(facilityBLease));
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(multiFacilityBootstrap),
+      received_monotonic_ms: 900,
+      cached_at: '2026-08-27T09:00:00.000Z',
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+    const armed = await armOnlinePipelineRuntime({ database });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      // The vault is live, but its in-memory graph is unavailable at the
+      // authority boundary.  A successful response must still take the
+      // contraction path before replacing the durable graph.
+      bootstrap: null,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+      }),
+    });
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedFacility = {
+      ...facilityB,
+      manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+    };
+    const contractedBootstrap = {
+      ...multiFacilityBootstrap,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      leases: [{
+        ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+        lease: {
+          ...facilityBLease,
+          leaseId: '00000000-0000-4000-8000-000000000008',
+          authzVersion: ids.authzVersion + 1,
+        },
+        authorizationRevision: 'fingerprint-v2',
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    armed.authoritativeMe.mockResolvedValueOnce({
+      ...me,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      authorizationRevision: 'fingerprint-v2',
+    } as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValueOnce(
+      contractedBootstrap as unknown as MobileBootstrapV2Response,
+    );
+    const cacheWrite = database.deferNextRun(/INSERT INTO runtime_bootstrap_cache/);
+    const online = armed.runtime.resumeOnline();
+    try {
+      await cacheWrite.started;
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        principal: { authzVersion: ids.authzVersion + 1, assignedFacilityIds: [facilityBId] },
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        lastSuccessfulSync: null,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+      expect(database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+      expect(database.leaseQuarantineAt.size).toBe(2);
+
+      cacheWrite.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(JSON.parse(database.bootstrapCacheFixture?.bootstrap_json ?? '{}')).toMatchObject(contractedBootstrap);
+      expect(database.bootstrapCacheFixture?.quarantined_at).toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'FACILITY_SELECTION_REQUIRED',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+    } finally {
+      cacheWrite.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('fences retained work before publishing an authoritative facility contraction', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const oldDraft = {
+      ...pendingEvidenceDraft(),
+      title: 'F-old private title',
+      assetName: 'F-old private asset',
+      status: 'LOCAL_DRAFT' as const,
+    };
+    const oldWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: oldDraft.localId,
+      workOrderId: oldDraft.workOrderId,
+      baseVersion: oldDraft.baseVersion,
+      title: oldDraft.title,
+      assetName: oldDraft.assetName,
+      checklistItems: oldDraft.checklist.map(({ id, description, expectedCompleted }) => ({
+        id, description, expectedCompleted,
+      })),
+      meteredPartId: oldDraft.meter?.partId ?? null,
+      meterExpectedVersion: oldDraft.meter?.expectedVersion ?? null,
+      updatedAt: oldDraft.updatedAt,
+    };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(me.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+    database.leaseFixtures = new Map([[ids.facilityId, cloneJson(bootstrap.leases[0]!.lease)]]);
+    database.facilitySelection = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: ids.authzVersion,
+      facility_id: ids.facilityId,
+      revision: 3,
+      updated_at: '2026-08-27T09:00:00.000Z',
+    };
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'LOCAL_DRAFT';
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: '2026-08-27T09:00:00.000Z',
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+
+    const armed = await armOnlinePipelineRuntime({ database });
+    const oldSigner = { destroy: jest.fn() };
+    const oldSyncEngine = { drainReady: jest.fn(async () => undefined) };
+    const oldAuthorization = (armed.runtime as unknown as {
+      authorization: unknown;
+    }).authorization;
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap,
+      signer: oldSigner,
+      syncEngine: oldSyncEngine,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        workItems: [oldWork],
+        selectedWorkLocalId: oldWork.localId,
+        workSelectionRevision: 4,
+        cachedWork: oldWork,
+        draft: oldDraft,
+        draftOrigin: 'CURRENT',
+        assignedProjectionState: 'CURRENT',
+      }),
+    });
+
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedFacility = {
+      ...facilityB,
+      manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+    };
+    // A rotated authorization graph receives a new lease row. Reusing the
+    // quarantined F-new lease ID would model a monotonic-conflict rejection,
+    // not the successful retained-work contraction this test is exercising.
+    const contractedLease = {
+      ...facilityBLease,
+      leaseId: '00000000-0000-4000-8000-000000000008',
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedBootstrap = {
+      ...multiFacilityBootstrap,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      leases: [{
+        ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+        lease: contractedLease,
+        authorizationRevision: 'fingerprint-v2',
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    const contractedMe = {
+      ...me,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    armed.authoritativeMe.mockResolvedValue(contractedMe as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue(
+      contractedBootstrap as unknown as MobileBootstrapV2Response,
+    );
+
+    const cacheWrite = database.deferNextRun(/INSERT INTO runtime_bootstrap_cache/);
+    const mutationTransaction = database.deferNextTransaction();
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    const generationBefore = (armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    const staleMutationDraft = {
+      ...oldDraft,
+      title: 'F-old stale mutation must not settle',
+      updatedAt: '2026-08-27T09:00:01.000Z',
+    };
+    const staleMutation = armed.runtime.persistDraft(staleMutationDraft, oldDraft);
+    let online: Promise<void> | undefined;
+    try {
+      await mutationTransaction.started;
+      online = armed.runtime.resumeOnline();
+      await waitForRuntimeCondition(
+        () => observed.some((snapshot) => snapshot.principal?.authzVersion === ids.authzVersion + 1),
+        'contracted authoritative identity publication',
+      );
+      await cacheWrite.started;
+
+      const firstContractedIdentity = observed.find(
+        (snapshot) => snapshot.principal?.authzVersion === ids.authzVersion + 1,
+      );
+      expect(firstContractedIdentity).toMatchObject({
+        principal: { authzVersion: ids.authzVersion + 1, assignedFacilityIds: [facilityBId] },
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        lastSuccessfulSync: null,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+      });
+      expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
+        .toBe(generationBefore + 1);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: typeof oldSigner }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: typeof oldSyncEngine }).syncEngine).toBeNull();
+      expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
+      expect(oldAuthorization).not.toBeNull();
+      expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+      expect(database.bootstrapCacheFixture?.bootstrap_json).toBe(JSON.stringify(bootstrap));
+
+      mutationTransaction.release();
+      await expect(staleMutation).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+
+      cacheWrite.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'FACILITY_SELECTION_REQUIRED',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+      expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+      expect(database.facilitySelection).toMatchObject({ facility_id: ids.facilityId, authz_version: ids.authzVersion });
+    } finally {
+      mutationTransaction.release();
+      cacheWrite.release();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('does not republish contracted identity after a synchronous listener lock', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedFacility = {
+      ...facilityB,
+      manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+    };
+    const contractedBootstrap = {
+      ...multiFacilityBootstrap,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      leases: [{
+        ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+        lease: { ...facilityBLease, authzVersion: ids.authzVersion + 1 },
+        authorizationRevision: 'fingerprint-v2',
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    armed.authoritativeMe.mockResolvedValue({
+      ...contractedBootstrap,
+    } as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue(
+      contractedBootstrap as unknown as MobileBootstrapV2Response,
+    );
+
+    let lockTriggered = false;
+    let lockFlight: Promise<void> | null = null;
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => {
+      const snapshot = armed.runtime.getSnapshot();
+      observed.push(snapshot);
+      if (!lockTriggered && snapshot.phase === 'STALE_AUTHORIZATION') {
+        lockTriggered = true;
+        lockFlight = armed.runtime.lockVault(armed.vault);
+      }
+    });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      await expect(lockFlight).resolves.toBeUndefined();
+
+      const contractedSafeSnapshot = observed.find(
+        (snapshot) => snapshot.phase === 'STALE_AUTHORIZATION',
+      );
+      expect(contractedSafeSnapshot).toMatchObject({
+        principal: { authzVersion: ids.authzVersion + 1, assignedFacilityIds: [facilityBId] },
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        lastSuccessfulSync: null,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED',
+        principal: { authzVersion: ids.authzVersion + 1 },
+        activeFacility: null,
+        leaseState: 'NO_LEASE',
+      });
+      expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+    } finally {
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each(['lock', 'offline', 'background'] as const)(
+    'does not reopen old durable authority after a reentrant contraction %s and offline replacement restart',
+    async (reentrantAction) => {
+    const database = new RuntimeEvidenceDatabase();
+    const oldDraft = {
+      ...pendingEvidenceDraft(),
+      title: 'F-old restart-only title',
+      assetName: 'F-old restart-only asset',
+      status: 'LOCAL_DRAFT' as const,
+    };
+    const oldWork: CachedAssignedWork = {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+      localId: oldDraft.localId,
+      workOrderId: oldDraft.workOrderId,
+      baseVersion: oldDraft.baseVersion,
+      title: oldDraft.title,
+      assetName: oldDraft.assetName,
+      checklistItems: oldDraft.checklist.map(({ id, description, expectedCompleted }) => ({
+        id, description, expectedCompleted,
+      })),
+      meteredPartId: oldDraft.meter?.partId ?? null,
+      meterExpectedVersion: oldDraft.meter?.expectedVersion ?? null,
+      updatedAt: oldDraft.updatedAt,
+    };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(me.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.authorizationMode = 'FULL';
+    database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+    database.leaseFixtures = new Map([[ids.facilityId, cloneJson(bootstrap.leases[0]!.lease)]]);
+    database.facilitySelection = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: ids.authzVersion,
+      facility_id: ids.facilityId,
+      revision: 3,
+      updated_at: '2026-08-27T09:00:00.000Z',
+    };
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'LOCAL_DRAFT';
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: '2026-08-27T09:00:00.000Z',
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+
+    const armed = await armOnlinePipelineRuntime({ database });
+    const oldSigner = { destroy: jest.fn() };
+    const oldSyncEngine = { drainReady: jest.fn(async () => undefined) };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap,
+      signer: oldSigner,
+      syncEngine: oldSyncEngine,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        workItems: [oldWork],
+        selectedWorkLocalId: oldWork.localId,
+        workSelectionRevision: 4,
+        cachedWork: oldWork,
+        draft: oldDraft,
+        draftOrigin: 'CURRENT',
+        assignedProjectionState: 'CURRENT',
+      }),
+    });
+
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedFacility = {
+      ...facilityB,
+      manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+    };
+    const contractedBootstrap = {
+      ...multiFacilityBootstrap,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      leases: [{
+        ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+        lease: { ...facilityBLease, authzVersion: ids.authzVersion + 1 },
+        authorizationRevision: 'fingerprint-v2',
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    armed.authoritativeMe.mockResolvedValue({
+      ...me,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      authorizationRevision: 'fingerprint-v2',
+    } as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue(
+      contractedBootstrap as unknown as MobileBootstrapV2Response,
+    );
+
+    let releaseLock!: () => void;
+    const lockGate = new Promise<void>((resolve) => { releaseLock = resolve; });
+    armed.vault.lock.mockImplementation(async () => {
+      await lockGate;
+      return undefined;
+    });
+    const firstTransitionRun = database.deferNextRun(
+      /UPDATE runtime_bootstrap_cache SET quarantined_at=|INSERT INTO runtime_bootstrap_cache/,
+    );
+    let firstTransitionStarted = false;
+    void firstTransitionRun.started.then(() => { firstTransitionStarted = true; });
+    let lockFlight: Promise<void> | null = null;
+    let lockTriggered = false;
+    const unsubscribe = armed.runtime.subscribe(() => {
+      const snapshot = armed.runtime.getSnapshot();
+      if (!lockTriggered && snapshot.phase === 'STALE_AUTHORIZATION') {
+        lockTriggered = true;
+        if (reentrantAction === 'lock') lockFlight = armed.runtime.lockVault(armed.vault);
+        else if (reentrantAction === 'offline') armed.runtime.setOnline(false);
+        else armed.runtime.setForeground(false);
+      }
+    });
+    let online: Promise<void> | undefined;
+    let replacement: ProductionMobileRuntime | null = null;
+    let secondTransitionRun: ReturnType<RuntimeEvidenceDatabase['deferNextRun']> | null = null;
+    try {
+      online = armed.runtime.resumeOnline();
+      await waitForRuntimeCondition(() => lockTriggered, 'reentrant contraction lock');
+
+      // One of the two durable transition paths must start before a simulated
+      // process death: either the new graph cache write or old-scope quarantine.
+      await waitForRuntimeCondition(() => firstTransitionStarted, 'first transition durable run');
+      secondTransitionRun = database.deferNextRun(
+        firstTransitionRun.sql?.includes('INSERT INTO runtime_bootstrap_cache')
+          ? /UPDATE runtime_bootstrap_cache SET quarantined_at=/
+          : /INSERT INTO runtime_bootstrap_cache/,
+      );
+      let secondTransitionStarted = false;
+      void secondTransitionRun!.started.then(() => { secondTransitionStarted = true; });
+      firstTransitionRun.release();
+      await waitForRuntimeCondition(
+        () => secondTransitionStarted,
+        'second transition durable run',
+      );
+      const transitionReadback = cloneRuntimeEvidenceDatabase(database);
+      expect(
+        transitionReadback.bootstrapCacheFixture?.quarantined_at !== null
+          || transitionReadback.bootstrapCacheFixture?.bootstrap_json === JSON.stringify(contractedBootstrap),
+      ).toBe(true);
+
+      const replacementDatabase = transitionReadback;
+      const slot = armed.vault.vaultId;
+      const replacementSecrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+      ]);
+      const replacementFixture = dependencies({ secrets: replacementSecrets });
+      const provisionedSigner = await DeviceSigningKey.loadOrCreate({
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        secretStore: replacementFixture.dependencies.secretStore,
+        allowCreate: true,
+      });
+      provisionedSigner.destroy();
+      const replacementVault = {
+        database: replacementDatabase,
+        databaseName: 'neryth-contraction-replacement.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      replacementFixture.dependencies.openVault.mockResolvedValue(replacementVault);
+      replacement = new ProductionMobileRuntime(replacementFixture.dependencies);
+      replacement.setOnline(false);
+      await replacement.start();
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE',
+        principal: null,
+        writeAuthority: 'UNKNOWN',
+      });
+
+      await expect(replacement.unlock()).resolves.toBe(replacementVault);
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'OFFLINE_NO_CACHE',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+      });
+      expect(JSON.stringify(replacement.getSnapshot())).not.toContain(oldDraft.title);
+      expect(JSON.stringify(replacement.getSnapshot())).not.toContain(oldDraft.assetName);
+      expect((replacement as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((replacement as unknown as { signer: unknown }).signer).toBeNull();
+      expect((replacement as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(replacementDatabase.workPayload).toBe(JSON.stringify(oldDraft));
+      expect(replacementDatabase.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+
+      secondTransitionRun!.release();
+      if (reentrantAction !== 'lock') releaseLock();
+      await expect(online).resolves.toBeUndefined();
+      if (reentrantAction === 'lock') {
+        releaseLock();
+        await expect(lockFlight).resolves.toBeUndefined();
+      }
+    } finally {
+      firstTransitionRun.release();
+      secondTransitionRun?.release();
+      releaseLock();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, online);
+      replacement?.setForeground(false);
+    }
+    },
+  );
+
+  it('preserves the exact projection and private authority on an equivalent scope refresh', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
+    const work: CachedAssignedWork = {
+      companyId: draft.companyId,
+      principalId: draft.principalId,
+      authzVersion: draft.authzVersion,
+      facilityId: draft.facilityId,
+      localId: draft.localId,
+      workOrderId: draft.workOrderId,
+      baseVersion: draft.baseVersion,
+      title: draft.title,
+      assetName: draft.assetName,
+      checklistItems: draft.checklist.map(({ id, description, expectedCompleted }) => ({
+        id, description, expectedCompleted,
+      })),
+      meteredPartId: draft.meter?.partId ?? null,
+      meterExpectedVersion: draft.meter?.expectedVersion ?? null,
+      updatedAt: draft.updatedAt,
+    };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(multiFacilityBootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.leaseFixtures.set(facilityBId, cloneJson(facilityBLease));
+    database.facilitySelection = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: ids.authzVersion,
+      facility_id: ids.facilityId,
+      revision: 3,
+      updated_at: draft.updatedAt,
+    };
+    database.workPayload = JSON.stringify(draft);
+    database.workSyncState = 'LOCAL_DRAFT';
+
+    const armed = await armOnlinePipelineRuntime({ database });
+    const oldAuthorization = (armed.runtime as unknown as { authorization: unknown }).authorization;
+    const oldSigner = { destroy: jest.fn() };
+    const oldSyncEngine = { drainReady: jest.fn(async () => undefined) };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      signer: oldSigner,
+      syncEngine: oldSyncEngine,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        workItems: [work],
+        selectedWorkLocalId: work.localId,
+        workSelectionRevision: 4,
+        cachedWork: work,
+        draft,
+        draftOrigin: 'CURRENT',
+        assignedProjectionState: 'CURRENT',
+      }),
+    });
+
+    const cacheWrite = database.deferNextRun(/INSERT INTO runtime_bootstrap_cache/);
+    const generationBefore = (armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    const online = armed.runtime.resumeOnline();
+    try {
+      await cacheWrite.started;
+      expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
+        .toBe(generationBefore);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBe(oldAuthorization);
+      expect((armed.runtime as unknown as { signer: typeof oldSigner }).signer).toBe(oldSigner);
+      expect((armed.runtime as unknown as { syncEngine: typeof oldSyncEngine }).syncEngine).toBe(oldSyncEngine);
+      expect(oldSigner.destroy).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        principal: { authzVersion: ids.authzVersion, assignedFacilityIds: [ids.facilityId, facilityBId] },
+        activeFacility: { id: ids.facilityId },
+        facilitySelection: { status: 'SELECTED', selectedFacilityId: ids.facilityId, revision: 3 },
+        workItems: [work],
+        selectedWorkLocalId: work.localId,
+        cachedWork: work,
+        draft,
+        assignedProjectionState: 'LOADING',
+      });
+    } finally {
+      cacheWrite.release();
+      await expect(online).resolves.toBeUndefined();
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    {
+      label: 'FULL to READ_ONLY',
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      killSwitches: multiFacilityBootstrap.killSwitches,
+      leases: [] as typeof multiFacilityBootstrap.leases,
+    },
+    {
+      label: 'FULL revision change',
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      killSwitches: multiFacilityBootstrap.killSwitches,
+      leases: multiFacilityBootstrap.leases.map((entry, index) => ({
+        ...entry,
+        lease: {
+          ...entry.lease,
+          leaseId: index === 0
+            ? '00000000-0000-4000-8000-000000000008'
+            : '00000000-0000-4000-8000-000000000009',
+        },
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      })),
+    },
+    {
+      label: 'offline writes disabled',
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+      killSwitches: {
+        ...multiFacilityBootstrap.killSwitches,
+        offlineWritesDisabled: true,
+      },
+      leases: multiFacilityBootstrap.leases,
+    },
+  ] as const)('fences private authority synchronously for $label while retaining projection', async ({
+    accountAccess, accountAccessRevision, killSwitches, leases,
+  }) => {
+    const database = new RuntimeEvidenceDatabase();
+    const armed = armFacilitySwitchRuntime({ database });
+    armed.setSessionAuthority(accountAccess, accountAccessRevision);
+    const oldDraft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        cachedWork: oldDraft,
+        draft: oldDraft,
+        draftOrigin: 'CURRENT',
+        assignedProjectionState: 'CURRENT',
+      }),
+    });
+    const oldSigner = (armed.runtime as unknown as { signer: unknown }).signer;
+    const oldAuthorization = (armed.runtime as unknown as { authorization: unknown }).authorization;
+    const oldSyncEngine = (armed.runtime as unknown as { syncEngine: unknown }).syncEngine;
+    const candidate = {
+      ...multiFacilityBootstrap,
+      accountAccess,
+      accountAccessRevision,
+      killSwitches,
+      leases,
+    } as unknown as MobileBootstrapV2Response;
+    armed.authoritativeMe.mockResolvedValueOnce(candidate as unknown as MobileMeV2Response);
+    let releaseBootstrap!: () => void;
+    let markBootstrapStarted!: () => void;
+    const bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    armed.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markBootstrapStarted();
+      await bootstrapGate;
+      return candidate;
+    });
+
+    const online = armed.runtime.resumeOnline();
+    try {
+      await bootstrapStarted;
+      const markerStore = (armed.runtime as unknown as {
+        credentialSecretStore: RuntimeTestSecretStore;
+      }).credentialSecretStore;
+      const encodedMarker = await markerStore.get('neryth.pending-authority.v1', 'PROVISIONING_MARKER');
+      expect(encodedMarker).toEqual(expect.any(String));
+      expect(JSON.parse(encodedMarker!)).toMatchObject({
+        version: 1,
+        vaultSlot: armed.vault.vaultId,
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        accountAccessRevision,
+      });
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        activeFacility: { id: ids.facilityId },
+        facilitySelection: { status: 'SELECTED', selectedFacilityId: ids.facilityId },
+        cachedWork: oldDraft,
+        draft: oldDraft,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+      expect(oldSigner).not.toBeNull();
+      expect(oldAuthorization).not.toBeNull();
+      expect(oldSyncEngine).not.toBeNull();
+
+      // Simulate process death before bootstrap/old-scope durable work. The
+      // marker must make the old unquarantined cache ineligible for offline
+      // unlock, even though its encrypted rows are intentionally retained.
+      const replacementDatabase = cloneRuntimeEvidenceDatabase(database);
+      const replacementSecrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${armed.vault.vaultId}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: armed.vault.vaultId, slots: [armed.vault.vaultId], offlineDeny: null,
+        })],
+        ['neryth.pending-authority.v1', encodedMarker!],
+      ]);
+      const replacementFixture = dependencies({ secrets: replacementSecrets });
+      const replacementVault = {
+        database: replacementDatabase,
+        databaseName: 'neryth-fence-only-replacement.db',
+        vaultId: armed.vault.vaultId,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      replacementFixture.dependencies.openVault.mockResolvedValue(replacementVault);
+      const replacement = new ProductionMobileRuntime(replacementFixture.dependencies);
+      replacement.setOnline(false);
+      await replacement.start();
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE',
+        principal: null,
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        writeAuthority: 'UNKNOWN',
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      });
+      await expect(replacement.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      expect(replacementFixture.dependencies.openVault).not.toHaveBeenCalled();
+      replacement.setForeground(false);
+    } finally {
+      releaseBootstrap();
+      await online.catch(() => undefined);
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it.each([
+    ['different vault slot', '10000000-0000-4000-8000-000000000012'],
+    ['same vault slot', '10000000-0000-4000-8000-000000000011'],
+  ] as const)('keeps one live owner for a pending authority marker across %s runtimes', async (_label, slotB) => {
+    const slotA = '10000000-0000-4000-8000-000000000011';
+    const state = new Map<string, string>([
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: slotA, slots: [slotA], offlineDeny: null,
+      })],
+    ]);
+    const wrapSharedStore = (): RuntimeTestSecretStore => ({
+      get: async (key: string) => state.get(key) ?? null,
+      set: async (key: string, value: string) => { state.set(key, value); },
+      remove: async (key: string) => { state.delete(key); },
+    });
+    const storeA = wrapSharedStore();
+    const storeB = wrapSharedStore();
+    const candidate = {
+      ...multiFacilityBootstrap,
+      killSwitches: { ...multiFacilityBootstrap.killSwitches, offlineWritesDisabled: true },
+    } as unknown as MobileBootstrapV2Response;
+    const runtimeA = armFacilitySwitchRuntime({
+      secretStore: storeA,
+      credentialStoreProcessScope: state,
+      vaultId: slotA,
+    });
+    runtimeA.authoritativeMe.mockResolvedValueOnce(candidate as unknown as MobileMeV2Response);
+    let releaseBootstrap!: () => void;
+    let markBootstrapStarted!: () => void;
+    const bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    runtimeA.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markBootstrapStarted();
+      await bootstrapGate;
+      return candidate;
+    });
+    const onlineA = runtimeA.runtime.resumeOnline();
+    const runtimeB = armFacilitySwitchRuntime({
+      secretStore: storeB,
+      credentialStoreProcessScope: state,
+      vaultId: slotB,
+    });
+    runtimeB.authoritativeMe.mockResolvedValueOnce(candidate as unknown as MobileMeV2Response);
+    runtimeB.authoritativeBootstrap.mockResolvedValueOnce(candidate);
+    try {
+      await bootstrapStarted;
+      const markerA = state.get('neryth.pending-authority.v1');
+      expect(markerA).toEqual(expect.any(String));
+      expect(JSON.parse(markerA!)).toMatchObject({ vaultSlot: slotA });
+
+      // The second live graph has the same wire authority but a different
+      // encrypted target. It must fail closed instead of reusing A's nonce
+      // and later clearing A's receipt after writing B's database.
+      await expect(runtimeB.runtime.resumeOnline()).resolves.toBeUndefined();
+      expect(runtimeB.authoritativeBootstrap).not.toHaveBeenCalled();
+      expect(state.get('neryth.pending-authority.v1')).toBe(markerA);
+      expect(runtimeB.database.bootstrapCacheFixture?.bootstrap_json)
+        .toBe(JSON.stringify(multiFacilityBootstrap));
+
+      releaseBootstrap();
+      await expect(onlineA).resolves.toBeUndefined();
+      expect(state.get('neryth.pending-authority.v1')).toBeUndefined();
+    } finally {
+      releaseBootstrap();
+      await onlineA.catch(() => undefined);
+      await stopOnlineTestRuntime(runtimeA.runtime, onlineA);
+      await stopOnlineTestRuntime(runtimeB.runtime);
+    }
+  });
+
+  it('keeps the pending authority marker when the active vault target changes before clear', async () => {
+    const slotA = '10000000-0000-4000-8000-000000000011';
+    const slotB = '10000000-0000-4000-8000-000000000012';
+    const state = new Map<string, string>([
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: slotA, slots: [slotA], offlineDeny: null,
+      })],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: async (key: string) => state.get(key) ?? null,
+      set: async (key: string, value: string) => { state.set(key, value); },
+      remove: async (key: string) => { state.delete(key); },
+    };
+    const candidate = {
+      ...multiFacilityBootstrap,
+      killSwitches: { ...multiFacilityBootstrap.killSwitches, offlineWritesDisabled: true },
+    } as unknown as MobileBootstrapV2Response;
+    const armed = armFacilitySwitchRuntime({ secretStore: sharedStore, vaultId: slotA });
+    armed.authoritativeMe.mockResolvedValueOnce(candidate as unknown as MobileMeV2Response);
+    let releaseBootstrap!: () => void;
+    let markBootstrapStarted!: () => void;
+    const bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
+    const bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
+    armed.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markBootstrapStarted();
+      await bootstrapGate;
+      return candidate;
+    });
+    const online = armed.runtime.resumeOnline();
+    try {
+      await bootstrapStarted;
+      const marker = state.get('neryth.pending-authority.v1');
+      expect(marker).toEqual(expect.any(String));
+
+      // The encrypted database that was verified is no longer the active
+      // locator target. The old owner must not erase its restart fence.
+      state.set('neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: slotB, slots: [slotA, slotB], offlineDeny: null,
+      }));
+      releaseBootstrap();
+      await expect(online).resolves.toBeUndefined();
+
+      expect(state.get('neryth.pending-authority.v1')).toBe(marker);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'MOBILE_PENDING_AUTHORITY_TARGET_MISMATCH',
+      });
+      expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+    } finally {
+      releaseBootstrap();
+      await online.catch(() => undefined);
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('reconciles an equivalent authority refresh through one combined durable graph transaction', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const reconcile = (armed.runtime as unknown as {
+      reconcileSessionAuthority(
+        session: MemoryAccessSession,
+        generation: number,
+        accountAccess: typeof fullAccess,
+        accountAccessRevision: string,
+        lifecycleGuard: () => boolean,
+      ): Promise<void>;
+    }).reconcileSessionAuthority.bind(armed.runtime);
+    const transaction = armed.database.deferNextTransaction();
+    let flight: Promise<void> | undefined;
+    try {
+      flight = reconcile(
+        armed.session as unknown as MemoryAccessSession,
+        (armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration,
+        fullAccess,
+        ACCOUNT_REVISION_R1,
+        () => true,
+      );
+      await transaction.started;
+
+      // A split persistAuthorization -> persistBootstrapCache implementation
+      // would have to commit the first transaction before reaching the cache
+      // write.  The combined graph has not emitted any SQL while its one
+      // exclusive transaction is held here.
+      expect(armed.database.transactionCount).toBe(1);
+      expect(armed.database.runs).toHaveLength(0);
+
+      transaction.release();
+      await expect(flight).resolves.toBeUndefined();
+      const authorizationRun = armed.database.runs.find(({ sql }) => sql.includes('INSERT INTO authorization_snapshot'));
+      const cacheRun = armed.database.runs.find(({ sql }) => sql.includes('INSERT INTO runtime_bootstrap_cache'));
+      expect(authorizationRun).toBeDefined();
+      expect(cacheRun).toBeDefined();
+      expect(authorizationRun?.transactionId).toBe(cacheRun?.transactionId);
+    } finally {
+      transaction.release();
+      await flight?.catch(() => undefined);
+    }
+  });
+
+  it('quarantines the old durable authority when the contracted graph cache write fails', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const oldDraft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(multiFacilityBootstrap.principal);
+    database.authorizationRevision = ACCOUNT_REVISION_R1;
+    database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.leaseFixtures.set(facilityBId, cloneJson(facilityBLease));
+    database.facilitySelection = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: ids.authzVersion,
+      facility_id: ids.facilityId,
+      revision: 3,
+      updated_at: oldDraft.updatedAt,
+    };
+    database.workPayload = JSON.stringify(oldDraft);
+    database.workSyncState = 'LOCAL_DRAFT';
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(multiFacilityBootstrap),
+      received_monotonic_ms: 900,
+      cached_at: oldDraft.updatedAt,
+      quarantined_at: null,
+      account_access_mode: 'FULL',
+      account_access_revision: ACCOUNT_REVISION_R1,
+    };
+
+    const armed = await armOnlinePipelineRuntime({ database });
+    const oldSigner = { destroy: jest.fn() };
+    const oldSyncEngine = { drainReady: jest.fn(async () => undefined) };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      signer: oldSigner,
+      syncEngine: oldSyncEngine,
+      snapshot: readySnapshot(armed.runtime, {
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 3,
+        },
+        cachedWork: null,
+        draft: oldDraft,
+      }),
+    });
+    const contractedPrincipal = {
+      ...multiFacilityBootstrap.principal,
+      assignedFacilityIds: [facilityBId],
+      authzVersion: ids.authzVersion + 1,
+    };
+    const contractedFacility = {
+      ...facilityB,
+      manifest: { ...facilityB.manifest, authzVersion: ids.authzVersion + 1 },
+    };
+    const contractedBootstrap = {
+      ...multiFacilityBootstrap,
+      principal: contractedPrincipal,
+      facilities: [contractedFacility],
+      leases: [{
+        ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityBId)!,
+        lease: { ...facilityBLease, authzVersion: ids.authzVersion + 1 },
+        authorizationRevision: 'fingerprint-v2',
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }],
+      authorizationRevision: 'fingerprint-v2',
+    };
+    armed.authoritativeMe.mockResolvedValue(contractedBootstrap as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue(
+      contractedBootstrap as unknown as MobileBootstrapV2Response,
+    );
+    database.failNextRun(/INSERT INTO runtime_bootstrap_cache/, new Error('NEW_GRAPH_PERSIST_FAILED'));
+
+    const online = armed.runtime.resumeOnline();
+    try {
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'STALE_AUTHORIZATION',
+        activeFacility: null,
+        workItems: [],
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        lastSuccessfulSync: null,
+        errorCode: 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+      });
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
+      expect(database.workPayload).toBe(JSON.stringify(oldDraft));
+      expect(database.bootstrapCacheFixture?.bootstrap_json).toBe(JSON.stringify(multiFacilityBootstrap));
+      expect(database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
+      const locator = await loadActiveVaultSlot(
+        (armed.runtime as unknown as { secrets: SecureSecretStore }).secrets,
+      );
+      expect(locator).toMatchObject({ slot: null, offlineDeny: expect.any(Object) });
+    } finally {
       await stopOnlineTestRuntime(armed.runtime, online);
     }
   });
@@ -11995,6 +14926,7 @@ describe('production mobile runtime cold start', () => {
         payload: JSON.stringify(retainedWork),
         syncState: 'CACHED',
         quarantineReason: null,
+        tombstone: false,
       });
     }
     let releaseFirstPull!: () => void;
@@ -12090,6 +15022,7 @@ describe('production mobile runtime cold start', () => {
         payload: JSON.stringify(retainedWork),
         syncState: 'CACHED',
         quarantineReason: null,
+        tombstone: false,
       });
     }
     const armed = await armOnlinePipelineRuntime({ database });
@@ -12107,6 +15040,127 @@ describe('production mobile runtime cold start', () => {
       if (!retained) expect(armed.runtime.getSnapshot().errorCode).toBe('OFFLINE_NO_CACHE');
     } finally {
       await stopOnlineTestRuntime(armed.runtime);
+    }
+  });
+
+  it('persists full-sync completion and hydrates the exact timestamp after offline relaunch', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const armed = await armOnlinePipelineRuntime({ database });
+    const expectedTimestamp = '2026-08-05T00:00:00.000Z';
+    let online: Promise<void> | undefined;
+    let replacement: Awaited<ReturnType<typeof armOnlinePipelineRuntime>> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'COMPLETE',
+        assignedProjectionState: 'CURRENT',
+        lastSuccessfulSync: expectedTimestamp,
+      });
+      expect(database.syncCheckpoint).toMatchObject({
+        company_id: ids.companyId,
+        principal_id: ids.principalId,
+        authz_version: ids.authzVersion,
+        facility_id: ids.facilityId,
+        authorization_revision: multiFacilityBootstrap.authorizationRevision,
+        last_successful_sync: expectedTimestamp,
+      });
+
+      replacement = await armOnlinePipelineRuntime({
+        database: cloneRuntimeEvidenceDatabase(database),
+      });
+      replacement.runtime.setOnline(false);
+      await replacement.runtime.lockVault();
+      await expect(replacement.runtime.unlock()).resolves.toBe(replacement.vault);
+      expect(replacement.runtime.getSnapshot()).toMatchObject({
+        online: false,
+        lastSuccessfulSync: expectedTimestamp,
+      });
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+      if (replacement) await stopOnlineTestRuntime(replacement.runtime);
+    }
+  });
+
+  it('does not hydrate a checkpoint from another authority partition', async () => {
+    const scope: {
+      company_id: string;
+      principal_id: string;
+      authz_version: number;
+      facility_id: string;
+      authorization_revision: string;
+      last_successful_sync: string;
+    } = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: ids.authzVersion,
+      facility_id: ids.facilityId,
+      authorization_revision: multiFacilityBootstrap.authorizationRevision,
+      last_successful_sync: '2026-08-05T00:00:00.000Z',
+    };
+    const mismatches: [string, Partial<typeof scope>][] = [
+      ['company', { company_id: 'foreign-company' }],
+      ['principal', { principal_id: 'foreign-principal' }],
+      ['future authz version', { authz_version: ids.authzVersion + 1 }],
+      ['facility', { facility_id: facilityBId }],
+      ['authorization revision', { authorization_revision: 'future-authorization-revision' }],
+      ['future timestamp', { last_successful_sync: '2026-08-06T00:00:00.000Z' }],
+      ['malformed timestamp', { last_successful_sync: 'not-an-iso-timestamp' }],
+    ];
+
+    for (const [label, mismatch] of mismatches) {
+      const database = new RuntimeEvidenceDatabase();
+      database.syncCheckpoint = { ...scope, ...mismatch };
+      const armed = await armOnlinePipelineRuntime({ database });
+      try {
+        armed.runtime.setOnline(false);
+        await armed.runtime.lockVault();
+        await expect(armed.runtime.unlock()).resolves.toBe(armed.vault);
+        expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+      } finally {
+        await stopOnlineTestRuntime(armed.runtime);
+      }
+      expect(label).toBeTruthy();
+    }
+  });
+
+  it('fails closed when the checkpoint readback does not expose the committed row', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    database.syncCheckpointPersistenceVisible = false;
+    const armed = await armOnlinePipelineRuntime({ database });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'FAILED',
+        phase: 'ERROR',
+        errorCode: 'MOBILE_LAST_SUCCESSFUL_SYNC_PERSISTENCE_FAILED',
+        lastSuccessfulSync: null,
+      });
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
+    }
+  });
+
+  it('does not publish COMPLETE when ownership changes after checkpoint persistence starts', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const checkpointWrite = database.deferNextRun(/INSERT INTO runtime_sync_checkpoint/);
+    const armed = await armOnlinePipelineRuntime({ database });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await checkpointWrite.started;
+      armed.runtime.setOnline(false);
+      checkpointWrite.release();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).toBeNull();
+      expect(database.syncCheckpoint).toBeNull();
+    } finally {
+      checkpointWrite.release();
+      await stopOnlineTestRuntime(armed.runtime, online);
     }
   });
 
@@ -12131,6 +15185,7 @@ describe('production mobile runtime cold start', () => {
       payload: JSON.stringify(retainedWork),
       syncState: 'CACHED',
       quarantineReason: null,
+      tombstone: false,
     });
     const unusableProjection = {
       snapshot: true as const,
@@ -12682,6 +15737,80 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
+  it('pulls assigned work when selection confirm races a refreshed lease authorization load', async () => {
+    const refreshedIssuedAt = '2026-08-05T00:01:00.000Z';
+    const refreshedExpiresAt = '2026-08-05T00:10:00.000Z';
+    const refreshedLeaseIds = new Map([
+      [ids.facilityId, '00000000-0000-4000-8000-000000000008'],
+      [facilityBId, '00000000-0000-4000-8000-000000000009'],
+    ]);
+    const refreshedLeaseFor = (requestedFacilityId: string) => {
+      const entry = multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === requestedFacilityId)!;
+      return {
+        ...entry,
+        lease: {
+          ...entry.lease,
+          leaseId: refreshedLeaseIds.get(requestedFacilityId)!,
+          issuedAt: refreshedIssuedAt,
+          expiresAt: refreshedExpiresAt,
+        },
+      };
+    };
+    let firstRefresh = true;
+    let releasePriorRefresh!: () => void;
+    const priorRefresh = new Promise<void>((resolve) => { releasePriorRefresh = resolve; });
+    let priorRefreshStarted!: () => void;
+    const priorRefreshStartedPromise = new Promise<void>((resolve) => { priorRefreshStarted = resolve; });
+    const refreshLease = jest.fn(async (requestedFacilityId: string) => {
+      if (firstRefresh && requestedFacilityId === ids.facilityId) {
+        firstRefresh = false;
+        priorRefreshStarted();
+        await priorRefresh;
+      }
+      return refreshedLeaseFor(requestedFacilityId);
+    });
+    const armed = await armOnlinePipelineRuntime({ refreshLease });
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = armed.runtime.subscribe(() => observed.push(armed.runtime.getSnapshot()));
+    const priorOnline = armed.runtime.resumeOnline();
+    await priorRefreshStartedPromise;
+
+    // The switch is confirmed against the still-valid cached B lease while
+    // the prior A online flight is in its refreshLease await. Its detached
+    // replacement then receives the rotated B lease whose issuedAt is newer
+    // than the cached principal. This is the native select-confirm ordering.
+    const switching = armed.runtime.switchFacility(facilityBId);
+
+    try {
+      await expect(switching).resolves.toMatchObject({
+        outcome: 'SWITCHED', facilityId: facilityBId, revision: 2,
+      });
+      releasePriorRefresh();
+      await expect(priorOnline).resolves.toBeUndefined();
+      await waitForRuntimeCondition(
+        () => armed.myWork.mock.calls.some(([facilityId]) => facilityId === facilityBId),
+        'refreshed lease replacement assigned-work pull',
+      );
+
+      expect(observed.some((snapshot) => snapshot.onlineStage === 'ASSIGNED_PULL')).toBe(true);
+      expect(armed.myWork).toHaveBeenCalledWith(facilityBId, null, 50);
+      expect(armed.myWork).toHaveBeenCalledTimes(2);
+      expect(armed.myWork.mock.calls.filter(([facilityId]) => facilityId === facilityBId)).toHaveLength(1);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        activeFacility: { id: facilityBId },
+        facilitySelection: { status: 'SELECTED', selectedFacilityId: facilityBId, revision: 2 },
+        onlineSyncState: 'COMPLETE',
+        assignedProjectionState: 'CURRENT',
+      });
+      expect(armed.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
+    } finally {
+      releasePriorRefresh();
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime, priorOnline);
+      await switching.catch(() => undefined);
+    }
+  });
+
   it.each(['offline', 'stale-generation'] as const)(
     'does not pull after a successful switch when the detached resume guard is %s',
     async (guard) => {
@@ -12929,21 +16058,22 @@ describe('production mobile runtime cold start', () => {
         armed.authoritativeMe.mockRejectedValueOnce(new MobileTransportError());
       } else if (outcome === 'READ_ONLY') {
         armed.authoritativeMe.mockResolvedValueOnce({
-          ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
+          ...multiFacilityBootstrap,
+          accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
         });
         armed.authoritativeBootstrap.mockResolvedValueOnce({
-          ...bootstrap,
+          ...multiFacilityBootstrap,
           accountAccess: readOnlyAccess,
           accountAccessRevision: ACCOUNT_REVISION_R2,
           leases: [],
         });
       } else {
         armed.authoritativeMe.mockResolvedValueOnce({
-          ...me,
+          ...multiFacilityBootstrap,
           killSwitches: { ...me.killSwitches, mobileAccessDisabled: true },
         });
         armed.authoritativeBootstrap.mockResolvedValueOnce({
-          ...bootstrap,
+          ...multiFacilityBootstrap,
           killSwitches: { ...bootstrap.killSwitches, mobileAccessDisabled: true },
         });
       }
@@ -13007,21 +16137,22 @@ describe('production mobile runtime cold start', () => {
       if (outcome === 'READ_ONLY') {
         armed.setSessionAuthority(readOnlyAccess, ACCOUNT_REVISION_R2);
         armed.authoritativeMe.mockResolvedValueOnce({
-          ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
+          ...multiFacilityBootstrap,
+          accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2,
         });
         armed.authoritativeBootstrap.mockResolvedValueOnce({
-          ...bootstrap,
+          ...multiFacilityBootstrap,
           accountAccess: readOnlyAccess,
           accountAccessRevision: ACCOUNT_REVISION_R2,
           leases: [],
         });
       } else {
         armed.authoritativeMe.mockResolvedValueOnce({
-          ...me,
+          ...multiFacilityBootstrap,
           killSwitches: { ...me.killSwitches, mobileAccessDisabled: true },
         });
         armed.authoritativeBootstrap.mockResolvedValueOnce({
-          ...bootstrap,
+          ...multiFacilityBootstrap,
           killSwitches: { ...bootstrap.killSwitches, mobileAccessDisabled: true },
         });
       }
@@ -13055,7 +16186,7 @@ describe('production mobile runtime cold start', () => {
     armed.authoritativeMe.mockImplementationOnce(async () => {
       markFirstMeStarted();
       await firstMeRelease;
-      return me;
+      return multiFacilityBootstrap;
     });
 
     armed.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
@@ -13777,7 +16908,7 @@ describe('production device and lease lifecycle', () => {
     armed.authoritativeMe.mockImplementationOnce(async () => {
       started();
       await new Promise<void>((resolve) => { release = resolve; });
-      return me;
+      return multiFacilityBootstrap;
     });
 
     const first = armed.runtime.handleAuthorityEvent('AUTHORIZATION_CHANGED');
@@ -14812,14 +17943,18 @@ describe('deterministic runtime composition regression matrix', () => {
     const graphA = runtimeA as unknown as {
       credentialPublicationCoordinator: ActiveRefreshCredentialCoordinator;
       credentialSecretStore: RuntimeTestSecretStore;
+      credentialStoreProcessScope: object;
     };
     const graphB = runtimeB as unknown as {
       credentialPublicationCoordinator: ActiveRefreshCredentialCoordinator;
       credentialSecretStore: RuntimeTestSecretStore;
+      credentialStoreProcessScope: object;
     };
 
     expect(graphA.credentialPublicationCoordinator).toBe(graphB.credentialPublicationCoordinator);
     expect(graphA.credentialSecretStore).not.toBe(graphB.credentialSecretStore);
+    expect(graphA.credentialStoreProcessScope).toBe(secretStore);
+    expect(graphB.credentialStoreProcessScope).toBe(secretStore);
     const coordinator = graphA.credentialPublicationCoordinator;
     const oldOwner = coordinator.createOwner();
     const ownerA = coordinator.createOwner();

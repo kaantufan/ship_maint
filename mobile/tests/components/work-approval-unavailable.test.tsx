@@ -16,6 +16,7 @@ const baseContext: MobileFieldContext = {
   phase: 'READY',
   accountAccessMode: 'FULL',
   accountAccessRevision: 'a'.repeat(64),
+  authorizationRevision: 'wire-revision-a',
   writeAuthority: 'FULL',
   deviceId: '00000000-0000-4000-8000-000000000005',
   principal: { companyId: mockCompanyId, principalId: mockPrincipalId, role: 'MANAGER', authzVersion: 7 },
@@ -214,15 +215,30 @@ test('deduplicates same-tick approval taps with one stable idempotency wire and 
   const predicate = invalidate.mock.calls.find(
     (call) => typeof call[0]?.predicate === 'function',
   )?.[0]?.predicate;
-  expect(predicate?.({ queryKey: [
-    'mobile-field', 'work-order', mockCompanyId, mockPrincipalId, mockFacilityId, 7,
-    '00000000-0000-4000-8000-000000000005',
-  ] } as never)).toBe(true);
-  expect(predicate?.({ queryKey: [
-    'mobile-field', 'work-order', mockCompanyId, mockPrincipalId,
-    '00000000-0000-4000-8000-000000000099', 7,
-    '00000000-0000-4000-8000-000000000005',
-  ] } as never)).toBe(false);
+  const queryKey = (overrides: {
+    companyId?: string;
+    principalId?: string;
+    facilityId?: string;
+    authzVersion?: number;
+    authorizationRevision?: string;
+    deviceId?: string;
+  } = {}) => [
+    'mobile-field', 'work-order',
+    overrides.companyId ?? mockCompanyId,
+    overrides.principalId ?? mockPrincipalId,
+    overrides.facilityId ?? mockFacilityId,
+    overrides.authzVersion ?? 7,
+    overrides.authorizationRevision ?? 'wire-revision-a',
+    overrides.deviceId ?? '00000000-0000-4000-8000-000000000005',
+    'MANAGER', 'capability-fingerprint', 'query-hash',
+  ];
+  expect(predicate?.({ queryKey: queryKey() } as never)).toBe(true);
+  expect(predicate?.({ queryKey: queryKey({ authorizationRevision: 'wire-revision-b' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ deviceId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ companyId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ principalId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ facilityId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ authzVersion: 8 }) } as never)).toBe(false);
 });
 
 test('normalizes and bounds the correction comment before the one permitted wire call', async () => {

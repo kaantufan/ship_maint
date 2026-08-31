@@ -821,7 +821,7 @@ describe('SQLCipher vault', () => {
     expect(sql).toContain('authz_version INTEGER NOT NULL');
     expect(sql).toContain('revision INTEGER NOT NULL');
     expect(sql).not.toMatch(/DELETE\s+FROM/i);
-    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(VAULT_MIGRATIONS.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   });
 
   it('appends immutable URL-free multipart resume checkpoints as migration 11', () => {
@@ -933,6 +933,58 @@ describe('SQLCipher vault', () => {
     expect(() => insert({ invalidatedAt: '2026-08-27T12:01:00.000Z' })).toThrow();
     expect(() => insert({ invalidatedAt: 'not-an-iso-timestamp', reason: 'FIELD_PROJECTION_CACHE_INVALID' })).toThrow();
     expect(() => insert({ reason: 'FIELD_PROJECTION_CACHE_INVALID' })).toThrow();
+  });
+
+  it('adds an exact-scope durable last-successful-sync checkpoint in migration 16', () => {
+    const migration = VAULT_MIGRATIONS.find(({ id }) => id === 16);
+    expect(migration?.id).toBe(16);
+    const sql = migration?.statements.join('\n') ?? '';
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS runtime_sync_checkpoint');
+    expect(sql).toContain('company_id TEXT NOT NULL');
+    expect(sql).toContain('principal_id TEXT NOT NULL');
+    expect(sql).toContain('authz_version INTEGER NOT NULL CHECK (authz_version > 0)');
+    expect(sql).toContain('facility_id TEXT NOT NULL');
+    expect(sql).toContain('authorization_revision TEXT NOT NULL');
+    expect(sql).toContain("length(last_successful_sync)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', last_successful_sync)=last_successful_sync");
+    expect(sql).toMatch(/PRIMARY KEY \(company_id,principal_id,authz_version,facility_id\)/);
+    expect(sql).not.toMatch(/\b(?:DROP|DELETE|ALTER)\b/i);
+
+    const database = new DatabaseSync(':memory:');
+    try {
+      for (const statement of migration?.statements ?? []) database.exec(statement);
+      const valid = [
+        '00000000-0000-4000-8000-000000000001',
+        '00000000-0000-4000-8000-000000000002',
+        7,
+        '00000000-0000-4000-8000-000000000003',
+        'authorization-revision-1',
+        '2026-08-05T00:00:00.000Z',
+      ] as const;
+      expect(() => database.prepare(
+        `INSERT INTO runtime_sync_checkpoint(
+          company_id,principal_id,authz_version,facility_id,authorization_revision,last_successful_sync
+        ) VALUES (?,?,?,?,?,?)`,
+      ).run(...valid)).not.toThrow();
+      expect(database.prepare(
+        `SELECT company_id,principal_id,authz_version,facility_id,authorization_revision,last_successful_sync
+         FROM runtime_sync_checkpoint`,
+      ).get()).toEqual({
+        company_id: valid[0], principal_id: valid[1], authz_version: valid[2], facility_id: valid[3],
+        authorization_revision: valid[4], last_successful_sync: valid[5],
+      });
+      expect(() => database.prepare(
+        `INSERT INTO runtime_sync_checkpoint(
+          company_id,principal_id,authz_version,facility_id,authorization_revision,last_successful_sync
+        ) VALUES (?,?,?,?,?,?)`,
+      ).run(valid[0], valid[1], valid[2], valid[3], valid[4], 'not-an-iso-timestamp')).toThrow();
+      expect(() => database.prepare(
+        `INSERT INTO runtime_sync_checkpoint(
+          company_id,principal_id,authz_version,facility_id,authorization_revision,last_successful_sync
+        ) VALUES (?,?,?,?,?,?)`,
+      ).run(valid[0], valid[1], 0, valid[3], valid[4], valid[5])).toThrow();
+    } finally {
+      database.close();
+    }
   });
 
   it('upgrades a shipped v14 vault, preserves valid rows, and drops malformed legacy rows fail closed', async () => {

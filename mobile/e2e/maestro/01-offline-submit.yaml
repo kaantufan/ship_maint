@@ -65,10 +65,25 @@ name: P0 offline submit
     id: assigned-work-card
 - tapOn:
     id: start-work
+- scrollUntilVisible:
+    element:
+      id: checklist-0-affirmative
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: checklist-0-affirmative
+- scrollUntilVisible:
+    element:
+      id: checklist-1-affirmative
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: checklist-1-affirmative
+- scrollUntilVisible:
+    element:
+      id: checklist-2-affirmative
+    direction: DOWN
+    timeout: 20000
 - tapOn:
     id: checklist-2-affirmative
 - scrollUntilVisible:

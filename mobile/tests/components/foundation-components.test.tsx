@@ -88,6 +88,7 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
     phase: 'READY',
     accountAccessMode: 'FULL',
     accountAccessRevision: 'a'.repeat(64),
+    authorizationRevision: 'wire-revision-a',
     writeAuthority: 'FULL',
     deviceId: '00000000-0000-4000-8000-000000000004',
     principal: { companyId, principalId, role, authzVersion: 7 },

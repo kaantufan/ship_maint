@@ -1,4 +1,5 @@
 import {
+  MobileBootstrapV2ResponseSchema,
   MobileChangePageSchema,
   MobileMyWorkSnapshotPayloadSchema,
   type MobileChangePage,
@@ -16,6 +17,67 @@ export type AssignedWorkCacheResult = {
   unavailable: number;
   nextCursor: string | null;
 };
+
+export type AssignedWorkAuthorityInput = Readonly<{
+  companyId: string;
+  principalId: string;
+  facilityId: string;
+  authzVersion: number;
+  authorizationRevision: string;
+}>;
+
+type RuntimeBootstrapAuthorityRow = Readonly<{
+  company_id: string;
+  principal_id: string;
+  authz_version: number;
+  bootstrap_json: string;
+  quarantined_at: string | null;
+  account_access_mode: string;
+  account_access_revision: string | null;
+}>;
+
+function assertAuthorizationRevision(value: string): void {
+  if (typeof value !== 'string' || value.length < 1) throw new Error('MY_WORK_AUTHORIZATION_REVISION_INVALID');
+}
+
+async function assertAssignedWorkAuthorityInTransaction(
+  database: SqlDatabase,
+  input: AssignedWorkAuthorityInput,
+): Promise<void> {
+  assertAuthorizationRevision(input.authorizationRevision);
+  const row = await database.getFirstAsync<RuntimeBootstrapAuthorityRow>(
+    `SELECT company_id,principal_id,authz_version,bootstrap_json,quarantined_at,
+       account_access_mode,account_access_revision
+     FROM runtime_bootstrap_cache WHERE company_id=? AND principal_id=?`,
+    input.companyId, input.principalId,
+  );
+  if (!row || row.quarantined_at !== null
+    || row.company_id !== input.companyId
+    || row.principal_id !== input.principalId
+    || row.authz_version !== input.authzVersion) {
+    throw new Error('MY_WORK_AUTHORIZATION_STALE');
+  }
+  try {
+    const bootstrap = MobileBootstrapV2ResponseSchema.parse(JSON.parse(row.bootstrap_json));
+    const facility = bootstrap.facilities.find(({ id }) => id === input.facilityId);
+    if (bootstrap.principal.companyId !== input.companyId
+      || bootstrap.principal.principalId !== input.principalId
+      || bootstrap.principal.authzVersion !== input.authzVersion
+      || bootstrap.authorizationRevision !== input.authorizationRevision
+      || row.account_access_mode !== bootstrap.accountAccess.mode
+      || row.account_access_revision !== bootstrap.accountAccessRevision
+      || !bootstrap.principal.assignedFacilityIds.includes(input.facilityId)
+      || !facility
+      || facility.manifest.companyId !== input.companyId
+      || facility.manifest.facilityId !== input.facilityId
+      || facility.manifest.authzVersion !== input.authzVersion) {
+      throw new Error('MY_WORK_AUTHORIZATION_STALE');
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'MY_WORK_AUTHORIZATION_STALE') throw error;
+    throw new Error('MY_WORK_AUTHORIZATION_STALE');
+  }
+}
 
 function toExecutableWork(
   projection: AssignedWorkProjection,
@@ -50,6 +112,7 @@ export async function applyAssignedWorkPage(input: {
   principalId: string;
   facilityId: string;
   authzVersion: number;
+  authorizationRevision: string;
   page: MobileChangePage;
   isRuntimeCurrent?: () => boolean;
 }): Promise<AssignedWorkCacheResult> {
@@ -59,12 +122,15 @@ export async function applyAssignedWorkPage(input: {
     }
   };
   assertCurrent();
+  assertAuthorizationRevision(input.authorizationRevision);
   const parsedPage = MobileChangePageSchema.safeParse(input.page);
   if (!parsedPage.success) throw new Error('ASSIGNED_WORK_PAGE_INVALID');
   const page = parsedPage.data;
   let cached = 0;
   let unavailable = 0;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    assertCurrent();
+    await assertAssignedWorkAuthorityInTransaction(transaction, input);
     assertCurrent();
     const stored = await transaction.getFirstAsync<{ cursor: string | null }>(
       `SELECT cursor FROM my_work_cursor
@@ -105,7 +171,8 @@ export async function applyAssignedWorkPage(input: {
           tombstone,sync_state,payload_json,updated_at)
          VALUES (?,?,?,?,?,?,?,?,0,'CACHED',?,?)
          ON CONFLICT(company_id,principal_id,authz_version,facility_id,local_id) DO UPDATE SET
-          server_id=excluded.server_id,server_version=excluded.server_version,tombstone=0,
+          server_id=excluded.server_id,server_version=excluded.server_version,
+          tombstone=CASE WHEN work_item.sync_state='CACHED' THEN 0 ELSE 1 END,
           base_version=CASE WHEN work_item.sync_state='CACHED' THEN excluded.base_version ELSE work_item.base_version END,
           sync_state=CASE WHEN work_item.sync_state='CACHED' THEN excluded.sync_state ELSE work_item.sync_state END,
           quarantine_reason=CASE WHEN work_item.sync_state='CACHED' THEN NULL ELSE work_item.quarantine_reason END,
@@ -144,9 +211,17 @@ export class AssignedWorkPuller {
     principalId: string;
     facilityId: string;
     authzVersion: number;
+    authorizationRevision: string;
     isRuntimeCurrent?: () => boolean;
   }): Promise<AssignedWorkCacheResult> {
-    const key = `${input.companyId}:${input.principalId}:${input.authzVersion}:${input.facilityId}`;
+    assertAuthorizationRevision(input.authorizationRevision);
+    const key = JSON.stringify([
+      input.companyId,
+      input.principalId,
+      input.authzVersion,
+      input.authorizationRevision,
+      input.facilityId,
+    ]);
     const active = this.flights.get(key);
     if (active) return active;
     const flight = this.execute(input).finally(() => {
@@ -161,6 +236,7 @@ export class AssignedWorkPuller {
     principalId: string;
     facilityId: string;
     authzVersion: number;
+    authorizationRevision: string;
     isRuntimeCurrent?: () => boolean;
   }): Promise<AssignedWorkCacheResult> {
     const assertCurrent = () => {

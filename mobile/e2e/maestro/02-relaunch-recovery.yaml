@@ -15,6 +15,11 @@ name: P0 durable relaunch recovery
     timeout: 60000
 - tapOn:
     id: secure-unlock-action
+- scrollUntilVisible:
+    element:
+      id: receipt-pending-evidence
+    direction: DOWN
+    timeout: 60000
 - extendedWaitUntil:
     visible:
       id: receipt-pending-evidence
