@@ -18,6 +18,7 @@ import {
   verifySourceInventory,
   writePostgresRaceSummary,
   writeMaestroJunitSummary,
+  writeMaestroJunitCleanupSummary,
   NATIVE_MAESTRO_STAGES,
   FIXTURE_ZERO_COUNT_KEYS,
 } from './evidence-receipt.mjs';
@@ -359,6 +360,67 @@ test('Maestro JUnit parser binds the expected flow to an actual clean testcase',
     const result = writeMaestroJunitSummary(input, output, 'P0 offline submit');
     assert.equal(result.tests, 1);
     assert.equal(result.status, 'PASS');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('cleanup Maestro JUnit capture records a structurally valid failed flow without a redaction failure', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-cleanup-'));
+  try {
+    const cases = [
+      ['failure', '<failure message="offline assertion failed"/>'],
+      ['error', '<error message="runner error"/>'],
+      ['skipped', '<skipped/>'],
+    ];
+    for (const [kind, resultNode] of cases) {
+      const input = path.join(root, `${kind}.xml`);
+      const output = path.join(root, `${kind}.json`);
+      fs.writeFileSync(input, `<testsuites><testsuite name="container" tests="1" failures="${kind === 'failure' ? 1 : 0}" errors="${kind === 'error' ? 1 : 0}" skipped="${kind === 'skipped' ? 1 : 0}"><testcase name="P0 offline submit">${resultNode}</testcase></testsuite></testsuites>`);
+      const result = writeMaestroJunitCleanupSummary(input, output, 'P0 offline submit');
+      assert.deepEqual(
+        { status: result.status, tests: result.tests, failures: result.failures, errors: result.errors, skipped: result.skipped },
+        { status: 'FAILED', tests: 1, failures: kind === 'failure' ? 1 : 0, errors: kind === 'error' ? 1 : 0, skipped: kind === 'skipped' ? 1 : 0 },
+      );
+      assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), result);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('cleanup Maestro JUnit capture remains fail-closed for malformed XML and an unbound expected flow', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-cleanup-invalid-'));
+  try {
+    const malformed = path.join(root, 'malformed.xml');
+    fs.writeFileSync(malformed, '<!DOCTYPE testsuite><testsuite name="container" tests="1" failures="0"><testcase name="P0 offline submit"/></testsuite>');
+    assert.throws(
+      () => writeMaestroJunitCleanupSummary(malformed, path.join(root, 'malformed.json'), 'P0 offline submit'),
+      /declarations or entities/,
+    );
+
+    const mismatched = path.join(root, 'mismatched.xml');
+    fs.writeFileSync(mismatched, '<testsuites><testsuite name="container" tests="1" failures="1" errors="0" skipped="0"><testcase name="different flow"><failure/></testcase></testsuite></testsuites>');
+    assert.throws(
+      () => writeMaestroJunitCleanupSummary(mismatched, path.join(root, 'mismatched.json'), 'P0 offline submit'),
+      /does not bind the expected executed flow/,
+    );
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Maestro JUnit CLI keeps strict PASS mode separate from cleanup diagnostics', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-cli-'));
+  try {
+    const input = path.join(root, 'failed.xml');
+    const output = path.join(root, 'failed-summary.json');
+    fs.writeFileSync(input, '<testsuites><testsuite name="container" tests="1" failures="1" errors="0" skipped="0"><testcase name="P0 offline submit"><failure/></testcase></testsuite></testsuites>');
+    const script = path.join(path.dirname(new URL(import.meta.url).pathname), 'evidence-receipt.mjs');
+    execFileSync(process.execPath, [
+      script, 'maestro-junit-cleanup', '--input', input, '--output', output, '--expected-flow', 'P0 offline submit',
+    ], { stdio: 'pipe' });
+    assert.equal(JSON.parse(fs.readFileSync(output, 'utf8')).status, 'FAILED');
+    assert.throws(
+      () => execFileSync(process.execPath, [
+        script, 'maestro-junit', '--input', input, '--output', path.join(root, 'strict-summary.json'), '--expected-flow', 'P0 offline submit',
+      ], { stdio: 'pipe' }),
+      /status|failed|errored|skipped/i,
+    );
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

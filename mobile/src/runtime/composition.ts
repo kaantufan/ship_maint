@@ -9655,17 +9655,12 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
-  private async refreshDraftReceipt(lifecycleGuard?: () => boolean): Promise<void> {
-    if (this.logoutFenced || !this.vault || !this.bootstrap || !this.snapshot.activeFacility) return;
-    const vault = this.vault;
-    const bootstrap = this.bootstrap;
-    const generation = this.runtimeGeneration;
-    const session = this.session;
-    const lifecycleGeneration = this.startupLifecycleGeneration;
-    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
-      && this.foreground
-      && this.startupLifecycleGeneration === lifecycleGeneration
-      && (lifecycleGuard?.() ?? true);
+  private async loadCurrentTerminalWorkReceipt(
+    vault: PrincipalVaultSession,
+    bootstrap: ReturnTypeOfBootstrap,
+    facilityId: string,
+    isCurrent: () => boolean,
+  ): Promise<TerminalWorkReceipt | null> {
     const terminalReceipt = await loadTerminalWorkReceipt({
       database: vault.database,
       scope: {
@@ -9673,17 +9668,41 @@ export class ProductionMobileRuntime {
         principalId: bootstrap.principal.principalId,
         authzVersion: bootstrap.principal.authzVersion,
         authorizationRevision: bootstrap.authorizationRevision,
-        facilityId: this.snapshot.activeFacility.id,
+        facilityId,
       },
       isCurrent,
       wallNow: this.wallNow,
     });
-    if (!isCurrent()) return;
+    if (!isCurrent()) return null;
     if (terminalReceipt.bindingRequired) {
       throw new Error('MOBILE_TERMINAL_WORK_RECEIPT_BINDING_MISSING');
     }
+    return terminalReceipt.receipt;
+  }
+
+  private async refreshDraftReceipt(lifecycleGuard?: () => boolean): Promise<void> {
+    if (this.logoutFenced || !this.vault || !this.bootstrap || !this.snapshot.activeFacility) return;
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const facilityId = this.snapshot.activeFacility.id;
+    const generation = this.runtimeGeneration;
+    const session = this.session;
+    const lifecycleGeneration = this.startupLifecycleGeneration;
+    const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && this.foreground
+      && this.startupLifecycleGeneration === lifecycleGeneration
+      && this.bootstrap === bootstrap
+      && this.snapshot.activeFacility?.id === facilityId
+      && (lifecycleGuard?.() ?? true);
+    const terminalReceipt = await this.loadCurrentTerminalWorkReceipt(
+      vault,
+      bootstrap,
+      facilityId,
+      isCurrent,
+    );
+    if (!isCurrent()) return;
     this.publish(
-      { terminalWorkReceipt: terminalReceipt.receipt },
+      { terminalWorkReceipt: terminalReceipt },
       { allowLoadedTerminalWorkReceipt: true },
     );
     if (!isCurrent()) return;
@@ -9692,7 +9711,7 @@ export class ProductionMobileRuntime {
       companyId: bootstrap.principal.companyId,
       principalId: bootstrap.principal.principalId,
       authzVersion: bootstrap.principal.authzVersion,
-      facilityId: this.snapshot.activeFacility.id,
+      facilityId,
     });
     if (!isCurrent()) return;
     await Promise.all(drafts.filter((draft) => draft.batchId).map((draft) => {
@@ -9705,6 +9724,22 @@ export class ProductionMobileRuntime {
       this.receiptFlights.set(key, flight);
       return flight;
     }));
+    if (!isCurrent()) return;
+    // A draft receipt flight may advance its final sealed stage and create
+    // the immutable terminal binding after the initial read above. Reload the
+    // exact owner scope before publishing so the same reconciliation turn
+    // exposes the newly durable receipt without weakening lifecycle fencing.
+    const refreshedTerminalReceipt = await this.loadCurrentTerminalWorkReceipt(
+      vault,
+      bootstrap,
+      facilityId,
+      isCurrent,
+    );
+    if (!isCurrent()) return;
+    this.publish(
+      { terminalWorkReceipt: refreshedTerminalReceipt },
+      { allowLoadedTerminalWorkReceipt: true },
+    );
   }
 
   private async refreshOneDraftReceipt(

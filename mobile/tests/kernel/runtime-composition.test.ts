@@ -255,6 +255,7 @@ const ids = {
   leaseId: '00000000-0000-4000-8000-000000000004',
   deviceId: '00000000-0000-4000-8000-000000000005',
 };
+const RUNTIME_ATTACHMENT_ID = '00000000-0000-4000-8000-000000000024';
 
 const ACCOUNT_REVISION_R1 = 'a'.repeat(64);
 const ACCOUNT_REVISION_R2 = 'b'.repeat(64);
@@ -537,6 +538,22 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   terminalReceiptFixture: Record<string, unknown> | null = null;
   terminalBatchFixture: Record<string, unknown> | null = null;
   terminalJournalFixtures: Record<string, unknown>[] = [];
+  submissionStages = new Map<number, {
+    state: string;
+    operation_ids_json: string;
+    batch_id: string | null;
+  }>();
+  batchRows = new Map<string, {
+    company_id: string;
+    principal_id: string;
+    authz_version: number;
+    facility_id: string;
+    authorization_revision: string | null;
+    operation_count: number;
+    runtime_state: string | null;
+    convergence_state: string | null;
+  }>();
+  journalRows = new Map<string, Record<string, unknown>[]>();
   workStageState: 'SEALED' | 'APPLIED' = 'SEALED';
   correctionSource: {
     op_id: string;
@@ -588,6 +605,14 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     release: Promise<void>;
   } | null = null;
   private deferredReceiptRead: { started: () => void; release: Promise<void> } | null = null;
+  private terminalReceiptReadCount = 0;
+  private deferredTerminalReceiptRead: {
+    readNumber: number;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+  private terminalReceiptReadFailure: { readNumber: number; error: Error } | null = null;
+  private terminalReceiptReadCorruptAt: number | null = null;
   private deferredTransaction: { started: () => void; release: Promise<void> } | null = null;
   private nextRunFailure: { pattern: RegExp; error: Error } | null = null;
   private nextGetFirstFailure: { pattern: RegExp; error: Error } | null = null;
@@ -651,6 +676,27 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     const releasePromise = new Promise<void>((resolve) => { release = resolve; });
     this.deferredReceiptRead = { started, release: releasePromise };
     return { started: startedPromise, release };
+  }
+
+  deferTerminalReceiptRead(readNumber: number): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredTerminalReceiptRead = { readNumber, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
+
+  failTerminalReceiptRead(readNumber: number, error: Error): void {
+    this.terminalReceiptReadFailure = { readNumber, error };
+  }
+
+  get terminalReceiptReadsCount(): number {
+    return this.terminalReceiptReadCount;
+  }
+
+  corruptTerminalReceiptRead(readNumber: number): void {
+    this.terminalReceiptReadCorruptAt = readNumber;
   }
 
   failNextRun(pattern: RegExp, error: Error): void {
@@ -1004,12 +1050,101 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         this.additionalWorkRows.set(localId, persisted);
       }
     }
+    if (sql.includes('INSERT INTO operation_envelope(')) {
+      const batchId = params[1] as string;
+      const rows = this.journalRows.get(batchId) ?? [];
+      rows.push({
+        op_id: params[0],
+        batch_id: batchId,
+        company_id: params[4],
+        principal_id: params[3],
+        authz_version: params[6],
+        facility_id: params[5],
+        schema_version: params[8],
+        operation_type: params[9],
+        entity_type: params[10],
+        entity_id: params[11],
+        correction_for_operation_id: params[19] ?? null,
+        status: 'QUEUED',
+      });
+      this.journalRows.set(batchId, rows);
+    }
+    if (sql.includes("INSERT INTO operation_status(op_id,state,updated_at)")) {
+      const operationId = params[0] as string;
+      for (const rows of this.journalRows.values()) {
+        const row = rows.find((candidate) => candidate.op_id === operationId);
+        if (row) row.status = 'QUEUED';
+      }
+    }
+    if (sql.includes('INSERT INTO sync_batch(')) {
+      this.batchRows.set(params[0] as string, {
+        company_id: params[1],
+        principal_id: params[2],
+        facility_id: params[3],
+        authz_version: params[4],
+        authorization_revision: params[5],
+        operation_count: params[8],
+        runtime_state: null,
+        convergence_state: null,
+      });
+    }
+    if (sql.includes('INSERT INTO terminal_work_receipt(')) {
+      const batchId = params[8] as string;
+      this.terminalReceiptFixture = {
+        company_id: params[0],
+        principal_id: params[1],
+        authz_version: params[2],
+        authorization_revision: params[3],
+        facility_id: params[4],
+        local_id: params[5],
+        work_order_id: params[6],
+        correction_for_operation_id: params[7],
+        batch_id: batchId,
+        schema_version: params[9],
+        created_at: params[10],
+      };
+    }
+    if (sql.includes('INSERT INTO work_submission_stage')) {
+      this.submissionStages.set(params[5] as number, {
+        state: 'QUEUED',
+        operation_ids_json: params[6],
+        batch_id: null,
+      });
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='SEALED'")) {
+      const stageIndex = params[7] as number;
+      const stage = this.submissionStages.get(stageIndex);
+      if (stage) {
+        this.submissionStages.set(stageIndex, {
+          ...stage,
+          state: 'SEALED',
+          batch_id: params[0] as string,
+        });
+      }
+      this.workStageState = 'SEALED';
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) {
+      const stageIndex = params[6] as number;
+      const stage = this.submissionStages.get(stageIndex);
+      if (stage) this.submissionStages.set(stageIndex, { ...stage, state: 'APPLIED' });
+      this.workStageState = 'APPLIED';
+    }
+    if (sql.includes('INSERT INTO sync_batch_runtime(')) {
+      const batchId = params[0] as string;
+      const batch = this.batchRows.get(batchId);
+      if (batch) {
+        this.batchRows.set(batchId, {
+          ...batch,
+          runtime_state: 'QUEUED',
+          convergence_state: null,
+        });
+      }
+    }
     if (sql.includes("evidence_upload_attempt_v12 SET state='RETRYABLE'")
       || sql.includes("evidence_upload_attempt SET state='RETRYABLE'")) {
       this.evidenceRetryState = 'RETRYABLE';
       this.evidenceRetryAt = params[0];
     }
-    if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) this.workStageState = 'APPLIED';
     if (sql.includes('INSERT INTO runtime_bootstrap_cache')) {
       if (this.bootstrapCachePersistenceVisible) {
         this.bootstrapCacheFixture = {
@@ -1179,7 +1314,29 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
       } as T;
     }
+    if (sql.includes('FROM work_submission_stage')) {
+      return (this.submissionStages.get(params[5] as number) ?? null) as T | null;
+    }
     if (sql.includes('FROM terminal_work_receipt')) {
+      if (sql.includes('WHERE batch_id=?')) {
+        const batchId = params[0] as string;
+        return (this.terminalReceiptFixture?.batch_id === batchId
+          ? this.terminalReceiptFixture
+          : null) as T | null;
+      }
+      this.terminalReceiptReadCount += 1;
+      const readNumber = this.terminalReceiptReadCount;
+      if (this.terminalReceiptReadFailure?.readNumber === readNumber) {
+        const failure = this.terminalReceiptReadFailure;
+        this.terminalReceiptReadFailure = null;
+        throw failure.error;
+      }
+      if (this.deferredTerminalReceiptRead?.readNumber === readNumber) {
+        const deferred = this.deferredTerminalReceiptRead;
+        this.deferredTerminalReceiptRead = null;
+        deferred.started();
+        await deferred.release;
+      }
       const [companyId, principalId, authzVersion, authorizationRevision, facilityId] = params as [
         string, string, number, string, string,
       ];
@@ -1190,9 +1347,15 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         || receipt.authz_version !== authzVersion
         || receipt.authorization_revision !== authorizationRevision
         || receipt.facility_id !== facilityId) return null;
+      if (this.terminalReceiptReadCorruptAt === readNumber) {
+        this.terminalReceiptReadCorruptAt = null;
+        return { ...receipt, facility_id: '00000000-0000-4000-8000-000000000099' } as T;
+      }
       return receipt as T;
     }
-    if (sql.includes('FROM sync_batch b')) return this.terminalBatchFixture as T | null;
+    if (sql.includes('FROM sync_batch b')) {
+      return (this.batchRows.get(params[0] as string) ?? this.terminalBatchFixture ?? null) as T | null;
+    }
     if (sql.includes('FROM sync_batch_runtime')) {
       const batchId = params[0] as string;
       this.syncReceiptReads.push(batchId);
@@ -1202,6 +1365,25 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         await deferred.release;
       }
       return (this.syncReceipts.get(batchId) ?? this.syncReceipt) as T | null;
+    }
+    if (sql.includes('FROM evidence_metadata')) {
+      const [companyId, principalId, facilityId, authzVersion, localId] = params as [
+        string, string, string, number, string,
+      ];
+      const workOrderId = this.workPayload
+        ? (JSON.parse(this.workPayload) as { workOrderId?: string }).workOrderId
+        : null;
+      if (companyId !== ids.companyId || principalId !== ids.principalId
+        || facilityId !== ids.facilityId || authzVersion !== ids.authzVersion
+        || localId !== '00000000-0000-4000-8000-000000000023') return null;
+      return {
+        server_id: RUNTIME_ATTACHMENT_ID,
+        sync_state: 'REMOTE_AVAILABLE',
+        payload_json: JSON.stringify({
+          companyId, principalId, authzVersion, facilityId, workOrderId, localId,
+          attachmentReceipt: { attachmentId: RUNTIME_ATTACHMENT_ID, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true },
+        }),
+      } as T;
     }
     if (sql.includes('FROM evidence_upload_attempt')) {
       return (this.evidenceRetryState
@@ -1284,7 +1466,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         })) as T[];
     }
     if (sql.includes('FROM operation_envelope e') && sql.includes('WHERE e.batch_id=?')) {
-      return this.terminalJournalFixtures as T[];
+      return (this.journalRows.get(_params[0] as string) ?? this.terminalJournalFixtures) as T[];
     }
     if (!sql.includes('FROM work_item')) return [] as T[];
     const rows = [
@@ -1347,6 +1529,9 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       terminalReceiptFixture: this.terminalReceiptFixture ? cloneJson(this.terminalReceiptFixture) : null,
       terminalBatchFixture: this.terminalBatchFixture ? cloneJson(this.terminalBatchFixture) : null,
       terminalJournalFixtures: cloneJson(this.terminalJournalFixtures),
+      submissionStages: new Map([...this.submissionStages].map(([key, row]) => [key, { ...row }])),
+      batchRows: new Map([...this.batchRows].map(([key, row]) => [key, { ...row }])),
+      journalRows: new Map([...this.journalRows].map(([key, rows]) => [key, cloneJson(rows)])),
       offlineLeaseQuarantined: this.offlineLeaseQuarantined,
       facilitySelection: this.facilitySelection && { ...this.facilitySelection },
       workSelection: this.workSelection && { ...this.workSelection },
@@ -1457,6 +1642,15 @@ function cloneRuntimeEvidenceDatabase(source: RuntimeEvidenceDatabase): RuntimeE
     ? cloneJson(source.terminalBatchFixture)
     : null;
   copy.terminalJournalFixtures = cloneJson(source.terminalJournalFixtures);
+  copy.submissionStages = new Map(
+    [...source.submissionStages].map(([key, row]) => [key, { ...row }]),
+  );
+  copy.batchRows = new Map(
+    [...source.batchRows].map(([key, row]) => [key, { ...row }]),
+  );
+  copy.journalRows = new Map(
+    [...source.journalRows].map(([key, rows]) => [key, cloneJson(rows)]),
+  );
   copy.workStageState = source.workStageState;
   copy.correctionSource = source.correctionSource ? cloneJson(source.correctionSource) : null;
   copy.bootstrapCacheFixture = source.bootstrapCacheFixture
@@ -1764,8 +1958,9 @@ function armEvidenceRuntime(
       deviceId: ids.deviceId,
       leaseToken: 'signed-lease',
       clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
+      killSwitches: bootstrap.killSwitches,
     },
-    signer: { destroy: jest.fn() },
+    signer: { signOperation: () => 'A'.repeat(86), destroy: jest.fn() },
   });
   // A durable work draft without its matching bootstrap graph is an
   // intentionally incoherent fixture. Seed the prior graph before an
@@ -1791,6 +1986,94 @@ function armEvidenceRuntime(
     updated_at: draft.updatedAt,
   };
   return vault;
+}
+
+async function armFinalSealReceiptRuntime(): Promise<{
+  database: RuntimeEvidenceDatabase;
+  runtime: ProductionMobileRuntime;
+  draft: WorkExecutionDraft;
+  penultimateBatchId: string;
+  operationIds: readonly string[];
+  kick: jest.Mock;
+}> {
+  const database = new RuntimeEvidenceDatabase();
+  const penultimateBatchId = '00000000-0000-4000-8000-000000000060';
+  const operationIds = [
+    '00000000-0000-4000-8000-000000000061',
+    '00000000-0000-4000-8000-000000000062',
+    '00000000-0000-4000-8000-000000000063',
+    '00000000-0000-4000-8000-000000000064',
+    '00000000-0000-4000-8000-000000000065',
+  ] as const;
+  const base = pendingEvidenceDraft();
+  const evidenceItem = base.evidence!;
+  const draft: WorkExecutionDraft = {
+    ...base,
+    status: 'ACCEPTED',
+    batchId: penultimateBatchId,
+    checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+    meter: base.meter ? { ...base.meter, value: '12' } : null,
+    remoteAttachmentId: RUNTIME_ATTACHMENT_ID,
+    remoteAttachmentIds: [{ evidenceLocalId: evidenceItem.localId, attachmentId: RUNTIME_ATTACHMENT_ID }],
+    submissionOperationIds: [...operationIds],
+    submissionBatchIds: [penultimateBatchId],
+    submissionStage: 1,
+  };
+  await persistWorkDraft(database, draft);
+  database.syncReceipts.set(penultimateBatchId, { state: 'TERMINAL', change_state: 'CONVERGED' });
+  database.batchRows.set(penultimateBatchId, {
+    company_id: draft.companyId,
+    principal_id: draft.principalId,
+    authz_version: draft.authzVersion,
+    facility_id: draft.facilityId,
+    authorization_revision: bootstrap.authorizationRevision,
+    operation_count: 1,
+    runtime_state: 'TERMINAL',
+    convergence_state: 'CONVERGED',
+  });
+  database.journalRows.set(penultimateBatchId, [{
+    op_id: operationIds[1],
+    batch_id: penultimateBatchId,
+    company_id: draft.companyId,
+    principal_id: draft.principalId,
+    authz_version: draft.authzVersion,
+    facility_id: draft.facilityId,
+    schema_version: 1,
+    operation_type: 'CHECKLIST_ITEM_CAS',
+    entity_type: 'WorkOrderChecklist',
+    entity_id: draft.checklist[0]!.id,
+    correction_for_operation_id: null,
+    status: 'APPLIED',
+  }]);
+  database.submissionStages.set(1, {
+    state: 'SEALED',
+    operation_ids_json: JSON.stringify([operationIds[1]]),
+    batch_id: penultimateBatchId,
+  });
+  database.submissionStages.set(2, {
+    state: 'QUEUED',
+    operation_ids_json: JSON.stringify(operationIds.slice(2)),
+    batch_id: null,
+  });
+  const runtime = new ProductionMobileRuntime({ ...dependencies({}).dependencies, wallNow: Date.now });
+  armEvidenceRuntime(runtime, database, draft);
+  const kick = jest.fn(async (batchId: string) => {
+    const batch = database.batchRows.get(batchId);
+    if (!batch || database.terminalReceiptFixture?.batch_id !== batchId) {
+      throw new Error('TEST_FINAL_BATCH_NOT_SEALED');
+    }
+    database.batchRows.set(batchId, {
+      ...batch,
+      runtime_state: 'TERMINAL',
+      convergence_state: 'CONVERGED',
+    });
+    database.syncReceipts.set(batchId, { state: 'TERMINAL', change_state: 'CONVERGED' });
+    for (const row of database.journalRows.get(batchId) ?? []) row.status = 'APPLIED';
+  });
+  Object.assign(runtime as unknown as Record<string, unknown>, {
+    syncEngine: { kick },
+  });
+  return { database, runtime, draft, penultimateBatchId, operationIds, kick };
 }
 
 async function armWorkSelectionRuntime(
@@ -10721,6 +11004,97 @@ describe('production mobile runtime cold start', () => {
       database, companyId: ids.companyId, principalId: ids.principalId,
       authzVersion: ids.authzVersion, facilityId: ids.facilityId, localId: sibling.localId,
     })).resolves.toMatchObject({ localId: sibling.localId, status: 'RETRYABLE' });
+  });
+
+  it('reloads the terminal receipt after the real final seal creates its binding', async () => {
+    const { database, runtime, draft, penultimateBatchId, operationIds, kick } =
+      await armFinalSealReceiptRuntime();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      cachedWork: { localId: draft.localId, status: 'ACCEPTED' },
+      selectedWorkLocalId: draft.localId,
+      workItems: [expect.objectContaining({ localId: draft.localId })],
+      terminalWorkReceipt: null,
+    });
+    expect(database.terminalReceiptFixture).toBeNull();
+
+    await (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+
+    const finalBatchId = database.terminalReceiptFixture?.batch_id as string | undefined;
+    expect(finalBatchId).toEqual(expect.any(String));
+    expect(finalBatchId).not.toBe(penultimateBatchId);
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO terminal_work_receipt('))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch('))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch_runtime('))).toBe(true);
+    expect(database.journalRows.get(finalBatchId!)).toHaveLength(3);
+    expect(database.journalRows.get(finalBatchId!)!.map((row) => row.status))
+      .toEqual(['APPLIED', 'APPLIED', 'APPLIED']);
+    expect(database.syncReceiptReads).toContain(finalBatchId);
+    expect(database.submissionStages.get(1)).toMatchObject({ state: 'APPLIED', batch_id: penultimateBatchId });
+    expect(database.submissionStages.get(2)).toMatchObject({ state: 'APPLIED', batch_id: finalBatchId });
+    expect(database.runs.some(({ sql, params }) => sql.includes('INSERT INTO operation_envelope(')
+      && params[0] === operationIds[4])).toBe(true);
+    expect(kick).toHaveBeenCalledWith(finalBatchId);
+    expect(runtime.getSnapshot()).toMatchObject({
+      draft: { localId: draft.localId, status: 'APPLIED' },
+      terminalWorkReceipt: {
+        companyId: draft.companyId,
+        principalId: draft.principalId,
+        authzVersion: draft.authzVersion,
+        authorizationRevision: bootstrap.authorizationRevision,
+        facilityId: draft.facilityId,
+        localId: draft.localId,
+        workOrderId: draft.workOrderId,
+        batchId: finalBatchId,
+      },
+    });
+  });
+
+  it.each([
+    ['read failure', (database: RuntimeEvidenceDatabase) => {
+      database.failTerminalReceiptRead(2, new Error('SIMULATED_SECOND_TERMINAL_RECEIPT_READ_FAILURE'));
+    }, 'MOBILE_TERMINAL_WORK_RECEIPT_READ_FAILED'] as const,
+    ['corrupt binding', (database: RuntimeEvidenceDatabase) => {
+      database.corruptTerminalReceiptRead(2);
+    }, 'MOBILE_TERMINAL_WORK_RECEIPT_BINDING_MISSING'] as const,
+  ])('fails closed when the final-seal second receipt read has %s', async (_label, inject, expectedError) => {
+    const { database, runtime } = await armFinalSealReceiptRuntime();
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = runtime.subscribe(() => observed.push(runtime.getSnapshot()));
+    try {
+      inject(database);
+      const refresh = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      await expect(refresh).rejects.toThrow(expectedError);
+      expect(database.terminalReceiptReadsCount).toBe(2);
+      expect(database.syncCheckpoint).toBeNull();
+      expect(runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+      expect(runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('does not publish the final receipt when its second read is fenced by lifecycle change', async () => {
+    const { database, runtime } = await armFinalSealReceiptRuntime();
+    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+    const unsubscribe = runtime.subscribe(() => observed.push(runtime.getSnapshot()));
+    const secondRead = database.deferTerminalReceiptRead(2);
+    const refresh = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+    try {
+      await secondRead.started;
+      runtime.setForeground(false);
+      secondRead.release();
+      await expect(refresh).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(database.terminalReceiptReadsCount).toBe(2);
+      expect(database.syncCheckpoint).toBeNull();
+      expect(runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+      expect(observed.every((snapshot) => snapshot.terminalWorkReceipt === null)).toBe(true);
+      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+    } finally {
+      secondRead.release();
+      unsubscribe();
+    }
   });
 
   it('keeps an accepted durable batch moving to applied while foreground and never double-submits', async () => {

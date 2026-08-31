@@ -121,6 +121,7 @@ cleanup() {
   local process_status=0 scope_status=0 fixture_cleanup_status=0 verify_zero_status=0
   local docker_log_status=0 container_status=0 inventory_status=0 source_status=0
   local redaction_status=0 artifact_status=0 run_root_status=0 validator_status=0
+  local maestro_summary_validation_status=0
   local native_device_status=0 native_tree_status=0
   if [[ "$native_platform" == 'IOS_SIMULATOR' ]]; then
     mkdir -p "$native_dir" || native_device_status=1
@@ -361,16 +362,19 @@ cleanup() {
         expected_flow="${native_stage_flows[$stage_index]}"
         redacted_junit="$artifact_dir/maestro-$maestro_stage.xml"
         if [[ -f "$redacted_junit" && ! -L "$redacted_junit" ]]; then
-          node "$script_dir/evidence-receipt.mjs" maestro-junit \
+          if ! node "$script_dir/evidence-receipt.mjs" maestro-junit-cleanup \
             --input "$redacted_junit" \
             --output "$artifact_dir/maestro-$maestro_stage-summary.json" \
-            --expected-flow "$expected_flow" || redaction_status=1
+            --expected-flow "$expected_flow"; then
+            maestro_summary_validation_status=1
+          fi
         elif [[ "$primary_phase" == 'complete' ]]; then
           artifact_status=1
         fi
       done
     fi
   fi
+  [[ "$maestro_summary_validation_status" -eq 0 ]] || redaction_status=1
 
   local manifest_sha='0' config_sha='0' source_sha='0' scope_sha='0'
   [[ -f "$manifest_path" ]] && manifest_sha="$(shasum -a 256 "$manifest_path" | awk '{print $1}')"

@@ -308,7 +308,8 @@ function xmlAttributes(source) {
   return attributes;
 }
 
-export function writeMaestroJunitSummary(input, output, expectedFlow) {
+export function writeMaestroJunitSummary(input, output, expectedFlow, options = undefined) {
+  const cleanupCapture = options?.mode === 'cleanup';
   const stat = fs.lstatSync(input);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 32 || stat.size > 1024 * 1024
       || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{2,80}$/.test(expectedFlow)) {
@@ -323,6 +324,9 @@ export function writeMaestroJunitSummary(input, output, expectedFlow) {
     throw new Error('Maestro JUnit suite structure is invalid');
   }
   let tests = 0;
+  let failures = 0;
+  let errors = 0;
+  let skipped = 0;
   let expectedFlowExecuted = false;
   for (const suiteMatch of suiteMatches) {
     const suite = xmlAttributes(suiteMatch[1]);
@@ -357,7 +361,7 @@ export function writeMaestroJunitSummary(input, output, expectedFlow) {
         if (nodes.length > 0) observed[counter] += 1;
       }
       if (statusNodes > 1) throw new Error('Maestro JUnit testcase has conflicting result nodes');
-      if (testcase.name === expectedFlow && statusNodes === 0) expectedFlowExecuted = true;
+      if (testcase.name === expectedFlow && (cleanupCapture || statusNodes === 0)) expectedFlowExecuted = true;
     }
     if (Number(suite.tests) !== testcaseMatches.length
         || Number(suite.failures) !== observed.failures
@@ -366,7 +370,10 @@ export function writeMaestroJunitSummary(input, output, expectedFlow) {
       throw new Error('Maestro JUnit suite counters do not match testcase result nodes');
     }
     tests += testcaseMatches.length;
-    if (observed.failures !== 0 || observed.errors !== 0 || observed.skipped !== 0) {
+    failures += observed.failures;
+    errors += observed.errors;
+    skipped += observed.skipped;
+    if (!cleanupCapture && (observed.failures !== 0 || observed.errors !== 0 || observed.skipped !== 0)) {
       throw new Error('Maestro JUnit contains a failed, errored or skipped test');
     }
   }
@@ -374,11 +381,15 @@ export function writeMaestroJunitSummary(input, output, expectedFlow) {
     throw new Error('Maestro JUnit does not bind the expected executed flow');
   }
   const summary = {
-    schemaVersion: 1, status: 'PASS', expectedFlow, tests,
-    failures: 0, errors: 0, skipped: 0, junitSha256: fileSha256(input),
+    schemaVersion: 1, status: failures !== 0 || errors !== 0 || skipped !== 0 ? 'FAILED' : 'PASS',
+    expectedFlow, tests, failures, errors, skipped, junitSha256: fileSha256(input),
   };
   writePrivateJson(output, summary);
   return summary;
+}
+
+export function writeMaestroJunitCleanupSummary(input, output, expectedFlow) {
+  return writeMaestroJunitSummary(input, output, expectedFlow, { mode: 'cleanup' });
 }
 
 export function finalizeScopeVerification(file) {
@@ -1176,6 +1187,10 @@ if (isMain) {
       );
     } else if (command === 'maestro-junit') {
       writeMaestroJunitSummary(
+        option(arguments_, '--input'), option(arguments_, '--output'), option(arguments_, '--expected-flow'),
+      );
+    } else if (command === 'maestro-junit-cleanup') {
+      writeMaestroJunitCleanupSummary(
         option(arguments_, '--input'), option(arguments_, '--output'), option(arguments_, '--expected-flow'),
       );
     } else if (command === 'finalize-scope') {

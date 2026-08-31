@@ -361,7 +361,12 @@ test('parent rebuilds Android Maestro summaries from the redacted JUnit artifact
   assert.match(runner, /expected_flow="\$\{native_stage_flows\[\$stage_index\]\}"/);
   assert.match(
     runner,
-    /redacted_junit="\$artifact_dir\/maestro-\$maestro_stage\.xml"[\s\S]{0,500}maestro-junit[\s\S]{0,300}--input "\$redacted_junit"[\s\S]{0,300}maestro-\$maestro_stage-summary\.json/,
+    /redacted_junit="\$artifact_dir\/maestro-\$maestro_stage\.xml"[\s\S]{0,500}maestro-junit-cleanup[\s\S]{0,300}--input "\$redacted_junit"[\s\S]{0,300}maestro-\$maestro_stage-summary\.json/,
+  );
+  assert.match(
+    runner,
+    /maestro_summary_validation_status=1[\s\S]{0,200}redaction_status=1/,
+    'cleanup summary validation must be tracked separately before it is folded into redaction status',
   );
 });
 
