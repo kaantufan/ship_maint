@@ -15049,7 +15049,23 @@ export class ProductionMobileRuntime {
       try {
         await task();
         this.sparseLogoutSteps.delete(step);
-      } catch { /* The exact failed step remains owned for retry. */ }
+      } catch (error) {
+        // Temporary native diagnosis: expose only a fixed classification so
+        // the disposable emulator can identify the failed local barrier
+        // without ever logging SQL, key material, tokens, or native causes.
+        if (typeof console !== 'undefined' && typeof console.error === 'function') {
+          const diagnostic = error instanceof Error
+            ? error.message.includes('CLOSING') ? 'CONNECTION_CLOSING'
+              : error.message.includes('CLOSED') ? 'CONNECTION_CLOSED'
+                : error.message.includes('GENERATION') ? 'GENERATION_STALE'
+                  : error.message.includes('TRANSACTION') ? 'TRANSACTION_FAILURE'
+                    : error.message.includes('EVIDENCE') ? 'EVIDENCE_FAILURE'
+                      : 'OTHER'
+            : 'OTHER';
+          console.error('NERYTH_DISPOSABLE_LOGOUT_STEP_FAILED', step, diagnostic);
+        }
+        /* The exact failed step remains owned for retry. */
+      }
     }
     if (!await this.ensureLogoutDurableFence()) {
       this.pendingDurableLogoutContinuation = () => this.retrySparseLogoutSteps();
