@@ -2454,6 +2454,7 @@ async function coldStartCandidateFixture(input: {
   includeMyWork?: boolean;
   authorizationFixture?: boolean;
   authorizationPersistenceVisible?: boolean;
+  rotateAuthorization?: boolean;
 } = {}) {
   const slot = '10000000-0000-4000-8000-000000000001';
   const pendingAuthorityKey = 'neryth.pending-authority.v1';
@@ -2499,7 +2500,9 @@ async function coldStartCandidateFixture(input: {
 
   const candidatePrincipal = {
     ...me.principal,
-    authzVersion: me.principal.authzVersion + 1,
+    authzVersion: input.rotateAuthorization === false
+      ? me.principal.authzVersion
+      : me.principal.authzVersion + 1,
   };
   const candidateFacility = {
     ...me.facilities[0]!,
@@ -2513,18 +2516,26 @@ async function coldStartCandidateFixture(input: {
       ...bootstrap.leases[0]!,
       lease: {
         ...bootstrap.leases[0]!.lease,
-        leaseId: '00000000-0000-4000-8000-000000000009',
+        leaseId: input.rotateAuthorization === false
+          ? bootstrap.leases[0]!.lease.leaseId
+          : '00000000-0000-4000-8000-000000000009',
         authzVersion: candidatePrincipal.authzVersion,
       },
-      authorizationRevision: 'fingerprint-v2',
+      authorizationRevision: input.rotateAuthorization === false
+        ? bootstrap.authorizationRevision
+        : 'fingerprint-v2',
     }],
-    authorizationRevision: 'fingerprint-v2',
+    authorizationRevision: input.rotateAuthorization === false
+      ? bootstrap.authorizationRevision
+      : 'fingerprint-v2',
   } as unknown as MobileBootstrapV2Response;
   const candidateMe = {
     ...me,
     principal: candidatePrincipal,
     facilities: [candidateFacility],
-    authorizationRevision: 'fingerprint-v2',
+    authorizationRevision: input.rotateAuthorization === false
+      ? me.authorizationRevision
+      : 'fingerprint-v2',
   } as unknown as MobileMeV2Response;
   const fixture = dependencies({ secrets });
   const gateway = realSessionAuthGateway({ me: candidateMe, bootstrap: candidateBootstrap });
@@ -6552,7 +6563,8 @@ describe('production mobile runtime cold start', () => {
     try {
       await candidate.runtime.start();
       const markerBeforeUnlock = candidate.secrets.get(candidate.pendingAuthorityKey);
-      await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+      await expect(candidate.runtime.unlock())
+        .rejects.toThrow('ASSIGNED_WORK_PROJECTION_UNAVAILABLE');
 
       expect(candidate.runtime.getSnapshot()).toMatchObject({
         phase: 'LOCKED',
@@ -6603,6 +6615,114 @@ describe('production mobile runtime cold start', () => {
       await settleAuthorityFlights(candidate.runtime);
       if (replacement) await settleAuthorityFlights(replacement);
       await candidate.database.closeAsync();
+    }
+  });
+
+  it('publishes one coherent applied receipt after a verified-candidate unlock drains pending evidence', async () => {
+    const candidate = await coldStartCandidateFixture({ rotateAuthorization: false });
+    const base = pendingEvidenceDraft();
+    const draft: WorkExecutionDraft = {
+      ...base,
+      authzVersion: candidate.candidatePrincipal.authzVersion,
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: { partId: '00000000-0000-4000-8000-000000000022', expectedVersion: 3, value: '12' },
+      activeSegmentStartedAt: null,
+      elapsedSeconds: 1,
+      evidence: base.evidence ? {
+        ...base.evidence,
+        authzVersion: candidate.candidatePrincipal.authzVersion,
+      } : null,
+    };
+    const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+    const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    upload.mockResolvedValue(evidenceRuntime.parseAttachmentCompletionReceipt({
+      attachmentId: RUNTIME_ATTACHMENT_ID,
+      state: 'AVAILABLE',
+      scannerStatus: 'CLEAN',
+      available: true,
+    }));
+    const syncDispatch = jest.fn(async (batchId: string) => {
+      const batch = candidate.database.batchRows.get(batchId);
+      if (!batch) throw new Error('TEST_SYNC_BATCH_NOT_SEALED');
+      candidate.database.batchRows.set(batchId, {
+        ...batch,
+        runtime_state: 'TERMINAL',
+        convergence_state: 'CONVERGED',
+      });
+      candidate.database.syncReceipts.set(batchId, { state: 'TERMINAL', change_state: 'CONVERGED' });
+      for (const row of candidate.database.journalRows.get(batchId) ?? []) row.status = 'APPLIED';
+    });
+    const createSyncEngine = jest.spyOn(candidate.runtime as never, 'createSyncEngine' as never)
+      .mockReturnValue({
+        drainReady: jest.fn(async () => []),
+        kick: syncDispatch,
+        nextProgressAt: jest.fn(async () => null),
+      } as never);
+    candidate.candidateBootstrap.leases[0]!.lease.allowedOperationTypes = [
+      'WORK_ORDER_START',
+      'CHECKLIST_ITEM_CAS',
+      'MEASUREMENT_APPEND',
+      'EVIDENCE_DESCRIPTOR_APPEND',
+      'WORK_ORDER_COMPLETION_SUBMIT',
+    ];
+    candidate.database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(candidate.candidateBootstrap),
+      received_monotonic_ms: 900,
+      cached_at: draft.updatedAt,
+      quarantined_at: null,
+      account_access_mode: candidate.candidateBootstrap.accountAccess.mode,
+      account_access_revision: candidate.candidateBootstrap.accountAccessRevision,
+    };
+    candidate.database.authorizationPrincipal = cloneJson(candidate.candidatePrincipal);
+    candidate.database.authorizationRevision = candidate.candidateBootstrap.accountAccessRevision;
+    candidate.database.leaseFixture = cloneJson(candidate.candidateBootstrap.leases[0]!.lease);
+    candidate.database.leaseFixtures = new Map([[ids.facilityId, candidate.database.leaseFixture]]);
+    candidate.database.leaseAccountAccessRevisions = new Map([[
+      candidate.database.leaseFixture.leaseId,
+      candidate.candidateBootstrap.accountAccessRevision,
+    ]]);
+    jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
+    try {
+      await candidate.runtime.start();
+      await persistWorkDraft(candidate.database, draft);
+      await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(syncDispatch).toHaveBeenCalled();
+      expect(candidate.database.workSyncState).toBe('APPLIED');
+      expect(candidate.database.workTombstone).toBe(true);
+      expect(candidate.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        principal: {
+          companyId: candidate.candidatePrincipal.companyId,
+          principalId: candidate.candidatePrincipal.principalId,
+        },
+        activeFacility: { id: ids.facilityId },
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        writeAuthority: 'FULL',
+        leaseState: 'VALID',
+        terminalWorkReceipt: {
+          companyId: draft.companyId,
+          principalId: draft.principalId,
+          authzVersion: draft.authzVersion,
+          facilityId: draft.facilityId,
+          localId: draft.localId,
+          workOrderId: draft.workOrderId,
+        },
+      });
+      expect(candidate.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
+    } finally {
+      createSyncEngine.mockRestore();
+      readProtected.mockReset();
+      upload.mockReset();
+      await stopOnlineTestRuntime(candidate.runtime);
+      await settleAuthorityFlights(candidate.runtime);
+      await candidate.database.closeAsync();
+      jest.useRealTimers();
     }
   });
 
@@ -8896,6 +9016,18 @@ describe('production mobile runtime cold start', () => {
           accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
         },
       }),
+      createApi: () => ({
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        myWork: async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        }),
+        logout: async () => undefined,
+      }) as never,
       randomId: () => '80000000-0000-4000-8000-000000000008',
     });
 
@@ -14787,20 +14919,19 @@ describe('production mobile runtime cold start', () => {
 
   it('runs the exact online pending-authority evidence sink before publishing COMPLETE', async () => {
     jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
-    const fixture = await armPendingAuthorityEvidenceSinkFixture();
-    const { armed, database, draft, readProtected, syncDispatch, upload } = fixture;
-    const createSyncEngine = fixture.createSyncEngine;
-    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
-    upload.mockResolvedValue(fixture.available);
+    let fixture: Awaited<ReturnType<typeof armPendingAuthorityEvidenceSinkFixture>> | undefined;
     let online: Promise<void> | undefined;
     try {
-      online = armed.runtime.resumeOnline();
+      fixture = await armPendingAuthorityEvidenceSinkFixture();
+      fixture.readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+      fixture.upload.mockResolvedValue(fixture.available);
+      online = fixture.armed.runtime.resumeOnline();
       await expect(online).resolves.toBeUndefined();
-      expect(upload).toHaveBeenCalledTimes(1);
-      expect(syncDispatch).toHaveBeenCalled();
-      expect(database.workSyncState).toBe('APPLIED');
-      expect(database.workTombstone).toBe(true);
-      expect(armed.runtime.getSnapshot()).toMatchObject({
+      expect(fixture.upload).toHaveBeenCalledTimes(1);
+      expect(fixture.syncDispatch).toHaveBeenCalled();
+      expect(fixture.database.workSyncState).toBe('APPLIED');
+      expect(fixture.database.workTombstone).toBe(true);
+      expect(fixture.armed.runtime.getSnapshot()).toMatchObject({
         phase: 'READY',
         onlineSyncState: 'COMPLETE',
         workItems: [],
@@ -14808,24 +14939,64 @@ describe('production mobile runtime cold start', () => {
         cachedWork: null,
         draft: null,
         terminalWorkReceipt: {
-          companyId: draft.companyId,
-          principalId: draft.principalId,
-          authzVersion: draft.authzVersion,
+          companyId: fixture.draft.companyId,
+          principalId: fixture.draft.principalId,
+          authzVersion: fixture.draft.authzVersion,
           authorizationRevision: bootstrap.authorizationRevision,
-          facilityId: draft.facilityId,
-          localId: draft.localId,
-          workOrderId: draft.workOrderId,
+          facilityId: fixture.draft.facilityId,
+          localId: fixture.draft.localId,
+          workOrderId: fixture.draft.workOrderId,
         },
       });
     } finally {
-      createSyncEngine.mockRestore();
-      readProtected.mockReset();
-      upload.mockReset();
-      await stopOnlineTestRuntime(armed.runtime, online);
-      fixture.restoreAllowedOperationTypes();
+      if (fixture) {
+        fixture.createSyncEngine.mockRestore();
+        fixture.readProtected.mockReset();
+        fixture.upload.mockReset();
+        await stopOnlineTestRuntime(fixture.armed.runtime, online);
+        fixture.restoreAllowedOperationTypes();
+      }
       jest.useRealTimers();
     }
   });
+
+  it.each([
+    [401, 'MOBILE_AUTHENTICATION_REQUIRED', 'REAUTHENTICATION_REQUIRED'],
+    [403, 'MOBILE_FACILITY_ACCESS_DENIED', 'STALE_AUTHORIZATION'],
+  ] as const)(
+    'routes a pending-evidence attachment %i through the outer authority barrier',
+    async (status, code, expectedPhase) => {
+      jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
+      let fixture: Awaited<ReturnType<typeof armPendingAuthorityEvidenceSinkFixture>> | undefined;
+      let online: Promise<void> | undefined;
+      try {
+        fixture = await armPendingAuthorityEvidenceSinkFixture();
+        fixture.readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+        fixture.upload.mockRejectedValue(new MobileApiError(status, code, 'private attachment detail', null));
+
+        online = fixture.armed.runtime.resumeOnline();
+        await expect(online).resolves.toBeUndefined();
+
+        expect(fixture.database.workSyncState).toBe('PENDING_EVIDENCE');
+        expect(fixture.database.workQuarantineReason).toBeNull();
+        expect(fixture.armed.runtime.getSnapshot()).toMatchObject({
+          phase: expectedPhase,
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+        });
+        expect(fixture.armed.runtime.getSnapshot().errorCode).not.toContain('private attachment detail');
+      } finally {
+        if (fixture) {
+          await stopOnlineTestRuntime(fixture.armed.runtime, online);
+          fixture.createSyncEngine.mockRestore();
+          fixture.readProtected.mockReset();
+          fixture.upload.mockReset();
+          fixture.restoreAllowedOperationTypes();
+        }
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it.each(['FULL', 'READ_ONLY'] as const)(
     'does not run a suppress-only authoritative sink without an exact %s capability',
@@ -14882,6 +15053,70 @@ describe('production mobile runtime cold start', () => {
   );
 
   it.each([
+    [401, 'MOBILE_AUTHENTICATION_REQUIRED', 'TOKEN_EXPIRED'],
+    [403, 'MOBILE_FACILITY_ACCESS_DENIED', 'AUTHORIZATION_CHANGED'],
+  ] as const)(
+    'routes a scheduled evidence retry %i into the exact authority state machine without quarantine',
+    async (status, code, expectedEvent) => {
+      jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
+      const database = new RuntimeEvidenceDatabase();
+      const draft = pendingEvidenceDraft();
+      await persistWorkDraft(database, draft);
+      const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+      const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        createAttachmentTransport: () => ({}) as never,
+        wallNow: Date.now,
+      });
+      const vault = armEvidenceRuntime(runtime, database, draft);
+      const authorityEvent = jest.spyOn(runtime, 'handleAuthorityEvent')
+        .mockImplementation(async () => {
+          runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+        });
+      readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+      upload
+        .mockImplementationOnce(async (input) => {
+          await evidenceRuntime.scheduleEvidenceUploadRetry({
+            database: input.database,
+            evidence: input.evidence,
+            errorCode: 'ATTACHMENT_SCAN_PENDING',
+          });
+          return {
+            attachmentId: RUNTIME_ATTACHMENT_ID,
+            state: 'PENDING_SCAN',
+            scannerStatus: 'PENDING',
+            available: false,
+          };
+        })
+        .mockRejectedValueOnce(new MobileApiError(status, code, 'private retry detail', null));
+      try {
+        await (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+        expect(database.evidenceRetryAt).toBe('2026-08-05T00:00:30.000Z');
+
+        await jest.advanceTimersByTimeAsync(30_000);
+
+        expect(authorityEvent).toHaveBeenCalledTimes(1);
+        expect(authorityEvent).toHaveBeenCalledWith(expectedEvent);
+        expect(database.workSyncState).toBe('PENDING_EVIDENCE');
+        expect(database.workQuarantineReason).toBeNull();
+        expect(runtime.getSnapshot()).toMatchObject({
+          writeAuthority: 'VERIFYING',
+          leaseState: 'VERIFYING',
+          errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED',
+        });
+        expect(runtime.getSnapshot().errorCode).not.toContain('private retry detail');
+      } finally {
+        authorityEvent.mockRestore();
+        readProtected.mockReset();
+        upload.mockReset();
+        await runtime.lockVault(vault);
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
     ['process-owner claim replacement', 'process'] as const,
     ['process mutation epoch advance', 'mutation'] as const,
     ['foreground lifecycle drop', 'lifecycle'] as const,
@@ -14890,26 +15125,27 @@ describe('production mobile runtime cold start', () => {
     staleKind,
   ) => {
     jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
-    const fixture = await armPendingAuthorityEvidenceSinkFixture();
-    const { armed, database, readProtected, syncDispatch, upload } = fixture;
+    let fixture: Awaited<ReturnType<typeof armPendingAuthorityEvidenceSinkFixture>> | undefined;
     let markUploadStarted!: () => void;
     let releaseUpload!: () => void;
     const uploadStarted = new Promise<void>((resolve) => { markUploadStarted = resolve; });
     const uploadRelease = new Promise<void>((resolve) => { releaseUpload = resolve; });
-    const scope = (armed.runtime as unknown as { credentialStoreProcessScope: object })
-      .credentialStoreProcessScope;
+    let scope: object | undefined;
     let owners: WeakMap<object, Record<string, unknown>> | undefined;
     let mutations: WeakMap<object, Record<string, unknown>> | undefined;
     let originalOwner: Record<string, unknown> | undefined;
     let originalMutation: Record<string, unknown> | undefined;
-    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
-    upload.mockImplementation(async () => {
-      markUploadStarted();
-      await uploadRelease;
-      return fixture.available;
-    });
     let online: Promise<void> | undefined;
     try {
+      fixture = await armPendingAuthorityEvidenceSinkFixture();
+      scope = (fixture.armed.runtime as unknown as { credentialStoreProcessScope: object })
+        .credentialStoreProcessScope;
+      fixture.readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+      fixture.upload.mockImplementation(async () => {
+        markUploadStarted();
+        await uploadRelease;
+        return fixture!.available;
+      });
       online = fixture.armed.runtime.resumeOnline();
       await uploadStarted;
       owners = Reflect.get(
@@ -14942,30 +15178,32 @@ describe('production mobile runtime cold start', () => {
       }
       releaseUpload();
       await expect(online).resolves.toBeUndefined();
-      expect(syncDispatch).not.toHaveBeenCalled();
-      expect(database.workSyncState).not.toBe('APPLIED');
-      expect(database.workTombstone).toBe(false);
+      expect(fixture.syncDispatch).not.toHaveBeenCalled();
+      expect(fixture.database.workSyncState).not.toBe('APPLIED');
+      expect(fixture.database.workTombstone).toBe(false);
       expect(fixture.armed.runtime.getSnapshot()).toMatchObject({
         draft: { status: 'PENDING_EVIDENCE' },
       });
       expect(fixture.armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
     } finally {
       releaseUpload();
-      await stopOnlineTestRuntime(fixture.armed.runtime, online);
-      if (owners) {
+      if (fixture) await stopOnlineTestRuntime(fixture.armed.runtime, online);
+      if (owners && scope) {
         if (originalOwner) owners.set(scope, originalOwner);
         else owners.delete(scope);
       }
-      if (mutations) {
+      if (mutations && scope) {
         const mutationState = mutations.get(scope);
         if (originalMutation && mutationState) Object.assign(mutationState, originalMutation);
         else if (originalMutation) mutations.set(scope, originalMutation);
         else mutations.delete(scope);
       }
-      fixture.createSyncEngine.mockRestore();
-      readProtected.mockReset();
-      upload.mockReset();
-      fixture.restoreAllowedOperationTypes();
+      if (fixture) {
+        fixture.createSyncEngine.mockRestore();
+        fixture.readProtected.mockReset();
+        fixture.upload.mockReset();
+        fixture.restoreAllowedOperationTypes();
+      }
       jest.useRealTimers();
     }
   });
@@ -15573,7 +15811,7 @@ describe('production mobile runtime cold start', () => {
     let replaced = false;
     let previousBatchId: string | null = null;
     database.terminalReceiptReadHook = (readNumber) => {
-      if (readNumber !== 3 || replaced) return;
+      if (readNumber !== 2 || replaced) return;
       replaced = true;
       previousBatchId = database.terminalReceiptFixture?.batch_id as string | null;
       armTerminalReceiptFixture(database, terminalReceiptFor({
@@ -15592,7 +15830,7 @@ describe('production mobile runtime cold start', () => {
       unsubscribe();
     }
     expect(replaced).toBe(true);
-    expect(database.terminalReceiptReadsCount).toBe(3);
+    expect(database.terminalReceiptReadsCount).toBe(2);
     expect(runtime.getSnapshot().terminalWorkReceipt?.batchId).toBe(newerBatchId);
     expect(observed).toContain(newerBatchId);
     expect(previousBatchId).toEqual(expect.any(String));

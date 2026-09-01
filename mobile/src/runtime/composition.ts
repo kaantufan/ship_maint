@@ -1512,6 +1512,8 @@ function vaultUnlockErrorCode(error: unknown): string {
     'BIOMETRIC_LOCKED_OUT',
     'BIOMETRIC_AUTHENTICATION_FAILED',
     'MOBILE_SIGNING_ENROLLMENT_SCOPE_STALE',
+    'MOBILE_AUTHORITY_SINKS_INCOMPLETE',
+    'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
   ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
 }
 
@@ -9424,12 +9426,16 @@ export class ProductionMobileRuntime {
       }
       const code = vaultUnlockErrorCode(error);
       const requiresPasswordReauthentication = code === 'REAUTHENTICATION_REQUIRED';
+      const candidateSinkIncomplete = code === 'MOBILE_AUTHORITY_SINKS_INCOMPLETE'
+        || code === 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE';
       if (currentUnlockGeneration() === this.runtimeGeneration && !this.logoutFenced) {
         this.publish({
           phase: requiresPasswordReauthentication
             ? 'REAUTHENTICATION_REQUIRED'
             : !this.snapshot.online && lockedPhase === 'LOCKED' ? 'LOCKED_OFFLINE' : lockedPhase,
-          ...(requiresPasswordReauthentication ? { writeAuthority: 'FROZEN' } : {}),
+          ...(requiresPasswordReauthentication || candidateSinkIncomplete
+            ? { writeAuthority: 'FROZEN' as const, leaseState: 'NO_LEASE' as const }
+            : {}),
           errorCode: code,
         });
       } else if (!this.logoutFenced && unlockSession && this.session === unlockSession
@@ -9446,7 +9452,9 @@ export class ProductionMobileRuntime {
           draft: null,
           assignedProjectionState: 'UNAVAILABLE',
           ...(accountAccess && accountAccessRevision ? { accountAccess, accountAccessRevision } : {}),
-          writeAuthority: this.authorityRefreshRequired
+          writeAuthority: candidateSinkIncomplete
+            ? 'FROZEN'
+            : this.authorityRefreshRequired
             ? 'VERIFYING'
             : accountAccess?.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
           errorCode: code,
@@ -10037,7 +10045,11 @@ export class ProductionMobileRuntime {
             });
           }
           openedVault = null;
-          return vault;
+          // SecureUnlockGate treats a resolved vault as a successful unlock.
+          // The private sinks are still incomplete and the vault has already
+          // been closed, so surface only the bounded failure while retaining
+          // the durable candidate marker for an explicit retry.
+          throw new Error(sinkFailureCode);
         }
       }
       if (this.snapshot.online && !verifiedColdStartCandidate) {
@@ -13198,8 +13210,20 @@ export class ProductionMobileRuntime {
         try {
           await this.resumePendingEvidenceDraft(draft);
         } catch (error) {
+          if (isExplicitAuthorizationRejection(error)) throw error;
           await this.quarantineFailedEvidenceDraft(draft, error);
         }
+      }).catch(async (error) => {
+        if (!isExplicitAuthorizationRejection(error)
+          || !this.isRuntimeGenerationCurrent(generation, vault, session)
+          || !this.snapshot.online) return;
+        // The retry timer is detached from executeOnline. Route an authority
+        // response only after this tracked vault operation has settled; a 401
+        // terminal fence must not wait on the very operation invoking it.
+        // Both branches revoke FULL synchronously before their first await.
+        await this.handleAuthorityEvent(
+          error.status === 401 ? 'TOKEN_EXPIRED' : 'AUTHORIZATION_CHANGED',
+        );
       }).catch(() => undefined);
     }, delay);
     this.evidenceRetryTimers.set(key, timer);
@@ -13323,6 +13347,11 @@ export class ProductionMobileRuntime {
           if (!isCurrent() || isPendingEvidenceStaleError(error)) {
             return 'STALE' as const;
           }
+          // Authentication and authorization rejections belong to the
+          // executeOnline authority barrier. Quarantining them as malformed
+          // evidence would swallow the security response and leave the
+          // current runtime graph unfenced.
+          if (isExplicitAuthorizationRejection(error)) throw error;
           try {
             const quarantined = await this.quarantineFailedEvidenceDraft(draft, error, options);
             if (quarantined.status === 'BLOCKED') return 'BLOCKED' as const;
@@ -13563,20 +13592,6 @@ export class ProductionMobileRuntime {
       && this.snapshot.activeFacility?.id === facilityId
       && (lifecycleGuard?.() ?? true)
       && (!options?.capability || this.canRunPendingAuthorityInstallSink(options));
-    const terminalReceipt = await this.loadCurrentTerminalWorkReceipt(
-      vault,
-      bootstrap,
-      facilityId,
-      isCurrent,
-    );
-    if (!isCurrent()) return;
-    if (!options?.suppressPublications) {
-      this.publish(
-        { terminalWorkReceipt: terminalReceipt },
-        { allowLoadedTerminalWorkReceipt: true },
-      );
-    }
-    if (!isCurrent()) return;
     const drafts = await loadDurableWorkDrafts({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -13645,9 +13660,12 @@ export class ProductionMobileRuntime {
     }));
     if (!isCurrent()) return;
     // A draft receipt flight may advance its final sealed stage and create
-    // the immutable terminal binding after the initial read above. Reload the
-    // exact owner scope before publishing so the same reconciliation turn
-    // exposes the newly durable receipt without weakening lifecycle fencing.
+    // the immutable terminal binding. Read the exact owner scope only after
+    // that advancement; a terminal journal without its binding is an
+    // intermediate state owned by the current flight, never a publishable
+    // receipt or evidence-quarantine reason.
+    // This lets the same reconciliation turn expose the newly durable receipt
+    // without weakening lifecycle fencing.
     await this.loadCurrentTerminalWorkReceipt(
       vault,
       bootstrap,
