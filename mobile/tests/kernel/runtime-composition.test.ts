@@ -6618,7 +6618,12 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
-  it('publishes one coherent applied receipt after a verified-candidate unlock drains pending evidence', async () => {
+  it.each([
+    'SUCCESS', 'BACKGROUND', 'LOGOUT', 'SECOND_PENDING', 'AUTH_401', 'AUTH_403',
+    'AUTH_403_BACKGROUND', 'AUTH_403_BOTH_FAIL', 'AUTH_ACCESS', 'AUTH_ACCESS_BACKGROUND',
+    'AUTH_ACCESS_BOTH_FAIL',
+  ] as const)(
+    'handles verified-candidate pending evidence without detached authority (%s)', async (mode) => {
     const candidate = await coldStartCandidateFixture({ rotateAuthorization: false });
     const base = pendingEvidenceDraft();
     const draft: WorkExecutionDraft = {
@@ -6635,13 +6640,58 @@ describe('production mobile runtime cold start', () => {
     };
     const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
     const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+    let releaseAuthorizationBarrier: () => void = () => undefined;
+    let authorizationBarrierSpy: jest.SpyInstance | null = null;
+    let authorizationBarrier: Promise<void> | null = null;
+    if (mode === 'AUTH_401' || mode === 'AUTH_403' || mode === 'AUTH_403_BACKGROUND'
+      || mode === 'AUTH_403_BOTH_FAIL' || mode === 'AUTH_ACCESS_BACKGROUND'
+      || mode === 'AUTH_ACCESS_BOTH_FAIL') {
+      authorizationBarrier = new Promise<void>((resolve) => { releaseAuthorizationBarrier = resolve; });
+    }
+    let pendingScanPersisted!: () => void;
+    const pendingScanReady = new Promise<void>((resolve) => { pendingScanPersisted = resolve; });
     readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
-    upload.mockResolvedValue(evidenceRuntime.parseAttachmentCompletionReceipt({
-      attachmentId: RUNTIME_ATTACHMENT_ID,
-      state: 'AVAILABLE',
-      scannerStatus: 'CLEAN',
-      available: true,
-    }));
+    upload
+      .mockImplementationOnce(async (input) => {
+        await evidenceRuntime.scheduleEvidenceUploadRetry({
+          database: input.database,
+          evidence: input.evidence,
+          errorCode: 'ATTACHMENT_SCAN_PENDING',
+          now: () => new Date([
+            'SUCCESS', 'SECOND_PENDING', 'AUTH_401', 'AUTH_403', 'AUTH_403_BACKGROUND',
+            'AUTH_403_BOTH_FAIL', 'AUTH_ACCESS', 'AUTH_ACCESS_BACKGROUND', 'AUTH_ACCESS_BOTH_FAIL',
+          ].includes(mode)
+            ? '2026-08-04T23:59:30.000Z'
+            : '2026-08-05T00:00:00.000Z'),
+        });
+        pendingScanPersisted();
+        return {
+          attachmentId: RUNTIME_ATTACHMENT_ID,
+          state: 'PENDING_SCAN',
+          scannerStatus: 'PENDING',
+          available: false,
+        };
+      })
+      .mockImplementationOnce(async () => {
+        if (mode === 'AUTH_401') throw new MobileApiError(401, 'MOBILE_SESSION_EXPIRED', 'raw secret cause', null);
+        if (mode === 'AUTH_403' || mode === 'AUTH_403_BACKGROUND' || mode === 'AUTH_403_BOTH_FAIL') {
+          throw new MobileApiError(403, 'MOBILE_AUTHORIZATION_REJECTED', 'raw secret cause', null);
+        }
+        if (mode === 'AUTH_ACCESS' || mode === 'AUTH_ACCESS_BACKGROUND' || mode === 'AUTH_ACCESS_BOTH_FAIL') {
+          throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'raw secret cause', null);
+        }
+        return mode === 'SECOND_PENDING' ? {
+          attachmentId: RUNTIME_ATTACHMENT_ID,
+          state: 'PENDING_SCAN',
+          scannerStatus: 'PENDING',
+          available: false,
+        } : evidenceRuntime.parseAttachmentCompletionReceipt({
+          attachmentId: RUNTIME_ATTACHMENT_ID,
+          state: 'AVAILABLE',
+          scannerStatus: 'CLEAN',
+          available: true,
+        });
+      });
     const syncDispatch = jest.fn(async (batchId: string) => {
       const batch = candidate.database.batchRows.get(batchId);
       if (!batch) throw new Error('TEST_SYNC_BATCH_NOT_SEALED');
@@ -6685,10 +6735,184 @@ describe('production mobile runtime cold start', () => {
     jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
     try {
       await candidate.runtime.start();
+      if (authorizationBarrier) {
+        const barrier = authorizationBarrier;
+        authorizationBarrierSpy = mode === 'AUTH_401'
+          ? jest.spyOn(candidate.runtime as never, 'removeRefreshCredentialThroughFence' as never)
+            .mockImplementation((async () => { await barrier; return true; }) as never)
+          : jest.spyOn(candidate.runtime as never, 'persistAuthorizationFailureBarriers' as never)
+            .mockImplementation((async () => {
+              await barrier;
+              return mode === 'AUTH_403_BOTH_FAIL' || mode === 'AUTH_ACCESS_BOTH_FAIL'
+                ? { offlineDenyConfirmed: false, bootstrapQuarantineConfirmed: false }
+                : { offlineDenyConfirmed: true, bootstrapQuarantineConfirmed: false };
+            }) as never);
+      }
       await persistWorkDraft(candidate.database, draft);
-      await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+      const unlock = candidate.runtime.unlock();
+      void unlock.catch(() => undefined);
+      await pendingScanReady;
+      const pendingInternals = candidate.runtime as unknown as {
+        pendingEvidenceInlineWaitCancellers: Set<() => void>;
+        pendingEvidenceCandidateRetryAt: Map<string, number>;
+        evidenceRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
+      };
+      if (mode === 'BACKGROUND' || mode === 'LOGOUT') {
+        for (let index = 0; index < 200
+          && pendingInternals.pendingEvidenceInlineWaitCancellers.size === 0; index += 1) {
+          await Promise.resolve();
+        }
+        expect(pendingInternals.pendingEvidenceInlineWaitCancellers.size).toBe(1);
+      }
+      if (mode === 'AUTH_401' || mode === 'AUTH_403' || mode === 'AUTH_403_BACKGROUND'
+        || mode === 'AUTH_403_BOTH_FAIL' || mode === 'AUTH_ACCESS_BACKGROUND'
+        || mode === 'AUTH_ACCESS_BOTH_FAIL') {
+        for (let index = 0; index < 200 && upload.mock.calls.length < 2; index += 1) await Promise.resolve();
+        expect(upload).toHaveBeenCalledTimes(2);
+        for (let index = 0; index < 200
+          && candidate.runtime.getSnapshot().writeAuthority !== 'FROZEN'; index += 1) {
+          await Promise.resolve();
+        }
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', terminalWorkReceipt: null,
+        });
+        const authorityInternals = candidate.runtime as unknown as {
+          authorization: unknown; signer: unknown; syncEngine: unknown;
+        };
+        expect(authorityInternals.authorization).toBeNull();
+        expect(authorityInternals.signer).toBeNull();
+        expect(authorityInternals.syncEngine).toBeNull();
+        expect(candidate.runtime.getSnapshot().phase).not.toBe(mode === 'AUTH_401'
+          ? 'REAUTHENTICATION_REQUIRED'
+          : mode === 'AUTH_ACCESS_BACKGROUND' || mode === 'AUTH_ACCESS_BOTH_FAIL'
+            ? 'ACCESS_DISABLED'
+            : 'STALE_AUTHORIZATION');
+        expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        if (mode === 'AUTH_403_BACKGROUND' || mode === 'AUTH_ACCESS_BACKGROUND') {
+          candidate.runtime.setForeground(false);
+          expect(candidate.runtime.getSnapshot()).toMatchObject({
+            writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', terminalWorkReceipt: null,
+          });
+        }
+        releaseAuthorizationBarrier();
+      }
+      if (mode === 'BACKGROUND') candidate.runtime.setForeground(false);
+      const logout = mode === 'LOGOUT' ? candidate.runtime.logout() : null;
+      if (mode === 'LOGOUT') expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+      if (mode === 'BACKGROUND' || mode === 'LOGOUT') {
+        await expect(unlock).rejects.toThrow();
+        if (logout) await expect(logout).resolves.toBeUndefined();
+        expect(upload).toHaveBeenCalledTimes(1);
+        if (mode === 'BACKGROUND') expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        else expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeUndefined();
+        expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+        await jest.advanceTimersByTimeAsync(30_000);
+        expect(upload).toHaveBeenCalledTimes(1);
+        return;
+      }
+      if (mode === 'SECOND_PENDING') {
+        await expect(unlock).rejects.toThrow('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+        expect(upload).toHaveBeenCalledTimes(2);
+        expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+          terminalWorkReceipt: null,
+        });
+        expect(pendingInternals.evidenceRetryTimers.size).toBe(0);
+        expect(pendingInternals.pendingEvidenceInlineWaitCancellers.size).toBe(0);
+        expect(pendingInternals.pendingEvidenceCandidateRetryAt.size).toBe(0);
+        return;
+      }
+      if (mode === 'AUTH_401' || mode === 'AUTH_403' || mode === 'AUTH_403_BACKGROUND') {
+        await expect(unlock).rejects.toThrow(mode === 'AUTH_401'
+          ? 'REAUTHENTICATION_REQUIRED'
+          : 'MOBILE_AUTHORIZATION_REJECTED');
+        expect(upload).toHaveBeenCalledTimes(2);
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: mode === 'AUTH_401' ? 'REAUTHENTICATION_REQUIRED' : 'STALE_AUTHORIZATION',
+          writeAuthority: 'FROZEN',
+          leaseState: 'NO_LEASE',
+          terminalWorkReceipt: null,
+        });
+        expect(JSON.stringify(candidate.runtime.getSnapshot())).not.toContain('raw secret cause');
+        expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        expect((candidate.runtime as unknown as { vault: PrincipalVaultSession | null }).vault).toBeNull();
+        expect(candidate.vault.lock).toHaveBeenCalledTimes(1);
+        await expect(candidate.runtime.unlock()).rejects.toThrow();
+        expect(candidate.runtime.getSnapshot().phase).toBe(mode === 'AUTH_401'
+          ? 'REAUTHENTICATION_REQUIRED'
+          : 'STALE_AUTHORIZATION');
+        return;
+      }
+      if (mode === 'AUTH_403_BOTH_FAIL') {
+        await expect(unlock).rejects.toThrow('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'LOGOUT_RECOVERY_REQUIRED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+          terminalWorkReceipt: null,
+        });
+        expect(JSON.stringify(candidate.runtime.getSnapshot())).not.toContain('raw secret cause');
+        expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        expect((candidate.runtime as unknown as { vault: PrincipalVaultSession | null }).vault).toBeNull();
+        expect(candidate.vault.lock).toHaveBeenCalledTimes(1);
+        const nativeFence = candidate.fixture.dependencies.logoutIntentFence as RuntimeTestLogoutIntentFence & {
+          begin: jest.Mock;
+          read: jest.Mock;
+        };
+        expect(nativeFence.begin).toHaveBeenCalledTimes(1);
+        expect(nativeFence.read).toHaveBeenCalledTimes(2);
+        const begunReceipt = await nativeFence.begin.mock.results[0]!.value;
+        expect(await nativeFence.read.mock.results[0]!.value).toBeNull();
+        expect(await nativeFence.read.mock.results[1]!.value).toEqual(begunReceipt);
+        await expect(candidate.runtime.signIn({
+          workspace: 'acme', identifier: 'tech@example.com', password: 'secret',
+        })).rejects.toThrow('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+        await expect(candidate.runtime.unlock()).rejects.toThrow();
+        expect(candidate.runtime.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
+        return;
+      }
+      if (mode === 'AUTH_ACCESS_BOTH_FAIL') {
+        await expect(unlock).rejects.toThrow('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'LOGOUT_RECOVERY_REQUIRED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+          terminalWorkReceipt: null,
+        });
+        expect(JSON.stringify(candidate.runtime.getSnapshot())).not.toContain('raw secret cause');
+        expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        expect((candidate.runtime as unknown as { vault: PrincipalVaultSession | null }).vault).toBeNull();
+        expect(candidate.vault.lock).toHaveBeenCalledTimes(1);
+        const nativeFence = candidate.fixture.dependencies.logoutIntentFence as RuntimeTestLogoutIntentFence & {
+          begin: jest.Mock;
+          read: jest.Mock;
+        };
+        expect(nativeFence.begin).toHaveBeenCalledTimes(1);
+        expect(nativeFence.read).toHaveBeenCalledTimes(2);
+        const begunReceipt = await nativeFence.begin.mock.results[0]!.value;
+        expect(await nativeFence.read.mock.results[0]!.value).toBeNull();
+        expect(await nativeFence.read.mock.results[1]!.value).toEqual(begunReceipt);
+        await expect(candidate.runtime.signIn({
+          workspace: 'acme', identifier: 'tech@example.com', password: 'secret',
+        })).rejects.toThrow('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+        await expect(candidate.runtime.unlock()).rejects.toThrow();
+        expect(candidate.runtime.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
+        return;
+      }
+      if (mode === 'AUTH_ACCESS' || mode === 'AUTH_ACCESS_BACKGROUND') {
+        await expect(unlock).rejects.toThrow('MOBILE_ACCESS_DISABLED');
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', terminalWorkReceipt: null,
+        });
+        expect(JSON.stringify(candidate.runtime.getSnapshot())).not.toContain('raw secret cause');
+        expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeDefined();
+        expect((candidate.runtime as unknown as { vault: PrincipalVaultSession | null }).vault).toBeNull();
+        expect(candidate.vault.lock).toHaveBeenCalledTimes(1);
+        await expect(candidate.runtime.unlock()).rejects.toThrow();
+        expect(candidate.runtime.getSnapshot().phase).toBe('ACCESS_DISABLED');
+        return;
+      }
+      await expect(unlock).resolves.toBe(candidate.vault);
 
-      expect(upload).toHaveBeenCalledTimes(1);
+      expect(upload).toHaveBeenCalledTimes(2);
       expect(syncDispatch).toHaveBeenCalled();
       expect(candidate.database.workSyncState).toBe('APPLIED');
       expect(candidate.database.workTombstone).toBe(true);
@@ -6715,10 +6939,12 @@ describe('production mobile runtime cold start', () => {
         },
       });
       expect(candidate.runtime.getSnapshot().lastSuccessfulSync).not.toBeNull();
+      expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBeUndefined();
     } finally {
       createSyncEngine.mockRestore();
       readProtected.mockReset();
       upload.mockReset();
+      authorizationBarrierSpy?.mockRestore();
       await stopOnlineTestRuntime(candidate.runtime);
       await settleAuthorityFlights(candidate.runtime);
       await candidate.database.closeAsync();

@@ -315,6 +315,9 @@ describe('mobile private attachment workflow', () => {
             parts: input.parts.map((part) => ({
                 partNumber: part.partNumber,
                 url: `https://uploads.example.invalid/${input.objectKey}?partNumber=${part.partNumber}`,
+                headers: {
+                    'content-range': `bytes ${part.byteStart}-${part.byteEndExclusive - 1}/${input.byteSize}`,
+                },
             })),
         }));
         const service = createMobileAttachmentService({
@@ -330,8 +333,20 @@ describe('mobile private attachment workflow', () => {
             ...initRequest, byteSize: largeByteSize,
         }, { ipAddress: 'x' });
         expect(initialized.multipartIntent?.parts).toMatchObject([
-            { partNumber: 1, byteStart: 0, byteEndExclusive: 5_242_880, byteLength: 5_242_880 },
-            { partNumber: 2, byteStart: 5_242_880, byteEndExclusive: 5_242_881, byteLength: 1 },
+            {
+                partNumber: 1,
+                byteStart: 0,
+                byteEndExclusive: 5_242_880,
+                byteLength: 5_242_880,
+                headers: { 'content-range': 'bytes 0-5242879/5242881' },
+            },
+            {
+                partNumber: 2,
+                byteStart: 5_242_880,
+                byteEndExclusive: 5_242_881,
+                byteLength: 1,
+                headers: { 'content-range': 'bytes 5242880-5242880/5242881' },
+            },
         ]);
         expect(state.attachment).toMatchObject({
             evidenceKind: 'PHOTO',
@@ -1724,6 +1739,21 @@ describe('mobile private attachment workflow', () => {
             (objectKey: string) => ({ url: `https://127.0.0.1/${objectKey}` }),
             (objectKey: string) => ({ url: `https://evil.example.invalid/${objectKey}` }),
             (objectKey: string) => ({ url: `https://uploads.example.invalid/${objectKey}`, headers: { 'X-Api-Key': 'secret' } }),
+            (objectKey: string) => ({
+                url: `https://uploads.example.invalid/${objectKey}`,
+                headers: { 'content-range': `bytes 1-${initRequest.byteSize}/${initRequest.byteSize}` },
+            }),
+            (objectKey: string) => ({
+                url: `https://uploads.example.invalid/${objectKey}`,
+                headers: { 'content-range': `bytes 0-${initRequest.byteSize - 1}/${initRequest.byteSize + 1}` },
+            }),
+            (objectKey: string) => ({
+                url: `https://uploads.example.invalid/${objectKey}`,
+                headers: {
+                    'content-range': `bytes 0-${initRequest.byteSize - 1}/${initRequest.byteSize}`,
+                    'Content-Range': `bytes 0-${initRequest.byteSize - 1}/${initRequest.byteSize}`,
+                },
+            }),
             (objectKey: string) => ({ url: `https://uploads.example.invalid/${objectKey}-different-object` }),
             (objectKey: string) => ({ url: `https://uploads.example.invalid/prefix/${objectKey}/other-object` }),
         ];

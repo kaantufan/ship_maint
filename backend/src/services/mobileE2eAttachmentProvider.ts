@@ -194,6 +194,8 @@ function allocationToInitialization(
         expiresAt,
         parts: Array.from({ length: count }, (_, index) => {
             const partNumber = index + 1;
+            const byteStart = index * record.partSize;
+            const byteEndExclusive = Math.min(record.byteSize, byteStart + record.partSize);
             const capability = mobileE2eUploadCapability({
                 secret,
                 runNonce: record.runNonce,
@@ -207,7 +209,14 @@ function allocationToInitialization(
             url.searchParams.set('part', String(partNumber));
             url.searchParams.set('expires', String(expiresAtSeconds));
             url.searchParams.set('cap', capability);
-            return { partNumber, url: url.toString(), headers: { 'content-type': record.mimeType } };
+            return {
+                partNumber,
+                url: url.toString(),
+                headers: {
+                    'content-type': record.mimeType,
+                    'content-range': `bytes ${byteStart}-${byteEndExclusive - 1}/${record.byteSize}`,
+                },
+            };
         }),
     };
 }

@@ -10,6 +10,7 @@ import type { AttachmentTransport } from '@/evidence/upload';
 
 const ALLOWED_UPLOAD_HEADERS = new Set([
   'content-type',
+  'content-range',
   'content-md5',
   'x-amz-checksum-sha256',
   'x-amz-content-sha256',
@@ -58,11 +59,35 @@ export class HttpAttachmentTransport implements AttachmentTransport {
     const url = new URL(intent.url);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('ATTACHMENT_UPLOAD_URL_INVALID');
     const headers = new Headers();
+    const normalizedHeaderNames = new Set<string>();
     for (const [name, value] of Object.entries(intent.headers ?? {})) {
-      if (!ALLOWED_UPLOAD_HEADERS.has(name.toLowerCase()) || /[\r\n]/.test(name) || /[\r\n]/.test(value)) {
+      const normalizedName = name.toLowerCase();
+      if (!ALLOWED_UPLOAD_HEADERS.has(normalizedName)
+        || normalizedHeaderNames.has(normalizedName)
+        || /[\r\n]/.test(name)
+        || /[\r\n]/.test(value)) {
         throw new Error('ATTACHMENT_UPLOAD_HEADER_INVALID');
       }
+      normalizedHeaderNames.add(normalizedName);
       headers.set(name, value);
+    }
+    const contentRange = headers.get('content-range');
+    if (rangeCount === rangeValues.length && contentRange !== null) {
+      const match = contentRange?.match(/^bytes (0|[1-9]\d*)-(0|[1-9]\d*)\/(0|[1-9]\d*)$/);
+      const start = match ? Number(match[1]) : Number.NaN;
+      const inclusiveEnd = match ? Number(match[2]) : Number.NaN;
+      const total = match ? Number(match[3]) : Number.NaN;
+      if (!match
+        || !Number.isSafeInteger(start)
+        || !Number.isSafeInteger(inclusiveEnd)
+        || !Number.isSafeInteger(total)
+        || start !== intent.byteStart
+        || inclusiveEnd !== intent.byteEndExclusive! - 1
+        || total < intent.byteEndExclusive!) {
+        throw new Error('ATTACHMENT_UPLOAD_HEADER_INVALID');
+      }
+    } else if (contentRange !== null) {
+      throw new Error('ATTACHMENT_UPLOAD_HEADER_INVALID');
     }
     const timeoutMs = this.options.requestTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
     const maxAttempts = this.options.maxUploadAttempts ?? DEFAULT_UPLOAD_ATTEMPTS;

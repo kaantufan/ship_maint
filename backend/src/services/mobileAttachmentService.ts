@@ -323,21 +323,36 @@ function assertProviderIntent(
     attachmentId: string,
     objectKey: string,
     mimeType: string,
+    protocolVersion: number,
+    byteSize: number,
     expectedParts: readonly MobileMultipartRange[],
     allowedUploadHosts: ReadonlySet<string>,
     currentTime: Date,
 ): void {
     const expiresAt = initialized.expiresAt instanceof Date ? initialized.expiresAt : new Date(NaN);
     const partNumbers = initialized.parts.map((part) => part.partNumber);
-    const allowedHeaders = new Set(['content-type', 'content-md5', 'x-amz-checksum-sha256', 'x-amz-content-sha256']);
-    const invalidHeaders = initialized.parts.some((part) => Object.entries(part.headers ?? {}).some(([name, value]) => (
-        !allowedHeaders.has(name.toLowerCase())
-        || (name.toLowerCase() === 'content-type' && value !== mimeType)
-        || name.length > 256
-        || value.length > 8_192
-        || /[\r\n]/.test(name)
-        || /[\r\n]/.test(value)
-    )));
+    const allowedHeaders = new Set(['content-type', 'content-range', 'content-md5', 'x-amz-checksum-sha256', 'x-amz-content-sha256']);
+    const invalidHeaders = initialized.parts.some((part, index) => {
+        const normalizedNames = new Set<string>();
+        return Object.entries(part.headers ?? {}).some(([name, value]) => {
+            const normalizedName = name.toLowerCase();
+            const expectedPart = expectedParts[index];
+            const invalidContentRange = normalizedName === 'content-range'
+                && (protocolVersion !== 2
+                    || !expectedPart
+                    || value !== `bytes ${expectedPart.byteStart}-${expectedPart.byteEndExclusive - 1}/${byteSize}`);
+            const invalid = !allowedHeaders.has(normalizedName)
+                || normalizedNames.has(normalizedName)
+                || (normalizedName === 'content-type' && value !== mimeType)
+                || invalidContentRange
+                || name.length > 256
+                || value.length > 8_192
+                || /[\r\n]/.test(name)
+                || /[\r\n]/.test(value);
+            normalizedNames.add(normalizedName);
+            return invalid;
+        });
+    });
     if (!initialized.uploadId || initialized.uploadId.length > 512
         || initialized.uploadId.includes(auth.user.companyId)
         || initialized.uploadId.includes(attachmentId)
@@ -1400,7 +1415,18 @@ export function createMobileAttachmentService(dependencies: {
                 ))) {
                 throw new MobileApiError(503, 'MOBILE_ATTACHMENT_MANIFEST_INVALID', 'Durable multipart manifest is invalid');
             }
-            assertProviderIntent(initialized, auth, row.id, row.objectKey, request.mimeType, durableParts, allowedUploadHosts, now());
+            assertProviderIntent(
+                initialized,
+                auth,
+                row.id,
+                row.objectKey,
+                request.mimeType,
+                request.protocolVersion,
+                request.byteSize,
+                durableParts,
+                allowedUploadHosts,
+                now(),
+            );
         } catch (error) {
             await db.mobileAttachmentUpload.updateMany({
                 where: { id: row.id, companyId: auth.user.companyId, initializationLeaseToken },

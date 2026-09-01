@@ -1513,6 +1513,10 @@ function vaultUnlockErrorCode(error: unknown): string {
     'BIOMETRIC_AUTHENTICATION_FAILED',
     'MOBILE_SIGNING_ENROLLMENT_SCOPE_STALE',
     'MOBILE_AUTHORITY_SINKS_INCOMPLETE',
+    'MOBILE_AUTHORITY_EVIDENCE_PENDING',
+    'MOBILE_AUTHORIZATION_REJECTED',
+    'MOBILE_AUTHORIZATION_SCOPE_MISMATCH',
+    'MOBILE_ACCESS_DISABLED',
     'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
   ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
 }
@@ -2078,6 +2082,8 @@ export class ProductionMobileRuntime {
   private receiptFlights = new Map<string, AuthoritativeSinkFlight>();
   private readonly evidenceCaptureFlights = new Set<Promise<unknown>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly pendingEvidenceInlineWaitCancellers = new Set<() => void>();
+  private readonly pendingEvidenceCandidateRetryAt = new Map<string, number>();
   private loginInstallationId: string | null = null;
   private loginDeviceId: string | null = null;
   private queryScopeCleaner: () => Promise<void> | void = () => undefined;
@@ -5828,6 +5834,62 @@ export class ProductionMobileRuntime {
     return Object.freeze({ offlineDenyConfirmed, bootstrapQuarantineConfirmed });
   }
 
+  private async handleVerifiedCandidateAuthorizationScopeFailure(
+    error: unknown,
+    vault: PrincipalVaultSession,
+    options: AuthoritativeOnlineSinkOptions,
+    exclusion: Promise<unknown> | undefined,
+  ): Promise<string> {
+    if (!this.canRunPendingAuthorityInstallSink(options) || this.vault !== vault) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_SINK_STALE');
+    }
+    const code = safeAuthorizationErrorCode(error, 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH');
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    const pendingOwner = this.pendingAuthoritativeAuthorityOwner;
+    const processOwner = processPendingAuthoritativeAuthorityOwners()
+      .get(this.credentialStoreProcessScope) ?? null;
+    this.terminalSecurityTransitionInProgress = true;
+    const terminalGeneration = this.fenceWriteRuntime(false, true);
+    this.publish({
+      writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null,
+      devices: [], deviceListState: 'IDLE', deviceActionDeviceId: null, draftOrigin: 'NONE',
+    });
+    const durable = await this.persistAuthorizationFailureBarriers({
+      vault,
+      principal: { ...vault.scope },
+      denyReason: isExplicitAuthorizationRejection(error)
+        ? 'EXPLICIT_AUTH_REJECTION'
+        : 'AUTHORITY_PERSISTENCE_FAILED',
+      quarantineReason: code,
+    });
+    if (!durable.offlineDenyConfirmed && !durable.bootstrapQuarantineConfirmed) {
+      this.beginLogoutFence();
+      const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+      this.enterColdStartLogoutRecovery(recoveryIntent, null, false, false, 'MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+      return 'MOBILE_AUTHORITY_PERSISTENCE_FAILED';
+    }
+    if (this.logoutFenced
+      || this.runtimeGeneration !== terminalGeneration
+      || this.vault !== vault
+      || this.bootstrap !== bootstrap
+      || this.session !== session
+      || this.pendingAuthoritativeAuthorityOwner !== pendingOwner
+      || (processOwner !== null && !pendingAuthoritativeAuthorityProcessOwnerClaimEquals(
+        processPendingAuthoritativeAuthorityOwners().get(this.credentialStoreProcessScope) ?? null,
+        processOwner,
+      ))
+      || (exclusion && this.unlockFlight?.promise !== exclusion)) {
+      return 'MOBILE_PENDING_AUTHORITY_SINK_STALE';
+    }
+    this.publish({
+      phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+      leaseExpiresAt: null, errorCode: code,
+    });
+    this.terminalSecurityTransitionInProgress = false;
+    return code;
+  }
+
   private async applyMobileAccessDisabledBarrier(input: {
     vault: PrincipalVaultSession | null;
     scope: { companyId: string; principalId: string } | null;
@@ -6250,6 +6312,10 @@ export class ProductionMobileRuntime {
     const originatingOnlineFlight = callerFlight && callerFlight === this.onlineFlight
       ? callerFlight
       : null;
+    const quiescenceCallerFlight = callerFlight
+      && (callerFlight === this.onlineFlight || callerFlight === this.unlockFlight?.promise)
+      ? callerFlight
+      : null;
     const concurrentOnlineFlight = this.onlineFlight;
     this.terminalRefreshOriginFlight = originatingOnlineFlight;
     this.terminalRefreshConcurrentOnlineFlight = concurrentOnlineFlight;
@@ -6299,8 +6365,8 @@ export class ProductionMobileRuntime {
         if (this.pendingQueryScopeCleanup === queryScopeCleaner) this.pendingQueryScopeCleanup = null;
       } catch { /* The next sign-in retries the exact captured cleaner. */ }
       const quiesced = await this.quiesceLogoutFlights(
-        originatingOnlineFlight
-          ? [flight, originatingOnlineFlight]
+        quiescenceCallerFlight
+          ? [flight, quiescenceCallerFlight]
           : [flight],
       );
       // A pending unlock may have captured no vault yet. Its opener still
@@ -9362,6 +9428,16 @@ export class ProductionMobileRuntime {
     if (this.refreshTerminalLatched && !this.passwordSessionMayClearOfflineDeny) {
       return Promise.reject(new Error('REAUTHENTICATION_REQUIRED'));
     }
+    if (!this.vault && (this.snapshot.phase === 'ACCESS_DISABLED'
+      || this.snapshot.phase === 'STALE_AUTHORIZATION'
+      || this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED')) {
+      return Promise.reject(new Error(this.snapshot.errorCode
+        ?? (this.snapshot.phase === 'ACCESS_DISABLED'
+            ? 'MOBILE_ACCESS_DISABLED'
+          : this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+            ? 'MOBILE_LOGOUT_RECOVERY_REQUIRED'
+            : 'MOBILE_AUTHORIZATION_SCOPE_MISMATCH')));
+    }
     const active = this.unlockFlight;
     const generation = this.runtimeGeneration;
     const scopeKey = this.unlockScopeKey();
@@ -9426,9 +9502,13 @@ export class ProductionMobileRuntime {
       }
       const code = vaultUnlockErrorCode(error);
       const requiresPasswordReauthentication = code === 'REAUTHENTICATION_REQUIRED';
+      const candidateAuthorizationTerminal = this.refreshTerminalLatched
+        || this.isTerminalSecurityPhase();
       const candidateSinkIncomplete = code === 'MOBILE_AUTHORITY_SINKS_INCOMPLETE'
+        || code === 'MOBILE_AUTHORITY_EVIDENCE_PENDING'
         || code === 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE';
-      if (currentUnlockGeneration() === this.runtimeGeneration && !this.logoutFenced) {
+      if (!candidateAuthorizationTerminal
+        && currentUnlockGeneration() === this.runtimeGeneration && !this.logoutFenced) {
         this.publish({
           phase: requiresPasswordReauthentication
             ? 'REAUTHENTICATION_REQUIRED'
@@ -9438,7 +9518,8 @@ export class ProductionMobileRuntime {
             : {}),
           errorCode: code,
         });
-      } else if (!this.logoutFenced && unlockSession && this.session === unlockSession
+      } else if (!candidateAuthorizationTerminal
+        && !this.logoutFenced && unlockSession && this.session === unlockSession
         && unlockSession.currentState() === 'AUTHENTICATED' && !this.vault && this.foreground) {
         const accountAccess = unlockSession.currentAccountAccess();
         const accountAccessRevision = unlockSession.currentAccountAccessRevision();
@@ -9988,23 +10069,22 @@ export class ProductionMobileRuntime {
       }
       if (verifiedColdStartCandidate) {
         let sinkFailureCode = 'MOBILE_AUTHORITY_SINKS_INCOMPLETE';
+        const candidateCapability = this.captureAuthoritativeOnlineSinkCapability({
+          kind: 'VERIFIED_CANDIDATE',
+          attempt: null,
+          vault,
+          generation,
+          session,
+        });
+        const candidateOptions: AuthoritativeOnlineSinkOptions = Object.freeze({
+          ...(candidateCapability ? { capability: candidateCapability } : {}),
+          suppressPublications: true,
+        });
         try {
           verifiedColdStartCandidateSinks = await this.completeAuthoritativeOnlineSinks({
             vault,
             isCurrent: isUnlockRuntimeCurrent,
-            options: (() => {
-              const capability = this.captureAuthoritativeOnlineSinkCapability({
-                kind: 'VERIFIED_CANDIDATE',
-                attempt: null,
-                vault,
-                generation,
-                session,
-              });
-              return {
-                ...(capability ? { capability } : {}),
-                suppressPublications: true,
-              };
-            })(),
+            options: candidateOptions,
           });
           if (!verifiedColdStartCandidateSinks?.completed
             || !verifiedColdStartCandidateSinks.hydrated
@@ -10013,6 +10093,40 @@ export class ProductionMobileRuntime {
           }
         } catch (error) {
           const code = errorCode(error);
+          if (candidateCapability && (isExplicitAuthorizationRejection(error)
+            || code.includes('AUTHORIZATION') || code.includes('SCOPE'))) {
+            if (!this.canRunPendingAuthorityInstallSink(candidateOptions) || this.vault !== vault) {
+              throw new Error('MOBILE_PENDING_AUTHORITY_SINK_STALE');
+            }
+            if (isMobileAccessDisabledRejection(error)) {
+              const accessBarrier = await this.applyMobileAccessDisabledBarrier({
+                vault,
+                scope: { ...vault.scope },
+              });
+              throw new Error(accessBarrier.durable
+                ? 'MOBILE_ACCESS_DISABLED'
+                : 'MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+            }
+            if (error instanceof MobileApiError && error.status === 401) {
+              const terminalRefresh = this.enterTerminalRefreshState(
+                undefined,
+                'EXPLICIT_AUTH_REJECTION',
+                isExplicitDeviceRevocation(error) ? 'REVOKED' : 'NO_LEASE',
+                exclusion,
+              );
+              this.publish({ writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null });
+              await terminalRefresh;
+              openedVault = null;
+              throw new Error('REAUTHENTICATION_REQUIRED');
+            }
+            const terminalCode = await this.handleVerifiedCandidateAuthorizationScopeFailure(
+              error,
+              vault,
+              candidateOptions,
+              exclusion,
+            );
+            throw new Error(terminalCode);
+          }
           sinkFailureCode = code.startsWith('MOBILE_')
             ? code
             : 'MOBILE_AUTHORITY_SINKS_INCOMPLETE';
@@ -12084,7 +12198,19 @@ export class ProductionMobileRuntime {
     );
     if (!isCurrent()) return null;
     if (!markStage('EVIDENCE')) return null;
-    const evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
+    let evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
+    if (evidenceOutcome.status === 'PENDING' && capability?.kind === 'VERIFIED_CANDIDATE') {
+      const retryCurrent = await this.waitForPendingEvidenceRetry(
+        bootstrap,
+        activeFacilityId!,
+        isCurrent,
+      );
+      if (!retryCurrent) return null;
+      evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
+    }
+    if (evidenceOutcome.status === 'PENDING' && capability?.kind === 'VERIFIED_CANDIDATE') {
+      throw new Error('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+    }
     if (evidenceOutcome.status === 'STALE') return null;
     if (evidenceOutcome.status === 'BLOCKED') {
       throw new Error('WORK_EVIDENCE_RECOVERY_BLOCKED');
@@ -13188,6 +13314,42 @@ export class ProductionMobileRuntime {
   private clearEvidenceRetryTimers(): void {
     for (const timer of this.evidenceRetryTimers.values()) clearTimeout(timer);
     this.evidenceRetryTimers.clear();
+    this.pendingEvidenceCandidateRetryAt.clear();
+    for (const cancel of [...this.pendingEvidenceInlineWaitCancellers]) cancel();
+    this.pendingEvidenceInlineWaitCancellers.clear();
+  }
+
+  private async waitForPendingEvidenceRetry(
+    bootstrap: ReturnTypeOfBootstrap,
+    facilityId: string,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    if (!isCurrent()) return false;
+    const prefix = `${bootstrap.principal.companyId}:${bootstrap.principal.principalId}:${bootstrap.principal.authzVersion}:${facilityId}:`;
+    const retryAts = [...this.pendingEvidenceCandidateRetryAt.entries()]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([, retryAt]) => retryAt);
+    if (retryAts.length === 0) return false;
+    for (const key of [...this.pendingEvidenceCandidateRetryAt.keys()]) {
+      if (key.startsWith(prefix)) this.pendingEvidenceCandidateRetryAt.delete(key);
+    }
+    const delay = Math.max(0, Math.min(30_000, Math.max(...retryAts) - this.wallNow()));
+    if (delay === 0) return isCurrent();
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const settle = (current: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        this.pendingEvidenceInlineWaitCancellers.delete(cancel);
+        resolve(current && isCurrent());
+      };
+      const cancel = () => settle(false);
+      this.pendingEvidenceInlineWaitCancellers.add(cancel);
+      timer = setTimeout(() => settle(true), delay);
+      if (!isCurrent()) cancel();
+    });
   }
 
   private scheduleEvidenceRetry(
@@ -13407,7 +13569,11 @@ export class ProductionMobileRuntime {
       const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
       if (!isCurrent()) return 'STALE';
       if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
-        this.scheduleEvidenceRetry(key, vault, durableRetryAt, draft);
+        if (options?.capability?.kind !== 'VERIFIED_CANDIDATE') {
+          this.scheduleEvidenceRetry(key, vault, durableRetryAt, draft);
+        } else {
+          this.pendingEvidenceCandidateRetryAt.set(key, durableRetryAt);
+        }
         return 'PENDING';
       }
     }
@@ -13489,7 +13655,11 @@ export class ProductionMobileRuntime {
           const retryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
           if (!isCurrent()) return 'STALE' as const;
           if (retryAt === null) throw new Error('ATTACHMENT_UPLOAD_RETRY_MISSING');
-          this.scheduleEvidenceRetry(key, vault, retryAt, draft);
+          if (options?.capability?.kind !== 'VERIFIED_CANDIDATE') {
+            this.scheduleEvidenceRetry(key, vault, retryAt, draft);
+          } else {
+            this.pendingEvidenceCandidateRetryAt.set(key, retryAt);
+          }
           return 'PENDING' as const;
         }
         receipts.push(receipt);
@@ -13524,6 +13694,7 @@ export class ProductionMobileRuntime {
       if (errorCode(error) === 'MOBILE_PENDING_AUTHORITY_SINK_STALE') throw error;
       if (!isRetryableEvidenceUploadError(error)) throw error;
       let retryAt = this.wallNow() + 30_000;
+      let retryPersisted = false;
       try {
         retryAt = await scheduleEvidenceUploadRetry({
           database: vault.database,
@@ -13532,11 +13703,16 @@ export class ProductionMobileRuntime {
           now: () => new Date(this.wallNow()),
           isRuntimeCurrent: canWrite,
         });
+        retryPersisted = true;
       } catch (retryError) {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
       }
       if (isCurrent()) {
-        this.scheduleEvidenceRetry(key, vault, retryAt, draft);
+        if (options?.capability?.kind !== 'VERIFIED_CANDIDATE') {
+          this.scheduleEvidenceRetry(key, vault, retryAt, draft);
+        } else if (retryPersisted) {
+          this.pendingEvidenceCandidateRetryAt.set(key, retryAt);
+        }
         if (this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
           this.publish({ errorCode: errorCode(error) });
         }

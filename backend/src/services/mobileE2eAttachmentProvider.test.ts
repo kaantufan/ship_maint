@@ -57,6 +57,10 @@ describe('disposable mobile attachment provider', () => {
         const allocationInput = input(body);
         const initialized = await runtime.provider.initialize(allocationInput);
         expect(initialized.parts.map((part) => part.partNumber)).toEqual([1, 2]);
+        expect(initialized.parts.map((part) => part.headers?.['content-range'])).toEqual([
+            `bytes 0-${(5 * 1024 * 1024) - 1}/${body.byteLength}`,
+            `bytes ${5 * 1024 * 1024}-${body.byteLength - 1}/${body.byteLength}`,
+        ]);
         const firstUploadId = initialized.uploadId;
         now = new Date('2026-08-10T00:11:00.000Z');
         const refreshed = await runtime.provider.recoverInitialization(allocationInput);

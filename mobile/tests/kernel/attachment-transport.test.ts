@@ -63,14 +63,70 @@ describe('bounded attachment transport', () => {
   it('passes the exact caller slice and rejects a range-length mismatch before PUT', async () => {
     const fetcher = jest.fn(async (_url, init) => {
       expect(init?.body).toEqual(new Uint8Array([3, 4]));
+      const headers = new Headers(init?.headers);
+      expect(headers.get('content-range')).toBe('bytes 2-3/4');
       return response(200, 'etag-slice');
     });
     const transport = new HttpAttachmentTransport({} as never, fetcher as typeof fetch);
-    const rangedPart = { ...part, byteStart: 2, byteEndExclusive: 4, byteLength: 2 };
+    const rangedPart = {
+      ...part,
+      byteStart: 2,
+      byteEndExclusive: 4,
+      byteLength: 2,
+      headers: {
+        ...part.headers,
+        'content-range': 'bytes 2-3/4',
+      },
+    };
 
     await expect(transport.uploadPart(rangedPart, new Uint8Array([3, 4]))).resolves.toBe('etag-slice');
     await expect(transport.uploadPart(rangedPart, new Uint8Array([2, 3, 4])))
       .rejects.toThrow('ATTACHMENT_UPLOAD_RANGE_MISMATCH');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed on a malformed provider content range before PUT', async () => {
+    const fetcher = jest.fn(async () => response(200, 'etag-unreachable'));
+    const transport = new HttpAttachmentTransport({} as never, fetcher as typeof fetch);
+    const rangedPart = {
+      ...part,
+      byteStart: 2,
+      byteEndExclusive: 4,
+      byteLength: 2,
+      headers: { ...part.headers, 'Content-Range': 'bytes 0-1/4' },
+    };
+
+    await expect(transport.uploadPart(rangedPart, new Uint8Array([3, 4])))
+      .rejects.toThrow('ATTACHMENT_UPLOAD_HEADER_INVALID');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { 'content-range': 'bytes 2-3/4', 'Content-Range': 'bytes 2-3/4' },
+    { 'content-range': 'bytes 2-3/4\r\nx-forged: yes' },
+  ])('rejects duplicate or CRLF content-range provider headers', async (headers) => {
+    const fetcher = jest.fn(async () => response(200, 'etag-unreachable'));
+    const transport = new HttpAttachmentTransport({} as never, fetcher as typeof fetch);
+    await expect(transport.uploadPart({
+      ...part,
+      byteStart: 2,
+      byteEndExclusive: 4,
+      byteLength: 2,
+      headers,
+    }, new Uint8Array([3, 4]))).rejects.toThrow('ATTACHMENT_UPLOAD_HEADER_INVALID');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('preserves ranged presigned-provider compatibility when no content range header is supplied', async () => {
+    const fetcher = jest.fn(async () => response(200, 'etag-no-range-header'));
+    const transport = new HttpAttachmentTransport({} as never, fetcher as typeof fetch);
+
+    await expect(transport.uploadPart({
+      ...part,
+      byteStart: 2,
+      byteEndExclusive: 4,
+      byteLength: 2,
+    }, new Uint8Array([3, 4]))).resolves.toBe('etag-no-range-header');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
