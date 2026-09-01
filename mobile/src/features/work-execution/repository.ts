@@ -143,7 +143,7 @@ type ParsedWorkPayload = {
 };
 
 export type WorkDraftPersistenceExpectation = {
-  syncState: 'CACHED' | 'LOCAL_DRAFT' | 'CONFLICT' | 'REJECTED';
+  syncState: 'CACHED' | 'LOCAL_DRAFT' | 'PENDING_EVIDENCE' | 'CONFLICT' | 'REJECTED';
   baseVersion: string;
   updatedAt: string;
 };
@@ -258,7 +258,9 @@ async function persistWorkDraftMutation(
     const transitionAllowed = draft.status === 'LOCAL_DRAFT'
       ? expected.syncState === 'CACHED' || expected.syncState === 'LOCAL_DRAFT'
         || expected.syncState === 'CONFLICT' || expected.syncState === 'REJECTED'
-      : draft.status === 'PENDING_EVIDENCE' && expected.syncState === 'LOCAL_DRAFT';
+      : draft.status === 'PENDING_EVIDENCE'
+        ? expected.syncState === 'LOCAL_DRAFT'
+        : draft.status === 'QUARANTINED' && expected.syncState === 'PENDING_EVIDENCE';
     if (!transitionAllowed) throw new Error('WORK_DRAFT_TRANSITION_INVALID');
     const persisted = await database.runAsync(
       `UPDATE work_item SET base_version=?,sync_state=?,quarantine_reason=?,payload_json=?,updated_at=?

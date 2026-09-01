@@ -237,12 +237,50 @@ type MobileOnlineAttempt = {
   stage: MobileOnlineSyncStage;
 };
 
+type AuthoritativeOnlineSinkCapability = Readonly<{
+  /** A capability is minted only after the exact marker owner is durable. */
+  kind: 'VERIFIED_CANDIDATE' | 'ONLINE_ATTEMPT';
+  /** READ_ONLY candidates may refresh the read projection, but never carry mutation sinks. */
+  accessMode: 'FULL' | 'READ_ONLY';
+  attempt: MobileOnlineAttempt | null;
+  pendingOwner: PendingAuthoritativeAuthorityOwner;
+  startOwner: object;
+  processOwnerClaim: PendingAuthoritativeAuthorityProcessOwner;
+  vault: PrincipalVaultSession;
+  bootstrap: ReturnTypeOfBootstrap;
+  authorization: MobileOfflineAuthorizationContext | null;
+  signer: DeviceSigningKey | null;
+  syncEngine: MobileSyncEngine | null;
+  generation: number;
+  session: MemoryAccessSession | null;
+  facilityId: string | null;
+  connectivityEpoch: number;
+  lifecycleGeneration: number;
+  mutationSnapshot: Readonly<{ epoch: number; inFlight: number }>;
+}>;
+
 type AuthoritativeOnlineSinkOptions = Readonly<{
-  /** Allow only the verified candidate continuation to work while its marker remains durable. */
-  allowPendingAuthorityInstall?: boolean;
   /** Keep intermediate hydration/evidence/receipt patches private until final authority publication. */
   suppressPublications?: boolean;
+  /** Private, frozen capability for the exact pending-authority continuation. */
+  capability?: AuthoritativeOnlineSinkCapability;
 }>;
+
+type AuthoritativeSinkFlight = Readonly<{
+  flight: Promise<unknown>;
+  capability: AuthoritativeOnlineSinkCapability | null;
+  generation: number;
+  vault: PrincipalVaultSession;
+  bootstrap: ReturnTypeOfBootstrap;
+  session: MemoryAccessSession | null;
+  facilityId: string;
+  pendingOwner: PendingAuthoritativeAuthorityOwner | null;
+  processOwnerClaim: PendingAuthoritativeAuthorityProcessOwner | null;
+  attempt: MobileOnlineAttempt | null;
+  mutationEpoch: number;
+}>;
+
+type AuthoritativeSinkFlightOwner = Omit<AuthoritativeSinkFlight, 'flight'>;
 
 type HydratedWorkView = Omit<Pick<MobileRuntimeSnapshot,
   'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'draftOrigin'
@@ -258,6 +296,12 @@ type AuthoritativeOnlineSinkResult = Readonly<{
   completedAt: string;
   hydrated: HydratedWorkView | null;
 }>;
+
+type PendingEvidenceRecoveryOutcome = Readonly<{
+  status: 'NOOP' | 'COMPLETE' | 'PENDING' | 'TERMINAL' | 'STALE' | 'BLOCKED';
+}>;
+
+type PendingEvidenceDraftOutcome = 'COMPLETE' | 'PENDING' | 'TERMINAL' | 'STALE';
 
 export type MobileRuntimePhase =
   | 'STARTING'
@@ -1510,6 +1554,32 @@ function isRetryableEvidenceUploadError(error: unknown): boolean {
     || (error instanceof MobileApiError && (error.status === 429 || error.status >= 500));
 }
 
+function isPendingEvidenceStaleError(error: unknown): boolean {
+  return [
+    'MOBILE_PENDING_AUTHORITY_SINK_STALE',
+    'MOBILE_RUNTIME_GENERATION_STALE',
+    'WORK_EXECUTION_AUTHORIZATION_STALE',
+    'OFFLINE_AUTHORIZATION_STALE',
+  ].includes(errorCode(error));
+}
+
+function pendingEvidenceOperationTypes(draft: WorkExecutionDraft): readonly string[] {
+  const operationTypes = new Set<string>();
+  if (draft.correctionForOpId !== null) {
+    operationTypes.add('WORK_ORDER_COMPLETION_SUBMIT');
+  } else {
+    operationTypes.add('WORK_ORDER_START');
+    if (draft.checklist.length > 0) operationTypes.add('CHECKLIST_ITEM_CAS');
+    if (draft.meter !== null) operationTypes.add('MEASUREMENT_APPEND');
+    if (draft.captureTimeEntry && draft.elapsedSeconds > 0) operationTypes.add('TIME_ENTRY_APPEND');
+    if (draft.comment.trim().length > 0) operationTypes.add('COMMENT_APPEND');
+    if (draft.inventoryConsumptions.length > 0) operationTypes.add('INVENTORY_CONSUMPTION_APPEND');
+    if (workDraftEvidenceItems(draft).length > 0) operationTypes.add('EVIDENCE_DESCRIPTOR_APPEND');
+    operationTypes.add('WORK_ORDER_COMPLETION_SUBMIT');
+  }
+  return Object.freeze([...operationTypes]);
+}
+
 function isExplicitAuthorizationRejection(error: unknown): error is MobileApiError {
   return error instanceof MobileApiError && (error.status === 401 || error.status === 403);
 }
@@ -2002,8 +2072,8 @@ export class ProductionMobileRuntime {
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
   private foreground = true;
   private readonly deviceLeaseManager: DeviceLeaseManager;
-  private uploadFlights = new Map<string, Promise<void>>();
-  private receiptFlights = new Map<string, Promise<void>>();
+  private uploadFlights = new Map<string, AuthoritativeSinkFlight>();
+  private receiptFlights = new Map<string, AuthoritativeSinkFlight>();
   private readonly evidenceCaptureFlights = new Set<Promise<unknown>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private loginInstallationId: string | null = null;
@@ -9914,10 +9984,19 @@ export class ProductionMobileRuntime {
           verifiedColdStartCandidateSinks = await this.completeAuthoritativeOnlineSinks({
             vault,
             isCurrent: isUnlockRuntimeCurrent,
-            options: {
-              allowPendingAuthorityInstall: true,
-              suppressPublications: true,
-            },
+            options: (() => {
+              const capability = this.captureAuthoritativeOnlineSinkCapability({
+                kind: 'VERIFIED_CANDIDATE',
+                attempt: null,
+                vault,
+                generation,
+                session,
+              });
+              return {
+                ...(capability ? { capability } : {}),
+                suppressPublications: true,
+              };
+            })(),
           });
           if (!verifiedColdStartCandidateSinks?.completed
             || !verifiedColdStartCandidateSinks.hydrated
@@ -11497,7 +11576,19 @@ export class ProductionMobileRuntime {
         vault,
         isCurrent: isOnlineCurrent,
         markStage: (stage) => this.markOnlineStage(onlineAttempt, stage),
-        options: { suppressPublications: true },
+        options: (() => {
+          const capability = this.captureAuthoritativeOnlineSinkCapability({
+            kind: 'ONLINE_ATTEMPT',
+            attempt: onlineAttempt,
+            vault,
+            generation,
+            session,
+          });
+          return {
+            ...(capability ? { capability } : {}),
+            suppressPublications: true,
+          };
+        })(),
       });
       if (!sinkResult) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
@@ -11799,9 +11890,9 @@ export class ProductionMobileRuntime {
 
   /**
    * Complete the authoritative local sinks shared by normal reconciliation
-   * and a verified cold-start candidate.  The candidate passes a quiet
-   * pending-owner option so every durable sink runs while VERIFYING remains
-   * published and the write-ahead marker stays in place.
+   * and a verified cold-start candidate. A pending continuation must carry
+   * the frozen capability minted for this exact owner; publication suppression
+   * never grants mutation authority.
    */
   private async completeAuthoritativeOnlineSinks(input: {
     vault: PrincipalVaultSession;
@@ -11816,11 +11907,21 @@ export class ProductionMobileRuntime {
     const syncEngine = this.syncEngine;
     const activeFacilityId = this.snapshot.activeFacility?.id ?? null;
     const pendingAuthorityOwner = this.pendingAuthoritativeAuthorityOwner;
-    const options = input.options?.allowPendingAuthorityInstall
-      ? { ...input.options, suppressPublications: true as const }
-      : input.options;
+    const options = input.options;
+    const capability = options?.capability;
+    if (options?.suppressPublications && !capability) {
+      // Every private authoritative caller is a pending-marker continuation.
+      // A failed capability mint must not silently degrade into a
+      // suppress-only pull/hydrate path. READ_ONLY projection pulls still
+      // write durable cache/checkpoint state, so they require the same exact
+      // owner-bound capability even though their mutation sinks are null.
+      return null;
+    }
+    if (capability && !this.canRunPendingAuthorityInstallSink(options)) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_SINK_STALE');
+    }
     if (!bootstrap || !api || typeof api.myWork !== 'function') {
-      if (options?.allowPendingAuthorityInstall || options?.suppressPublications) {
+      if (capability || options?.suppressPublications) {
         return Object.freeze({
           completed: false,
           activeFacilityPullCompleted: false,
@@ -11843,7 +11944,8 @@ export class ProductionMobileRuntime {
           && this.vault === vault
           && this.bootstrap === bootstrap
           && this.snapshot.activeFacility?.id === activeFacilityId
-          && this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner;
+          && this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner
+          && this.canRunPendingAuthorityInstallSink(options);
         const markStage = (stage: MobileOnlineSyncStage): boolean => input.markStage?.(stage) ?? true;
         let activeFacilityProjected = 0;
         let activeFacilityUnavailable = 0;
@@ -11916,7 +12018,7 @@ export class ProductionMobileRuntime {
           hydrated: finalHydrated,
         });
       }
-      if (options?.allowPendingAuthorityInstall) {
+      if (capability) {
         return Object.freeze({
           completed: false,
           activeFacilityPullCompleted: false,
@@ -11935,7 +12037,8 @@ export class ProductionMobileRuntime {
       && this.signer === signer
       && this.syncEngine === syncEngine
       && this.snapshot.activeFacility?.id === activeFacilityId
-      && this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner;
+      && this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner
+      && (!capability || this.canRunPendingAuthorityInstallSink(options));
     const markStage = (stage: MobileOnlineSyncStage): boolean => input.markStage?.(stage) ?? true;
     let activeFacilityProjected = 0;
     let activeFacilityUnavailable = 0;
@@ -11969,7 +12072,12 @@ export class ProductionMobileRuntime {
     );
     if (!isCurrent()) return null;
     if (!markStage('EVIDENCE')) return null;
-    await this.resumePendingEvidence(isCurrent, options);
+    const evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
+    if (evidenceOutcome.status === 'STALE') return null;
+    if (evidenceOutcome.status === 'BLOCKED') {
+      throw new Error('WORK_EVIDENCE_RECOVERY_BLOCKED');
+    }
+    if (evidenceOutcome.status === 'PENDING' || evidenceOutcome.status === 'TERMINAL') return null;
     if (!isCurrent()) return null;
     if (!markStage('SYNC_DRAIN')) return null;
     const drained = await syncEngine.drainReady();
@@ -12178,15 +12286,191 @@ export class ProductionMobileRuntime {
     };
   }
 
+  private captureAuthoritativeOnlineSinkCapability(input: Readonly<{
+    kind: AuthoritativeOnlineSinkCapability['kind'];
+    attempt: MobileOnlineAttempt | null;
+    vault: PrincipalVaultSession;
+    generation: number;
+    session: MemoryAccessSession | null;
+  }>): AuthoritativeOnlineSinkCapability | null {
+    const pendingOwner = this.pendingAuthoritativeAuthorityOwner;
+    const bootstrap = this.bootstrap;
+    const authorization = this.authorization;
+    const signer = this.signer;
+    const syncEngine = this.syncEngine;
+    const startOwner = this.pendingAuthoritativeAuthorityStartOwner;
+    const processOwnerClaim = processPendingAuthoritativeAuthorityOwners()
+      .get(this.credentialStoreProcessScope);
+    const mutationState = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+    const accessMode = bootstrap?.accountAccess.mode ?? null;
+    const fullMutationSinks = authorization !== null && signer !== null && syncEngine !== null;
+    const readOnlyMutationSinksAbsent = authorization === null && signer === null && syncEngine === null;
+    if (!pendingOwner || !bootstrap || !accessMode
+      || (accessMode === 'FULL' ? !fullMutationSinks : !readOnlyMutationSinksAbsent)
+      || !startOwner || !processOwnerClaim
+      || pendingOwner.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || pendingOwner.startOwner !== startOwner
+      || processOwnerClaim.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || processOwnerClaim.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || processOwnerClaim.startOwner !== startOwner
+      || processOwnerClaim.encoded !== pendingOwner.encoded
+      || mutationState.writer !== null
+      || mutationState.inFlight !== 0
+      || (input.kind === 'ONLINE_ATTEMPT' && input.attempt === null)
+      || (input.kind === 'VERIFIED_CANDIDATE' && input.attempt !== null)) {
+      return null;
+    }
+    return Object.freeze({
+      kind: input.kind,
+      accessMode,
+      attempt: input.attempt,
+      pendingOwner,
+      startOwner,
+      processOwnerClaim,
+      vault: input.vault,
+      bootstrap,
+      authorization,
+      signer,
+      syncEngine,
+      generation: input.generation,
+      session: input.session,
+      facilityId: this.snapshot.activeFacility?.id ?? null,
+      connectivityEpoch: this.onlineConnectivityEpoch,
+      lifecycleGeneration: this.startupLifecycleGeneration,
+      mutationSnapshot: Object.freeze({
+        epoch: mutationState.epoch,
+        inFlight: mutationState.inFlight,
+      }),
+    });
+  }
+
   private canRunPendingAuthorityInstallSink(options?: AuthoritativeOnlineSinkOptions): boolean {
-    if (!options?.allowPendingAuthorityInstall
+    const capability = options?.capability;
+    if (!capability || !Object.isFrozen(capability)) return false;
+    if (capability.kind !== 'ONLINE_ATTEMPT' && capability.kind !== 'VERIFIED_CANDIDATE') return false;
+    const expectedAccessMode = this.bootstrap?.accountAccess.mode ?? null;
+    if (!expectedAccessMode || capability.accessMode !== expectedAccessMode) return false;
+    const fullMutationSinks = capability.authorization !== null
+      && capability.signer !== null
+      && capability.syncEngine !== null;
+    const readOnlyMutationSinksAbsent = capability.authorization === null
+      && capability.signer === null
+      && capability.syncEngine === null;
+    if (expectedAccessMode === 'FULL' ? !fullMutationSinks : !readOnlyMutationSinksAbsent) return false;
+    const phaseAllowsPrivateSink = ['UNLOCKING', 'READY', 'OFFLINE_READY', 'OFFLINE_NO_CACHE'].includes(this.snapshot.phase)
+      || (this.snapshot.phase === 'ERROR' && !this.isTerminalSecurityTransitionActive());
+    if (capability.kind === 'ONLINE_ATTEMPT') {
+      if (!capability.attempt
+        || this.onlineAttempt !== capability.attempt
+        || this.snapshot.onlineAttemptId !== capability.attempt.id
+        || this.snapshot.onlineSyncState !== 'RUNNING'
+        || capability.attempt.connectivityEpoch !== capability.connectivityEpoch
+        || capability.attempt.connectivityEpoch !== this.onlineConnectivityEpoch) return false;
+    } else if (capability.attempt !== null) {
+      return false;
+    }
+    if (!this.foreground
       || !this.snapshot.online
-      || this.snapshot.phase !== 'UNLOCKING'
-      || this.snapshot.writeAuthority !== 'VERIFYING') return false;
+      || this.startupLifecycleGeneration !== capability.lifecycleGeneration
+      || this.runtimeGeneration !== capability.generation
+      || this.vault !== capability.vault
+      || this.bootstrap !== capability.bootstrap
+      || this.session !== capability.session
+      || this.authorization !== capability.authorization
+      || this.signer !== capability.signer
+      || this.syncEngine !== capability.syncEngine
+      || this.snapshot.activeFacility?.id !== capability.facilityId
+      || (capability.accessMode === 'FULL'
+        ? this.snapshot.writeAuthority !== 'VERIFYING'
+        : this.snapshot.writeAuthority !== 'FROZEN')
+      || !phaseAllowsPrivateSink) return false;
     const owner = this.pendingAuthoritativeAuthorityOwner;
-    return owner !== null
-      && owner.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner
-      && this.pendingAuthoritativeAuthorityStartOwner === (owner.startOwner ?? null);
+    if (!owner
+      || owner !== capability.pendingOwner
+      || owner.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || owner.startOwner !== capability.startOwner
+      || this.pendingAuthoritativeAuthorityStartOwner !== capability.startOwner) return false;
+    const processOwnerClaim = processPendingAuthoritativeAuthorityOwners()
+      .get(this.credentialStoreProcessScope);
+    if (!pendingAuthoritativeAuthorityProcessOwnerClaimEquals(
+      processOwnerClaim,
+      capability.processOwnerClaim,
+    )
+      || processOwnerClaim?.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || processOwnerClaim?.startOwner !== capability.startOwner
+      || processOwnerClaim?.encoded !== capability.pendingOwner.encoded) return false;
+    const mutationState = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+    return mutationState.epoch === capability.mutationSnapshot.epoch
+      && mutationState.inFlight === capability.mutationSnapshot.inFlight
+      && mutationState.writer === null
+      && mutationState.inFlight === 0;
+  }
+
+  private captureAuthoritativeSinkFlightOwner(
+    options?: AuthoritativeOnlineSinkOptions,
+  ): AuthoritativeSinkFlightOwner | null {
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const facilityId = this.snapshot.activeFacility?.id ?? null;
+    if (!vault || !bootstrap || !facilityId) return null;
+    const capability = options?.capability ?? null;
+    const mutationState = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+    return Object.freeze({
+      capability,
+      generation: capability?.generation ?? this.runtimeGeneration,
+      vault: capability?.vault ?? vault,
+      bootstrap: capability?.bootstrap ?? bootstrap,
+      session: capability ? capability.session : this.session,
+      facilityId,
+      pendingOwner: capability?.pendingOwner ?? this.pendingAuthoritativeAuthorityOwner,
+      processOwnerClaim: capability?.processOwnerClaim
+        ?? processPendingAuthoritativeAuthorityOwners().get(this.credentialStoreProcessScope)
+        ?? null,
+      attempt: capability?.attempt ?? this.onlineAttempt,
+      mutationEpoch: capability?.mutationSnapshot.epoch ?? mutationState.epoch,
+    });
+  }
+
+  private authoritativeSinkFlightOwnerEquals(
+    left: AuthoritativeSinkFlightOwner,
+    right: AuthoritativeSinkFlightOwner,
+  ): boolean {
+    if (left.capability !== null || right.capability !== null) {
+      return left.capability !== null
+        && right.capability !== null
+        && left.capability === right.capability;
+    }
+    return left.generation === right.generation
+      && left.vault === right.vault
+      && left.bootstrap === right.bootstrap
+      && left.session === right.session
+      && left.facilityId === right.facilityId
+      && left.pendingOwner === right.pendingOwner
+      && left.processOwnerClaim === right.processOwnerClaim
+      && left.attempt === right.attempt
+      && left.mutationEpoch === right.mutationEpoch;
+  }
+
+  private assertEvidenceSubmissionOperationsAuthorized(
+    draft: WorkExecutionDraft,
+    authorization: MobileOfflineAuthorizationContext,
+  ): void {
+    const leaseScope = this.currentDeviceLeaseScope(authorization);
+    if (!leaseScope) throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
+    for (const operationType of pendingEvidenceOperationTypes(draft)) {
+      // The manager gate proves the exact device/facility lease is VALID and
+      // the operation is on its allowlist. It is intentionally retained for
+      // pending-authority sinks; only the public armed-lifecycle publication
+      // is deferred until the marker-null commit.
+      this.deviceLeaseManager.assertOperationAllowed(leaseScope, authorization, operationType);
+      assertOfflineAuthorized({
+        principal: authorization.principal,
+        lease: authorization.lease,
+        clock: authorization.clock,
+        facilityId: draft.facilityId,
+        operationType,
+      });
+    }
   }
 
   private assertWorkMutationAuthorized(scope: {
@@ -12201,7 +12485,11 @@ export class ProductionMobileRuntime {
     session: MemoryAccessSession | null;
   } {
     if (this.logoutFenced || !this.vault || !this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+    const capability = options?.capability;
     const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
+    if (capability && !allowPendingAuthorityInstall) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_SINK_STALE');
+    }
     if (this.pendingAuthoritativeAuthorityOwner !== null && !allowPendingAuthorityInstall) {
       throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
     }
@@ -12241,14 +12529,10 @@ export class ProductionMobileRuntime {
     }
     const leaseScope = this.currentDeviceLeaseScope(authorization);
     if (!leaseScope) throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
-    // A verified pending-authority continuation has a fully validated lease,
-    // but its public device-lease lifecycle is intentionally not armed until
-    // the marker-null commit. Keep the exact lease/clock/operation proof above
-    // while bypassing only the manager's armed-lifecycle assertion for this
-    // opaque pending owner; ordinary mutations retain the manager gate.
-    if (!allowPendingAuthorityInstall) {
-      this.deviceLeaseManager.assertOperationAllowed(leaseScope, authorization, 'WORK_ORDER_START');
-    }
+    // The manager validates the exact lease/device and operation allowlist.
+    // Pending authority defers only its armed-lifecycle publication, never
+    // this independent authorization proof.
+    this.deviceLeaseManager.assertOperationAllowed(leaseScope, authorization, 'WORK_ORDER_START');
     assertOfflineAuthorized({
       principal: authorization.principal,
       lease: authorization.lease,
@@ -12925,12 +13209,12 @@ export class ProductionMobileRuntime {
     draft: WorkExecutionDraft,
     _error: unknown,
     options?: AuthoritativeOnlineSinkOptions,
-  ): Promise<void> {
+  ): Promise<PendingEvidenceRecoveryOutcome> {
     let mutation: ReturnType<ProductionMobileRuntime['assertWorkMutationAuthorized']>;
     try {
       mutation = this.assertWorkMutationAuthorized(draft, options);
     } catch {
-      return;
+      return Object.freeze({ status: 'STALE' as const });
     }
     const { vault, generation, session } = mutation;
     const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
@@ -12944,17 +13228,51 @@ export class ProductionMobileRuntime {
       updatedAt: new Date(this.wallNow()).toISOString(),
     };
     try {
-      await persistWorkDraft(
-        vault.database,
-        terminal,
-        canWrite,
-      );
+      // Keep the quarantine write and its exact scoped readback in one
+      // exclusive transaction. A readback failure must roll the draft back
+      // to PENDING_EVIDENCE; a committed-but-unverified quarantine would let
+      // a later process mistake a partially recovered row for a terminal
+      // result.
+      await vault.database.withExclusiveTransactionAsync(async (transaction) => {
+        if (!canWrite()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        const current = await restoreWorkDraft({
+          database: transaction,
+          companyId: draft.companyId,
+          principalId: draft.principalId,
+          authzVersion: draft.authzVersion,
+          facilityId: draft.facilityId,
+          localId: draft.localId,
+        });
+        if (!canWrite()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        if (!current || current.status !== 'PENDING_EVIDENCE' || !sameWorkDraftRevision(current, draft)) {
+          throw new Error('WORK_EVIDENCE_RECOVERY_BLOCKED');
+        }
+        await persistWorkDraft(transaction, terminal, undefined, {
+          syncState: 'PENDING_EVIDENCE',
+          baseVersion: draft.baseVersion,
+          updatedAt: draft.updatedAt,
+        });
+        if (!canWrite()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        const readback = await restoreWorkDraft({
+          database: transaction,
+          companyId: terminal.companyId,
+          principalId: terminal.principalId,
+          authzVersion: terminal.authzVersion,
+          facilityId: terminal.facilityId,
+          localId: terminal.localId,
+        });
+        if (!canWrite()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        if (!readback
+          || !sameWorkDraftRevision(readback, terminal)) {
+          throw new Error('WORK_EVIDENCE_RECOVERY_BLOCKED');
+        }
+      });
     } catch {
-      if (canWrite() && this.isSelectedWorkScopeCurrent(draft)
-        && !options?.suppressPublications) {
-        this.publish({ errorCode: 'WORK_EVIDENCE_QUARANTINE_FAILED' });
+      if (!canWrite()) return Object.freeze({ status: 'STALE' as const });
+      if (!options?.suppressPublications && this.isSelectedWorkScopeCurrent(draft)) {
+        this.publish({ errorCode: 'WORK_EVIDENCE_RECOVERY_BLOCKED' });
       }
-      return;
+      throw new Error('WORK_EVIDENCE_RECOVERY_BLOCKED');
     }
     if (canWrite()) {
       this.markDraftCurrent(terminal);
@@ -12962,14 +13280,22 @@ export class ProductionMobileRuntime {
         this.publish({ draft: terminal, errorCode: 'WORK_EVIDENCE_INVALID' });
       }
     }
+    return Object.freeze({ status: 'TERMINAL' as const });
   }
 
   private async resumePendingEvidence(
     lifecycleGuard?: () => boolean,
     options?: AuthoritativeOnlineSinkOptions,
   ): Promise<void> {
+    await this.resumePendingEvidenceWithOutcome(lifecycleGuard, options);
+  }
+
+  private async resumePendingEvidenceWithOutcome(
+    lifecycleGuard?: () => boolean,
+    options?: AuthoritativeOnlineSinkOptions,
+  ): Promise<PendingEvidenceRecoveryOutcome> {
     if (this.logoutFenced || !this.vault || !this.api || !this.bootstrap || !this.authorization || !this.signer
-      || !this.snapshot.activeFacility) return;
+      || !this.snapshot.activeFacility) return Object.freeze({ status: 'NOOP' as const });
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const generation = this.runtimeGeneration;
@@ -12978,7 +13304,8 @@ export class ProductionMobileRuntime {
     const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
       && this.foreground
       && this.startupLifecycleGeneration === lifecycleGeneration
-      && (lifecycleGuard?.() ?? true);
+      && (lifecycleGuard?.() ?? true)
+      && (!options?.capability || this.canRunPendingAuthorityInstallSink(options));
     const drafts = await loadDurableWorkDrafts({
       database: vault.database,
       companyId: bootstrap.principal.companyId,
@@ -12986,29 +13313,48 @@ export class ProductionMobileRuntime {
       authzVersion: bootstrap.principal.authzVersion,
       facilityId: this.snapshot.activeFacility.id,
     });
-    if (!isCurrent()) return;
-    await Promise.all(drafts
+    if (!isCurrent()) return Object.freeze({ status: 'STALE' as const });
+    const outcomes = await Promise.all(drafts
       .filter((draft) => draft.status === 'PENDING_EVIDENCE' && workDraftEvidenceItems(draft).length > 0)
       .map(async (draft) => {
         try {
-          await this.resumePendingEvidenceDraft(draft, isCurrent, options);
+          return await this.resumePendingEvidenceDraft(draft, isCurrent, options);
         } catch (error) {
-          if (!isCurrent()) return;
-          await this.quarantineFailedEvidenceDraft(draft, error, options);
+          if (!isCurrent() || isPendingEvidenceStaleError(error)) {
+            return 'STALE' as const;
+          }
+          try {
+            const quarantined = await this.quarantineFailedEvidenceDraft(draft, error, options);
+            if (quarantined.status === 'BLOCKED') return 'BLOCKED' as const;
+            if (quarantined.status === 'STALE') return 'STALE' as const;
+            return 'TERMINAL' as const;
+          } catch (recoveryError) {
+            if (errorCode(recoveryError) === 'WORK_EVIDENCE_RECOVERY_BLOCKED') {
+              return 'BLOCKED' as const;
+            }
+            throw recoveryError;
+          }
         }
       }));
+    if (!isCurrent()) return Object.freeze({ status: 'STALE' as const });
+    if (outcomes.includes('BLOCKED')) return Object.freeze({ status: 'BLOCKED' as const });
+    if (outcomes.includes('STALE')) return Object.freeze({ status: 'STALE' as const });
+    if (outcomes.includes('TERMINAL')) return Object.freeze({ status: 'TERMINAL' as const });
+    if (outcomes.includes('PENDING')) return Object.freeze({ status: 'PENDING' as const });
+    return Object.freeze({ status: outcomes.length === 0 ? 'NOOP' as const : 'COMPLETE' as const });
   }
 
   private async resumePendingEvidenceDraft(
     draft: WorkExecutionDraft,
     lifecycleGuard?: () => boolean,
     options?: AuthoritativeOnlineSinkOptions,
-  ): Promise<void> {
+  ): Promise<PendingEvidenceDraftOutcome> {
     const evidenceItems = workDraftEvidenceItems(draft);
     if (this.logoutFenced || draft.status !== 'PENDING_EVIDENCE' || evidenceItems.length < 1 || !this.vault || !this.api
-      || !this.bootstrap || !this.authorization || !this.signer) return;
+      || !this.bootstrap || !this.authorization || !this.signer) return 'STALE';
     const mutation = this.assertWorkMutationAuthorized(draft, options);
     const { vault, generation, session } = mutation;
+    this.assertEvidenceSubmissionOperationsAuthorized(draft, mutation.authorization);
     const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
     const api = this.api;
     const bootstrap = this.bootstrap;
@@ -13019,24 +13365,55 @@ export class ProductionMobileRuntime {
     const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
       && this.foreground
       && this.startupLifecycleGeneration === lifecycleGeneration
-      && (lifecycleGuard?.() ?? true);
+      && (lifecycleGuard?.() ?? true)
+      && (!options?.capability || this.canRunPendingAuthorityInstallSink(options));
     const canWrite = () => isCurrent()
       && (allowPendingAuthorityInstall
         ? this.canRunPendingAuthorityInstallSink(options)
         : this.snapshot.writeAuthority === 'FULL');
     const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
+    const flightOwner = this.captureAuthoritativeSinkFlightOwner(options);
+    if (!flightOwner) return 'STALE';
     for (const evidence of evidenceItems) {
       const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return 'STALE';
       if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
         this.scheduleEvidenceRetry(key, vault, durableRetryAt, draft);
-        return;
+        return 'PENDING';
       }
     }
     const existing = this.uploadFlights.get(key);
-    if (existing) return existing;
+    if (existing && this.authoritativeSinkFlightOwnerEquals(existing, flightOwner)) {
+      return (await existing.flight) as PendingEvidenceDraftOutcome;
+    }
+    if (existing) {
+      // A foreign/stale flight is a single-writer barrier, not a joinable
+      // capability. Let it settle first, then re-read the exact durable draft
+      // scope before this owner creates a replacement flight. This prevents
+      // two attachment uploads from racing on one evidence row or a late
+      // foreign settlement from being mistaken for this owner's completion.
+      await Promise.allSettled([existing.flight]);
+      if (this.uploadFlights.get(key)?.flight === existing.flight) {
+        this.uploadFlights.delete(key);
+      }
+      if (!isCurrent()) return 'STALE';
+      const latest = await restoreWorkDraft({
+        database: vault.database,
+        companyId: draft.companyId,
+        principalId: draft.principalId,
+        authzVersion: draft.authzVersion,
+        facilityId: draft.facilityId,
+        localId: draft.localId,
+      });
+      if (!isCurrent()) return 'STALE';
+      if (!latest
+        || latest.localId !== draft.localId
+        || latest.status !== 'PENDING_EVIDENCE'
+        || workDraftEvidenceItems(latest).length < 1) return 'STALE';
+      return this.resumePendingEvidenceDraft(latest, lifecycleGuard, options);
+    }
     let activeEvidence = evidenceItems[0]!;
-    const flight = (async () => {
+    const flight: Promise<PendingEvidenceDraftOutcome> = (async () => {
       const receipts = [];
       for (const evidence of evidenceItems) {
         activeEvidence = evidence;
@@ -13048,7 +13425,7 @@ export class ProductionMobileRuntime {
           scope: evidence,
           record: evidence,
         });
-        if (!isCurrent()) return;
+        if (!isCurrent()) return 'STALE' as const;
         const receipt = await uploadSanitizedEvidence({
           transport: (this.dependencies.createAttachmentTransport ?? ((client) => new HttpAttachmentTransport(client)))(api),
           request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
@@ -13059,7 +13436,7 @@ export class ProductionMobileRuntime {
           waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
           isRuntimeCurrent: canWrite,
         });
-        if (!isCurrent()) return;
+        if (!isCurrent()) return 'STALE' as const;
         if (!isAvailableAttachmentReceipt(receipt)) {
           if (receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
             const terminal: WorkExecutionDraft = {
@@ -13078,13 +13455,13 @@ export class ProductionMobileRuntime {
                 this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
               }
             }
-            return;
+            return 'TERMINAL' as const;
           }
           const retryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
-          if (!isCurrent()) return;
+          if (!isCurrent()) return 'STALE' as const;
           if (retryAt === null) throw new Error('ATTACHMENT_UPLOAD_RETRY_MISSING');
           this.scheduleEvidenceRetry(key, vault, retryAt, draft);
-          return;
+          return 'PENDING' as const;
         }
         receipts.push(receipt);
       }
@@ -13101,19 +13478,21 @@ export class ProductionMobileRuntime {
         role: bootstrap.principal.role as WorkExecutionRole,
         isRuntimeCurrent: canWrite,
       }, draft, receipts);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return 'STALE' as const;
       this.markDraftCurrent(sealed);
       if (isCurrent() && this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
         this.publish({ draft: sealed });
       }
-      if (!isCurrent()) return;
+      if (!isCurrent()) return 'STALE' as const;
       await syncEngine?.kick(sealed.batchId!);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return 'STALE' as const;
       await this.refreshDraftReceipt(isCurrent, options);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return 'STALE' as const;
       this.scheduleSyncProgress();
+      return 'COMPLETE' as const;
     })().catch(async (error) => {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return 'STALE' as const;
+      if (errorCode(error) === 'MOBILE_PENDING_AUTHORITY_SINK_STALE') throw error;
       if (!isRetryableEvidenceUploadError(error)) throw error;
       let retryAt = this.wallNow() + 30_000;
       try {
@@ -13133,8 +13512,11 @@ export class ProductionMobileRuntime {
           this.publish({ errorCode: errorCode(error) });
         }
       }
-    }).finally(() => { this.uploadFlights.delete(key); });
-    this.uploadFlights.set(key, flight);
+      return 'PENDING' as const;
+    }).finally(() => {
+      if (this.uploadFlights.get(key)?.flight === flight) this.uploadFlights.delete(key);
+    });
+    this.uploadFlights.set(key, Object.freeze({ ...flightOwner, flight }));
     return flight;
   }
 
@@ -13179,7 +13561,8 @@ export class ProductionMobileRuntime {
       && this.startupLifecycleGeneration === lifecycleGeneration
       && this.bootstrap === bootstrap
       && this.snapshot.activeFacility?.id === facilityId
-      && (lifecycleGuard?.() ?? true);
+      && (lifecycleGuard?.() ?? true)
+      && (!options?.capability || this.canRunPendingAuthorityInstallSink(options));
     const terminalReceipt = await this.loadCurrentTerminalWorkReceipt(
       vault,
       bootstrap,
@@ -13202,15 +13585,63 @@ export class ProductionMobileRuntime {
       facilityId,
     });
     if (!isCurrent()) return;
-    await Promise.all(drafts.filter((draft) => draft.batchId).map((draft) => {
+    const flightOwner = this.captureAuthoritativeSinkFlightOwner(options);
+    if (!flightOwner) return;
+    await Promise.all(drafts.filter((draft) => draft.batchId).map(async (draft) => {
       const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
-      const existing = this.receiptFlights.get(key);
-      if (existing) return existing;
-      const flight = this.refreshOneDraftReceipt(draft, isCurrent, options).finally(() => {
-        if (this.receiptFlights.get(key) === flight) this.receiptFlights.delete(key);
-      });
-      this.receiptFlights.set(key, flight);
-      return flight;
+      let currentDraft = draft;
+      while (true) {
+        const existing = this.receiptFlights.get(key);
+        if (existing && this.authoritativeSinkFlightOwnerEquals(existing, flightOwner)) {
+          await existing.flight;
+          return;
+        }
+        if (existing) {
+          // Receipt advancement is also single-writer. Wait for an unrelated
+          // owner to settle, then loop through an exact map re-check before
+          // reading the draft or claiming a replacement flight. This closes
+          // the two-waiter window where both callers could otherwise restore
+          // and overwrite each other's receipt writer.
+          let pending: AuthoritativeSinkFlight | undefined = existing;
+          while (pending) {
+            const settledFlight = pending.flight;
+            await Promise.allSettled([settledFlight]);
+            if (!isCurrent()) return;
+            const replacement = this.receiptFlights.get(key);
+            if (replacement && replacement.flight !== settledFlight) {
+              if (this.authoritativeSinkFlightOwnerEquals(replacement, flightOwner)) {
+                await replacement.flight;
+                return;
+              }
+              pending = replacement;
+              continue;
+            }
+            if (replacement?.flight === settledFlight) this.receiptFlights.delete(key);
+            pending = undefined;
+          }
+          if (!isCurrent()) return;
+          const latest = await restoreWorkDraft({
+            database: vault.database,
+            companyId: currentDraft.companyId,
+            principalId: currentDraft.principalId,
+            authzVersion: currentDraft.authzVersion,
+            facilityId: currentDraft.facilityId,
+            localId: currentDraft.localId,
+          });
+          if (!isCurrent()) return;
+          if (!latest
+            || latest.localId !== currentDraft.localId
+            || !latest.batchId) return;
+          currentDraft = latest;
+          continue;
+        }
+        const flight: Promise<void> = this.refreshOneDraftReceipt(currentDraft, isCurrent, options).finally(() => {
+          if (this.receiptFlights.get(key)?.flight === flight) this.receiptFlights.delete(key);
+        });
+        this.receiptFlights.set(key, Object.freeze({ ...flightOwner, flight }));
+        await flight;
+        return;
+      }
     }));
     if (!isCurrent()) return;
     // A draft receipt flight may advance its final sealed stage and create
@@ -13252,7 +13683,8 @@ export class ProductionMobileRuntime {
     const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
       && this.foreground
       && this.startupLifecycleGeneration === lifecycleGeneration
-      && (lifecycleGuard?.() ?? true);
+      && (lifecycleGuard?.() ?? true)
+      && (!options?.capability || this.canRunPendingAuthorityInstallSink(options));
     if (!isCurrent()) return;
     const status = await readWorkReceiptState({ database: vault.database, batchId: draft.batchId });
     if (!isCurrent()) return;
@@ -13747,8 +14179,8 @@ export class ProductionMobileRuntime {
   ): Promise<void> {
     while (true) {
       const flights: Promise<unknown>[] = [
-        ...this.uploadFlights.values(),
-        ...this.receiptFlights.values(),
+        ...[...this.uploadFlights.values()].map(({ flight }) => flight),
+        ...[...this.receiptFlights.values()].map(({ flight }) => flight),
         ...this.workSelectionFlights.values(),
         ...[...this.workQueueFlights.values()].map(({ flight }) => flight),
         ...this.workCorrectionFlights.values(),

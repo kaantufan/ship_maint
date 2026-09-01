@@ -2841,6 +2841,16 @@ function armEvidenceRuntime(
   database: RuntimeEvidenceDatabase,
   draft: WorkExecutionDraft,
 ) {
+  const allowedOperationTypes = [
+    'WORK_ORDER_START',
+    'CHECKLIST_ITEM_CAS',
+    'MEASUREMENT_APPEND',
+    'TIME_ENTRY_APPEND',
+    'COMMENT_APPEND',
+    'INVENTORY_CONSUMPTION_APPEND',
+    'EVIDENCE_DESCRIPTOR_APPEND',
+    'WORK_ORDER_COMPLETION_SUBMIT',
+  ];
   const vault = {
     database,
     databaseName: 'neryth-test.db',
@@ -2873,7 +2883,7 @@ function armEvidenceRuntime(
     },
     authorization: {
       principal: bootstrap.principal,
-      lease: bootstrap.leases[0]!.lease,
+      lease: { ...bootstrap.leases[0]!.lease, allowedOperationTypes },
       deviceId: ids.deviceId,
       leaseToken: 'signed-lease',
       clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
@@ -3311,6 +3321,95 @@ async function stopOnlineTestRuntime(
   runtime.setForeground(false);
   runtime.setOnline(false);
   await flight?.catch(() => undefined);
+}
+
+async function armPendingAuthorityEvidenceSinkFixture() {
+  const database = new RuntimeEvidenceDatabase();
+  const base = pendingEvidenceDraft();
+  const draft: WorkExecutionDraft = {
+    ...base,
+    checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+    meter: { partId: '00000000-0000-4000-8000-000000000022', expectedVersion: 3, value: '12' },
+    activeSegmentStartedAt: null,
+    elapsedSeconds: 1,
+  };
+  await persistWorkDraft(database, draft);
+  const armed = await armOnlinePipelineRuntime({ database });
+  const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+  const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+  const available = evidenceRuntime.parseAttachmentCompletionReceipt({
+    attachmentId: RUNTIME_ATTACHMENT_ID,
+    state: 'AVAILABLE',
+    scannerStatus: 'CLEAN',
+    available: true,
+  });
+  const syncDispatch = jest.fn(async (batchId: string) => {
+    const batch = database.batchRows.get(batchId);
+    if (!batch) throw new Error('TEST_SYNC_BATCH_NOT_SEALED');
+    database.batchRows.set(batchId, {
+      ...batch,
+      runtime_state: 'TERMINAL',
+      convergence_state: 'CONVERGED',
+    });
+    database.syncReceipts.set(batchId, { state: 'TERMINAL', change_state: 'CONVERGED' });
+    for (const row of database.journalRows.get(batchId) ?? []) row.status = 'APPLIED';
+  });
+  const syncEngine = {
+    drainReady: jest.fn(async () => []),
+    kick: syncDispatch,
+    nextProgressAt: jest.fn(async () => null),
+  };
+  const createSyncEngine = jest.spyOn(armed.runtime as never, 'createSyncEngine' as never)
+    .mockReturnValue(syncEngine as never);
+  const authorization = (armed.runtime as unknown as {
+    authorization: { lease: { allowedOperationTypes: string[] } };
+  }).authorization;
+  const allowedOperationTypes = [
+    'WORK_ORDER_START',
+    'CHECKLIST_ITEM_CAS',
+    'MEASUREMENT_APPEND',
+    'EVIDENCE_DESCRIPTOR_APPEND',
+    'WORK_ORDER_COMPLETION_SUBMIT',
+  ];
+  const originalAllowedOperationTypes = [...bootstrap.leases[0]!.lease.allowedOperationTypes];
+  bootstrap.leases[0]!.lease.allowedOperationTypes = allowedOperationTypes;
+  const onlineBootstrap = {
+    ...multiFacilityBootstrap,
+    leases: multiFacilityBootstrap.leases.map((entry) => ({
+      ...entry,
+      lease: { ...entry.lease, allowedOperationTypes },
+    })),
+  };
+  armed.authoritativeMe.mockResolvedValue(onlineBootstrap as unknown as MobileMeV2Response);
+  armed.authoritativeBootstrap.mockResolvedValue(onlineBootstrap as unknown as MobileBootstrapV2Response);
+  database.leaseFixture = { ...database.leaseFixture, allowedOperationTypes };
+  database.leaseFixtures.set(ids.facilityId, database.leaseFixture);
+  authorization.lease = { ...authorization.lease, allowedOperationTypes };
+  Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+    snapshot: {
+      ...armed.runtime.getSnapshot(),
+      phase: 'UNLOCKING',
+      writeAuthority: 'UNKNOWN',
+      leaseState: 'NO_LEASE',
+      selectedWorkLocalId: draft.localId,
+      cachedWork: draft,
+      workItems: [draft],
+      draft,
+    },
+  });
+  return {
+    armed,
+    available,
+    createSyncEngine,
+    database,
+    draft,
+    readProtected,
+    restoreAllowedOperationTypes: () => {
+      bootstrap.leases[0]!.lease.allowedOperationTypes = originalAllowedOperationTypes;
+    },
+    syncDispatch,
+    upload,
+  };
 }
 
 async function armRealSqliteDisabledUnlockRuntime() {
@@ -12025,9 +12124,9 @@ describe('production mobile runtime cold start', () => {
     const fixture = dependencies({ secrets });
     let releaseOldFlight!: () => void;
     const oldFlightGate = new Promise<void>((resolve) => { releaseOldFlight = resolve; });
-    const uploadFlights = new Map<string, Promise<void>>();
+    const uploadFlights = new Map<string, { flight: Promise<void> }>();
     const oldFlight = oldFlightGate.finally(() => uploadFlights.delete('account-a-flight'));
-    uploadFlights.set('account-a-flight', oldFlight);
+    uploadFlights.set('account-a-flight', { flight: oldFlight });
     const oldSession = { requireSignIn: jest.fn() };
     const oldVault = {
       database: new RuntimeEvidenceDatabase(),
@@ -12124,9 +12223,9 @@ describe('production mobile runtime cold start', () => {
     const fixture = dependencies({ secretStore });
     let releaseOldFlight!: () => void;
     const oldFlightGate = new Promise<void>((resolve) => { releaseOldFlight = resolve; });
-    const uploadFlights = new Map<string, Promise<void>>();
+    const uploadFlights = new Map<string, { flight: Promise<void> }>();
     const oldFlight = oldFlightGate.finally(() => uploadFlights.delete('account-a-flight'));
-    uploadFlights.set('account-a-flight', oldFlight);
+    uploadFlights.set('account-a-flight', { flight: oldFlight });
     const oldSession = { requireSignIn: jest.fn() };
     const oldVault = {
       database: new RuntimeEvidenceDatabase(),
@@ -12201,9 +12300,9 @@ describe('production mobile runtime cold start', () => {
       const fixture = dependencies({ secrets });
       let releaseOldFlight!: () => void;
       const oldFlightGate = new Promise<void>((resolve) => { releaseOldFlight = resolve; });
-      const uploadFlights = new Map<string, Promise<void>>();
+      const uploadFlights = new Map<string, { flight: Promise<void> }>();
       const oldFlight = oldFlightGate.finally(() => uploadFlights.delete('account-a-flight'));
-      uploadFlights.set('account-a-flight', oldFlight);
+      uploadFlights.set('account-a-flight', { flight: oldFlight });
       const oldSession = { requireSignIn: jest.fn() };
       const oldVault = {
         database: new RuntimeEvidenceDatabase(),
@@ -14686,6 +14785,499 @@ describe('production mobile runtime cold start', () => {
     },
   );
 
+  it('runs the exact online pending-authority evidence sink before publishing COMPLETE', async () => {
+    jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
+    const fixture = await armPendingAuthorityEvidenceSinkFixture();
+    const { armed, database, draft, readProtected, syncDispatch, upload } = fixture;
+    const createSyncEngine = fixture.createSyncEngine;
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    upload.mockResolvedValue(fixture.available);
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(syncDispatch).toHaveBeenCalled();
+      expect(database.workSyncState).toBe('APPLIED');
+      expect(database.workTombstone).toBe(true);
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        onlineSyncState: 'COMPLETE',
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: {
+          companyId: draft.companyId,
+          principalId: draft.principalId,
+          authzVersion: draft.authzVersion,
+          authorizationRevision: bootstrap.authorizationRevision,
+          facilityId: draft.facilityId,
+          localId: draft.localId,
+          workOrderId: draft.workOrderId,
+        },
+      });
+    } finally {
+      createSyncEngine.mockRestore();
+      readProtected.mockReset();
+      upload.mockReset();
+      await stopOnlineTestRuntime(armed.runtime, online);
+      fixture.restoreAllowedOperationTypes();
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['FULL', 'READ_ONLY'] as const)(
+    'does not run a suppress-only authoritative sink without an exact %s capability',
+    async (accessMode) => {
+      const armed = armFacilitySwitchRuntime();
+      const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+        protocolVersion: 2,
+        schemaVersion: 1,
+        cursor,
+        nextCursor: null,
+        changes: [],
+      }));
+      (armed.runtime as unknown as { api: { myWork: jest.Mock } }).api = { myWork };
+      if (accessMode === 'READ_ONLY') {
+        Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+          bootstrap: {
+            ...multiFacilityBootstrap,
+            accountAccess: readOnlyAccess,
+            accountAccessRevision: ACCOUNT_REVISION_R2,
+            leases: [],
+          },
+          authorization: null,
+          signer: null,
+          syncEngine: null,
+          snapshot: {
+            ...armed.runtime.getSnapshot(),
+            accountAccess: readOnlyAccess,
+            accountAccessRevision: ACCOUNT_REVISION_R2,
+            writeAuthority: 'FROZEN',
+          },
+        });
+      }
+      const api = armed.runtime as unknown as {
+        completeAuthoritativeOnlineSinks(input: {
+          vault: PrincipalVaultSession;
+          isCurrent: () => boolean;
+          options: { suppressPublications: true };
+        }): Promise<unknown>;
+      };
+      const beforeRuns = armed.database.runs.length;
+
+      try {
+        await expect(api.completeAuthoritativeOnlineSinks({
+          vault: armed.vault,
+          isCurrent: () => true,
+          options: { suppressPublications: true },
+        })).resolves.toBeNull();
+        expect(myWork).not.toHaveBeenCalled();
+        expect(armed.database.runs.length).toBe(beforeRuns);
+      } finally {
+        await stopOnlineTestRuntime(armed.runtime);
+      }
+    },
+  );
+
+  it.each([
+    ['process-owner claim replacement', 'process'] as const,
+    ['process mutation epoch advance', 'mutation'] as const,
+    ['foreground lifecycle drop', 'lifecycle'] as const,
+  ])('does not dispatch or publish COMPLETE after the pending-authority sink becomes stale via %s', async (
+    _label,
+    staleKind,
+  ) => {
+    jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
+    const fixture = await armPendingAuthorityEvidenceSinkFixture();
+    const { armed, database, readProtected, syncDispatch, upload } = fixture;
+    let markUploadStarted!: () => void;
+    let releaseUpload!: () => void;
+    const uploadStarted = new Promise<void>((resolve) => { markUploadStarted = resolve; });
+    const uploadRelease = new Promise<void>((resolve) => { releaseUpload = resolve; });
+    const scope = (armed.runtime as unknown as { credentialStoreProcessScope: object })
+      .credentialStoreProcessScope;
+    let owners: WeakMap<object, Record<string, unknown>> | undefined;
+    let mutations: WeakMap<object, Record<string, unknown>> | undefined;
+    let originalOwner: Record<string, unknown> | undefined;
+    let originalMutation: Record<string, unknown> | undefined;
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    upload.mockImplementation(async () => {
+      markUploadStarted();
+      await uploadRelease;
+      return fixture.available;
+    });
+    let online: Promise<void> | undefined;
+    try {
+      online = fixture.armed.runtime.resumeOnline();
+      await uploadStarted;
+      owners = Reflect.get(
+        globalThis,
+        Symbol.for('neryth.mobile.pending-authority-process-owners.v1'),
+      ) as WeakMap<object, Record<string, unknown>>;
+      mutations = Reflect.get(
+        globalThis,
+        Symbol.for('neryth.mobile.pending-authority-process-mutations.v1'),
+      ) as WeakMap<object, Record<string, unknown>>;
+      originalOwner = owners.get(scope);
+      const mutationState = mutations.get(scope);
+      originalMutation = mutationState ? { ...mutationState } : undefined;
+      if (staleKind === 'process') {
+        owners.set(scope, {
+          owner: {},
+          encoded: originalOwner?.encoded ?? 'foreign-marker',
+          origin: 'CREATED_THIS_RUNTIME',
+          runtimeOwner: {},
+          startOwner: {},
+          claimToken: {},
+          fence: () => false,
+        });
+      } else if (staleKind === 'mutation') {
+        const mutation = mutations.get(scope);
+        if (!mutation) throw new Error('TEST_MUTATION_STATE_MISSING');
+        mutation.epoch = (mutation.epoch as number) + 1;
+      } else {
+        fixture.armed.runtime.setForeground(false);
+      }
+      releaseUpload();
+      await expect(online).resolves.toBeUndefined();
+      expect(syncDispatch).not.toHaveBeenCalled();
+      expect(database.workSyncState).not.toBe('APPLIED');
+      expect(database.workTombstone).toBe(false);
+      expect(fixture.armed.runtime.getSnapshot()).toMatchObject({
+        draft: { status: 'PENDING_EVIDENCE' },
+      });
+      expect(fixture.armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+    } finally {
+      releaseUpload();
+      await stopOnlineTestRuntime(fixture.armed.runtime, online);
+      if (owners) {
+        if (originalOwner) owners.set(scope, originalOwner);
+        else owners.delete(scope);
+      }
+      if (mutations) {
+        const mutationState = mutations.get(scope);
+        if (originalMutation && mutationState) Object.assign(mutationState, originalMutation);
+        else if (originalMutation) mutations.set(scope, originalMutation);
+        else mutations.delete(scope);
+      }
+      fixture.createSyncEngine.mockRestore();
+      readProtected.mockReset();
+      upload.mockReset();
+      fixture.restoreAllowedOperationTypes();
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not join a foreign pending evidence upload flight', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const base = pendingEvidenceDraft();
+    const draft: WorkExecutionDraft = {
+      ...base,
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: { partId: '00000000-0000-4000-8000-000000000022', expectedVersion: 3, value: '12' },
+      activeSegmentStartedAt: null,
+      elapsedSeconds: 1,
+    };
+    await persistWorkDraft(database, draft);
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, draft);
+    const authorization = (runtime as unknown as {
+      authorization: { lease: { allowedOperationTypes: string[] } };
+    }).authorization;
+    authorization.lease = {
+      ...authorization.lease,
+      allowedOperationTypes: [
+        'WORK_ORDER_START',
+        'CHECKLIST_ITEM_CAS',
+        'MEASUREMENT_APPEND',
+        'EVIDENCE_DESCRIPTOR_APPEND',
+        'WORK_ORDER_COMPLETION_SUBMIT',
+      ],
+    };
+    const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+    const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    upload.mockResolvedValue(evidenceRuntime.parseAttachmentCompletionReceipt({
+      attachmentId: RUNTIME_ATTACHMENT_ID,
+      state: 'AVAILABLE',
+      scannerStatus: 'CLEAN',
+      available: true,
+    }));
+    const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never)
+      .mockResolvedValue(undefined as never);
+    const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
+    const uploadFlights = (runtime as unknown as {
+      uploadFlights: Map<string, Record<string, unknown>>;
+    }).uploadFlights;
+    let releaseForeignFlight!: () => void;
+    let foreignSettled = false;
+    const foreignFlightGate = new Promise<void>((resolve) => { releaseForeignFlight = resolve; });
+    const foreignFlight = foreignFlightGate.finally(() => { foreignSettled = true; });
+    uploadFlights.set(key, {
+      flight: foreignFlight,
+      capability: Object.freeze({}),
+    });
+
+    try {
+      const outcomePromise = (runtime as unknown as {
+        resumePendingEvidenceWithOutcome(
+          lifecycleGuard?: () => boolean,
+          options?: { suppressPublications?: boolean },
+        ): Promise<{ status: string }>;
+      }).resumePendingEvidenceWithOutcome(undefined, { suppressPublications: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(upload).not.toHaveBeenCalled();
+      releaseForeignFlight();
+      const outcome = await outcomePromise;
+      expect(outcome).toEqual({ status: 'COMPLETE' });
+      expect(foreignSettled).toBe(true);
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(refreshDraftReceipt).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseForeignFlight();
+      refreshDraftReceipt.mockRestore();
+      readProtected.mockReset();
+      upload.mockReset();
+    }
+  });
+
+  it('does not join a foreign terminal receipt flight', async () => {
+    const { database, runtime, draft, penultimateBatchId } = await armFinalSealReceiptRuntime();
+    database.syncReceipts.set(penultimateBatchId, { state: 'RETRYABLE', change_state: null });
+    const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
+    const receiptFlights = (runtime as unknown as {
+      receiptFlights: Map<string, Record<string, unknown>>;
+    }).receiptFlights;
+    let releaseForeignFlight!: () => void;
+    let foreignSettled = false;
+    const foreignFlightGate = new Promise<void>((resolve) => { releaseForeignFlight = resolve; });
+    const foreignFlight = foreignFlightGate.finally(() => { foreignSettled = true; });
+    receiptFlights.set(key, {
+      flight: foreignFlight,
+      capability: Object.freeze({}),
+    });
+    const refreshOneDraftReceipt = jest.spyOn(runtime as never, 'refreshOneDraftReceipt' as never)
+      .mockResolvedValue(undefined as never);
+
+    try {
+      const refreshPromise = (runtime as unknown as {
+        refreshDraftReceipt(
+          lifecycleGuard?: () => boolean,
+          options?: { suppressPublications?: boolean },
+        ): Promise<void>;
+      }).refreshDraftReceipt(undefined, { suppressPublications: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(refreshOneDraftReceipt).not.toHaveBeenCalled();
+      releaseForeignFlight();
+      await refreshPromise;
+      expect(foreignSettled).toBe(true);
+      expect(refreshOneDraftReceipt).toHaveBeenCalledTimes(1);
+      expect(refreshOneDraftReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ localId: draft.localId, batchId: penultimateBatchId }),
+        expect.any(Function),
+        { suppressPublications: true },
+      );
+    } finally {
+      releaseForeignFlight();
+      refreshOneDraftReceipt.mockRestore();
+    }
+  });
+
+  it('coalesces two current receipt waiters after a foreign flight settles', async () => {
+    const { database, runtime, draft, penultimateBatchId } = await armFinalSealReceiptRuntime();
+    database.syncReceipts.set(penultimateBatchId, { state: 'RETRYABLE', change_state: null });
+    const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
+    const receiptFlights = (runtime as unknown as {
+      receiptFlights: Map<string, Record<string, unknown>>;
+    }).receiptFlights;
+    let releaseForeignFlight!: () => void;
+    const foreignFlightGate = new Promise<void>((resolve) => { releaseForeignFlight = resolve; });
+    const foreignFlight = foreignFlightGate;
+    receiptFlights.set(key, {
+      flight: foreignFlight,
+      capability: Object.freeze({}),
+    });
+    const refreshOneDraftReceipt = jest.spyOn(runtime as never, 'refreshOneDraftReceipt' as never)
+      .mockResolvedValue(undefined as never);
+
+    try {
+      const first = (runtime as unknown as {
+        refreshDraftReceipt(
+          lifecycleGuard?: () => boolean,
+          options?: { suppressPublications?: boolean },
+        ): Promise<void>;
+      }).refreshDraftReceipt(undefined, { suppressPublications: true });
+      const second = (runtime as unknown as {
+        refreshDraftReceipt(
+          lifecycleGuard?: () => boolean,
+          options?: { suppressPublications?: boolean },
+        ): Promise<void>;
+      }).refreshDraftReceipt(undefined, { suppressPublications: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(refreshOneDraftReceipt).not.toHaveBeenCalled();
+      releaseForeignFlight();
+      await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+      expect(refreshOneDraftReceipt).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseForeignFlight();
+      refreshOneDraftReceipt.mockRestore();
+    }
+  });
+
+  it.each([
+    ['quarantine write', 'write'] as const,
+    ['quarantine readback', 'readback'] as const,
+  ])('returns a bounded blocked outcome when evidence recovery %s fails', async (_label, failureKind) => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = pendingEvidenceDraft();
+    await persistWorkDraft(database, draft);
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, draft);
+    const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+    const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    upload.mockRejectedValue(new Error('TEST_RAW_EVIDENCE_FAILURE'));
+    let outcomePromise: Promise<{ status: string }>;
+    if (failureKind === 'write') {
+      database.failNextRun(/UPDATE work_item SET base_version=/, new Error('TEST_QUARANTINE_WRITE_FAILURE'));
+      outcomePromise = (runtime as unknown as {
+        resumePendingEvidenceWithOutcome(): Promise<{ status: string }>;
+      }).resumePendingEvidenceWithOutcome();
+    } else {
+      const gate = database.deferNextRun(/UPDATE work_item SET base_version=/);
+      outcomePromise = (runtime as unknown as {
+        resumePendingEvidenceWithOutcome(): Promise<{ status: string }>;
+      }).resumePendingEvidenceWithOutcome();
+      await gate.started;
+      database.failNextGetFirst(/FROM work_item/, new Error('TEST_QUARANTINE_READBACK_FAILURE'));
+      gate.release();
+    }
+
+    try {
+      const outcome = await outcomePromise;
+      expect(outcome).toEqual({ status: 'BLOCKED' });
+      expect(runtime.getSnapshot()).toMatchObject({
+        errorCode: 'WORK_EVIDENCE_RECOVERY_BLOCKED',
+      });
+      expect(runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(database.workSyncState).toBe('PENDING_EVIDENCE');
+      expect(database.workQuarantineReason).toBeNull();
+      expect(database.workTombstone).toBe(false);
+      expect(runtime.getSnapshot().errorCode).not.toContain('TEST_RAW_EVIDENCE_FAILURE');
+      expect(runtime.getSnapshot().errorCode).not.toContain('TEST_QUARANTINE');
+    } finally {
+      readProtected.mockReset();
+      upload.mockReset();
+    }
+  });
+
+  it.each(['QUEUED', 'APPLIED'] as const)(
+    'does not overwrite a newer %s evidence revision when quarantine CAS loses',
+    async (newerStatus) => {
+      const database = new RuntimeEvidenceDatabase();
+      const draft = pendingEvidenceDraft();
+      await persistWorkDraft(database, draft);
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        createAttachmentTransport: () => ({}) as never,
+      });
+      armEvidenceRuntime(runtime, database, draft);
+      const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+      const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+      readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+      upload.mockRejectedValue(new Error('TEST_RAW_EVIDENCE_FAILURE'));
+      const gate = database.deferNextTransaction();
+      const outcomePromise = (runtime as unknown as {
+        resumePendingEvidenceWithOutcome(): Promise<{ status: string }>;
+      }).resumePendingEvidenceWithOutcome();
+      await gate.started;
+      const newer: WorkExecutionDraft = {
+        ...draft,
+        status: newerStatus,
+        batchId: newerStatus === 'APPLIED'
+          ? '00000000-0000-4000-8000-000000000099'
+          : draft.batchId,
+        updatedAt: '2026-08-05T00:00:01.000Z',
+      };
+      database.workPayload = JSON.stringify(newer);
+      database.workSyncState = newerStatus;
+      database.workQuarantineReason = null;
+      gate.release();
+
+      try {
+        await expect(outcomePromise).resolves.toEqual({ status: 'BLOCKED' });
+        expect(JSON.parse(database.workPayload!)).toMatchObject({
+          status: newerStatus,
+          updatedAt: newer.updatedAt,
+          batchId: newer.batchId,
+        });
+        expect(database.workSyncState).toBe(newerStatus);
+        expect(database.workQuarantineReason).toBeNull();
+        expect(database.workTombstone).toBe(false);
+        expect(runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      } finally {
+        readProtected.mockReset();
+        upload.mockReset();
+      }
+    },
+  );
+
+  it('does not quarantine a same-version pending row whose payload drifted before CAS', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = pendingEvidenceDraft();
+    await persistWorkDraft(database, draft);
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, draft);
+    const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+    const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    upload.mockRejectedValue(new Error('TEST_RAW_EVIDENCE_FAILURE'));
+    const gate = database.deferNextTransaction();
+    const outcomePromise = (runtime as unknown as {
+      resumePendingEvidenceWithOutcome(): Promise<{ status: string }>;
+    }).resumePendingEvidenceWithOutcome();
+    await gate.started;
+    const newer: WorkExecutionDraft = {
+      ...draft,
+      title: 'Payload changed at the same revision fields',
+      updatedAt: draft.updatedAt,
+    };
+    database.workPayload = JSON.stringify(newer);
+    database.workSyncState = 'PENDING_EVIDENCE';
+    database.workQuarantineReason = null;
+    gate.release();
+
+    try {
+      await expect(outcomePromise).resolves.toEqual({ status: 'BLOCKED' });
+      expect(JSON.parse(database.workPayload!)).toMatchObject({
+        status: 'PENDING_EVIDENCE',
+        title: newer.title,
+        baseVersion: draft.baseVersion,
+        updatedAt: draft.updatedAt,
+      });
+      expect(database.workSyncState).toBe('PENDING_EVIDENCE');
+      expect(database.workQuarantineReason).toBeNull();
+      expect(database.workTombstone).toBe(false);
+    } finally {
+      readProtected.mockReset();
+      upload.mockReset();
+    }
+  });
+
   it('uploads every typed evidence item before publishing a terminal item result', async () => {
     const database = new RuntimeEvidenceDatabase();
     const legacy = pendingEvidenceDraft();
@@ -15728,7 +16320,16 @@ describe('production mobile runtime cold start', () => {
         bootstrap,
         authorization: {
           principal: bootstrap.principal,
-          lease: bootstrap.leases[0]!.lease,
+          lease: {
+            ...bootstrap.leases[0]!.lease,
+            allowedOperationTypes: [
+              'WORK_ORDER_START',
+              'CHECKLIST_ITEM_CAS',
+              'MEASUREMENT_APPEND',
+              'EVIDENCE_DESCRIPTOR_APPEND',
+              'WORK_ORDER_COMPLETION_SUBMIT',
+            ],
+          },
           leaseToken: 'signed-lease',
           deviceId: ids.deviceId,
           clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
@@ -15814,7 +16415,16 @@ describe('production mobile runtime cold start', () => {
         bootstrap,
         authorization: {
           principal: bootstrap.principal,
-          lease: bootstrap.leases[0]!.lease,
+          lease: {
+            ...bootstrap.leases[0]!.lease,
+            allowedOperationTypes: [
+              'WORK_ORDER_START',
+              'CHECKLIST_ITEM_CAS',
+              'MEASUREMENT_APPEND',
+              'EVIDENCE_DESCRIPTOR_APPEND',
+              'WORK_ORDER_COMPLETION_SUBMIT',
+            ],
+          },
           leaseToken: 'signed-lease',
           deviceId: ids.deviceId,
           clock: { permits: () => true, trustedNowMs: () => Date.parse('2026-08-06T00:00:00.000Z') },
