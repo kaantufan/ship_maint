@@ -215,6 +215,7 @@ test('fixture v2, scenario verification and cleanup are mandatory receipt eviden
 
 test('expanded flows exercise only bounded development controls and truthful UI checkpoints', () => {
   const account = read('mobile/e2e/maestro/04-account-read-only-privacy.yaml');
+  const backendVerifier = read('scripts/mobile-e2e/verify-backend.mjs');
   const multiWork = read('mobile/e2e/maestro/05-multi-work-facility.yaml');
   const multipartStart = read('mobile/e2e/maestro/06a-multipart-checkpoint.yaml');
   const multipartRecovery = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
@@ -224,9 +225,52 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 
   assert.match(account, /MAESTRO_E2E_READ_ONLY_/);
   assert.match(account, /MAESTRO_E2E_PRIVACY_/);
-  assert.match(account, /account-access-state-readOnlyAccess/);
+  assert.match(account, /id: secure-unlock-action/);
+  assert.match(account, /id: tab-label-more/);
+  assert.match(account, /id: read-only-access-banner/);
+  assert.match(account, /id: sign-out/);
+  assert.doesNotMatch(account, /- extendedWaitUntil:\n    visible:\n      id: account-access-panel/);
+  assert.doesNotMatch(account, /id: account-use-another/);
   assert.match(account, /privacy-deletion-status-PSEUDONYMIZATION_PENDING/);
   assert.match(account, /privacy-status-(?:result|error)/);
+
+  const requireOrderedBlocks = (source, blocks, message) => {
+    let cursor = -1;
+    for (const block of blocks) {
+      const index = source.indexOf(block, cursor + 1);
+      assert.ok(index > cursor, `${message}: missing or out-of-order ${block}`);
+      cursor = index + block.length;
+    }
+  };
+  requireOrderedBlocks(account, [
+    '- tapOn:\n    id: sign-in-submit',
+    '- extendedWaitUntil:\n    visible:\n      id: secure-unlock-action\n    timeout: 60000',
+    '- tapOn:\n    id: secure-unlock-action',
+    '- extendedWaitUntil:\n    visible:\n      id: tab-label-more\n    timeout: 60000',
+    '- tapOn:\n    id: tab-label-more',
+    '- extendedWaitUntil:\n    visible:\n      id: read-only-access-banner\n    timeout: 60000',
+    '- assertVisible:\n    id: read-only-access-banner',
+    '- scrollUntilVisible:\n    element:\n      id: sign-out\n    direction: DOWN\n    timeout: 30000',
+    '- tapOn:\n    id: sign-out',
+    '- extendedWaitUntil:\n    visible:\n      id: production-sign-in\n    timeout: 30000',
+  ], 'account read-only recovery must unlock, verify More, and sign out before privacy login');
+
+  const signOutIndex = account.indexOf('- tapOn:\n    id: sign-out');
+  assert.ok(signOutIndex >= 0, 'account flow must sign out the read-only session');
+  const privacyLogin = account.slice(signOutIndex);
+  assert.match(
+    privacyLogin,
+    /id: sign-in-workspace[\s\S]*?inputText: \$\{MAESTRO_E2E_PRIVACY_WORKSPACE\}/,
+    'privacy login must begin only after read-only sign-out',
+  );
+  assert.match(
+    privacyLogin,
+    /id: sign-in-identifier[\s\S]*?inputText: \$\{MAESTRO_E2E_PRIVACY_IDENTIFIER\}/,
+    'privacy login must use the exact fixture identity',
+  );
+  assert.match(backendVerifier, /readOnlyLogin\.outcome !== 'SESSION'/);
+  assert.match(backendVerifier, /readOnlyLogin\.accountAccess\?\.state !== 'READ_ONLY_GRACE'/);
+  assert.match(backendVerifier, /readOnlyLogin\.accountAccess\?\.mode !== 'READ_ONLY'/);
 
   assert.match(multiWork, /facility-selection-option-\$\{MAESTRO_E2E_SECONDARY_FACILITY_ID\}/);
   assert.match(multiWork, /assigned-work-item-\$\{MAESTRO_E2E_MULTI_WORK_ORDER_1_ID\}/);

@@ -39,12 +39,31 @@ name: P1 account read-only privacy recovery
     id: sign-in-submit
 - extendedWaitUntil:
     visible:
-      id: account-access-panel
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- assertNotVisible:
+    id: account-access-panel
+- extendedWaitUntil:
+    visible:
+      id: tab-label-more
+    timeout: 60000
+- tapOn:
+    id: tab-label-more
+- extendedWaitUntil:
+    visible:
+      id: read-only-access-banner
     timeout: 60000
 - assertVisible:
-    id: account-access-state-readOnlyAccess
+    id: read-only-access-banner
+- scrollUntilVisible:
+    element:
+      id: sign-out
+    direction: DOWN
+    timeout: 30000
 - tapOn:
-    id: account-use-another
+    id: sign-out
 - extendedWaitUntil:
     visible:
       id: production-sign-in
