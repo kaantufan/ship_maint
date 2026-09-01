@@ -62,6 +62,11 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
     /id: camera-use-photo[\s\S]*?- scrollUntilVisible:[\s\S]*?id: evidence-ready[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000[\s\S]*?- openLink:/,
     'the remounted work form must scroll back to the protected-evidence confirmation before asserting visibility',
   );
+  assert.match(
+    offlineFlow,
+    /id: offline-cached-work-label[\s\S]*?- extendedWaitUntil:[\s\S]*?id: evidence-ready[\s\S]*?timeout: 60000\n- scroll\n- extendedWaitUntil:[\s\S]*?id: review-completion[\s\S]*?timeout: 60000\n- tapOn:[\s\S]*?id: review-completion/,
+    'offline unlock must wait for restored evidence, scroll the container to its end and separately verify the exact completion action before tapping it',
+  );
   const checklistIds = [
     'checklist-0-affirmative',
     'checklist-1-affirmative',

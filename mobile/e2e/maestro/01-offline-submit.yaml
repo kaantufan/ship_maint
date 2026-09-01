@@ -129,11 +129,15 @@ name: P0 offline submit
     id: secure-unlock-action
 - assertVisible:
     id: offline-cached-work-label
-- scrollUntilVisible:
-    element:
+- extendedWaitUntil:
+    visible:
+      id: evidence-ready
+    timeout: 60000
+- scroll
+- extendedWaitUntil:
+    visible:
       id: review-completion
-    direction: DOWN
-    timeout: 20000
+    timeout: 60000
 - tapOn:
     id: review-completion
 - assertVisible:
