@@ -579,7 +579,7 @@ describe('P0 work execution adapter', () => {
     expect(batches[0].operations[0].operationType).toBe('WORK_ORDER_START');
     expect(batches[1].operations.every((entry: any) => entry.operationType === 'CHECKLIST_ITEM_CAS')).toBe(true);
     expect(batches[2].operations.find((entry: any) => entry.operationType === 'EVIDENCE_DESCRIPTOR_APPEND').payload)
-      .toEqual({ attachmentId: ids.attachmentId });
+      .toEqual({ attachmentId: ids.attachmentId, evidenceKind: 'PHOTO' });
     expect(batches[2].operations.find((entry: any) => entry.operationType === 'MEASUREMENT_APPEND'))
       .toMatchObject({ entityId: ids.partId, payload: { reading: 901.5, expectedVersion: 4 } });
     const completion = batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT');
@@ -789,6 +789,14 @@ describe('P0 work execution adapter', () => {
       .at(-1);
     const descriptors = finalBatch.operations.filter((entry: any) => entry.operationType === 'EVIDENCE_DESCRIPTOR_APPEND');
     expect(descriptors.map((entry: any) => entry.payload.attachmentId).sort()).toEqual([...attachmentIds].sort());
+    const expectedKindByAttachment = new Map(evidenceItems.map((item, index) => [
+      attachmentIds[index]!,
+      ('kind' in item ? item.kind : undefined)
+        ?? (item.mimeType === 'image/jpeg' ? 'PHOTO' : item.mimeType === 'application/pdf' ? 'FILE' : 'SIGNATURE'),
+    ]));
+    descriptors.forEach((entry: any) => {
+      expect(entry.payload.evidenceKind).toBe(expectedKindByAttachment.get(entry.payload.attachmentId));
+    });
     expect(finalBatch.operations.at(-1).dependencyIds.sort()).toEqual(descriptors.map((entry: any) => entry.opId).sort());
     expect(current.remoteAttachmentIds).toEqual(evidenceItems.map((item, index) => ({
       evidenceLocalId: item.localId,

@@ -16232,7 +16232,7 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
-  it('promotes the reconnect-created real sync engine for post-attempt accepted receipt progress', async () => {
+  it('promotes the reconnect-created real sync engine and posts a typed final evidence descriptor exactly once', async () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-08-05T00:00:00.000Z'));
     const originalAllowedOperationTypes = [...bootstrap.leases[0]!.lease.allowedOperationTypes];
@@ -16275,6 +16275,10 @@ describe('production mobile runtime cold start', () => {
         account_access_revision: multiFacilityBootstrap.accountAccessRevision,
       };
       const submittedBatchIds: string[] = [];
+      let finalEvidencePayload: Record<string, unknown> | undefined;
+      let penultimateStageAtSubmit: string | undefined;
+      let finalStageAtSubmit: { state: string; batch_id: string | null } | undefined;
+      let finalBatchWasDurableAtSubmit = false;
       const pollBatch = jest.fn(async (currentBatchId: string) => {
         const durable = database.durableSyncRows.get(currentBatchId);
         if (!durable) throw new Error('TEST_POLL_BEFORE_DURABLE_BATCH');
@@ -16296,8 +16300,18 @@ describe('production mobile runtime cold start', () => {
         };
       });
       const submitBatchWire = jest.fn(async (wire: string) => {
-        const submitted = JSON.parse(wire) as { batchId: string; operations: { opId: string }[] };
+        const submitted = JSON.parse(wire) as {
+          batchId: string;
+          operations: { opId: string; operationType: string; payload: Record<string, unknown> }[];
+        };
         submittedBatchIds.push(submitted.batchId);
+        penultimateStageAtSubmit = database.submissionStages.get(1)?.state;
+        const finalStage = database.submissionStages.get(2);
+        if (finalStage) finalStageAtSubmit = { state: finalStage.state, batch_id: finalStage.batch_id };
+        finalBatchWasDurableAtSubmit = database.durableSyncRows.has(submitted.batchId);
+        finalEvidencePayload = submitted.operations.find(
+          ({ operationType }) => operationType === 'EVIDENCE_DESCRIPTOR_APPEND',
+        )?.payload;
         return {
           protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
           schemaVersion: 1,
@@ -16332,6 +16346,17 @@ describe('production mobile runtime cold start', () => {
         onlineSyncState: 'COMPLETE',
         phase: 'READY',
         writeAuthority: 'FULL',
+      });
+      // The final POST crosses the boundary only after the penultimate stage
+      // is APPLIED and the final stage is durably SEALED. Protocol v2 requires
+      // the evidence descriptor to carry its typed kind; the backend rejects
+      // the old attachmentId-only payload with MOBILE_OPERATION_PAYLOAD_INVALID.
+      expect(penultimateStageAtSubmit).toBe('APPLIED');
+      expect(finalStageAtSubmit).toMatchObject({ state: 'SEALED', batch_id: expect.any(String) });
+      expect(finalBatchWasDurableAtSubmit).toBe(true);
+      expect(finalEvidencePayload).toEqual({
+        attachmentId: RUNTIME_ATTACHMENT_ID,
+        evidenceKind: 'PHOTO',
       });
       expect(seeded.draft.status).toBe('ACCEPTED');
       const engine = (armed.runtime as unknown as { syncEngine: MobileSyncEngine | null }).syncEngine;

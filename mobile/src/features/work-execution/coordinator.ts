@@ -70,6 +70,21 @@ function finalOperationCount(draft: WorkExecutionDraft): number {
     + (draft.inventoryConsumptions.length > 0 ? 1 : 0);
 }
 
+function evidenceKindForDescriptor(
+  evidence: WorkExecutionDraft['evidenceItems'][number],
+): 'PHOTO' | 'FILE' | 'SIGNATURE' {
+  if (evidence.kind) return evidence.kind;
+  // Legacy photo records predate the typed evidence-kind field. Protocol v2
+  // still requires an explicit kind, so derive the only safe value from the
+  // already validated MIME type instead of sending an untyped descriptor.
+  switch (evidence.mimeType) {
+    case 'image/jpeg': return 'PHOTO';
+    case 'application/pdf': return 'FILE';
+    case 'image/png': return 'SIGNATURE';
+  }
+  throw new Error('EVIDENCE_KIND_INVALID');
+}
+
 function workOrderVersion(draft: WorkExecutionDraft): number {
   const version = Number(draft.baseVersion);
   if (!Number.isSafeInteger(version) || version < 1 || version >= 2_147_483_647) {
@@ -527,13 +542,16 @@ export async function sealQueuedWorkForSync(
         reason: 'Work order field consumption',
       }, []));
     }
-    const evidenceOperations = attachmentBindings.map((binding) => operation(
+    const evidenceOperations = attachmentBindings.map((binding, index) => operation(
       () => currentOperationIds[nextId++]!,
       now,
       prepared,
       'EVIDENCE_DESCRIPTOR_APPEND',
       'WorkOrder',
-      { attachmentId: binding.attachmentId },
+      {
+        attachmentId: binding.attachmentId,
+        evidenceKind: evidenceKindForDescriptor(evidenceItems[index]!),
+      },
       appendOnly.map((entry) => entry.opId!),
     ));
     const completion = operation(() => currentOperationIds[nextId++]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
