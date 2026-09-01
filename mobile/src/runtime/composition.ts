@@ -13388,6 +13388,13 @@ export class ProductionMobileRuntime {
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
       this.syncProgressFailures = 0;
       const nextAt = await this.syncEngine!.nextProgressAt();
+      // A drain can atomically retire the final work row before the receipt
+      // binding/projection read in this same turn becomes observable to the
+      // presentation pass (the native reconnect path exercises this boundary).
+      // Keep one bounded verification turn whenever durable work was drained;
+      // the next drain is empty once the terminal/converged row is committed,
+      // so this cannot become an idle polling loop.
+      if (nextAt === null && drained.length > 0) return MIN_SYNC_PROGRESS_DELAY_MS;
       return nextAt === null
         ? null
         : Math.min(MAX_SYNC_PROGRESS_DELAY_MS, Math.max(0, nextAt - this.wallNow()));

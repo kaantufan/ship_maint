@@ -16347,6 +16347,20 @@ describe('production mobile runtime cold start', () => {
       expect(submitBatchWire).toHaveBeenCalledTimes(1);
       expect(submittedBatchIds).toHaveLength(1);
       expect(pollBatch).not.toHaveBeenCalled();
+      const getFirst = database.getFirstAsync.bind(database);
+      let staleReceiptRead = true;
+      let terminalBindingReadsBlocked = true;
+      database.getFirstAsync = async <T>(sql: string, ...params: any[]): Promise<T | null> => {
+        if (staleReceiptRead && sql.includes('SELECT r.state,c.state AS change_state')) {
+          staleReceiptRead = false;
+          return { state: 'ACCEPTED', change_state: null } as T;
+        }
+        if (terminalBindingReadsBlocked && sql.includes('FROM terminal_work_receipt')
+          && !sql.includes('WHERE batch_id=?')) {
+          return null;
+        }
+        return getFirst<T>(sql, ...params);
+      };
       await jest.advanceTimersByTimeAsync(250);
       const firstProgress = (armed.runtime as unknown as { syncProgressFlight: Promise<number | null> | null })
         .syncProgressFlight;
@@ -16360,6 +16374,17 @@ describe('production mobile runtime cold start', () => {
       expect(pollBatch).toHaveBeenCalledTimes(1);
       expect(submitBatchWire).toHaveBeenCalledTimes(1);
       expect(changes).toHaveBeenCalledTimes(1);
+      expect(armed.runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+      expect(armed.runtime.getSnapshot().draft).toBeNull();
+      terminalBindingReadsBlocked = false;
+      await jest.advanceTimersByTimeAsync(250);
+      for (let attempt = 0; attempt < 500
+        && armed.runtime.getSnapshot().terminalWorkReceipt === null; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect(pollBatch).toHaveBeenCalledTimes(1);
+      expect(submitBatchWire).toHaveBeenCalledTimes(1);
+      expect(changes).toHaveBeenCalledTimes(1);
       expect(armed.database.terminalReceiptFixture).not.toBeNull();
       expect(armed.runtime.getSnapshot()).toMatchObject({
         workItems: [],
@@ -16368,6 +16393,9 @@ describe('production mobile runtime cold start', () => {
         draft: null,
         terminalWorkReceipt: { batchId: armed.database.terminalReceiptFixture!.batch_id },
       });
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(pollBatch).toHaveBeenCalledTimes(1);
+      expect(changes).toHaveBeenCalledTimes(1);
     } finally {
       if (runtimeForCleanup) await stopOnlineTestRuntime(runtimeForCleanup, online);
       bootstrap.leases[0]!.lease.allowedOperationTypes = originalAllowedOperationTypes;
