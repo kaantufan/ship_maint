@@ -1225,6 +1225,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   syncReceipts = new Map<string, { state: string; change_state: string | null }>();
   syncReceiptReads: string[] = [];
   terminalReceiptFixture: Record<string, unknown> | null = null;
+  terminalReceiptReadHook: ((readNumber: number) => void) | null = null;
   terminalBatchFixture: Record<string, unknown> | null = null;
   terminalJournalFixtures: Record<string, unknown>[] = [];
   submissionStages = new Map<number, {
@@ -2065,6 +2066,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         deferred.started();
         await deferred.release;
       }
+      this.terminalReceiptReadHook?.(readNumber);
       const [companyId, principalId, authzVersion, authorizationRevision, facilityId] = params as [
         string, string, number, string, string,
       ];
@@ -2937,6 +2939,11 @@ async function armFinalSealReceiptRuntime(): Promise<{
     submissionStage: 1,
   };
   await persistWorkDraft(database, draft);
+  // The scheduled progress pass rehydrates the exact assigned-work scope after
+  // the final receipt seal. Keep the fixture's durable authorization graph
+  // truthful so selection cleanup follows the production path when the
+  // retired row is no longer present.
+  database.authorizationFixture = true;
   database.syncReceipts.set(penultimateBatchId, { state: 'TERMINAL', change_state: 'CONVERGED' });
   database.batchRows.set(penultimateBatchId, {
     company_id: draft.companyId,
@@ -14951,7 +14958,10 @@ describe('production mobile runtime cold start', () => {
       && params[0] === operationIds[4])).toBe(true);
     expect(kick).toHaveBeenCalledWith(finalBatchId);
     expect(runtime.getSnapshot()).toMatchObject({
-      draft: { localId: draft.localId, status: 'APPLIED' },
+      workItems: [],
+      selectedWorkLocalId: null,
+      cachedWork: null,
+      draft: null,
       terminalWorkReceipt: {
         companyId: draft.companyId,
         principalId: draft.principalId,
@@ -14963,6 +14973,38 @@ describe('production mobile runtime cold start', () => {
         batchId: finalBatchId,
       },
     });
+  });
+
+  it('does not downgrade a newer same-scope receipt during projection rehydrate', async () => {
+    const { database, runtime } = await armFinalSealReceiptRuntime();
+    const newerBatchId = '00000000-0000-4000-8000-000000000066';
+    let replaced = false;
+    let previousBatchId: string | null = null;
+    database.terminalReceiptReadHook = (readNumber) => {
+      if (readNumber !== 3 || replaced) return;
+      replaced = true;
+      previousBatchId = database.terminalReceiptFixture?.batch_id as string | null;
+      armTerminalReceiptFixture(database, terminalReceiptFor({
+        batchId: newerBatchId,
+        createdAt: '2026-08-05T00:00:01.000Z',
+      }));
+    };
+    const observed: string[] = [];
+    const unsubscribe = runtime.subscribe(() => {
+      const receipt = runtime.getSnapshot().terminalWorkReceipt;
+      if (receipt) observed.push(receipt.batchId);
+    });
+    try {
+      await (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+    } finally {
+      unsubscribe();
+    }
+    expect(replaced).toBe(true);
+    expect(database.terminalReceiptReadsCount).toBe(3);
+    expect(runtime.getSnapshot().terminalWorkReceipt?.batchId).toBe(newerBatchId);
+    expect(observed).toContain(newerBatchId);
+    expect(previousBatchId).toEqual(expect.any(String));
+    expect(observed).not.toContain(previousBatchId!);
   });
 
   it.each([

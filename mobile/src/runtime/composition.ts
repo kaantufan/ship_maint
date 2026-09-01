@@ -13217,19 +13217,27 @@ export class ProductionMobileRuntime {
     // the immutable terminal binding after the initial read above. Reload the
     // exact owner scope before publishing so the same reconciliation turn
     // exposes the newly durable receipt without weakening lifecycle fencing.
-    const refreshedTerminalReceipt = await this.loadCurrentTerminalWorkReceipt(
+    await this.loadCurrentTerminalWorkReceipt(
       vault,
       bootstrap,
       facilityId,
       isCurrent,
     );
     if (!isCurrent()) return;
-    if (!options?.suppressPublications) {
-      this.publish(
-        { terminalWorkReceipt: refreshedTerminalReceipt },
-        { allowLoadedTerminalWorkReceipt: true },
-      );
-    }
+    if (options?.suppressPublications) return;
+    // Receipt advancement can retire the selected assigned-work row inside
+    // its own SQLite transaction. Rehydrate the exact active partition before
+    // the public publication so workItems/selection/cachedWork/draft and the
+    // immutable receipt describe one coherent durable state. The final
+    // hydrate owns that publication, avoiding a stale receipt write if another
+    // same-scope completion is committed between the validation read above
+    // and this projection read.
+    await this.hydrateWork(
+      true,
+      false,
+      isCurrent,
+      true,
+    );
   }
 
   private async refreshOneDraftReceipt(
