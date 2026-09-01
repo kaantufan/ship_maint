@@ -2677,7 +2677,7 @@ export class ProductionMobileRuntime {
     if (!locator?.offlineDeny) {
       try {
         await this.persistOfflineDeny('IDENTITY_TRANSITION', locator);
-      } catch {
+      } catch (error) {
         // Removing the refresh secret is the independent durable barrier when
         // the locator marker cannot be confirmed. The journal remains intact.
         try {
@@ -15044,7 +15044,25 @@ export class ProductionMobileRuntime {
       try {
         await task();
         this.sparseLogoutSteps.delete(step);
-      } catch { /* The exact failed step remains owned for retry. */ }
+      } catch (error) {
+        // Temporary bounded diagnosis marker; remove after the native root
+        // cause is identified. Never include the native error/cause/token.
+        if (typeof console !== 'undefined' && typeof console.error === 'function') {
+          // Keep only a fixed taxonomy. Native SQLite errors can contain SQL
+          // or other sensitive details, so no raw message is emitted.
+          const diagnostic = (() => {
+            const text = error instanceof Error ? error.message : '';
+            if (text.includes('CLOSING')) return 'CONNECTION_CLOSING';
+            if (text.includes('CLOSED')) return 'CONNECTION_CLOSED';
+            if (text.includes('GENERATION')) return 'GENERATION_STALE';
+            if (text.includes('TRANSACTION')) return 'TRANSACTION_FAILURE';
+            if (text.includes('EVIDENCE')) return 'EVIDENCE_FAILURE';
+            return 'OTHER';
+          })();
+          console.error('[NERYTH_LOGOUT_STEP_FAILED]', step, diagnostic);
+        }
+        /* The exact failed step remains owned for retry. */
+      }
     }
     if (!await this.ensureLogoutDurableFence()) {
       this.pendingDurableLogoutContinuation = () => this.retrySparseLogoutSteps();
