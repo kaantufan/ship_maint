@@ -129,6 +129,9 @@ name: P0 offline submit
     id: secure-unlock-action
 - assertVisible:
     id: offline-cached-work-label
+- assertNotVisible:
+    id: evidence-item-1
+- assertNotVisible: "neryth-e2e-multipart.pdf"
 - scrollUntilVisible:
     element:
       id: evidence-ready
@@ -138,11 +141,18 @@ name: P0 offline submit
     visible:
       id: evidence-ready
     timeout: 60000
-- scroll
+- scrollUntilVisible:
+    element:
+      id: review-completion
+    direction: DOWN
+    timeout: 60000
 - extendedWaitUntil:
     visible:
       id: review-completion
     timeout: 60000
+- assertNotVisible:
+    id: evidence-item-1
+- assertNotVisible: "neryth-e2e-multipart.pdf"
 - tapOn:
     id: review-completion
 - assertVisible:
