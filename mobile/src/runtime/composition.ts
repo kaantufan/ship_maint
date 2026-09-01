@@ -135,6 +135,7 @@ import {
 import {
   MobilePublicAuthGateway,
   createRetryablePreDispatchAuthTransportError,
+  isRetryablePreDispatchTransportError,
 } from './authGateway';
 import {
   ACTIVE_REFRESH_TOKEN_KEY,
@@ -235,6 +236,28 @@ type MobileOnlineAttempt = {
   readonly connectivityEpoch: number;
   stage: MobileOnlineSyncStage;
 };
+
+type AuthoritativeOnlineSinkOptions = Readonly<{
+  /** Allow only the verified candidate continuation to work while its marker remains durable. */
+  allowPendingAuthorityInstall?: boolean;
+  /** Keep intermediate hydration/evidence/receipt patches private until final authority publication. */
+  suppressPublications?: boolean;
+}>;
+
+type HydratedWorkView = Omit<Pick<MobileRuntimeSnapshot,
+  'workItems' | 'selectedWorkLocalId' | 'workSelectionRevision' | 'cachedWork' | 'draft' | 'draftOrigin'
+  | 'phase' | 'errorCode' | 'terminalWorkReceipt' | 'lastSuccessfulSync' | 'assignedProjectionState'>,
+  'assignedProjectionState'> & {
+  assignedProjectionState: MobileAssignedProjectionState;
+};
+
+type AuthoritativeOnlineSinkResult = Readonly<{
+  completed: boolean;
+  activeFacilityPullCompleted: boolean;
+  projectionState: MobileAssignedProjectionState;
+  completedAt: string;
+  hydrated: HydratedWorkView | null;
+}>;
 
 export type MobileRuntimePhase =
   | 'STARTING'
@@ -395,9 +418,7 @@ const PASSWORD_AUTHENTICATION_FRESH_MS = 5 * 60_000;
 const MAX_PRIVACY_STATUS_TIMER_MS = 2_147_000_000;
 const PENDING_AUTHORITATIVE_AUTHORITY_KEY = 'neryth.pending-authority.v1';
 
-type PendingAuthoritativeAuthorityMarker = Readonly<{
-  version: 1;
-  nonce: string;
+type PendingAuthoritativeAuthorityScope = Readonly<{
   vaultSlot: string;
   companyId: string;
   principalId: string;
@@ -409,17 +430,84 @@ type PendingAuthoritativeAuthorityMarker = Readonly<{
   authorityFingerprint: string;
 }>;
 
-type PendingAuthoritativeAuthorityScope = Omit<PendingAuthoritativeAuthorityMarker, 'version' | 'nonce'>;
+type PendingAuthoritativeAuthorityScopedMarkerV1 = Readonly<{
+  version: 1;
+  nonce: string;
+}> & PendingAuthoritativeAuthorityScope;
+
+type PendingAuthoritativeAuthorityUnscopedMarker = Readonly<{
+  version: 2;
+  kind: 'VERIFYING_UNSCOPED';
+  nonce: string;
+  vaultSlot: string;
+}>;
+
+type PendingAuthoritativeAuthorityScopedMarkerV2 = Readonly<{
+  version: 2;
+  kind: 'SCOPED_CANDIDATE';
+  nonce: string;
+}> & PendingAuthoritativeAuthorityScope;
+
+type PendingAuthoritativeAuthorityScopedMarker =
+  | PendingAuthoritativeAuthorityScopedMarkerV1
+  | PendingAuthoritativeAuthorityScopedMarkerV2;
+
+type PendingAuthoritativeAuthorityMarker =
+  | PendingAuthoritativeAuthorityScopedMarker
+  | PendingAuthoritativeAuthorityUnscopedMarker;
+
+type PendingAuthoritativeAuthorityOwnerOrigin =
+  | 'CREATED_THIS_RUNTIME'
+  | 'ADOPTED_ORPHAN';
+
+function isPendingAuthoritativeAuthorityUnscopedMarker(
+  marker: PendingAuthoritativeAuthorityMarker,
+): marker is PendingAuthoritativeAuthorityUnscopedMarker {
+  return marker.version === 2 && marker.kind === 'VERIFYING_UNSCOPED';
+}
+
+function isPendingAuthoritativeAuthorityScopedMarker(
+  marker: PendingAuthoritativeAuthorityMarker,
+): marker is PendingAuthoritativeAuthorityScopedMarker {
+  return !isPendingAuthoritativeAuthorityUnscopedMarker(marker);
+}
 
 type PendingAuthoritativeAuthorityOwner = Readonly<{
   marker: PendingAuthoritativeAuthorityMarker;
   encoded: string;
+  origin: PendingAuthoritativeAuthorityOwnerOrigin;
+  runtimeOwner?: object;
+  startOwner?: object;
 }>;
+
+type PendingAuthoritativeAuthorityTransportFallbackOutcome =
+  | 'NOT_APPLICABLE'
+  | 'REMOVED'
+  | 'PRESERVE'
+  | 'RECOVERY_REQUIRED';
 
 type PendingAuthoritativeAuthorityProcessOwner = Readonly<{
   owner: object;
   encoded: string;
+  origin: PendingAuthoritativeAuthorityOwnerOrigin;
+  runtimeOwner?: object;
+  startOwner?: object;
+  /** Opaque capability for the live runtime that currently owns the marker. */
+  claimToken: object;
+  /** Synchronous fence used by a later writer before its first native await. */
+  fence: () => boolean;
 }>;
+
+function pendingAuthoritativeAuthorityProcessOwnerClaimEquals(
+  left: PendingAuthoritativeAuthorityProcessOwner | null | undefined,
+  right: PendingAuthoritativeAuthorityProcessOwner | null | undefined,
+): boolean {
+  return Boolean(left && right
+    && left.owner === right.owner
+    && left.claimToken === right.claimToken
+    && left.encoded === right.encoded
+    && left.fence === right.fence);
+}
 
 const PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_OWNERS_KEY = Symbol.for(
   'neryth.mobile.pending-authority-process-owners.v1',
@@ -449,6 +537,494 @@ function processPendingAuthoritativeAuthorityOwners(): WeakMap<object, PendingAu
     if (cause instanceof Error && cause.message === 'MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT') throw cause;
     throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT', { cause });
   }
+}
+
+type PendingAuthoritativeAuthorityMutationState = {
+  epoch: number;
+  inFlight: number;
+  writer: object | null;
+  peer: PendingAuthoritativeAuthorityMutationPeer | null;
+  logoutFence: PendingAuthoritativeAuthorityLogoutFence | null;
+};
+
+type PendingAuthoritativeAuthorityLogoutDelegate = Readonly<{
+  runtimeOwner: object;
+  claimToken: object;
+  fence: () => boolean;
+}>;
+
+type PendingAuthoritativeAuthorityLogoutCleanupClaim = {
+  runtimeOwner: object;
+  claimToken: object;
+  depth: number;
+};
+
+type PendingAuthoritativeAuthorityLogoutOperation = {
+  readonly operationToken: object;
+  readonly mutationWriter: object;
+  readonly fenceToken: object;
+  ticket: PendingAuthoritativeAuthorityMutationTicket | null;
+  startEpoch: number | null;
+  receipt: LogoutIntentReceipt | null;
+  delegate: PendingAuthoritativeAuthorityLogoutDelegate | null;
+  cleanupClaim: PendingAuthoritativeAuthorityLogoutCleanupClaim | null;
+};
+
+type PendingAuthoritativeAuthorityLogoutFence = {
+  owner: object;
+  token: object;
+  operation: PendingAuthoritativeAuthorityLogoutOperation;
+};
+
+type PendingAuthoritativeAuthorityMutationPeer = Readonly<{
+  owner: object;
+  token: object;
+  fence: () => boolean;
+  vaultSlot: string | null;
+  vaultHandle: object | null;
+}>;
+
+type PendingAuthoritativeAuthorityMutationPeerClaim = Readonly<{
+  owner: object;
+  token: object;
+  vaultSlot: string;
+  vaultHandle: object;
+  fence: () => boolean;
+}>;
+
+const PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_MUTATIONS_KEY = Symbol.for(
+  'neryth.mobile.pending-authority-process-mutations.v1',
+);
+
+function processPendingAuthoritativeAuthorityMutations(): WeakMap<
+  object,
+  PendingAuthoritativeAuthorityMutationState
+> {
+  const host = globalThis as object;
+  let existing: unknown;
+  try {
+    existing = Reflect.get(host, PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_MUTATIONS_KEY);
+    if (existing instanceof WeakMap) {
+      return existing as WeakMap<object, PendingAuthoritativeAuthorityMutationState>;
+    }
+    if (existing !== undefined) throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    const registry = new WeakMap<object, PendingAuthoritativeAuthorityMutationState>();
+    const installed = Reflect.defineProperty(host, PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_MUTATIONS_KEY, {
+      configurable: false,
+      enumerable: false,
+      value: registry,
+      writable: false,
+    });
+    if (!installed || Reflect.get(host, PROCESS_PENDING_AUTHORITATIVE_AUTHORITY_MUTATIONS_KEY) !== registry) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    return registry;
+  } catch (cause) {
+    if (cause instanceof Error && cause.message === 'MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT') throw cause;
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT', { cause });
+  }
+}
+
+function pendingAuthoritativeAuthorityMutationState(scope: object): PendingAuthoritativeAuthorityMutationState {
+  const registry = processPendingAuthoritativeAuthorityMutations();
+  let state = registry.get(scope);
+  if (!state) {
+    state = { epoch: 0, inFlight: 0, writer: null, peer: null, logoutFence: null };
+    registry.set(scope, state);
+  }
+  return state;
+}
+
+type PendingAuthoritativeAuthorityMutationReceipt = Readonly<{
+  scope: object;
+  writer: object;
+  ticket: object;
+  startEpoch: number;
+  endEpoch: number;
+}>;
+
+/**
+ * Private handoff state for the unlock-owned online continuation.  It is
+ * deliberately opaque to public callers: a receipt is valid only when this
+ * exact unlock, attempt, vault, session, lifecycle, connectivity, and
+ * process-mutation chain reaches a terminal online publication.
+ */
+type UnlockOnlineHandoffContext = {
+  readonly token: object;
+  readonly exclusion: Promise<unknown>;
+  readonly unlockFlight: object;
+  readonly fromGeneration: number;
+  readonly vault: PrincipalVaultSession;
+  readonly session: MemoryAccessSession;
+  readonly mutationBaseline: Readonly<{ epoch: number; inFlight: number }>;
+  readonly startupLifecycleGeneration: number;
+  readonly connectivityEpoch: number;
+  attempt: MobileOnlineAttempt | null;
+  fencedGeneration: number | null;
+  lastOwnedGeneration: number | null;
+  finalGeneration: number | null;
+  outcome: 'COMPLETE' | 'ACCESS_DISABLED' | null;
+  invalid: boolean;
+  mutationReceipts: PendingAuthoritativeAuthorityMutationReceipt[];
+};
+
+type UnlockOnlineHandoffReceipt = Readonly<{
+  token: object;
+  exclusion: Promise<unknown>;
+  unlockFlight: object;
+  attempt: MobileOnlineAttempt;
+  fromGeneration: number;
+  fencedGeneration: number;
+  finalGeneration: number;
+  vault: PrincipalVaultSession;
+  session: MemoryAccessSession;
+  mutationBaseline: Readonly<{ epoch: number; inFlight: number }>;
+  mutationReceipts: readonly PendingAuthoritativeAuthorityMutationReceipt[];
+  startupLifecycleGeneration: number;
+  connectivityEpoch: number;
+  outcome: 'COMPLETE' | 'ACCESS_DISABLED';
+}>;
+
+type PendingAuthoritativeAuthorityMutationTicket = Readonly<{
+  startEpoch: number;
+  commitPeerClaim: (claim: PendingAuthoritativeAuthorityMutationPeerClaim) => void;
+  isCurrent: () => boolean;
+  end: () => PendingAuthoritativeAuthorityMutationReceipt;
+}>;
+
+type PendingAuthoritativeAuthorityMutationOptions = Readonly<{
+  transferPeerToken?: object;
+  newPeerClaim?: PendingAuthoritativeAuthorityMutationPeerClaim;
+  logoutFenceToken?: object;
+}>;
+
+function beginPendingAuthoritativeAuthorityMutation(
+  scope: object,
+  writer: object,
+  options?: PendingAuthoritativeAuthorityMutationOptions,
+): PendingAuthoritativeAuthorityMutationTicket {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  const transferPeerToken = options?.transferPeerToken;
+  const newPeerClaim = options?.newPeerClaim;
+  const logoutFenceToken = options?.logoutFenceToken;
+  if (transferPeerToken !== undefined && newPeerClaim !== undefined) {
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  if (state.logoutFence
+    ? state.logoutFence.owner !== writer || state.logoutFence.token !== logoutFenceToken
+    : logoutFenceToken !== undefined) {
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  if (newPeerClaim !== undefined
+    && (newPeerClaim.owner !== writer
+      || typeof newPeerClaim.vaultSlot !== 'string'
+      || newPeerClaim.vaultSlot.length === 0
+      || typeof newPeerClaim.vaultHandle !== 'object'
+      || newPeerClaim.vaultHandle === null
+      || typeof newPeerClaim.token !== 'object'
+      || newPeerClaim.token === null
+      || typeof newPeerClaim.fence !== 'function')) {
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  const existingPeer = state.peer;
+  if (transferPeerToken !== undefined
+    && (!existingPeer || existingPeer.owner !== writer || existingPeer.token !== transferPeerToken)) {
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  if (state.writer !== null || state.inFlight !== 0) {
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  state.writer = writer;
+  state.inFlight += 1;
+  state.epoch += 1;
+  const startEpoch = state.epoch;
+  let ticket!: PendingAuthoritativeAuthorityMutationTicket;
+  const logoutOperation = state.logoutFence
+    && state.logoutFence.owner === writer
+    && state.logoutFence.token === logoutFenceToken
+    ? state.logoutFence.operation
+    : null;
+  if (logoutOperation && (logoutOperation.ticket !== null
+    || logoutOperation.mutationWriter !== writer
+    || logoutOperation.fenceToken !== logoutFenceToken)) {
+    state.inFlight = Math.max(0, state.inFlight - 1);
+    state.epoch += 1;
+    if (state.inFlight === 0 && state.writer === writer) state.writer = null;
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  const reservationIsCurrent = (): boolean => state.writer === writer
+    && state.inFlight === 1
+    && state.epoch === startEpoch
+    && (state.logoutFence
+      ? state.logoutFence.owner === writer && state.logoutFence.token === logoutFenceToken
+      : logoutFenceToken === undefined);
+  const abortReservation = (): void => {
+    if (state.writer !== writer || state.inFlight < 1) return;
+    if (logoutOperation?.ticket === ticket) {
+      logoutOperation.ticket = null;
+      logoutOperation.startEpoch = null;
+    }
+    state.inFlight = Math.max(0, state.inFlight - 1);
+    state.epoch += 1;
+    if (state.inFlight === 0 && state.writer === writer) state.writer = null;
+  };
+  // The reservation is synchronous. A scope has one active privileged peer;
+  // copy its callback before invoking it because the peer unregisters itself
+  // while fencing. No SecureStore await may occur before it loses authority.
+  const peer = state.peer;
+  let transferredPeer: PendingAuthoritativeAuthorityMutationPeer | null = null;
+  if (peer && transferPeerToken !== undefined) {
+    // The writer owns this exact peer claim. Transfer it synchronously before
+    // the first SecureStore await; do not invoke the fence callback or create
+    // a privileged gap between unregister and durable marker work.
+    state.peer = null;
+    transferredPeer = peer;
+  } else if (peer) {
+    let fenced = false;
+    try {
+      fenced = peer.fence();
+    } catch {
+      fenced = false;
+    }
+    // Do not let a callback that threw, declined, or failed to unregister its
+    // exact claim leave a second writer racing the still-privileged graph.
+    // The callback may synchronously publish to a reentrant listener which
+    // raises a logout fence or otherwise advances the shared epoch. Recheck
+    // the complete reservation before exposing a ticket to any async caller.
+    if (!fenced || state.peer === peer || !reservationIsCurrent()) {
+      abortReservation();
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+  }
+  if (!reservationIsCurrent()) {
+    abortReservation();
+    throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+  }
+  let ended = false;
+  let peerClaimed = false;
+  let receipt: PendingAuthoritativeAuthorityMutationReceipt | null = null;
+  const isCurrent = (): boolean => !ended
+    && state.writer === writer
+    && state.inFlight === 1
+    && state.epoch === startEpoch
+    && (state.logoutFence
+      ? state.logoutFence.owner === writer && state.logoutFence.token === logoutFenceToken
+      : logoutFenceToken === undefined);
+  ticket = Object.freeze({
+    startEpoch,
+    commitPeerClaim: (claim: PendingAuthoritativeAuthorityMutationPeerClaim): void => {
+      if (!isCurrent()
+        || (!transferredPeer && !newPeerClaim)
+        || peerClaimed
+        || state.peer !== null
+        || claim.owner !== (transferredPeer?.owner ?? newPeerClaim?.owner)
+        || claim.token !== (transferredPeer?.token ?? newPeerClaim?.token)
+        || claim.vaultSlot !== (transferredPeer?.vaultSlot ?? newPeerClaim?.vaultSlot)
+        || claim.vaultHandle !== (transferredPeer?.vaultHandle ?? newPeerClaim?.vaultHandle)
+        || claim.fence !== (transferredPeer?.fence ?? newPeerClaim?.fence)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      state.peer = Object.freeze({
+        owner: claim.owner,
+        token: claim.token,
+        fence: claim.fence,
+        vaultSlot: claim.vaultSlot,
+        vaultHandle: claim.vaultHandle,
+      });
+      peerClaimed = true;
+    },
+    isCurrent,
+    end: () => {
+      if (ended) return receipt!;
+      const abortClaim = transferredPeer ?? newPeerClaim;
+      if (abortClaim && !peerClaimed) {
+        // A preallocated peer may not survive an aborted marker mutation. The
+        // exact callback is the only safe way to close that graph before
+        // releasing the writer reservation; for a new claim it also closes
+        // the staged runtime even though the registry has not claimed it yet.
+        try { abortClaim.fence(); } catch { /* The core fence is best effort. */ }
+        if (transferredPeer && state.peer === transferredPeer) state.peer = null;
+      }
+      ended = true;
+      state.inFlight = Math.max(0, state.inFlight - 1);
+      state.epoch += 1;
+      if (state.inFlight === 0 && state.writer === writer) state.writer = null;
+      receipt = Object.freeze({
+        scope,
+        writer,
+        ticket,
+        startEpoch,
+        endEpoch: state.epoch,
+      });
+      return receipt;
+    },
+  });
+  if (logoutOperation) {
+    logoutOperation.ticket = ticket;
+    logoutOperation.startEpoch = startEpoch;
+  }
+  return ticket;
+}
+
+function registerPendingAuthoritativeAuthorityMutationPeer(
+  scope: object,
+  owner: object,
+  token: object,
+  fence: () => boolean,
+  expected?: Readonly<{ epoch: number; inFlight: number }>,
+  metadata?: Readonly<{ vaultSlot: string; vaultHandle: object }>,
+): boolean {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  if (state.logoutFence !== null
+    || state.writer !== null || state.inFlight !== 0
+      || (expected !== undefined
+        && (state.epoch !== expected.epoch || state.inFlight !== expected.inFlight))) return false;
+  // Claiming a privileged peer is deliberately not a replacement path. A
+  // replacement must first begin the exact pending-authority mutation; that
+  // synchronous reservation fences the old peer before any durable await.
+  // Returning false for every existing claim also prevents a second runtime
+  // sharing the process owner object from replacing the active token.
+  if (state.peer) return false;
+  state.peer = {
+    owner,
+    token,
+    fence,
+    vaultSlot: metadata?.vaultSlot ?? null,
+    vaultHandle: metadata?.vaultHandle ?? null,
+  };
+  return true;
+}
+
+function unregisterPendingAuthoritativeAuthorityMutationPeer(
+  scope: object,
+  owner: object,
+  token: object,
+): void {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  if (state.peer?.owner === owner && state.peer.token === token) state.peer = null;
+}
+
+function pendingAuthoritativeAuthorityMutationSnapshot(scope: object): Readonly<{
+  epoch: number;
+  inFlight: number;
+}> {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  return Object.freeze({ epoch: state.epoch, inFlight: state.inFlight });
+}
+
+/**
+ * Reserve the process-scope logout fence synchronously.  This is deliberately
+ * independent of the mutation writer: logout poisons the shared epoch before
+ * waiting for a foreign writer to settle, while preserving that writer's exact
+ * ownership until the special logout ticket can fence it.  Peer fencing is
+ * intentionally left to beginPendingAuthoritativeAuthorityMutation so the
+ * caller can invoke its native logout intent before any peer callback runs.
+ */
+function reservePendingAuthoritativeAuthorityLogoutFence(
+  scope: object,
+  owner: object,
+): object {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  if (state.logoutFence) {
+    if (state.logoutFence.owner !== owner) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    return state.logoutFence.token;
+  }
+  const token = Object.freeze({});
+  state.logoutFence = {
+    owner,
+    token,
+    operation: {
+      operationToken: Object.freeze({}),
+      mutationWriter: owner,
+      fenceToken: token,
+      ticket: null,
+      startEpoch: null,
+      receipt: null,
+      delegate: null,
+      cleanupClaim: null,
+    },
+  };
+  state.epoch += 1;
+  return token;
+}
+
+function pendingAuthoritativeAuthorityLogoutOperation(
+  scope: object,
+): PendingAuthoritativeAuthorityLogoutOperation | null {
+  return pendingAuthoritativeAuthorityMutationState(scope).logoutFence?.operation ?? null;
+}
+
+function logoutIntentReceiptEquals(
+  left: LogoutIntentReceipt | null | undefined,
+  right: LogoutIntentReceipt | null | undefined,
+): boolean {
+  return Boolean(left && right && left.version === right.version && left.nonce === right.nonce);
+}
+
+function transferPendingAuthoritativeAuthorityLogoutDelegate(
+  scope: object,
+  receipt: LogoutIntentReceipt,
+  newDelegate: PendingAuthoritativeAuthorityLogoutDelegate,
+): PendingAuthoritativeAuthorityLogoutOperation | null {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  const operation = state.logoutFence?.operation;
+  const oldDelegate = operation?.delegate;
+  if (!operation || !oldDelegate || operation.receipt === null
+    || !logoutIntentReceiptEquals(operation.receipt, receipt)
+    || operation.cleanupClaim !== null
+    || !operation.ticket || operation.startEpoch === null
+    || operation.mutationWriter !== state.writer
+    || state.inFlight !== 1
+    || state.epoch !== operation.startEpoch
+    || !operation.ticket.isCurrent()) return null;
+  if (oldDelegate.runtimeOwner === newDelegate.runtimeOwner) {
+    operation.delegate = newDelegate;
+    return operation;
+  }
+  let fenced = false;
+  try { fenced = oldDelegate.fence(); } catch { fenced = false; }
+  if (!fenced) return null;
+  // The delegate is the only mutable part of the operation identity.  The
+  // writer, fence token, ticket, start epoch, operation token, and epoch must
+  // all remain the exact values that the original logout reserved.
+  if (operation.delegate !== oldDelegate
+    || operation.cleanupClaim !== null
+    || !operation.ticket.isCurrent()
+    || state.writer !== operation.mutationWriter
+    || state.inFlight !== 1
+    || state.epoch !== operation.startEpoch) return null;
+  operation.delegate = newDelegate;
+  return operation;
+}
+
+function releasePendingAuthoritativeAuthorityLogoutFence(
+  scope: object,
+  owner: object,
+  token: object,
+  operationToken?: object,
+): boolean {
+  const state = pendingAuthoritativeAuthorityMutationState(scope);
+  const fence = state.logoutFence;
+  const operation = fence?.operation;
+  if (!fence || fence.owner !== owner || fence.token !== token
+    || (operationToken !== undefined && operation?.operationToken !== operationToken)
+    || operation?.cleanupClaim !== null
+    || state.writer !== null
+    || state.inFlight !== 0
+    || state.peer !== null) return false;
+  state.logoutFence = null;
+  state.epoch += 1;
+  return true;
+}
+
+function pendingAuthoritativeAuthorityLogoutFenceToken(
+  scope: object,
+  owner: object,
+): object | null {
+  const fence = pendingAuthoritativeAuthorityMutationState(scope).logoutFence;
+  return fence?.owner === owner ? fence.token : null;
 }
 
 function canonicalizeAuthorityValue(value: unknown): unknown {
@@ -557,9 +1133,32 @@ function parsePendingAuthoritativeAuthorityMarker(
 ): PendingAuthoritativeAuthorityMarker {
   try {
     const parsed = JSON.parse(encoded) as Record<string, unknown>;
-    if (parsed.version !== 1
-      || typeof parsed.nonce !== 'string' || parsed.nonce.length < 1 || parsed.nonce.length > 256
-      || typeof parsed.vaultSlot !== 'string' || parsed.vaultSlot.length < 1 || parsed.vaultSlot.length > 256
+    const keys = Object.keys(parsed);
+    const hasBoundedString = (key: string, maxLength: number): boolean => {
+      const value = parsed[key];
+      return typeof value === 'string' && value.length >= 1 && value.length <= maxLength;
+    };
+    const isUnscoped = parsed.version === 2 && parsed.kind === 'VERIFYING_UNSCOPED';
+    const isScoped = parsed.version === 1
+      || (parsed.version === 2 && parsed.kind === 'SCOPED_CANDIDATE');
+    if (isUnscoped) {
+      if (!hasBoundedString('nonce', 256)
+        || !hasBoundedString('vaultSlot', 256)
+        || keys.some((key) => !['version', 'kind', 'nonce', 'vaultSlot'].includes(key))) {
+        throw new Error('invalid');
+      }
+      return Object.freeze({
+        version: 2,
+        kind: 'VERIFYING_UNSCOPED' as const,
+        nonce: parsed.nonce as string,
+        vaultSlot: parsed.vaultSlot as string,
+      });
+    }
+    if (!isScoped
+      || !hasBoundedString('nonce', 256)
+      || !hasBoundedString('vaultSlot', 256)
+      || (parsed.version === 1 && Object.prototype.hasOwnProperty.call(parsed, 'kind'))
+      || (parsed.version === 2 && parsed.kind !== 'SCOPED_CANDIDATE')
       || typeof parsed.companyId !== 'string' || parsed.companyId.length < 1 || parsed.companyId.length > 256
       || typeof parsed.principalId !== 'string' || parsed.principalId.length < 1 || parsed.principalId.length > 256
       || !Number.isSafeInteger(parsed.authzVersion) || (parsed.authzVersion as number) < 0
@@ -575,24 +1174,40 @@ function parsePendingAuthoritativeAuthorityMarker(
       || new Set(parsed.assignedFacilityIds as string[]).size !== parsed.assignedFacilityIds.length
       || typeof parsed.authorityFingerprint !== 'string'
       || !/^[a-f0-9]{64}$/.test(parsed.authorityFingerprint)
-      || Object.keys(parsed).some((key) => ![
-        'version', 'nonce', 'vaultSlot', 'companyId', 'principalId', 'authzVersion', 'authorizationRevision',
+      || keys.some((key) => ![
+        'version', 'kind', 'nonce', 'vaultSlot', 'companyId', 'principalId', 'authzVersion', 'authorizationRevision',
         'accountAccessRevision', 'role', 'assignedFacilityIds', 'authorityFingerprint',
       ].includes(key))) {
       throw new Error('invalid');
     }
+    if (parsed.version === 1) {
+      return Object.freeze({
+        version: 1 as const,
+        nonce: parsed.nonce as string,
+        vaultSlot: parsed.vaultSlot as string,
+        companyId: parsed.companyId as string,
+        principalId: parsed.principalId as string,
+        authzVersion: parsed.authzVersion as number,
+        authorizationRevision: parsed.authorizationRevision as string,
+        accountAccessRevision: parsed.accountAccessRevision as string,
+        role: parsed.role as MobilePrincipalSnapshot['role'],
+        assignedFacilityIds: Object.freeze([...(parsed.assignedFacilityIds as string[])]),
+        authorityFingerprint: parsed.authorityFingerprint as string,
+      });
+    }
     return Object.freeze({
-      version: 1,
-      nonce: parsed.nonce,
-      vaultSlot: parsed.vaultSlot,
-      companyId: parsed.companyId,
-      principalId: parsed.principalId,
+      version: 2 as const,
+      kind: 'SCOPED_CANDIDATE' as const,
+      nonce: parsed.nonce as string,
+      vaultSlot: parsed.vaultSlot as string,
+      companyId: parsed.companyId as string,
+      principalId: parsed.principalId as string,
       authzVersion: parsed.authzVersion as number,
-      authorizationRevision: parsed.authorizationRevision,
-      accountAccessRevision: parsed.accountAccessRevision,
+      authorizationRevision: parsed.authorizationRevision as string,
+      accountAccessRevision: parsed.accountAccessRevision as string,
       role: parsed.role as MobilePrincipalSnapshot['role'],
       assignedFacilityIds: Object.freeze([...(parsed.assignedFacilityIds as string[])]),
-      authorityFingerprint: parsed.authorityFingerprint,
+      authorityFingerprint: parsed.authorityFingerprint as string,
     });
   } catch {
     throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_INVALID');
@@ -603,6 +1218,7 @@ function pendingAuthoritativeAuthorityMarkerMatchesScope(
   marker: PendingAuthoritativeAuthorityMarker,
   scope: PendingAuthoritativeAuthorityScope,
 ): boolean {
+  if (!isPendingAuthoritativeAuthorityScopedMarker(marker)) return false;
   return marker.companyId === scope.companyId
     && marker.vaultSlot === scope.vaultSlot
     && marker.principalId === scope.principalId
@@ -637,6 +1253,13 @@ function pendingAuthoritativeAuthorityMarkerEquals(
   left: PendingAuthoritativeAuthorityMarker,
   right: PendingAuthoritativeAuthorityMarker,
 ): boolean {
+  if (isPendingAuthoritativeAuthorityUnscopedMarker(left)
+    || isPendingAuthoritativeAuthorityUnscopedMarker(right)) {
+    return isPendingAuthoritativeAuthorityUnscopedMarker(left)
+      && isPendingAuthoritativeAuthorityUnscopedMarker(right)
+      && left.nonce === right.nonce
+      && left.vaultSlot === right.vaultSlot;
+  }
   return left.nonce === right.nonce
     && pendingAuthoritativeAuthorityMarkerMatchesScope(left, right);
 }
@@ -746,9 +1369,20 @@ type AuthoritativeSessionLoadResult = Readonly<{
   pendingAuthorityMarker: PendingAuthoritativeAuthorityOwner | null;
 }>;
 
+type PendingAuthoritativeAuthorityStartContext = Readonly<{
+  owner: PendingAuthoritativeAuthorityOwner;
+  startOwner: object;
+}>;
+
 type AuthoritativeTransitionOutcome = Readonly<{
   committed: boolean;
   recoveryRequired: boolean;
+  /**
+   * The exact successful pending-authority mutation performed by the
+   * transition. Callers may advance their lifecycle snapshot only with this
+   * receipt; failed transitions deliberately carry no receipt.
+   */
+  pendingAuthorityMutationReceipt?: PendingAuthoritativeAuthorityMutationReceipt | null;
 }>;
 
 type AuthoritativeTransitionOwner = {
@@ -892,6 +1526,10 @@ function isExplicitDeviceRevocation(error: unknown): error is MobileApiError {
 
 function isOrdinaryTransportOutage(error: unknown): boolean {
   return error instanceof MobileTransportError || errorCode(error) === 'MOBILE_TRANSPORT_UNAVAILABLE';
+}
+
+function isPreResponseAuthorityTransportFailure(error: unknown): boolean {
+  return isRetryablePreDispatchTransportError(error);
 }
 
 function isTerminalRefreshFailure(error: unknown): boolean {
@@ -1247,6 +1885,19 @@ export class ProductionMobileRuntime {
   private logoutFenced = false;
   private logoutFlight: Promise<void> | null = null;
   private logoutRecoveryFlight: Promise<void> | null = null;
+  /**
+   * The authority objects captured before a peer takeover fences this runtime.
+   * A peer fence must synchronously detach the live fields, but logout still
+   * needs the exact objects to perform their already-owned durable closure.
+   */
+  private logoutFencedAuthority: Readonly<{
+    api: MobileApiClient | null;
+    session: MemoryAccessSession | null;
+    vault: PrincipalVaultSession | null;
+    bootstrap: ReturnTypeOfBootstrap | null;
+    signer: DeviceSigningKey | null;
+    queryScopeCleaner: () => Promise<void> | void;
+  }> | null = null;
   private logoutRecoveryHandle: MobileLogoutRecoveryHandle | null = null;
   private pendingDurableLogoutContinuation: (() => Promise<void>) | null = null;
   private pendingLogoutClosure: (() => Promise<void>) | null = null;
@@ -1263,6 +1914,12 @@ export class ProductionMobileRuntime {
   private logoutPendingAuthorityMarkerRemovalAttempted = false;
   private logoutIntentReceipt: LogoutIntentReceipt | null = null;
   private logoutIntentGeneration: number | null = null;
+  /**
+   * A failed native begin is terminal for the current poisoned generation.
+   * Keep that outcome latched so cold-start/recovery re-entry cannot invoke a
+   * second native begin for the same logout transition.
+   */
+  private logoutIntentFailureGeneration: number | null = null;
   private logoutIntentAttempt: Promise<boolean> | null = null;
   private logoutIntentReadAttempt: Promise<LogoutIntentReadOutcome> | null = null;
   private logoutIntentClearAttempt: Readonly<{
@@ -1311,6 +1968,35 @@ export class ProductionMobileRuntime {
   private authorityBootstrapRefreshRequired = false;
   private pendingAuthoritativeAuthorityOwner: PendingAuthoritativeAuthorityOwner | null = null;
   private readonly pendingAuthoritativeAuthorityProcessOwner = Object.freeze({});
+  /**
+   * The process-owner claim that this runtime has already synchronously
+   * fenced.  A mutation takeover may encounter both a peer callback and the
+   * process-owner callback; retaining the opaque token makes that double
+   * callback idempotent without weakening the exact-owner check.
+   */
+  private pendingAuthoritativeAuthorityProcessOwnerFenceClaim: object | null = null;
+  private pendingAuthoritativeAuthorityMutationPeerRegistered = false;
+  private pendingAuthoritativeAuthorityMutationPeerToken: object | null = null;
+  private pendingAuthoritativeAuthorityMutationPeerFence: (() => boolean) | null = null;
+  private pendingAuthoritativeAuthorityStartOwner: object | null = null;
+  /**
+   * Logout owns one process-scope mutation from its synchronous fence until
+   * the final durable closure has completed.  Keeping the ticket on the
+   * runtime prevents a retry from opening a second clear/remove window.
+  */
+  private logoutPendingAuthorityMutation: PendingAuthoritativeAuthorityMutationTicket | null = null;
+  private logoutPendingAuthorityMutationConflict = false;
+  private logoutPendingAuthorityFenceToken: object | null = null;
+  /** Shared identity for the exact process-scope logout operation. */
+  private logoutOperation: PendingAuthoritativeAuthorityLogoutOperation | null = null;
+  /** Exact foreign process-owner claim fenced by this logout transition. */
+  private logoutCapturedPendingAuthorityProcessOwner: PendingAuthoritativeAuthorityProcessOwner | null = null;
+  private logoutCapturedPendingAuthorityProcessOwnerFenced = false;
+  /** Exact runtime generation captured by the process-scope logout poison. */
+  private logoutProcessFenceGeneration: number | null = null;
+  /** A same-runtime exact remove that committed before a native readback throw. */
+  private pendingAuthoritativeAuthorityMarkerRemovalAttempted = false;
+  private pendingAuthoritativeAuthorityMarkerRemovalEncoded: string | null = null;
   private pendingVaultLock: PrincipalVaultSession | null = null;
   private pendingDeletionRecoveryFlight: Promise<void> | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
@@ -1701,17 +2387,33 @@ export class ProductionMobileRuntime {
     attempt: MobileOnlineAttempt,
     completedAt: string,
     activeFacilityPullCompleted: boolean,
+    sinkResult?: AuthoritativeOnlineSinkResult | null,
   ): boolean {
     if (!this.ownsOnlineAttempt(attempt)) return false;
     attempt.stage = 'COMPLETE';
-    const projectionState = this.onlineCompletionProjectionState(activeFacilityPullCompleted);
+    const projectionState = sinkResult?.projectionState
+      ?? this.onlineCompletionProjectionState(activeFacilityPullCompleted);
+    const hydrated = sinkResult?.hydrated;
+    const projectionIsCurrent = projectionState === 'CURRENT';
+    const fullAuthority = this.bootstrap?.accountAccess.mode === 'FULL';
     this.publish({
+      ...(hydrated ?? {}),
+      phase: projectionIsCurrent ? 'READY' : 'ASSIGNED_WORK_UNAVAILABLE',
       onlineSyncState: 'COMPLETE',
       onlineStage: 'COMPLETE',
       onlineAttemptId: attempt.id,
       assignedProjectionState: projectionState,
-      ...(projectionState === 'CURRENT' ? { lastSuccessfulSync: completedAt } : {}),
-    });
+      ...(projectionIsCurrent
+        ? { lastSuccessfulSync: completedAt, errorCode: null }
+        : { errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' }),
+      ...(fullAuthority
+        ? {
+          writeAuthority: 'FULL' as const,
+          leaseState: 'VALID' as const,
+          leaseExpiresAt: this.authorization?.lease.expiresAt ?? null,
+        }
+        : {}),
+    }, { allowLoadedTerminalWorkReceipt: hydrated?.terminalWorkReceipt !== undefined });
     return true;
   }
 
@@ -1807,6 +2509,21 @@ export class ProductionMobileRuntime {
         }
       }
       if (!this.dependencies.authGateway) throw new Error('MOBILE_API_ORIGIN_REQUIRED');
+      // This callback is the last common boundary before the public refresh
+      // gateway.  If an encrypted graph or an existing pending owner exists,
+      // require the same V2 write-ahead receipt used by cold start/online
+      // reconciliation.  A registered peer is detached synchronously before
+      // the marker helper reaches its first SecureStore await.
+      if (this.vault !== null || this.pendingAuthoritativeAuthorityOwner !== null) {
+        if (this.pendingAuthoritativeAuthorityMutationPeerRegistered) {
+          this.unregisterPendingAuthoritativeAuthorityMutationPeer();
+          this.fenceWriteRuntime(false);
+        }
+        await this.ensurePendingAuthorityBeforeNetwork(
+          this.vault,
+          Object.freeze({}),
+        );
+      }
       return this.dependencies.authGateway.refresh(refreshToken);
     })();
   }
@@ -1991,7 +2708,9 @@ export class ProductionMobileRuntime {
    * the runtime or a security terminal phase has been published.
    */
   private isDeviceManagementSecurityBlocked(): boolean {
-    if (this.terminalSecurityTransitionInProgress || this.refreshTerminalLatched) return true;
+    if (this.terminalSecurityTransitionInProgress
+      || this.refreshTerminalLatched
+      || this.pendingAuthoritativeAuthorityOwner !== null) return true;
     return (this.snapshot.phase === 'STALE_AUTHORIZATION'
       || this.snapshot.phase === 'REAUTHENTICATION_REQUIRED'
       || this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
@@ -2047,6 +2766,7 @@ export class ProductionMobileRuntime {
   private activateDeviceLeaseLifecycle(
     expectedGeneration = this.runtimeGeneration,
     allowAuthoritativeTransition = false,
+    publishLease = true,
   ): boolean {
     const authorization = this.authorization;
     const scope = this.currentDeviceLeaseScope(authorization);
@@ -2076,10 +2796,12 @@ export class ProductionMobileRuntime {
     }
     if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
       || this.authorization !== authorization) return false;
-    this.publish({
-      leaseState: 'VALID',
-      leaseExpiresAt: authorization.lease.expiresAt,
-    });
+    if (publishLease) {
+      this.publish({
+        leaseState: 'VALID',
+        leaseExpiresAt: authorization.lease.expiresAt,
+      });
+    }
     this.deviceLeaseManager.arm({
       scope,
       authorization,
@@ -2092,6 +2814,81 @@ export class ProductionMobileRuntime {
         return this.resumeOnline();
       },
     });
+    return true;
+  }
+
+  /**
+   * Publishes a privileged graph only after the pending-authority receipt has
+   * been retired and the exact process-scope mutation is quiescent.  The
+   * caller must invoke this immediately after its successful marker-clear
+   * receipt; a fresh snapshot/epoch is not sufficient to launder a foreign
+   * writer that ran between clear and publication.
+   */
+  private publishCommittedAuthorityIfCurrent(
+    expectedGeneration: number,
+    isCurrent: () => boolean,
+    publishAuthority = true,
+  ): boolean {
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const failClosed = (): boolean => {
+      try { this.fenceWriteRuntime(false); } catch { /* Core fields are fenced below. */ }
+      this.publishPendingAuthorityRecovery();
+      return false;
+    };
+    if (!vault || !bootstrap || !this.authorization
+      || this.pendingAuthoritativeAuthorityOwner !== null
+      || this.authorityRefreshRequired !== null
+      || !isCurrent()) {
+      return failClosed();
+    }
+    // The finalizer must preallocate and commit the peer claim while the
+    // marker-removal mutation is still reserved.  Never register a fresh
+    // token here: doing so reopens the exact clear-null-to-claim race this
+    // helper is meant to close.
+    const peerToken = this.pendingAuthoritativeAuthorityMutationPeerToken;
+    const peerFence = this.pendingAuthoritativeAuthorityMutationPeerFence;
+    if (!this.pendingAuthoritativeAuthorityMutationPeerRegistered
+      || !peerToken
+      || !peerFence) return failClosed();
+    const state = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+    if (state.writer !== null
+      || state.inFlight !== 0
+      || !state.peer
+      || state.peer.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || state.peer.token !== peerToken
+      || state.peer.fence !== peerFence
+      || state.peer.vaultSlot !== vault.vaultId
+      || state.peer.vaultHandle !== vault) return failClosed();
+    if (!isCurrent() || this.vault !== vault || this.bootstrap !== bootstrap
+      || this.pendingAuthoritativeAuthorityOwner !== null) {
+      this.fencePendingAuthoritativeAuthorityMutationPeer();
+      return false;
+    }
+    if (!this.activateDeviceLeaseLifecycle(expectedGeneration, false, false)) {
+      this.fencePendingAuthoritativeAuthorityMutationPeer();
+      return false;
+    }
+    if (!isCurrent() || this.vault !== vault || this.bootstrap !== bootstrap
+      || this.pendingAuthoritativeAuthorityOwner !== null) {
+      this.fencePendingAuthoritativeAuthorityMutationPeer();
+      return false;
+    }
+    this.authorityBootstrapRefreshRequired = false;
+    if (publishAuthority) {
+      this.publish({
+        writeAuthority: 'FULL',
+        leaseState: 'VALID',
+        leaseExpiresAt: this.authorization.lease.expiresAt,
+        errorCode: null,
+      });
+    }
+    if (!isCurrent() || this.vault !== vault || this.bootstrap !== bootstrap
+      || this.pendingAuthoritativeAuthorityOwner !== null) {
+      this.fencePendingAuthoritativeAuthorityMutationPeer();
+      return false;
+    }
+    if (publishAuthority) this.scheduleSyncProgress();
     return true;
   }
 
@@ -2118,6 +2915,97 @@ export class ProductionMobileRuntime {
   }
 
   /**
+   * Establish the process-death fence before an authority network request.
+   *
+   * Cold start and password sign-in already carry their own start context. The
+   * online/reconcile/refresh paths must use the same exact marker contract so
+   * a rotated credential cannot outlive an uncommitted authoritative graph.
+   * Existing local ownership is only revalidated; it is never silently
+   * replaced with a new nonce.
+   */
+  private async ensurePendingAuthorityBeforeNetwork(
+    vault: PrincipalVaultSession | null,
+    startOwner: object,
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
+  ): Promise<PendingAuthoritativeAuthorityStartContext | null> {
+    const locator = await this.trackCredentialPublication(
+      () => loadActiveVaultSlot(this.secrets),
+    );
+    const candidateSlot = vault?.vaultId ?? locator?.slot ?? locator?.slots[0] ?? null;
+    if (!candidateSlot) return null;
+    const allowedVaultSlots = locator?.slots.length ? locator.slots : [candidateSlot];
+    if (vault && locator && !locator.slots.includes(vault.vaultId)) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_CONFLICT');
+    }
+
+    const existingOwner = this.pendingAuthoritativeAuthorityOwner;
+    const existingStartOwner = this.pendingAuthoritativeAuthorityStartOwner;
+    if (existingOwner && existingStartOwner) {
+      const encoded = await this.trackCredentialPublication(
+        () => this.credentialSecretStore.get(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          'PROVISIONING_MARKER',
+        ),
+      );
+      if (encoded === null || encoded !== existingOwner.encoded) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      const confirmed = parsePendingAuthoritativeAuthorityMarker(encoded);
+      if (!pendingAuthoritativeAuthorityMarkerEquals(confirmed, existingOwner.marker)
+        || !allowedVaultSlots.includes(confirmed.vaultSlot)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      // Preserve object identity when the exact bytes are unchanged.  A
+      // refresh callback may revalidate the owner between the initial arm and
+      // /me; replacing the in-memory wrapper would make the captured attempt
+      // look foreign even though its nonce/bytes are identical.
+      const adopted = pendingAuthoritativeAuthorityMarkerEquals(confirmed, existingOwner.marker)
+        ? existingOwner
+        : Object.freeze({
+          ...existingOwner,
+          marker: confirmed,
+          encoded,
+        });
+      this.pendingAuthoritativeAuthorityOwner = adopted;
+      return Object.freeze({ owner: adopted, startOwner: adopted.startOwner ?? existingStartOwner });
+    }
+
+    const owner = await this.ensurePendingAuthoritativeAuthorityUnscopedMarker(
+      candidateSlot,
+      startOwner,
+      allowedVaultSlots,
+      onMutationCompleted,
+    );
+    return Object.freeze({ owner, startOwner });
+  }
+
+  private publishPendingAuthorityRecovery(): void {
+    this.authorityBootstrapRefreshRequired = true;
+    this.publish({
+      phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+      online: this.snapshot.online,
+      principal: null,
+      activeFacility: null,
+      facilitySelection: {
+        status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+      },
+      workItems: [],
+      selectedWorkLocalId: null,
+      workSelectionRevision: null,
+      cachedWork: null,
+      draft: null,
+      draftOrigin: 'NONE',
+      assignedProjectionState: 'UNAVAILABLE',
+      accountAccess: null,
+      accountAccessRevision: null,
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+      leaseExpiresAt: null,
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+    });
+  }
+
+  /**
    * A cold-start authority response can arrive before a vault is mounted.  A
    * small, opaque SecureStore receipt closes the process-death window between
    * publishing that response and committing its encrypted bootstrap graph.
@@ -2134,8 +3022,560 @@ export class ProductionMobileRuntime {
     });
   }
 
+  private createPendingAuthoritativeAuthorityProcessOwner(
+    input: Readonly<{
+      encoded: string;
+      origin: PendingAuthoritativeAuthorityOwnerOrigin;
+      runtimeOwner?: object;
+      startOwner?: object;
+      claimToken?: object;
+      fence?: () => boolean;
+    }>,
+  ): PendingAuthoritativeAuthorityProcessOwner {
+    const claimToken = input.claimToken ?? Object.freeze({});
+    const fence = input.fence ?? (() => this.fencePendingAuthoritativeAuthorityProcessOwner(claimToken));
+    return Object.freeze({
+      owner: this.pendingAuthoritativeAuthorityProcessOwner,
+      encoded: input.encoded,
+      origin: input.origin,
+      ...(input.runtimeOwner ? { runtimeOwner: input.runtimeOwner } : {}),
+      ...(input.startOwner ? { startOwner: input.startOwner } : {}),
+      claimToken,
+      fence,
+    });
+  }
+
+  /**
+   * Fence a live process-owner runtime synchronously before a replacement
+   * writer reaches its first native SecureStore await.  The callback is
+   * capability-based: a stale callback cannot fence a newer owner, while a
+   * repeated callback for the same exact claim is harmless.
+   */
+  private fencePendingAuthoritativeAuthorityProcessOwner(claimToken: object): boolean {
+    const owners = processPendingAuthoritativeAuthorityOwners();
+    const activeOwner = owners.get(this.credentialStoreProcessScope);
+    if (!activeOwner
+      || activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || activeOwner.claimToken !== claimToken) return false;
+    if (this.pendingAuthoritativeAuthorityProcessOwnerFenceClaim === claimToken) return true;
+
+    const activeVault = this.vault;
+    const previousSession = this.session;
+    const previousSigner = this.signer;
+    this.pendingAuthoritativeAuthorityProcessOwnerFenceClaim = claimToken;
+
+    // The runtime generation and credential coordinator are both fenced in
+    // this synchronous callback.  No native call or Promise settlement is
+    // awaited before the replacement writer owns the process mutation.
+    try { this.fenceWriteRuntime(false, true); } catch { /* Core fields are fenced below. */ }
+    this.signInAttempt += 1;
+    this.vault = null;
+    this.bootstrap = null;
+    this.api = null;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.signer = null;
+    this.unbindAuthoritySession();
+    this.session = null;
+    this.loginInstallationId = null;
+    this.loginDeviceId = null;
+    this.authorityBootstrapRefreshRequired = true;
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttempt = null;
+    this.pendingVaultLock = activeVault;
+    try { previousSession?.requireSignIn(); } catch { /* Core fields are already detached. */ }
+    if (!previousSession) {
+      try { this.credentialPublicationCoordinator.fence(); } catch { /* The generation fence still stands. */ }
+    }
+    try { previousSigner?.destroy(); } catch { /* Bounded cleanup below. */ }
+
+    let published = true;
+    try { this.publishPendingAuthorityRecovery(); } catch { published = false; }
+    if (activeVault) {
+      void this.closeVaultSession(activeVault).then(() => {
+        if (this.pendingVaultLock === activeVault) this.pendingVaultLock = null;
+      }).catch(() => {
+        this.pendingVaultLock = activeVault;
+      });
+    }
+    return published
+      && this.vault === null
+      && this.bootstrap === null
+      && this.api === null
+      && this.session === null
+      && this.authorization === null
+      && this.syncEngine === null
+      && this.signer === null
+      && this.snapshot.writeAuthority === 'FROZEN'
+      && this.snapshot.leaseState === 'NO_LEASE';
+  }
+
+  /**
+   * Reserve the pending-authority key before any cold-start network work.
+   * This receipt is intentionally unscoped: until /me is validated, no
+   * server-provided principal or facility data is trusted.  Creation is
+   * strictly from an absent key and the exact bytes are retained as the
+   * process owner tuple for the later CAS upgrade.
+   */
+  private async ensurePendingAuthoritativeAuthorityUnscopedMarker(
+    vaultSlot: string,
+    startOwner: object,
+    allowedVaultSlots: readonly string[] = [vaultSlot],
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
+  ): Promise<PendingAuthoritativeAuthorityOwner> {
+    const nonce = this.randomId();
+    if (typeof nonce !== 'string' || nonce.length < 1 || nonce.length > 256
+      || typeof vaultSlot !== 'string' || vaultSlot.length < 1 || vaultSlot.length > 256) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_INVALID');
+    }
+    const marker: PendingAuthoritativeAuthorityUnscopedMarker = Object.freeze({
+      version: 2,
+      kind: 'VERIFYING_UNSCOPED',
+      nonce,
+      vaultSlot,
+    });
+    const encoded = JSON.stringify(marker);
+    // A different live runtime may own the durable receipt.  Keep its exact
+    // owner record as the takeover CAS witness; the mutation reservation below
+    // fences that owner synchronously before the first native await instead of
+    // rejecting B at a read-only precheck.
+    const existingProcessOwner = processPendingAuthoritativeAuthorityOwners()
+      .get(this.credentialStoreProcessScope);
+    const foreignProcessOwner = existingProcessOwner
+      && existingProcessOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+      ? existingProcessOwner
+      : null;
+    const endMutation = beginPendingAuthoritativeAuthorityMutation(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+    );
+    try {
+    const owners = processPendingAuthoritativeAuthorityOwners();
+    const assertMutationCurrent = (
+      expectedForeignOwner: PendingAuthoritativeAuthorityProcessOwner | null = foreignProcessOwner,
+    ): void => {
+      if (!endMutation.isCurrent()) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      const activeOwner = owners.get(this.credentialStoreProcessScope);
+      if (expectedForeignOwner) {
+        if (!pendingAuthoritativeAuthorityProcessOwnerClaimEquals(activeOwner, expectedForeignOwner)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+      } else if (activeOwner && activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+    };
+    if (foreignProcessOwner && !foreignProcessOwner.fence()) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    // A process-owner fence is allowed to synchronously reenter the runtime
+    // through a listener. Revalidate both the ticket and the exact claim
+    // before any SecureStore operation can begin.
+    assertMutationCurrent();
+    const owner = await this.trackCredentialPublication(async () => {
+      assertMutationCurrent();
+      const existing = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      assertMutationCurrent();
+      if (foreignProcessOwner) {
+        // This is the only foreign-owner replacement path.  The old owner
+        // and its exact encoded bytes must still be present after the
+        // synchronous fence.  A scoped candidate may be rotated to B's fresh
+        // unscoped receipt only through this explicit fenced old-owner CAS;
+        // it is never silently adopted or downgraded by an ordinary start.
+        const activeOwner = owners.get(this.credentialStoreProcessScope);
+        if (!pendingAuthoritativeAuthorityProcessOwnerClaimEquals(activeOwner, foreignProcessOwner)
+          || existing !== foreignProcessOwner.encoded) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+        const existingMarker = parsePendingAuthoritativeAuthorityMarker(existing);
+        if (!allowedVaultSlots.includes(existingMarker.vaultSlot)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+        }
+        await this.credentialSecretStore.set(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          encoded,
+          'PROVISIONING_MARKER',
+        );
+        assertMutationCurrent(foreignProcessOwner);
+        const readback = await this.credentialSecretStore.get(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          'PROVISIONING_MARKER',
+        );
+        assertMutationCurrent(foreignProcessOwner);
+        if (readback !== encoded) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+        }
+        const confirmed = parsePendingAuthoritativeAuthorityMarker(readback);
+        if (!isPendingAuthoritativeAuthorityUnscopedMarker(confirmed)
+          || !pendingAuthoritativeAuthorityMarkerEquals(confirmed, marker)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+        }
+        const owned = Object.freeze({
+          marker: confirmed,
+          encoded: readback,
+          origin: 'CREATED_THIS_RUNTIME' as const,
+          runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+          startOwner,
+        });
+        owners.set(
+          this.credentialStoreProcessScope,
+          this.createPendingAuthoritativeAuthorityProcessOwner({
+            encoded: readback,
+            origin: 'CREATED_THIS_RUNTIME',
+            runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+            startOwner,
+          }),
+        );
+        if (!endMutation.isCurrent()) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+        return owned;
+      }
+      const activeOwner = owners.get(this.credentialStoreProcessScope);
+      if (existing !== null) {
+        const existingMarker = parsePendingAuthoritativeAuthorityMarker(existing);
+        // Same owner/bytes may coalesce across a repeated start call.  A
+        // different live runtime is never allowed to overwrite the receipt.
+        if (activeOwner
+          && activeOwner.owner === this.pendingAuthoritativeAuthorityProcessOwner
+          && activeOwner.encoded === existing
+          && this.pendingAuthoritativeAuthorityOwner?.encoded === existing
+          && pendingAuthoritativeAuthorityMarkerEquals(
+            this.pendingAuthoritativeAuthorityOwner.marker,
+            existingMarker,
+          )) {
+          // Preserve the live opaque claim and its fence callback when a
+          // repeated start coalesces the exact same marker.
+          owners.set(this.credentialStoreProcessScope, activeOwner);
+          return Object.freeze({
+            marker: existingMarker,
+            encoded: existing,
+            origin: activeOwner.origin,
+            runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+            startOwner,
+          });
+        }
+        if (activeOwner) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_CONFLICT');
+        // A marker left by a prior process is recoverable online, but the
+        // replacement process must remember that it did not create the
+        // bytes.  This distinction prevents a pre-response transport failure
+        // from deleting an orphan it cannot safely own.  A scoped candidate
+        // is already a valid write-ahead fence; it must not be downgraded to
+        // a newly generated unscoped nonce merely because this is a new
+        // process.
+        if (!allowedVaultSlots.includes(existingMarker.vaultSlot)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_CONFLICT');
+        }
+        const orphanOwner = Object.freeze({
+          marker: existingMarker,
+          encoded: existing,
+          origin: 'ADOPTED_ORPHAN' as const,
+          runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+          startOwner,
+        });
+        owners.set(
+          this.credentialStoreProcessScope,
+          this.createPendingAuthoritativeAuthorityProcessOwner({
+            encoded: existing,
+            origin: 'ADOPTED_ORPHAN',
+            runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+            startOwner,
+          }),
+        );
+        return orphanOwner;
+      }
+      if (activeOwner) {
+        // An owner cannot silently replace a receipt that disappeared outside
+        // this coordinator. Treat the absence as an ambiguous ownership loss.
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
+      }
+      assertMutationCurrent(null);
+      await this.credentialSecretStore.set(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        encoded,
+        'PROVISIONING_MARKER',
+      );
+      assertMutationCurrent(null);
+      const readback = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      assertMutationCurrent(null);
+      if (readback !== encoded) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+      const confirmed = parsePendingAuthoritativeAuthorityMarker(readback);
+      if (!isPendingAuthoritativeAuthorityUnscopedMarker(confirmed)
+        || !pendingAuthoritativeAuthorityMarkerEquals(confirmed, marker)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      const owned = Object.freeze({
+        marker: confirmed,
+        encoded: readback,
+        origin: 'CREATED_THIS_RUNTIME' as const,
+        runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+        startOwner,
+      });
+      owners.set(
+        this.credentialStoreProcessScope,
+        this.createPendingAuthoritativeAuthorityProcessOwner({
+          encoded: readback,
+          origin: 'CREATED_THIS_RUNTIME',
+          runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+          startOwner,
+        }),
+      );
+      return owned;
+    });
+    const committedOwner = owners.get(this.credentialStoreProcessScope);
+    if (!endMutation.isCurrent()
+      || !committedOwner
+      || committedOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || committedOwner.encoded !== owner.encoded) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    this.pendingAuthoritativeAuthorityOwner = owner;
+    this.pendingAuthoritativeAuthorityStartOwner = startOwner;
+    return owner;
+    } finally {
+      const receipt = endMutation.end();
+      onMutationCompleted?.(receipt);
+    }
+  }
+
+  /**
+   * Upgrade the exact unscoped receipt after /me validation. The nonce and
+   * slot are immutable across this CAS; only the validated scope is added.
+   */
+  private async upgradePendingAuthoritativeAuthorityMarker(
+    scope: PendingAuthoritativeAuthorityScope,
+    owner: PendingAuthoritativeAuthorityOwner,
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
+  ): Promise<PendingAuthoritativeAuthorityOwner> {
+    if (!isPendingAuthoritativeAuthorityUnscopedMarker(owner.marker)
+      || owner.marker.vaultSlot !== scope.vaultSlot) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+    }
+    const endMutation = beginPendingAuthoritativeAuthorityMutation(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+    );
+    try {
+    const upgraded = await this.trackCredentialPublication(async () => {
+      const owners = processPendingAuthoritativeAuthorityOwners();
+      const activeOwner = owners.get(this.credentialStoreProcessScope);
+      const existing = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (!activeOwner
+        || activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+        || activeOwner.encoded !== owner.encoded
+        || existing !== owner.encoded) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+      }
+      const confirmed = parsePendingAuthoritativeAuthorityMarker(existing);
+      if (!pendingAuthoritativeAuthorityMarkerEquals(confirmed, owner.marker)
+        || !isPendingAuthoritativeAuthorityUnscopedMarker(confirmed)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      const marker: PendingAuthoritativeAuthorityScopedMarkerV2 = Object.freeze({
+        version: 2,
+        kind: 'SCOPED_CANDIDATE',
+        nonce: confirmed.nonce,
+        ...scope,
+        assignedFacilityIds: Object.freeze([...scope.assignedFacilityIds]),
+      });
+      const encoded = JSON.stringify(marker);
+      await this.credentialSecretStore.set(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        encoded,
+        'PROVISIONING_MARKER',
+      );
+      const readback = await this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (readback !== encoded) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+      const readbackMarker = parsePendingAuthoritativeAuthorityMarker(readback);
+      if (!isPendingAuthoritativeAuthorityScopedMarker(readbackMarker)
+        || readbackMarker.version !== 2
+        || readbackMarker.kind !== 'SCOPED_CANDIDATE'
+        || readbackMarker.nonce !== confirmed.nonce
+        || readbackMarker.vaultSlot !== confirmed.vaultSlot
+        || !pendingAuthoritativeAuthorityMarkerMatchesScope(readbackMarker, scope)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
+      owners.set(
+        this.credentialStoreProcessScope,
+        this.createPendingAuthoritativeAuthorityProcessOwner({
+          encoded: readback,
+          origin: activeOwner.origin,
+          runtimeOwner: activeOwner.runtimeOwner ?? this.pendingAuthoritativeAuthorityProcessOwner,
+          ...(activeOwner.startOwner ? { startOwner: activeOwner.startOwner } : {}),
+          claimToken: activeOwner.claimToken,
+          fence: activeOwner.fence,
+        }),
+      );
+      return Object.freeze({
+        marker: readbackMarker,
+        encoded: readback,
+        origin: activeOwner.origin,
+        runtimeOwner: activeOwner.runtimeOwner ?? this.pendingAuthoritativeAuthorityProcessOwner,
+        ...(activeOwner.startOwner ? { startOwner: activeOwner.startOwner } : {}),
+      });
+    });
+    this.pendingAuthoritativeAuthorityOwner = upgraded;
+    this.pendingAuthoritativeAuthorityStartOwner = upgraded.startOwner ?? null;
+    return upgraded;
+    } finally {
+      const receipt = endMutation.end();
+      onMutationCompleted?.(receipt);
+    }
+  }
+
+  /**
+   * Adopt an already persisted marker for a password-authenticated attempt.
+   * The bytes are never replaced during adoption: an unscoped receipt is
+   * upgraded only after the exact authoritative scope is validated, while a
+   * scoped receipt must match that scope through an exact SecureStore
+   * readback.  This keeps a refresh-less sign-in behind the same write-ahead
+   * fence as cold start and leaves mismatched/orphaned bytes fail closed.
+   */
+  private async adoptPendingAuthoritativeAuthorityForScope(
+    scope: PendingAuthoritativeAuthorityScope,
+    startContext: PendingAuthoritativeAuthorityStartContext,
+  ): Promise<PendingAuthoritativeAuthorityOwner> {
+    const localOwner = this.pendingAuthoritativeAuthorityOwner;
+    if (localOwner !== startContext.owner
+      || localOwner?.encoded !== startContext.owner.encoded
+      || localOwner?.startOwner !== startContext.startOwner) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    if (isPendingAuthoritativeAuthorityUnscopedMarker(startContext.owner.marker)) {
+      return this.upgradePendingAuthoritativeAuthorityMarker(scope, startContext.owner);
+    }
+    const encoded = await this.trackCredentialPublication(
+      () => this.credentialSecretStore.get(
+        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+        'PROVISIONING_MARKER',
+      ),
+    );
+    if (encoded === null || encoded !== startContext.owner.encoded) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    const confirmed = parsePendingAuthoritativeAuthorityMarker(encoded);
+    if (!isPendingAuthoritativeAuthorityScopedMarker(confirmed)
+      || !pendingAuthoritativeAuthorityMarkerEquals(confirmed, startContext.owner.marker)
+      || !pendingAuthoritativeAuthorityMarkerMatchesScope(confirmed, scope)) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+    }
+    const adopted = Object.freeze({
+      ...startContext.owner,
+      marker: confirmed,
+      encoded,
+    });
+    this.pendingAuthoritativeAuthorityOwner = adopted;
+    this.pendingAuthoritativeAuthorityStartOwner = adopted.startOwner ?? null;
+    return adopted;
+  }
+
+  /**
+   * A pre-response transport failure may fall back to the existing offline
+   * path only when this runtime still owns the write-ahead receipt it created.
+   * Orphaned/scoped receipts are durable recovery fences: deleting either one
+   * on a transport error would turn a process-death or post-/me ambiguity into
+   * an apparently ordinary offline session.  Every SecureStore mutation is
+   * guarded by the coordinator and exact bytes/readback; local owner cleanup
+   * happens only after confirmed absence.
+   */
+  private async removePendingAuthoritativeAuthorityMarkerForTransportFallback(
+    owner: PendingAuthoritativeAuthorityOwner | null,
+    startOwner: object | null,
+    isCurrent: () => boolean,
+  ): Promise<PendingAuthoritativeAuthorityTransportFallbackOutcome> {
+    if (owner === null) return 'NOT_APPLICABLE';
+    if (!isCurrent()
+      || owner.origin !== 'CREATED_THIS_RUNTIME'
+      || !isPendingAuthoritativeAuthorityUnscopedMarker(owner.marker)
+      || owner.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || startOwner === null
+      || owner.startOwner !== startOwner
+      || this.pendingAuthoritativeAuthorityOwner !== owner
+      || this.pendingAuthoritativeAuthorityStartOwner !== startOwner) {
+      return 'PRESERVE';
+    }
+
+    const endMutation = beginPendingAuthoritativeAuthorityMutation(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+    );
+    try {
+      try {
+        return await this.trackCredentialPublication(async () => {
+        if (!isCurrent()
+          || this.pendingAuthoritativeAuthorityOwner !== owner
+          || this.pendingAuthoritativeAuthorityStartOwner !== startOwner) {
+          return 'PRESERVE' as const;
+        }
+        const owners = processPendingAuthoritativeAuthorityOwners();
+        const activeOwner = owners.get(this.credentialStoreProcessScope);
+        if (!activeOwner
+          || activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+          || activeOwner.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+          || activeOwner.startOwner !== startOwner
+          || activeOwner.encoded !== owner.encoded) {
+          return 'PRESERVE' as const;
+        }
+        const encoded = await this.credentialSecretStore.get(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          'PROVISIONING_MARKER',
+        );
+        if (!isCurrent() || encoded !== owner.encoded) return 'PRESERVE' as const;
+        const confirmed = parsePendingAuthoritativeAuthorityMarker(encoded);
+        if (!isPendingAuthoritativeAuthorityUnscopedMarker(confirmed)
+          || !pendingAuthoritativeAuthorityMarkerEquals(confirmed, owner.marker)) {
+          return 'PRESERVE' as const;
+        }
+        await this.credentialSecretStore.remove(PENDING_AUTHORITATIVE_AUTHORITY_KEY);
+        const readback = await this.credentialSecretStore.get(
+          PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+          'PROVISIONING_MARKER',
+        );
+        if (readback !== null) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_REMOVE_FAILED');
+        }
+        // The exact-null readback is the commit point. A lifecycle change
+        // while the native remove/readback was in flight cannot recreate the
+        // already-removed marker; clean only the same exact owner record so a
+        // later attempt is free to establish a fresh receipt.
+        const latestOwner = owners.get(this.credentialStoreProcessScope);
+        if (!latestOwner
+          || latestOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+          || latestOwner.encoded !== owner.encoded
+          || latestOwner.startOwner !== startOwner
+          || this.pendingAuthoritativeAuthorityOwner !== owner
+          || this.pendingAuthoritativeAuthorityStartOwner !== startOwner) {
+          return 'PRESERVE' as const;
+        }
+        owners.delete(this.credentialStoreProcessScope);
+        this.pendingAuthoritativeAuthorityOwner = null;
+        this.pendingAuthoritativeAuthorityStartOwner = null;
+        return 'REMOVED' as const;
+        });
+      } catch {
+        return 'RECOVERY_REQUIRED';
+      }
+    } finally {
+      endMutation.end();
+    }
+  }
+
   private async ensurePendingAuthoritativeAuthorityMarker(
     scope: PendingAuthoritativeAuthorityScope,
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
   ): Promise<PendingAuthoritativeAuthorityOwner> {
     const nonce = this.randomId();
     if (typeof nonce !== 'string' || nonce.length < 1 || nonce.length > 256) {
@@ -2155,7 +3595,21 @@ export class ProductionMobileRuntime {
       authorityFingerprint: scope.authorityFingerprint,
     });
     const encoded = JSON.stringify(marker);
-    return this.trackCredentialPublication(async () => {
+    // Keep a losing runtime's owner-conflict path read-only.  Reserving and
+    // releasing the shared epoch for a mutation that cannot touch the marker
+    // would make the live owner stale without any durable state change.
+    const existingProcessOwner = processPendingAuthoritativeAuthorityOwners()
+      .get(this.credentialStoreProcessScope);
+    if (existingProcessOwner
+      && existingProcessOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner) {
+      throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    }
+    const endMutation = beginPendingAuthoritativeAuthorityMutation(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+    );
+    try {
+    return await this.trackCredentialPublication(async () => {
       const owners = processPendingAuthoritativeAuthorityOwners();
       const activeOwner = owners.get(this.credentialStoreProcessScope);
       if (activeOwner && activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner) {
@@ -2167,15 +3621,110 @@ export class ProductionMobileRuntime {
       );
       if (existing !== null) {
         const existingMarker = parsePendingAuthoritativeAuthorityMarker(existing);
-        if ((activeOwner && activeOwner.encoded !== existing)
-          || !pendingAuthoritativeAuthorityMarkerMatchesScope(existingMarker, scope)) {
+        if (activeOwner && activeOwner.encoded !== existing) {
           throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
         }
-        owners.set(this.credentialStoreProcessScope, Object.freeze({
-          owner: this.pendingAuthoritativeAuthorityProcessOwner,
+        if (!pendingAuthoritativeAuthorityMarkerMatchesScope(existingMarker, scope)) {
+          // A same-session refresh can publish a new account-access revision
+          // after the previous /me already scoped this runtime's write-ahead
+          // receipt. Rebind that exact live owner's nonce only when the
+          // principal/authz scope is unchanged; a different identity or
+          // authorization graph must remain a hard mismatch. The validated
+          // /me response is the authority for the replacement scope, and the
+          // marker stays durable throughout this CAS/readback boundary.
+          const canRebindSamePrincipal = Boolean(activeOwner
+            && isPendingAuthoritativeAuthorityScopedMarker(existingMarker)
+            && existingMarker.vaultSlot === scope.vaultSlot
+            && existingMarker.companyId === scope.companyId
+            && existingMarker.principalId === scope.principalId
+            && existingMarker.authzVersion === scope.authzVersion
+            && existingMarker.authorizationRevision === scope.authorizationRevision
+            && existingMarker.role === scope.role
+            && existingMarker.assignedFacilityIds.length === scope.assignedFacilityIds.length
+            && existingMarker.assignedFacilityIds.every(
+              (facilityId, index) => facilityId === scope.assignedFacilityIds[index],
+            ));
+          if (!canRebindSamePrincipal || !activeOwner) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+          }
+          const reboundMarker: PendingAuthoritativeAuthorityMarker = existingMarker.version === 2
+            ? Object.freeze({
+              version: 2 as const,
+              kind: 'SCOPED_CANDIDATE' as const,
+              nonce: existingMarker.nonce,
+              ...scope,
+              assignedFacilityIds: Object.freeze([...scope.assignedFacilityIds]),
+            })
+            : Object.freeze({
+              version: 1 as const,
+              nonce: existingMarker.nonce,
+              ...scope,
+              assignedFacilityIds: Object.freeze([...scope.assignedFacilityIds]),
+            });
+          const reboundEncoded = JSON.stringify(reboundMarker);
+          await this.credentialSecretStore.set(
+            PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+            reboundEncoded,
+            'PROVISIONING_MARKER',
+          );
+          const reboundReadback = await this.credentialSecretStore.get(
+            PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+            'PROVISIONING_MARKER',
+          );
+          if (reboundReadback !== reboundEncoded) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+          }
+          const confirmedRebound = parsePendingAuthoritativeAuthorityMarker(reboundReadback);
+          if (!pendingAuthoritativeAuthorityMarkerEquals(confirmedRebound, reboundMarker)
+            || !pendingAuthoritativeAuthorityMarkerMatchesScope(confirmedRebound, scope)) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+          }
+          const origin = activeOwner.origin;
+          const runtimeOwner = activeOwner.runtimeOwner ?? this.pendingAuthoritativeAuthorityProcessOwner;
+          const startOwner = activeOwner.startOwner ?? this.pendingAuthoritativeAuthorityStartOwner;
+          const reboundOwner = Object.freeze({
+            marker: confirmedRebound,
+            encoded: reboundReadback,
+            origin,
+            runtimeOwner,
+            ...(startOwner ? { startOwner } : {}),
+          });
+          processPendingAuthoritativeAuthorityOwners().set(
+            this.credentialStoreProcessScope,
+            this.createPendingAuthoritativeAuthorityProcessOwner({
+              encoded: reboundReadback,
+              origin,
+              runtimeOwner,
+              ...(startOwner ? { startOwner } : {}),
+              claimToken: activeOwner.claimToken,
+              fence: activeOwner.fence,
+            }),
+          );
+          if (this.pendingAuthoritativeAuthorityOwner?.encoded === existing) {
+            this.pendingAuthoritativeAuthorityOwner = reboundOwner;
+          }
+          if (this.pendingAuthoritativeAuthorityStartOwner === null && startOwner) {
+            this.pendingAuthoritativeAuthorityStartOwner = startOwner;
+          }
+          return reboundOwner;
+        }
+        const origin = activeOwner?.origin ?? 'ADOPTED_ORPHAN' as const;
+        const runtimeOwner = activeOwner?.runtimeOwner ?? this.pendingAuthoritativeAuthorityProcessOwner;
+        const startOwner = activeOwner?.startOwner ?? this.pendingAuthoritativeAuthorityStartOwner;
+        const processOwner = activeOwner ?? this.createPendingAuthoritativeAuthorityProcessOwner({
           encoded: existing,
-        }));
-        return Object.freeze({ marker: existingMarker, encoded: existing });
+          origin,
+          runtimeOwner,
+          ...(startOwner ? { startOwner } : {}),
+        });
+        owners.set(this.credentialStoreProcessScope, processOwner);
+        return Object.freeze({
+          marker: existingMarker,
+          encoded: existing,
+          origin,
+          runtimeOwner,
+          ...(startOwner ? { startOwner } : {}),
+        });
       }
       if (activeOwner) {
         // An owner cannot silently replace a receipt that disappeared outside
@@ -2196,19 +3745,66 @@ export class ProductionMobileRuntime {
       if (!pendingAuthoritativeAuthorityMarkerMatchesScope(confirmed, scope)) {
         throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
       }
-      owners.set(this.credentialStoreProcessScope, Object.freeze({
-        owner: this.pendingAuthoritativeAuthorityProcessOwner,
+      owners.set(
+        this.credentialStoreProcessScope,
+        this.createPendingAuthoritativeAuthorityProcessOwner({
+          encoded: readback,
+          origin: 'CREATED_THIS_RUNTIME',
+        }),
+      );
+      return Object.freeze({
+        marker: confirmed,
         encoded: readback,
-      }));
-      return Object.freeze({ marker: confirmed, encoded: readback });
+        origin: 'CREATED_THIS_RUNTIME',
+      });
     });
+    } finally {
+      const receipt = endMutation.end();
+      onMutationCompleted?.(receipt);
+    }
   }
 
   private async clearPendingAuthoritativeAuthorityMarker(
     bootstrap: ReturnTypeOfBootstrap,
     targetVault: PrincipalVaultSession,
     owner: PendingAuthoritativeAuthorityOwner | null = this.pendingAuthoritativeAuthorityOwner,
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
   ): Promise<void> {
+    const transferPeerToken = this.pendingAuthoritativeAuthorityMutationPeerRegistered
+      && this.pendingAuthoritativeAuthorityMutationPeerToken
+      && this.pendingAuthoritativeAuthorityMutationPeerFence
+      && this.vault === targetVault
+      ? this.pendingAuthoritativeAuthorityMutationPeerToken
+      : undefined;
+    const transferredPeerFence = transferPeerToken
+      ? this.pendingAuthoritativeAuthorityMutationPeerFence
+      : null;
+    // A staged FULL graph must carry its final peer claim through the same
+    // mutation ticket as the marker removal.  Preallocate the opaque token
+    // before the first SecureStore await; the ticket will install it at the
+    // exact-null readback, leaving no clear-to-register window.
+    const newPeerClaim = !transferPeerToken
+      && this.vault === targetVault
+      && bootstrap.accountAccess.mode === 'FULL'
+      ? Object.freeze({
+        owner: this.pendingAuthoritativeAuthorityProcessOwner,
+        token: Object.freeze({}),
+        vaultSlot: targetVault.vaultId,
+        vaultHandle: targetVault,
+        fence: () => this.fencePendingAuthoritativeAuthorityMutationPeer(),
+      })
+      : undefined;
+    const mutationOptions = transferPeerToken
+      ? { transferPeerToken }
+      : newPeerClaim
+        ? { newPeerClaim }
+        : undefined;
+    const endMutation = beginPendingAuthoritativeAuthorityMutation(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+      mutationOptions,
+    );
+    try {
     await this.trackCredentialPublication(async () => {
       const owners = processPendingAuthoritativeAuthorityOwners();
       const activeOwner = owners.get(this.credentialStoreProcessScope);
@@ -2217,6 +3813,63 @@ export class ProductionMobileRuntime {
         'PROVISIONING_MARKER',
       );
       if (encoded === null) {
+        const localOwner = this.pendingAuthoritativeAuthorityOwner;
+        const confirmedPriorRemoval = owner !== null
+          && this.pendingAuthoritativeAuthorityMarkerRemovalAttempted
+          && this.pendingAuthoritativeAuthorityMarkerRemovalEncoded === owner.encoded
+          && localOwner?.encoded === owner.encoded
+          && (!activeOwner || (activeOwner.owner === this.pendingAuthoritativeAuthorityProcessOwner
+            && activeOwner.encoded === owner.encoded));
+        if (confirmedPriorRemoval) {
+          if (!owner || !isPendingAuthoritativeAuthorityScopedMarker(owner.marker)
+            || !await pendingAuthoritativeAuthorityMarkerMatches(owner.marker, bootstrap)) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+          }
+          // A previous invocation proved only that the native marker remove
+          // reached an exact-null readback.  Before reusing its preallocated
+          // peer claim, revalidate the target vault, locator membership, and
+          // durable bootstrap/quarantine barrier in this invocation too.
+          const locator = await loadActiveVaultSlot(this.secrets);
+          const candidatePersisted = bootstrap.killSwitches.mobileAccessDisabled
+            ? await this.confirmBootstrapQuarantineBarrier(targetVault, targetVault.scope)
+            : await this.confirmBootstrapCandidatePersisted(targetVault, bootstrap);
+          if (!locator
+            || locator.slot !== targetVault.vaultId
+            || !locator.slots.includes(owner.marker.vaultSlot)
+            || !locator.slots.includes(targetVault.vaultId)
+            || targetVault.scope.companyId !== owner.marker.companyId
+            || targetVault.scope.principalId !== owner.marker.principalId
+            || !candidatePersisted) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_TARGET_MISMATCH');
+          }
+          // A prior remove/readback cycle may have committed the durable
+          // deletion before a native readback error.  Reuse the claim that
+          // was preallocated for this finalizer rather than letting end()
+          // abort it and fence the freshly staged graph a second time.
+          if (transferPeerToken && transferredPeerFence) {
+            endMutation.commitPeerClaim({
+              owner: this.pendingAuthoritativeAuthorityProcessOwner,
+              token: transferPeerToken,
+              vaultSlot: targetVault.vaultId,
+              vaultHandle: targetVault,
+              fence: transferredPeerFence,
+            });
+          } else if (newPeerClaim) {
+            endMutation.commitPeerClaim(newPeerClaim);
+            this.pendingAuthoritativeAuthorityMutationPeerRegistered = true;
+            this.pendingAuthoritativeAuthorityMutationPeerToken = newPeerClaim.token;
+            this.pendingAuthoritativeAuthorityMutationPeerFence = newPeerClaim.fence;
+          }
+          if (activeOwner?.owner === this.pendingAuthoritativeAuthorityProcessOwner
+            && activeOwner.encoded === owner.encoded) {
+            owners.delete(this.credentialStoreProcessScope);
+          }
+          this.pendingAuthoritativeAuthorityOwner = null;
+          this.pendingAuthoritativeAuthorityStartOwner = null;
+          this.pendingAuthoritativeAuthorityMarkerRemovalAttempted = false;
+          this.pendingAuthoritativeAuthorityMarkerRemovalEncoded = null;
+          return;
+        }
         if (owner !== null || activeOwner) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
         return;
       }
@@ -2228,21 +3881,26 @@ export class ProductionMobileRuntime {
       }
       let effectiveOwner = owner;
       let marker = parsePendingAuthoritativeAuthorityMarker(encoded);
+      if (!isPendingAuthoritativeAuthorityScopedMarker(marker)
+        || !isPendingAuthoritativeAuthorityScopedMarker(owner.marker)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
       if (encoded !== effectiveOwner.encoded
         || !pendingAuthoritativeAuthorityMarkerEquals(marker, owner.marker)
         || !await pendingAuthoritativeAuthorityMarkerMatches(marker, bootstrap)) {
         throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
       }
       const locator = await loadActiveVaultSlot(this.secrets);
+      const candidatePersisted = bootstrap.killSwitches.mobileAccessDisabled
+        ? await this.confirmBootstrapQuarantineBarrier(targetVault, targetVault.scope)
+        : await this.confirmBootstrapCandidatePersisted(targetVault, bootstrap);
       if (!locator
         || locator.slot !== targetVault.vaultId
         || !locator.slots.includes(marker.vaultSlot)
         || !locator.slots.includes(targetVault.vaultId)
         || targetVault.scope.companyId !== marker.companyId
         || targetVault.scope.principalId !== marker.principalId
-        || !(bootstrap.killSwitches.mobileAccessDisabled
-          ? await this.confirmBootstrapQuarantineBarrier(targetVault, targetVault.scope)
-          : await this.confirmBootstrapCandidatePersisted(targetVault, bootstrap))) {
+        || !candidatePersisted) {
         throw new Error('MOBILE_PENDING_AUTHORITY_TARGET_MISMATCH');
       }
       if (marker.vaultSlot !== targetVault.vaultId) {
@@ -2262,11 +3920,18 @@ export class ProductionMobileRuntime {
           deliveryReadiness: bootstrap.deliveryReadiness,
           offlineLeasePolicy: bootstrap.offlineLeasePolicy,
         });
-        marker = Object.freeze({
-          version: 1 as const,
-          nonce: marker.nonce,
-          ...targetScope,
-        });
+        marker = marker.version === 2
+          ? Object.freeze({
+            version: 2 as const,
+            kind: 'SCOPED_CANDIDATE' as const,
+            nonce: marker.nonce,
+            ...targetScope,
+          })
+          : Object.freeze({
+            version: 1 as const,
+            nonce: marker.nonce,
+            ...targetScope,
+          });
         encoded = JSON.stringify(marker);
         await this.credentialSecretStore.set(
           PENDING_AUTHORITATIVE_AUTHORITY_KEY,
@@ -2284,26 +3949,67 @@ export class ProductionMobileRuntime {
           )) {
           throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
         }
-        effectiveOwner = Object.freeze({ marker, encoded });
-        owners.set(this.credentialStoreProcessScope, Object.freeze({
-          owner: this.pendingAuthoritativeAuthorityProcessOwner,
+        effectiveOwner = Object.freeze({
+          marker,
           encoded,
-        }));
+          origin: effectiveOwner.origin,
+          ...(effectiveOwner.runtimeOwner ? { runtimeOwner: effectiveOwner.runtimeOwner } : {}),
+          ...(effectiveOwner.startOwner ? { startOwner: effectiveOwner.startOwner } : {}),
+        });
+        owners.set(
+          this.credentialStoreProcessScope,
+          this.createPendingAuthoritativeAuthorityProcessOwner({
+            encoded,
+            origin: effectiveOwner.origin,
+            ...(effectiveOwner.runtimeOwner ? { runtimeOwner: effectiveOwner.runtimeOwner } : {}),
+            ...(effectiveOwner.startOwner ? { startOwner: effectiveOwner.startOwner } : {}),
+            ...(activeOwner ? {
+              claimToken: activeOwner.claimToken,
+              fence: activeOwner.fence,
+            } : {}),
+          }),
+        );
         if (this.pendingAuthoritativeAuthorityOwner?.encoded === owner.encoded) {
           this.pendingAuthoritativeAuthorityOwner = effectiveOwner;
         }
       }
+      // Native stores may commit and then reject. Record the exact attempted
+      // bytes before awaiting so the next same-runtime unlock can confirm an
+      // exact-null readback without mistaking absence for a replacement.
+      this.pendingAuthoritativeAuthorityMarkerRemovalAttempted = true;
+      this.pendingAuthoritativeAuthorityMarkerRemovalEncoded = effectiveOwner.encoded;
       await this.credentialSecretStore.remove(PENDING_AUTHORITATIVE_AUTHORITY_KEY);
       const readback = await this.credentialSecretStore.get(
         PENDING_AUTHORITATIVE_AUTHORITY_KEY,
         'PROVISIONING_MARKER',
       );
       if (readback !== null) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_REMOVE_FAILED');
+      if (transferPeerToken && transferredPeerFence) {
+        endMutation.commitPeerClaim({
+          owner: this.pendingAuthoritativeAuthorityProcessOwner,
+          token: transferPeerToken,
+          vaultSlot: targetVault.vaultId,
+          vaultHandle: targetVault,
+          fence: transferredPeerFence,
+        });
+      } else if (newPeerClaim) {
+        endMutation.commitPeerClaim(newPeerClaim);
+        this.pendingAuthoritativeAuthorityMutationPeerRegistered = true;
+        this.pendingAuthoritativeAuthorityMutationPeerToken = newPeerClaim.token;
+        this.pendingAuthoritativeAuthorityMutationPeerFence = newPeerClaim.fence;
+      }
       owners.delete(this.credentialStoreProcessScope);
       if (this.pendingAuthoritativeAuthorityOwner?.encoded === effectiveOwner.encoded) {
         this.pendingAuthoritativeAuthorityOwner = null;
+        this.pendingAuthoritativeAuthorityStartOwner = null;
       }
+      this.pendingAuthoritativeAuthorityMarkerRemovalAttempted = false;
+      this.pendingAuthoritativeAuthorityMarkerRemovalEncoded = null;
     });
+    } finally {
+      const receipt = endMutation.end();
+      onMutationCompleted?.(receipt);
+    }
   }
 
   /**
@@ -2318,79 +4024,123 @@ export class ProductionMobileRuntime {
       || this.vault !== null || this.pendingVaultLock !== null || this.pendingQueryScopeCleanup !== null) {
       throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
     }
+    // The outer logout fence owns this process-scope mutation.  Do not start a
+    // nested ticket here: a retry must observe the same writer/start epoch
+    // until the complete durable closure is finished.
+    if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+      throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+    }
     await this.trackCredentialPublication(async () => {
-      if (!this.logoutFenced || !this.logoutOfflineDenyCommitted || !this.logoutRefreshSecretRemoved
-        || this.vault !== null || this.pendingVaultLock !== null || this.pendingQueryScopeCleanup !== null) {
-        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
-      }
-      const refreshSecret = await this.credentialSecretStore.get(
-        ACTIVE_REFRESH_TOKEN_KEY,
-        'REFRESH_TOKEN',
-      );
-      const locator = await loadActiveVaultSlot(this.secrets);
-      if (refreshSecret !== null || locator?.slot) {
-        throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
-      }
-
-      const owners = processPendingAuthoritativeAuthorityOwners();
-      const activeOwner = owners.get(this.credentialStoreProcessScope);
-      const encoded = await this.credentialSecretStore.get(
-        PENDING_AUTHORITATIVE_AUTHORITY_KEY,
-        'PROVISIONING_MARKER',
-      );
-      if (this.logoutPendingAuthorityMarker === undefined) {
-        if (encoded !== null) parsePendingAuthoritativeAuthorityMarker(encoded);
-        this.logoutPendingAuthorityMarker = encoded;
-      }
-      const captured = this.logoutPendingAuthorityMarker;
-      const confirmedPriorRemoval = captured !== null
-        && this.logoutPendingAuthorityMarkerRemovalAttempted
-        && encoded === null;
-      if (encoded !== captured && !confirmedPriorRemoval) {
-        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
-      }
-      if (captured === null) {
-        if (activeOwner || this.pendingAuthoritativeAuthorityOwner) {
-          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
+        if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+          throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
         }
-        return;
-      }
+        if (!this.logoutFenced || !this.logoutOfflineDenyCommitted || !this.logoutRefreshSecretRemoved
+          || this.vault !== null || this.pendingVaultLock !== null || this.pendingQueryScopeCleanup !== null) {
+          throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+        }
+        const refreshSecret = await this.credentialSecretStore.get(
+          ACTIVE_REFRESH_TOKEN_KEY,
+          'REFRESH_TOKEN',
+        );
+        if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+          throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+        }
+        const locator = await loadActiveVaultSlot(this.secrets);
+        if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+          throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+        }
+        if (refreshSecret !== null || locator?.slot) {
+          throw new Error('MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE');
+        }
 
-      const marker = parsePendingAuthoritativeAuthorityMarker(captured);
-      const localOwner = this.pendingAuthoritativeAuthorityOwner;
-      if (activeOwner && (activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
-        || activeOwner.encoded !== captured)) {
-        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
-      }
-      if (localOwner && (!activeOwner
-        || localOwner.encoded !== captured
-        || !pendingAuthoritativeAuthorityMarkerEquals(localOwner.marker, marker))) {
-        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
-      }
-      if (!localOwner && activeOwner) {
-        throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
-      }
-
-      if (encoded !== null) {
-        // Native stores may commit and then reject. Record the attempt before
-        // awaiting so a later exact-null retry can confirm that partial
-        // success without mistaking absence for a replacement marker.
-        this.logoutPendingAuthorityMarkerRemovalAttempted = true;
-        await this.credentialSecretStore.remove(PENDING_AUTHORITATIVE_AUTHORITY_KEY);
-        const readback = await this.credentialSecretStore.get(
+        const owners = processPendingAuthoritativeAuthorityOwners();
+        const activeOwner = owners.get(this.credentialStoreProcessScope);
+        const capturedProcessOwner = this.logoutCapturedPendingAuthorityProcessOwner;
+        if (capturedProcessOwner
+          && (!this.logoutCapturedPendingAuthorityProcessOwnerFenced
+            || !pendingAuthoritativeAuthorityProcessOwnerClaimEquals(activeOwner, capturedProcessOwner))) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+        const encoded = await this.credentialSecretStore.get(
           PENDING_AUTHORITATIVE_AUTHORITY_KEY,
           'PROVISIONING_MARKER',
         );
-        if (readback !== null) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_REMOVE_FAILED');
-      }
-      if (activeOwner?.owner === this.pendingAuthoritativeAuthorityProcessOwner
-        && activeOwner.encoded === captured) {
-        owners.delete(this.credentialStoreProcessScope);
-      }
-      if (localOwner?.encoded === captured) this.pendingAuthoritativeAuthorityOwner = null;
-      this.logoutPendingAuthorityMarker = null;
-      this.logoutPendingAuthorityMarkerRemovalAttempted = false;
-    });
+        if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+          throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+        }
+        if (this.logoutPendingAuthorityMarker === undefined) {
+          // Strong logout is allowed to retire malformed/future bytes after
+          // the independent local-closure barriers have committed.  The
+          // captured string, not a parsed object, is the CAS identity.
+          this.logoutPendingAuthorityMarker = encoded;
+        }
+        const captured = this.logoutPendingAuthorityMarker;
+        const confirmedPriorRemoval = captured !== null
+          && this.logoutPendingAuthorityMarkerRemovalAttempted
+          && encoded === null;
+        if (encoded !== captured && !confirmedPriorRemoval) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+        }
+        if (captured === null) {
+          if (activeOwner || this.pendingAuthoritativeAuthorityOwner) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_MISSING');
+          }
+          return;
+        }
+
+        const localOwner = this.pendingAuthoritativeAuthorityOwner;
+        if (activeOwner && (activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner
+          || activeOwner.encoded !== captured)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+        if (localOwner && (!activeOwner || localOwner.encoded !== captured)) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+        if (!localOwner && activeOwner) {
+          throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+        }
+
+        if (encoded !== null) {
+          // Native stores may commit and then reject. Record the attempt before
+          // awaiting so a later exact-null retry can confirm that partial
+          // success without mistaking absence for a replacement marker.
+          this.logoutPendingAuthorityMarkerRemovalAttempted = true;
+          await this.credentialSecretStore.remove(PENDING_AUTHORITATIVE_AUTHORITY_KEY);
+          if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+            throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+          }
+          const readback = await this.credentialSecretStore.get(
+            PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+            'PROVISIONING_MARKER',
+          );
+          if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+            throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+          }
+          if (readback !== null) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_REMOVE_FAILED');
+        }
+        const ownerAfterRemoval = owners.get(this.credentialStoreProcessScope);
+        if (capturedProcessOwner) {
+          if (!pendingAuthoritativeAuthorityProcessOwnerClaimEquals(
+            ownerAfterRemoval,
+            capturedProcessOwner,
+          )) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+          }
+          owners.delete(this.credentialStoreProcessScope);
+          if (owners.get(this.credentialStoreProcessScope) !== undefined) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+          }
+        } else if (ownerAfterRemoval?.owner === this.pendingAuthoritativeAuthorityProcessOwner
+          && ownerAfterRemoval.encoded === captured) {
+          owners.delete(this.credentialStoreProcessScope);
+        }
+        if (localOwner?.encoded === captured) {
+          this.pendingAuthoritativeAuthorityOwner = null;
+          this.pendingAuthoritativeAuthorityStartOwner = null;
+        }
+        this.logoutPendingAuthorityMarker = null;
+        this.logoutPendingAuthorityMarkerRemovalAttempted = false;
+      });
   }
 
   private async removeRefreshCredentialThroughFence(
@@ -2678,6 +4428,158 @@ export class ProductionMobileRuntime {
     return (await this.boundedLogoutOperation(pending)).settled;
   }
 
+  /**
+   * A runtime that has published FULL authority is a synchronous peer of any
+   * later pending-authority writer in the same process scope. The peer must be
+   * detached before the writer reaches its first SecureStore await; otherwise
+   * a hot-reload/replacement graph could continue using the old signer while
+   * the new graph is being established.
+   */
+  private registerPendingAuthoritativeAuthorityMutationPeer(
+    expected?: Readonly<{ epoch: number; inFlight: number }>,
+  ): boolean {
+    if (this.pendingAuthoritativeAuthorityMutationPeerRegistered) return true;
+    const token = Object.freeze({});
+    const fence = () => this.fencePendingAuthoritativeAuthorityMutationPeer();
+    const vault = this.vault;
+    if (!vault) return false;
+    const registered = registerPendingAuthoritativeAuthorityMutationPeer(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+      token,
+      fence,
+      expected,
+      { vaultSlot: vault.vaultId, vaultHandle: vault },
+    );
+    if (registered) {
+      this.pendingAuthoritativeAuthorityMutationPeerRegistered = true;
+      this.pendingAuthoritativeAuthorityMutationPeerToken = token;
+      this.pendingAuthoritativeAuthorityMutationPeerFence = fence;
+    }
+    return registered;
+  }
+
+  private unregisterPendingAuthoritativeAuthorityMutationPeer(): void {
+    const token = this.pendingAuthoritativeAuthorityMutationPeerToken;
+    if (!this.pendingAuthoritativeAuthorityMutationPeerRegistered || !token) return;
+    unregisterPendingAuthoritativeAuthorityMutationPeer(
+      this.credentialStoreProcessScope,
+      this.pendingAuthoritativeAuthorityProcessOwner,
+      token,
+    );
+    this.pendingAuthoritativeAuthorityMutationPeerRegistered = false;
+    this.pendingAuthoritativeAuthorityMutationPeerToken = null;
+    this.pendingAuthoritativeAuthorityMutationPeerFence = null;
+  }
+
+  private fencePendingAuthoritativeAuthorityMutationPeer(): boolean {
+    const active = this.vault;
+    const processOwner = processPendingAuthoritativeAuthorityOwners()
+      .get(this.credentialStoreProcessScope);
+    const processOwnerClaim = processOwner?.owner === this.pendingAuthoritativeAuthorityProcessOwner
+      ? processOwner.claimToken
+      : null;
+    // Detach all core authority synchronously before any cleanup callback or
+    // listener can throw.  The pending marker writer must never observe this
+    // peer as still privileged while its SecureStore transaction is pending.
+    const previousSigner = this.signer;
+    const previousSession = this.session;
+    const peerToken = this.pendingAuthoritativeAuthorityMutationPeerToken;
+    this.vault = null;
+    this.bootstrap = null;
+    this.api = null;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.signer = null;
+    this.unbindAuthoritySession();
+    this.session = null;
+    this.loginInstallationId = null;
+    this.loginDeviceId = null;
+    this.authorityBootstrapRefreshRequired = true;
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttempt = null;
+    this.pendingVaultLock = active;
+    try { previousSession?.requireSignIn(); } catch { /* Core fields are already detached. */ }
+    try {
+      if (peerToken) {
+        unregisterPendingAuthoritativeAuthorityMutationPeer(
+          this.credentialStoreProcessScope,
+          this.pendingAuthoritativeAuthorityProcessOwner,
+          peerToken,
+        );
+      }
+    } catch { /* Exact registry CAS is best-effort. */ }
+    this.pendingAuthoritativeAuthorityMutationPeerRegistered = false;
+    this.pendingAuthoritativeAuthorityMutationPeerToken = null;
+    this.pendingAuthoritativeAuthorityMutationPeerFence = null;
+    // A peer and its process-owner claim represent the same runtime graph.
+    // Mark the opaque process claim as already fenced so a logout takeover
+    // that captures both cannot advance the old runtime generation twice.
+    if (processOwnerClaim) {
+      this.pendingAuthoritativeAuthorityProcessOwnerFenceClaim = processOwnerClaim;
+    }
+    let published = true;
+    try {
+      this.publish({
+        phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+        principal: null,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE',
+          selectedFacilityId: null,
+          pendingFacilityId: null,
+          revision: null,
+        },
+        accountAccess: null,
+        accountAccessRevision: null,
+        workItems: [],
+        selectedWorkLocalId: null,
+        workSelectionRevision: null,
+        cachedWork: null,
+        draft: null,
+        draftOrigin: 'NONE',
+        assignedProjectionState: 'UNAVAILABLE',
+        lastSuccessfulSync: null,
+        terminalWorkReceipt: null,
+        devices: [],
+        deviceListState: 'IDLE',
+        deviceActionDeviceId: null,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      });
+    } catch {
+      published = false;
+    }
+    // Non-core cleanup is intentionally after the synchronous fence. None of
+    // it is allowed to determine whether the replacement may reserve the key.
+    // This is a security-owned peer fence.  It is the single generation
+    // transition for the takeover; callers must not increment again after the
+    // mutation reservation returns.
+    try { this.fenceWriteRuntime(false, true); } catch { /* The core fence above stands. */ }
+    try { previousSigner?.destroy(); } catch { /* Bounded cleanup retry below. */ }
+    try { this.biometricVault?.clearBinding(); } catch { /* Best effort. */ }
+    this.stopSyncProgress();
+    if (active) {
+      void this.closeVaultSession(active).then(() => {
+        if (this.pendingVaultLock === active) this.pendingVaultLock = null;
+      }).catch(() => {
+        this.pendingVaultLock = active;
+      });
+    }
+    return published
+      && this.vault === null
+      && this.bootstrap === null
+      && this.api === null
+      && this.session === null
+      && this.authorization === null
+      && this.syncEngine === null
+      && this.signer === null
+      && this.snapshot.writeAuthority === 'FROZEN'
+      && this.snapshot.leaseState === 'NO_LEASE';
+  }
+
   private fenceWriteRuntime(
     publishState = true,
     securityFence = false,
@@ -2692,6 +4594,7 @@ export class ProductionMobileRuntime {
     const generation = securityTransitionAlreadyFenced
       ? this.runtimeGeneration
       : ++this.runtimeGeneration;
+    this.unregisterPendingAuthoritativeAuthorityMutationPeer();
     this.pendingSigningEnrollmentIdentity = null;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
@@ -2767,12 +4670,22 @@ export class ProductionMobileRuntime {
       queryScopeCleaner?: (() => Promise<void> | void) | undefined;
       attempt?: MobileOnlineAttempt | null | undefined;
       authorityRefreshEpoch?: number | null | undefined;
+      alreadyFencedGeneration?: number;
     },
   ): number {
     const existingOwner = this.authoritativeTransitionOwner;
     const oldVault = this.vault ?? existingOwner?.oldVault ?? null;
+    // A verified /me response may have already crossed the security fence
+    // before bootstrap returns.  When no vault exists there is no transition
+    // owner to carry that generation, so reuse it only when the caller's
+    // opaque generation still matches the live runtime.  Every other path
+    // keeps the existing owner/CAS or advances a fresh fence.
+    const alreadyFencedGeneration = transitionContext?.alreadyFencedGeneration;
     const generation = existingOwner?.generation === this.runtimeGeneration
       ? existingOwner.generation
+      : alreadyFencedGeneration !== undefined
+        && alreadyFencedGeneration === this.runtimeGeneration
+        ? alreadyFencedGeneration
       : this.fenceWriteRuntime(false);
     let owner: AuthoritativeTransitionOwner | null = null;
     if (clearProjection && oldVault && !this.terminalSecurityTransitionInProgress) {
@@ -2849,6 +4762,7 @@ export class ProductionMobileRuntime {
     owner: AuthoritativeTransitionOwner,
   ): Promise<AuthoritativeTransitionOutcome> {
     let outcome: AuthoritativeTransitionOutcome;
+    let pendingAuthorityMutationReceipt: PendingAuthoritativeAuthorityMutationReceipt | null = null;
     try {
       const candidateBootstrap = owner.candidateBootstrap;
       if (!candidateBootstrap) {
@@ -2888,9 +4802,17 @@ export class ProductionMobileRuntime {
             false,
             'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
           );
-          outcome = Object.freeze({ committed: false, recoveryRequired: true });
+          outcome = Object.freeze({
+            committed: false,
+            recoveryRequired: true,
+            pendingAuthorityMutationReceipt: null,
+          });
         } else {
-          outcome = Object.freeze({ committed: false, recoveryRequired: false });
+          outcome = Object.freeze({
+            committed: false,
+            recoveryRequired: false,
+            pendingAuthorityMutationReceipt: null,
+          });
         }
       } else {
         // A terminal mobile-access revocation must not be written back into
@@ -2909,15 +4831,15 @@ export class ProductionMobileRuntime {
             throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
           }
         }
-        if (owner.pendingAuthorityMarker) {
-          await this.clearPendingAuthoritativeAuthorityMarker(
-            candidateBootstrap,
-            owner.oldVault,
-            owner.pendingAuthorityMarker,
-          );
-        }
-        this.authorityBootstrapRefreshRequired = false;
-        outcome = Object.freeze({ committed: true, recoveryRequired: false });
+        // Keep the pending marker through the complete candidate transition.
+        // The caller owns the finalizer after facility, lease, projection and
+        // claim work have settled; retiring it here would create a
+        // transition-clear-to-configure crash window.
+        outcome = Object.freeze({
+          committed: true,
+          recoveryRequired: false,
+          pendingAuthorityMutationReceipt,
+        });
       }
     } catch (error) {
       const authorizationFailureCode = safeAuthorizationErrorCode(
@@ -2941,7 +4863,11 @@ export class ProductionMobileRuntime {
           false,
           'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
         );
-        outcome = Object.freeze({ committed: false, recoveryRequired: true });
+        outcome = Object.freeze({
+          committed: false,
+          recoveryRequired: true,
+          pendingAuthorityMutationReceipt: null,
+        });
       } else {
         if (!owner.lockRequested && !this.logoutFenced) {
           this.publish({
@@ -2953,7 +4879,11 @@ export class ProductionMobileRuntime {
             errorCode: authorizationFailureCode,
           });
         }
-        outcome = Object.freeze({ committed: false, recoveryRequired: false });
+        outcome = Object.freeze({
+          committed: false,
+          recoveryRequired: false,
+          pendingAuthorityMutationReceipt: null,
+        });
       }
     } finally {
       if (!this.logoutFenced) this.terminalSecurityTransitionInProgress = false;
@@ -3687,8 +5617,7 @@ export class ProductionMobileRuntime {
     vault: PrincipalVaultSession,
     candidate: ReturnTypeOfBootstrap,
   ): Promise<boolean> {
-    const outcome = await this.boundedLogoutOperation(
-      vault.database.getFirstAsync<{
+    const candidateRead = vault.database.getFirstAsync<{
         company_id: string;
         principal_id: string;
         authz_version: number;
@@ -3698,19 +5627,21 @@ export class ProductionMobileRuntime {
         account_access_revision: string | null;
       }>(
         `SELECT company_id,principal_id,authz_version,bootstrap_json,quarantined_at,
-           account_access_mode,account_access_revision
+         account_access_mode,account_access_revision
          FROM runtime_bootstrap_cache WHERE company_id=? AND principal_id=?`,
         candidate.principal.companyId,
         candidate.principal.principalId,
-      ),
-    );
+      );
+    const outcome = await this.boundedLogoutOperation(candidateRead);
     const row = outcome.settled ? outcome.value : null;
     if (!row || row.quarantined_at !== null
       || row.company_id !== candidate.principal.companyId
       || row.principal_id !== candidate.principal.principalId
       || row.authz_version !== candidate.principal.authzVersion
       || row.account_access_mode !== candidate.accountAccess.mode
-      || row.account_access_revision !== candidate.accountAccessRevision) return false;
+      || row.account_access_revision !== candidate.accountAccessRevision) {
+      return false;
+    }
     try {
       const persisted = MobileBootstrapV2ResponseSchema.parse(JSON.parse(row.bootstrap_json));
       const expected = MobileBootstrapV2ResponseSchema.parse(candidate);
@@ -3907,25 +5838,24 @@ export class ProductionMobileRuntime {
   }
 
   /**
-   * If both principal-scoped barriers fail, install and read back the native
-   * intent before exposing local recovery.  This path is intentionally
-   * independent of ensureLogoutIntentFence(), whose ownership precondition is
-   * the already-fenced logout state that this recovery is about to establish.
+   * If both principal-scoped barriers fail, reuse the native begin/read flight
+   * established by the synchronous process-poison boundary before exposing
+   * local recovery.  No recovery path may schedule a second begin in a later
+   * microtask or bind a receipt to a different generation.
    */
   private async beginConfirmedAuthorizationRecoveryIntent(): Promise<LogoutIntentReceipt | null> {
-    const beginOutcome = await this.boundedLogoutOperation(
-      Promise.resolve().then(() => this.dependencies.logoutIntentFence.begin()),
-    );
-    if (!beginOutcome.settled) return null;
-    const readOutcome = await this.boundedLogoutOperation(
-      Promise.resolve().then(() => this.dependencies.logoutIntentFence.read()),
-    );
-    if (!readOutcome.settled || !readOutcome.value
-      || readOutcome.value.version !== beginOutcome.value.version
-      || readOutcome.value.nonce !== beginOutcome.value.nonce) {
+    if (!await this.ensureLogoutIntentFence()) return null;
+    const expected = this.logoutIntentReceipt;
+    const generation = this.logoutProcessFenceGeneration;
+    if (!expected || generation === null || generation !== this.runtimeGeneration) return null;
+    const readOutcome = await this.readLogoutIntentFence();
+    if (readOutcome.status !== 'READ' || !readOutcome.receipt
+      || readOutcome.receipt.version !== expected.version
+      || readOutcome.receipt.nonce !== expected.nonce
+      || this.logoutIntentGeneration !== generation) {
       return null;
     }
-    return beginOutcome.value;
+    return expected;
   }
 
   private boundedLogoutOperation<T>(attempt: Promise<T>): Promise<BoundedLogoutOperation<T>> {
@@ -4016,18 +5946,48 @@ export class ProductionMobileRuntime {
   }
 
   private async ensureLogoutIntentFence(): Promise<boolean> {
-    const generation = this.runtimeGeneration;
-    if (this.logoutIntentReceipt && this.logoutIntentGeneration === generation && this.logoutFenced) {
-      return true;
+    const generation = this.logoutProcessFenceGeneration ?? this.runtimeGeneration;
+    const sharedOperation = this.currentLogoutOperation()
+      ?? pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope);
+    if (this.logoutIntentReceipt
+      && this.logoutIntentGeneration === generation
+      && generation === this.runtimeGeneration
+      && this.logoutFenced) {
+      return !sharedOperation?.receipt || logoutIntentReceiptEquals(sharedOperation.receipt, this.logoutIntentReceipt);
     }
+    if (this.logoutIntentFailureGeneration === generation && this.logoutFenced) return false;
     if (!this.logoutIntentAttempt) {
-      const operation = this.dependencies.logoutIntentFence.begin().then((receipt) => {
-        if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
+      let beginResult: Promise<LogoutIntentReceipt>;
+      try {
+        // Invoke begin synchronously in the reservation call stack. Wrapping
+        // its result handles both a native synchronous throw and a thenable
+        // without deferring the native call to a later Promise microtask.
+        beginResult = Promise.resolve(this.dependencies.logoutIntentFence.begin());
+      } catch {
+        beginResult = Promise.reject(new Error('NATIVE_LOGOUT_INTENT_BEGIN_FAILED'));
+      }
+      const operation = beginResult.then((receipt) => {
+        const boundGeneration = this.logoutProcessFenceGeneration;
+        if (boundGeneration === null
+          || boundGeneration !== this.runtimeGeneration
+          || !this.logoutFenced) {
+          this.logoutIntentFailureGeneration = boundGeneration ?? this.runtimeGeneration;
+          return false;
+        }
+        if (sharedOperation?.receipt && !logoutIntentReceiptEquals(sharedOperation.receipt, receipt)) {
+          this.logoutIntentFailureGeneration = boundGeneration ?? this.runtimeGeneration;
+          return false;
+        }
+        if (sharedOperation) sharedOperation.receipt = receipt;
         this.logoutIntentReceipt = receipt;
-        this.logoutIntentGeneration = generation;
+        this.logoutIntentGeneration = boundGeneration;
+        this.logoutIntentFailureGeneration = null;
         this.logoutIntentClearedState = null;
         return true;
-      }).catch(() => false);
+      }).catch(() => {
+        this.logoutIntentFailureGeneration = this.logoutProcessFenceGeneration ?? this.runtimeGeneration;
+        return false;
+      });
       let tracked!: Promise<boolean>;
       tracked = operation.finally(() => {
         if (this.logoutIntentAttempt === tracked) this.logoutIntentAttempt = null;
@@ -4035,27 +5995,42 @@ export class ProductionMobileRuntime {
       this.logoutIntentAttempt = tracked;
     }
     await this.boundedLogoutBarrier(this.logoutIntentAttempt);
+    const boundGeneration = this.logoutProcessFenceGeneration;
     return Boolean(this.logoutIntentReceipt
-      && this.logoutIntentGeneration === generation
-      && generation === this.runtimeGeneration
-      && this.logoutFenced);
+      && boundGeneration !== null
+      && this.logoutIntentGeneration === boundGeneration
+      && boundGeneration === this.runtimeGeneration
+      && this.logoutFenced
+      && (!sharedOperation?.receipt
+        || logoutIntentReceiptEquals(sharedOperation.receipt, this.logoutIntentReceipt)));
   }
 
   private async ensureLogoutIntentFenceReadback(): Promise<boolean> {
     if (!await this.ensureLogoutIntentFence()) return false;
     const expected = this.logoutIntentReceipt;
+    const generation = this.logoutProcessFenceGeneration;
     if (!expected) return false;
     const outcome = await this.readLogoutIntentFence();
     return outcome.status === 'READ'
       && outcome.receipt?.version === expected.version
       && outcome.receipt?.nonce === expected.nonce
+      && generation !== null
       && this.logoutFenced
-      && this.logoutIntentGeneration === this.runtimeGeneration;
+      && generation === this.runtimeGeneration
+      && this.logoutIntentGeneration === generation;
   }
 
   private async readLogoutIntentFence(): Promise<LogoutIntentReadOutcome> {
     if (!this.logoutIntentReadAttempt) {
-      const operation = Promise.resolve().then(() => this.dependencies.logoutIntentFence.read()).then(
+      let readResult: Promise<LogoutIntentReceipt | null>;
+      try {
+        // Like begin(), invoke the native read in the current call stack and
+        // retain one shared flight for all recovery callers.
+        readResult = Promise.resolve(this.dependencies.logoutIntentFence.read());
+      } catch {
+        readResult = Promise.reject(new Error('NATIVE_LOGOUT_INTENT_READ_FAILED'));
+      }
+      const operation = readResult.then(
         (receipt): LogoutIntentReadOutcome => ({ status: 'READ', receipt }),
         (): LogoutIntentReadOutcome => ({ status: 'FAILED' }),
       );
@@ -4076,12 +6051,17 @@ export class ProductionMobileRuntime {
     resolveDeletionClosureOnRetry = false,
     recoveryErrorCode = 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
   ): void {
-    this.logoutFenced = true;
-    this.terminalSecurityTransitionInProgress = false;
-    const generation = ++this.runtimeGeneration;
+    // Cold-start recovery can be entered without a prior in-memory logout
+    // call. Reuse the same process poison/ticket boundary as public logout;
+    // when beginLogoutFence already ran this is an idempotent retry, so the
+    // native receipt is bound to the original post-reservation generation.
+    this.reserveLogoutProcessFence(receipt);
+    const generation = this.logoutProcessFenceGeneration ?? this.runtimeGeneration;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
     this.logoutIntentReceipt = receipt;
+    const sharedOperation = this.currentLogoutOperation();
+    if (sharedOperation && receipt) sharedOperation.receipt = receipt;
     this.logoutIntentGeneration = receipt ? generation : null;
     this.logoutIntentClearAttempt = null;
     this.logoutIntentClearedState = null;
@@ -4110,7 +6090,17 @@ export class ProductionMobileRuntime {
   private async clearLogoutIntentFence(): Promise<boolean> {
     const receipt = this.logoutIntentReceipt;
     const generation = this.logoutIntentGeneration;
-    if (!receipt || generation === null || generation !== this.runtimeGeneration || !this.logoutFenced) {
+    const operation = this.currentLogoutOperation();
+    if (!receipt || generation === null
+      || generation !== this.runtimeGeneration
+      || generation !== this.logoutProcessFenceGeneration
+      || !this.logoutFenced
+      || !operation
+      || operation.receipt === null
+      || !logoutIntentReceiptEquals(operation.receipt, receipt)
+      || !this.isLogoutPendingAuthorityMutationCurrent()
+      || operation.cleanupClaim === null
+      || operation.cleanupClaim.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner) {
       return false;
     }
     let attempt = this.logoutIntentClearAttempt;
@@ -4136,6 +6126,13 @@ export class ProductionMobileRuntime {
     this.logoutIntentClearedState = Object.freeze({ generation, nonce: receipt.nonce });
     this.logoutIntentReceipt = null;
     this.logoutIntentGeneration = null;
+    if (operation.receipt && logoutIntentReceiptEquals(operation.receipt, receipt)) {
+      // A retained logout operation may need a fresh native reservation on a
+      // later cleanup retry (for example after a private deletion pointer
+      // clear failure). Do not leave the completed receipt attached and make
+      // that exact retry look like a conflicting foreign operation.
+      operation.receipt = null;
+    }
     return true;
   }
 
@@ -4401,15 +6398,70 @@ export class ProductionMobileRuntime {
     // safe authoritative snapshot is being published.  Retain the cleaner
     // belonging to the scope that was active at the transition boundary.
     const queryScopeCleanerAtAuthority = this.queryScopeCleaner;
+    let pendingAuthorityMutationSnapshot = pendingAuthoritativeAuthorityMutationSnapshot(
+      this.credentialStoreProcessScope,
+    );
+    const completedPendingAuthorityMutations: PendingAuthoritativeAuthorityMutationReceipt[] = [];
+    const capturePendingAuthorityMutation = (
+      receipt: PendingAuthoritativeAuthorityMutationReceipt,
+    ): void => {
+      completedPendingAuthorityMutations.push(receipt);
+    };
+    const rebindPendingAuthorityMutationSnapshot = (
+      baseline: Readonly<{ epoch: number; inFlight: number }>,
+    ): void => {
+      if (completedPendingAuthorityMutations.length === 0) return;
+      let expectedStartEpoch = baseline.epoch + 1;
+      let expectedEndEpoch = baseline.epoch;
+      const seenTickets = new Set<object>();
+      for (const receipt of completedPendingAuthorityMutations) {
+        if (seenTickets.has(receipt.ticket)
+          || receipt.scope !== this.credentialStoreProcessScope
+          || receipt.writer !== this.pendingAuthoritativeAuthorityProcessOwner
+          || receipt.startEpoch !== expectedStartEpoch
+          || receipt.endEpoch !== receipt.startEpoch + 1
+          || receipt.startEpoch !== expectedEndEpoch + 1) {
+          completedPendingAuthorityMutations.length = 0;
+          return;
+        }
+        seenTickets.add(receipt.ticket);
+        expectedEndEpoch = receipt.endEpoch;
+        expectedStartEpoch = receipt.endEpoch + 1;
+      }
+      const current = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      if (current.epoch !== expectedEndEpoch || current.inFlight !== 0 || current.writer !== null) {
+        completedPendingAuthorityMutations.length = 0;
+        return;
+      }
+      pendingAuthorityMutationSnapshot = Object.freeze({ epoch: expectedEndEpoch, inFlight: 0 });
+      completedPendingAuthorityMutations.length = 0;
+    };
+    const isPendingAuthorityMutationCurrent = (): boolean => {
+      const current = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      return current.epoch === pendingAuthorityMutationSnapshot.epoch && current.inFlight === 0;
+    };
     const isCurrent = () => this.isRuntimeGenerationCurrent(currentGeneration, vault, session)
-      && (lifecycleGuard?.() ?? true);
+      && (lifecycleGuard?.() ?? true)
+      && isPendingAuthorityMutationCurrent();
+    let pendingAuthorityStartContext: PendingAuthoritativeAuthorityStartContext | null = null;
+    let preDispatchAuthorityAttemptStarted = false;
+    let preDispatchAuthorityAttemptCommitted = false;
+    let pendingAuthorityMarkerForFinalization: PendingAuthoritativeAuthorityOwner | null = null;
+    const reconcileStartOwner = Object.freeze({});
     try {
       if (!isCurrent()) return;
       const installedBootstrap = this.bootstrap;
       const sessionAuthorityChanged = installedBootstrap !== null
         && (!sameAccountAccess(accountAccess, installedBootstrap.accountAccess)
           || accountAccessRevision !== installedBootstrap.accountAccessRevision);
-      if (vault && installedBootstrap && sessionAuthorityChanged) {
+      // A 401 can rotate the session credential without changing its wire
+      // authority. During an unlock, that refresh still crosses the durable
+      // authority boundary: start the same transaction before the opener's
+      // final hydration can close the vault, otherwise a deferred persistence
+      // failure would leave the refresh unobserved by the unlock fence.
+      const unlockAuthorityRefresh = this.unlockFlight !== null
+        && this.snapshot.phase === 'UNLOCKING';
+      if (vault && installedBootstrap && (sessionAuthorityChanged || unlockAuthorityRefresh)) {
         // AccessSession has already committed the rotated credential and its
         // account authority before notifying this subscriber. Fence the
         // encrypted graph before any /me or /bootstrap await so a delayed
@@ -4417,25 +6469,52 @@ export class ProductionMobileRuntime {
         // lease. The verified bootstrap later replaces this conservative
         // empty-lease graph in one exact transaction.
         authoritativeGraphTransitionPending = true;
+        const fenceLeases = unlockAuthorityRefresh && !sessionAuthorityChanged
+          ? installedBootstrap.leases
+          : [];
         await persistAuthorization({
           database: vault.database,
           principal: installedBootstrap.principal,
           accountAccess,
           accountAccessRevision,
-          leases: [],
+          leases: fenceLeases,
           receivedMonotonicMs: this.monotonicNow(),
         });
-        if (!await this.confirmSessionAuthorityFence({
-          vault,
-          bootstrap: installedBootstrap,
-          accountAccess,
-          accountAccessRevision,
-        })) {
-          throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+        if (sessionAuthorityChanged) {
+          const authorityFenceConfirmed = await this.confirmSessionAuthorityFence({
+            vault,
+            bootstrap: installedBootstrap,
+            accountAccess,
+            accountAccessRevision,
+          });
+          if (!authorityFenceConfirmed) {
+            throw new Error('MOBILE_AUTHORITY_PERSISTENCE_FAILED');
+          }
         }
         if (!isCurrent()) return;
       }
       let authoritativeTransitionHandled = false;
+      // Reconciliation is another authoritative /me entry point.  Establish
+      // the write-ahead marker before it dispatches, even when a previously
+      // mounted vault made the caller look like a harmless local refresh.
+      if (!isCurrent()) return;
+      this.unregisterPendingAuthoritativeAuthorityMutationPeer();
+      // bindAuthoritySession fenced this callback synchronously before the
+      // reconciliation flight was created. Reusing that exact generation is
+      // important: fencing again here would turn one authority transition
+      // into two lifecycle generations and make already-started local work
+      // look stale without any intervening owner change.
+      if (this.runtimeGeneration !== currentGeneration) return;
+      preDispatchAuthorityAttemptStarted = true;
+      const markerMutationBaseline = pendingAuthorityMutationSnapshot;
+      pendingAuthorityStartContext = await this.ensurePendingAuthorityBeforeNetwork(
+        vault,
+        reconcileStartOwner,
+        capturePendingAuthorityMutation,
+      );
+      rebindPendingAuthorityMutationSnapshot(markerMutationBaseline);
+      preDispatchAuthorityAttemptCommitted = pendingAuthorityStartContext !== null;
+      if (!isCurrent()) return;
       const authoritativeSession = await this.loadAuthoritativeSession(
         currentGeneration,
         () => this.isRuntimeGenerationCurrent(currentGeneration, vault, session)
@@ -4443,17 +6522,29 @@ export class ProductionMobileRuntime {
         this.api,
         {
           queryScopeCleaner: queryScopeCleanerAtAuthority,
+          pendingAuthorityStartContext,
+          preDispatchAuthorityFenceGeneration: currentGeneration,
+          onPendingAuthorityMutationCompleted: capturePendingAuthorityMutation,
           onAuthoritativeContraction: () => { authoritativeGraphTransitionPending = true; },
         },
       );
+      const mutationBaselineAfterAuthorityLoad = pendingAuthorityMutationSnapshot;
+      rebindPendingAuthorityMutationSnapshot(mutationBaselineAfterAuthorityLoad);
       if (!authoritativeSession) return;
       currentGeneration = authoritativeSession.generation;
       authoritativeGraphTransitionPending = authoritativeSession.authorityFenced;
       const transitionOwner = this.authoritativeTransitionOwner;
       if (authoritativeSession.scopeContracted
         && transitionOwner?.candidateBootstrap === this.bootstrap) {
+        const transitionMutationBaseline = pendingAuthorityMutationSnapshot;
         const transition = await this.settleAuthoritativeTransition(transitionOwner);
+        if (transition.committed && transition.pendingAuthorityMutationReceipt) {
+          completedPendingAuthorityMutations.push(transition.pendingAuthorityMutationReceipt);
+          rebindPendingAuthorityMutationSnapshot(transitionMutationBaseline);
+        }
         authoritativeTransitionHandled = true;
+        pendingAuthorityMarkerForFinalization = transitionOwner.pendingAuthorityMarker
+          ?? authoritativeSession.pendingAuthorityMarker;
         authoritativeGraphTransitionPending = false;
         if (!transition.committed || transitionOwner.closeRequested || this.vault !== vault) return;
       }
@@ -4477,13 +6568,7 @@ export class ProductionMobileRuntime {
         if (!await this.confirmBootstrapCandidatePersisted(vault, bootstrap)) {
           throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
         }
-        if (authoritativeSession.pendingAuthorityMarker) {
-          await this.clearPendingAuthoritativeAuthorityMarker(
-            bootstrap,
-            vault,
-            authoritativeSession.pendingAuthorityMarker,
-          );
-        }
+        pendingAuthorityMarkerForFinalization = authoritativeSession.pendingAuthorityMarker;
         if (authoritativeSession.authorityFenced && !authoritativeSession.scopeContracted) {
           this.publishIdentity(bootstrap);
         }
@@ -4509,11 +6594,25 @@ export class ProductionMobileRuntime {
         });
         return;
       }
-      if (!await this.resolveActiveFacility(currentGeneration, lifecycleGuard)) return;
+      if (!await this.resolveActiveFacility(currentGeneration, isCurrent)) return;
+      if (!isCurrent()) return;
+      // The pre-dispatch fence clears the biometric binding together with the
+      // signer. Re-bind the exact already-open slot before configure stages
+      // the signer again; otherwise the biometric-backed SecureStore wrapper
+      // deliberately treats the signing aliases as unavailable.
+      await this.bindBiometricSlot({
+        slot: vault.vaultId,
+        scope: {
+          companyId: bootstrap.principal.companyId,
+          principalId: bootstrap.principal.principalId,
+        },
+        prompt: null,
+        isCurrent,
+      });
       if (!isCurrent()) return;
       await this.configureUnlockedRuntime(
         currentGeneration,
-        lifecycleGuard,
+        isCurrent,
         authoritativeSession.scopeContracted,
       );
       if (!isCurrent()) return;
@@ -4530,9 +6629,39 @@ export class ProductionMobileRuntime {
         }
       }
       if (bootstrap.accountAccess.mode === 'FULL' || this.snapshot.draft === null) {
-        await this.hydrateWork(this.snapshot.online, false, lifecycleGuard);
+        await this.hydrateWork(this.snapshot.online, false, isCurrent);
+        if (!isCurrent()) return;
+      }
+      // Reconcile may have opened a contracted or freshly verified graph, but
+      // its marker is still the process-death fence until all facility,
+      // lease, projection and claim work above has settled.  Keep this as the
+      // single normal finalizer so a crash cannot reopen the old vault between
+      // marker retirement and the rest of the authority install.
+      if (pendingAuthorityMarkerForFinalization
+        && this.pendingAuthoritativeAuthorityOwner !== null) {
+        const mutationBaselineBeforeClear = pendingAuthorityMutationSnapshot;
+        completedPendingAuthorityMutations.length = 0;
+        await this.clearPendingAuthoritativeAuthorityMarker(
+          bootstrap,
+          vault,
+          pendingAuthorityMarkerForFinalization,
+          capturePendingAuthorityMutation,
+        );
+        rebindPendingAuthorityMutationSnapshot(mutationBaselineBeforeClear);
+        if (!isCurrent()) return;
+        if (this.pendingAuthoritativeAuthorityOwner === null) {
+          this.authorityBootstrapRefreshRequired = false;
+        }
+      }
+      if (bootstrap.accountAccess.mode === 'FULL'
+        && !this.publishCommittedAuthorityIfCurrent(currentGeneration, isCurrent)) {
+        return;
       }
     } catch (error) {
+      if (preDispatchAuthorityAttemptStarted && !preDispatchAuthorityAttemptCommitted) {
+        if (this.vault === vault && this.session === session) this.publishPendingAuthorityRecovery();
+        return;
+      }
       const code = errorCode(error);
       if (isPendingAuthorityOwnerConflict(error)) {
         const provisionalTransition = this.authoritativeTransitionOwner;
@@ -4753,6 +6882,35 @@ export class ProductionMobileRuntime {
       && startupLifecycleGeneration === this.startupLifecycleGeneration
       && !this.logoutFenced;
     const isStartCurrent = () => isStartLifecycleCurrent() && this.foreground;
+    // A dispatched authoritative request remains a security signal after the
+    // app backgrounds. Keep that signal tied to the exact startup owner while
+    // leaving ordinary startup continuations foreground-cancellable. The
+    // startup session lifecycle generation is the attempt identity: a later
+    // foreground retry replaces it before an older continuation can settle.
+    let slot: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
+    const startupAttemptOwner = Object.freeze({});
+    let startupPendingAuthorityContext: PendingAuthoritativeAuthorityStartContext | null = null;
+    let startupSecurityOwner: Readonly<{
+      generation: number;
+      lifecycleGeneration: number;
+      session: MemoryAccessSession;
+      slot: string;
+    }> | null = null;
+    const isStartSecurityOwnerCurrent = (): boolean => {
+      const owner = startupSecurityOwner;
+      return owner !== null
+        && !this.logoutFenced
+        && !this.refreshTerminalLatched
+        && this.runtimeGeneration === owner.generation
+        && this.session === owner.session
+        && this.startupSession === owner.session
+        && this.startupSessionLifecycleGeneration === owner.lifecycleGeneration
+        && slot?.slot === owner.slot;
+    };
+    const isStartCatchCurrent = (): boolean => isStartCurrent()
+      && (startupSecurityOwner === null
+        || (this.session === startupSecurityOwner.session
+          && this.startupSession === startupSecurityOwner.session));
     if (!isStartLifecycleCurrent()) return;
     const pendingLogout = await this.readLogoutIntentFence();
     if (!isStartLifecycleCurrent()) return;
@@ -4967,7 +7125,6 @@ export class ProductionMobileRuntime {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
     }
-    let slot: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
     try {
       await this.retryPendingVaultClosure();
       if (!isStartCurrent()) return;
@@ -5016,6 +7173,14 @@ export class ProductionMobileRuntime {
         );
         return;
       }
+      // A durable offline-deny is the terminal recovery authority.  Resolve
+      // it before the generic pending-authority marker branch so a marker
+      // left by an interrupted online transition cannot downgrade the
+      // password/journal reauthentication contract on cold start.
+      if (slot?.offlineDeny) {
+        await this.enterTerminalRefreshState(slot);
+        return;
+      }
       if (pendingAuthorityMarker && !this.snapshot.online) {
         this.authorityBootstrapRefreshRequired = true;
         this.publish({
@@ -5044,10 +7209,6 @@ export class ProductionMobileRuntime {
         await this.terminalRefreshFlight;
         return;
       }
-      if (slot?.offlineDeny) {
-        await this.enterTerminalRefreshState(slot);
-        return;
-      }
       if (!refreshSecretExists) {
         this.publish({ phase: 'SIGNED_OUT', errorCode: null });
         return;
@@ -5061,6 +7222,27 @@ export class ProductionMobileRuntime {
         return;
       }
       if (!isStartCurrent()) return;
+      if (this.snapshot.online && slot.slot && !slot.offlineDeny) {
+        try {
+          const owner = await this.ensurePendingAuthoritativeAuthorityUnscopedMarker(
+            slot.slot,
+            startupAttemptOwner,
+            slot.slots,
+          );
+          if (!isStartCurrent()) return;
+          startupPendingAuthorityContext = Object.freeze({
+            owner,
+            startOwner: startupAttemptOwner,
+          });
+        } catch {
+          // The write-ahead receipt is a prerequisite for online authority
+          // verification. A failed or ambiguous set/readback must not rotate
+          // the refresh credential or dispatch /me without a restart fence.
+          if (!isStartLifecycleCurrent()) return;
+          this.publishPendingAuthorityRecovery();
+          return;
+        }
+      }
       const session = this.startupSession ?? new AccessSession(
         null,
         this.credentialSecretStore,
@@ -5088,11 +7270,20 @@ export class ProductionMobileRuntime {
       if (!isStartCurrent()) return;
       if (!session.currentAccessToken()) await session.refresh();
       if (!isStartCurrent() || this.session !== session) return;
+      startupSecurityOwner = Object.freeze({
+        generation: startGeneration,
+        lifecycleGeneration: startupLifecycleGeneration,
+        session,
+        slot: slot.slot,
+      });
       const authoritativeSession = await this.loadAuthoritativeSession(
         startGeneration,
         isStartCurrent,
         undefined,
-        { activeVaultSlot: slot },
+        {
+          activeVaultSlot: slot,
+          pendingAuthorityStartContext: startupPendingAuthorityContext,
+        },
       );
       if (authoritativeSession) {
         startGeneration = authoritativeSession.generation;
@@ -5113,12 +7304,47 @@ export class ProductionMobileRuntime {
         errorCode: null,
       });
     } catch (error) {
-      if (!isStartCurrent()) return;
+      const explicitAuthorizationRejection = isExplicitAuthorizationRejection(error);
+      const securityOwnerCurrent = explicitAuthorizationRejection && isStartSecurityOwnerCurrent();
+      if (!isStartCatchCurrent() && !securityOwnerCurrent) return;
+      const preResponseTransportFailure = isPreResponseAuthorityTransportFailure(error);
+      if (preResponseTransportFailure
+        && startupSecurityOwner === null
+        && slot?.slot && !this.offlineDenyLatched && !slot.offlineDeny) {
+        const transportFallback = await this
+          .removePendingAuthoritativeAuthorityMarkerForTransportFallback(
+            startupPendingAuthorityContext?.owner ?? this.pendingAuthoritativeAuthorityOwner,
+            startupPendingAuthorityContext?.startOwner ?? this.pendingAuthoritativeAuthorityStartOwner,
+            isStartCatchCurrent,
+          );
+        if (transportFallback === 'REMOVED') {
+          if (!isStartCatchCurrent()) return;
+          this.publish({ phase: 'LOCKED_OFFLINE', online: false, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE' });
+          return;
+        }
+        if (transportFallback === 'PRESERVE' || transportFallback === 'RECOVERY_REQUIRED') {
+          if (!isStartCatchCurrent()) return;
+          this.publishPendingAuthorityRecovery();
+          return;
+        }
+      }
+      // Once refresh has produced an authenticated session, a transport
+      // failure in /me or bootstrap is no longer pre-authority. Keep the
+      // write-ahead marker as the restart fence; an ordinary offline fallback
+      // here could reopen a cached FULL graph while the replacement authority
+      // is unknown.
+      if (startupSecurityOwner !== null
+        && this.pendingAuthoritativeAuthorityOwner !== null
+        && isOrdinaryTransportOutage(error)) {
+        if (!isStartCatchCurrent()) return;
+        this.publishPendingAuthorityRecovery();
+        return;
+      }
       if (isTerminalRefreshFailure(error)
-        || (isExplicitAuthorizationRejection(error) && this.session?.currentState() === 'SIGN_IN_REQUIRED')) {
+        || (explicitAuthorizationRejection && this.session?.currentState() === 'SIGN_IN_REQUIRED')) {
         await this.enterTerminalRefreshState(
           slot,
-          isExplicitAuthorizationRejection(error) ? 'EXPLICIT_AUTH_REJECTION' : 'TERMINAL_REFRESH',
+          explicitAuthorizationRejection ? 'EXPLICIT_AUTH_REJECTION' : 'TERMINAL_REFRESH',
         );
         return;
       }
@@ -5128,8 +7354,47 @@ export class ProductionMobileRuntime {
           return;
         }
       }
-      if (isExplicitAuthorizationRejection(error)) {
-        try { await this.persistOfflineDeny('EXPLICIT_AUTH_REJECTION', slot); } catch { /* Error below stays bounded. */ }
+      if (explicitAuthorizationRejection) {
+        const durable = await this.attemptOfflineDenyBarrier(
+          'EXPLICIT_AUTH_REJECTION',
+          slot,
+        ).catch(() => false);
+        // The barrier may await native SecureStore work. Do not let a logout,
+        // newer generation, superseding startup attempt, or session replacement
+        // make this old rejection publish over the new owner.
+        if (!isStartCatchCurrent() && !isStartSecurityOwnerCurrent()) return;
+        if (!durable) {
+          // A rejected deny write/readback leaves the old locator eligible for
+          // offline unlock.  Establish the independent native restart fence
+          // before exposing local recovery; never downgrade this ambiguity to
+          // a routable SIGNED_OUT snapshot.
+          this.beginLogoutFence();
+          const recoveryIntent = await this.beginConfirmedAuthorizationRecoveryIntent();
+          if (!recoveryIntent) {
+            // The native intent is the preferred restart fence, but an
+            // unconfirmed begin/read cannot be treated as durable authority.
+            // Remove the refresh credential through the already-owned fence as
+            // an independent exact-null fallback.  If that barrier also fails,
+            // remain in the bounded durable-fence state below without
+            // claiming a confirmed restart receipt.
+            const refreshCredentialRemoved = await this
+              .removeRefreshCredentialThroughFence(this.logoutCredentialFence!)
+              .catch(() => false);
+            if (!refreshCredentialRemoved) {
+              this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+              this.publishLogoutDurableFenceRecovery();
+              return;
+            }
+          }
+          this.enterColdStartLogoutRecovery(
+            recoveryIntent,
+            null,
+            false,
+            false,
+            'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+          );
+          return;
+        }
       }
       this.publish({ phase: 'SIGNED_OUT', errorCode: errorCode(error) });
     }
@@ -5227,11 +7492,20 @@ export class ProductionMobileRuntime {
     let loginCredentialCommitted = false;
     let identityDenyCommitted = false;
     let existingLocator: ActiveVaultSlot | null = null;
+    let candidateVaultSlot: string | null = null;
+    let pendingAuthorityMarker: PendingAuthoritativeAuthorityMarker | null = null;
+    let pendingAuthorityStartContext: PendingAuthoritativeAuthorityStartContext | null = null;
+    let preDispatchAuthorityAttemptStarted = false;
+    let preDispatchAuthorityAttemptCommitted = false;
     try {
       existingLocator = await loadActiveVaultSlot(this.secrets);
       if (!signInDispatchIsCurrent()) {
         cancelPreDispatchSignIn();
         return;
+      }
+      pendingAuthorityMarker = await this.readPendingAuthoritativeAuthorityMarker();
+      if (pendingAuthorityMarker && !existingLocator) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_CONFLICT');
       }
       const installationId = await loadOrCreateInstallationId(this.secrets, this.randomId);
       if (!signInDispatchIsCurrent()) {
@@ -5287,6 +7561,72 @@ export class ProductionMobileRuntime {
       if (!signInDispatchIsCurrent()) {
         cancelPreDispatchSignIn();
         return;
+      }
+      // Challenge is the last pre-login network boundary.  Only after it has
+      // succeeded may password authentication reserve a future vault slot and
+      // arm its write-ahead marker; a rejected/aborted challenge must not leave
+      // a new durable owner behind.
+      existingLocator = await loadActiveVaultSlot(this.secrets);
+      pendingAuthorityMarker = await this.readPendingAuthoritativeAuthorityMarker();
+      if (pendingAuthorityMarker && !existingLocator) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_CONFLICT');
+      }
+      candidateVaultSlot = existingLocator?.slot ?? existingLocator?.slots[0] ?? null;
+      if (candidateVaultSlot === null) {
+        // A first password login still needs a write-ahead slot before the
+        // server can accept a SESSION. Reserve the opaque future vault slot
+        // durably and carry it through the marker and later unlock; otherwise
+        // a process replacement could reopen a newly rotated credential with
+        // no slot-bound restart fence.
+        const baseLocator = existingLocator ?? {
+          version: 2 as const,
+          slot: null,
+          slots: [] as readonly string[],
+          offlineDeny: null,
+        };
+        let reservedLocator: ActiveVaultSlot | null = null;
+        for (let attempt = 0; attempt < 16 && reservedLocator === null; attempt += 1) {
+          const candidate = this.randomId();
+          try {
+            reservedLocator = reserveVaultSlot(baseLocator, candidate);
+            candidateVaultSlot = candidate;
+          } catch {
+            // Keep generation bounded; invalid/random collisions never reach
+            // the authentication network boundary.
+          }
+        }
+        if (!reservedLocator || candidateVaultSlot === null) {
+          throw new Error('ACTIVE_VAULT_SLOT_GENERATION_FAILED');
+        }
+        const reserved = reservedLocator;
+        await this.trackCredentialPublication(async () => {
+          await persistActiveVaultSlot(this.secrets, reserved);
+          const confirmed = await loadActiveVaultSlot(this.secrets);
+          if (!confirmed
+            || confirmed.slot !== null
+            || !confirmed.slots.includes(candidateVaultSlot!)) {
+            throw new Error('ACTIVE_VAULT_SLOT_COMMIT_FAILED');
+          }
+          existingLocator = confirmed;
+        });
+      }
+      if (pendingAuthorityMarker && !existingLocator!.slots.includes(pendingAuthorityMarker.vaultSlot)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_OWNER_CONFLICT');
+      }
+      // Password authentication is itself an authority transition.  Arm the
+      // same opaque V2 write-ahead receipt immediately before login so a
+      // process replacement cannot reopen the previous offline graph between
+      // SESSION publication and the first authoritative /me response.
+      if (pendingAuthorityMarker || candidateVaultSlot) {
+        preDispatchAuthorityAttemptStarted = true;
+        const startOwner = Object.freeze({});
+        const owner = await this.ensurePendingAuthorityBeforeNetwork(
+          null,
+          startOwner,
+        );
+        if (!owner) throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_COMMIT_FAILED');
+        pendingAuthorityStartContext = owner;
+        preDispatchAuthorityAttemptCommitted = true;
       }
       let resolvePendingSessionLogin!: (result: PendingSessionLoginResult | null) => void;
       let pendingSessionLoginSettled = false;
@@ -5508,6 +7848,28 @@ export class ProductionMobileRuntime {
         || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
         throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
       }
+      if (pendingAuthorityStartContext) {
+        const pendingAuthorityScope = await pendingAuthoritativeAuthorityScopeFrom({
+          vaultSlot: pendingAuthorityStartContext.owner.marker.vaultSlot,
+          principal: bootstrap.principal,
+          accountAccess: bootstrap.accountAccess,
+          accountAccessRevision: bootstrap.accountAccessRevision,
+          authorizationRevision: bootstrap.authorizationRevision,
+          facilities: bootstrap.facilities,
+          protocolSupport: bootstrap.protocolSupport,
+          killSwitches: bootstrap.killSwitches,
+          deliveryReadiness: bootstrap.deliveryReadiness,
+          offlineLeasePolicy: bootstrap.offlineLeasePolicy,
+        });
+        const adopted = await this.adoptPendingAuthoritativeAuthorityForScope(
+          pendingAuthorityScope,
+          pendingAuthorityStartContext,
+        );
+        pendingAuthorityStartContext = Object.freeze({
+          owner: adopted,
+          startOwner: pendingAuthorityStartContext.startOwner,
+        });
+      }
       // Fence the previous identity durably before creating any durable state
       // for the next one. A crash can therefore never leave B's signing
       // journal without A's offline deny barrier.
@@ -5663,6 +8025,13 @@ export class ProductionMobileRuntime {
       enrollmentChallenge?.challengeKey.destroy();
       this.clearPendingSigningEnrollmentIdentity(signInAttempt);
       if (!signInAttemptOwnsLifecycle()) return;
+      if (preDispatchAuthorityAttemptStarted && !preDispatchAuthorityAttemptCommitted) {
+        // A failed/ambiguous pre-arm is a recovery boundary.  Do not expose a
+        // normal SIGNED_OUT result that would invite an offline unlock while
+        // the old locator or a partially written marker is still unresolved.
+        this.publishPendingAuthorityRecovery();
+        return;
+      }
       if (loginCredentialCommitStarted && !identityTransitionStarted) {
         // A failed login publication has already crossed the server's
         // credential boundary. Do not restore the old in-memory authority;
@@ -5792,6 +8161,9 @@ export class ProductionMobileRuntime {
       attempt?: MobileOnlineAttempt | null;
       authorityRefreshEpoch?: number | null;
       activeVaultSlot?: ActiveVaultSlot | null;
+      preDispatchAuthorityFenceGeneration?: number;
+      pendingAuthorityStartContext?: PendingAuthoritativeAuthorityStartContext | null;
+      onPendingAuthorityMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void;
       onAuthoritativeContraction?: () => void;
     },
   ): Promise<AuthoritativeSessionLoadResult | null> {
@@ -5824,7 +8196,16 @@ export class ProductionMobileRuntime {
     if (!vault && activeVaultSlot === null) {
       activeVaultSlot = await loadActiveVaultSlot(this.secrets);
     }
-    const pendingAuthorityVaultSlot = vault?.vaultId
+    const pendingAuthorityOwner = transitionContext?.pendingAuthorityStartContext?.owner
+      ?? this.pendingAuthoritativeAuthorityOwner;
+    const pendingAuthorityMarkerVaultSlot = pendingAuthorityOwner
+      && (vault
+        ? this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner
+        : activeVaultSlot?.slots.includes(pendingAuthorityOwner.marker.vaultSlot))
+      ? pendingAuthorityOwner.marker.vaultSlot
+      : null;
+    const pendingAuthorityVaultSlot = pendingAuthorityMarkerVaultSlot
+      ?? vault?.vaultId
       ?? activeVaultSlot?.slot
       ?? activeVaultSlot?.slots[0]
       ?? null;
@@ -5888,8 +8269,13 @@ export class ProductionMobileRuntime {
     // candidate graph is installed below after full me/bootstrap coherence
     // and exact marker matching.
     let generationAfterMe = expectedGeneration;
+    const preDispatchAuthorityFenceAlreadyApplied = meRequiresAuthorityFence
+      && transitionContext?.preDispatchAuthorityFenceGeneration === expectedGeneration
+      && this.runtimeGeneration === expectedGeneration;
     if (meRequiresAuthorityFence) {
-      generationAfterMe = this.fenceWriteRuntime(false, true);
+      if (!preDispatchAuthorityFenceAlreadyApplied) {
+        generationAfterMe = this.fenceWriteRuntime(false, true);
+      }
       // Install the transition owner before publishing the first safe
       // identity snapshot.  A synchronous subscriber may lock, background,
       // or replace connectivity from that publish; the owner must retain the
@@ -5941,9 +8327,63 @@ export class ProductionMobileRuntime {
     // already-open vault: process death before bootstrap or its old-scope
     // quarantine must not leave that slot silently unlockable offline.
     if (pendingAuthorityScope
-      && (meRequiresAuthorityFence || (!vault && activeVaultSlot?.slots.length))) {
+      && (meRequiresAuthorityFence || (!vault && activeVaultSlot?.slots.length)
+        || transitionContext?.pendingAuthorityStartContext !== null
+        && transitionContext?.pendingAuthorityStartContext !== undefined)) {
       try {
-        pendingAuthorityMarker = await this.ensurePendingAuthoritativeAuthorityMarker(pendingAuthorityScope);
+        const pendingAuthorityStartContext = transitionContext?.pendingAuthorityStartContext
+          ?? (this.pendingAuthoritativeAuthorityOwner
+            && isPendingAuthoritativeAuthorityUnscopedMarker(this.pendingAuthoritativeAuthorityOwner.marker)
+            && this.pendingAuthoritativeAuthorityStartOwner
+          ? Object.freeze({
+              owner: this.pendingAuthoritativeAuthorityOwner,
+              startOwner: this.pendingAuthoritativeAuthorityStartOwner,
+            })
+            : null);
+        if (pendingAuthorityStartContext) {
+          const localOwner = this.pendingAuthoritativeAuthorityOwner;
+          if (localOwner !== pendingAuthorityStartContext.owner
+            || localOwner?.encoded !== pendingAuthorityStartContext.owner.encoded
+            || localOwner?.startOwner !== pendingAuthorityStartContext.startOwner) {
+            throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+          }
+          if (isPendingAuthoritativeAuthorityUnscopedMarker(pendingAuthorityStartContext.owner.marker)) {
+            pendingAuthorityMarker = await this.upgradePendingAuthoritativeAuthorityMarker(
+              pendingAuthorityScope,
+              pendingAuthorityStartContext.owner,
+              transitionContext?.onPendingAuthorityMutationCompleted,
+            );
+          } else {
+            const encoded = await this.trackCredentialPublication(
+              () => this.credentialSecretStore.get(
+                PENDING_AUTHORITATIVE_AUTHORITY_KEY,
+                'PROVISIONING_MARKER',
+              ),
+            );
+            if (encoded === null || encoded !== pendingAuthorityStartContext.owner.encoded) {
+              throw new Error('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+            }
+            const confirmed = parsePendingAuthoritativeAuthorityMarker(encoded ?? '');
+            if (!isPendingAuthoritativeAuthorityScopedMarker(confirmed)
+              || !pendingAuthoritativeAuthorityMarkerEquals(
+                confirmed,
+                pendingAuthorityStartContext.owner.marker,
+              )
+              || !pendingAuthoritativeAuthorityMarkerMatchesScope(confirmed, pendingAuthorityScope)) {
+              throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+            }
+            pendingAuthorityMarker = Object.freeze({
+              ...pendingAuthorityStartContext.owner,
+              marker: confirmed,
+              encoded,
+            });
+          }
+        } else {
+          pendingAuthorityMarker = await this.ensurePendingAuthoritativeAuthorityMarker(
+            pendingAuthorityScope,
+            transitionContext?.onPendingAuthorityMutationCompleted,
+          );
+        }
         const pendingOwner = this.authoritativeTransitionOwner;
         if (pendingOwner && pendingOwner.oldVault === vault) {
           pendingOwner.pendingAuthorityMarker = pendingAuthorityMarker;
@@ -6000,6 +8440,9 @@ export class ProductionMobileRuntime {
     // body.  This closes the revision-only mismatch window even when the
     // shared principal fields happen to collide.
     if (pendingAuthorityMarker) {
+      if (!isPendingAuthoritativeAuthorityScopedMarker(pendingAuthorityMarker.marker)) {
+        throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH');
+      }
       const bootstrapAuthorityScope = await pendingAuthoritativeAuthorityScopeFrom({
         vaultSlot: pendingAuthorityMarker.marker.vaultSlot,
         principal: bootstrap.principal,
@@ -6046,9 +8489,12 @@ export class ProductionMobileRuntime {
         queryScopeCleaner: transitionContext?.queryScopeCleaner,
         attempt: transitionContext?.attempt,
         authorityRefreshEpoch: transitionContext?.authorityRefreshEpoch,
+        alreadyFencedGeneration: generationAfterMe,
       })
       : authorityFenced
-        ? this.fenceAuthoritativeScopeContraction(bootstrap, false, false)
+        ? this.fenceAuthoritativeScopeContraction(bootstrap, false, false, {
+          alreadyFencedGeneration: generationAfterMe,
+        })
       : generationAfterMe;
     if (!authorityFenced) this.publishIdentity(bootstrap);
     // Any authoritative fence deliberately changes the generation before
@@ -6345,6 +8791,22 @@ export class ProductionMobileRuntime {
         });
         if (this.deviceLeaseManager.status(stagedScope, stagedAuthorization) !== 'VALID') {
           throw new Error('MOBILE_FACILITY_TARGET_AUTHORIZATION_UNAVAILABLE');
+        }
+        // The online fence clears biometric bindings together with the old
+        // signer. Rebind the exact target slot/scope before loading a signer,
+        // and keep the switch generation as the sole lifecycle guard.
+        this.biometricVault?.clearBinding();
+        await this.bindBiometricSlot({
+          slot: vault.vaultId,
+          scope: {
+            companyId: principal.companyId,
+            principalId: principal.principalId,
+          },
+          prompt: null,
+          isCurrent,
+        });
+        if (!isCurrent()) {
+          throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
         }
         if (!stagedSigner) {
           stagedSigner = await DeviceSigningKey.loadOrCreate({
@@ -6766,10 +9228,10 @@ export class ProductionMobileRuntime {
       throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
     }
     if (!this.evidencePlaintextCleanupConfirmed) throw new Error('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
-    if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
     if (this.snapshot.phase !== 'READY' || !this.vault || !this.bootstrap) {
       throw new Error('MOBILE_DELIVERY_UNAVAILABLE');
     }
+    if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
     const session = this.session;
     const vault = this.vault;
     const bootstrap = this.bootstrap;
@@ -6777,16 +9239,36 @@ export class ProductionMobileRuntime {
     if (!session || session.currentState() !== 'AUTHENTICATED') {
       throw new Error('SIGN_IN_REQUIRED');
     }
+    // A pending owner is a durable authority-refresh boundary.  Availability
+    // and session checks intentionally precede this generic marker contract
+    // so adoption/recovery phases keep their public DELIVERY_UNAVAILABLE
+    // result.  A forced refresh is still allowed to reach AccessSession: a
+    // typed 401 must notify the session subscriber and start the terminal
+    // security flight instead of being hidden behind this marker.
+    const pendingAuthorityOwner = this.pendingAuthoritativeAuthorityOwner;
+    if (pendingAuthorityOwner !== null && !forceRefresh) {
+      throw new Error('MOBILE_AUTHORITY_REFRESH_REQUIRED');
+    }
+    const phase = this.snapshot.phase;
     const assertCurrent = (): void => {
-      if (this.terminalSecurityTransitionInProgress
-        || this.isDeviceManagementSecurityBlocked()
-        || !this.isRuntimeGenerationCurrent(generation, vault, session)
+      if (this.terminalSecurityTransitionInProgress) {
+        throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      }
+      const pendingOwnerChanged = this.pendingAuthoritativeAuthorityOwner !== pendingAuthorityOwner;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)
         || this.bootstrap !== bootstrap
         || session.currentState() !== 'AUTHENTICATED'
-        || this.snapshot.phase !== 'READY') {
-        throw new Error(this.terminalSecurityTransitionInProgress
-          ? 'MOBILE_SECURITY_TRANSITION_IN_PROGRESS'
-          : 'MOBILE_RUNTIME_GENERATION_STALE');
+        || this.snapshot.phase !== phase
+        || (pendingAuthorityOwner === null && this.isDeviceManagementSecurityBlocked())
+        || (pendingAuthorityOwner === null && pendingOwnerChanged)) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+      // A forced refresh that started under a pending authority owner may
+      // never return a token, even when that exact owner remains unchanged or
+      // is cleared while AccessSession is settling.  The caller must retry
+      // from a fresh READY/null-owner boundary.
+      if (pendingAuthorityOwner !== null) {
+        throw new Error('MOBILE_AUTHORITY_REFRESH_REQUIRED');
       }
     };
     const accessToken = session.currentAccessToken();
@@ -6921,10 +9403,69 @@ export class ProductionMobileRuntime {
     let openedVaultCommitted = false;
     let selectedSlot: string | null = null;
     let signingAdoptionProofAttempted = false;
+    let unlockPendingAuthorityMutationSnapshot: Readonly<{
+      epoch: number;
+      inFlight: number;
+    }> | null = null;
+    const completedUnlockPendingAuthorityMutations: PendingAuthoritativeAuthorityMutationReceipt[] = [];
+    const refreshUnlockPendingAuthorityMutationSnapshot = (): void => {
+      unlockPendingAuthorityMutationSnapshot = pendingAuthoritativeAuthorityMutationSnapshot(
+        this.credentialStoreProcessScope,
+      );
+    };
+    const captureUnlockPendingAuthorityMutation = (
+      receipt: PendingAuthoritativeAuthorityMutationReceipt,
+    ): void => {
+      completedUnlockPendingAuthorityMutations.push(receipt);
+    };
+    const rebindUnlockPendingAuthorityMutationSnapshotAfterOwnMutation = (
+      baseline: Readonly<{ epoch: number; inFlight: number }>,
+    ): void => {
+      if (completedUnlockPendingAuthorityMutations.length === 0) return;
+      let expectedStartEpoch = baseline.epoch + 1;
+      let expectedEndEpoch = baseline.epoch;
+      const seenTickets = new Set<object>();
+      for (const receipt of completedUnlockPendingAuthorityMutations) {
+        // A receipt is accepted only when it is the exact contiguous mutation
+        // returned by this call chain.  A same-runtime unrelated mutation, a
+        // nested invocation, or an external writer must not be absorbed by a
+        // blind epoch rebase.
+        if (seenTickets.has(receipt.ticket)
+          || receipt.scope !== this.credentialStoreProcessScope
+          || receipt.writer !== this.pendingAuthoritativeAuthorityProcessOwner
+          || receipt.startEpoch !== expectedStartEpoch
+          || receipt.endEpoch !== receipt.startEpoch + 1
+          || receipt.startEpoch !== expectedEndEpoch + 1) {
+          completedUnlockPendingAuthorityMutations.length = 0;
+          return;
+        }
+        seenTickets.add(receipt.ticket);
+        expectedEndEpoch = receipt.endEpoch;
+        expectedStartEpoch = receipt.endEpoch + 1;
+      }
+      const current = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      if (current.epoch !== expectedEndEpoch || current.inFlight !== 0 || current.writer !== null) {
+        completedUnlockPendingAuthorityMutations.length = 0;
+        return;
+      }
+      unlockPendingAuthorityMutationSnapshot = Object.freeze({
+        epoch: expectedEndEpoch,
+        inFlight: 0,
+      });
+      completedUnlockPendingAuthorityMutations.length = 0;
+    };
+    const isUnlockPendingAuthorityMutationCurrent = (): boolean => {
+      if (!unlockPendingAuthorityMutationSnapshot) return false;
+      const current = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      const isCurrent = current.epoch === unlockPendingAuthorityMutationSnapshot.epoch
+        && current.inFlight === 0;
+      return isCurrent;
+    };
     const isUnlockRuntimeCurrent = (): boolean => generation === this.runtimeGeneration
       && !this.logoutFenced
       && this.foreground
-      && session === this.session;
+      && session === this.session
+      && isUnlockPendingAuthorityMutationCurrent();
     const assertUnlockCurrent = async (): Promise<void> => {
       if (isUnlockRuntimeCurrent() && (this.vault === null || this.vault === openedVault)) return;
       if (openedVault) {
@@ -6947,7 +9488,21 @@ export class ProductionMobileRuntime {
     };
     try {
       await this.retryPendingVaultClosure(exclusion);
+      // A marker-absent read is not a durable capability. Capture the process
+      // mutation state immediately before that read and keep it unchanged
+      // through the complete unlock. Any same-scope writer that starts after
+      // the read invalidates this flight before it can publish authority.
+      refreshUnlockPendingAuthorityMutationSnapshot();
       const pendingAuthorityMarker = await this.readPendingAuthoritativeAuthorityMarker();
+      // A marker created and fully verified by this runtime's cold-start
+      // authority attempt already carries the authoritative /me/bootstrap
+      // result.  Unlock still has to open, configure, clear and claim that
+      // exact candidate, but must not launch a second reconnect pipeline whose
+      // assigned-work API can publish over (or invalidate) the candidate.
+      let verifiedColdStartCandidate = pendingAuthorityMarker !== null
+        && !this.authorityBootstrapRefreshRequired
+        && this.pendingAuthoritativeAuthorityOwner?.origin === 'CREATED_THIS_RUNTIME'
+        && this.pendingAuthoritativeAuthorityOwner.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner;
       if (pendingAuthorityMarker && !this.snapshot.online) {
         throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
       }
@@ -6958,7 +9513,21 @@ export class ProductionMobileRuntime {
         throw new Error('MOBILE_UNLOCK_AUTHORITY_QUIESCENCE_TIMEOUT');
       }
       await assertUnlockCurrent();
-      generation = await this.refreshPendingAuthorityBeforeUnlock(generation, session);
+      const mutationBaselineBeforeRefresh = unlockPendingAuthorityMutationSnapshot!;
+      completedUnlockPendingAuthorityMutations.length = 0;
+      generation = await this.refreshPendingAuthorityBeforeUnlock(
+        generation,
+        session,
+        captureUnlockPendingAuthorityMutation,
+      );
+      // The refresh path may legitimately create/upgrade/clear its own
+      // pending-authority receipt. Rebind only when this exact call chain
+      // reports a contiguous ticket receipt and the process state still
+      // matches its completion epoch; an unrelated writer is never rebased
+      // away.
+      rebindUnlockPendingAuthorityMutationSnapshotAfterOwnMutation(
+        mutationBaselineBeforeRefresh,
+      );
       if (this.unlockFlight?.promise === exclusion) {
         // An authoritative refresh can advance the runtime while this unlock
         // remains the owner. Rebind the public flight token to that current
@@ -7179,6 +9748,22 @@ export class ProductionMobileRuntime {
         await assertUnlockCurrent();
       }
       await assertUnlockCurrent();
+      // A startup marker proves the network candidate, but a vault with no
+      // durable bootstrap baseline has no committed graph to continue from.
+      // Keep that first unlock on the normal online reconciliation path so a
+      // same-session 401 (or an authority change during final hydration) can
+      // fence the opener before it publishes the candidate. Existing cached
+      // graphs retain the verified-candidate sink continuation below.
+      if (verifiedColdStartCandidate) {
+        const cachedCandidate = await loadBootstrapCache({
+          database: vault.database,
+          companyId: vault.scope.companyId,
+          principalId: vault.scope.principalId,
+          wallNow: this.wallNow,
+        });
+        await assertUnlockCurrent();
+        verifiedColdStartCandidate = cachedCandidate !== null;
+      }
       let resolvedBootstrap = this.bootstrap;
       if (!this.bootstrap) {
         const cached = await loadBootstrapCache({
@@ -7187,12 +9772,12 @@ export class ProductionMobileRuntime {
           principalId: vault.scope.principalId,
           wallNow: this.wallNow,
         });
-        await assertUnlockCurrent();
+        if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
         if (!cached) {
           slot = activateVaultSlot(slot, selectedSlot);
           await persistActiveVaultSlot(this.secrets, slot);
           if (slot.slot !== vault.vaultId) throw new Error('MOBILE_VAULT_SLOT_ACTIVATION_FAILED');
-          await assertUnlockCurrent();
+          if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
           this.vault = vault;
           openedVault = null;
           this.publish({ phase: 'OFFLINE_NO_CACHE', errorCode: 'OFFLINE_NO_CACHE' });
@@ -7257,54 +9842,63 @@ export class ProductionMobileRuntime {
         await assertUnlockCurrent();
         this.passwordSessionMayClearOfflineDeny = false;
       }
-      const disabledAuthority = resolvedBootstrap?.killSwitches.mobileAccessDisabled === true;
-      if (resolvedBootstrap && !disabledAuthority) {
-        await this.clearPendingAuthoritativeAuthorityMarker(
-          resolvedBootstrap,
-          vault,
-          this.pendingAuthoritativeAuthorityOwner,
-        );
-        await assertUnlockCurrent();
-      }
+      let disabledAuthority = resolvedBootstrap?.killSwitches.mobileAccessDisabled === true;
       this.vault = vault;
       openedVaultCommitted = true;
       this.bootstrap = resolvedBootstrap;
       if (resolvedBootstrap) this.publishIdentity(resolvedBootstrap);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-      }
+      if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
       if (disabledAuthority) {
         await this.configureUnlockedRuntime(generation, isUnlockRuntimeCurrent);
         if (!isUnlockRuntimeCurrent()) {
           throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
         }
         if (this.snapshot.phase === 'ACCESS_DISABLED') {
-          if (resolvedBootstrap) {
-            await this.clearPendingAuthoritativeAuthorityMarker(
-              resolvedBootstrap,
-              vault,
-              this.pendingAuthoritativeAuthorityOwner,
-            );
-            await assertUnlockCurrent();
-          }
           openedVault = null;
           return vault;
         }
       }
       const facilitySelected = await this.resolveActiveFacility(generation, isUnlockRuntimeCurrent);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-      }
+      if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
       if (!facilitySelected) {
         this.biometricVault?.clearPasswordFallback();
         openedVault = null;
         return vault;
       }
-      await this.configureUnlockedRuntime(generation, isUnlockRuntimeCurrent);
+      // An online unlock carrying a pending authority marker is only the
+      // opener for the shared authority attempt.  Do not expose authorization,
+      // signer, sync, or a privileged peer before executeOnline has completed
+      // the exact marker clear/claim boundary.  The online path will configure
+      // this already-open vault once its authoritative response is durable.
+      const deferOnlineAuthorityConfigure = this.snapshot.online
+        && !disabledAuthority
+        && this.pendingAuthoritativeAuthorityOwner !== null
+        && !verifiedColdStartCandidate;
+      let verifiedColdStartCandidateStaged = !verifiedColdStartCandidate;
+      let verifiedColdStartCandidateSinks: AuthoritativeOnlineSinkResult | null = null;
+      if (!deferOnlineAuthorityConfigure) {
+        const configured = await this.configureUnlockedRuntime(
+          generation,
+          isUnlockRuntimeCurrent,
+        );
+        if (verifiedColdStartCandidate) {
+          verifiedColdStartCandidateStaged = configured;
+          if (!configured) {
+            // A verified candidate may clear its marker only after its lease,
+            // signer, and private sync graph have been staged successfully.
+            // Keep the durable marker in place on any bounded staging miss.
+            // Re-check the unlock fence before mapping a stale continuation
+            // to a staging failure; lifecycle invalidation is the stronger
+            // public outcome and must close the late continuation.
+            await assertUnlockCurrent();
+            throw new Error('MOBILE_AUTHORITY_STAGING_FAILED');
+          }
+          await assertUnlockCurrent();
+        }
+      }
       if (!isUnlockRuntimeCurrent()) {
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
-      const authorityRefreshAtUnlock = this.authorityRefreshRequired;
       // A revoked mobile-access graph is terminal.  configureUnlockedRuntime
       // has already quarantined the old cache and published ACCESS_DISABLED;
       // starting a second online pass here can rotate the same lease IDs and
@@ -7314,21 +9908,286 @@ export class ProductionMobileRuntime {
         openedVault = null;
         return vault;
       }
-      if (this.snapshot.online) {
-        await this.resumeOnline();
-        if (this.unlockFlight?.promise === exclusion
-          && authorityRefreshAtUnlock !== null
+      if (verifiedColdStartCandidate) {
+        let sinkFailureCode = 'MOBILE_AUTHORITY_SINKS_INCOMPLETE';
+        try {
+          verifiedColdStartCandidateSinks = await this.completeAuthoritativeOnlineSinks({
+            vault,
+            isCurrent: isUnlockRuntimeCurrent,
+            options: {
+              allowPendingAuthorityInstall: true,
+              suppressPublications: true,
+            },
+          });
+          if (!verifiedColdStartCandidateSinks?.completed
+            || !verifiedColdStartCandidateSinks.hydrated
+            || verifiedColdStartCandidateSinks.projectionState !== 'CURRENT') {
+            sinkFailureCode = 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE';
+          }
+        } catch (error) {
+          const code = errorCode(error);
+          sinkFailureCode = code.startsWith('MOBILE_')
+            ? code
+            : 'MOBILE_AUTHORITY_SINKS_INCOMPLETE';
+        }
+        // A missing assigned-work API or an incomplete private sink must never
+        // be converted into a fabricated CURRENT projection. Preserve the
+        // marker, fence every staged capability, and leave a safe non-write
+        // snapshot so a later explicit recovery can retry the candidate.
+        if (!verifiedColdStartCandidateSinks?.completed
+          || !verifiedColdStartCandidateSinks.hydrated
+          || verifiedColdStartCandidateSinks.projectionState !== 'CURRENT') {
+          if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
+          if (this.vault === vault) {
+            generation = this.fenceWriteRuntime(false);
+            this.vault = null;
+            this.pendingVaultLock = vault;
+            try {
+              await this.closeVaultSession(vault);
+              if (this.pendingVaultLock === vault) this.pendingVaultLock = null;
+            } catch {
+              this.pendingVaultLock = vault;
+            }
+            this.publish({
+              ...INITIAL_SNAPSHOT,
+              phase: 'LOCKED',
+              online: true,
+              errorCode: sinkFailureCode,
+              writeAuthority: 'FROZEN',
+              leaseState: 'NO_LEASE',
+            });
+          }
+          openedVault = null;
+          return vault;
+        }
+      }
+      if (this.snapshot.online && !verifiedColdStartCandidate) {
+        const authorityRefreshAtUnlock = this.authorityRefreshRequired;
+        const pendingAuthorityAtUnlock = pendingAuthorityMarker !== null
+          && (this.authorityBootstrapRefreshRequired || verifiedColdStartCandidate);
+        const mutationBaselineBeforeOnlineResume = unlockPendingAuthorityMutationSnapshot!;
+        // The online continuation is still owned by this unlock.  Capture its
+        // exact boundary before starting the await; a later generation or
+        // process-mutation snapshot is not evidence that this continuation may
+        // safely rebind itself after a foreign flight has settled.
+        const handoffToken = Object.freeze({});
+        const handoffUnlockFlight = this.unlockFlight;
+        const handoffFromGeneration = generation;
+        const handoffStartupLifecycleGeneration = this.startupLifecycleGeneration;
+        const handoffConnectivityEpoch = this.onlineConnectivityEpoch;
+        let handoffAttempt: MobileOnlineAttempt | null = null;
+        if (!handoffUnlockFlight
+          || handoffUnlockFlight.promise !== exclusion
+          || !mutationBaselineBeforeOnlineResume) {
+          await assertUnlockCurrent();
+          throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        }
+        completedUnlockPendingAuthorityMutations.length = 0;
+        const handoffReceipt = await this.resumeOnlineForUnlock({
+          token: handoffToken,
+          exclusion,
+          unlockFlight: handoffUnlockFlight,
+          fromGeneration: handoffFromGeneration,
+          vault,
+          session: session!,
+          mutationBaseline: mutationBaselineBeforeOnlineResume,
+          startupLifecycleGeneration: handoffStartupLifecycleGeneration,
+          connectivityEpoch: handoffConnectivityEpoch,
+          onMutationCompleted: captureUnlockPendingAuthorityMutation,
+          onAttemptCreated: (attempt) => { handoffAttempt = attempt; },
+        });
+        // A missing local signing key is a bounded unlock failure from this
+        // exact attempt, not a permission to rebind the unlock to the newer
+        // runtime generation. Preserve the established public error while
+        // letting the normal unlock catch path close the opened vault.
+        const attemptedHandoff = handoffAttempt as MobileOnlineAttempt | null;
+        const ownSigningFailure = handoffReceipt === null
+          && attemptedHandoff !== null
+          && this.onlineFlight === null
+          && this.onlineAttempt === null
+          && this.snapshot.onlineAttemptId === attemptedHandoff.id
+          && this.snapshot.onlineSyncState === 'FAILED'
+          && this.snapshot.errorCode === 'SIGNING_KEY_MISSING'
           && this.vault === vault
           && this.session === session
+          && this.unlockFlight === handoffUnlockFlight
+          && this.unlockFlight.promise === exclusion
+          && this.foreground
+          && this.snapshot.online
           && !this.logoutFenced
-          && !['STALE_AUTHORIZATION', 'ERROR', 'REAUTHENTICATION_REQUIRED'].includes(this.snapshot.phase)) {
+          && this.startupLifecycleGeneration === handoffStartupLifecycleGeneration
+          && this.onlineConnectivityEpoch === handoffConnectivityEpoch
+          && this.onlineLifecycleGeneration === null
+          && !this.onlineReplacementRequested;
+        if (ownSigningFailure) throw new Error('SIGNING_KEY_MISSING');
+        rebindUnlockPendingAuthorityMutationSnapshotAfterOwnMutation(
+          mutationBaselineBeforeOnlineResume,
+        );
+        // Validate the complete process-scope receipt chain, including the
+        // final peer claim left by a successful FULL publication.  A matching
+        // epoch alone would allow an unrelated same-runtime writer to launder
+        // a stale unlock continuation into the current generation.
+        let mutationReceiptChainIsExact = handoffReceipt !== null;
+        let expectedMutationEpoch = handoffReceipt?.mutationBaseline.epoch ?? -1;
+        const seenMutationTickets = new Set<object>();
+        for (const receipt of handoffReceipt?.mutationReceipts ?? []) {
+          if (seenMutationTickets.has(receipt.ticket)
+            || receipt.scope !== this.credentialStoreProcessScope
+            || receipt.writer !== this.pendingAuthoritativeAuthorityProcessOwner
+            || receipt.startEpoch !== expectedMutationEpoch + 1
+            || receipt.endEpoch !== receipt.startEpoch + 1) {
+            mutationReceiptChainIsExact = false;
+            break;
+          }
+          seenMutationTickets.add(receipt.ticket);
+          expectedMutationEpoch = receipt.endEpoch;
+        }
+        const mutationStateAfterOnlineResume = pendingAuthoritativeAuthorityMutationState(
+          this.credentialStoreProcessScope,
+        );
+        const expectedPeerClaim = this.pendingAuthoritativeAuthorityMutationPeerRegistered
+          ? mutationStateAfterOnlineResume.peer?.owner === this.pendingAuthoritativeAuthorityProcessOwner
+            && mutationStateAfterOnlineResume.peer.token
+              === this.pendingAuthoritativeAuthorityMutationPeerToken
+            && mutationStateAfterOnlineResume.peer.fence
+              === this.pendingAuthoritativeAuthorityMutationPeerFence
+            && mutationStateAfterOnlineResume.peer.vaultSlot === vault.vaultId
+            && mutationStateAfterOnlineResume.peer.vaultHandle === vault
+          : mutationStateAfterOnlineResume.peer === null;
+        mutationReceiptChainIsExact = mutationReceiptChainIsExact
+          && mutationStateAfterOnlineResume.epoch === expectedMutationEpoch
+          && mutationStateAfterOnlineResume.inFlight === 0
+          && mutationStateAfterOnlineResume.writer === null
+          && mutationStateAfterOnlineResume.logoutFence === null
+          && expectedPeerClaim;
+        const handoffIsCurrent = handoffReceipt !== null
+          && mutationReceiptChainIsExact
+          && handoffReceipt.token === handoffToken
+          && handoffReceipt.exclusion === exclusion
+          && handoffReceipt.unlockFlight === handoffUnlockFlight
+          && handoffReceipt.attempt !== null
+          && handoffReceipt.attempt.connectivityEpoch === handoffConnectivityEpoch
+          && handoffReceipt.fromGeneration === handoffFromGeneration
+          && handoffReceipt.fencedGeneration === handoffFromGeneration + 1
+          && handoffReceipt.finalGeneration === this.runtimeGeneration
+          && handoffReceipt.vault === vault
+          && handoffReceipt.session === session
+          && this.vault === vault
+          && this.session === session
+          && this.unlockFlight === handoffUnlockFlight
+          && this.unlockFlight.promise === exclusion
+          && this.foreground
+          && this.snapshot.online
+          && !this.logoutFenced
+          && this.startupLifecycleGeneration === handoffStartupLifecycleGeneration
+          && this.onlineConnectivityEpoch === handoffConnectivityEpoch
+          && this.onlineFlight === null
+          && this.onlineAttempt === null
+          && this.onlineLifecycleGeneration === null
+          && !this.onlineReplacementRequested
+          && this.snapshot.onlineAttemptId === handoffReceipt.attempt.id
+          && (handoffReceipt.outcome === 'COMPLETE'
+            ? this.snapshot.onlineSyncState === 'COMPLETE'
+            : this.snapshot.writeAuthority === 'FROZEN'
+              && this.snapshot.errorCode === 'MOBILE_ACCESS_DISABLED');
+        const currentUnlockFlight = this.unlockFlight;
+        if (!handoffIsCurrent
+          || currentUnlockFlight === null
+          || currentUnlockFlight !== handoffUnlockFlight) {
+          await assertUnlockCurrent();
+          throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        }
+        generation = handoffReceipt.finalGeneration;
+        currentUnlockFlight.generation = generation;
+        currentUnlockFlight.scopeKey = this.unlockScopeKey();
+        // The online resume may replace the bootstrap graph while the vault
+        // opener is still holding its pre-resume reference.  Rebind the
+        // candidate and terminal kill-switch decision before validating or
+        // clearing the durable pending-authority marker; comparing the new
+        // marker to the retired graph would reject a valid READ_ONLY result,
+        // while retaining a disabled graph as a candidate could revive FULL.
+        if (this.bootstrap) {
+          resolvedBootstrap = this.bootstrap;
+          disabledAuthority = resolvedBootstrap.killSwitches.mobileAccessDisabled === true;
+        }
+        if (this.unlockFlight?.promise === exclusion
+          && (authorityRefreshAtUnlock !== null || pendingAuthorityAtUnlock)
+          && this.vault === vault
+          && this.session === session
+          && this.foreground
+          && this.snapshot.online
+          && !this.logoutFenced
+          // ACCESS_DISABLED is the authoritative terminal result of the
+          // refresh. Rebind this unlock's generation to that result so the
+          // stale-generation cleanup path cannot overwrite it.
+          && !['STALE_AUTHORIZATION', 'ERROR', 'REAUTHENTICATION_REQUIRED']
+            .includes(this.snapshot.phase)
+          && isUnlockPendingAuthorityMutationCurrent()) {
           generation = this.runtimeGeneration;
           this.unlockFlight.generation = generation;
           this.unlockFlight.scopeKey = this.unlockScopeKey();
         }
-      } else await this.hydrateWork(false, false, isUnlockRuntimeCurrent);
-      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) {
-        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      } else if (!this.snapshot.online) {
+        await this.hydrateWork(false, false, isUnlockRuntimeCurrent);
+      }
+      if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
+      // The pending marker is a process-death fence for the entire online
+      // authority chain.  Keep it durable through vault activation,
+      // configure/lease work, and any reconnect pipeline; clearing it before
+      // those sinks are complete would let a replacement process reopen a
+      // rotated credential against a partially installed graph.
+      if (resolvedBootstrap
+        && !disabledAuthority
+        && this.pendingAuthoritativeAuthorityOwner !== null) {
+        const mutationBaselineBeforeClear = unlockPendingAuthorityMutationSnapshot!;
+        completedUnlockPendingAuthorityMutations.length = 0;
+        await this.clearPendingAuthoritativeAuthorityMarker(
+          resolvedBootstrap,
+          vault,
+          this.pendingAuthoritativeAuthorityOwner,
+          captureUnlockPendingAuthorityMutation,
+        );
+        rebindUnlockPendingAuthorityMutationSnapshotAfterOwnMutation(
+          mutationBaselineBeforeClear,
+        );
+        if (!isUnlockRuntimeCurrent()) await assertUnlockCurrent();
+        if (this.pendingAuthoritativeAuthorityOwner === null) {
+          this.authorityBootstrapRefreshRequired = false;
+        }
+      }
+      if (verifiedColdStartCandidate
+        && this.snapshot.online
+        && resolvedBootstrap?.accountAccess.mode === 'FULL'
+        && verifiedColdStartCandidateStaged
+        && verifiedColdStartCandidateSinks?.completed
+        && verifiedColdStartCandidateSinks.projectionState === 'CURRENT'
+        && verifiedColdStartCandidateSinks.hydrated) {
+        if (!this.publishCommittedAuthorityIfCurrent(generation, isUnlockRuntimeCurrent, false)) {
+          await assertUnlockCurrent();
+        }
+        const finalView = verifiedColdStartCandidateSinks.hydrated;
+        this.publish({
+          phase: 'READY',
+          online: true,
+          workItems: finalView.workItems,
+          selectedWorkLocalId: finalView.selectedWorkLocalId,
+          workSelectionRevision: finalView.workSelectionRevision,
+          cachedWork: finalView.cachedWork,
+          draft: finalView.draft,
+          draftOrigin: finalView.draftOrigin,
+          terminalWorkReceipt: finalView.terminalWorkReceipt,
+          lastSuccessfulSync: verifiedColdStartCandidateSinks.completedAt,
+          writeAuthority: 'FULL',
+          leaseState: 'VALID',
+          leaseExpiresAt: this.authorization?.lease.expiresAt ?? null,
+          assignedProjectionState: 'CURRENT',
+          errorCode: null,
+        }, { allowLoadedTerminalWorkReceipt: true });
+        if (!isUnlockRuntimeCurrent()) {
+          openedVault = null;
+          return vault;
+        }
+        this.scheduleSyncProgress();
       }
       this.biometricVault?.clearPasswordFallback();
       openedVault = null;
@@ -7365,8 +10224,14 @@ export class ProductionMobileRuntime {
   private async refreshPendingAuthorityBeforeUnlock(
     generation: number,
     session: MemoryAccessSession | null,
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
   ): Promise<number> {
     let currentGeneration = generation;
+    // A locked runtime with an outstanding bootstrap-refresh marker must load
+    // the exact authoritative graph inside this unlock's receipt chain. A
+    // plain authority-refresh event remains owned by the normal online resume
+    // below; routing both signals through this helper would dispatch /me
+    // twice and break the single-flight refresh contract.
     if (!this.authorityBootstrapRefreshRequired) return currentGeneration;
     if (!session || session !== this.session || session.currentState() !== 'AUTHENTICATED') {
       throw new Error('SIGN_IN_REQUIRED');
@@ -7376,6 +10241,10 @@ export class ProductionMobileRuntime {
       const authoritativeSession = await this.loadAuthoritativeSession(
         currentGeneration,
         () => this.foreground && this.isRuntimeGenerationCurrent(currentGeneration, null, session),
+        undefined,
+        onMutationCompleted
+          ? { onPendingAuthorityMutationCompleted: onMutationCompleted }
+          : undefined,
       );
       if (authoritativeSession) {
         currentGeneration = authoritativeSession.generation;
@@ -7490,18 +10359,45 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
+    const pendingAuthorityInstall = this.pendingAuthoritativeAuthorityOwner !== null;
+    // A vault-bearing continuation is valid only in the exact process
+    // mutation epoch in which it captured its authority.  In particular, a
+    // different runtime may commit a pending marker while an authorization
+    // read is suspended; that writer must make this graph stale before it can
+    // expose FULL/READY again.
+    const mutationSnapshot = pendingAuthoritativeAuthorityMutationSnapshot(
+      this.credentialStoreProcessScope,
+    );
+    const isMutationCurrent = (): boolean => {
+      const state = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      return state.epoch === mutationSnapshot.epoch
+        && state.inFlight === mutationSnapshot.inFlight
+        && state.writer === null;
+    };
+    const fenceMutationRace = (): void => {
+      if (isMutationCurrent()) return;
+      this.fenceWriteRuntime(false);
+      this.publishPendingAuthorityRecovery();
+    };
     const isCurrent = () => this.foreground
       && (!this.isTerminalSecurityTransitionActive() || allowAuthoritativeTransition)
       && this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+      && isMutationCurrent()
       && (lifecycleGuard ? lifecycleGuard() : true);
-    if (!isCurrent()) return false;
+    if (!isCurrent()) {
+      fenceMutationRace();
+      return false;
+    }
     const principal = bootstrap.principal;
     if (this.vault.scope.companyId !== principal.companyId || this.vault.scope.principalId !== principal.principalId) {
       throw new Error('VAULT_SCOPE_MISMATCH');
     }
     if (bootstrap.killSwitches.mobileAccessDisabled) {
       await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, 'MOBILE_ACCESS_DISABLED');
-      if (!isCurrent()) return false;
+      if (!isCurrent()) {
+        fenceMutationRace();
+        return false;
+      }
       this.publish({
         phase: 'ACCESS_DISABLED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', leaseExpiresAt: null,
         errorCode: 'MOBILE_ACCESS_DISABLED',
@@ -7509,6 +10405,10 @@ export class ProductionMobileRuntime {
       return false;
     }
     if (bootstrap.accountAccess.mode !== 'FULL') {
+      if (!this.registerPendingAuthoritativeAuthorityMutationPeer(mutationSnapshot)) {
+        this.fencePendingAuthoritativeAuthorityMutationPeer();
+        return false;
+      }
       this.authorization = null;
       this.syncEngine = null;
       this.signer?.destroy();
@@ -7527,6 +10427,10 @@ export class ProductionMobileRuntime {
     const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id
       && principal.assignedFacilityIds.includes(entry.id));
     if (!facility) {
+      if (!this.registerPendingAuthoritativeAuthorityMutationPeer(mutationSnapshot)) {
+        this.fencePendingAuthoritativeAuthorityMutationPeer();
+        return false;
+      }
       this.clearDraftOrigins();
       this.authorization = null;
       this.syncEngine = null;
@@ -7555,12 +10459,18 @@ export class ProductionMobileRuntime {
         stagedAuthorization = null;
       }
     }
-    if (!isCurrent()) return false;
+    if (!isCurrent()) {
+      fenceMutationRace();
+      return false;
+    }
     if (authorizationLoadAttempted) {
       // Keep the awaited lease local until the exact foreground/lifecycle
       // owner is still current. Generation alone does not fence an online
       // flight across a background transition.
-      if (!isCurrent()) return false;
+      if (!isCurrent()) {
+        fenceMutationRace();
+        return false;
+      }
       this.authorization = stagedAuthorization;
     }
     if (!this.authorization) {
@@ -7571,7 +10481,8 @@ export class ProductionMobileRuntime {
       return false;
     }
     this.loginDeviceId ??= this.authorization.deviceId;
-    if (!this.activateDeviceLeaseLifecycle(expectedGeneration, allowAuthoritativeTransition)) {
+    if (!pendingAuthorityInstall
+      && !this.activateDeviceLeaseLifecycle(expectedGeneration, allowAuthoritativeTransition)) {
       if (isCurrent()) {
         this.publish({ writeAuthority: 'FROZEN' });
       }
@@ -7598,11 +10509,33 @@ export class ProductionMobileRuntime {
         return false;
       }
     }
-    if (!isCurrent()) return false;
+    if (!isCurrent()) {
+      fenceMutationRace();
+      return false;
+    }
+    if (pendingAuthorityInstall) {
+      // The marker is the process-death fence for this exact graph. Keep the
+      // signer, lease and sync engine private for the remaining authoritative
+      // pipeline, but never expose a privileged snapshot or peer claim until
+      // the final exact-null marker receipt is consumed.
+      this.authorityBootstrapRefreshRequired = true;
+      this.publish({
+        writeAuthority: 'VERIFYING',
+        leaseState: 'NO_LEASE',
+        leaseExpiresAt: null,
+        errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED',
+      });
+      return true;
+    }
+    if (!this.registerPendingAuthoritativeAuthorityMutationPeer(mutationSnapshot)) {
+      this.fencePendingAuthoritativeAuthorityMutationPeer();
+      return false;
+    }
     if (this.authorityRefreshRequired) {
       this.publish({ writeAuthority: 'VERIFYING', errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED' });
       return true;
     }
+    if (!isCurrent()) return false;
     this.publish({
       writeAuthority: 'FULL',
       leaseState: 'VALID',
@@ -7922,18 +10855,116 @@ export class ProductionMobileRuntime {
         }
         this.onlineReplacementRequested = false;
       }
-      if (!retryDeferredAuthorityRefresh) return;
-      const pending = this.authorityRefreshRequired;
-      const attempt = this.authorityRefreshAttempt;
-      if (pending && (!attempt
-        || pending.epoch !== attempt.epoch
-        || attempt.runtimeGeneration !== this.runtimeGeneration)) {
-        await this.resumeOnline();
-      }
+      // A public authority fence invalidates the old attempt synchronously,
+      // but it must not turn a caller that merely joined that old flight into
+      // an implicit second network pass.  A replacement is queued explicitly
+      // by resumeOnline() after the fence (or by a subsequent connectivity
+      // notification), preserving reconnect coalescing while keeping late A
+      // continuations permanently stale.
     });
   }
 
-  resumeOnline(): Promise<void> {
+  /**
+   * Starts an online flight only for the unlock that captured this exact
+   * handoff boundary.  Joining an existing flight, a queued replacement, or
+   * another owner is intentionally not a valid handoff: the unlock must fail
+   * closed rather than rebind to a foreign generation after the await.
+   */
+  private resumeOnlineForUnlock(input: {
+    token: object;
+    exclusion: Promise<unknown>;
+    unlockFlight: object;
+    fromGeneration: number;
+    vault: PrincipalVaultSession;
+    session: MemoryAccessSession;
+    mutationBaseline: Readonly<{ epoch: number; inFlight: number }>;
+    startupLifecycleGeneration: number;
+    connectivityEpoch: number;
+    onMutationCompleted: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void;
+    onAttemptCreated?: (attempt: MobileOnlineAttempt) => void;
+  }): Promise<UnlockOnlineHandoffReceipt | null> {
+    const mutationState = pendingAuthoritativeAuthorityMutationState(
+      this.credentialStoreProcessScope,
+    );
+    if (this.onlineFlight !== null
+      || this.onlineAttempt !== null
+      || this.onlineReplacementRequested
+      || (this.authoritativeTransitionOwner !== null
+        && !this.authoritativeTransitionOwner.completed)
+      || this.facilitySwitchFlight !== null
+      || this.syncProgressFlight !== null
+      || this.runtimeGeneration !== input.fromGeneration
+      || this.vault !== input.vault
+      || this.session !== input.session
+      || this.unlockFlight !== input.unlockFlight
+      || this.unlockFlight?.promise !== input.exclusion
+      || !this.foreground
+      || !this.snapshot.online
+      || this.logoutFenced
+      || this.startupLifecycleGeneration !== input.startupLifecycleGeneration
+      || this.onlineConnectivityEpoch !== input.connectivityEpoch
+      || mutationState.epoch !== input.mutationBaseline.epoch
+      || mutationState.inFlight !== input.mutationBaseline.inFlight
+      || mutationState.writer !== null
+      || mutationState.logoutFence !== null) {
+      return Promise.resolve(null);
+    }
+    const handoff: UnlockOnlineHandoffContext = {
+      token: input.token,
+      exclusion: input.exclusion,
+      unlockFlight: input.unlockFlight,
+      fromGeneration: input.fromGeneration,
+      vault: input.vault,
+      session: input.session,
+      mutationBaseline: input.mutationBaseline,
+      startupLifecycleGeneration: input.startupLifecycleGeneration,
+      connectivityEpoch: input.connectivityEpoch,
+      attempt: null,
+      fencedGeneration: null,
+      lastOwnedGeneration: null,
+      finalGeneration: null,
+      outcome: null,
+      invalid: false,
+      mutationReceipts: [],
+    };
+    const captureMutation = (receipt: PendingAuthoritativeAuthorityMutationReceipt): void => {
+      handoff.mutationReceipts.push(receipt);
+      input.onMutationCompleted(receipt);
+    };
+    const active = this.resumeOnline(captureMutation, handoff);
+    if (handoff.attempt) input.onAttemptCreated?.(handoff.attempt);
+    return active.then(
+      () => {
+        if (handoff.invalid
+          || !handoff.attempt
+          || handoff.fencedGeneration === null
+          || handoff.finalGeneration === null
+          || handoff.outcome === null) return null;
+        return Object.freeze({
+          token: handoff.token,
+          exclusion: handoff.exclusion,
+          unlockFlight: handoff.unlockFlight,
+          attempt: handoff.attempt,
+          fromGeneration: handoff.fromGeneration,
+          fencedGeneration: handoff.fencedGeneration,
+          finalGeneration: handoff.finalGeneration,
+          vault: handoff.vault,
+          session: handoff.session,
+          mutationBaseline: handoff.mutationBaseline,
+          mutationReceipts: Object.freeze([...handoff.mutationReceipts]),
+          startupLifecycleGeneration: handoff.startupLifecycleGeneration,
+          connectivityEpoch: handoff.connectivityEpoch,
+          outcome: handoff.outcome,
+        });
+      },
+      () => null,
+    );
+  }
+
+  resumeOnline(
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
+    unlockHandoff?: UnlockOnlineHandoffContext,
+  ): Promise<void> {
     if (this.isTerminalSecurityTransitionActive()) {
       return this.terminalRefreshFlight ?? Promise.resolve();
     }
@@ -7953,6 +10984,13 @@ export class ProductionMobileRuntime {
     }
     if (this.onlineFlight) {
       const active = this.onlineFlight;
+      if (this.authorityRefreshRequired
+        && this.snapshot.onlineSyncState === 'CANCELLED_STALE') {
+        // An explicit resume after a synchronous authority fence requests one
+        // replacement attempt. Calls that only joined A remain observers of
+        // A and cannot accidentally relaunch a late refresh.
+        this.onlineReplacementRequested = true;
+      }
       return this.settlePublicOnlineFlight(active, true);
     }
     if (this.syncProgressFlight) {
@@ -7975,11 +11013,20 @@ export class ProductionMobileRuntime {
     // continuation that was cancelled by the previous connectivity epoch.
     this.onlineReplacementRequested = false;
     const attempt = this.beginOnlineAttempt();
+    if (unlockHandoff) {
+      if (unlockHandoff.attempt !== null) unlockHandoff.invalid = true;
+      unlockHandoff.attempt = attempt;
+    }
     // Publish the epoch before executeOnline can synchronously reach an
     // AccessSession refresh callback. This makes the callback's lifecycle
     // guard authoritative even during the first microtask of the flight.
     this.onlineLifecycleGeneration = lifecycleGeneration;
-    const active = this.executeOnline(lifecycleGeneration, attempt).finally(() => {
+    const active = this.executeOnline(
+      lifecycleGeneration,
+      attempt,
+      onMutationCompleted,
+      unlockHandoff,
+    ).finally(() => {
       let scheduleProgress = false;
       if (this.onlineFlight === active) {
         this.onlineFlight = null;
@@ -8010,8 +11057,33 @@ export class ProductionMobileRuntime {
     if (this.logoutFenced || this.isTerminalSecurityTransitionActive() || !this.session) return;
     const epoch = ++this.authorityRefreshEpoch;
     this.authorityRefreshRequired = Object.freeze({ epoch, eventType });
-    this.fenceWriteRuntime();
-    this.publish({ writeAuthority: 'VERIFYING', errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED' });
+    const activeAttempt = this.onlineAttempt;
+    const cancelActiveAttempt = activeAttempt !== null
+      && this.snapshot.onlineSyncState === 'RUNNING';
+    const retainedProjection = cancelActiveAttempt
+      ? this.activeFacilityRetainedProjectionState()
+      : undefined;
+    // Invalidate the online identity and expose its CANCELLED_STALE state in
+    // one synchronous publication. The old flight may still settle, but it
+    // can no longer pass its RUNNING guard and publish COMPLETE before the
+    // queued refresh replacement starts.
+    this.fenceWriteRuntime(false);
+    this.publish({
+      writeAuthority: 'VERIFYING',
+      leaseState: 'VERIFYING',
+      leaseExpiresAt: null,
+      devices: [],
+      deviceListState: 'IDLE',
+      deviceActionDeviceId: null,
+      terminalWorkReceipt: null,
+      ...(cancelActiveAttempt && activeAttempt ? {
+        onlineSyncState: 'CANCELLED_STALE' as const,
+        onlineStage: activeAttempt.stage,
+        onlineAttemptId: activeAttempt.id,
+        assignedProjectionState: retainedProjection ?? this.activeFacilityRetainedProjectionState(),
+      } : {}),
+      errorCode: 'MOBILE_AUTHORITY_REFRESH_REQUIRED',
+    });
   }
 
   handleAuthorityEvent(eventType: MobileRuntimeAuthorityEvent): Promise<void> {
@@ -8090,6 +11162,8 @@ export class ProductionMobileRuntime {
   private async executeOnline(
     lifecycleGeneration = this.startupLifecycleGeneration,
     attempt?: MobileOnlineAttempt,
+    onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
+    unlockHandoff?: UnlockOnlineHandoffContext,
   ): Promise<void> {
     if (this.logoutFenced || this.isTerminalSecurityTransitionActive()
       || !this.vault || !this.session || !this.dependencies.authGateway
@@ -8097,16 +11171,62 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const session = this.session;
     let generation = this.runtimeGeneration;
+    const fromGeneration = generation;
     // Direct callers are not part of the public online-flight path, but keep
     // their execution observable and fenced just like `resumeOnline`.
     const onlineAttempt = attempt ?? this.beginOnlineAttempt();
     let securityFacilityId = this.snapshot.activeFacility?.id ?? null;
     const queryScopeCleanerAtAuthority = this.queryScopeCleaner;
+    let onlinePendingAuthorityMutationSnapshot = pendingAuthoritativeAuthorityMutationSnapshot(
+      this.credentialStoreProcessScope,
+    );
+    const completedOnlinePendingAuthorityMutations: PendingAuthoritativeAuthorityMutationReceipt[] = [];
+    const captureOnlinePendingAuthorityMutation = (
+      receipt: PendingAuthoritativeAuthorityMutationReceipt,
+    ): void => {
+      completedOnlinePendingAuthorityMutations.push(receipt);
+      onMutationCompleted?.(receipt);
+    };
+    const rebindOnlinePendingAuthorityMutationSnapshot = (
+      baseline: Readonly<{ epoch: number; inFlight: number }>,
+    ): void => {
+      if (completedOnlinePendingAuthorityMutations.length === 0) return;
+      let expectedStartEpoch = baseline.epoch + 1;
+      let expectedEndEpoch = baseline.epoch;
+      const seenTickets = new Set<object>();
+      for (const receipt of completedOnlinePendingAuthorityMutations) {
+        if (seenTickets.has(receipt.ticket)
+          || receipt.scope !== this.credentialStoreProcessScope
+          || receipt.writer !== this.pendingAuthoritativeAuthorityProcessOwner
+          || receipt.startEpoch !== expectedStartEpoch
+          || receipt.endEpoch !== receipt.startEpoch + 1
+          || receipt.startEpoch !== expectedEndEpoch + 1) {
+          completedOnlinePendingAuthorityMutations.length = 0;
+          return;
+        }
+        seenTickets.add(receipt.ticket);
+        expectedEndEpoch = receipt.endEpoch;
+        expectedStartEpoch = receipt.endEpoch + 1;
+      }
+      const current = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      if (current.epoch !== expectedEndEpoch || current.inFlight !== 0 || current.writer !== null) {
+        completedOnlinePendingAuthorityMutations.length = 0;
+        return;
+      }
+      onlinePendingAuthorityMutationSnapshot = Object.freeze({ epoch: expectedEndEpoch, inFlight: 0 });
+      completedOnlinePendingAuthorityMutations.length = 0;
+    };
+    const isOnlinePendingAuthorityMutationCurrent = (): boolean => {
+      const current = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      return current.epoch === onlinePendingAuthorityMutationSnapshot.epoch
+        && current.inFlight === 0;
+    };
     const isOnlineCurrent = () => this.foreground
       && this.snapshot.online
       && lifecycleGeneration === this.startupLifecycleGeneration
       && onlineAttempt.connectivityEpoch === this.onlineConnectivityEpoch
-      && this.isRuntimeGenerationCurrent(generation, vault, session);
+      && this.isRuntimeGenerationCurrent(generation, vault, session)
+      && isOnlinePendingAuthorityMutationCurrent();
     const ownsSecurityResponse = () => this.ownsOnlineSecurityResponse({
       attempt: onlineAttempt,
       generation,
@@ -8119,7 +11239,51 @@ export class ProductionMobileRuntime {
     this.authorityRefreshAttempt = authorityRefresh
       ? Object.freeze({ epoch: authorityRefresh.epoch, runtimeGeneration: generation })
       : null;
+    let pendingAuthorityStartContext: PendingAuthoritativeAuthorityStartContext | null = null;
+    let preDispatchAuthorityAttemptStarted = false;
+    let preDispatchAuthorityAttemptCommitted = false;
+    const onlineStartOwner = Object.freeze({});
     try {
+      // An already-mounted vault is still an authority-bearing graph. Fence
+      // its private write surface synchronously, then reserve the same
+      // write-ahead marker used by cold start before refresh or /me can
+      // dispatch. Keep the captured vault/session/api handles for this exact
+      // attempt; the normal configure step rebuilds private capabilities only
+      // after the authoritative graph is durably reconciled.
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      this.unregisterPendingAuthoritativeAuthorityMutationPeer();
+      generation = this.fenceWriteRuntime(false);
+      if (unlockHandoff) {
+        const handoffOwnsFence = !unlockHandoff.invalid
+          && unlockHandoff.attempt === onlineAttempt
+          && unlockHandoff.fromGeneration === fromGeneration
+          && unlockHandoff.vault === vault
+          && unlockHandoff.session === session
+          && this.runtimeGeneration === generation
+          && generation > fromGeneration;
+        if (handoffOwnsFence) {
+          unlockHandoff.fencedGeneration = generation;
+          unlockHandoff.lastOwnedGeneration = generation;
+        } else {
+          unlockHandoff.invalid = true;
+        }
+      }
+      preDispatchAuthorityAttemptStarted = true;
+      const markerMutationBaseline = onlinePendingAuthorityMutationSnapshot;
+      pendingAuthorityStartContext = await this.ensurePendingAuthorityBeforeNetwork(
+        vault,
+        onlineStartOwner,
+        captureOnlinePendingAuthorityMutation,
+      );
+      rebindOnlinePendingAuthorityMutationSnapshot(markerMutationBaseline);
+      preDispatchAuthorityAttemptCommitted = pendingAuthorityStartContext !== null;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
       if (!this.markOnlineStage(onlineAttempt, 'AUTHORITATIVE_SESSION')) return;
       if (!session.currentAccessToken()) {
         await session.refresh();
@@ -8136,11 +11300,26 @@ export class ProductionMobileRuntime {
           attempt: onlineAttempt,
           queryScopeCleaner: queryScopeCleanerAtAuthority,
           authorityRefreshEpoch: authorityRefresh?.epoch ?? null,
+          pendingAuthorityStartContext,
+          preDispatchAuthorityFenceGeneration: generation,
+          onPendingAuthorityMutationCompleted: captureOnlinePendingAuthorityMutation,
           onAuthoritativeContraction: () => { authoritativeGraphTransitionPending = true; },
         },
       );
+      const mutationBaselineAfterAuthorityLoad = onlinePendingAuthorityMutationSnapshot;
+      rebindOnlinePendingAuthorityMutationSnapshot(mutationBaselineAfterAuthorityLoad);
       if (authoritativeSession) {
+        const previousGeneration = generation;
         generation = authoritativeSession.generation;
+        if (unlockHandoff && !unlockHandoff.invalid && generation !== previousGeneration) {
+          if (unlockHandoff.lastOwnedGeneration !== previousGeneration
+            || this.runtimeGeneration !== generation
+            || generation <= previousGeneration) {
+            unlockHandoff.invalid = true;
+          } else {
+            unlockHandoff.lastOwnedGeneration = generation;
+          }
+        }
         securityFacilityId = authoritativeSession.securityFacilityId;
         authoritativeGraphTransitionPending = authoritativeSession.authorityFenced;
         if (authorityRefresh && this.authorityRefreshAttempt?.epoch === authorityRefresh.epoch) {
@@ -8154,7 +11333,19 @@ export class ProductionMobileRuntime {
       const transitionOwner = this.authoritativeTransitionOwner;
       if (authoritativeSession?.scopeContracted
         && transitionOwner?.candidateBootstrap === this.bootstrap) {
+        const transitionMutationBaseline = onlinePendingAuthorityMutationSnapshot;
         const transition = await this.settleAuthoritativeTransition(transitionOwner);
+        if (transition.committed && transition.pendingAuthorityMutationReceipt) {
+          // The transition runs in its own asynchronous owner flight, so its
+          // successful marker clear cannot arrive through the load callback.
+          // Consume the exact receipt here, against the snapshot captured
+          // before waiting; any unrelated writer invalidates the chain.
+          completedOnlinePendingAuthorityMutations.push(
+            transition.pendingAuthorityMutationReceipt,
+          );
+          onMutationCompleted?.(transition.pendingAuthorityMutationReceipt);
+          rebindOnlinePendingAuthorityMutationSnapshot(transitionMutationBaseline);
+        }
         authoritativeTransitionHandled = true;
         authoritativeGraphTransitionPending = false;
         if (!transition.committed || transitionOwner.closeRequested || this.vault !== vault) return;
@@ -8176,6 +11367,16 @@ export class ProductionMobileRuntime {
           return;
         }
         this.blockOnlineAttempt(onlineAttempt);
+        if (unlockHandoff
+          && !unlockHandoff.invalid
+          && unlockHandoff.lastOwnedGeneration === generation
+          && this.runtimeGeneration === generation
+          && this.vault === vault
+          && this.session === session
+          && this.snapshot.phase === 'ACCESS_DISABLED') {
+          unlockHandoff.finalGeneration = generation;
+          unlockHandoff.outcome = 'ACCESS_DISABLED';
+        }
         return;
       }
       if (!isOnlineCurrent()) {
@@ -8193,18 +11394,13 @@ export class ProductionMobileRuntime {
         if (!await this.confirmBootstrapCandidatePersisted(vault, this.bootstrap)) {
           throw new Error('MOBILE_BOOTSTRAP_CACHE_READBACK_FAILED');
         }
-        if (authoritativeSession?.pendingAuthorityMarker) {
-          await this.clearPendingAuthoritativeAuthorityMarker(
-            this.bootstrap,
-            vault,
-            authoritativeSession.pendingAuthorityMarker,
-          );
-        }
       }
       if (authoritativeSession?.authorityFenced && !authoritativeSession.scopeContracted) {
         this.publishIdentity(this.bootstrap);
       }
-      this.authorityBootstrapRefreshRequired = false;
+      // Keep the write-ahead receipt authoritative through facility, lease,
+      // projection and claim work. The committed publication helper clears
+      // this fence only after the exact marker-null receipt.
       authoritativeGraphTransitionPending = false;
       if (!isOnlineCurrent()) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
@@ -8248,6 +11444,21 @@ export class ProductionMobileRuntime {
         }
       }
       if (!this.markOnlineStage(onlineAttempt, 'AUTHORIZATION_LOAD')) return;
+      // The pre-arm fence deliberately clears the biometric binding together
+      // with the in-memory signer. Re-bind the exact already-open principal
+      // slot before configure stages the signer again; otherwise the
+      // biometric facade correctly hides the legacy signing alias and a
+      // legitimate same-runtime resume is misclassified as invalidated.
+      await this.bindBiometricSlot({
+        slot: vault.vaultId,
+        scope: vault.scope,
+        prompt: null,
+        isCurrent: isOnlineCurrent,
+      });
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
       const fullAuthorityInstalled = await this.configureUnlockedRuntime(
         generation,
         isOnlineCurrent,
@@ -8258,103 +11469,89 @@ export class ProductionMobileRuntime {
         return;
       }
       if (authorityRefresh) {
-        if (!fullAuthorityInstalled || this.authorityRefreshRequired !== authorityRefresh) {
+        const readOnlyAuthority = unlockHandoff !== undefined
+          && this.bootstrap?.accountAccess.mode === 'READ_ONLY';
+        if ((!fullAuthorityInstalled && !readOnlyAuthority)
+          || this.authorityRefreshRequired !== authorityRefresh) {
           this.blockOnlineAttempt(onlineAttempt);
           return;
         }
         this.authorityRefreshRequired = null;
         this.authorityRefreshAttempt = null;
-        this.publish({ writeAuthority: 'FULL', errorCode: null });
-        this.scheduleSyncProgress();
       }
       if (this.snapshot.phase === 'ACCESS_DISABLED') {
         this.blockOnlineAttempt(onlineAttempt);
+        if (unlockHandoff
+          && !unlockHandoff.invalid
+          && unlockHandoff.lastOwnedGeneration === generation
+          && this.runtimeGeneration === generation
+          && this.vault === vault
+          && this.session === session
+          && this.snapshot.phase === 'ACCESS_DISABLED') {
+          unlockHandoff.finalGeneration = generation;
+          unlockHandoff.outcome = 'ACCESS_DISABLED';
+        }
         return;
       }
-      if (!this.api) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
-      const principal = this.bootstrap.principal;
-      let activeFacilityProjected = 0;
-      let activeFacilityUnavailable = 0;
-      let activeFacilityPullCompleted = false;
-      if (!this.markOnlineStage(onlineAttempt, 'ASSIGNED_PULL')) return;
-      const puller = new AssignedWorkPuller(vault.database, this.api);
-      for (const facility of this.bootstrap.facilities) {
+      const sinkResult = await this.completeAuthoritativeOnlineSinks({
+        vault,
+        isCurrent: isOnlineCurrent,
+        markStage: (stage) => this.markOnlineStage(onlineAttempt, stage),
+        options: { suppressPublications: true },
+      });
+      if (!sinkResult) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      const {
+        activeFacilityPullCompleted,
+        completedAt,
+      } = sinkResult;
+      if (!isOnlineCurrent()) {
+        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
+        return;
+      }
+      // Keep the write-ahead marker until every authoritative sink has
+      // completed: me/bootstrap, facility and lease validation, final cache
+      // persistence/readback, assigned-work/evidence/receipt drains, and the
+      // sync checkpoint above.  Only then may an exact scoped owner be
+      // removed, so a process replacement cannot reopen a rotated credential
+      // against a partially committed graph.
+      if (this.pendingAuthoritativeAuthorityOwner !== null && this.bootstrap) {
+        const mutationBaselineBeforeClear = onlinePendingAuthorityMutationSnapshot;
+        completedOnlinePendingAuthorityMutations.length = 0;
+        await this.clearPendingAuthoritativeAuthorityMarker(
+          this.bootstrap,
+          vault,
+          this.pendingAuthoritativeAuthorityOwner,
+          captureOnlinePendingAuthorityMutation,
+        );
+        rebindOnlinePendingAuthorityMutationSnapshot(mutationBaselineBeforeClear);
         if (!isOnlineCurrent()) {
           this.cancelOnlineAttemptIfCurrent(onlineAttempt);
           return;
         }
-        const result = await puller.pull({
-          companyId: principal.companyId,
-          principalId: principal.principalId,
-          facilityId: facility.id,
-          authzVersion: principal.authzVersion,
-          authorizationRevision: this.bootstrap.authorizationRevision,
-          isRuntimeCurrent: isOnlineCurrent,
-        });
-        if (facility.id === this.snapshot.activeFacility?.id) {
-          activeFacilityPullCompleted = true;
-          activeFacilityProjected += result.cached;
-          activeFacilityUnavailable += result.unavailable;
+        if (this.pendingAuthoritativeAuthorityOwner === null) {
+          this.authorityBootstrapRefreshRequired = false;
         }
       }
-      if (!isOnlineCurrent()) {
+      if (this.bootstrap?.accountAccess.mode === 'FULL'
+        && !this.publishCommittedAuthorityIfCurrent(generation, isOnlineCurrent, false)) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
       }
-      if (!this.markOnlineStage(onlineAttempt, 'HYDRATE')) return;
-      await this.hydrateWork(
-        true,
-        activeFacilityUnavailable > 0 && activeFacilityProjected === 0,
-        isOnlineCurrent,
-      );
-      if (!isOnlineCurrent()) {
-        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
-        return;
+      if (!this.completeOnlineAttempt(onlineAttempt, completedAt, activeFacilityPullCompleted, sinkResult)) return;
+      if (unlockHandoff
+        && !unlockHandoff.invalid
+        && unlockHandoff.lastOwnedGeneration === generation
+        && this.runtimeGeneration === generation
+        && this.vault === vault
+        && this.session === session
+        && this.snapshot.onlineSyncState === 'COMPLETE'
+        && this.snapshot.onlineAttemptId === onlineAttempt.id) {
+        unlockHandoff.finalGeneration = generation;
+        unlockHandoff.outcome = 'COMPLETE';
       }
-      if (!this.markOnlineStage(onlineAttempt, 'EVIDENCE')) return;
-      await this.resumePendingEvidence(isOnlineCurrent);
-      if (!isOnlineCurrent()) {
-        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
-        return;
-      }
-      if (!this.markOnlineStage(onlineAttempt, 'SYNC_DRAIN')) return;
-      const drained = await this.syncEngine?.drainReady();
-      assertTerminalReceiptDrain(drained);
-      if (!isOnlineCurrent()) {
-        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
-        return;
-      }
-      if (!this.markOnlineStage(onlineAttempt, 'RECEIPT')) return;
-      await this.refreshDraftReceipt(isOnlineCurrent);
-      if (!isOnlineCurrent()) {
-        this.cancelOnlineAttemptIfCurrent(onlineAttempt);
-        return;
-      }
-      const completedAt = new Date(this.wallNow()).toISOString();
-      const activeFacility = this.snapshot.activeFacility;
-      const projectionState = this.onlineCompletionProjectionState(activeFacilityPullCompleted);
-      if (projectionState === 'CURRENT' && activeFacility !== null) {
-        const principal = this.bootstrap.principal;
-        await persistLastSuccessfulSync({
-          database: vault.database,
-          scope: {
-            companyId: principal.companyId,
-            principalId: principal.principalId,
-            authzVersion: principal.authzVersion,
-            facilityId: activeFacility.id,
-            authorizationRevision: this.bootstrap.authorizationRevision,
-          },
-          completedAt,
-          isCurrent: isOnlineCurrent,
-        });
-        // The durable marker may commit just before a new owner takes over;
-        // never publish COMPLETE over that newer owner.
-        if (!isOnlineCurrent()) {
-          this.cancelOnlineAttemptIfCurrent(onlineAttempt);
-          return;
-        }
-      }
-      if (!this.completeOnlineAttempt(onlineAttempt, completedAt, activeFacilityPullCompleted)) return;
       this.scheduleSyncProgress();
     } catch (error) {
       // A subscriber may have started terminal refresh while this online
@@ -8362,6 +11559,13 @@ export class ProductionMobileRuntime {
       if (this.refreshTerminalLatched) {
         const terminal = this.terminalRefreshFlight;
         if (terminal && this.terminalRefreshOriginFlight === this.onlineFlight) await terminal;
+        return;
+      }
+      if (preDispatchAuthorityAttemptStarted && !preDispatchAuthorityAttemptCommitted) {
+        // A failed/ambiguous pre-arm is itself a recovery boundary. No
+        // refresh, /me, bootstrap, lease, or offline authority may proceed
+        // without a durable marker proving ownership of this attempt.
+        if (this.ownsOnlineAttemptIdentity(onlineAttempt)) this.publishPendingAuthorityRecovery();
         return;
       }
       if (isPendingAuthorityOwnerConflict(error)) {
@@ -8593,12 +11797,240 @@ export class ProductionMobileRuntime {
     }
   }
 
+  /**
+   * Complete the authoritative local sinks shared by normal reconciliation
+   * and a verified cold-start candidate.  The candidate passes a quiet
+   * pending-owner option so every durable sink runs while VERIFYING remains
+   * published and the write-ahead marker stays in place.
+   */
+  private async completeAuthoritativeOnlineSinks(input: {
+    vault: PrincipalVaultSession;
+    isCurrent: () => boolean;
+    markStage?: (stage: MobileOnlineSyncStage) => boolean;
+    options?: AuthoritativeOnlineSinkOptions;
+  }): Promise<AuthoritativeOnlineSinkResult | null> {
+    const bootstrap = this.bootstrap;
+    const api = this.api;
+    const authorization = this.authorization;
+    const signer = this.signer;
+    const syncEngine = this.syncEngine;
+    const activeFacilityId = this.snapshot.activeFacility?.id ?? null;
+    const pendingAuthorityOwner = this.pendingAuthoritativeAuthorityOwner;
+    const options = input.options?.allowPendingAuthorityInstall
+      ? { ...input.options, suppressPublications: true as const }
+      : input.options;
+    if (!bootstrap || !api || typeof api.myWork !== 'function') {
+      if (options?.allowPendingAuthorityInstall || options?.suppressPublications) {
+        return Object.freeze({
+          completed: false,
+          activeFacilityPullCompleted: false,
+          projectionState: 'UNAVAILABLE' as const,
+          completedAt: new Date(this.wallNow()).toISOString(),
+          hydrated: null,
+        });
+      }
+      throw new Error('MOBILE_ASSIGNED_WORK_API_UNAVAILABLE');
+    }
+    if (!authorization || !signer || !syncEngine) {
+      // READ_ONLY authority intentionally has no local signer, lease, or
+      // sync engine. It can still complete the authoritative read projection
+      // while the marker is retained, then let the caller publish READY with
+      // write authority frozen. Treating the missing write sinks as a generic
+      // failure would make a successful same-session 401 recovery impossible.
+      if (bootstrap.accountAccess.mode !== 'FULL') {
+        const vault = input.vault;
+        const isCurrentReadOnly = () => input.isCurrent()
+          && this.vault === vault
+          && this.bootstrap === bootstrap
+          && this.snapshot.activeFacility?.id === activeFacilityId
+          && this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner;
+        const markStage = (stage: MobileOnlineSyncStage): boolean => input.markStage?.(stage) ?? true;
+        let activeFacilityProjected = 0;
+        let activeFacilityUnavailable = 0;
+        let activeFacilityPullCompleted = false;
+        if (!markStage('ASSIGNED_PULL')) return null;
+        const puller = new AssignedWorkPuller(vault.database, api);
+        const principal = bootstrap.principal;
+        for (const facility of bootstrap.facilities) {
+          if (!isCurrentReadOnly()) return null;
+          const result = await puller.pull({
+            companyId: principal.companyId,
+            principalId: principal.principalId,
+            facilityId: facility.id,
+            authzVersion: principal.authzVersion,
+            authorizationRevision: bootstrap.authorizationRevision,
+            isRuntimeCurrent: isCurrentReadOnly,
+          });
+          if (facility.id === activeFacilityId) {
+            activeFacilityPullCompleted = true;
+            activeFacilityProjected += result.cached;
+            activeFacilityUnavailable += result.unavailable;
+          }
+        }
+        if (!isCurrentReadOnly()) return null;
+        if (!markStage('HYDRATE')) return null;
+        await this.hydrateWork(
+          true,
+          activeFacilityUnavailable > 0 && activeFacilityProjected === 0,
+          isCurrentReadOnly,
+          false,
+        );
+        if (!isCurrentReadOnly()) return null;
+        const finalHydrated = await this.hydrateWork(
+          true,
+          activeFacilityUnavailable > 0 && activeFacilityProjected === 0,
+          isCurrentReadOnly,
+          false,
+        );
+        if (!isCurrentReadOnly()) return null;
+        const completedAt = new Date(this.wallNow()).toISOString();
+        const hydratedProjectionUnavailable = finalHydrated?.phase === 'ASSIGNED_WORK_UNAVAILABLE'
+          || finalHydrated?.errorCode === 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE';
+        const projectionState = activeFacilityPullCompleted
+          && !hydratedProjectionUnavailable
+          ? 'CURRENT' as const
+          : this.activeFacilityRetainedProjectionState(
+            finalHydrated?.workItems ?? this.snapshot.workItems,
+            finalHydrated?.cachedWork ?? this.snapshot.cachedWork,
+          );
+        if (projectionState === 'CURRENT' && this.snapshot.activeFacility !== null) {
+          await persistLastSuccessfulSync({
+            database: vault.database,
+            scope: {
+              companyId: principal.companyId,
+              principalId: principal.principalId,
+              authzVersion: principal.authzVersion,
+              facilityId: this.snapshot.activeFacility.id,
+              authorizationRevision: bootstrap.authorizationRevision,
+            },
+            completedAt,
+            isCurrent: isCurrentReadOnly,
+          });
+          if (!isCurrentReadOnly()) return null;
+        }
+        return Object.freeze({
+          completed: finalHydrated !== null,
+          activeFacilityPullCompleted,
+          projectionState,
+          completedAt,
+          hydrated: finalHydrated,
+        });
+      }
+      if (options?.allowPendingAuthorityInstall) {
+        return Object.freeze({
+          completed: false,
+          activeFacilityPullCompleted: false,
+          projectionState: 'UNAVAILABLE' as const,
+          completedAt: new Date(this.wallNow()).toISOString(),
+          hydrated: null,
+        });
+      }
+      throw new Error('MOBILE_AUTHORITY_SINKS_UNAVAILABLE');
+    }
+    const vault = input.vault;
+    const isCurrent = () => input.isCurrent()
+      && this.vault === vault
+      && this.bootstrap === bootstrap
+      && this.authorization === authorization
+      && this.signer === signer
+      && this.syncEngine === syncEngine
+      && this.snapshot.activeFacility?.id === activeFacilityId
+      && this.pendingAuthoritativeAuthorityOwner === pendingAuthorityOwner;
+    const markStage = (stage: MobileOnlineSyncStage): boolean => input.markStage?.(stage) ?? true;
+    let activeFacilityProjected = 0;
+    let activeFacilityUnavailable = 0;
+    let activeFacilityPullCompleted = false;
+    if (!markStage('ASSIGNED_PULL')) return null;
+    const puller = new AssignedWorkPuller(vault.database, api);
+    const principal = bootstrap.principal;
+    for (const facility of bootstrap.facilities) {
+      if (!isCurrent()) return null;
+      const result = await puller.pull({
+        companyId: principal.companyId,
+        principalId: principal.principalId,
+        facilityId: facility.id,
+        authzVersion: principal.authzVersion,
+        authorizationRevision: bootstrap.authorizationRevision,
+        isRuntimeCurrent: isCurrent,
+      });
+      if (facility.id === activeFacilityId) {
+        activeFacilityPullCompleted = true;
+        activeFacilityProjected += result.cached;
+        activeFacilityUnavailable += result.unavailable;
+      }
+    }
+    if (!isCurrent()) return null;
+    if (!markStage('HYDRATE')) return null;
+    await this.hydrateWork(
+      true,
+      activeFacilityUnavailable > 0 && activeFacilityProjected === 0,
+      isCurrent,
+      !options?.suppressPublications,
+    );
+    if (!isCurrent()) return null;
+    if (!markStage('EVIDENCE')) return null;
+    await this.resumePendingEvidence(isCurrent, options);
+    if (!isCurrent()) return null;
+    if (!markStage('SYNC_DRAIN')) return null;
+    const drained = await syncEngine.drainReady();
+    assertTerminalReceiptDrain(drained);
+    if (!isCurrent()) return null;
+    if (!markStage('RECEIPT')) return null;
+    await this.refreshDraftReceipt(isCurrent, options);
+    if (!isCurrent()) return null;
+    // Evidence and receipt flights can update the selected draft and terminal
+    // receipt after the first hydration. Re-read the exact active partition
+    // privately so the caller's one terminal publication carries the final
+    // durable view, rather than the pre-drain snapshot.
+    const finalHydrated = await this.hydrateWork(
+      true,
+      activeFacilityUnavailable > 0 && activeFacilityProjected === 0,
+      isCurrent,
+      !options?.suppressPublications,
+    );
+    if (!isCurrent()) return null;
+    const completedAt = new Date(this.wallNow()).toISOString();
+    const hydratedProjectionUnavailable = finalHydrated?.phase === 'ASSIGNED_WORK_UNAVAILABLE'
+      || finalHydrated?.errorCode === 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE';
+    const projectionState = activeFacilityPullCompleted
+      && !hydratedProjectionUnavailable
+      ? 'CURRENT' as const
+      : this.activeFacilityRetainedProjectionState(
+        finalHydrated?.workItems ?? this.snapshot.workItems,
+        finalHydrated?.cachedWork ?? this.snapshot.cachedWork,
+      );
+    const activeFacility = this.snapshot.activeFacility;
+    if (projectionState === 'CURRENT' && activeFacility !== null) {
+      await persistLastSuccessfulSync({
+        database: vault.database,
+        scope: {
+          companyId: principal.companyId,
+          principalId: principal.principalId,
+          authzVersion: principal.authzVersion,
+          facilityId: activeFacility.id,
+          authorizationRevision: bootstrap.authorizationRevision,
+        },
+        completedAt,
+        isCurrent,
+      });
+      if (!isCurrent()) return null;
+    }
+    return Object.freeze({
+      completed: finalHydrated !== null,
+      activeFacilityPullCompleted,
+      projectionState,
+      completedAt,
+      hydrated: finalHydrated,
+    });
+  }
+
   private async hydrateWork(
     online: boolean,
     projectionUnavailable = false,
     lifecycleGuard?: () => boolean,
-  ): Promise<void> {
-    if (!this.vault || !this.bootstrap) return;
+    publishResult = true,
+  ): Promise<HydratedWorkView | null> {
+    if (!this.vault || !this.bootstrap) return null;
     const vault = this.vault;
     const bootstrap = this.bootstrap;
     const session = this.session;
@@ -8607,13 +12039,13 @@ export class ProductionMobileRuntime {
       && (lifecycleGuard?.() ?? true)
       && this.bootstrap === bootstrap
       && this.vault === vault;
-    if (!isCurrent()) return;
+    if (!isCurrent()) return null;
     const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id
       && bootstrap.principal.assignedFacilityIds.includes(entry.id));
     if (!facility) {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return null;
       const selectionRequired = bootstrap.facilities.length > 0;
-      this.publish({
+      const patch: Partial<MobileRuntimeSnapshot> = {
         phase: selectionRequired ? 'FACILITY_SELECTION_REQUIRED' : 'STALE_AUTHORIZATION',
         activeFacility: null,
         facilitySelection: {
@@ -8628,8 +12060,9 @@ export class ProductionMobileRuntime {
         draft: null,
         writeAuthority: 'FROZEN',
         errorCode: selectionRequired ? null : 'MOBILE_NO_FACILITY_ACCESS',
-      });
-      return;
+      };
+      if (publishResult) this.publish(patch);
+      return null;
     }
     const checkpointScope: RuntimeSyncCheckpointScope = {
       companyId: bootstrap.principal.companyId,
@@ -8644,7 +12077,7 @@ export class ProductionMobileRuntime {
       isCurrent,
       wallNow: this.wallNow,
     });
-    if (!isCurrent()) return;
+    if (!isCurrent()) return null;
     const view = await this.loadFacilityView(
       vault,
       bootstrap,
@@ -8653,15 +12086,21 @@ export class ProductionMobileRuntime {
       projectionUnavailable,
       isCurrent,
     );
-    if (!isCurrent()) return;
+    if (!isCurrent()) return null;
     const assignedProjectionState = !online || projectionUnavailable
       ? this.activeFacilityRetainedProjectionState(view.workItems, view.cachedWork)
       : null;
-    this.publish({
+    const hydrated: HydratedWorkView = {
       ...view,
       lastSuccessfulSync,
-      ...(assignedProjectionState ? { assignedProjectionState } : {}),
-    }, { allowLoadedTerminalWorkReceipt: true });
+      assignedProjectionState: assignedProjectionState
+        ?? this.snapshot.assignedProjectionState
+        ?? 'UNAVAILABLE',
+    };
+    if (publishResult) {
+      this.publish(hydrated, { allowLoadedTerminalWorkReceipt: true });
+    }
+    return hydrated;
   }
 
   private async loadFacilityView(
@@ -8739,11 +12178,22 @@ export class ProductionMobileRuntime {
     };
   }
 
+  private canRunPendingAuthorityInstallSink(options?: AuthoritativeOnlineSinkOptions): boolean {
+    if (!options?.allowPendingAuthorityInstall
+      || !this.snapshot.online
+      || this.snapshot.phase !== 'UNLOCKING'
+      || this.snapshot.writeAuthority !== 'VERIFYING') return false;
+    const owner = this.pendingAuthoritativeAuthorityOwner;
+    return owner !== null
+      && owner.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner
+      && this.pendingAuthoritativeAuthorityStartOwner === (owner.startOwner ?? null);
+  }
+
   private assertWorkMutationAuthorized(scope: {
     companyId: string;
     principalId: string;
     facilityId: string;
-  }): {
+  }, options?: AuthoritativeOnlineSinkOptions): {
     vault: PrincipalVaultSession;
     bootstrap: ReturnTypeOfBootstrap;
     authorization: MobileOfflineAuthorizationContext;
@@ -8751,14 +12201,19 @@ export class ProductionMobileRuntime {
     session: MemoryAccessSession | null;
   } {
     if (this.logoutFenced || !this.vault || !this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
-    if (this.snapshot.phase !== 'READY' && this.snapshot.phase !== 'OFFLINE_READY') {
+    const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
+    if (this.pendingAuthoritativeAuthorityOwner !== null && !allowPendingAuthorityInstall) {
+      throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
+    }
+    if (!allowPendingAuthorityInstall
+      && this.snapshot.phase !== 'READY' && this.snapshot.phase !== 'OFFLINE_READY') {
       throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
     }
     const principal = this.bootstrap.principal;
     if (!canExecuteAssignedWork(principal.role)) throw new Error('WORK_EXECUTION_ROLE_FORBIDDEN');
     const sessionAccess = this.session?.currentAccountAccess() ?? null;
     const sessionRevision = this.session?.currentAccountAccessRevision() ?? null;
-    if (this.snapshot.writeAuthority !== 'FULL'
+    if (!allowPendingAuthorityInstall && this.snapshot.writeAuthority !== 'FULL'
       || this.snapshot.accountAccess?.mode !== 'FULL'
       || this.bootstrap.accountAccess.mode !== 'FULL'
       || !sameAccountAccess(this.snapshot.accountAccess, this.bootstrap.accountAccess)
@@ -8786,7 +12241,14 @@ export class ProductionMobileRuntime {
     }
     const leaseScope = this.currentDeviceLeaseScope(authorization);
     if (!leaseScope) throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
-    this.deviceLeaseManager.assertOperationAllowed(leaseScope, authorization, 'WORK_ORDER_START');
+    // A verified pending-authority continuation has a fully validated lease,
+    // but its public device-lease lifecycle is intentionally not armed until
+    // the marker-null commit. Keep the exact lease/clock/operation proof above
+    // while bypassing only the manager's armed-lifecycle assertion for this
+    // opaque pending owner; ordinary mutations retain the manager gate.
+    if (!allowPendingAuthorityInstall) {
+      this.deviceLeaseManager.assertOperationAllowed(leaseScope, authorization, 'WORK_ORDER_START');
+    }
     assertOfflineAuthorized({
       principal: authorization.principal,
       lease: authorization.lease,
@@ -8808,7 +12270,8 @@ export class ProductionMobileRuntime {
     const vault = this.vault;
     const session = this.session;
     const facilityId = this.snapshot.activeFacility?.id;
-    if (this.logoutFenced || !bootstrap || !vault || !facilityId
+    if (this.logoutFenced || this.pendingAuthoritativeAuthorityOwner !== null
+      || !bootstrap || !vault || !facilityId
       || (this.snapshot.phase !== 'READY' && this.snapshot.phase !== 'OFFLINE_READY')) {
       return Promise.reject(new Error('MOBILE_WORK_SELECTION_UNAVAILABLE'));
     }
@@ -8967,7 +12430,8 @@ export class ProductionMobileRuntime {
     const bootstrap = this.bootstrap;
     const session = this.session;
     const facilityId = this.snapshot.activeFacility?.id;
-    if (this.logoutFenced || !vault || !bootstrap || !facilityId || !this.snapshot.online
+    if (this.logoutFenced || this.pendingAuthoritativeAuthorityOwner !== null
+      || !vault || !bootstrap || !facilityId || !this.snapshot.online
       || !this.signer || !this.authorization
       || !['READY', 'OFFLINE_READY'].includes(this.snapshot.phase)) {
       return Promise.reject(new Error('WORK_CORRECTION_UNAVAILABLE'));
@@ -9063,7 +12527,8 @@ export class ProductionMobileRuntime {
     const session = this.session;
     const authorization = this.authorization;
     const facilityId = this.snapshot.activeFacility?.id;
-    if (this.logoutFenced || !vault || !bootstrap || !authorization || !facilityId
+    if (this.logoutFenced || this.pendingAuthoritativeAuthorityOwner !== null
+      || !vault || !bootstrap || !authorization || !facilityId
       || !this.snapshot.online || this.snapshot.writeAuthority !== 'FULL'
       || this.snapshot.accountAccess?.mode !== 'FULL'
       || !['READY', 'OFFLINE_READY'].includes(this.snapshot.phase)
@@ -9137,7 +12602,8 @@ export class ProductionMobileRuntime {
     const session = this.session;
     const facilityId = this.snapshot.activeFacility?.id;
     const deviceId = this.loginDeviceId;
-    if (this.logoutFenced || !vault || !bootstrap || !facilityId || !deviceId
+    if (this.logoutFenced || this.pendingAuthoritativeAuthorityOwner !== null
+      || !vault || !bootstrap || !facilityId || !deviceId
       || !['READY', 'OFFLINE_READY'].includes(this.snapshot.phase)) {
       throw new Error('MOBILE_SYNC_RECOVERY_HISTORY_UNAVAILABLE');
     }
@@ -9455,14 +12921,23 @@ export class ProductionMobileRuntime {
     this.evidenceRetryTimers.set(key, timer);
   }
 
-  private async quarantineFailedEvidenceDraft(draft: WorkExecutionDraft, _error: unknown): Promise<void> {
+  private async quarantineFailedEvidenceDraft(
+    draft: WorkExecutionDraft,
+    _error: unknown,
+    options?: AuthoritativeOnlineSinkOptions,
+  ): Promise<void> {
     let mutation: ReturnType<ProductionMobileRuntime['assertWorkMutationAuthorized']>;
     try {
-      mutation = this.assertWorkMutationAuthorized(draft);
+      mutation = this.assertWorkMutationAuthorized(draft, options);
     } catch {
       return;
     }
     const { vault, generation, session } = mutation;
+    const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
+    const canWrite = () => this.isRuntimeGenerationCurrent(generation, vault, session)
+      && (allowPendingAuthorityInstall
+        ? this.canRunPendingAuthorityInstallSink(options)
+        : this.snapshot.writeAuthority === 'FULL');
     const terminal: WorkExecutionDraft = {
       ...draft,
       status: 'QUARANTINED',
@@ -9472,25 +12947,27 @@ export class ProductionMobileRuntime {
       await persistWorkDraft(
         vault.database,
         terminal,
-        () => this.isRuntimeGenerationCurrent(generation, vault, session)
-          && this.snapshot.writeAuthority === 'FULL',
+        canWrite,
       );
     } catch {
-      if (this.isRuntimeGenerationCurrent(generation, vault, session)
-        && this.isSelectedWorkScopeCurrent(draft)) {
+      if (canWrite() && this.isSelectedWorkScopeCurrent(draft)
+        && !options?.suppressPublications) {
         this.publish({ errorCode: 'WORK_EVIDENCE_QUARANTINE_FAILED' });
       }
       return;
     }
-    if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+    if (canWrite()) {
       this.markDraftCurrent(terminal);
-      if (this.isSelectedWorkScopeCurrent(draft)) {
+      if (this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
         this.publish({ draft: terminal, errorCode: 'WORK_EVIDENCE_INVALID' });
       }
     }
   }
 
-  private async resumePendingEvidence(lifecycleGuard?: () => boolean): Promise<void> {
+  private async resumePendingEvidence(
+    lifecycleGuard?: () => boolean,
+    options?: AuthoritativeOnlineSinkOptions,
+  ): Promise<void> {
     if (this.logoutFenced || !this.vault || !this.api || !this.bootstrap || !this.authorization || !this.signer
       || !this.snapshot.activeFacility) return;
     const vault = this.vault;
@@ -9514,10 +12991,10 @@ export class ProductionMobileRuntime {
       .filter((draft) => draft.status === 'PENDING_EVIDENCE' && workDraftEvidenceItems(draft).length > 0)
       .map(async (draft) => {
         try {
-          await this.resumePendingEvidenceDraft(draft, isCurrent);
+          await this.resumePendingEvidenceDraft(draft, isCurrent, options);
         } catch (error) {
           if (!isCurrent()) return;
-          await this.quarantineFailedEvidenceDraft(draft, error);
+          await this.quarantineFailedEvidenceDraft(draft, error, options);
         }
       }));
   }
@@ -9525,12 +13002,14 @@ export class ProductionMobileRuntime {
   private async resumePendingEvidenceDraft(
     draft: WorkExecutionDraft,
     lifecycleGuard?: () => boolean,
+    options?: AuthoritativeOnlineSinkOptions,
   ): Promise<void> {
     const evidenceItems = workDraftEvidenceItems(draft);
     if (this.logoutFenced || draft.status !== 'PENDING_EVIDENCE' || evidenceItems.length < 1 || !this.vault || !this.api
       || !this.bootstrap || !this.authorization || !this.signer) return;
-    const mutation = this.assertWorkMutationAuthorized(draft);
+    const mutation = this.assertWorkMutationAuthorized(draft, options);
     const { vault, generation, session } = mutation;
+    const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
     const api = this.api;
     const bootstrap = this.bootstrap;
     const authorization = this.authorization;
@@ -9541,6 +13020,10 @@ export class ProductionMobileRuntime {
       && this.foreground
       && this.startupLifecycleGeneration === lifecycleGeneration
       && (lifecycleGuard?.() ?? true);
+    const canWrite = () => isCurrent()
+      && (allowPendingAuthorityInstall
+        ? this.canRunPendingAuthorityInstallSink(options)
+        : this.snapshot.writeAuthority === 'FULL');
     const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
     for (const evidence of evidenceItems) {
       const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
@@ -9574,8 +13057,7 @@ export class ProductionMobileRuntime {
           evidence,
           maxStatusPolls: 5,
           waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
-          isRuntimeCurrent: () => isCurrent()
-            && this.snapshot.writeAuthority === 'FULL',
+          isRuntimeCurrent: canWrite,
         });
         if (!isCurrent()) return;
         if (!isAvailableAttachmentReceipt(receipt)) {
@@ -9588,12 +13070,11 @@ export class ProductionMobileRuntime {
             await persistWorkDraft(
               vault.database,
               terminal,
-              () => isCurrent()
-                && this.snapshot.writeAuthority === 'FULL',
+              canWrite,
             );
-            if (isCurrent()) {
+            if (canWrite()) {
               this.markDraftCurrent(terminal);
-              if (this.isSelectedWorkScopeCurrent(draft)) {
+              if (this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
                 this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
               }
             }
@@ -9618,16 +13099,17 @@ export class ProductionMobileRuntime {
         authorizationRevision: bootstrap.authorizationRevision,
         offlineLeaseToken: authorization.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
-        isRuntimeCurrent: () => isCurrent()
-          && this.snapshot.writeAuthority === 'FULL',
+        isRuntimeCurrent: canWrite,
       }, draft, receipts);
       if (!isCurrent()) return;
       this.markDraftCurrent(sealed);
-      if (isCurrent() && this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: sealed });
+      if (isCurrent() && this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
+        this.publish({ draft: sealed });
+      }
       if (!isCurrent()) return;
       await syncEngine?.kick(sealed.batchId!);
       if (!isCurrent()) return;
-      await this.refreshDraftReceipt(isCurrent);
+      await this.refreshDraftReceipt(isCurrent, options);
       if (!isCurrent()) return;
       this.scheduleSyncProgress();
     })().catch(async (error) => {
@@ -9640,15 +13122,16 @@ export class ProductionMobileRuntime {
           evidence: activeEvidence,
           errorCode: errorCode(error),
           now: () => new Date(this.wallNow()),
-          isRuntimeCurrent: () => isCurrent()
-            && this.snapshot.writeAuthority === 'FULL',
+          isRuntimeCurrent: canWrite,
         });
       } catch (retryError) {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
       }
       if (isCurrent()) {
         this.scheduleEvidenceRetry(key, vault, retryAt, draft);
-        if (this.isSelectedWorkScopeCurrent(draft)) this.publish({ errorCode: errorCode(error) });
+        if (this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
+          this.publish({ errorCode: errorCode(error) });
+        }
       }
     }).finally(() => { this.uploadFlights.delete(key); });
     this.uploadFlights.set(key, flight);
@@ -9680,7 +13163,10 @@ export class ProductionMobileRuntime {
     return terminalReceipt.receipt;
   }
 
-  private async refreshDraftReceipt(lifecycleGuard?: () => boolean): Promise<void> {
+  private async refreshDraftReceipt(
+    lifecycleGuard?: () => boolean,
+    options?: AuthoritativeOnlineSinkOptions,
+  ): Promise<void> {
     if (this.logoutFenced || !this.vault || !this.bootstrap || !this.snapshot.activeFacility) return;
     const vault = this.vault;
     const bootstrap = this.bootstrap;
@@ -9701,10 +13187,12 @@ export class ProductionMobileRuntime {
       isCurrent,
     );
     if (!isCurrent()) return;
-    this.publish(
-      { terminalWorkReceipt: terminalReceipt },
-      { allowLoadedTerminalWorkReceipt: true },
-    );
+    if (!options?.suppressPublications) {
+      this.publish(
+        { terminalWorkReceipt: terminalReceipt },
+        { allowLoadedTerminalWorkReceipt: true },
+      );
+    }
     if (!isCurrent()) return;
     const drafts = await loadDurableWorkDrafts({
       database: vault.database,
@@ -9718,7 +13206,7 @@ export class ProductionMobileRuntime {
       const key = `${draft.companyId}:${draft.principalId}:${draft.authzVersion}:${draft.facilityId}:${draft.localId}`;
       const existing = this.receiptFlights.get(key);
       if (existing) return existing;
-      const flight = this.refreshOneDraftReceipt(draft, isCurrent).finally(() => {
+      const flight = this.refreshOneDraftReceipt(draft, isCurrent, options).finally(() => {
         if (this.receiptFlights.get(key) === flight) this.receiptFlights.delete(key);
       });
       this.receiptFlights.set(key, flight);
@@ -9736,18 +13224,22 @@ export class ProductionMobileRuntime {
       isCurrent,
     );
     if (!isCurrent()) return;
-    this.publish(
-      { terminalWorkReceipt: refreshedTerminalReceipt },
-      { allowLoadedTerminalWorkReceipt: true },
-    );
+    if (!options?.suppressPublications) {
+      this.publish(
+        { terminalWorkReceipt: refreshedTerminalReceipt },
+        { allowLoadedTerminalWorkReceipt: true },
+      );
+    }
   }
 
   private async refreshOneDraftReceipt(
     draft: WorkExecutionDraft,
     lifecycleGuard?: () => boolean,
+    options?: AuthoritativeOnlineSinkOptions,
   ): Promise<void> {
     if (!draft.batchId || this.logoutFenced) return;
-    const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
+    const { vault, generation, session } = this.assertWorkMutationAuthorized(draft, options);
+    const allowPendingAuthorityInstall = this.canRunPendingAuthorityInstallSink(options);
     const lifecycleGeneration = this.startupLifecycleGeneration;
     const isCurrent = () => this.isRuntimeGenerationCurrent(generation, vault, session)
       && this.foreground
@@ -9771,16 +13263,20 @@ export class ProductionMobileRuntime {
         offlineLeaseToken: this.authorization.leaseToken,
         role: this.bootstrap.principal.role as WorkExecutionRole,
         isRuntimeCurrent: () => isCurrent()
-          && this.snapshot.writeAuthority === 'FULL',
+          && (allowPendingAuthorityInstall
+            ? this.canRunPendingAuthorityInstallSink(options)
+            : this.snapshot.writeAuthority === 'FULL'),
       }, updated);
       if (!isCurrent()) return;
       this.markDraftCurrent(updated);
-      if (isCurrent() && this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
+      if (isCurrent() && this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
+        this.publish({ draft: updated });
+      }
       if (isCurrent()
         && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
         if (!isCurrent()) return;
-        await this.refreshOneDraftReceipt(updated, isCurrent);
+        await this.refreshOneDraftReceipt(updated, isCurrent, options);
       }
       return;
     }
@@ -9788,22 +13284,421 @@ export class ProductionMobileRuntime {
       vault.database,
       updated,
       () => isCurrent()
-        && this.snapshot.writeAuthority === 'FULL',
+        && (allowPendingAuthorityInstall
+          ? this.canRunPendingAuthorityInstallSink(options)
+          : this.snapshot.writeAuthority === 'FULL'),
     );
     if (!isCurrent()) return;
     this.markDraftCurrent(updated);
-    if (isCurrent() && this.isSelectedWorkScopeCurrent(draft)) this.publish({ draft: updated });
+    if (isCurrent() && this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
+      this.publish({ draft: updated });
+    }
+  }
+
+  private isLogoutPendingAuthorityMutationCurrent(): boolean {
+    const ticket = this.logoutPendingAuthorityMutation;
+    if (!ticket) return false;
+    const state = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+    const operation = this.logoutOperation;
+    const delegate = operation?.delegate;
+    return operation !== null
+      && pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope) === operation
+      && operation.ticket === ticket
+      && operation.startEpoch === ticket.startEpoch
+      && delegate?.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner
+      && state.writer === operation.mutationWriter
+      && state.inFlight === 1
+      && state.epoch === ticket.startEpoch
+      && state.logoutFence?.owner === operation.mutationWriter
+      && state.logoutFence.token === operation.fenceToken
+      && operation.fenceToken === this.logoutPendingAuthorityFenceToken
+      && ticket.isCurrent();
+  }
+
+  private createLogoutOperationDelegate(): PendingAuthoritativeAuthorityLogoutDelegate {
+    const claimToken = Object.freeze({});
+    return Object.freeze({
+      runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+      claimToken,
+      fence: () => this.fenceLogoutOperationDelegate(claimToken),
+    });
+  }
+
+  private fenceLogoutOperationDelegate(claimToken: object): boolean {
+    const operation = pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope);
+    if (!operation || operation.delegate?.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner
+      || operation.delegate.claimToken !== claimToken
+      || operation.cleanupClaim !== null) return false;
+    try { this.fenceWriteRuntime(false, true); } catch { /* The core fence below remains authoritative. */ }
+    this.fenceRuntimeCoreForLogoutMutationConflict();
+    return this.vault === null
+      && this.bootstrap === null
+      && this.api === null
+      && this.session === null
+      && this.authorization === null
+      && this.syncEngine === null
+      && this.signer === null
+      && this.snapshot.writeAuthority === 'FROZEN'
+      && this.snapshot.leaseState === 'NO_LEASE';
+  }
+
+  private currentLogoutOperation(): PendingAuthoritativeAuthorityLogoutOperation | null {
+    const operation = this.logoutOperation;
+    return operation
+      && pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope) === operation
+      ? operation
+      : null;
+  }
+
+  private beginLogoutCleanupClaim(): PendingAuthoritativeAuthorityLogoutCleanupClaim | null {
+    const operation = this.currentLogoutOperation();
+    if (!operation || !this.isLogoutPendingAuthorityMutationCurrent()) return null;
+    const existing = operation.cleanupClaim;
+    if (existing) {
+      if (existing.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner) return null;
+      existing.depth += 1;
+      return existing;
+    }
+    const claim = {
+      runtimeOwner: this.pendingAuthoritativeAuthorityProcessOwner,
+      claimToken: Object.freeze({}),
+      depth: 1,
+    };
+    operation.cleanupClaim = claim;
+    return claim;
+  }
+
+  private endLogoutCleanupClaim(claim: PendingAuthoritativeAuthorityLogoutCleanupClaim | null): void {
+    if (!claim) return;
+    const operation = this.currentLogoutOperation();
+    if (!operation || operation.cleanupClaim !== claim
+      || claim.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner) return;
+    claim.depth = Math.max(0, claim.depth - 1);
+    if (claim.depth === 0) operation.cleanupClaim = null;
+  }
+
+  /**
+   * Capture and synchronously fence a foreign process-owner claim after this
+   * logout has acquired the shared mutation ticket. The claim remains in the
+   * process registry as the exact CAS witness until marker cleanup proves a
+   * matching null readback; it is never replaced by a read-only adoption.
+   */
+  private captureAndFenceForeignPendingAuthorityProcessOwner(
+    ticket: PendingAuthoritativeAuthorityMutationTicket,
+  ): boolean {
+    const owners = processPendingAuthoritativeAuthorityOwners();
+    const activeOwner = owners.get(this.credentialStoreProcessScope);
+    const captured = this.logoutCapturedPendingAuthorityProcessOwner;
+    if (activeOwner && activeOwner.owner !== this.pendingAuthoritativeAuthorityProcessOwner) {
+      if (captured && !pendingAuthoritativeAuthorityProcessOwnerClaimEquals(activeOwner, captured)) {
+        return false;
+      }
+      if (!captured) {
+        this.logoutCapturedPendingAuthorityProcessOwner = activeOwner;
+        this.logoutCapturedPendingAuthorityProcessOwnerFenced = false;
+      }
+      const exact = this.logoutCapturedPendingAuthorityProcessOwner;
+      if (!exact) return false;
+      if (!this.logoutCapturedPendingAuthorityProcessOwnerFenced) {
+        let fenced = false;
+        try { fenced = exact.fence(); } catch { fenced = false; }
+        if (!fenced) return false;
+        this.logoutCapturedPendingAuthorityProcessOwnerFenced = true;
+      }
+      return ticket.isCurrent()
+        && pendingAuthoritativeAuthorityProcessOwnerClaimEquals(
+          owners.get(this.credentialStoreProcessScope),
+          exact,
+        );
+    }
+    // A previously captured foreign claim may not silently disappear or be
+    // replaced by the local owner before its durable bytes are cleaned.
+    if (captured && !pendingAuthoritativeAuthorityProcessOwnerClaimEquals(activeOwner, captured)) {
+      return false;
+    }
+    return ticket.isCurrent();
+  }
+
+  /**
+   * Reserve the process-scope mutation used by logout.  This is intentionally
+   * synchronous at the public-fence boundary: a registered peer is fenced by
+   * the mutation primitive before any logout SecureStore await.  A foreign
+   * writer is never unregistered or bypassed; callers remain in bounded
+   * recovery until the exact writer can be acquired.
+   */
+  private tryBeginLogoutPendingAuthorityMutation(): boolean {
+    if (this.logoutPendingAuthorityMutation) {
+      const current = this.isLogoutPendingAuthorityMutationCurrent();
+      if (!current) return false;
+      if (!this.captureAndFenceForeignPendingAuthorityProcessOwner(
+        this.logoutPendingAuthorityMutation,
+      )) {
+        this.abortLogoutPendingAuthorityMutationForFenceConflict();
+        return false;
+      }
+      return true;
+    }
+    const logoutFenceToken = this.logoutPendingAuthorityFenceToken;
+    if (!logoutFenceToken) {
+      this.logoutPendingAuthorityMutationConflict = true;
+      return false;
+    }
+    let ticket: PendingAuthoritativeAuthorityMutationTicket;
+    try {
+      ticket = beginPendingAuthoritativeAuthorityMutation(
+        this.credentialStoreProcessScope,
+        this.pendingAuthoritativeAuthorityProcessOwner,
+        { logoutFenceToken },
+      );
+    } catch {
+      this.logoutPendingAuthorityMutationConflict = true;
+      return false;
+    }
+    this.logoutPendingAuthorityMutation = ticket;
+    this.logoutPendingAuthorityMutationConflict = false;
+    const operation = pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope);
+    if (!operation || operation.ticket !== ticket
+      || operation.mutationWriter !== this.pendingAuthoritativeAuthorityProcessOwner
+      || operation.fenceToken !== logoutFenceToken) {
+      this.abortLogoutPendingAuthorityMutationForFenceConflict();
+      return false;
+    }
+    operation.delegate = this.createLogoutOperationDelegate();
+    this.logoutOperation = operation;
+    if (!this.captureAndFenceForeignPendingAuthorityProcessOwner(ticket)) {
+      this.abortLogoutPendingAuthorityMutationForFenceConflict();
+      return false;
+    }
+    return this.isLogoutPendingAuthorityMutationCurrent();
+  }
+
+  private abortLogoutPendingAuthorityMutationForFenceConflict(): void {
+    const ticket = this.logoutPendingAuthorityMutation;
+    if (ticket) {
+      try { ticket.end(); } catch { /* Keep the process poison latched. */ }
+    }
+    this.logoutPendingAuthorityMutation = null;
+    this.logoutPendingAuthorityMutationConflict = true;
+  }
+
+  private async ensureLogoutPendingAuthorityMutation(): Promise<boolean> {
+    if (this.isLogoutPendingAuthorityMutationCurrent()) return true;
+    if (!this.logoutFenced) return false;
+    // A cold-start runtime may have read the exact native receipt while the
+    // original process operation is still alive. Take over only on this
+    // explicit recovery attempt, synchronously fencing the old delegate before
+    // any credential-coordinator await; startup itself remains read-only.
+    if (this.logoutIntentReceipt && this.adoptLogoutOperationFromReceipt(this.logoutIntentReceipt)) return true;
+    // A same-runtime credential transition can still be settling when logout
+    // is requested.  Let that exact queue drain before trying the process
+    // mutation again; an unrelated process writer remains fail-closed.
+    if (!await this.settleCredentialPublicationFlights()) return false;
+    // A foreign logout fence may have owned the process slot when the poison
+    // was first established.  Once that exact owner releases, retry the
+    // idempotent reservation; never synthesize or steal a foreign token.
+    if (!this.logoutPendingAuthorityFenceToken) {
+      try {
+        this.logoutPendingAuthorityFenceToken = reservePendingAuthoritativeAuthorityLogoutFence(
+          this.credentialStoreProcessScope,
+          this.pendingAuthoritativeAuthorityProcessOwner,
+        );
+      } catch {
+        this.logoutPendingAuthorityMutationConflict = true;
+        return false;
+      }
+    }
+    return this.tryBeginLogoutPendingAuthorityMutation();
+  }
+
+  private endLogoutPendingAuthorityMutation(): PendingAuthoritativeAuthorityMutationReceipt {
+    const ticket = this.logoutPendingAuthorityMutation;
+    if (!ticket || !this.isLogoutPendingAuthorityMutationCurrent()) {
+      throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+    }
+    const receipt = ticket.end();
+    this.logoutPendingAuthorityMutation = null;
+    this.logoutPendingAuthorityMutationConflict = false;
+    return receipt;
+  }
+
+  /**
+   * A foreign process writer may make the synchronous reservation impossible.
+   * Detach this runtime's local authority without touching the shared peer
+   * registry; the writer that currently owns that registry must retain its
+   * exact claim until it settles, and the next logout-recovery attempt can
+   * then acquire the ticket normally.
+   */
+  private fenceRuntimeCoreForLogoutMutationConflict(): void {
+    const activeVault = this.vault;
+    const previousSession = this.session;
+    const previousSigner = this.signer;
+    this.vault = null;
+    this.bootstrap = null;
+    this.api = null;
+    this.authorization = null;
+    this.syncEngine = null;
+    this.signer = null;
+    this.session = null;
+    this.unbindAuthoritySession();
+    this.authorityBootstrapRefreshRequired = true;
+    this.authorityRefreshRequired = null;
+    this.authorityRefreshAttempt = null;
+    this.loginInstallationId = null;
+    this.loginDeviceId = null;
+    if (activeVault) this.pendingVaultLock = activeVault;
+    try { previousSession?.requireSignIn(); } catch { /* The detached core is authoritative. */ }
+    try { previousSigner?.destroy(); } catch { /* The logout retry owns durable cleanup. */ }
+    this.stopSyncProgress();
+    this.clearDraftOrigins();
+  }
+
+  private adoptLogoutOperationFromReceipt(receipt: LogoutIntentReceipt): boolean {
+    const operation = pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope);
+    if (!operation || operation.receipt === null) return false;
+    const delegate = this.createLogoutOperationDelegate();
+    const adopted = transferPendingAuthoritativeAuthorityLogoutDelegate(
+      this.credentialStoreProcessScope,
+      receipt,
+      delegate,
+    );
+    if (!adopted || !adopted.ticket || adopted.startEpoch === null) return false;
+    this.logoutOperation = adopted;
+    this.logoutPendingAuthorityMutation = adopted.ticket;
+    this.logoutPendingAuthorityFenceToken = adopted.fenceToken;
+    return true;
+  }
+
+  /**
+   * Establish the process-scope logout poison and its exact writer ticket as
+   * one idempotent synchronous boundary.  The first caller owns the runtime
+   * generation associated with the poison; recovery callers may only retry
+   * the ticket acquisition and must not create another generation.  The native
+   * begin is invoked from this boundary before ticket acquisition can fence a
+   * peer or any caller can publish an observable logout state.
+   */
+  private reserveLogoutProcessFence(
+    recoveryReceipt: LogoutIntentReceipt | null = null,
+    allowDelegateTransfer = false,
+  ): boolean {
+    const firstFence = !this.logoutFenced;
+    if (!this.logoutFenced) this.logoutFenced = true;
+    if (recoveryReceipt) {
+      if (this.logoutIntentReceipt
+        && !logoutIntentReceiptEquals(this.logoutIntentReceipt, recoveryReceipt)) return false;
+      this.logoutIntentReceipt = recoveryReceipt;
+    }
+    if (!this.logoutFencedAuthority) {
+      this.logoutFencedAuthority = Object.freeze({
+        api: this.api,
+        session: this.session,
+        vault: this.vault,
+        bootstrap: this.bootstrap,
+        signer: this.signer,
+        queryScopeCleaner: this.queryScopeCleaner,
+      });
+    }
+    this.terminalSecurityTransitionInProgress = false;
+
+    const generationBefore = this.runtimeGeneration;
+    // A same-process relaunch may observe the native receipt while the
+    // original runtime still owns the ticket. Transfer only that exact live
+    // operation; its writer, ticket, epochs, and fence token never change.
+    let mutationReady = recoveryReceipt && allowDelegateTransfer
+      ? this.adoptLogoutOperationFromReceipt(recoveryReceipt)
+      : false;
+    // Invoke the native begin flight immediately after poisoning the runtime.
+    // Its completion is bound to the exact generation selected below; calling
+    // the method directly (inside try/catch) prevents a Promise microtask from
+    // opening a publish/callback window before native intent reservation.
+    if (!mutationReady) {
+      let tokenReady = true;
+      if (!this.logoutPendingAuthorityFenceToken) {
+        try {
+          this.logoutPendingAuthorityFenceToken = reservePendingAuthoritativeAuthorityLogoutFence(
+            this.credentialStoreProcessScope,
+            this.pendingAuthoritativeAuthorityProcessOwner,
+          );
+        } catch {
+          this.logoutPendingAuthorityFenceToken = pendingAuthoritativeAuthorityLogoutFenceToken(
+            this.credentialStoreProcessScope,
+            this.pendingAuthoritativeAuthorityProcessOwner,
+          );
+          tokenReady = false;
+        }
+      }
+      // The native begin remains synchronous at the public fence boundary, but
+      // the shared operation now exists so its receipt can be bound exactly.
+      if (!this.logoutIntentReceipt && !this.logoutIntentAttempt) {
+        void this.ensureLogoutIntentFence();
+      }
+      mutationReady = tokenReady && this.tryBeginLogoutPendingAuthorityMutation();
+      if (mutationReady && recoveryReceipt) {
+        const operation = this.currentLogoutOperation();
+        if (operation?.receipt && !logoutIntentReceiptEquals(operation.receipt, recoveryReceipt)) {
+          mutationReady = false;
+        } else if (operation) {
+          operation.receipt = recoveryReceipt;
+        }
+      }
+    } else if (this.logoutIntentReceipt && !logoutIntentReceiptEquals(this.logoutIntentReceipt, recoveryReceipt)) {
+      mutationReady = false;
+    }
+    const generationDelta = this.runtimeGeneration - generationBefore;
+    if (generationDelta === 0) {
+      // No peer callback advanced the generation.  The first poison owns the
+      // single required transition itself; idempotent recovery reservations
+      // retain that exact generation and never advance it again.
+      if (firstFence) this.runtimeGeneration += 1;
+    } else if (generationDelta !== 1) {
+      // A peer fence may advance the generation once, but any additional
+      // transition means this reservation no longer has an unambiguous native
+      // receipt binding. Retire the ticket and keep poison/recovery latched.
+      this.abortLogoutPendingAuthorityMutationForFenceConflict();
+    }
+    if (this.logoutProcessFenceGeneration === null) {
+      this.logoutProcessFenceGeneration = this.runtimeGeneration;
+    } else if (this.logoutProcessFenceGeneration !== this.runtimeGeneration) {
+      // The first poison generation is immutable. A later callback that moves
+      // it underneath an existing native receipt is fail-closed rather than
+      // rebinding that receipt to a new runtime generation.
+      this.abortLogoutPendingAuthorityMutationForFenceConflict();
+    }
+    const ready = mutationReady
+      && generationDelta >= 0
+      && generationDelta <= 1
+      && this.logoutProcessFenceGeneration === this.runtimeGeneration
+      && this.isLogoutPendingAuthorityMutationCurrent();
+    if (!ready) this.fenceRuntimeCoreForLogoutMutationConflict();
+    if (!this.logoutCredentialFence) {
+      this.logoutCredentialFence = this.credentialPublicationCoordinator.fence();
+    }
+    return ready;
   }
 
   private beginLogoutFence(deletionClosureMarker: DurableDeletionClosureMarker | null = null): void {
-    this.logoutFenced = true;
-    this.terminalSecurityTransitionInProgress = false;
+    // Poison the process-scope epoch before any asynchronous logout work. The
+    // poison remains latched until the exact local closure releases it.
+    const firstFence = !this.logoutFenced;
+    if (firstFence) {
+      // Clear only the completed logout's receipt before the new reservation
+      // synchronously invokes native begin. Retries retain the one in-flight
+      // intent operation and its exact generation binding.
+      this.logoutIntentReceipt = null;
+      this.logoutIntentGeneration = null;
+      this.logoutIntentFailureGeneration = null;
+      this.logoutIntentAttempt = null;
+      this.logoutIntentReadAttempt = null;
+      this.logoutIntentClearAttempt = null;
+      this.logoutIntentClearedState = null;
+      this.logoutCapturedPendingAuthorityProcessOwner = null;
+      this.logoutCapturedPendingAuthorityProcessOwnerFenced = false;
+      this.logoutOperation = null;
+    }
+    const mutationReady = this.reserveLogoutProcessFence();
     this.releaseForegroundWaiters();
-    this.logoutCredentialFence = this.credentialPublicationCoordinator.fence();
     this.clearDraftOrigins();
     this.signInAttempt += 1;
     this.pendingSigningEnrollmentIdentity = null;
-    this.runtimeGeneration += 1;
     this.clearPrivacyStatusCredentials();
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
@@ -9811,10 +13706,6 @@ export class ProductionMobileRuntime {
     this.logoutRefreshSecretRemoved = false;
     this.logoutPendingAuthorityMarker = undefined;
     this.logoutPendingAuthorityMarkerRemovalAttempted = false;
-    this.logoutIntentReceipt = null;
-    this.logoutIntentGeneration = null;
-    this.logoutIntentAttempt = null;
-    this.logoutIntentClearedState = null;
     this.deletionClosureMarker = deletionClosureMarker;
     this.deletionClosureRecoveryBlocked = false;
     this.coldStartLogoutNeedsDeletionResolution = false;
@@ -9823,13 +13714,24 @@ export class ProductionMobileRuntime {
     this.clearEvidenceRetryTimers();
     this.loginInstallationId = null;
     this.loginDeviceId = null;
-    this.publish({
-      ...INITIAL_SNAPSHOT,
-      phase: 'SIGNING_OUT',
-      online: this.snapshot.online,
-      writeAuthority: 'FROZEN',
-      logout: logoutPresentation('IN_PROGRESS', [], null),
-    });
+    if (mutationReady && !this.logoutPendingAuthorityMutationConflict) {
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'SIGNING_OUT',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('IN_PROGRESS', [], null),
+      });
+    } else {
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
+        errorCode: 'MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT',
+      });
+    }
   }
 
   private async settleLogoutFlights(
@@ -9964,11 +13866,16 @@ export class ProductionMobileRuntime {
   logout(): Promise<void> {
     if (this.logoutFlight) return this.logoutFlight;
     if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
-    if (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
-      || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED') {
-      return this.retryLogoutRecovery();
+    if (this.logoutFenced) {
+      if (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+        || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED') {
+        return this.retryLogoutRecovery();
+      }
+      // A reentrant listener may observe any intermediate projection while
+      // the poison/closure is active. Coalesce all such public calls instead
+      // of allowing a second begin/closure to overwrite the exact ticket.
+      return Promise.resolve();
     }
-    if (this.snapshot.phase === 'SIGNING_OUT' && this.logoutFenced) return Promise.resolve();
     this.beginLogoutFence();
     const flight = this.executeLogout().finally(() => {
       if (this.logoutFlight === flight) this.logoutFlight = null;
@@ -9982,11 +13889,13 @@ export class ProductionMobileRuntime {
     if (this.refreshTerminalLatched) return Promise.resolve();
     if (this.logoutFlight) return this.logoutFlight;
     if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
-    if (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
-      || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED') {
-      return this.retryLogoutRecovery();
+    if (this.logoutFenced) {
+      if (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+        || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED') {
+        return this.retryLogoutRecovery();
+      }
+      return Promise.resolve();
     }
-    if (this.snapshot.phase === 'SIGNING_OUT' && this.logoutFenced) return Promise.resolve();
     const revokeCurrent: MobileServerRevocationTask = async (signal) => {
       try {
         return await api.revokeDevice(deviceId, signal);
@@ -10008,18 +13917,55 @@ export class ProductionMobileRuntime {
   }
 
   private async executeLogout(serverRevocation?: MobileServerRevocationTask): Promise<void> {
-    const apiAtIntent = this.api;
-    const sessionAtIntent = this.session;
+    let cleanupClaim = this.beginLogoutCleanupClaim();
+    try {
+      await this.executeLogoutOwned(serverRevocation, () => {
+        cleanupClaim ??= this.beginLogoutCleanupClaim();
+        return cleanupClaim !== null;
+      });
+    } finally {
+      this.endLogoutCleanupClaim(cleanupClaim);
+    }
+  }
+
+  private async executeLogoutOwned(
+    serverRevocation?: MobileServerRevocationTask,
+    ensureCleanupClaim?: () => boolean,
+  ): Promise<void> {
+    // Reserve the native durable intent in this entrypoint's synchronous
+    // call stack, before waiting for a foreign process writer or any other
+    // logout barrier. The promise is reused below after the local mutation
+    // ticket is acquired.
+    const intentAttempt = this.ensureLogoutIntentFence();
+    const fencedAuthority = this.logoutFencedAuthority;
+    const apiAtIntent = this.api ?? fencedAuthority?.api ?? null;
+    const sessionAtIntent = this.session ?? fencedAuthority?.session ?? null;
     const pendingSessionLoginAtIntent = this.pendingSessionLogin;
-    const vaultAtIntent = this.vault;
-    const bootstrapAtIntent = this.bootstrap;
-    const signerAtIntent = this.signer;
-    const queryScopeCleanerAtIntent = this.queryScopeCleaner;
+    const vaultAtIntent = this.vault ?? fencedAuthority?.vault ?? null;
+    const bootstrapAtIntent = this.bootstrap ?? fencedAuthority?.bootstrap ?? null;
+    const signerAtIntent = this.signer ?? fencedAuthority?.signer ?? null;
+    const queryScopeCleanerAtIntent = fencedAuthority?.queryScopeCleaner ?? this.queryScopeCleaner;
+    if (!await this.ensureLogoutPendingAuthorityMutation()) {
+      this.pendingDurableLogoutContinuation = () => this.executeLogout(serverRevocation);
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
+        errorCode: 'MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT',
+      });
+      return;
+    }
+    if (ensureCleanupClaim && !ensureCleanupClaim()) {
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
     pendingSessionLoginAtIntent?.requestRevoke();
     const serverLogoutTaskAtIntent = serverRevocation
       ?? (pendingSessionLoginAtIntent?.isSettled() ? pendingSessionLoginAtIntent.revoke : null)
       ?? (apiAtIntent ? (signal?: AbortSignal) => apiAtIntent.logout(signal) : null);
-    if (!await this.ensureLogoutIntentFence()) {
+    if (!await intentAttempt) {
       this.pendingDurableLogoutContinuation = () => this.executeLogout(serverLogoutTaskAtIntent ?? undefined);
       this.publishLogoutDurableFenceRecovery();
       return;
@@ -10382,6 +14328,19 @@ export class ProductionMobileRuntime {
   }
 
   private async finishLocalLogout(): Promise<void> {
+    if (!this.isLogoutPendingAuthorityMutationCurrent()
+      && !await this.ensureLogoutPendingAuthorityMutation()) {
+      this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
+        errorCode: 'MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT',
+      });
+      return;
+    }
     try {
       await this.ensureEvidencePlaintextCleanup(true);
     } catch {
@@ -10393,6 +14352,7 @@ export class ProductionMobileRuntime {
     let completedDeletion: DurableDeletionReceipt | null = null;
     let deletionCredential: DurablePrivacyStatusCredential | null = null;
     const deletionClosureMarker = this.deletionClosureMarker;
+    let deletionClosureClearPending = false;
     if (this.deletionClosureRecoveryBlocked) {
       this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
       this.publishLogoutDurableFenceRecovery();
@@ -10425,6 +14385,17 @@ export class ProductionMobileRuntime {
       this.publishLogoutDurableFenceRecovery();
       return;
     }
+    if (deletionClosureMarker) {
+      try {
+        await this.deletionReceiptStore.clearLocalClosure(deletionClosureMarker);
+      } catch {
+        // Keep the closure pointer as the retry-owned deletion barrier, but
+        // still finish the exact native intent clear for this logout pass.
+        // The process fence remains held until the pointer is confirmed on a
+        // later retry, so no new authority can enter the half-closed graph.
+        deletionClosureClearPending = true;
+      }
+    }
     const intentFenceCleared = !this.logoutIntentReceipt
       && this.logoutIntentClearedState?.generation === this.runtimeGeneration;
     if (!intentFenceCleared && !await this.clearLogoutIntentFence()) {
@@ -10432,14 +14403,46 @@ export class ProductionMobileRuntime {
       this.publishLogoutDurableFenceRecovery();
       return;
     }
-    if (deletionClosureMarker) {
-      try {
-        await this.deletionReceiptStore.clearLocalClosure(deletionClosureMarker);
-      } catch {
-        this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
-        this.publishLogoutDurableFenceRecovery();
-        return;
+    if (deletionClosureClearPending) {
+      this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
+    try {
+      const operation = this.currentLogoutOperation();
+      const logoutFenceToken = this.logoutPendingAuthorityFenceToken;
+      const mutationWriter = operation?.mutationWriter;
+      const operationToken = operation?.operationToken;
+      // Native clear is the final awaited durable barrier. Release the
+      // cleanup claim before the synchronous ticket/fence retirement below;
+      // no listener or await can interleave that exact hand-off.
+      if (operation?.cleanupClaim?.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner) {
+        operation.cleanupClaim = null;
       }
+      this.endLogoutPendingAuthorityMutation();
+      if (!logoutFenceToken || !mutationWriter || !operationToken
+        || !releasePendingAuthoritativeAuthorityLogoutFence(
+        this.credentialStoreProcessScope,
+        mutationWriter,
+        logoutFenceToken,
+        operationToken,
+      )) {
+        throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+      }
+      this.logoutPendingAuthorityFenceToken = null;
+      this.logoutProcessFenceGeneration = null;
+      this.logoutOperation = null;
+    } catch {
+      this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
+        errorCode: 'MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT',
+      });
+      return;
     }
     this.logoutRecoveryHandle = null;
     this.pendingDurableLogoutContinuation = null;
@@ -10449,11 +14452,15 @@ export class ProductionMobileRuntime {
     this.sparsePendingPreserved = null;
     this.sparseServerStatus = null;
     this.logoutIntentAttempt = null;
+    this.logoutIntentFailureGeneration = null;
     this.logoutPendingAuthorityMarker = undefined;
     this.logoutPendingAuthorityMarkerRemovalAttempted = false;
+    this.logoutCapturedPendingAuthorityProcessOwner = null;
+    this.logoutCapturedPendingAuthorityProcessOwnerFenced = false;
     this.logoutFenced = false;
     this.terminalSecurityTransitionInProgress = false;
     this.logoutIntentClearedState = null;
+    this.logoutFencedAuthority = null;
     this.deletionClosureMarker = null;
     this.deletionClosureRecoveryBlocked = false;
     this.coldStartLogoutNeedsDeletionResolution = false;
@@ -10473,6 +14480,15 @@ export class ProductionMobileRuntime {
 
   retryLogoutRecovery(): Promise<void> {
     if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
+    // An explicit retry after a public logout is a new native reservation
+    // attempt.  Keep failed begin latched through cold-start/recovery
+    // re-entry, but let the user-visible retry deliberately start one new
+    // flight while retaining the same process poison and writer ticket.
+    if (this.snapshot.phase === 'SIGNING_OUT'
+      && this.snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED'
+      && this.logoutIntentFailureGeneration === this.logoutProcessFenceGeneration) {
+      this.logoutIntentFailureGeneration = null;
+    }
     const flight = this.executeLogoutRecovery().finally(() => {
       if (this.logoutRecoveryFlight === flight) this.logoutRecoveryFlight = null;
     });
@@ -10559,10 +14575,26 @@ export class ProductionMobileRuntime {
   }
 
   private async executeLogoutRecovery(): Promise<void> {
+    let cleanupClaim = this.beginLogoutCleanupClaim();
+    try {
+      await this.executeLogoutRecoveryOwned(() => {
+        cleanupClaim ??= this.beginLogoutCleanupClaim();
+        return cleanupClaim !== null;
+      });
+    } finally {
+      this.endLogoutCleanupClaim(cleanupClaim);
+    }
+  }
+
+  private async executeLogoutRecoveryOwned(ensureCleanupClaim?: () => boolean): Promise<void> {
     const durableFenceRetry = this.snapshot.phase === 'SIGNING_OUT'
       && this.snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED';
     if (!durableFenceRetry && this.snapshot.phase !== 'LOGOUT_RECOVERY_REQUIRED'
       && this.snapshot.phase !== 'SERVER_REVOKE_UNCONFIRMED') return;
+    // Recovery is itself a public logout attempt. Start (or reuse) the
+    // process-native durable intent before any recovery await so a foreign
+    // writer cannot settle into a late publication window.
+    const intentAttempt = this.ensureLogoutIntentFence();
     const recoveryPresentation = this.snapshot.logout;
     this.publish({
       phase: 'SIGNING_OUT',
@@ -10573,7 +14605,26 @@ export class ProductionMobileRuntime {
       ),
       errorCode: null,
     });
-    if (!await this.ensureLogoutIntentFence()) {
+    if (!await intentAttempt) {
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
+    // A cold-start recovery may have been entered while a foreign pending
+    // authority writer still held the process slot. Retry the exact local
+    // poison token now that the native intent is committed; no recovery step
+    // may clear markers without this special writer.
+    if (!await this.ensureLogoutPendingAuthorityMutation()) {
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
+        errorCode: 'MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT',
+      });
+      return;
+    }
+    if (ensureCleanupClaim && !ensureCleanupClaim()) {
       this.publishLogoutDurableFenceRecovery();
       return;
     }

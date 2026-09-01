@@ -48,7 +48,7 @@ test('facility authority is explicit, durable, CAS-bound, and query cleanup is o
   assert.doesNotMatch(selection, /DELETE\s+FROM/i);
   assert.match(migrations, /id: 9[\s\S]*CREATE TABLE IF NOT EXISTS facility_selection/);
   assert.match(delivery, /await queryClient\.cancelQueries\([\s\S]*queryClient\.removeQueries/);
-  assert.match(runtime, /requireAuthorityRefresh\(eventType: MobileAuthoritySecurityEvent\)[\s\S]*fenceWriteRuntime\(\)[\s\S]*writeAuthority: 'VERIFYING'/);
+  assert.match(runtime, /requireAuthorityRefresh\(eventType: MobileAuthoritySecurityEvent\)[\s\S]*fenceWriteRuntime\(false\)[\s\S]*writeAuthority: 'VERIFYING'/);
   assert.match(runtime, /authorityRefreshEpoch = 0/);
   assert.match(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]*epoch: number;[\s\S]*eventType: MobileAuthoritySecurityEvent/);
   assert.doesNotMatch(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]{0,120}generation: number/);

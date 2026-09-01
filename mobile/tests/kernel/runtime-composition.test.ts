@@ -37,7 +37,11 @@ import {
   type MobileLogoutResult,
   type MobileLogoutRetryStep,
 } from '@/auth/logoutCoordinator';
-import { MobilePublicAuthGateway } from '@/runtime/authGateway';
+import {
+  createRetryablePreDispatchAuthTransportError,
+  MobilePublicAuthTransportError,
+  MobilePublicAuthGateway,
+} from '@/runtime/authGateway';
 import { BiometricVaultController } from '@/security/biometricVault';
 import {
   DeviceSigningKey,
@@ -62,6 +66,664 @@ jest.mock('@/evidence', () => {
     readProtectedEvidence: jest.fn(),
     uploadSanitizedEvidence: jest.fn(),
   };
+});
+
+describe('public process-scope authority transition races', () => {
+  const slot = '10000000-0000-4000-8000-000000000001';
+  const pendingAuthorityKey = 'neryth.pending-authority.v1';
+  const activeVaultSlotKey = 'neryth.active-vault-slot.v1';
+
+  function seededDatabase(): RuntimeEvidenceDatabase {
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    database.authorizationPrincipal = cloneJson(bootstrap.principal);
+    database.authorizationTrustedIssuedAt = bootstrap.principal.issuedAt;
+    database.authorizationRevision = bootstrap.accountAccessRevision;
+    database.authorizationMode = bootstrap.accountAccess.mode;
+    database.authorizationReceivedMonotonicMs = 900;
+    database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+    database.leaseFixtures = new Map([[ids.facilityId, cloneJson(bootstrap.leases[0]!.lease)]]);
+    database.leaseAccountAccessRevisions = new Map([[ids.leaseId, bootstrap.accountAccessRevision]]);
+    database.bootstrapCacheFixture = {
+      bootstrap_json: JSON.stringify(bootstrap),
+      received_monotonic_ms: 900,
+      cached_at: '2026-08-05T00:00:00.000Z',
+      quarantined_at: null,
+      quarantine_reason: null,
+      account_access_mode: bootstrap.accountAccess.mode,
+      account_access_revision: bootstrap.accountAccessRevision,
+    };
+    return database;
+  }
+
+  function initialSecretState(signingKeyName: string, signingMarkerName: string): Map<string, string> {
+    return new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      [activeVaultSlotKey, JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+  }
+
+  function scopedStore(
+    state: Map<string, string>,
+    hooks: {
+      onGet?: (key: string, value: string | null) => Promise<void> | void;
+      beforeRemove?: (key: string) => Promise<void> | void;
+    } = {},
+  ) {
+    const calls: { operation: 'get' | 'set' | 'remove'; key: string; value?: string | null }[] = [];
+    const store: RuntimeTestSecretStore = {
+      get: jest.fn(async (key: string, ..._metadata: unknown[]) => {
+        const value = state.get(key) ?? null;
+        calls.push({ operation: 'get', key, value });
+        await hooks.onGet?.(key, value);
+        return value;
+      }),
+      set: jest.fn(async (key: string, value: string, ..._metadata: unknown[]) => {
+        calls.push({ operation: 'set', key, value });
+        state.set(key, value);
+      }),
+      remove: jest.fn(async (key: string) => {
+        calls.push({ operation: 'remove', key });
+        await hooks.beforeRemove?.(key);
+        state.delete(key);
+      }),
+    };
+    return { calls, store };
+  }
+
+  function vaultFor(database: RuntimeEvidenceDatabase, name: string) {
+    const lock = jest.fn(async () => {
+      await database.closeAsync();
+    });
+    return {
+      database,
+      databaseName: name,
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    } satisfies PrincipalVaultSession & { lock: jest.Mock };
+  }
+
+  async function makeRuntime(input: {
+    state: Map<string, string>;
+    processScope: object;
+    logoutIntentFence: RuntimeTestLogoutIntentFence;
+    database: RuntimeEvidenceDatabase;
+    vault: PrincipalVaultSession;
+    store: RuntimeTestSecretStore;
+    refresh?: () => Promise<unknown>;
+    openVault?: MobileRuntimeDependencies['openVault'];
+  }) {
+    const fixture = dependencies({
+      secretStore: input.store,
+      logoutIntentFence: input.logoutIntentFence,
+      ...(input.refresh ? { refresh: input.refresh } : {}),
+    });
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      cursor,
+      nextCursor: null,
+      changes: [],
+    }));
+    const logout = jest.fn(async () => undefined);
+    const refreshLease = jest.fn(async (facilityId: string) => ({
+      ...bootstrap.leases.find(({ lease }) => lease.facilityId === facilityId)!,
+      accountAccess: bootstrap.accountAccess,
+      accountAccessRevision: bootstrap.accountAccessRevision,
+      authorizationRevision: bootstrap.authorizationRevision,
+    }));
+    const api = {
+      me: authoritativeMe,
+      bootstrap: authoritativeBootstrap,
+      myWork,
+      refreshLease,
+      logout,
+    };
+    const openVault = input.openVault ?? jest.fn(async () => input.vault);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      credentialStoreProcessScope: input.processScope,
+      createApi: () => api as never,
+      openVault,
+    });
+    return {
+      runtime,
+      api,
+      authoritativeMe,
+      authoritativeBootstrap,
+      myWork,
+      logout,
+      refreshLease,
+      openVault,
+    };
+  }
+
+  it('fences an offline opener before outer logout reaches its first durable native barrier', async () => {
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = initialSecretState(signingKeyName, signingMarkerName);
+    const processScope = {};
+    let pendingIntent: { version: 1; nonce: string } | null = null;
+    let releaseLogoutIntentBegin!: () => void;
+    let markLogoutIntentBegin!: () => void;
+    const logoutIntentBeginGate = new Promise<void>((resolve) => { releaseLogoutIntentBegin = resolve; });
+    const logoutIntentBeginStarted = new Promise<void>((resolve) => { markLogoutIntentBegin = resolve; });
+    const intentReceipt = { version: 1 as const, nonce: '20000000-0000-4000-8000-000000000201' };
+    const logoutIntentFence: RuntimeTestLogoutIntentFence = {
+      begin: jest.fn(async () => {
+        markLogoutIntentBegin();
+        await logoutIntentBeginGate;
+        pendingIntent = intentReceipt;
+        return intentReceipt;
+      }),
+      read: jest.fn(async () => pendingIntent),
+      clear: jest.fn(async (receipt) => {
+        if (!pendingIntent || pendingIntent.nonce !== receipt.nonce) {
+          throw new Error('TEST_LOGOUT_INTENT_NONCE_MISMATCH');
+        }
+        pendingIntent = null;
+      }),
+    };
+    const bDatabase = seededDatabase();
+    const aDatabase = seededDatabase();
+    const bVault = vaultFor(bDatabase, 'public-race-b.db');
+    const aVault = vaultFor(aDatabase, 'public-race-a.db');
+    const bStore = scopedStore(state);
+    const aStore = scopedStore(state);
+    const bRefresh = jest.fn(async () => ({
+      accessToken: 'access-b',
+      refreshToken: 'refresh-b',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const b = await makeRuntime({
+      state,
+      processScope,
+      logoutIntentFence,
+      database: bDatabase,
+      vault: bVault,
+      store: bStore.store,
+      refresh: bRefresh,
+    });
+    await b.runtime.start();
+    await expect(b.runtime.unlock()).resolves.toBe(bVault);
+    expect(b.runtime.getSnapshot()).toMatchObject({ phase: 'READY', writeAuthority: 'FULL' });
+
+    let releaseOpen!: () => void;
+    let markOpenStarted!: () => void;
+    const openGate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    const openStarted = new Promise<void>((resolve) => { markOpenStarted = resolve; });
+    const aOpenVault = jest.fn(async () => {
+      markOpenStarted();
+      await openGate;
+      return aVault;
+    });
+    const a = await makeRuntime({
+      state,
+      processScope,
+      logoutIntentFence,
+      database: aDatabase,
+      vault: aVault,
+      store: aStore.store,
+      refresh: jest.fn(async () => {
+        throw new Error('TEST_OFFLINE_REFRESH_MUST_NOT_RUN');
+      }),
+      openVault: aOpenVault,
+    });
+    a.runtime.setOnline(false);
+    const aSnapshots: ReturnType<typeof a.runtime.getSnapshot>[] = [];
+    const unsubscribeA = a.runtime.subscribe(() => { aSnapshots.push(a.runtime.getSnapshot()); });
+    const aStart = a.runtime.start();
+    await aStart;
+    expect(a.runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED_OFFLINE', online: false });
+    const aUnlock = a.runtime.unlock();
+    await openStarted;
+    expect(aStore.calls.some(({ operation, key, value }) => (
+      operation === 'get' && key === pendingAuthorityKey && value === null
+    ))).toBe(true);
+    expect(state.get(activeVaultSlotKey)).toEqual(JSON.stringify({
+      version: 2, slot, slots: [slot], offlineDeny: null,
+    }));
+
+    const bLogout = b.runtime.logout();
+    // The process poison/native barrier must begin in the public logout call
+    // stack, before this test awaits any other started operation.
+    expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+    await logoutIntentBeginStarted;
+    expect(b.runtime.getSnapshot()).toMatchObject({ phase: 'SIGNING_OUT', writeAuthority: 'FROZEN' });
+    expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+    expect(logoutIntentFence.clear).not.toHaveBeenCalled();
+
+    releaseOpen();
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await aUnlock.catch(() => undefined);
+      expect(consoleError).toHaveBeenCalledWith(
+        'NERYTH_MOBILE_VAULT_UNLOCK_FAILED',
+        expect.any(String),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+    const latePrivilegedPhase = aSnapshots.some(({ phase, writeAuthority }) => (
+      ['READY', 'OFFLINE_READY', 'OFFLINE_NO_CACHE'].includes(phase) || writeAuthority === 'FULL'
+    ));
+    // The outer process mutation ticket must fence the stale opener before
+    // logout reaches its first awaited native barrier.
+    expect(latePrivilegedPhase).toBe(false);
+    expect(a.myWork).not.toHaveBeenCalled();
+    expect(a.authoritativeMe).not.toHaveBeenCalled();
+    expect(a.authoritativeBootstrap).not.toHaveBeenCalled();
+    expect(aStore.calls.some(({ key }) => key === signingKeyName || key === signingMarkerName)).toBe(false);
+    expect(aVault.lock).toHaveBeenCalledTimes(1);
+
+    releaseLogoutIntentBegin();
+    await expect(bLogout).resolves.toBeUndefined();
+    expect(b.runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN' });
+    expect(state.get(pendingAuthorityKey)).toBeUndefined();
+    expect(state.get(activeVaultSlotKey)).toEqual(expect.stringContaining('"slot":null'));
+    expect(state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
+    expect(pendingIntent).toBeNull();
+
+    unsubscribeA();
+    a.runtime.setForeground(false);
+    b.runtime.setForeground(false);
+    a.runtime.setOnline(false);
+    b.runtime.setOnline(false);
+    await settleAuthorityFlights(a.runtime);
+    await settleAuthorityFlights(b.runtime);
+    await aDatabase.closeAsync();
+    await bDatabase.closeAsync();
+  });
+
+  it('poisons a foreign public marker writer before native logout receipt recovery', async () => {
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      })],
+    ]);
+    const intentReceipt = {
+      version: 1 as const,
+      nonce: '20000000-0000-4000-8000-000000000301',
+    };
+    let pendingIntent: { version: 1; nonce: string } | null = null;
+    let releaseIntentBegin!: () => void;
+    let markIntentBeginStarted!: () => void;
+    let markIntentReceiptReady!: () => void;
+    const intentBeginGate = new Promise<void>((resolve) => { releaseIntentBegin = resolve; });
+    const intentBeginStarted = new Promise<void>((resolve) => { markIntentBeginStarted = resolve; });
+    const intentReceiptReady = new Promise<void>((resolve) => { markIntentReceiptReady = resolve; });
+    const logoutIntentFence: RuntimeTestLogoutIntentFence = {
+      begin: jest.fn(async () => {
+        markIntentBeginStarted();
+        await intentBeginGate;
+        pendingIntent = intentReceipt;
+        markIntentReceiptReady();
+        return intentReceipt;
+      }),
+      read: jest.fn(async () => pendingIntent),
+      clear: jest.fn(async (receipt) => {
+        if (!pendingIntent || pendingIntent.nonce !== receipt.nonce) {
+          throw new Error('TEST_LOGOUT_INTENT_NONCE_MISMATCH');
+        }
+        pendingIntent = null;
+      }),
+    };
+
+    let releaseMarkerSet!: () => void;
+    let markMarkerSetStarted!: () => void;
+    let markerSetBlocked = true;
+    const markerSetGate = new Promise<void>((resolve) => { releaseMarkerSet = resolve; });
+    const markerSetStarted = new Promise<void>((resolve) => { markMarkerSetStarted = resolve; });
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => {
+        if (markerSetBlocked && key === pendingAuthorityKey) {
+          markerSetBlocked = false;
+          markMarkerSetStarted();
+          await markerSetGate;
+        }
+        state.set(key, value);
+      }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const aRefresh = jest.fn(async () => ({
+      accessToken: 'access-a',
+      refreshToken: 'refresh-a',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const aMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const aBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const aFixture = dependencies({
+      secretStore: sharedStore,
+      refresh: aRefresh,
+      logoutIntentFence,
+    });
+    const a = new ProductionMobileRuntime({
+      ...aFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+      createApi: () => ({
+        me: aMe,
+        bootstrap: aBootstrap,
+        myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        })),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+    const bFixture = dependencies({ secretStore: sharedStore, logoutIntentFence });
+    const b = new ProductionMobileRuntime({
+      ...bFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+    });
+    const aStart = a.start();
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    let recovery: ProductionMobileRuntime | null = null;
+    try {
+      await markerSetStarted;
+      const bLogout = b.logout();
+      // This assertion is intentionally before every await after logout():
+      // native intent reservation is part of the public synchronous poison.
+      expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+      await intentBeginStarted;
+
+      releaseMarkerSet();
+      await aStart.catch(() => undefined);
+      expect(a.getSnapshot().phase).not.toBe('READY');
+      expect(a.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect(aRefresh).not.toHaveBeenCalled();
+      expect(aMe).not.toHaveBeenCalled();
+      expect(aBootstrap).not.toHaveBeenCalled();
+      expect(state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+
+      releaseIntentBegin();
+      await intentReceiptReady;
+      await bLogout;
+      expect(b.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+        errorCode: 'MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT',
+      });
+
+      // Clone the durable bytes and the native receipt before B's explicit
+      // recovery retry can clear either fence. A new process must stop at the
+      // native receipt and never inspect credentials or open the old vault.
+      const cloned = freshProcessSecretStore(state);
+      let clonedIntent: { version: 1; nonce: string } | null = { ...pendingIntent! };
+      const clonedFence: RuntimeTestLogoutIntentFence = {
+        begin: jest.fn(async () => clonedIntent!),
+        read: jest.fn(async () => clonedIntent),
+        clear: jest.fn(async (receipt) => {
+          if (!clonedIntent || clonedIntent.nonce !== receipt.nonce) {
+            throw new Error('TEST_CLONED_LOGOUT_INTENT_NONCE_MISMATCH');
+          }
+          clonedIntent = null;
+        }),
+      };
+      const recoveryFixture = dependencies({
+        secretStore: cloned.store,
+        logoutIntentFence: clonedFence,
+      });
+      const recoveryMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const recoveryBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      recovery = new ProductionMobileRuntime({
+        ...recoveryFixture.dependencies,
+        logoutIntentFence: clonedFence,
+        createApi: () => ({
+          me: recoveryMe,
+          bootstrap: recoveryBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      recovery.setOnline(false);
+      await recovery.start();
+      expect(recovery.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+        errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      });
+      expect(recoveryMe).not.toHaveBeenCalled();
+      expect(recoveryBootstrap).not.toHaveBeenCalled();
+      expect(recoveryFixture.dependencies.openVault).not.toHaveBeenCalled();
+    } finally {
+      releaseMarkerSet();
+      releaseIntentBegin();
+      await aStart.catch(() => undefined);
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(a);
+      await stopOnlineTestRuntime(b);
+      if (recovery) await stopOnlineTestRuntime(recovery);
+      await settleAuthorityFlights(a);
+      await settleAuthorityFlights(b);
+      if (recovery) await settleAuthorityFlights(recovery);
+    }
+  });
+
+  it('retries public logout after fencing a peerless foreign pending-marker owner', async () => {
+    const processScope = {};
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [activeVaultSlotKey, JSON.stringify({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      })],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+    ]);
+    const logoutIntentFence = logoutIntentFenceFixture();
+    let releaseMarkerSet!: () => void;
+    let markMarkerSetStarted!: () => void;
+    let markerSetBlocked = true;
+    const markerSetGate = new Promise<void>((resolve) => { releaseMarkerSet = resolve; });
+    const markerSetStarted = new Promise<void>((resolve) => { markMarkerSetStarted = resolve; });
+    const store: RuntimeTestSecretStore = {
+      get: jest.fn(async (key: string) => state.get(key) ?? null),
+      set: jest.fn(async (key: string, value: string) => {
+        // Commit the marker before pausing. This models a live foreign
+        // process writer whose durable bytes exist while its mutation ticket
+        // is still in flight; no privileged peer has been registered yet.
+        state.set(key, value);
+        if (markerSetBlocked && key === pendingAuthorityKey) {
+          markerSetBlocked = false;
+          markMarkerSetStarted();
+          await markerSetGate;
+        }
+      }),
+      remove: jest.fn(async (key: string) => { state.delete(key); }),
+    };
+    const writerDatabase = seededDatabase();
+    const logoutDatabase = seededDatabase();
+    const writerVault = vaultFor(writerDatabase, 'peerless-foreign-writer.db');
+    const logoutVault = vaultFor(logoutDatabase, 'stale-logout.db');
+    const writerRefresh = jest.fn(async () => ({
+      accessToken: 'access-foreign',
+      refreshToken: 'refresh-foreign',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const writer = await makeRuntime({
+      state,
+      processScope,
+      logoutIntentFence,
+      database: writerDatabase,
+      vault: writerVault,
+      store,
+      refresh: writerRefresh,
+    });
+    const staleLogout = await makeRuntime({
+      state,
+      processScope,
+      logoutIntentFence,
+      database: logoutDatabase,
+      vault: logoutVault,
+      store,
+    });
+    let writerStart: Promise<void> | null = null;
+    let logoutFlight: Promise<void> | null = null;
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      writerStart = writer.runtime.start();
+      await markerSetStarted;
+      expect(state.get(pendingAuthorityKey)).toEqual(expect.any(String));
+
+      // A is stale and has no live peer handle; its public logout must still
+      // reserve the process poison/native intent synchronously while B owns
+      // the marker mutation ticket.
+      logoutFlight = staleLogout.runtime.logout();
+      expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+      expect(['SIGNING_OUT', 'LOGOUT_RECOVERY_REQUIRED'])
+        .toContain(staleLogout.runtime.getSnapshot().phase);
+      expect(staleLogout.runtime.getSnapshot().writeAuthority).toBe('FROZEN');
+
+      releaseMarkerSet();
+      await writerStart.catch(() => undefined);
+      await logoutFlight.catch(() => undefined);
+
+      // The stale logout reservation must not permit the foreign writer to
+      // reach credential/API authority after its ticket settles.
+      expect(writerRefresh).not.toHaveBeenCalled();
+      expect(writer.authoritativeMe).not.toHaveBeenCalled();
+      expect(writer.authoritativeBootstrap).not.toHaveBeenCalled();
+      expect(writer.runtime.getSnapshot().phase).not.toBe('READY');
+      expect(writer.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+
+      // A public retry owns the exact poison token and must complete the
+      // marker/locator/credential cleanup without waiting on the dead writer.
+      if (staleLogout.runtime.getSnapshot().phase !== 'SIGNED_OUT') {
+        await expect(staleLogout.runtime.logout()).resolves.toBeUndefined();
+      }
+      expect(staleLogout.runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT',
+        writeAuthority: 'FROZEN',
+      });
+      expect(state.get(pendingAuthorityKey)).toBeUndefined();
+      expect(state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
+      expect(state.get(activeVaultSlotKey)).toEqual(expect.stringContaining('"slot":null'));
+    } finally {
+      releaseMarkerSet();
+      await writerStart?.catch(() => undefined);
+      await logoutFlight?.catch(() => undefined);
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(writer.runtime);
+      await stopOnlineTestRuntime(staleLogout.runtime);
+      await settleAuthorityFlights(writer.runtime);
+      await settleAuthorityFlights(staleLogout.runtime);
+      await writerDatabase.closeAsync();
+      await logoutDatabase.closeAsync();
+    }
+  });
+
+  it('keeps a rejected public logout intent fenced until a later retry succeeds', async () => {
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [activeVaultSlotKey, JSON.stringify({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      })],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+    ]);
+    const receipt = {
+      version: 1 as const,
+      nonce: '20000000-0000-4000-8000-000000000401',
+    };
+    let pendingReceipt: typeof receipt | null = null;
+    let beginCalls = 0;
+    const logoutIntentFence: RuntimeTestLogoutIntentFence = {
+      begin: jest.fn(async () => {
+        beginCalls += 1;
+        if (beginCalls === 1) throw new Error('TEST_NATIVE_LOGOUT_BEGIN_REJECTED');
+        pendingReceipt = receipt;
+        return receipt;
+      }),
+      read: jest.fn(async () => pendingReceipt),
+      clear: jest.fn(async (value) => {
+        if (!pendingReceipt || pendingReceipt.nonce !== value.nonce) {
+          throw new Error('TEST_NATIVE_LOGOUT_RECEIPT_MISMATCH');
+        }
+        pendingReceipt = null;
+      }),
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-old',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const fixture = dependencies({ secrets: state, refresh, logoutIntentFence });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      logoutIntentFence,
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', online: true });
+      const refreshCallsBeforeLogout = refresh.mock.calls.length;
+
+      await expect(runtime.logout()).resolves.toBeUndefined();
+      expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNING_OUT',
+        writeAuthority: 'FROZEN',
+        logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+      });
+      expect(state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+      expect(runtime.getSnapshot().phase).not.toBe('READY');
+      expect(runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+
+      // A stale startup callback cannot revive the fenced runtime while the
+      // native intent is unavailable. The public retry is the only route out.
+      await runtime.start();
+      expect(refresh).toHaveBeenCalledTimes(refreshCallsBeforeLogout);
+      expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+
+      await expect(runtime.retryLogoutRecovery()).resolves.toBeUndefined();
+      expect(logoutIntentFence.begin).toHaveBeenCalledTimes(2);
+      expect(logoutIntentFence.clear).toHaveBeenCalledWith(receipt);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT',
+        writeAuthority: 'FROZEN',
+      });
+      expect(state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
+      expect(state.get(pendingAuthorityKey)).toBeUndefined();
+      expect(state.get(activeVaultSlotKey)).toEqual(expect.stringContaining('"slot":null'));
+    } finally {
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(runtime);
+      await settleAuthorityFlights(runtime);
+    }
+  });
+
 });
 
 describe('production biometric settings authority', () => {
@@ -350,6 +1012,33 @@ function logoutIntentFenceFixture(): RuntimeTestLogoutIntentFence & {
     if (!pending || pending.nonce !== receipt.nonce) throw new Error('LOGOUT_INTENT_NONCE_MISMATCH');
     pending = null;
   });
+  return { begin, read, clear };
+}
+
+function unconfirmedLogoutIntentFence(
+  failure: 'BEGIN' | 'READ',
+): RuntimeTestLogoutIntentFence & {
+  begin: jest.Mock;
+  read: jest.Mock;
+  clear: jest.Mock;
+} {
+  const receipt: { version: 1; nonce: string } = {
+    version: 1,
+    nonce: '20000000-0000-4000-8000-000000000002',
+  };
+  let readCount = 0;
+  const begin = jest.fn(async () => {
+    if (failure === 'BEGIN') throw new Error('LOGOUT_INTENT_BEGIN_FAILED');
+    // Deliberately do not retain the receipt: an unconfirmed native write is
+    // not restart authority and must be covered by the independent fallback.
+    return receipt;
+  });
+  const read = jest.fn(async () => {
+    readCount += 1;
+    if (failure === 'READ' && readCount === 2) throw new Error('LOGOUT_INTENT_READ_FAILED');
+    return null;
+  });
+  const clear = jest.fn(async (_value: { version: 1; nonce: string }) => undefined);
   return { begin, read, clear };
 }
 
@@ -1680,6 +2369,135 @@ function freshProcessSecretStore(snapshot: ReadonlyMap<string, string>) {
   };
 }
 
+/**
+ * Builds the public cold-start candidate path used by the recovery race
+ * tests.  The candidate is created by start(); no runtime fields are staged
+ * by the fixture.  `includeMyWork` is intentionally configurable so the
+ * missing-sink path can prove that a candidate never becomes FULL by
+ * inference.
+ */
+async function coldStartCandidateFixture(input: {
+  includeMyWork?: boolean;
+  authorizationFixture?: boolean;
+  authorizationPersistenceVisible?: boolean;
+} = {}) {
+  const slot = '10000000-0000-4000-8000-000000000001';
+  const pendingAuthorityKey = 'neryth.pending-authority.v1';
+  const secrets = new Map<string, string>([
+    [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+    [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+    ['neryth.active-vault-slot.v1', JSON.stringify({
+      version: 2, slot, slots: [slot], offlineDeny: null,
+    })],
+  ]);
+  const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+  const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+  secrets.set(signingKeyName, '01'.repeat(32));
+  secrets.set(signingMarkerName, 'neryth-signing-v1');
+
+  const database = new RuntimeEvidenceDatabase();
+  database.authorizationFixture = input.authorizationFixture ?? true;
+  database.authorizationPersistenceVisible = input.authorizationPersistenceVisible ?? true;
+  database.authorizationPrincipal = cloneJson(me.principal);
+  database.authorizationTrustedIssuedAt = me.principal.issuedAt;
+  database.authorizationRevision = ACCOUNT_REVISION_R1;
+  database.authorizationMode = fullAccess.mode;
+  database.authorizationReceivedMonotonicMs = 900;
+  database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+  database.leaseFixtures = new Map([[ids.facilityId, cloneJson(bootstrap.leases[0]!.lease)]]);
+  database.leaseAccountAccessRevisions = new Map([[ids.leaseId, ACCOUNT_REVISION_R1]]);
+  const oldDraft = {
+    ...pendingEvidenceDraft(),
+    title: 'F-old cold-start title',
+    assetName: 'F-old cold-start asset',
+    status: 'LOCAL_DRAFT' as const,
+  };
+  database.workPayload = JSON.stringify(oldDraft);
+  database.workSyncState = 'LOCAL_DRAFT';
+  database.bootstrapCacheFixture = {
+    bootstrap_json: JSON.stringify(bootstrap),
+    received_monotonic_ms: 900,
+    cached_at: oldDraft.updatedAt,
+    quarantined_at: null,
+    account_access_mode: fullAccess.mode,
+    account_access_revision: ACCOUNT_REVISION_R1,
+  };
+
+  const candidatePrincipal = {
+    ...me.principal,
+    authzVersion: me.principal.authzVersion + 1,
+  };
+  const candidateFacility = {
+    ...me.facilities[0]!,
+    manifest: { ...me.facilities[0]!.manifest, authzVersion: candidatePrincipal.authzVersion },
+  };
+  const candidateBootstrap = {
+    ...bootstrap,
+    principal: candidatePrincipal,
+    facilities: [candidateFacility],
+    leases: [{
+      ...bootstrap.leases[0]!,
+      lease: {
+        ...bootstrap.leases[0]!.lease,
+        leaseId: '00000000-0000-4000-8000-000000000009',
+        authzVersion: candidatePrincipal.authzVersion,
+      },
+      authorizationRevision: 'fingerprint-v2',
+    }],
+    authorizationRevision: 'fingerprint-v2',
+  } as unknown as MobileBootstrapV2Response;
+  const candidateMe = {
+    ...me,
+    principal: candidatePrincipal,
+    facilities: [candidateFacility],
+    authorizationRevision: 'fingerprint-v2',
+  } as unknown as MobileMeV2Response;
+  const fixture = dependencies({ secrets });
+  const gateway = realSessionAuthGateway({ me: candidateMe, bootstrap: candidateBootstrap });
+  const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+    protocolVersion: 2,
+    schemaVersion: 1,
+    cursor,
+    nextCursor: null,
+    changes: [],
+  }));
+  const api = {
+    me: jest.fn(async () => candidateMe),
+    bootstrap: jest.fn(async () => candidateBootstrap),
+    ...(input.includeMyWork === false ? {} : { myWork }),
+    logout: jest.fn(async () => undefined),
+  };
+  const vault = {
+    database,
+    databaseName: 'neryth-cold-candidate.db',
+    vaultId: slot,
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  } satisfies PrincipalVaultSession & { lock: jest.Mock };
+  fixture.dependencies.openVault.mockResolvedValue(vault);
+  const runtime = new ProductionMobileRuntime({
+    ...fixture.dependencies,
+    authGateway: gateway,
+    createApi: () => api as never,
+  });
+  return {
+    api,
+    candidateBootstrap,
+    candidateMe,
+    candidatePrincipal,
+    database,
+    fixture,
+    myWork,
+    pendingAuthorityKey,
+    runtime,
+    secrets,
+    signingKeyName,
+    signingMarkerName,
+    slot,
+    vault,
+  };
+}
+
 function pendingEvidenceDraft(): WorkExecutionDraft {
   const now = '2026-08-05T00:00:00.000Z';
   const localId = '00000000-0000-4000-8000-000000000020';
@@ -1915,6 +2733,33 @@ function pendingAuthorityMarkerBytes(
     assignedFacilityIds: [...bootstrap.principal.assignedFacilityIds].sort(),
     authorityFingerprint: '1'.repeat(64),
   });
+}
+
+async function validPriorProcessPendingAuthorityMarker(
+  version: 'V1' | 'V2',
+  vaultSlot: string,
+): Promise<string> {
+  const seedSecrets = new Map([
+    [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-seed'],
+    [`neryth.vault-slot.${vaultSlot}`, '11'.repeat(32)],
+    ['neryth.active-vault-slot.v1', JSON.stringify({
+      version: 2, slot: vaultSlot, slots: [vaultSlot], offlineDeny: null,
+    })],
+  ]);
+  const seedFixture = dependencies({ secrets: seedSecrets });
+  const seedRuntime = new ProductionMobileRuntime({
+    ...seedFixture.dependencies,
+    credentialStoreProcessScope: {},
+    randomId: () => '20000000-0000-4000-8000-000000000099',
+  });
+  await seedRuntime.start();
+  const encoded = seedSecrets.get('neryth.pending-authority.v1');
+  if (!encoded) throw new Error('TEST_PENDING_AUTHORITY_MARKER_NOT_SEEDED');
+  if (version === 'V2') return encoded;
+  const parsed = JSON.parse(encoded) as Record<string, unknown>;
+  delete parsed.kind;
+  parsed.version = 1;
+  return JSON.stringify(parsed);
 }
 
 function armEvidenceRuntime(
@@ -2470,6 +3315,507 @@ async function armRealSqliteDisabledUnlockRuntime() {
 }
 
 describe('production mobile runtime cold start', () => {
+  it.each(['set', 'readback'] as const)(
+    'does not dispatch cold-start network work when the unscoped pre-arm %s fails',
+    async (failure) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const pendingAuthorityKey = 'neryth.pending-authority.v1';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+      ]);
+      let preArmWritten = false;
+      const secretStore: RuntimeTestSecretStore = {
+        get: jest.fn(async (key) => {
+          if (key === pendingAuthorityKey && failure === 'readback' && preArmWritten) return null;
+          return secrets.get(key) ?? null;
+        }),
+        set: jest.fn(async (key, value) => {
+          if (key === pendingAuthorityKey) {
+            if (failure === 'set') throw new Error('PENDING_AUTHORITY_PREARM_SET_FAILED');
+            preArmWritten = true;
+          }
+          secrets.set(key, value);
+        }),
+        remove: jest.fn(async (key) => { secrets.delete(key); }),
+      };
+      const refresh = jest.fn(async () => ({
+        accessToken: 'access-rotated',
+        refreshToken: 'refresh-rotated',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const fixture = dependencies({ secretStore, refresh });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2,
+            schemaVersion: 1,
+            cursor,
+            nextCursor: null,
+            changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+
+      await runtime.start();
+
+      expect(secretStore.set).toHaveBeenCalledWith(
+        pendingAuthorityKey,
+        expect.stringContaining('"kind":"VERIFYING_UNSCOPED"'),
+        'PROVISIONING_MARKER',
+      );
+      expect(refresh).not.toHaveBeenCalled();
+      expect(authoritativeMe).not.toHaveBeenCalled();
+      expect(authoritativeBootstrap).not.toHaveBeenCalled();
+      expect(runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+    },
+  );
+
+  it('write-ahead pre-arms before refresh and closes an offline replacement while /me is pending', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    let markRefreshStarted!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const refresh = jest.fn(async () => {
+      markRefreshStarted();
+      return {
+        accessToken: 'access-rotated',
+        refreshToken: 'refresh-rotated',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      };
+    });
+    let markMeStarted!: () => void;
+    let rejectMe!: (reason?: unknown) => void;
+    const meStarted = new Promise<void>((resolve) => { markMeStarted = resolve; });
+    const firstMe = new Promise<MobileMeV2Response>((_resolve, reject) => { rejectMe = reject; });
+    const authoritativeMe = jest.fn(async () => {
+      markMeStarted();
+      return firstMe;
+    });
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secrets, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+    let start: Promise<void> | null = null;
+    try {
+      start = runtime.start();
+      await refreshStarted;
+      expect(JSON.parse(secrets.get(pendingAuthorityKey) ?? 'null')).toMatchObject({
+        version: 2,
+        kind: 'VERIFYING_UNSCOPED',
+        vaultSlot: slot,
+      });
+      await meStarted;
+
+      const replacementSecrets = freshProcessSecretStore(secrets);
+      const replacement = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        secretStore: replacementSecrets.store,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      const oldVault = {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: 'neryth-prearm-replacement.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockResolvedValue(oldVault);
+      replacement.setOnline(false);
+      await replacement.start();
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      await expect(replacement.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      consoleError.mockRestore();
+      expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    } finally {
+      rejectMe(new MobileTransportError());
+      if (start) await (start as Promise<void>).catch(() => undefined);
+    }
+  });
+
+  it('removes a same-runtime unscoped marker before using a pre-response transport fallback', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const refresh = jest.fn(async () => { throw createRetryablePreDispatchAuthTransportError(); });
+    const fixture = dependencies({ secrets, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: jest.fn(async () => me as unknown as MobileMeV2Response),
+        bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(secrets.get(pendingAuthorityKey)).toBeUndefined();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED_OFFLINE',
+      online: false,
+      errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+    });
+    expect((runtime as unknown as {
+      pendingAuthoritativeAuthorityOwner: object | null;
+      pendingAuthoritativeAuthorityStartOwner: object | null;
+    }).pendingAuthoritativeAuthorityOwner).toBeNull();
+    expect((runtime as unknown as {
+      pendingAuthoritativeAuthorityStartOwner: object | null;
+    }).pendingAuthoritativeAuthorityStartOwner).toBeNull();
+  });
+
+  it('retains the marker when authoritative me fails after an authenticated refresh', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const authoritativeMe = jest.fn(async () => { throw new MobileTransportError(); });
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secrets, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(authoritativeBootstrap).not.toHaveBeenCalled();
+    expect(secrets.get(pendingAuthorityKey)).toEqual(expect.stringContaining('VERIFYING_UNSCOPED'));
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      online: true,
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      writeAuthority: 'FROZEN',
+    });
+    runtime.setOnline(false);
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('retains the marker and blocks offline recovery for a dispatched refresh ambiguity', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    // A dispatched public-auth transport timeout is intentionally not the
+    // branded NOT_DISPATCHED retry outcome. Session wraps it as
+    // REFRESH_AMBIGUOUS, so the write-ahead receipt must remain durable.
+    const refresh = jest.fn(async () => {
+      throw new MobilePublicAuthTransportError('DISPATCHED');
+    });
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secrets, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(authoritativeMe).not.toHaveBeenCalled();
+    expect(authoritativeBootstrap).not.toHaveBeenCalled();
+    expect(secrets.get(pendingAuthorityKey)).toEqual(expect.stringContaining('VERIFYING_UNSCOPED'));
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      online: true,
+      writeAuthority: 'FROZEN',
+      errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+
+    runtime.setOnline(false);
+    await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('retains the scoped marker when bootstrap fails after authoritative me', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => { throw new MobileTransportError(); });
+    const fixture = dependencies({ secrets, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(secrets.get(pendingAuthorityKey)!)).toMatchObject({
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
+      vaultSlot: slot,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+    });
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      online: true,
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      writeAuthority: 'FROZEN',
+    });
+    runtime.setOnline(false);
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it.each(['orphan-unscoped', 'orphan-v1', 'orphan-v2'] as const)(
+    'preserves a prior-process %s marker on pre-response transport failure',
+    async (markerKind) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const pendingAuthorityKey = 'neryth.pending-authority.v1';
+      const marker = markerKind === 'orphan-unscoped'
+        ? JSON.stringify({
+          version: 2,
+          kind: 'VERIFYING_UNSCOPED',
+          nonce: '20000000-0000-4000-8000-000000000098',
+          vaultSlot: slot,
+        })
+        : await validPriorProcessPendingAuthorityMarker(
+          markerKind === 'orphan-v1' ? 'V1' : 'V2',
+          slot,
+        );
+      const state = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+        [pendingAuthorityKey, marker],
+      ]);
+      const refresh = jest.fn(async () => { throw new MobileTransportError(); });
+      const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const fixture = dependencies({ secrets: state, refresh });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+
+      await runtime.start();
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(authoritativeMe).not.toHaveBeenCalled();
+      expect(authoritativeBootstrap).not.toHaveBeenCalled();
+      expect(state.get(pendingAuthorityKey)).toBe(marker);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'REAUTHENTICATION_REQUIRED',
+        online: true,
+        errorCode: 'REAUTHENTICATION_REQUIRED',
+        writeAuthority: 'FROZEN',
+      });
+    },
+  );
+
+  it.each(['remove', 'readback'] as const)(
+    'keeps a same-runtime marker fail-closed when transport fallback %s is ambiguous',
+    async (failure) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const pendingAuthorityKey = 'neryth.pending-authority.v1';
+      const state = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+      ]);
+      let removeAttempted = false;
+      const secretStore: RuntimeTestSecretStore = {
+        get: jest.fn(async (key) => state.get(key) ?? null),
+        set: jest.fn(async (key, value) => { state.set(key, value); }),
+        remove: jest.fn(async (key) => {
+          if (key === pendingAuthorityKey) {
+            removeAttempted = true;
+            if (failure === 'remove') throw new Error('PENDING_AUTHORITY_REMOVE_FAILED');
+            // Simulate a native commit whose readback still exposes the old
+            // bytes. The marker remains the durable fence.
+            return;
+          }
+          state.delete(key);
+        }),
+      };
+      const refresh = jest.fn(async () => { throw createRetryablePreDispatchAuthTransportError(); });
+      const fixture = dependencies({ secretStore, refresh });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: jest.fn(async () => me as unknown as MobileMeV2Response),
+          bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+
+      await runtime.start();
+
+      expect(removeAttempted).toBe(true);
+      expect(state.get(pendingAuthorityKey)).toEqual(expect.stringContaining('VERIFYING_UNSCOPED'));
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED',
+        online: true,
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+      });
+    },
+  );
+
+  it('cleans the exact marker owner when lifecycle changes after transport remove commits', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const state = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    let runtime: ProductionMobileRuntime | null = null;
+    let removeCount = 0;
+    let markRemoveFinished!: () => void;
+    const removeFinished = new Promise<void>((resolve) => { markRemoveFinished = resolve; });
+    const secretStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => {
+        if (key === pendingAuthorityKey) {
+          removeCount += 1;
+          state.delete(key);
+          if (removeCount === 1) {
+            runtime?.setForeground(false);
+            markRemoveFinished();
+          }
+          return;
+        }
+        state.delete(key);
+      }),
+    };
+    const refresh = jest.fn(async () => { throw createRetryablePreDispatchAuthTransportError(); });
+    const fixture = dependencies({ secretStore, refresh });
+    runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: jest.fn(async () => me as unknown as MobileMeV2Response),
+        bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    const start = runtime.start();
+    await removeFinished;
+    runtime.setForeground(true);
+    await start;
+
+    expect(removeCount).toBe(2);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(state.get(pendingAuthorityKey)).toBeUndefined();
+    expect((runtime as unknown as {
+      pendingAuthoritativeAuthorityOwner: object | null;
+      pendingAuthoritativeAuthorityStartOwner: object | null;
+    }).pendingAuthoritativeAuthorityOwner).toBeNull();
+    expect((runtime as unknown as {
+      pendingAuthoritativeAuthorityStartOwner: object | null;
+    }).pendingAuthoritativeAuthorityStartOwner).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED_OFFLINE',
+      online: false,
+      errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+    });
+  });
+
   it('quarantines the old real-SQL graph and publishes ACCESS_DISABLED without reinserting a disabled lease', async () => {
     const armed = await armRealSqliteDisabledUnlockRuntime();
     const configure = jest.spyOn(
@@ -2810,6 +4156,227 @@ describe('production mobile runtime cold start', () => {
       expect(challengeCalls).toBe(blockedStep === 'challenge' ? 2 : 1);
       expect(login).toHaveBeenCalledTimes(1);
       expect(runtime.getSnapshot()).toMatchObject({ phase: 'ACCOUNT_ACTION_REQUIRED' });
+    },
+  );
+
+  it.each([401, 403] as const)(
+    'does not leave a slot or pending authority marker when challenge rejects with HTTP %i',
+    async (status) => {
+      const secrets = new Map<string, string>();
+      const challenge = jest.fn(async () => {
+        throw new MobileApiError(status, 'MOBILE_CHALLENGE_REJECTED', 'private challenge failure', null);
+      });
+      const login = jest.fn(async () => ({
+        outcome: 'RESTRICTED' as const,
+        accountAccess: blockedAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      }));
+      const fixture = dependencies({ secrets });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        authGateway: {
+          discoverWorkspace: async () => ({
+            workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' as const,
+          }),
+          challenge,
+          login,
+        } as never,
+        randomId: () => '10000000-0000-4000-8000-000000000011',
+      });
+
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'secret' });
+
+      expect(challenge).toHaveBeenCalledTimes(1);
+      expect(login).not.toHaveBeenCalled();
+      expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+      expect(secrets.get('neryth.active-vault-slot.v1')).toBeUndefined();
+      expect(secrets.get('neryth.pending-authority.v1')).toBeUndefined();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+    },
+  );
+
+  it('pre-arms a no-locator password SESSION immediately before login and unlocks the reserved slot', async () => {
+    const slot = '10000000-0000-4000-8000-000000000011';
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const enrollmentAlias = signingEnrollmentSecretName('acme', 'tech@example.com');
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const enrollmentPublicKey = DeviceSigningKey.fromPrivateKeyHex('01'.repeat(32)).publicKeySpkiBase64Url();
+    const secrets = new Map([
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+      [enrollmentAlias, JSON.stringify({
+        v: 1,
+        state: 'ADOPTED_PUBLIC',
+        publicKeySpkiBase64Url: enrollmentPublicKey,
+      })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const database = new RuntimeEvidenceDatabase();
+    const databaseOpener = {
+      exists: jest.fn(async () => true),
+      open: jest.fn(async () => database),
+    };
+    fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({
+      ...input,
+      databaseOpener,
+    }));
+    const login = {
+      outcome: 'SESSION' as const,
+      accessToken: 'password-access',
+      refreshToken: 'password-refresh',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      deviceId: ids.deviceId,
+      deviceSessionId: '00000000-0000-4000-8000-000000000006',
+      integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    };
+    const loginObservedReservedState = jest.fn();
+    const fetcher = jest.fn(async (inputUrl: string | URL | Request) => {
+      switch (new URL(inputUrl.toString()).pathname) {
+        case '/api/v1/mobile/auth/workspace':
+          return mobileResponse({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' });
+        case '/api/v1/mobile/auth/challenge':
+          return mobileResponse({
+            challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60,
+            integrityVerification: 'METADATA_ONLY',
+          });
+        case '/api/v1/mobile/auth/login': {
+          const locator = JSON.parse(secrets.get(locatorKey) ?? 'null') as {
+            slot?: string | null;
+            slots?: string[];
+          } | null;
+          const marker = JSON.parse(secrets.get(pendingAuthorityKey) ?? 'null') as {
+            kind?: string;
+            vaultSlot?: string;
+          } | null;
+          expect(locator).toMatchObject({ slot: null, slots: [slot] });
+          expect(marker).toMatchObject({ kind: 'VERIFYING_UNSCOPED', vaultSlot: slot });
+          loginObservedReservedState();
+          return mobileResponse(login);
+        }
+        case '/api/v1/mobile/me':
+          return mobileResponse(me);
+        case '/api/v1/mobile/bootstrap':
+          return mobileResponse(bootstrap);
+        default:
+          throw new Error(`unexpected auth path: ${inputUrl}`);
+      }
+    });
+    const authGateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      fetcher as unknown as typeof fetch,
+    );
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway,
+      createApi: () => ({
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        myWork: async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+        }),
+        logout: async () => undefined,
+      }) as never,
+      randomId: () => slot,
+    });
+
+    try {
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+
+      expect(loginObservedReservedState).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', online: true });
+      expect(JSON.parse(secrets.get(locatorKey)!)).toMatchObject({ slot: null, slots: [slot] });
+      expect(JSON.parse(secrets.get(pendingAuthorityKey)!)).toMatchObject({
+        version: 2,
+        kind: 'SCOPED_CANDIDATE',
+        vaultSlot: slot,
+      });
+      expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+
+      await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
+
+      expect(fixture.dependencies.openVault.mock.calls.map(([input]) => input.slot)).toEqual([slot]);
+      expect(JSON.parse(secrets.get(locatorKey)!)).toMatchObject({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      });
+      expect(secrets.get(pendingAuthorityKey)).toBeUndefined();
+      expect(runtime.getSnapshot().phase).toBe('READY');
+    } finally {
+      runtime.setForeground(false);
+      await database.closeAsync();
+    }
+  });
+
+  it.each(['set', 'readback'] as const)(
+    'does not dispatch password authentication when no-locator slot reservation %s fails',
+    async (failure) => {
+      const locatorKey = 'neryth.active-vault-slot.v1';
+      const pendingAuthorityKey = 'neryth.pending-authority.v1';
+      const secrets = new Map<string, string>();
+      let locatorWritten = false;
+      const secretStore: RuntimeTestSecretStore = {
+        get: jest.fn(async (key) => {
+          if (key === locatorKey && failure === 'readback' && locatorWritten) return null;
+          return secrets.get(key) ?? null;
+        }),
+        set: jest.fn(async (key, value) => {
+          if (key === locatorKey && failure === 'set') {
+            throw new Error('ACTIVE_VAULT_SLOT_RESERVATION_SET_FAILED');
+          }
+          if (key === locatorKey) locatorWritten = true;
+          secrets.set(key, value);
+        }),
+        remove: jest.fn(async (key) => { secrets.delete(key); }),
+      };
+      const discoverWorkspace = jest.fn(async () => ({
+        workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' as const,
+      }));
+      const challenge = jest.fn(async () => ({
+        challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60,
+        integrityVerification: 'METADATA_ONLY' as const,
+      }));
+      const login = jest.fn(async () => ({
+        outcome: 'SESSION' as const,
+        accessToken: 'unexpected-access', refreshToken: 'unexpected-refresh',
+        tokenType: 'Bearer' as const, expiresInSeconds: 900, deviceId: ids.deviceId,
+        deviceSessionId: '00000000-0000-4000-8000-000000000006',
+        integrityVerification: 'METADATA_ONLY' as const,
+        accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const meCall = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const bootstrapCall = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const fixture = dependencies({ secrets, secretStore });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        authGateway: {
+          discoverWorkspace,
+          challenge,
+          login,
+          me: meCall,
+          bootstrap: bootstrapCall,
+        } as never,
+        randomId: () => '10000000-0000-4000-8000-000000000011',
+      });
+
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+
+      expect(discoverWorkspace).toHaveBeenCalledTimes(1);
+      expect(challenge).toHaveBeenCalledTimes(1);
+      expect(login).not.toHaveBeenCalled();
+      expect(meCall).not.toHaveBeenCalled();
+      expect(bootstrapCall).not.toHaveBeenCalled();
+      expect(secretStore.set).not.toHaveBeenCalledWith(
+        pendingAuthorityKey,
+        expect.any(String),
+        'PROVISIONING_MARKER',
+      );
+      expect(secrets.get(pendingAuthorityKey)).toBeUndefined();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
     },
   );
 
@@ -4000,25 +5567,29 @@ describe('production mobile runtime cold start', () => {
     });
     (runtime as unknown as { bindAuthoritySession(value: unknown): void }).bindAuthoritySession(session);
 
-    notify();
-    expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
-    expect(runtime.getSnapshot()).toMatchObject({
-      accountAccessRevision: ACCOUNT_REVISION_R1,
-      writeAuthority: 'VERIFYING',
-    });
-    await gate.started;
-    expect(signerLoad).not.toHaveBeenCalled();
-    gate.release();
-    await settleAuthorityFlights(runtime);
+    try {
+      notify();
+      expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+        writeAuthority: 'VERIFYING',
+      });
+      await gate.started;
+      expect(signerLoad).not.toHaveBeenCalled();
+      gate.release();
+      await settleAuthorityFlights(runtime);
 
-    expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'READY',
-      accountAccessRevision: ACCOUNT_REVISION_R2,
-      writeAuthority: 'FULL',
-    });
-    expect(signerLoad).toHaveBeenCalledTimes(1);
-    expect((runtime as unknown as { signer: unknown }).signer).toBe(nextSigner);
-    signerLoad.mockRestore();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+        writeAuthority: 'FULL',
+      });
+      expect(signerLoad).toHaveBeenCalledTimes(1);
+      expect((runtime as unknown as { signer: unknown }).signer).toBe(nextSigner);
+    } finally {
+      signerLoad.mockRestore();
+      await stopOnlineTestRuntime(runtime);
+    }
   });
 
   it('keeps read endpoints available while rejecting every field mutation in read-only mode', async () => {
@@ -4613,11 +6184,13 @@ describe('production mobile runtime cold start', () => {
       facilitySelection: { status: 'UNAVAILABLE', selectedFacilityId: null },
     });
     expect(fixture.writes).toEqual([
+      { key: 'neryth.pending-authority.v1', value: expect.stringContaining('"kind":"VERIFYING_UNSCOPED"') },
       { key: ACTIVE_REFRESH_TOKEN_KEY, value: 'refresh-rotated' },
-      { key: 'neryth.pending-authority.v1', value: expect.any(String) },
+      { key: 'neryth.pending-authority.v1', value: expect.stringContaining('"kind":"SCOPED_CANDIDATE"') },
     ]);
-    expect(JSON.parse(fixture.writes[1]!.value)).toMatchObject({
-      version: 1,
+    expect(JSON.parse(fixture.writes[2]!.value)).toMatchObject({
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
       companyId: ids.companyId,
       principalId: ids.principalId,
       authzVersion: me.principal.authzVersion,
@@ -4700,6 +6273,13 @@ describe('production mobile runtime cold start', () => {
       createApi: () => ({
         me: async () => candidateMe,
         bootstrap: async () => candidateBootstrap,
+        myWork: async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        }),
         logout: async () => undefined,
       }) as never,
     });
@@ -4718,7 +6298,8 @@ describe('production mobile runtime cold start', () => {
     });
     expect(secrets.get(pendingAuthorityKey)).toEqual(expect.any(String));
     expect(JSON.parse(secrets.get(pendingAuthorityKey)!)).toMatchObject({
-      version: 1,
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
       companyId: ids.companyId,
       principalId: ids.principalId,
       authzVersion: candidatePrincipal.authzVersion,
@@ -4734,6 +6315,13 @@ describe('production mobile runtime cold start', () => {
       createApi: () => ({
         me: async () => candidateMe,
         bootstrap: async () => candidateBootstrap,
+        myWork: async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        }),
         logout: async () => undefined,
       }) as never,
     });
@@ -4765,7 +6353,1636 @@ describe('production mobile runtime cold start', () => {
     };
     fixture.dependencies.openVault.mockResolvedValue(vault);
     await expect(runtime.unlock()).resolves.toBe(vault);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'READY',
+      writeAuthority: 'FULL',
+      assignedProjectionState: 'CURRENT',
+      leaseState: 'VALID',
+    });
     expect(secrets.get(pendingAuthorityKey)).toBeUndefined();
+    await runtime.lockVault();
+    runtime.setForeground(false);
+    runtime.setOnline(false);
+    await settleAuthorityFlights(runtime);
+    await database.closeAsync();
+  });
+
+  it('keeps a cold-start candidate FROZEN when assigned-work support is unavailable', async () => {
+    const candidate = await coldStartCandidateFixture({ includeMyWork: false });
+    let replacement: ProductionMobileRuntime | null = null;
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await candidate.runtime.start();
+      const markerBeforeUnlock = candidate.secrets.get(candidate.pendingAuthorityKey);
+      await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+
+      expect(candidate.runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED',
+        online: true,
+        principal: null,
+        activeFacility: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
+      });
+      expect(candidate.runtime.getSnapshot().phase).not.toBe('READY');
+      expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBe(markerBeforeUnlock);
+      expect(candidate.api.me).toHaveBeenCalledTimes(1);
+      expect(candidate.api.bootstrap).toHaveBeenCalledTimes(1);
+      expect(candidate.fixture.dependencies.openVault).toHaveBeenCalledTimes(1);
+      expect(candidate.vault.lock).toHaveBeenCalledTimes(1);
+
+      const replacementStore = freshProcessSecretStore(candidate.secrets);
+      replacement = new ProductionMobileRuntime({
+        ...candidate.fixture.dependencies,
+        secretStore: replacementStore.store,
+        authGateway: realSessionAuthGateway({
+          me: candidate.candidateMe,
+          bootstrap: candidate.candidateBootstrap,
+        }),
+        createApi: () => candidate.api as never,
+        credentialStoreProcessScope: {},
+      });
+      replacement.setOnline(false);
+      await replacement.start();
+      expect(replacement.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE',
+        principal: null,
+        activeFacility: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'UNKNOWN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      });
+      await expect(replacement.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      expect(candidate.fixture.dependencies.openVault).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(candidate.runtime);
+      if (replacement) await stopOnlineTestRuntime(replacement);
+      await settleAuthorityFlights(candidate.runtime);
+      if (replacement) await settleAuthorityFlights(replacement);
+      await candidate.database.closeAsync();
+    }
+  });
+
+  it('retains the cold-start candidate marker when the authorization cache cannot stage', async () => {
+    const candidate = await coldStartCandidateFixture();
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await candidate.runtime.start();
+      const markerBeforeUnlock = candidate.secrets.get(candidate.pendingAuthorityKey);
+      // Keep the candidate bootstrap/lease persistence path valid, then make
+      // the private authorization cache unavailable at staging time.
+      candidate.database.unavailableLeaseFacilities.add(ids.facilityId);
+      await expect(candidate.runtime.unlock()).rejects.toThrow('MOBILE_AUTHORITY_STAGING_FAILED');
+
+      expect(candidate.runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED',
+        online: true,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+        errorCode: 'MOBILE_VAULT_UNLOCK_FAILED',
+      });
+      expect(candidate.runtime.getSnapshot().phase).not.toBe('READY');
+      expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect(candidate.secrets.get(candidate.pendingAuthorityKey)).toBe(markerBeforeUnlock);
+      expect(candidate.api.me).toHaveBeenCalledTimes(1);
+      expect(candidate.api.bootstrap).toHaveBeenCalledTimes(1);
+      expect(candidate.myWork).not.toHaveBeenCalled();
+      expect(candidate.fixture.dependencies.openVault).toHaveBeenCalledTimes(1);
+      expect(candidate.vault.lock).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(candidate.runtime);
+      await settleAuthorityFlights(candidate.runtime);
+      await candidate.database.closeAsync();
+    }
+  });
+
+  it.each(['V1', 'V2'] as const)(
+    'adopts a prior-process %s scoped marker, completes online install, and clears it exactly',
+    async (markerVersion) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const pendingAuthorityKey = 'neryth.pending-authority.v1';
+      const marker = await validPriorProcessPendingAuthorityMarker(markerVersion, slot);
+      const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const durableSnapshot = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+        [pendingAuthorityKey, marker],
+        [signingKeyName, '01'.repeat(32)],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]);
+      const processStore = freshProcessSecretStore(durableSnapshot);
+      const refresh = jest.fn(async () => ({
+        accessToken: 'access-rotated',
+        refreshToken: 'refresh-rotated',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const fixture = dependencies({ secretStore: processStore.store, refresh });
+      const database = new RuntimeEvidenceDatabase();
+      const vault = {
+        database,
+        databaseName: 'neryth-prior-process-marker.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockResolvedValue(vault);
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2,
+            schemaVersion: 1,
+            cursor,
+            nextCursor: null,
+            changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+
+      await runtime.start();
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(authoritativeMe).toHaveBeenCalled();
+      expect(authoritativeBootstrap).toHaveBeenCalled();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED',
+        principal: { companyId: ids.companyId, principalId: ids.principalId },
+        writeAuthority: 'UNKNOWN',
+        leaseState: 'NO_LEASE',
+      });
+
+      await expect(runtime.unlock()).resolves.toBe(vault);
+
+      expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+      expect((runtime as unknown as {
+        pendingAuthoritativeAuthorityStartOwner: object | null;
+      }).pendingAuthoritativeAuthorityStartOwner).toBeNull();
+      expect(runtime.getSnapshot().phase).toBe('READY');
+    },
+  );
+
+  it.each(['V1', 'V2'] as const)(
+    'rebinds a prior-process %s marker from a retained candidate slot to the active slot',
+    async (markerVersion) => {
+      const markerSlot = '10000000-0000-4000-8000-000000000001';
+      const activeSlot = '10000000-0000-4000-8000-000000000002';
+      const pendingAuthorityKey = 'neryth.pending-authority.v1';
+      const marker = await validPriorProcessPendingAuthorityMarker(markerVersion, markerSlot);
+      const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const durableSnapshot = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${markerSlot}`, '11'.repeat(32)],
+        [`neryth.vault-slot.${activeSlot}`, '22'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: activeSlot, slots: [markerSlot, activeSlot], offlineDeny: null,
+        })],
+        [pendingAuthorityKey, marker],
+        [signingKeyName, '01'.repeat(32)],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]);
+      const processStore = freshProcessSecretStore(durableSnapshot);
+      const refresh = jest.fn(async () => ({
+        accessToken: 'access-rotated',
+        refreshToken: 'refresh-rotated',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const fixture = dependencies({ secretStore: processStore.store, refresh });
+      const database = new RuntimeEvidenceDatabase();
+      const vault = {
+        database,
+        databaseName: 'neryth-target-slot-rebound.db',
+        vaultId: activeSlot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockImplementation(async (input) => {
+        if (input.slot === markerSlot) throw new VaultError('VAULT_SCOPE_MISMATCH', 'retained candidate');
+        if (input.slot !== activeSlot) throw new Error('TEST_UNEXPECTED_VAULT_SLOT');
+        return vault;
+      });
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2,
+            schemaVersion: 1,
+            cursor,
+            nextCursor: null,
+            changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+
+      await runtime.start();
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(authoritativeMe).toHaveBeenCalledTimes(1);
+      expect(authoritativeBootstrap).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(processStore.state.get(pendingAuthorityKey)!)).toMatchObject({
+        version: markerVersion === 'V1' ? 1 : 2,
+        ...(markerVersion === 'V2' ? { kind: 'SCOPED_CANDIDATE' } : {}),
+        vaultSlot: markerSlot,
+      });
+
+      await expect(runtime.unlock()).resolves.toBe(vault);
+
+      expect(fixture.dependencies.openVault.mock.calls.map(([input]) => input.slot)).toEqual([
+        activeSlot,
+      ]);
+      expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+      expect((runtime as unknown as {
+        pendingAuthoritativeAuthorityStartOwner: object | null;
+      }).pendingAuthoritativeAuthorityStartOwner).toBeNull();
+      expect((await loadActiveVaultSlot(processStore.store))?.slot).toBe(activeSlot);
+      expect(runtime.getSnapshot().phase).toBe('READY');
+    },
+  );
+
+  it('rebinds a prior-process unscoped marker from a retained candidate slot to the active slot', async () => {
+    const markerSlot = '10000000-0000-4000-8000-000000000001';
+    const activeSlot = '10000000-0000-4000-8000-000000000002';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const marker = JSON.stringify({
+      version: 2,
+      kind: 'VERIFYING_UNSCOPED',
+      nonce: '20000000-0000-4000-8000-000000000097',
+      vaultSlot: markerSlot,
+    });
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const durableSnapshot = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${markerSlot}`, '11'.repeat(32)],
+      [`neryth.vault-slot.${activeSlot}`, '22'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: activeSlot, slots: [markerSlot, activeSlot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, marker],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    const processStore = freshProcessSecretStore(durableSnapshot);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secretStore: processStore.store, refresh });
+    const vault = {
+      database: new RuntimeEvidenceDatabase(),
+      databaseName: 'neryth-unscoped-target-slot-rebound.db',
+      vaultId: activeSlot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    fixture.dependencies.openVault.mockImplementation(async (input) => {
+      if (input.slot === markerSlot) throw new VaultError('VAULT_SCOPE_MISMATCH', 'retained candidate');
+      if (input.slot !== activeSlot) throw new Error('TEST_UNEXPECTED_VAULT_SLOT');
+      return vault;
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        })),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(processStore.state.get(pendingAuthorityKey)!)).toMatchObject({
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
+      nonce: '20000000-0000-4000-8000-000000000097',
+      vaultSlot: markerSlot,
+    });
+
+    await expect(runtime.unlock()).resolves.toBe(vault);
+
+    expect(fixture.dependencies.openVault.mock.calls.map(([input]) => input.slot)).toEqual([activeSlot]);
+    expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+    expect((await loadActiveVaultSlot(processStore.store))?.slot).toBe(activeSlot);
+    expect(runtime.getSnapshot().phase).toBe('READY');
+  });
+
+  it.each(['V1', 'V2'] as const)(
+    'adopts a prior-process %s scoped marker during password sign-in when refresh is absent',
+    async (markerVersion) => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const marker = await validPriorProcessPendingAuthorityMarker(markerVersion, slot);
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const enrollmentAlias = signingEnrollmentSecretName('acme', 'tech@example.com');
+    const enrollmentPublicKey = DeviceSigningKey.fromPrivateKeyHex('01'.repeat(32)).publicKeySpkiBase64Url();
+    const durableSnapshot = new Map([
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, marker],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+      [enrollmentAlias, JSON.stringify({
+        v: 1,
+        state: 'ADOPTED_PUBLIC',
+        publicKeySpkiBase64Url: enrollmentPublicKey,
+      })],
+    ]);
+    const processStore = freshProcessSecretStore(durableSnapshot);
+    const fixture = dependencies({ secretStore: processStore.store });
+    const database = new RuntimeEvidenceDatabase();
+    const databaseOpener = {
+      exists: jest.fn(async () => true),
+      open: jest.fn(async () => database),
+    };
+    fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({
+      ...input,
+      databaseOpener,
+    }));
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: realSessionAuthGateway(),
+      createApi: () => ({
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        })),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT',
+      errorCode: null,
+      writeAuthority: 'UNKNOWN',
+    });
+    expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
+    expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+    expect(runtime.getSnapshot().phase).toBe('LOCKED');
+    await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
+
+    expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+    expect(runtime.getSnapshot().phase).toBe('READY');
+    },
+  );
+
+  it('upgrades a prior-process V2 unscoped marker during password sign-in before clearing it', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const scopedMarker = JSON.parse(await validPriorProcessPendingAuthorityMarker('V2', slot)) as {
+      nonce: string;
+      vaultSlot: string;
+    };
+    const marker = JSON.stringify({
+      version: 2,
+      kind: 'VERIFYING_UNSCOPED',
+      nonce: scopedMarker.nonce,
+      vaultSlot: scopedMarker.vaultSlot,
+    });
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const enrollmentAlias = signingEnrollmentSecretName('acme', 'tech@example.com');
+    const enrollmentPublicKey = DeviceSigningKey.fromPrivateKeyHex('01'.repeat(32)).publicKeySpkiBase64Url();
+    const durableSnapshot = new Map([
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, marker],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+      [enrollmentAlias, JSON.stringify({
+        v: 1,
+        state: 'ADOPTED_PUBLIC',
+        publicKeySpkiBase64Url: enrollmentPublicKey,
+      })],
+    ]);
+    const processStore = freshProcessSecretStore(durableSnapshot);
+    const fixture = dependencies({ secretStore: processStore.store });
+    const database = new RuntimeEvidenceDatabase();
+    const databaseOpener = {
+      exists: jest.fn(async () => true),
+      open: jest.fn(async () => database),
+    };
+    fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({
+      ...input,
+      databaseOpener,
+    }));
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: realSessionAuthGateway(),
+      createApi: () => ({
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        })),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: null });
+    expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+    expect(runtime.getSnapshot().phase).toBe('LOCKED');
+    expect(processStore.state.get(pendingAuthorityKey)).toEqual(expect.stringContaining('SCOPED_CANDIDATE'));
+    expect(JSON.parse(processStore.state.get(pendingAuthorityKey)!)).toMatchObject({
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
+      nonce: scopedMarker.nonce,
+      vaultSlot: slot,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+    });
+
+    await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
+    expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+    expect(runtime.getSnapshot().phase).toBe('READY');
+  });
+
+  it('keeps a prior-process marker fail-closed when password sign-in scope differs', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const originalMarker = await validPriorProcessPendingAuthorityMarker('V2', slot);
+    const markerRecord = JSON.parse(originalMarker) as Record<string, unknown>;
+    markerRecord.principalId = 'different-principal';
+    const marker = JSON.stringify(markerRecord);
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const enrollmentAlias = signingEnrollmentSecretName('acme', 'tech@example.com');
+    const enrollmentPublicKey = DeviceSigningKey.fromPrivateKeyHex('01'.repeat(32)).publicKeySpkiBase64Url();
+    const state = new Map([
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, marker],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+      [enrollmentAlias, JSON.stringify({
+        v: 1,
+        state: 'ADOPTED_PUBLIC',
+        publicKeySpkiBase64Url: enrollmentPublicKey,
+      })],
+    ]);
+    const processStore = freshProcessSecretStore(state);
+    const fixture = dependencies({ secretStore: processStore.store });
+    const database = new RuntimeEvidenceDatabase();
+    const databaseOpener = {
+      exists: jest.fn(async () => true),
+      open: jest.fn(async () => database),
+    };
+    fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({
+      ...input,
+      databaseOpener,
+    }));
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: realSessionAuthGateway(),
+      createApi: () => ({
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+          protocolVersion: 2,
+          schemaVersion: 1,
+          cursor,
+          nextCursor: null,
+          changes: [],
+        })),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+
+    expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNED_OUT',
+      writeAuthority: 'FROZEN',
+      errorCode: 'MOBILE_PENDING_AUTHORITY_MARKER_SCOPE_MISMATCH',
+    });
+    expect((await loadActiveVaultSlot(processStore.store))?.offlineDeny).toEqual(
+      expect.objectContaining({ reason: 'IDENTITY_TRANSITION' }),
+    );
+    await expect(runtime.unlock()).rejects.toThrow();
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('fails closed before network when a prior-process scoped marker targets another slot', async () => {
+    const activeSlot = '10000000-0000-4000-8000-000000000001';
+    const markerSlot = '10000000-0000-4000-8000-000000000002';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const durableSnapshot = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${activeSlot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: activeSlot, slots: [activeSlot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, pendingAuthorityMarkerBytes(markerSlot)],
+    ]);
+    const processStore = freshProcessSecretStore(durableSnapshot);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'should-not-run',
+      refreshToken: 'should-not-run',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secretStore: processStore.store, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(authoritativeMe).not.toHaveBeenCalled();
+    expect(authoritativeBootstrap).not.toHaveBeenCalled();
+    expect(processStore.state.get(pendingAuthorityKey)).toBe(durableSnapshot.get(pendingAuthorityKey));
+    expect(runtime.getSnapshot()).toMatchObject({
+      writeAuthority: 'FROZEN',
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+    });
+  });
+
+  it('fails closed before network when a prior-process unscoped marker targets another slot', async () => {
+    const activeSlot = '10000000-0000-4000-8000-000000000001';
+    const markerSlot = '10000000-0000-4000-8000-000000000002';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const marker = JSON.stringify({
+      version: 2,
+      kind: 'VERIFYING_UNSCOPED',
+      nonce: '20000000-0000-4000-8000-000000000096',
+      vaultSlot: markerSlot,
+    });
+    const durableSnapshot = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${activeSlot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot: activeSlot, slots: [activeSlot], offlineDeny: null,
+      })],
+      [pendingAuthorityKey, marker],
+    ]);
+    const processStore = freshProcessSecretStore(durableSnapshot);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'should-not-run',
+      refreshToken: 'should-not-run',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secretStore: processStore.store, refresh });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    await runtime.start();
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(authoritativeMe).not.toHaveBeenCalled();
+    expect(authoritativeBootstrap).not.toHaveBeenCalled();
+    expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
+    expect(runtime.getSnapshot()).toMatchObject({
+      writeAuthority: 'FROZEN',
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+    });
+  });
+
+  it('rebinds a same-runtime pre-arm owner across a background foreground retry', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const state = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    let runtime: ProductionMobileRuntime | null = null;
+    let flipped = false;
+    let markFlipped!: () => void;
+    const lifecycleFlipped = new Promise<void>((resolve) => { markFlipped = resolve; });
+    const store: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => {
+        const value = state.get(key) ?? null;
+        if (!flipped && key === pendingAuthorityKey && value?.includes('VERIFYING_UNSCOPED')) {
+          flipped = true;
+          queueMicrotask(() => {
+            runtime?.setForeground(false);
+            runtime?.setForeground(true);
+            markFlipped();
+          });
+        }
+        return value;
+      }),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const authoritativeMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+    const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+    const fixture = dependencies({ secretStore: store, refresh });
+    runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    const start = runtime.start();
+    await lifecycleFlipped;
+    await start;
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(authoritativeMe).toHaveBeenCalledTimes(1);
+    expect(authoritativeBootstrap).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(state.get(pendingAuthorityKey)!)).toMatchObject({
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
+      vaultSlot: slot,
+    });
+  });
+
+  it('fences an offline unlock when a same-scope runtime commits a pending marker after its initial read', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+
+    const offline = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    const oldVault = offline.vault;
+    const oldOpen = (offline.runtime as unknown as {
+      dependencies: { openVault: MobileRuntimeDependencies['openVault'] };
+    }).dependencies.openVault;
+    let releaseOpen!: () => void;
+    let markOpenStarted!: () => void;
+    const openGate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    const openStarted = new Promise<void>((resolve) => { markOpenStarted = resolve; });
+    (offline.runtime as unknown as {
+      dependencies: { openVault: MobileRuntimeDependencies['openVault'] };
+    }).dependencies.openVault = jest.fn(async () => {
+      markOpenStarted();
+      await openGate;
+      return oldVault;
+    });
+    Object.assign(offline.runtime as unknown as Record<string, unknown>, {
+      vault: null,
+      snapshot: {
+        ...offline.runtime.getSnapshot(),
+        phase: 'LOCKED_OFFLINE',
+        online: false,
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'UNKNOWN',
+        leaseState: 'NO_LEASE',
+        errorCode: null,
+      },
+      authorityBootstrapRefreshRequired: false,
+      authorization: null,
+      signer: null,
+      syncEngine: null,
+    });
+
+    let releaseRefresh!: () => void;
+    let markRefreshStarted!: () => void;
+    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const refresh = jest.fn(async () => {
+      markRefreshStarted();
+      await refreshGate;
+      return {
+        accessToken: 'access-rotated',
+        refreshToken: 'refresh-rotated',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      };
+    });
+    const onlineFixture = dependencies({ secretStore: sharedStore, refresh });
+    const online = new ProductionMobileRuntime({
+      ...onlineFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+      createApi: () => ({
+        me: jest.fn(async () => me as unknown as MobileMeV2Response),
+        bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    let resolveMarkerCommit!: () => void;
+    const markerCommit = new Promise<void>((resolve) => { resolveMarkerCommit = resolve; });
+    let markerReadbackObserved = false;
+    const originalStoreGet = sharedStore.get;
+    sharedStore.get = jest.fn(async (key, ...metadata) => {
+      const value = await originalStoreGet(key, ...metadata);
+      if (key === pendingAuthorityKey && value !== null && !markerReadbackObserved) {
+        markerReadbackObserved = true;
+        resolveMarkerCommit();
+      }
+      return value;
+    });
+    let releaseConfigure!: () => void;
+    const configureGate = new Promise<void>((resolve) => { releaseConfigure = resolve; });
+    type ConfigureUnlockedRuntime = (
+      expectedGeneration?: number,
+      lifecycleGuard?: () => boolean,
+      allowAuthoritativeTransition?: boolean,
+    ) => Promise<boolean>;
+    const originalConfigure = (offline.runtime as unknown as {
+      configureUnlockedRuntime: ConfigureUnlockedRuntime;
+    }).configureUnlockedRuntime.bind(offline.runtime);
+    let markerWriterTriggered = false;
+    Object.assign(offline.runtime as unknown as Record<string, unknown>, {
+      configureUnlockedRuntime: async (
+        expectedGeneration?: number,
+        lifecycleGuard?: () => boolean,
+        allowAuthoritativeTransition?: boolean,
+      ) => {
+        if (!markerWriterTriggered) {
+          markerWriterTriggered = true;
+          start = online.start();
+          await markerCommit;
+          await configureGate;
+        }
+        return originalConfigure(expectedGeneration, lifecycleGuard, allowAuthoritativeTransition);
+      },
+    });
+
+    const unlock = offline.runtime.unlock();
+    let start: Promise<void> | null = null;
+    try {
+      await openStarted;
+      releaseOpen();
+      await refreshStarted;
+      expect(JSON.parse(state.get(pendingAuthorityKey)!)).toMatchObject({
+        version: 2,
+        kind: 'VERIFYING_UNSCOPED',
+        vaultSlot: slot,
+      });
+
+      releaseConfigure();
+      await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(oldVault.lock).toHaveBeenCalledTimes(1);
+      expect(offline.runtime.getSnapshot().phase).not.toBe('READY');
+      expect(offline.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+
+      releaseRefresh();
+      await expect(start).resolves.toBeUndefined();
+    } finally {
+      releaseOpen();
+      releaseRefresh();
+      await unlock.catch(() => undefined);
+      if (start) await (start as Promise<void>).catch(() => undefined);
+      await stopOnlineTestRuntime(offline.runtime);
+      await stopOnlineTestRuntime(online);
+      (offline.runtime as unknown as {
+        dependencies: { openVault: MobileRuntimeDependencies['openVault'] };
+      }).dependencies.openVault = oldOpen;
+    }
+  });
+
+  it('synchronously fences a READY peer before a different runtime writes a pending marker', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    let pendingReads = 0;
+    let releasePendingRead!: () => void;
+    let markPendingReadStarted!: () => void;
+    const pendingReadGate = new Promise<void>((resolve) => { releasePendingRead = resolve; });
+    const pendingReadStarted = new Promise<void>((resolve) => { markPendingReadStarted = resolve; });
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => {
+        if (key === pendingAuthorityKey) {
+          pendingReads += 1;
+          if (pendingReads === 2) {
+            markPendingReadStarted();
+            await pendingReadGate;
+          }
+        }
+        return state.get(key) ?? null;
+      }),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const ready = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    await (ready.runtime as unknown as {
+      bindBiometricSlot(input: {
+        slot: string;
+        scope: { companyId: string; principalId: string };
+        prompt: null;
+      }): Promise<void>;
+    }).bindBiometricSlot({
+      slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      prompt: null,
+    });
+    const retainedDraft = pendingEvidenceDraft();
+    ready.setSessionAuthority(readOnlyAccess, ACCOUNT_REVISION_R2);
+    const readOnlyBootstrap = {
+      ...multiFacilityBootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      leases: [],
+    };
+    Object.assign(ready.runtime as unknown as Record<string, unknown>, {
+      bootstrap: readOnlyBootstrap,
+      snapshot: readySnapshot(ready.runtime, {
+        phase: 'OFFLINE_READY',
+        online: false,
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+        writeAuthority: 'FROZEN',
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED',
+          selectedFacilityId: ids.facilityId,
+          pendingFacilityId: null,
+          revision: 1,
+        },
+        workItems: [retainedDraft],
+        selectedWorkLocalId: retainedDraft.localId,
+        cachedWork: retainedDraft,
+        assignedProjectionState: 'STALE',
+        lastSuccessfulSync: retainedDraft.updatedAt,
+      }),
+    });
+    await (ready.runtime as unknown as {
+      configureUnlockedRuntime: () => Promise<boolean>;
+    }).configureUnlockedRuntime();
+
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const fixture = dependencies({ secretStore: sharedStore, refresh });
+    const writer = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      credentialStoreProcessScope: processScope,
+      createApi: () => ({
+        me: jest.fn(async () => me as unknown as MobileMeV2Response),
+        bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+    const start = writer.start();
+    try {
+      await pendingReadStarted;
+
+      // The writer has synchronously reserved the process-scope marker before
+      // its first SecureStore await. A READY peer must already be unable to
+      // expose or use its old authority at this point.
+      expect((ready.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((ready.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((ready.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect((ready.runtime as unknown as { vault: unknown }).vault).toBeNull();
+      expect((ready.runtime as unknown as { bootstrap: unknown }).bootstrap).toBeNull();
+      expect((ready.runtime as unknown as { api: unknown }).api).toBeNull();
+      expect((ready.runtime as unknown as { session: unknown }).session).toBeNull();
+      expect(ready.runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE',
+        principal: null,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE',
+          selectedFacilityId: null,
+          pendingFacilityId: null,
+          revision: null,
+        },
+        workItems: [],
+        cachedWork: null,
+        lastSuccessfulSync: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      });
+
+      releasePendingRead();
+      await start;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(ready.vault.lock).toHaveBeenCalledTimes(1);
+    } finally {
+      releasePendingRead();
+      await start.catch(() => undefined);
+      await stopOnlineTestRuntime(ready.runtime);
+      await stopOnlineTestRuntime(writer);
+    }
+  });
+
+  it('serializes absent-key pre-arm writers so only one nonce can become durable', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    let releaseFirstGet!: () => void;
+    let markFirstGetStarted!: () => void;
+    const firstGetStarted = new Promise<void>((resolve) => { markFirstGetStarted = resolve; });
+    const firstGetGate = new Promise<void>((resolve) => { releaseFirstGet = resolve; });
+    let pendingReads = 0;
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => {
+        if (key === pendingAuthorityKey && pendingReads++ === 0) {
+          markFirstGetStarted();
+          await firstGetGate;
+        }
+        return state.get(key) ?? null;
+      }),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const firstFixture = dependencies({ secretStore: sharedStore });
+    const secondFixture = dependencies({ secretStore: sharedStore });
+    const first = new ProductionMobileRuntime({
+      ...firstFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+      randomId: () => '20000000-0000-4000-8000-000000000101',
+    });
+    const second = new ProductionMobileRuntime({
+      ...secondFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+      randomId: () => '20000000-0000-4000-8000-000000000102',
+    });
+    type EnsureUnscoped = (
+      vaultSlot: string,
+      startOwner: object,
+      allowedVaultSlots: readonly string[],
+    ) => Promise<{ encoded: string }>;
+    const ensureFirst = (first as unknown as { ensurePendingAuthoritativeAuthorityUnscopedMarker: EnsureUnscoped })
+      .ensurePendingAuthoritativeAuthorityUnscopedMarker.bind(first);
+    const ensureSecond = (second as unknown as { ensurePendingAuthoritativeAuthorityUnscopedMarker: EnsureUnscoped })
+      .ensurePendingAuthoritativeAuthorityUnscopedMarker.bind(second);
+    const firstAttempt = ensureFirst(slot, Object.freeze({}), [slot]);
+    await firstGetStarted;
+    const secondAttempt = ensureSecond(slot, Object.freeze({}), [slot]);
+    await expect(secondAttempt).rejects.toThrow('MOBILE_PENDING_AUTHORITY_OWNER_CONFLICT');
+    expect(sharedStore.set).not.toHaveBeenCalled();
+
+    releaseFirstGet();
+    const firstOwner = await firstAttempt;
+    expect(sharedStore.set).toHaveBeenCalledTimes(1);
+    expect(state.get(pendingAuthorityKey)).toBe(firstOwner.encoded);
+    expect(firstOwner.encoded).toContain('20000000-0000-4000-8000-000000000101');
+    expect(firstOwner.encoded).not.toContain('20000000-0000-4000-8000-000000000102');
+  });
+
+  it('rejects a bare second privileged claim without fencing the existing peer', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const processScope = {};
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const first = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    const second = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    const bind = (runtime: ProductionMobileRuntime) => (runtime as unknown as {
+      bindBiometricSlot(input: {
+        slot: string;
+        scope: { companyId: string; principalId: string };
+        prompt: null;
+      }): Promise<void>;
+    }).bindBiometricSlot({
+      slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      prompt: null,
+    });
+    await bind(first.runtime);
+    await bind(second.runtime);
+    await expect((first.runtime as unknown as { configureUnlockedRuntime: () => Promise<boolean> })
+      .configureUnlockedRuntime()).resolves.toBe(true);
+    expect(first.runtime.getSnapshot().writeAuthority).toBe('FULL');
+
+    await expect((second.runtime as unknown as { configureUnlockedRuntime: () => Promise<boolean> })
+      .configureUnlockedRuntime()).resolves.toBe(false);
+    expect(first.runtime.getSnapshot()).toMatchObject({
+      writeAuthority: 'FULL',
+    });
+    expect((first.runtime as unknown as { vault: unknown }).vault).not.toBeNull();
+    expect((first.runtime as unknown as { bootstrap: unknown }).bootstrap).not.toBeNull();
+    expect((first.runtime as unknown as { signer: unknown }).signer).not.toBeNull();
+    expect(second.runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      principal: null,
+      activeFacility: null,
+      workItems: [],
+      cachedWork: null,
+      writeAuthority: 'FROZEN',
+      leaseState: 'NO_LEASE',
+    });
+    expect((second.runtime as unknown as { vault: unknown }).vault).toBeNull();
+    expect((second.runtime as unknown as { bootstrap: unknown }).bootstrap).toBeNull();
+    expect((second.runtime as unknown as { signer: unknown }).signer).toBeNull();
+  });
+
+  it('does not publish an online graph after a foreign marker mutation completes during configure', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const armed = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    const staleBootstrap = {
+      ...multiFacilityBootstrap,
+      // Force the real private-authority fence without contracting the
+      // principal scope, while keeping the AccessSession coherent with the
+      // incoming FULL response.
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+    };
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      bootstrap: staleBootstrap,
+      snapshot: readySnapshot(armed.runtime, {
+        writeAuthority: 'FULL',
+      }),
+      authorityRefreshRequired: false,
+    });
+    const ensure = (armed.runtime as unknown as {
+      ensurePendingAuthoritativeAuthorityUnscopedMarker: (
+        vaultSlot: string,
+        startOwner: object,
+        allowedVaultSlots: readonly string[],
+      ) => Promise<{
+        encoded: string;
+        marker: { version: number; kind?: string; nonce: string; vaultSlot: string };
+      }>;
+    }).ensurePendingAuthoritativeAuthorityUnscopedMarker.bind(armed.runtime);
+    const markerA = await ensure(slot, Object.freeze({ owner: 'A' }), [slot]);
+
+    const replacement = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    const replacementEnsure = (replacement.runtime as unknown as {
+      ensurePendingAuthoritativeAuthorityUnscopedMarker: (
+        vaultSlot: string,
+        startOwner: object,
+        allowedVaultSlots: readonly string[],
+      ) => Promise<{
+        encoded: string;
+        marker: { version: number; kind?: string; nonce: string; vaultSlot: string };
+      }>;
+    }).ensurePendingAuthoritativeAuthorityUnscopedMarker.bind(replacement.runtime);
+    const originalConfigure = (armed.runtime as unknown as {
+      configureUnlockedRuntime: (
+        expectedGeneration?: number,
+        lifecycleGuard?: () => boolean,
+        allowAuthoritativeTransition?: boolean,
+      ) => Promise<boolean>;
+    }).configureUnlockedRuntime.bind(armed.runtime);
+    let configureEntered = false;
+    let markerB: Awaited<ReturnType<typeof replacementEnsure>> | null = null;
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      configureUnlockedRuntime: async (
+        expectedGeneration?: number,
+        lifecycleGuard?: () => boolean,
+        allowAuthoritativeTransition?: boolean,
+      ) => {
+        configureEntered = true;
+        markerB = await replacementEnsure(slot, Object.freeze({ owner: 'B' }), [slot]);
+        expect(state.get(pendingAuthorityKey)).toBe(markerB.encoded);
+        expect(JSON.parse(markerB.encoded)).toMatchObject({
+          version: 2,
+          kind: 'VERIFYING_UNSCOPED',
+          vaultSlot: slot,
+        });
+        expect(markerB.marker.nonce).not.toBe(markerA.marker.nonce);
+        return originalConfigure(expectedGeneration, lifecycleGuard, allowAuthoritativeTransition);
+      },
+    });
+
+    try {
+      await armed.runtime.resumeOnline();
+
+      expect(configureEntered).toBe(true);
+      expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect(armed.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      // Object.assign installs the continuation dynamically, so TypeScript's
+      // control-flow analysis cannot see the callback assignment here.
+      const markerBResult = markerB as unknown as {
+        encoded: string;
+        marker: { nonce: string };
+      } | null;
+      expect(state.get(pendingAuthorityKey)).toBe(markerBResult?.encoded);
+      expect(JSON.parse(state.get(pendingAuthorityKey) ?? '{}')).toMatchObject({
+        version: 2,
+        kind: 'VERIFYING_UNSCOPED',
+        vaultSlot: slot,
+      });
+      expect(markerBResult?.marker.nonce).not.toBe(markerA.marker.nonce);
+      // B owns the exact replacement bytes after synchronously fencing A. A's
+      // continuation is detached before it can publish a privileged graph.
+      expect((replacement.runtime as unknown as { pendingAuthoritativeAuthorityOwner: object | null })
+        .pendingAuthoritativeAuthorityOwner).not.toBeNull();
+      expect((armed.runtime as unknown as { vault: unknown }).vault).toBeNull();
+      expect((armed.runtime as unknown as { bootstrap: unknown }).bootstrap).toBeNull();
+      expect((armed.runtime as unknown as { session: unknown }).session).toBeNull();
+      expect((armed.runtime as unknown as { api: unknown }).api).toBeNull();
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime);
+      await stopOnlineTestRuntime(replacement.runtime);
+    }
+  });
+
+  it('keeps public device and work mutations closed while configure stages a pending marker', async () => {
+    const armed = await armOnlinePipelineRuntime();
+    const listDevices = jest.fn(async () => ({
+      devices: [{
+        deviceId: ids.deviceId,
+        isCurrent: true,
+        label: 'current',
+        lastSeenAt: null,
+      }],
+    }));
+    const api = {
+      ...armed.api,
+      listDevices,
+    };
+    (armed.runtime as unknown as {
+      dependencies: { createApi: (session: unknown) => unknown };
+    }).dependencies.createApi = () => api;
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, { api });
+
+    const changedMe = {
+      ...multiFacilityBootstrap,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+    };
+    const changedBootstrap = {
+      ...multiFacilityBootstrap,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      leases: multiFacilityBootstrap.leases.map((entry) => ({
+        ...entry,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      })),
+    };
+    armed.authoritativeMe.mockResolvedValue(changedMe as unknown as MobileMeV2Response);
+    armed.authoritativeBootstrap.mockResolvedValue(
+      changedBootstrap as unknown as MobileBootstrapV2Response,
+    );
+
+    const pendingActions: Promise<unknown>[] = [];
+    const draft = pendingEvidenceDraft();
+    let observedPendingStage = false;
+    const unsubscribe = armed.runtime.subscribe(() => {
+      const snapshot = armed.runtime.getSnapshot();
+      if (observedPendingStage || snapshot.writeAuthority !== 'VERIFYING') return;
+      const pendingOwner = (armed.runtime as unknown as {
+        pendingAuthoritativeAuthorityOwner: object | null;
+      }).pendingAuthoritativeAuthorityOwner;
+      if (pendingOwner === null) return;
+      observedPendingStage = true;
+      pendingActions.push(armed.runtime.listDevices().catch((error) => error));
+      pendingActions.push(armed.runtime.queueWork(draft).catch((error) => error));
+    });
+
+    try {
+      await expect(armed.runtime.resumeOnline()).resolves.toBeUndefined();
+      expect(observedPendingStage).toBe(true);
+      const outcomes = await Promise.all(pendingActions);
+      expect(outcomes[0]).toBeInstanceOf(Error);
+      expect((outcomes[0] as Error).message).toBe('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
+      expect(outcomes[1]).toBeInstanceOf(Error);
+      expect((outcomes[1] as Error).message).toBe('WORK_EXECUTION_AUTHORIZATION_STALE');
+      expect(listDevices).not.toHaveBeenCalled();
+      expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+    } finally {
+      unsubscribe();
+      await stopOnlineTestRuntime(armed.runtime);
+    }
+  });
+
+  it('keeps an offline unlock fenced when a same-scope public logout closes the process', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const offline = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    const oldVault = offline.vault;
+    let releaseOpen!: () => void;
+    let markOpenStarted!: () => void;
+    const openGate = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    const openStarted = new Promise<void>((resolve) => { markOpenStarted = resolve; });
+    (offline.runtime as unknown as {
+      dependencies: { openVault: MobileRuntimeDependencies['openVault'] };
+    }).dependencies.openVault = jest.fn(async () => {
+      markOpenStarted();
+      await openGate;
+      return oldVault;
+    });
+    Object.assign(offline.runtime as unknown as Record<string, unknown>, {
+      vault: null,
+      snapshot: {
+        ...offline.runtime.getSnapshot(),
+        phase: 'LOCKED_OFFLINE',
+        online: false,
+        principal: multiFacilityBootstrap.principal,
+        activeFacility: null,
+        facilitySelection: {
+          status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null,
+        },
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        assignedProjectionState: 'UNAVAILABLE',
+        writeAuthority: 'UNKNOWN',
+        leaseState: 'NO_LEASE',
+        errorCode: null,
+      },
+      authorityBootstrapRefreshRequired: false,
+      authorization: null,
+      signer: null,
+      syncEngine: null,
+    });
+
+    const logoutFixture = dependencies({ secretStore: sharedStore });
+    const logoutRuntime = new ProductionMobileRuntime({
+      ...logoutFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+    });
+    armScopedLogoutRuntime(logoutRuntime);
+
+    const unlock = offline.runtime.unlock();
+    let logout: Promise<void> | null = null;
+    try {
+      await openStarted;
+      logout = logoutRuntime.logout();
+      await expect(logout).resolves.toBeUndefined();
+      expect(logoutRuntime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      expect(state.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+      expect(JSON.parse(state.get('neryth.active-vault-slot.v1')!)).toMatchObject({
+        slot: null,
+        offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' },
+      });
+      expect(state.has(pendingAuthorityKey)).toBe(false);
+
+      releaseOpen();
+      await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(oldVault.lock).toHaveBeenCalledTimes(1);
+      expect(offline.runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE',
+        writeAuthority: 'UNKNOWN',
+      });
+      expect(offline.runtime.getSnapshot().phase).not.toBe('READY');
+      expect(offline.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect((offline.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((offline.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+    } finally {
+      releaseOpen();
+      await unlock.catch(() => undefined);
+      await logout?.catch(() => undefined);
+      await stopOnlineTestRuntime(offline.runtime);
+      await stopOnlineTestRuntime(logoutRuntime);
+    }
+  });
+
+  it('arms the durable V2 marker before an existing-session online /me dispatch', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const armed = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    await (armed.runtime as unknown as {
+      bindBiometricSlot(input: {
+        slot: string;
+        scope: { companyId: string; principalId: string };
+        prompt: null;
+      }): Promise<void>;
+    }).bindBiometricSlot({
+      slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      prompt: null,
+    });
+    const refreshLease = jest.fn(async (facilityId: string) => ({
+      ...multiFacilityBootstrap.leases.find(({ lease }) => lease.facilityId === facilityId)!,
+      accountAccess: multiFacilityBootstrap.accountAccess,
+      accountAccessRevision: multiFacilityBootstrap.accountAccessRevision,
+      authorizationRevision: multiFacilityBootstrap.authorizationRevision,
+    }));
+    const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      cursor,
+      nextCursor: null,
+      changes: [],
+    }));
+    const api = {
+      me: armed.authoritativeMe,
+      bootstrap: armed.authoritativeBootstrap,
+      refreshLease,
+      myWork,
+      logout: jest.fn(async () => undefined),
+    };
+    let markerAtMe: string | null = null;
+    armed.authoritativeMe.mockImplementationOnce(async () => {
+      markerAtMe = state.get(pendingAuthorityKey) ?? null;
+      return multiFacilityBootstrap as unknown as MobileMeV2Response;
+    });
+    Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+      api,
+      signer: null,
+      evidencePlaintextCleanupConfirmed: true,
+    });
+
+    try {
+      await armed.runtime.resumeOnline();
+
+      expect(markerAtMe).toEqual(expect.any(String));
+      expect(JSON.parse(markerAtMe ?? 'null')).toMatchObject({
+        version: 2,
+        kind: 'VERIFYING_UNSCOPED',
+        nonce: expect.any(String),
+        vaultSlot: slot,
+      });
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime);
+    }
+  });
+
+  it('does not publish FULL after a foreign V2 marker mutation during authorization loading', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const processScope = {};
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = new Map<string, string>([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
+    ]);
+    const sharedStore: RuntimeTestSecretStore = {
+      get: jest.fn(async (key) => state.get(key) ?? null),
+      set: jest.fn(async (key, value) => { state.set(key, value); }),
+      remove: jest.fn(async (key) => { state.delete(key); }),
+    };
+    const armed = armFacilitySwitchRuntime({
+      secretStore: sharedStore,
+      credentialStoreProcessScope: processScope,
+      vaultId: slot,
+    });
+    await (armed.runtime as unknown as {
+      bindBiometricSlot(input: {
+        slot: string;
+        scope: { companyId: string; principalId: string };
+        prompt: null;
+      }): Promise<void>;
+    }).bindBiometricSlot({
+      slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      prompt: null,
+    });
+    const authorizationLoad = armed.database.deferNextGetFirst(/FROM authorization_snapshot/);
+    const configure = (armed.runtime as unknown as {
+      configureUnlockedRuntime: () => Promise<boolean>;
+    }).configureUnlockedRuntime();
+
+    const replacementFixture = dependencies({ secretStore: sharedStore });
+    const replacement = new ProductionMobileRuntime({
+      ...replacementFixture.dependencies,
+      credentialStoreProcessScope: processScope,
+      createApi: () => ({
+        me: jest.fn(async () => multiFacilityBootstrap as unknown as MobileMeV2Response),
+        bootstrap: jest.fn(async () => multiFacilityBootstrap as unknown as MobileBootstrapV2Response),
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+    let replacementStart: Promise<void> | null = null;
+    try {
+      await authorizationLoad.started;
+      // Start the replacement only after the original production configure
+      // path is demonstrably inside its awaited authorization read. This
+      // keeps the race deterministic while still exercising public start().
+      replacementStart = replacement.start();
+      await waitForRuntimeCondition(
+        () => state.get(pendingAuthorityKey)?.includes('"version":2') === true,
+        'foreign pending-authority marker',
+      );
+      authorizationLoad.release();
+
+      await expect(configure).resolves.toBe(false);
+      expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect(armed.runtime.getSnapshot().phase).not.toBe('READY');
+      expect(state.get(pendingAuthorityKey)).toEqual(expect.stringContaining('"version":2'));
+    } finally {
+      authorizationLoad.release();
+      await configure.catch(() => undefined);
+      await replacementStart?.catch(() => undefined);
+      await stopOnlineTestRuntime(armed.runtime);
+      await stopOnlineTestRuntime(replacement);
+    }
   });
 
   it.each(['offline', 'background'] as const)(
@@ -4855,7 +8072,8 @@ describe('production mobile runtime cold start', () => {
     // in this window leaves the old encrypted slot eligible for offline open.
     expect(markerBeforeFailure).toEqual(expect.any(String));
     expect(JSON.parse(markerBeforeFailure!)).toMatchObject({
-      version: 1,
+      version: 2,
+      kind: 'SCOPED_CANDIDATE',
       companyId: ids.companyId,
       principalId: ids.principalId,
       authzVersion: candidatePrincipal.authzVersion,
@@ -4898,6 +8116,258 @@ describe('production mobile runtime cold start', () => {
     }
     },
   );
+
+  it.each([401, 403] as const)(
+    'does not swallow a cold-start /me authorization rejection after backgrounding (HTTP %s)',
+    async (status) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const locatorKey = 'neryth.active-vault-slot.v1';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      ]);
+      const refresh = jest.fn(async () => ({
+        accessToken: 'access-rotated',
+        refreshToken: 'refresh-rotated',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const logoutIntentFence = logoutIntentFenceFixture();
+      const fixture = dependencies({ secrets, refresh, logoutIntentFence });
+
+      let markMeStarted!: () => void;
+      let rejectMe!: (reason?: unknown) => void;
+      const meStarted = new Promise<void>((resolve) => { markMeStarted = resolve; });
+      const firstMe = new Promise<MobileMeV2Response>((_resolve, reject) => { rejectMe = reject; });
+      let meCalls = 0;
+      const authoritativeMe = jest.fn(async () => {
+        meCalls += 1;
+        if (meCalls === 1) {
+          markMeStarted();
+          return firstMe;
+        }
+        return me as unknown as MobileMeV2Response;
+      });
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+        randomId: () => '90000000-0000-4000-8000-000000000009',
+      });
+
+      const start = runtime.start();
+      await meStarted;
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+
+      // This is the vulnerable window: the credential rotation has committed,
+      // but the authoritative request has not yet established a durable deny.
+      runtime.setForeground(false);
+      rejectMe(new MobileApiError(status, 'MOBILE_AUTHORIZATION_CHANGED', 'private rejection detail', null));
+      await Promise.allSettled([firstMe]);
+      await waitForRuntimeCondition(
+        () => (runtime as unknown as { foregroundWaiters: Set<unknown> }).foregroundWaiters.size === 1,
+        'backgrounded authorization rejection settles before foreground retry',
+      );
+
+      const locatorAfterLifecycleDrop = await loadActiveVaultSlot(fixture.dependencies.secretStore);
+      // Before the lifecycle-independent security owner fix this read still
+      // exposed the active slot with no durable deny.  Keep the observation
+      // for the post-fix aggregate below; do not encode the vulnerable shape
+      // as a passing-path assertion.
+      expect(locatorAfterLifecycleDrop).toEqual(expect.objectContaining({ version: expect.any(Number) }));
+
+      // Model process death by copying only durable bytes. The vulnerable
+      // implementation would preserve the active slot here; the fixed path
+      // must carry a durable deny into the replacement process.
+      const replacementSecrets = freshProcessSecretStore(secrets);
+      const oldVault = {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: 'neryth-cold-start-background-revoked.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockResolvedValue(oldVault);
+      const replacementMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+      const replacementBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const replacement = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        secretStore: replacementSecrets.store,
+        createApi: () => ({
+          me: replacementMe,
+          bootstrap: replacementBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      replacement.setOnline(false);
+      await replacement.start();
+      let replacementUnlockError: unknown = null;
+      try { await replacement.unlock(); } catch (error) { replacementUnlockError = error; }
+      const replacementOpenVaultCalls = fixture.dependencies.openVault.mock.calls.length;
+      if (replacement.getSnapshot().phase === 'OFFLINE_NO_CACHE') await replacement.lockVault();
+
+      // Resume the original start flight so this test leaves no unresolved
+      // lifecycle waiter. A fixed implementation may already have latched a
+      // terminal recovery state and will return without the second /me.
+      runtime.setForeground(true);
+      await start;
+
+      // The captured security owner must process the rejection despite
+      // backgrounding, and a fresh process must not reach openVault.
+      expect({
+        durableDeny: locatorAfterLifecycleDrop?.offlineDeny,
+        replacementOpenVaultCalls,
+        replacementUnlockError: replacementUnlockError instanceof Error
+          ? replacementUnlockError.message
+          : null,
+      }).toEqual({
+        durableDeny: expect.objectContaining({ reason: 'EXPLICIT_AUTH_REJECTION' }),
+        replacementOpenVaultCalls: 0,
+        replacementUnlockError: expect.any(String),
+      });
+    },
+  );
+
+  it('does not apply a cold-start authorization rejection after a newer runtime generation supersedes the attempt', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const logoutIntentFence = logoutIntentFenceFixture();
+    const fixture = dependencies({ secrets, refresh, logoutIntentFence });
+
+    let markMeStarted!: () => void;
+    let rejectMe!: (reason?: unknown) => void;
+    const meStarted = new Promise<void>((resolve) => { markMeStarted = resolve; });
+    const firstMe = new Promise<MobileMeV2Response>((_resolve, reject) => { rejectMe = reject; });
+    let meCalls = 0;
+    const authoritativeMe = jest.fn(async () => {
+      meCalls += 1;
+      if (meCalls === 1) {
+        markMeStarted();
+        return firstMe;
+      }
+      return me as unknown as MobileMeV2Response;
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: async () => bootstrap as unknown as MobileBootstrapV2Response,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    const start = runtime.start();
+    await meStarted;
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    runtime.setForeground(false);
+    // A newer runtime generation may arise from an independent lifecycle
+    // fence.  The old response must not be allowed to establish a deny.
+    (runtime as unknown as { fenceWriteRuntime(publishState?: boolean): number })
+      .fenceWriteRuntime(false);
+    rejectMe(new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'private rejection detail', null));
+    await Promise.allSettled([firstMe]);
+    await waitForRuntimeCondition(
+      () => (runtime as unknown as { foregroundWaiters: Set<unknown> }).foregroundWaiters.size === 1,
+      'superseded startup waits for a fresh foreground attempt',
+    );
+
+    const locatorAfterSupersession = await loadActiveVaultSlot(fixture.dependencies.secretStore);
+    expect(locatorAfterSupersession).toMatchObject({ slot, slots: [slot], offlineDeny: null });
+    expect(logoutIntentFence.begin).not.toHaveBeenCalled();
+
+    runtime.setForeground(true);
+    await start;
+    expect(authoritativeMe).toHaveBeenCalledTimes(2);
+    expect(runtime.getSnapshot().phase).toBe('LOCKED');
+  });
+
+  it('does not apply a cold-start authorization rejection after the session owner is replaced', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const logoutIntentFence = logoutIntentFenceFixture();
+    const fixture = dependencies({ secrets, refresh, logoutIntentFence });
+
+    let markMeStarted!: () => void;
+    let rejectMe!: (reason?: unknown) => void;
+    const meStarted = new Promise<void>((resolve) => { markMeStarted = resolve; });
+    const firstMe = new Promise<MobileMeV2Response>((_resolve, reject) => { rejectMe = reject; });
+    const authoritativeMe = jest.fn(async () => {
+      markMeStarted();
+      return firstMe;
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: authoritativeMe,
+        bootstrap: async () => bootstrap as unknown as MobileBootstrapV2Response,
+        logout: jest.fn(async () => undefined),
+      }) as never,
+    });
+
+    const start = runtime.start();
+    await meStarted;
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // Keep the lifecycle current so the session identity check, rather than
+    // foreground cancellation, is what rejects the old security owner.
+    const replacementSession = new MemoryAccessSession(
+      { companyId: ids.companyId, principalId: ids.principalId },
+      fixture.dependencies.secretStore!,
+      async () => ({
+        accessToken: 'replacement-access',
+        refreshToken: 'replacement-refresh',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
+      }),
+      ACTIVE_REFRESH_TOKEN_KEY,
+    );
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      session: replacementSession,
+      startupSession: replacementSession,
+    });
+    rejectMe(new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'private rejection detail', null));
+    await start;
+
+    const locatorAfterSupersession = await loadActiveVaultSlot(fixture.dependencies.secretStore);
+    expect(locatorAfterSupersession).toMatchObject({ slot, slots: [slot], offlineDeny: null });
+    expect(logoutIntentFence.begin).not.toHaveBeenCalled();
+    expect(authoritativeMe).toHaveBeenCalledTimes(1);
+  });
 
   it('atomically denies retained offline vaults after an explicit rejection and survives restart ambiguity', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
@@ -4978,6 +8448,232 @@ describe('production mobile runtime cold start', () => {
     await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
+
+  it.each([401, 403] as const)(
+    'requires native logout recovery when cold-start /me rejects with HTTP %s and deny persistence is unconfirmed',
+    async (status) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const locatorKey = 'neryth.active-vault-slot.v1';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      ]);
+      const refresh = jest.fn(async () => ({
+        accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900,
+        accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const logoutIntentFence = logoutIntentFenceFixture();
+      const fixture = dependencies({ secrets, refresh, logoutIntentFence });
+      const baseStore = fixture.dependencies.secretStore;
+      const failingStore = {
+        get: baseStore.get,
+        set: async (key: string, value: string) => {
+          if (key === locatorKey && value.includes('"offlineDeny"') && !value.includes('"offlineDeny":null')) {
+            throw new Error('SECURE_STORE_DENY_WRITE_FAILED');
+          }
+          await baseStore.set(key, value);
+        },
+        remove: async (key: string) => {
+          if (key === locatorKey) throw new Error('SECURE_STORE_LOCATOR_REMOVE_FAILED');
+          await baseStore.remove(key);
+        },
+      };
+      const authoritativeMe = jest.fn(async () => {
+        throw new MobileApiError(status, 'MOBILE_AUTHORIZATION_CHANGED', 'private rejection detail', null);
+      });
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const api = {
+        me: authoritativeMe,
+        bootstrap: authoritativeBootstrap,
+        logout: jest.fn(async () => undefined),
+      };
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        secretStore: failingStore,
+        createApi: () => api as never,
+        randomId: () => '90000000-0000-4000-8000-000000000009',
+      });
+      const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+      const unsubscribe = runtime.subscribe(() => observed.push(runtime.getSnapshot()));
+      try {
+        await runtime.start();
+
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(authoritativeMe).toHaveBeenCalledTimes(1);
+        expect(authoritativeBootstrap).not.toHaveBeenCalled();
+        expect(runtime.getSnapshot()).toMatchObject({
+          phase: 'LOGOUT_RECOVERY_REQUIRED',
+          principal: null,
+          activeFacility: null,
+          writeAuthority: 'FROZEN',
+          errorCode: 'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+        });
+        expect(observed.some((snapshot) => snapshot.phase === 'SIGNED_OUT')).toBe(false);
+        expect((runtime as unknown as { logoutFenced: boolean }).logoutFenced).toBe(true);
+        expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+        expect(logoutIntentFence.read).toHaveBeenCalledTimes(2);
+        expect(await loadActiveVaultSlot(failingStore)).toMatchObject({
+          slot,
+          slots: [slot],
+          offlineDeny: null,
+        });
+
+        const replacementMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+        const replacementBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+        const replacement = new ProductionMobileRuntime({
+          ...fixture.dependencies,
+          secretStore: failingStore,
+          createApi: () => ({
+            me: replacementMe,
+            bootstrap: replacementBootstrap,
+            logout: jest.fn(async () => undefined),
+          }) as never,
+        });
+        replacement.setOnline(false);
+        await replacement.start();
+
+        expect(replacement.getSnapshot()).toMatchObject({
+          phase: 'LOGOUT_RECOVERY_REQUIRED',
+          principal: null,
+          activeFacility: null,
+          writeAuthority: 'FROZEN',
+          errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+        });
+        expect(replacementMe).not.toHaveBeenCalled();
+        expect(replacementBootstrap).not.toHaveBeenCalled();
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(logoutIntentFence.read).toHaveBeenCalledTimes(3);
+        expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
+
+  it.each([
+    ['begin failure with refresh fallback', 'BEGIN', false],
+    ['read failure with refresh fallback', 'READ', false],
+    ['begin and refresh fallback failure', 'BEGIN', true],
+    ['read and refresh fallback failure', 'READ', true],
+  ] as const)(
+    'keeps cold-start recovery fail-closed after native intent %s',
+    async (_label, nativeFailure, refreshRemovalFails) => {
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const locatorKey = 'neryth.active-vault-slot.v1';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      ]);
+      const refresh = jest.fn(async () => ({
+        accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900,
+        accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const logoutIntentFence = unconfirmedLogoutIntentFence(nativeFailure);
+      const fixture = dependencies({ secrets, refresh, logoutIntentFence });
+      const baseStore = fixture.dependencies.secretStore;
+      const failingStore = {
+        get: baseStore.get,
+        set: async (key: string, value: string) => {
+          if (key === locatorKey && value.includes('"offlineDeny"') && !value.includes('"offlineDeny":null')) {
+            throw new Error('SECURE_STORE_DENY_WRITE_FAILED');
+          }
+          await baseStore.set(key, value);
+        },
+        remove: async (key: string) => {
+          if (key === locatorKey
+            || (refreshRemovalFails && key === ACTIVE_REFRESH_TOKEN_KEY)) {
+            throw new Error('SECURE_STORE_REMOVE_FAILED');
+          }
+          await baseStore.remove(key);
+        },
+      };
+      const authoritativeMe = jest.fn(async () => {
+        throw new MobileApiError(403, 'MOBILE_AUTHORIZATION_CHANGED', 'private rejection detail', null);
+      });
+      const authoritativeBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        secretStore: failingStore,
+        createApi: () => ({
+          me: authoritativeMe,
+          bootstrap: authoritativeBootstrap,
+          logout: jest.fn(async () => undefined),
+        }) as never,
+        randomId: () => '90000000-0000-4000-8000-000000000009',
+      });
+      const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+      const unsubscribe = runtime.subscribe(() => observed.push(runtime.getSnapshot()));
+      try {
+        await runtime.start();
+
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(authoritativeMe).toHaveBeenCalledTimes(1);
+        expect(authoritativeBootstrap).not.toHaveBeenCalled();
+        expect(observed.some((snapshot) => snapshot.phase === 'SIGNED_OUT')).toBe(false);
+        expect((runtime as unknown as { logoutFenced: boolean }).logoutFenced).toBe(true);
+        expect((runtime as unknown as { pendingDurableLogoutContinuation: unknown })
+          .pendingDurableLogoutContinuation).toEqual(expect.any(Function));
+        expect(logoutIntentFence.begin).toHaveBeenCalledTimes(1);
+
+        if (refreshRemovalFails) {
+          expect(runtime.getSnapshot()).toMatchObject({
+            phase: 'SIGNING_OUT',
+            principal: null,
+            activeFacility: null,
+            writeAuthority: 'FROZEN',
+            logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+            errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+          });
+          expect(observed.some((snapshot) => snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED')).toBe(false);
+          expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+          expect(await loadActiveVaultSlot(failingStore)).toMatchObject({
+            slot,
+            slots: [slot],
+            offlineDeny: null,
+          });
+          return;
+        }
+
+        expect(runtime.getSnapshot()).toMatchObject({
+          phase: 'LOGOUT_RECOVERY_REQUIRED',
+          principal: null,
+          activeFacility: null,
+          writeAuthority: 'FROZEN',
+          errorCode: 'MOBILE_AUTHORITY_PERSISTENCE_FAILED',
+        });
+        expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
+        const replacementMe = jest.fn(async () => me as unknown as MobileMeV2Response);
+        const replacementBootstrap = jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response);
+        const replacement = new ProductionMobileRuntime({
+          ...fixture.dependencies,
+          secretStore: failingStore,
+          createApi: () => ({
+            me: replacementMe,
+            bootstrap: replacementBootstrap,
+            logout: jest.fn(async () => undefined),
+          }) as never,
+        });
+        replacement.setOnline(false);
+        await replacement.start();
+
+        expect(replacement.getSnapshot()).toMatchObject({
+          phase: 'LOCKED_OFFLINE',
+          principal: null,
+          activeFacility: null,
+          writeAuthority: 'UNKNOWN',
+          errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+        });
+        expect(replacementMe).not.toHaveBeenCalled();
+        expect(replacementBootstrap).not.toHaveBeenCalled();
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
 
   it('clears an offline deny marker only after password SESSION coherence and durable bootstrap persistence', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
@@ -5060,6 +8756,7 @@ describe('production mobile runtime cold start', () => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
     ]);
     let releaseOpen!: (vault: any) => void;
@@ -5240,18 +8937,18 @@ describe('production mobile runtime cold start', () => {
       scope: { companyId: ids.companyId, principalId: ids.principalId },
       lock,
     });
-    let meCalls = 0;
     let markResumeStarted!: () => void;
     let releaseResume!: () => void;
     const resumeStarted = new Promise<void>((resolve) => { markResumeStarted = resolve; });
     const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve; });
-    const apiMe = jest.fn(async () => {
-      meCalls += 1;
-      if (meCalls === 2) {
-        markResumeStarted();
-        await resumeGate;
-      }
-      return me;
+    const apiMe = jest.fn(async () => me);
+    const myWork = jest.fn(async (_facilityId: string, cursor: string | null) => {
+      // The current unlock handoff is owned by the final authoritative sink,
+      // not by a second /me request. Keep that real sink suspended while the
+      // app backgrounds so the committed vault must close before it settles.
+      markResumeStarted();
+      await resumeGate;
+      return { protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [] };
     });
     const apiBootstrap = jest.fn(async () => bootstrap);
     const runtime = new ProductionMobileRuntime({
@@ -5259,6 +8956,7 @@ describe('production mobile runtime cold start', () => {
       createApi: () => ({
         me: apiMe,
         bootstrap: apiBootstrap,
+        myWork,
         logout: async () => undefined,
       }) as never,
     });
@@ -5266,27 +8964,38 @@ describe('production mobile runtime cold start', () => {
     await runtime.start();
 
     const unlock = runtime.unlock();
-    await resumeStarted;
-    expect((runtime as unknown as { vault: unknown }).vault).not.toBeNull();
-    runtime.setForeground(false);
-    expect((runtime as unknown as { vault: unknown }).vault).toBeNull();
-    releaseResume();
+    try {
+      await resumeStarted;
+      expect((runtime as unknown as { vault: unknown }).vault).not.toBeNull();
+      runtime.setForeground(false);
+      expect((runtime as unknown as { vault: unknown }).vault).toBeNull();
+      releaseResume();
 
-    await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
-    await waitForRuntimeCondition(() => lock.mock.calls.length === 1, 'background resume vault lock');
-    expect(fixture.dependencies.openVault).toHaveBeenCalledTimes(1);
-    expect(apiMe).toHaveBeenCalledTimes(2);
-    expect(apiBootstrap).toHaveBeenCalledTimes(1);
-    expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', writeAuthority: 'UNKNOWN' });
-    expect(runtime.getSnapshot().phase).not.toBe('READY');
-    consoleError.mockRestore();
+      await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      await waitForRuntimeCondition(() => lock.mock.calls.length === 1, 'background resume vault lock');
+      expect(fixture.dependencies.openVault).toHaveBeenCalledTimes(1);
+      expect(apiMe).toHaveBeenCalledTimes(1);
+      expect(apiBootstrap).toHaveBeenCalledTimes(1);
+      expect(myWork).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', writeAuthority: 'UNKNOWN' });
+      expect(runtime.getSnapshot().phase).not.toBe('READY');
+    } finally {
+      releaseResume();
+      await unlock.catch(() => undefined);
+      consoleError.mockRestore();
+    }
   });
 
   it('fences executeOnline authority hydration across a background-active ABA', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
     ]);
     const fixture = dependencies({ secrets });
     let meCalls = 0;
@@ -5294,26 +9003,38 @@ describe('production mobile runtime cold start', () => {
     let releaseResume!: () => void;
     const resumeStarted = new Promise<void>((resolve) => { markResumeStarted = resolve; });
     const resumeGate = new Promise<void>((resolve) => { releaseResume = resolve; });
+    const backgroundPrincipal = {
+      ...me.principal,
+      principalId: '00000000-0000-0000-0000-000000000299',
+    };
+    const backgroundFacilities = me.facilities.map((facility) => ({
+      ...facility,
+      manifest: { ...facility.manifest, companyId: backgroundPrincipal.companyId },
+    }));
     const backgroundMe = {
       ...me,
-      principal: { ...me.principal, principalId: '00000000-0000-0000-0000-000000000299' },
+      principal: backgroundPrincipal,
+      facilities: backgroundFacilities,
     };
     const backgroundBootstrap = {
       ...bootstrap,
       principal: backgroundMe.principal,
+      facilities: backgroundFacilities,
+      leases: bootstrap.leases.map((entry) => ({
+        ...entry,
+        lease: { ...entry.lease, principalId: backgroundPrincipal.principalId },
+      })),
     };
     const apiMe = jest.fn(async () => {
       meCalls += 1;
-      if (meCalls === 2) {
+      if (meCalls === 1) {
         markResumeStarted();
         await resumeGate;
         return backgroundMe;
       }
       return me;
     });
-    const apiBootstrap = jest.fn(async () => (
-      apiMe.mock.calls.length === 2 ? backgroundBootstrap : bootstrap
-    ));
+    const apiBootstrap = jest.fn(async () => backgroundBootstrap);
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
       createApi: () => ({
@@ -5322,14 +9043,15 @@ describe('production mobile runtime cold start', () => {
         logout: async () => undefined,
       }) as never,
     });
-    await runtime.start();
-
     const database = new RuntimeEvidenceDatabase();
     const oldDraft = { ...pendingEvidenceDraft(), status: 'CACHED' as const };
     database.authorizationFixture = true;
     database.authorizationPrincipal = cloneJson(bootstrap.principal);
+    database.authorizationPersistenceVisible = true;
     database.authorizationRevision = ACCOUNT_REVISION_R1;
     database.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    database.leaseFixture = cloneJson(bootstrap.leases[0]!.lease);
+    database.bootstrapCachePersistenceVisible = true;
     database.bootstrapCacheFixture = {
       bootstrap_json: JSON.stringify(bootstrap),
       received_monotonic_ms: 900,
@@ -5341,6 +9063,23 @@ describe('production mobile runtime cold start', () => {
     database.workPayload = JSON.stringify(oldDraft);
     database.workSyncState = 'CACHED';
     Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        facilitySelection: {
+          status: 'SELECTED', selectedFacilityId: ids.facilityId, pendingFacilityId: null, revision: 1,
+        },
+      }),
+      session: {
+        currentState: () => 'AUTHENTICATED',
+        currentAccessToken: () => 'access-old',
+        currentAccountAccess: () => fullAccess,
+        currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+        requireSignIn: jest.fn(),
+      },
+      bootstrap,
+      api: { me: apiMe, bootstrap: apiBootstrap, logout: async () => undefined },
+      loginDeviceId: ids.deviceId,
       vault: {
         database,
         databaseName: 'neryth-online-background-hydration.db',
@@ -5355,7 +9094,7 @@ describe('production mobile runtime cold start', () => {
     releaseResume();
     await staleResume;
 
-    expect(apiMe).toHaveBeenCalledTimes(2);
+    expect(apiMe).toHaveBeenCalledTimes(1);
     // The verified B response fences A across the lifecycle drop; a fresh
     // bootstrap retry is not allowed to resurrect the old authority.
     expect(apiBootstrap).toHaveBeenCalledTimes(1);
@@ -5420,6 +9159,7 @@ describe('production mobile runtime cold start', () => {
 
     await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
     expect(lock).toHaveBeenCalledTimes(1);
+    await runtime.retryLogoutRecovery();
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'SIGNED_OUT', principal: null, activeFacility: null, cachedWork: null, draft: null,
     });
@@ -6175,6 +9915,32 @@ describe('production mobile runtime cold start', () => {
 
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_POST_REMOVE_READBACK_FAILURE');
+  });
+
+  it.each([
+    ['malformed', '{"version":2,"kind":"VERIFYING_UNSCOPED"}'],
+    ['future', '{"version":99,"kind":"FUTURE","nonce":"future-nonce","vaultSlot":"future-slot"}'],
+  ] as const)('strong logout removes an exact %s pending marker without parsing it', async (_label, marker) => {
+    const pendingAuthorityKey = 'neryth.pending-authority.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2,
+        slot: '10000000-0000-4000-8000-000000000001',
+        slots: ['10000000-0000-4000-8000-000000000001'],
+        offlineDeny: null,
+      })],
+      [pendingAuthorityKey, marker],
+    ]);
+    const fixture = dependencies({ secrets });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(secrets.has(pendingAuthorityKey)).toBe(false);
   });
 
   it('checks an independent durable logout intent before any credential read after every SecureStore barrier rejects', async () => {
@@ -7813,10 +11579,14 @@ describe('production mobile runtime cold start', () => {
     });
     expect(secrets.get('neryth.pending-authority.v1')).toBeUndefined();
 
+    // Model process replacement only after the original runtime has closed
+    // its unlocked graph and relinquished the process-scope peer claim.
+    await runtime.lockVault();
+
     const relaunched = new ProductionMobileRuntime(fixture.dependencies);
     relaunched.setOnline(false);
     await relaunched.start();
-    await expect(relaunched.unlock()).resolves.toBeDefined();
+    await relaunched.unlock();
     expect(relaunched.getSnapshot().phase).toBe('OFFLINE_NO_CACHE');
   });
 
@@ -7949,7 +11719,7 @@ describe('production mobile runtime cold start', () => {
       },
       lock: jest.fn(async () => undefined),
     };
-    const interrupted = new ProductionMobileRuntime({
+    const interruptedDependencies = {
       ...fixture.dependencies,
       secretStore: crashStore,
       authGateway: realSessionAuthGateway({
@@ -7960,7 +11730,8 @@ describe('production mobile runtime cold start', () => {
         },
       }),
       randomId: () => '30000000-0000-4000-8000-000000000003',
-    });
+    } satisfies MobileRuntimeDependencies;
+    const interrupted = new ProductionMobileRuntime(interruptedDependencies);
     Object.assign(interrupted as unknown as Record<string, unknown>, {
       snapshot: readySnapshot(interrupted, {
         principal: {
@@ -8003,6 +11774,36 @@ describe('production mobile runtime cold start', () => {
 
     const recoveredDatabase = new RuntimeEvidenceDatabase();
     const recoveredVaultId = '30000000-0000-4000-8000-000000000003';
+    recoveredDatabase.authorizationFixture = true;
+    recoveredDatabase.authorizationPrincipal = cloneJson(bootstrap.principal);
+    recoveredDatabase.authorizationRevision = ACCOUNT_REVISION_R1;
+    recoveredDatabase.authorizationMode = 'FULL';
+    recoveredDatabase.leaseFixtures.set(ids.facilityId, cloneJson(bootstrap.leases[0]!.lease));
+    recoveredDatabase.facilitySelection = {
+      company_id: ids.companyId,
+      principal_id: ids.principalId,
+      authz_version: ids.authzVersion,
+      facility_id: ids.facilityId,
+      revision: 1,
+      updated_at: '2026-08-05T00:00:00.000Z',
+    };
+    const recoveredDraft = {
+      ...pendingEvidenceDraft(),
+      evidence: null,
+      evidenceItems: [],
+      status: 'LOCAL_DRAFT' as const,
+    };
+    recoveredDatabase.workPayload = JSON.stringify(recoveredDraft);
+    recoveredDatabase.workSyncState = 'LOCAL_DRAFT';
+    recoveredDatabase.workSelection = {
+      company_id: recoveredDraft.companyId,
+      principal_id: recoveredDraft.principalId,
+      authz_version: recoveredDraft.authzVersion,
+      facility_id: recoveredDraft.facilityId,
+      selected_work_local_id: recoveredDraft.localId,
+      revision: 1,
+      updated_at: recoveredDraft.updatedAt,
+    };
     const recoveredDatabaseOpener = {
       exists: jest.fn(async () => true),
       open: jest.fn(async () => recoveredDatabase),
@@ -8030,15 +11831,57 @@ describe('production mobile runtime cold start', () => {
         databaseOpener: recoveredDatabaseOpener,
       });
     });
+    const recoveredApi = {
+      me: async () => me,
+      bootstrap: async () => bootstrap,
+      myWork: async (_facilityId: string, cursor: string | null) => ({
+        protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+      }),
+      logout: async () => undefined,
+    };
+    interruptedDependencies.createApi = () => recoveredApi as never;
     await interrupted.signIn({ workspace: 'company-b', identifier: 'b@example.com', password: 'password' });
-    interrupted.setOnline(false);
-    await interrupted.unlock();
+    // The password-backed B transition must finish its real online sinks while
+    // foregrounded. Only after the marker is retired is an offline relaunch a
+    // valid recovery assertion.
+    await expect(interrupted.unlock()).resolves.toMatchObject({
+      databaseName: `neryth-slot-${recoveredVaultId}.db`,
+    });
+    expect(interrupted.getSnapshot()).toMatchObject({ phase: 'READY', writeAuthority: 'FULL' });
+    expect(secrets.get('neryth.pending-authority.v1')).toBeUndefined();
+
+    // A relaunch gets a fresh process-scope coordinator and a fresh encrypted
+    // database handle while retaining the exact durable SecureStore bytes.
+    const offlineStore: RuntimeTestSecretStore = {
+      get: async (key: string) => secrets.get(key) ?? null,
+      set: async (key: string, value: string) => { secrets.set(key, value); },
+      remove: async (key: string) => { secrets.delete(key); },
+    };
+    const offlineDatabase = cloneRuntimeEvidenceDatabase(recoveredDatabase);
+    recoveredDatabaseOpener.open.mockResolvedValue(offlineDatabase);
+    await interrupted.lockVault();
+
+    const offlineRelaunch = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      secretStore: offlineStore,
+      credentialStoreProcessScope: {},
+      authGateway: { refresh: async () => { throw new MobileTransportError(); } } as never,
+      createApi: () => recoveredApi as never,
+    });
+    offlineRelaunch.setOnline(false);
+    await offlineRelaunch.start();
+    await expect(offlineRelaunch.unlock()).resolves.toMatchObject({
+      databaseName: `neryth-slot-${recoveredVaultId}.db`,
+    });
+    expect(offlineRelaunch.getSnapshot()).toMatchObject({ phase: 'OFFLINE_READY' });
     expect(await loadActiveVaultSlot(crashStore)).toEqual({
       version: 2,
       slot: recoveredVaultId,
       slots: [recoveredVaultId, slotA],
       offlineDeny: null,
     });
+    offlineRelaunch.setForeground(false);
+    interrupted.setForeground(false);
   });
 
   it('preserves the current vault, session, refresh token and locator when a new login fails', async () => {
@@ -11231,17 +15074,9 @@ describe('production mobile runtime cold start', () => {
     let releasePull!: () => void;
     const pullStarted = new Promise<void>((resolve) => { markPullStarted = resolve; });
     const pullRelease = new Promise<void>((resolve) => { releasePull = resolve; });
-    let drainReady: jest.Mock | undefined;
     const myWork = jest.fn(async (facilityId: string, cursor: string | null) => {
       if (facilityId === ids.facilityId) {
         markPullStarted();
-        drainReady = jest.fn().mockResolvedValue([]);
-        Object.assign(armedRuntime as unknown as Record<string, unknown>, {
-          syncEngine: {
-            drainReady,
-            nextProgressAt: jest.fn().mockResolvedValue(null),
-          },
-        });
         await pullRelease;
       }
       return { protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [] };
@@ -11257,20 +15092,24 @@ describe('production mobile runtime cold start', () => {
       });
       online = armedRuntime.resumeOnline();
       await pullStarted;
+      const currentSyncEngine = (armedRuntime as unknown as {
+        syncEngine: { drainReady: () => Promise<unknown> } | null;
+      }).syncEngine;
+      expect(currentSyncEngine).not.toBeNull();
+      // Observe the engine captured by the production sink. The API pull only
+      // gates hydration; it must not fabricate or replace that engine object.
+      const drainReady = jest.spyOn(currentSyncEngine!, 'drainReady');
 
       await jest.advanceTimersByTimeAsync(250);
-      expect(drainReady).toBeDefined();
       expect(drainReady).not.toHaveBeenCalled();
 
       releasePull();
       await expect(online).resolves.toBeUndefined();
       expect(drainReady).toHaveBeenCalledTimes(1);
-      expect((armedRuntime as unknown as { syncProgressTimer: ReturnType<typeof setTimeout> | null })
-        .syncProgressTimer).not.toBeNull();
       expect(armedRuntime.getSnapshot()).toMatchObject({
         selectedWorkLocalId: draft.localId,
         workItems: [{ localId: draft.localId }],
-        draft: { localId: draft.localId, status: 'APPLIED' },
+        draft: { localId: draft.localId, status: 'ACCEPTED' },
       });
     } finally {
       releasePull();
@@ -14219,7 +18058,6 @@ describe('production mobile runtime cold start', () => {
     database.workSyncState = 'LOCAL_DRAFT';
 
     const armed = await armOnlinePipelineRuntime({ database });
-    const oldAuthorization = (armed.runtime as unknown as { authorization: unknown }).authorization;
     const oldSigner = { destroy: jest.fn() };
     const oldSyncEngine = { drainReady: jest.fn(async () => undefined) };
     Object.assign(armed.runtime as unknown as Record<string, unknown>, {
@@ -14245,13 +18083,22 @@ describe('production mobile runtime cold start', () => {
     const generationBefore = (armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
     const online = armed.runtime.resumeOnline();
     try {
+      // The reconnect pre-dispatch fence is synchronous. It advances exactly
+      // one generation and detaches every private capability while retaining
+      // the selected projection for observers.
+      expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
+        .toBe(generationBefore + 1);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+      expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
+
       await cacheWrite.started;
       expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
-        .toBe(generationBefore);
-      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBe(oldAuthorization);
-      expect((armed.runtime as unknown as { signer: typeof oldSigner }).signer).toBe(oldSigner);
-      expect((armed.runtime as unknown as { syncEngine: typeof oldSyncEngine }).syncEngine).toBe(oldSyncEngine);
-      expect(oldSigner.destroy).not.toHaveBeenCalled();
+        .toBe(generationBefore + 1);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
       expect(armed.runtime.getSnapshot()).toMatchObject({
         principal: { authzVersion: ids.authzVersion, assignedFacilityIds: [ids.facilityId, facilityBId] },
         activeFacility: { id: ids.facilityId },
@@ -14265,6 +18112,17 @@ describe('production mobile runtime cold start', () => {
     } finally {
       cacheWrite.release();
       await expect(online).resolves.toBeUndefined();
+      expect((armed.runtime as unknown as { runtimeGeneration: number }).runtimeGeneration)
+        .toBe(generationBefore + 1);
+      expect((armed.runtime as unknown as { authorization: unknown }).authorization).not.toBeNull();
+      expect((armed.runtime as unknown as { signer: unknown }).signer).not.toBeNull();
+      expect((armed.runtime as unknown as { syncEngine: unknown }).syncEngine).not.toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        phase: 'READY',
+        writeAuthority: 'FULL',
+        leaseState: 'VALID',
+        assignedProjectionState: 'CURRENT',
+      });
       await stopOnlineTestRuntime(armed.runtime, online);
     }
   });
@@ -14353,7 +18211,8 @@ describe('production mobile runtime cold start', () => {
       const encodedMarker = await markerStore.get('neryth.pending-authority.v1', 'PROVISIONING_MARKER');
       expect(encodedMarker).toEqual(expect.any(String));
       expect(JSON.parse(encodedMarker!)).toMatchObject({
-        version: 1,
+        version: 2,
+        kind: 'SCOPED_CANDIDATE',
         vaultSlot: armed.vault.vaultId,
         companyId: ids.companyId,
         principalId: ids.principalId,
@@ -14423,10 +18282,14 @@ describe('production mobile runtime cold start', () => {
     ['same vault slot', '10000000-0000-4000-8000-000000000011'],
   ] as const)('keeps one live owner for a pending authority marker across %s runtimes', async (_label, slotB) => {
     const slotA = '10000000-0000-4000-8000-000000000011';
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
     const state = new Map<string, string>([
       ['neryth.active-vault-slot.v1', JSON.stringify({
         version: 2, slot: slotA, slots: [slotA], offlineDeny: null,
       })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
     ]);
     const wrapSharedStore = (): RuntimeTestSecretStore => ({
       get: async (key: string) => state.get(key) ?? null,
@@ -14460,8 +18323,24 @@ describe('production mobile runtime cold start', () => {
       credentialStoreProcessScope: state,
       vaultId: slotB,
     });
-    runtimeB.authoritativeMe.mockResolvedValueOnce(candidate as unknown as MobileMeV2Response);
-    runtimeB.authoritativeBootstrap.mockResolvedValueOnce(candidate);
+    let markerBAtMe: string | null = null;
+    let markerBAtBootstrap: string | null = null;
+    runtimeB.authoritativeMe.mockImplementationOnce(async () => {
+      markerBAtMe = state.get('neryth.pending-authority.v1') ?? null;
+      if (slotB === slotA) {
+        // B's takeover fences A synchronously before this authoritative read
+        // is allowed to proceed. A has no remaining private authority to
+        // publish while its bootstrap await is still suspended.
+        expect(runtimeA.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+        expect((runtimeA.runtime as unknown as { vault: unknown }).vault).toBeNull();
+        expect((runtimeA.runtime as unknown as { session: unknown }).session).toBeNull();
+      }
+      return candidate as unknown as MobileMeV2Response;
+    });
+    runtimeB.authoritativeBootstrap.mockImplementationOnce(async () => {
+      markerBAtBootstrap = state.get('neryth.pending-authority.v1') ?? null;
+      return candidate;
+    });
     try {
       await bootstrapStarted;
       const markerA = state.get('neryth.pending-authority.v1');
@@ -14469,13 +18348,30 @@ describe('production mobile runtime cold start', () => {
       expect(JSON.parse(markerA!)).toMatchObject({ vaultSlot: slotA });
 
       // The second live graph has the same wire authority but a different
-      // encrypted target. It must fail closed instead of reusing A's nonce
-      // and later clearing A's receipt after writing B's database.
+      // encrypted target. A same-slot graph may take over only after the
+      // synchronous owner fence; a different-slot graph remains fail-closed.
       await expect(runtimeB.runtime.resumeOnline()).resolves.toBeUndefined();
-      expect(runtimeB.authoritativeBootstrap).not.toHaveBeenCalled();
-      expect(state.get('neryth.pending-authority.v1')).toBe(markerA);
-      expect(runtimeB.database.bootstrapCacheFixture?.bootstrap_json)
-        .toBe(JSON.stringify(multiFacilityBootstrap));
+      if (slotB === slotA) {
+        expect(runtimeB.authoritativeBootstrap).toHaveBeenCalledTimes(1);
+        expect(markerBAtMe).toEqual(expect.any(String));
+        expect(markerBAtBootstrap).toEqual(expect.any(String));
+        expect(JSON.parse(markerBAtBootstrap!)).toMatchObject({
+          version: 2,
+          kind: 'SCOPED_CANDIDATE',
+          vaultSlot: slotA,
+        });
+        expect(JSON.parse(markerBAtBootstrap!).nonce)
+          .not.toBe(JSON.parse(markerA!).nonce);
+        expect(runtimeB.runtime.getSnapshot()).toMatchObject({ phase: 'READY', writeAuthority: 'FULL' });
+        expect(runtimeA.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+        expect((runtimeA.runtime as unknown as { vault: unknown }).vault).toBeNull();
+        expect(state.get('neryth.pending-authority.v1')).toBeUndefined();
+      } else {
+        expect(runtimeB.authoritativeBootstrap).not.toHaveBeenCalled();
+        expect(state.get('neryth.pending-authority.v1')).toBe(markerA);
+        expect(runtimeB.database.bootstrapCacheFixture?.bootstrap_json)
+          .toBe(JSON.stringify(multiFacilityBootstrap));
+      }
 
       releaseBootstrap();
       await expect(onlineA).resolves.toBeUndefined();
@@ -14491,10 +18387,14 @@ describe('production mobile runtime cold start', () => {
   it('keeps the pending authority marker when the active vault target changes before clear', async () => {
     const slotA = '10000000-0000-4000-8000-000000000011';
     const slotB = '10000000-0000-4000-8000-000000000012';
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
     const state = new Map<string, string>([
       ['neryth.active-vault-slot.v1', JSON.stringify({
         version: 2, slot: slotA, slots: [slotA], offlineDeny: null,
       })],
+      [signingKeyName, '01'.repeat(32)],
+      [signingMarkerName, 'neryth-signing-v1'],
     ]);
     const sharedStore: RuntimeTestSecretStore = {
       get: async (key: string) => state.get(key) ?? null,
@@ -14516,6 +18416,20 @@ describe('production mobile runtime cold start', () => {
       await bootstrapGate;
       return candidate;
     });
+    let clearFailure: unknown = null;
+    const clearOwner = armed.runtime as unknown as {
+      clearPendingAuthoritativeAuthorityMarker: (...args: unknown[]) => Promise<void>;
+    };
+    const clearImplementation = clearOwner.clearPendingAuthoritativeAuthorityMarker.bind(armed.runtime);
+    const clearSpy = jest.spyOn(clearOwner, 'clearPendingAuthoritativeAuthorityMarker')
+      .mockImplementation(async (...args: unknown[]) => {
+        try {
+          return await clearImplementation(...args);
+        } catch (error) {
+          clearFailure = error;
+          throw error;
+        }
+      });
     const online = armed.runtime.resumeOnline();
     try {
       await bootstrapStarted;
@@ -14531,13 +18445,16 @@ describe('production mobile runtime cold start', () => {
       await expect(online).resolves.toBeUndefined();
 
       expect(state.get('neryth.pending-authority.v1')).toBe(marker);
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+      expect(clearFailure).toBeInstanceOf(Error);
+      expect((clearFailure as Error).message).toBe('MOBILE_PENDING_AUTHORITY_TARGET_MISMATCH');
       expect(armed.runtime.getSnapshot()).toMatchObject({
-        phase: 'STALE_AUTHORIZATION',
+        phase: 'LOCKED',
         writeAuthority: 'FROZEN',
         leaseState: 'NO_LEASE',
-        errorCode: 'MOBILE_PENDING_AUTHORITY_TARGET_MISMATCH',
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+        onlineSyncState: 'CANCELLED_STALE',
       });
-      expect(armed.database.bootstrapCacheFixture?.quarantined_at).not.toBeNull();
     } finally {
       releaseBootstrap();
       await online.catch(() => undefined);
@@ -18180,6 +22097,58 @@ describe('deterministic runtime composition regression matrix', () => {
     });
   });
 
+  it.each([
+    ['the owner remains unchanged', false, 'MOBILE_AUTHORITY_REFRESH_REQUIRED'],
+    ['the owner clears during refresh', true, 'MOBILE_AUTHORITY_REFRESH_REQUIRED'],
+  ] as const)('does not return a delivery token from a pending authority refresh when %s', async (
+    _label,
+    clearDuringRefresh,
+    expectedError,
+  ) => {
+    const armed = armFacilitySwitchRuntime();
+    const privateRuntime = armed.runtime as unknown as {
+      ensurePendingAuthorityBeforeNetwork(
+        vault: PrincipalVaultSession,
+        startOwner: object,
+      ): Promise<unknown>;
+      pendingAuthoritativeAuthorityOwner: unknown;
+    };
+    await privateRuntime.ensurePendingAuthorityBeforeNetwork(armed.vault, Object.freeze({}));
+    expect(privateRuntime.pendingAuthoritativeAuthorityOwner).not.toBeNull();
+
+    let releaseRefresh!: () => void;
+    let refreshStarted!: () => void;
+    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const refreshStartedSignal = new Promise<void>((resolve) => { refreshStarted = resolve; });
+    let refreshCount = 0;
+    const refresh = jest.fn(async () => {
+      refreshCount += 1;
+      if (refreshCount === 1) {
+        refreshStarted();
+        await refreshGate;
+      }
+      return `delivery-token-${refreshCount}`;
+    });
+    Object.assign(armed.session as unknown as Record<string, unknown>, { refresh });
+
+    const pendingDelivery = armed.runtime.deliveryAccessToken(true);
+    try {
+      await refreshStartedSignal;
+      if (clearDuringRefresh) privateRuntime.pendingAuthoritativeAuthorityOwner = null;
+      releaseRefresh();
+      await expect(pendingDelivery).rejects.toThrow(expectedError);
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      if (!clearDuringRefresh) privateRuntime.pendingAuthoritativeAuthorityOwner = null;
+      await expect(armed.runtime.deliveryAccessToken(true)).resolves.toBe('delivery-token-2');
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseRefresh();
+      await pendingDelivery.catch(() => undefined);
+      await stopOnlineTestRuntime(armed.runtime);
+    }
+  });
+
   it('D: keeps a scheduled evidence retry-read and quarantine flight inside vault-lock quiescence', async () => {
     const baseNow = Date.parse('2026-08-05T00:00:00.000Z');
     let wallNow = baseNow;
@@ -19559,14 +23528,16 @@ describe('deterministic runtime composition regression matrix', () => {
     let signInBSettled = false;
     void signInB.then(() => { signInBSettled = true; }, () => { signInBSettled = true; });
     await waitForRuntimeCondition(
-      () => gatewayBAuthSpies[0]!.mock.calls.length === 1
-        && coordinator.pendingFlights().length === 1,
-      'B authentication reaches its A-publication quiescence gate',
+      () => coordinator.pendingFlights().length === 2,
+      'B authentication waits behind A publication before reading the marker',
     );
     expect(signInBSettled).toBe(false);
-    // B waits for A's already-started publication before its own runtime
-    // transition; releasing the real SecureStore gate lets A become stale and
-    // clean itself up, after which B can publish the winning credentials.
+    expect(gatewayBAuthSpies[0]).not.toHaveBeenCalled();
+    expect(gatewayBAuthSpies[1]).not.toHaveBeenCalled();
+    expect(gatewayBAuthSpies[2]).not.toHaveBeenCalled();
+    // B waits for A's already-started publication before its own marker read
+    // and network transition. Releasing the real SecureStore gate lets A
+    // settle first, after which B can publish the winning credentials.
     releaseA();
 
     await expect(Promise.all([signInA, signInB])).resolves.toEqual([undefined, undefined]);

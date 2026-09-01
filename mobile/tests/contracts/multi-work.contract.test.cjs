@@ -106,7 +106,7 @@ test('all durable drafts progress independently while only the selected draft is
   assert.match(resumeLifecycle, /&& this\.startupLifecycleGeneration === lifecycleGeneration/);
   assert.match(resumeLifecycle, /if \(!isCurrent\(\)\) return/);
   assert.match(resumeLifecycle, /\.filter\(\(draft\) => draft\.status === 'PENDING_EVIDENCE' && workDraftEvidenceItems\(draft\)\.length > 0\)/);
-  assert.match(resumeLifecycle, /\.map\(async \(draft\) => \{[\s\S]*?await this\.resumePendingEvidenceDraft\(draft, isCurrent\);[\s\S]*?if \(!isCurrent\(\)\) return;[\s\S]*?await this\.quarantineFailedEvidenceDraft\(draft, error\);/);
+  assert.match(resumeLifecycle, /\.map\(async \(draft\) => \{[\s\S]*?await this\.resumePendingEvidenceDraft\(draft, isCurrent, options\);[\s\S]*?if \(!isCurrent\(\)\) return;[\s\S]*?await this\.quarantineFailedEvidenceDraft\(draft, error, options\);/);
   assert.match(trackingLifecycle, /flight = Promise\.resolve\(\)\.then\(operation\)\.finally\(\(\) => \{/);
   assert.match(trackingLifecycle, /this\.vaultOperationFlights\.add\(flight\)/);
   assert.match(trackingLifecycle, /this\.vaultOperationFlights\.delete\(flight\)/);
