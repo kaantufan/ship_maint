@@ -24978,6 +24978,67 @@ describe('deterministic runtime composition regression matrix', () => {
     }
   });
 
+  it.each([
+    ['while the vault is still mounted', false],
+    ['after logout detached the vault pointer', true],
+  ] as const)('does not let a synchronous logout-gate unmount close the sparse-preservation vault %s', async (
+    _label,
+    detachBeforeCleanup,
+  ) => {
+    const fixture = dependencies({ secrets: new Map() });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      credentialStoreProcessScope: {},
+    });
+    const armed = armScopedLogoutRuntime(runtime);
+    const state = runtime as unknown as {
+      signer: unknown;
+      vault: PrincipalVaultSession | null;
+    };
+    state.signer = null;
+    const vault = state.vault!;
+    const events: string[] = [];
+    let closing = false;
+    const originalTransaction = armed.database.withExclusiveTransactionAsync.bind(armed.database);
+    armed.database.withExclusiveTransactionAsync = async (task) => {
+      events.push('transaction');
+      if (closing) throw new Error('SQLITE_CONNECTION_CLOSING');
+      return originalTransaction(task);
+    };
+    armed.lock.mockImplementation(async () => {
+      events.push('lock');
+      closing = true;
+    });
+
+    let lifecycleLock: Promise<void> | null = null;
+    let lifecycleLockStarted = false;
+    const unsubscribe = runtime.subscribe(() => {
+      // RootLayout's LogoutRecoveryGate synchronously unmounts SecureUnlockGate
+      // from the SIGNING_OUT publication. Its cleanup calls runtime.lockVault.
+      if (runtime.getSnapshot().phase === 'SIGNING_OUT' && !lifecycleLockStarted) {
+        lifecycleLockStarted = true;
+        if (detachBeforeCleanup) state.vault = null;
+        lifecycleLock = runtime.lockVault(vault);
+      }
+    });
+
+    try {
+      const logout = runtime.logout();
+      expect(lifecycleLock).not.toBeNull();
+      await expect(logout).resolves.toBeUndefined();
+      await lifecycleLock;
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+      expect(events.indexOf('transaction')).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf('lock')).toBeGreaterThan(events.indexOf('transaction'));
+      expect(armed.lock).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      await lifecycleLock?.catch(() => undefined);
+      await stopOnlineTestRuntime(runtime);
+      await armed.database.closeAsync();
+    }
+  });
+
   it('does not classify an unresolved login as a confirmed server logout', async () => {
     const secrets = new Map<string, string>();
     const fixture = dependencies({ secrets });

@@ -10522,6 +10522,20 @@ export class ProductionMobileRuntime {
     if (this.terminalSecurityTransitionInProgress) {
       throw new Error('MOBILE_SECURITY_TRANSITION_IN_PROGRESS');
     }
+    // Publishing SIGNING_OUT synchronously unmounts SecureUnlockGate. Its
+    // cleanup calls this method with the exact vault that logout captured,
+    // before logoutFlight has been assigned and before sparse preservation
+    // steps have been installed. Let that owned logout closure close the
+    // handle only after PENDING_QUEUE/EVIDENCE barriers complete; a foreign
+    // or otherwise unowned lifecycle lock must retain the eager fail-closed
+    // behavior below.
+    const logoutOwnedVault = this.logoutFencedAuthority?.vault;
+    const logoutOwnsLifecycleClose = this.logoutFenced
+      && logoutOwnedVault !== undefined
+      && logoutOwnedVault !== null
+      && ((expectedSession !== undefined && expectedSession === logoutOwnedVault)
+        || (expectedSession === undefined && active === logoutOwnedVault));
+    if (logoutOwnsLifecycleClose) return;
     if (!active) {
       // A delayed opener may not have published its session yet. Paramless
       // and expected-session locks both fence that opener so it cannot
@@ -15049,23 +15063,7 @@ export class ProductionMobileRuntime {
       try {
         await task();
         this.sparseLogoutSteps.delete(step);
-      } catch (error) {
-        // Temporary native diagnosis: expose only a fixed classification so
-        // the disposable emulator can identify the failed local barrier
-        // without ever logging SQL, key material, tokens, or native causes.
-        if (typeof console !== 'undefined' && typeof console.error === 'function') {
-          const diagnostic = error instanceof Error
-            ? error.message.includes('CLOSING') ? 'CONNECTION_CLOSING'
-              : error.message.includes('CLOSED') ? 'CONNECTION_CLOSED'
-                : error.message.includes('GENERATION') ? 'GENERATION_STALE'
-                  : error.message.includes('TRANSACTION') ? 'TRANSACTION_FAILURE'
-                    : error.message.includes('EVIDENCE') ? 'EVIDENCE_FAILURE'
-                      : 'OTHER'
-            : 'OTHER';
-          console.error('NERYTH_DISPOSABLE_LOGOUT_STEP_FAILED', step, diagnostic);
-        }
-        /* The exact failed step remains owned for retry. */
-      }
+      } catch { /* The exact failed step remains owned for retry. */ }
     }
     if (!await this.ensureLogoutDurableFence()) {
       this.pendingDurableLogoutContinuation = () => this.retrySparseLogoutSteps();
