@@ -1958,6 +1958,11 @@ export class ProductionMobileRuntime {
   private syncProgressTimer: ReturnType<typeof setTimeout> | null = null;
   private syncProgressGeneration = 0;
   private syncProgressFailures = 0;
+  private syncProgressRearmOwner: Readonly<{
+    generation: number;
+    vault: PrincipalVaultSession;
+    engine: MobileSyncEngine;
+  }> | null = null;
   private logoutFenced = false;
   private logoutFlight: Promise<void> | null = null;
   private logoutRecoveryFlight: Promise<void> | null = null;
@@ -10559,6 +10564,7 @@ export class ProductionMobileRuntime {
     expectedGeneration = this.runtimeGeneration,
     lifecycleGuard?: () => boolean,
     allowAuthoritativeTransition = false,
+    syncEngineLifecycleGuard = lifecycleGuard,
   ): Promise<boolean> {
     if (!this.vault || !this.bootstrap || !this.api && this.snapshot.online) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
     const vault = this.vault;
@@ -10706,7 +10712,12 @@ export class ProductionMobileRuntime {
     this.signer?.destroy();
     this.signer = loadedSigner;
     if (this.api && this.authorization) {
-      this.syncEngine = this.createSyncEngine(expectedGeneration, vault, session, lifecycleGuard);
+      this.syncEngine = this.createSyncEngine(
+        expectedGeneration,
+        vault,
+        session,
+        bootstrap.accountAccess.mode === 'FULL' ? syncEngineLifecycleGuard : lifecycleGuard,
+      );
       if (!isCurrent()) {
         this.syncEngine = null;
         this.signer?.destroy();
@@ -11432,6 +11443,40 @@ export class ProductionMobileRuntime {
       && onlineAttempt.connectivityEpoch === this.onlineConnectivityEpoch
       && this.isRuntimeGenerationCurrent(generation, vault, session)
       && isOnlinePendingAuthorityMutationCurrent();
+    let periodicEngineOwner: Readonly<{
+      facilityId: string;
+      generation: number;
+      engine: MobileSyncEngine;
+      bootstrap: ReturnTypeOfBootstrap;
+      authorization: MobileOfflineAuthorizationContext;
+      signer: DeviceSigningKey;
+      api: MobileApiClient;
+      peerToken: object;
+    }> | null = null;
+    const isOnlineEngineCurrent = () => {
+      if (!isOnlineCurrent()) return false;
+      if (!periodicEngineOwner) return this.ownsOnlineAttempt(onlineAttempt);
+      const mutationState = pendingAuthoritativeAuthorityMutationState(this.credentialStoreProcessScope);
+      return periodicEngineOwner.generation === generation
+        && this.syncEngine === periodicEngineOwner.engine
+        && this.bootstrap === periodicEngineOwner.bootstrap
+        && this.authorization === periodicEngineOwner.authorization
+        && this.signer === periodicEngineOwner.signer
+        && this.api === periodicEngineOwner.api
+        && mutationState.peer?.owner === this.pendingAuthoritativeAuthorityProcessOwner
+        && mutationState.peer.token === periodicEngineOwner.peerToken
+        && this.snapshot.onlineAttemptId === onlineAttempt.id
+        && this.snapshot.onlineSyncState === 'COMPLETE'
+        && this.snapshot.activeFacility?.id === periodicEngineOwner.facilityId
+        && (this.snapshot.phase === 'READY' || this.snapshot.phase === 'OFFLINE_READY')
+        && this.snapshot.writeAuthority === 'FULL'
+        && this.snapshot.accountAccess?.mode === 'FULL'
+        && this.authorityRefreshRequired === null
+        && this.pendingAuthoritativeAuthorityOwner === null
+        && this.onlineFlight === null
+        && this.onlineAttempt === null
+        && !this.isTerminalSecurityTransitionActive();
+    };
     const ownsSecurityResponse = () => this.ownsOnlineSecurityResponse({
       attempt: onlineAttempt,
       generation,
@@ -11566,6 +11611,7 @@ export class ProductionMobileRuntime {
           generation,
           isOnlineCurrent,
           authoritativeSession?.scopeContracted ?? false,
+          isOnlineEngineCurrent,
         );
         if (!isOnlineCurrent()) {
           this.cancelOnlineAttemptIfCurrent(onlineAttempt);
@@ -11668,6 +11714,7 @@ export class ProductionMobileRuntime {
         generation,
         isOnlineCurrent,
         authoritativeSession?.scopeContracted ?? false,
+        isOnlineEngineCurrent,
       );
       if (!isOnlineCurrent()) {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
@@ -11758,6 +11805,33 @@ export class ProductionMobileRuntime {
         return;
       }
       if (!this.completeOnlineAttempt(onlineAttempt, completedAt, activeFacilityPullCompleted, sinkResult)) return;
+      const completedFacilityId = this.snapshot.activeFacility?.id;
+      const completedEngine = this.syncEngine;
+      const completedBootstrap = this.bootstrap;
+      const completedAuthorization = this.authorization;
+      const completedSigner = this.signer;
+      const completedApi = this.api;
+      const completedPeerToken = this.pendingAuthoritativeAuthorityMutationPeerToken;
+      if (completedFacilityId && completedEngine && completedBootstrap
+        && completedAuthorization && completedSigner && completedApi && completedPeerToken
+        && isOnlineCurrent()
+        && this.snapshot.onlineAttemptId === onlineAttempt.id
+        && this.snapshot.onlineSyncState === 'COMPLETE') {
+        // The reconnect-created engine must outlive its RUNNING attempt so it
+        // can poll ACCEPTED successor stages. Promote only this exact completed
+        // owner; every lifecycle/generation/connectivity/scope fence remains in
+        // the shared predicate above and a new attempt id invalidates it.
+        periodicEngineOwner = Object.freeze({
+          facilityId: completedFacilityId,
+          generation,
+          engine: completedEngine,
+          bootstrap: completedBootstrap,
+          authorization: completedAuthorization,
+          signer: completedSigner,
+          api: completedApi,
+          peerToken: completedPeerToken,
+        });
+      }
       if (unlockHandoff
         && !unlockHandoff.invalid
         && unlockHandoff.lastOwnedGeneration === generation
@@ -13249,6 +13323,7 @@ export class ProductionMobileRuntime {
     if (this.syncProgressTimer) clearTimeout(this.syncProgressTimer);
     this.syncProgressTimer = null;
     this.syncProgressFailures = 0;
+    this.syncProgressRearmOwner = null;
   }
 
   private canProgressSync(vault: PrincipalVaultSession | null = this.vault): vault is PrincipalVaultSession {
@@ -13266,7 +13341,16 @@ export class ProductionMobileRuntime {
 
   private scheduleSyncProgress(delayMs = MIN_SYNC_PROGRESS_DELAY_MS): void {
     const vault = this.vault;
-    if (!this.canProgressSync(vault) || this.syncProgressFlight || this.syncProgressTimer) return;
+    if (!this.canProgressSync(vault)) return;
+    if (this.syncProgressFlight) {
+      this.syncProgressRearmOwner = Object.freeze({
+        generation: this.syncProgressGeneration,
+        vault,
+        engine: this.syncEngine!,
+      });
+      return;
+    }
+    if (this.syncProgressTimer) return;
     const generation = this.syncProgressGeneration;
     const boundedDelay = Math.max(
       MIN_SYNC_PROGRESS_DELAY_MS,
@@ -13279,8 +13363,16 @@ export class ProductionMobileRuntime {
       this.syncProgressFlight = flight;
       void flight.then((nextDelay) => {
         if (this.syncProgressFlight === flight) this.syncProgressFlight = null;
-        if (nextDelay !== null && generation === this.syncProgressGeneration && this.canProgressSync(vault)) {
-          this.scheduleSyncProgress(nextDelay);
+        const rearm = this.syncProgressRearmOwner;
+        this.syncProgressRearmOwner = null;
+        const rearmCurrent = rearm?.generation === generation
+          && rearm.vault === vault
+          && rearm.engine === this.syncEngine;
+        if (generation === this.syncProgressGeneration && this.canProgressSync(vault)
+          && (nextDelay !== null || rearmCurrent)) {
+          this.scheduleSyncProgress(rearmCurrent
+            ? Math.min(nextDelay ?? MIN_SYNC_PROGRESS_DELAY_MS, MIN_SYNC_PROGRESS_DELAY_MS)
+            : nextDelay ?? MIN_SYNC_PROGRESS_DELAY_MS);
         }
       });
     }, boundedDelay);
@@ -13910,6 +14002,7 @@ export class ProductionMobileRuntime {
         && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
         if (!isCurrent()) return;
+        this.scheduleSyncProgress();
         await this.refreshOneDraftReceipt(updated, isCurrent, options);
       }
       return;

@@ -52,6 +52,7 @@ import {
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
 import { DeletionReceiptStore, deletionReceiptStoreKeys } from '@/privacy/deletionReceiptStore';
 import { TrustedClock } from '@/sync/trustedClock';
+import type { MobileSyncEngine } from '@/sync/engine';
 import type { TerminalWorkReceipt } from '@/sync/terminalWorkReceipt';
 
 jest.mock('@/evidence', () => {
@@ -1223,6 +1224,18 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   evidenceRetryState: string | null = null;
   syncReceipt: { state: string; change_state: string | null } | null = null;
   syncReceipts = new Map<string, { state: string; change_state: string | null }>();
+  durableSyncRows = new Map<string, {
+    wire_batch_json: string;
+    wire_sha256: string;
+    operation_order_json: string;
+    client_timestamp: string;
+    state: 'QUEUED' | 'RETRYABLE' | 'ACCEPTED' | 'TERMINAL';
+    attempt_count: number;
+    retry_at: string | null;
+    change_state: 'PENDING' | 'CONVERGED' | null;
+    change_attempt_count: number;
+    change_retry_at: string | null;
+  }>();
   syncReceiptReads: string[] = [];
   terminalReceiptFixture: Record<string, unknown> | null = null;
   terminalReceiptReadHook: ((readNumber: number) => void) | null = null;
@@ -1817,6 +1830,21 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         convergence_state: null,
       });
     }
+    if (sql.includes('INSERT INTO sync_batch_wire(')) {
+      const batchId = params[0] as string;
+      this.durableSyncRows.set(batchId, {
+        client_timestamp: params[1] as string,
+        operation_order_json: params[2] as string,
+        wire_batch_json: params[3] as string,
+        wire_sha256: params[4] as string,
+        state: 'QUEUED',
+        attempt_count: 0,
+        retry_at: null,
+        change_state: null,
+        change_attempt_count: 0,
+        change_retry_at: null,
+      });
+    }
     if (sql.includes('INSERT INTO terminal_work_receipt(')) {
       const batchId = params[8] as string;
       this.terminalReceiptFixture = {
@@ -1860,6 +1888,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }
     if (sql.includes('INSERT INTO sync_batch_runtime(')) {
       const batchId = params[0] as string;
+      this.syncReceipts.set(batchId, { state: 'QUEUED', change_state: null });
       const batch = this.batchRows.get(batchId);
       if (batch) {
         this.batchRows.set(batchId, {
@@ -1868,6 +1897,37 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
           convergence_state: null,
         });
       }
+    }
+    if (sql.includes('INSERT OR IGNORE INTO sync_change_convergence(')) {
+      const batchId = params[0] as string;
+      const receipt = this.syncReceipts.get(batchId);
+      if (receipt) this.syncReceipts.set(batchId, { ...receipt, change_state: 'PENDING' });
+    }
+    if (sql.includes('UPDATE operation_status SET state=?')) {
+      const [state, , , operationId] = params as [string, unknown, unknown, string];
+      for (const rows of this.journalRows.values()) {
+        const row = rows.find((candidate) => candidate.op_id === operationId);
+        if (row) row.status = state;
+      }
+    }
+    if (sql.includes('UPDATE sync_batch_runtime SET state=?')) {
+      const state = params[0] as 'ACCEPTED' | 'TERMINAL' | 'RETRYABLE';
+      const batchId = params[3] as string;
+      const durable = this.durableSyncRows.get(batchId);
+      if (durable) this.durableSyncRows.set(batchId, { ...durable, state, retry_at: params[1] as string | null });
+      const batch = this.batchRows.get(batchId);
+      if (batch) this.batchRows.set(batchId, { ...batch, runtime_state: state });
+      const receipt = this.syncReceipts.get(batchId);
+      if (receipt) this.syncReceipts.set(batchId, { ...receipt, state });
+    }
+    if (sql.includes("UPDATE sync_change_convergence SET state='CONVERGED'")) {
+      const batchId = params[1] as string;
+      const durable = this.durableSyncRows.get(batchId);
+      if (durable) this.durableSyncRows.set(batchId, { ...durable, change_state: 'CONVERGED' });
+      const batch = this.batchRows.get(batchId);
+      if (batch) this.batchRows.set(batchId, { ...batch, convergence_state: 'CONVERGED' });
+      const receipt = this.syncReceipts.get(batchId);
+      if (receipt) this.syncReceipts.set(batchId, { ...receipt, change_state: 'CONVERGED' });
     }
     if (sql.includes("evidence_upload_attempt_v12 SET state='RETRYABLE'")
       || sql.includes("evidence_upload_attempt SET state='RETRYABLE'")) {
@@ -1914,6 +1974,14 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       await deferred.release;
     }
     if (sql.includes('PRAGMA cipher_version')) return { cipher_version: '4.5.0' } as T;
+    if (sql.includes('FROM sync_batch_wire')) {
+      return (this.durableSyncRows.get(params[0] as string) ?? null) as T | null;
+    }
+    if (sql.includes('SELECT retry_at,updated_at FROM (')) {
+      const row = [...this.durableSyncRows.values()].find(({ state }) =>
+        state === 'QUEUED' || state === 'RETRYABLE' || state === 'ACCEPTED');
+      return (row ? { retry_at: row.retry_at, updated_at: row.client_timestamp } : null) as T | null;
+    }
     if (sql.includes('FROM facility_selection')) return this.facilitySelection as T | null;
     if (sql.includes('FROM operation_envelope e') && sql.includes('JOIN operation_status')) {
       const source = this.correctionSource;
@@ -2205,6 +2273,17 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     }
     if (sql.includes('PRAGMA cipher_version')) return [{ cipher_version: '4.5.0' }] as T[];
     if (sql.includes('PRAGMA cipher_integrity_check')) return [{ integrity: 'ok' }] as T[];
+    if (this.durableSyncRows.size > 0 && sql.includes('SELECT batch_id FROM (')) {
+      return [...this.durableSyncRows.entries()]
+        .filter(([, row]) => row.state === 'QUEUED' || row.state === 'RETRYABLE' || row.state === 'ACCEPTED')
+        .map(([batch_id]) => ({ batch_id })) as T[];
+    }
+    if (this.durableSyncRows.size > 0
+      && sql.includes('SELECT s.state FROM operation_status s JOIN operation_envelope e')
+      && sql.includes('WHERE e.batch_id=?')) {
+      return (this.journalRows.get(_params[0] as string) ?? [])
+        .map(({ status }) => ({ state: status })) as T[];
+    }
     if (sql.includes('FROM offline_lease')) {
       const [companyId, principalId] = _params as [string, string];
       return this.leaseRows()
@@ -2295,6 +2374,8 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       submissionStages: new Map([...this.submissionStages].map(([key, row]) => [key, { ...row }])),
       batchRows: new Map([...this.batchRows].map(([key, row]) => [key, { ...row }])),
       journalRows: new Map([...this.journalRows].map(([key, rows]) => [key, cloneJson(rows)])),
+      syncReceipts: new Map([...this.syncReceipts].map(([key, row]) => [key, { ...row }])),
+      durableSyncRows: new Map([...this.durableSyncRows].map(([key, row]) => [key, { ...row }])),
       offlineLeaseQuarantined: this.offlineLeaseQuarantined,
       facilitySelection: this.facilitySelection && { ...this.facilitySelection },
       workSelection: this.workSelection && { ...this.workSelection },
@@ -3158,6 +3239,7 @@ function armFacilitySwitchRuntime(input: {
   secretStore?: RuntimeTestSecretStore;
   credentialStoreProcessScope?: object;
   vaultId?: string;
+  wallNow?: () => number;
 } = {}) {
   const database = input.database ?? new RuntimeEvidenceDatabase();
   database.authorizationFixture = true;
@@ -3201,7 +3283,7 @@ function armFacilitySwitchRuntime(input: {
     ...(input.credentialStoreProcessScope
       ? { credentialStoreProcessScope: input.credentialStoreProcessScope }
       : {}),
-    wallNow: () => Date.parse('2026-08-05T00:00:00.000Z'),
+    wallNow: input.wallNow ?? (() => Date.parse('2026-08-05T00:00:00.000Z')),
     monotonicNow: () => 1_000,
     createApi: () => ({
       me: authoritativeMe,
@@ -3269,6 +3351,8 @@ async function armOnlinePipelineRuntime(input: {
   database?: RuntimeEvidenceDatabase;
   refreshLease?: jest.Mock;
   myWork?: jest.Mock;
+  apiOverrides?: Record<string, unknown>;
+  wallNow?: () => number;
 } = {}) {
   const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
   const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
@@ -3282,6 +3366,7 @@ async function armOnlinePipelineRuntime(input: {
     ...(input.database === undefined ? {} : { database: input.database }),
     refreshLease,
     queryCleaner: async () => undefined,
+    ...(input.wallNow ? { wallNow: input.wallNow } : {}),
     secrets: new Map([
       [signingKeyName, '01'.repeat(32)],
       [signingMarkerName, 'neryth-signing-v1'],
@@ -3313,6 +3398,7 @@ async function armOnlinePipelineRuntime(input: {
     refreshLease,
     myWork,
     logout: jest.fn(async () => undefined),
+    ...input.apiOverrides,
   };
   (armed.runtime as unknown as {
     dependencies: { createApi: (session: unknown) => unknown };
@@ -16143,6 +16229,198 @@ describe('production mobile runtime cold start', () => {
       expect(refreshDraftReceipt).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
+    }
+  });
+
+  it('promotes the reconnect-created real sync engine for post-attempt accepted receipt progress', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-08-05T00:00:00.000Z'));
+    const originalAllowedOperationTypes = [...bootstrap.leases[0]!.lease.allowedOperationTypes];
+    const originalMultiAllowedOperationTypes = [...multiFacilityBootstrap.leases[0]!.lease.allowedOperationTypes];
+    let online: Promise<void> | undefined;
+    let runtimeForCleanup: ProductionMobileRuntime | undefined;
+    try {
+      const seeded = await armFinalSealReceiptRuntime();
+      const allowedOperationTypes = [
+        'WORK_ORDER_START',
+        'CHECKLIST_ITEM_CAS',
+        'MEASUREMENT_APPEND',
+        'TIME_ENTRY_APPEND',
+        'COMMENT_APPEND',
+        'INVENTORY_CONSUMPTION_APPEND',
+        'EVIDENCE_DESCRIPTOR_APPEND',
+        'WORK_ORDER_COMPLETION_SUBMIT',
+      ];
+      bootstrap.leases[0]!.lease.allowedOperationTypes = [...allowedOperationTypes];
+      multiFacilityBootstrap.leases[0]!.lease.allowedOperationTypes = [...allowedOperationTypes];
+      const database = seeded.database;
+      // RuntimeEvidenceDatabase.authorizationRevision mirrors the durable
+      // authorization_snapshot account_access_revision column (the wire
+      // authorizationRevision lives in bootstrap_json).  Keep the fixture's
+      // durable account revision aligned with the authoritative graph.
+      database.authorizationRevision = bootstrap.accountAccessRevision;
+      database.authorizationMode = fullAccess.mode;
+      database.authorizationPrincipal = bootstrap.principal;
+      database.leaseAccountAccessRevisions.set(bootstrap.leases[0]!.lease.leaseId, ACCOUNT_REVISION_R1);
+      // armFinalSealReceiptRuntime installs the single-facility bootstrap used
+      // by its evidence helper.  The reconnect runtime is intentionally armed
+      // with the two-facility authoritative graph, so replace that cache body
+      // before the first persistBootstrapCache retirement check.
+      database.bootstrapCacheFixture = {
+        bootstrap_json: JSON.stringify(multiFacilityBootstrap),
+        received_monotonic_ms: 0,
+        cached_at: '2026-08-05T00:00:00.000Z',
+        quarantined_at: null,
+        account_access_mode: multiFacilityBootstrap.accountAccess.mode,
+        account_access_revision: multiFacilityBootstrap.accountAccessRevision,
+      };
+      const submittedBatchIds: string[] = [];
+      const pollBatch = jest.fn(async (currentBatchId: string) => {
+        const durable = database.durableSyncRows.get(currentBatchId);
+        if (!durable) throw new Error('TEST_POLL_BEFORE_DURABLE_BATCH');
+        const currentOperationIds = JSON.parse(durable.operation_order_json) as string[];
+        return {
+          protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+          schemaVersion: 1,
+          batchId: currentBatchId,
+          status: 'APPLIED' as const,
+          operations: currentOperationIds.map((opId, operationIndex) => ({
+            protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+            schemaVersion: 1,
+            opId,
+            state: 'APPLIED' as const,
+            receiptId: `00000000-0000-4000-8000-00000000018${operationIndex + 1}`,
+            serverVersion: '2',
+            processedAt: new Date().toISOString(),
+          })),
+        };
+      });
+      const submitBatchWire = jest.fn(async (wire: string) => {
+        const submitted = JSON.parse(wire) as { batchId: string; operations: { opId: string }[] };
+        submittedBatchIds.push(submitted.batchId);
+        return {
+          protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+          schemaVersion: 1,
+          batchId: submitted.batchId,
+          status: 'ACCEPTED' as const,
+          operations: submitted.operations.map(({ opId }) => ({
+            protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+            schemaVersion: 1,
+            opId,
+            state: 'ACCEPTED' as const,
+            processedAt: new Date().toISOString(),
+          })),
+        };
+      });
+      const changes = jest.fn(async (_facilityId: string, cursor: string | null) => ({
+        protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+        schemaVersion: 1,
+        cursor,
+        nextCursor: null,
+        hasMore: false,
+        changes: [],
+      }));
+      const armed = await armOnlinePipelineRuntime({
+        database,
+        apiOverrides: { pollBatch, submitBatchWire, changes },
+        wallNow: Date.now,
+      });
+      runtimeForCleanup = armed.runtime;
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        onlineSyncState: 'COMPLETE',
+        phase: 'READY',
+        writeAuthority: 'FULL',
+      });
+      expect(seeded.draft.status).toBe('ACCEPTED');
+      const engine = (armed.runtime as unknown as { syncEngine: MobileSyncEngine | null }).syncEngine;
+      expect(engine).not.toBeNull();
+      for (let attempt = 0; attempt < 50
+        && (armed.runtime as unknown as { onlineFlight: Promise<void> | null }).onlineFlight; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect((armed.runtime as unknown as { onlineFlight: Promise<void> | null }).onlineFlight).toBeNull();
+      // The authoritative sink drains the queued successor and submits it
+      // during the reconnect attempt.  Periodic progress owns only the later
+      // ACCEPTED -> APPLIED poll; it must never submit the same batch again.
+      expect(submitBatchWire).toHaveBeenCalledTimes(1);
+      expect(submittedBatchIds).toHaveLength(1);
+      expect(pollBatch).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(250);
+      const firstProgress = (armed.runtime as unknown as { syncProgressFlight: Promise<number | null> | null })
+        .syncProgressFlight;
+      if (firstProgress) await firstProgress;
+      expect(submitBatchWire).toHaveBeenCalledTimes(1);
+      expect(pollBatch).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1_750);
+      for (let attempt = 0; attempt < 500 && pollBatch.mock.calls.length < 1; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect(pollBatch).toHaveBeenCalledTimes(1);
+      expect(submitBatchWire).toHaveBeenCalledTimes(1);
+      expect(changes).toHaveBeenCalledTimes(1);
+      expect(armed.database.terminalReceiptFixture).not.toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: { batchId: armed.database.terminalReceiptFixture!.batch_id },
+      });
+    } finally {
+      if (runtimeForCleanup) await stopOnlineTestRuntime(runtimeForCleanup, online);
+      bootstrap.leases[0]!.lease.allowedOperationTypes = originalAllowedOperationTypes;
+      multiFacilityBootstrap.leases[0]!.lease.allowedOperationTypes = originalMultiAllowedOperationTypes;
+      jest.useRealTimers();
+    }
+  });
+
+  it('rearms an exact active progress owner when successor-stage sealing crosses an await', async () => {
+    jest.useFakeTimers();
+    try {
+      const runtime = new ProductionMobileRuntime({ ...dependencies({}).dependencies, wallNow: Date.now });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      };
+      const scheduler = runtime as unknown as { scheduleSyncProgress(): void };
+      const drainReady = jest.fn(async () => {
+        if (drainReady.mock.calls.length === 1) {
+          await Promise.resolve();
+          scheduler.scheduleSyncProgress();
+        }
+        return [];
+      });
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(runtime), vault,
+        syncEngine: { drainReady, nextProgressAt: jest.fn(async () => null) },
+      });
+      jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(500);
+      expect(drainReady).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('invalidates the promoted reconnect engine before a backgrounded accepted receipt can dispatch', async () => {
+    const pollBatch = jest.fn(async () => { throw new Error('TEST_UNEXPECTED_POLL'); });
+    const armed = await armOnlinePipelineRuntime({ apiOverrides: { pollBatch } });
+    let online: Promise<void> | undefined;
+    try {
+      online = armed.runtime.resumeOnline();
+      await expect(online).resolves.toBeUndefined();
+      const engine = (armed.runtime as unknown as { syncEngine: MobileSyncEngine | null }).syncEngine;
+      expect(engine).not.toBeNull();
+      armed.runtime.setForeground(false);
+      const guardedApi = engine as unknown as { api: { pollBatch(batchId: string): Promise<unknown> } };
+      await expect(guardedApi.api.pollBatch('00000000-0000-4000-8000-000000000180'))
+        .rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+      expect(pollBatch).not.toHaveBeenCalled();
+    } finally {
+      await stopOnlineTestRuntime(armed.runtime, online);
     }
   });
 
