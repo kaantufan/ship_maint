@@ -24864,6 +24864,120 @@ describe('deterministic runtime composition regression matrix', () => {
     }
   });
 
+  it('preserves read-only logout transactions before its fenced process-owner vault close flight', async () => {
+    const secrets = new Map<string, string>();
+    const nativeFence = logoutIntentFenceFixture();
+    let markIntentStarted!: () => void;
+    const intentStarted = new Promise<void>((resolve) => { markIntentStarted = resolve; });
+    let releaseIntent!: () => void;
+    const intentRelease = new Promise<void>((resolve) => { releaseIntent = resolve; });
+    const originalBegin = nativeFence.begin.getMockImplementation()!;
+    let processOwner: { fence: () => boolean } | undefined;
+    let processOwnerFenceCalls = 0;
+    nativeFence.begin.mockImplementation(async () => {
+      markIntentStarted();
+      processOwnerFenceCalls += 1;
+      if (!processOwner?.fence()) throw new Error('PROCESS_OWNER_FENCE_FAILED');
+      await intentRelease;
+      return originalBegin();
+    });
+    const fixture = dependencies({ secrets, logoutIntentFence: nativeFence });
+    const processScope = {};
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      credentialStoreProcessScope: processScope,
+    });
+    const armed = armScopedLogoutRuntime(runtime);
+    const readOnlyBootstrap = {
+      ...bootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      leases: bootstrap.leases.map((entry) => ({
+        ...entry,
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      })),
+    };
+    const database = new RuntimeEvidenceDatabase();
+    const events: string[] = [];
+    let closing = false;
+    const originalTransaction = database.withExclusiveTransactionAsync.bind(database);
+    database.withExclusiveTransactionAsync = async (task) => {
+      if (closing) throw new Error('SQLITE_CONNECTION_CLOSING');
+      events.push('transaction');
+      return originalTransaction(task);
+    };
+    const lock = jest.fn(async () => {
+      events.push('lock');
+      if (closing) throw new Error('SQLITE_CONNECTION_CLOSING');
+      closing = true;
+    });
+    const vault = {
+      database,
+      databaseName: 'neryth-process-owner-close-race.db',
+      vaultId: '10000000-0000-4000-8000-000000000001',
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    } satisfies PrincipalVaultSession & { lock: jest.Mock };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      }),
+      bootstrap: readOnlyBootstrap,
+      vault,
+      signer: null,
+      authorization: null,
+    });
+    const ensureMarker = (runtime as unknown as {
+      ensurePendingAuthoritativeAuthorityUnscopedMarker(
+        vaultSlot: string,
+        startOwner: object,
+        allowedVaultSlots?: readonly string[],
+      ): Promise<unknown>;
+    }).ensurePendingAuthoritativeAuthorityUnscopedMarker.bind(runtime);
+    const markerSlot = vault.vaultId;
+    await ensureMarker(markerSlot, Object.freeze({}), [markerSlot]);
+    const owners = Reflect.get(
+      globalThis,
+      Symbol.for('neryth.mobile.pending-authority-process-owners.v1'),
+    ) as WeakMap<object, { fence: () => boolean }>;
+    processOwner = owners.get(processScope);
+    const state = runtime as unknown as {
+      pendingAuthoritativeAuthorityMutationPeerRegistered: boolean;
+      pendingVaultLock: PrincipalVaultSession | null;
+      sparseLogoutSteps: Map<string, unknown>;
+    };
+    expect(processOwner).toBeDefined();
+    expect(state.pendingAuthoritativeAuthorityMutationPeerRegistered).toBe(false);
+
+    let logout: Promise<void> | undefined;
+    try {
+      logout = runtime.logout();
+      await intentStarted;
+      expect(processOwnerFenceCalls).toBe(1);
+      runtime.setForeground(false);
+      releaseIntent();
+      await expect(logout).resolves.toBeUndefined();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+      expect(events.indexOf('transaction')).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf('lock')).toBeGreaterThan(events.indexOf('transaction'));
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(state.pendingVaultLock).toBeNull();
+      expect([...state.sparseLogoutSteps.keys()]).toEqual([]);
+    } finally {
+      releaseIntent();
+      await logout?.catch(() => undefined);
+      await stopOnlineTestRuntime(runtime);
+      await armed.database.closeAsync();
+      await database.closeAsync();
+    }
+  });
+
   it('does not classify an unresolved login as a confirmed server logout', async () => {
     const secrets = new Map<string, string>();
     const fixture = dependencies({ secrets });
