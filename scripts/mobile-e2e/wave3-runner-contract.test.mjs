@@ -225,6 +225,12 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 
   assert.match(account, /MAESTRO_E2E_READ_ONLY_/);
   assert.match(account, /MAESTRO_E2E_PRIVACY_/);
+  const stopAppIndex = account.indexOf('- stopApp');
+  const launchIndex = account.indexOf('- launchApp:\n    clearState: true');
+  assert.ok(
+    stopAppIndex >= 0 && stopAppIndex < launchIndex,
+    'account flow must stop the previous native process before clearState launch',
+  );
   assert.match(account, /id: secure-unlock-action/);
   assert.match(account, /id: tab-label-more/);
   assert.match(account, /id: read-only-access-banner/);

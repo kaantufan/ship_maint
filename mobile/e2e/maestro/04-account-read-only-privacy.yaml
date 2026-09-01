@@ -1,6 +1,7 @@
 appId: com.neryth.cmms
 name: P1 account read-only privacy recovery
 ---
+- stopApp
 - launchApp:
     clearState: true
 - extendedWaitUntil:
