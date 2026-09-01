@@ -24653,6 +24653,87 @@ describe('deterministic runtime composition regression matrix', () => {
     expect((runtime as unknown as { session: MemoryAccessSession | null }).session).toBeNull();
   });
 
+  it.each([
+    [200, null],
+    [401, 'MOBILE_DEVICE_REVOKED'],
+    [404, 'MOBILE_DEVICE_NOT_FOUND'],
+  ] as const)('dispatches read-only logout with the intent token after its own peer fence (%s)',
+  async (status, terminalCode) => {
+    const accessToken = 'read-only-access-token';
+    const secrets = new Map<string, string>();
+    const fixture = dependencies({ secrets });
+    const processScope = {};
+    const logoutRequests: { authorization: string | null }[] = [];
+    const fetcher = jest.fn(async (inputUrl: string | URL | Request, init?: RequestInit) => {
+      const pathname = new URL(inputUrl.toString()).pathname;
+      if (pathname !== '/api/v1/mobile/auth/logout') throw new Error(`unexpected auth path: ${pathname}`);
+      logoutRequests.push({ authorization: new Headers(init?.headers).get('Authorization') });
+      return mobileResponse(
+        terminalCode
+          ? { error: { code: terminalCode, message: 'Already revoked' } }
+          : { revoked: true },
+        status,
+      );
+    });
+    const authGateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      fetcher as unknown as typeof fetch,
+    );
+    const session = new MemoryAccessSession(
+      null,
+      fixture.dependencies.secretStore!,
+      async () => ({
+        accessToken,
+        refreshToken: 'read-only-refresh-token',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      }),
+      ACTIVE_REFRESH_TOKEN_KEY,
+    );
+    await session.publishLogin({
+      outcome: 'SESSION' as const,
+      accessToken,
+      refreshToken: 'read-only-refresh-token',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      deviceId: ids.deviceId,
+      deviceSessionId: '00000000-0000-0000-0000-000000000007',
+      integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+    });
+    const api = new MobileApiClient(
+      'https://api.neryth.test',
+      session,
+      fetcher as unknown as typeof fetch,
+    );
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway,
+      credentialStoreProcessScope: processScope,
+      createApi: () => api,
+    });
+    const armed = armScopedLogoutRuntime(runtime);
+    Object.assign(runtime as unknown as Record<string, unknown>, { api, session });
+    const registerPeer = (runtime as unknown as {
+      registerPendingAuthoritativeAuthorityMutationPeer: () => boolean;
+    }).registerPendingAuthoritativeAuthorityMutationPeer.bind(runtime);
+    expect(registerPeer()).toBe(true);
+
+    try {
+      await expect(runtime.logout()).resolves.toBeUndefined();
+      expect(logoutRequests).toEqual([{ authorization: `Bearer ${accessToken}` }]);
+      expect(session.currentAccessToken()).toBeNull();
+      expect(JSON.stringify(runtime.getSnapshot())).not.toContain(accessToken);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+      await armed.database.closeAsync();
+    }
+  });
+
   it('does not classify an unresolved login as a confirmed server logout', async () => {
     const secrets = new Map<string, string>();
     const fixture = dependencies({ secrets });

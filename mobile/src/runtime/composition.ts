@@ -1974,6 +1974,8 @@ export class ProductionMobileRuntime {
   private logoutFencedAuthority: Readonly<{
     api: MobileApiClient | null;
     session: MemoryAccessSession | null;
+    /** Exact access credential captured before the synchronous peer fence. */
+    accessToken: string | null;
     vault: PrincipalVaultSession | null;
     bootstrap: ReturnTypeOfBootstrap | null;
     signer: DeviceSigningKey | null;
@@ -14322,9 +14324,17 @@ export class ProductionMobileRuntime {
       this.logoutIntentReceipt = recoveryReceipt;
     }
     if (!this.logoutFencedAuthority) {
+      const sessionAtFence = this.session;
       this.logoutFencedAuthority = Object.freeze({
         api: this.api,
-        session: this.session,
+        session: sessionAtFence,
+        // A peer callback may synchronously call requireSignIn(), so retain
+        // this exact token only in the private bounded closure. It is never
+        // published, persisted, or included in diagnostics.
+        accessToken: sessionAtFence
+          && typeof sessionAtFence.currentAccessToken === 'function'
+          ? sessionAtFence.currentAccessToken()
+          : null,
         vault: this.vault,
         bootstrap: this.bootstrap,
         signer: this.signer,
@@ -14610,8 +14620,16 @@ export class ProductionMobileRuntime {
       // of allowing a second begin/closure to overwrite the exact ticket.
       return Promise.resolve();
     }
+    // Capture before the synchronous process/peer fence. A peer callback can
+    // call MemoryAccessSession.requireSignIn(), so MobileApiClient.logout()
+    // would otherwise observe SIGN_IN_REQUIRED before dispatching /logout.
+    const sessionAtLogout = this.session;
+    const accessTokenAtIntent = sessionAtLogout
+      && typeof sessionAtLogout.currentAccessToken === 'function'
+      ? sessionAtLogout.currentAccessToken()
+      : null;
     this.beginLogoutFence();
-    const flight = this.executeLogout().finally(() => {
+    const flight = this.executeLogout(undefined, accessTokenAtIntent).finally(() => {
       if (this.logoutFlight === flight) this.logoutFlight = null;
     });
     this.logoutFlight = flight;
@@ -14650,13 +14668,16 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
-  private async executeLogout(serverRevocation?: MobileServerRevocationTask): Promise<void> {
+  private async executeLogout(
+    serverRevocation?: MobileServerRevocationTask,
+    accessTokenAtIntent?: string | null,
+  ): Promise<void> {
     let cleanupClaim = this.beginLogoutCleanupClaim();
     try {
       await this.executeLogoutOwned(serverRevocation, () => {
         cleanupClaim ??= this.beginLogoutCleanupClaim();
         return cleanupClaim !== null;
-      });
+      }, accessTokenAtIntent);
     } finally {
       this.endLogoutCleanupClaim(cleanupClaim);
     }
@@ -14665,6 +14686,7 @@ export class ProductionMobileRuntime {
   private async executeLogoutOwned(
     serverRevocation?: MobileServerRevocationTask,
     ensureCleanupClaim?: () => boolean,
+    capturedAccessTokenAtIntent?: string | null,
   ): Promise<void> {
     // Reserve the native durable intent in this entrypoint's synchronous
     // call stack, before waiting for a foreign process writer or any other
@@ -14674,6 +14696,16 @@ export class ProductionMobileRuntime {
     const fencedAuthority = this.logoutFencedAuthority;
     const apiAtIntent = this.api ?? fencedAuthority?.api ?? null;
     const sessionAtIntent = this.session ?? fencedAuthority?.session ?? null;
+    // Public logout captures this synchronously before beginLogoutFence can
+    // fence the runtime's own registered peer and clear its session token.
+    // Internal callers without a pre-captured token retain the old exact
+    // session-bound read at this boundary; never read a replacement token
+    // after the mutation fence has run.
+    const accessTokenAtIntent = capturedAccessTokenAtIntent !== undefined
+      ? capturedAccessTokenAtIntent
+      : fencedAuthority
+        ? fencedAuthority.accessToken
+        : sessionAtIntent?.currentAccessToken() ?? null;
     const pendingSessionLoginAtIntent = this.pendingSessionLogin;
     const vaultAtIntent = this.vault ?? fencedAuthority?.vault ?? null;
     const bootstrapAtIntent = this.bootstrap ?? fencedAuthority?.bootstrap ?? null;
@@ -14696,11 +14728,42 @@ export class ProductionMobileRuntime {
       return;
     }
     pendingSessionLoginAtIntent?.requestRevoke();
+    const authGatewayAtIntent = this.dependencies.authGateway;
+    const authGatewayLogoutAtIntent = typeof authGatewayAtIntent?.logout === 'function'
+      ? authGatewayAtIntent.logout.bind(authGatewayAtIntent)
+      : null;
     const serverLogoutTaskAtIntent = serverRevocation
       ?? (pendingSessionLoginAtIntent?.isSettled() ? pendingSessionLoginAtIntent.revoke : null)
-      ?? (apiAtIntent ? (signal?: AbortSignal) => apiAtIntent.logout(signal) : null);
+      // An unsettled login owns a separate late-SESSION compensation path.
+      // Keep the initial logout server task empty so it cannot be mistaken for
+      // a confirmed revoke before that login outcome is known.
+      ?? (!pendingSessionLoginAtIntent
+        ? authGatewayLogoutAtIntent
+          ? async (signal?: AbortSignal) => {
+            if (!accessTokenAtIntent) {
+              throw new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in is required', null);
+            }
+            try {
+              return await authGatewayLogoutAtIntent(accessTokenAtIntent, signal);
+            } catch (error) {
+              // The exact-session endpoint is idempotent. A lost response can
+              // race a retry that observes the device already revoked; only
+              // those bounded terminal proofs are treated as success.
+              if (error instanceof MobileApiError
+                && ((error.status === 404 && error.code === 'MOBILE_DEVICE_NOT_FOUND')
+                  || (error.status === 401 && error.code === 'MOBILE_DEVICE_REVOKED'))) {
+                return Object.freeze({ revoked: true as const });
+              }
+              throw error;
+            }
+          }
+          : apiAtIntent ? (signal?: AbortSignal) => apiAtIntent.logout(signal) : null
+        : null);
     if (!await intentAttempt) {
-      this.pendingDurableLogoutContinuation = () => this.executeLogout(serverLogoutTaskAtIntent ?? undefined);
+      this.pendingDurableLogoutContinuation = () => this.executeLogout(
+        serverLogoutTaskAtIntent ?? undefined,
+        accessTokenAtIntent,
+      );
       this.publishLogoutDurableFenceRecovery();
       return;
     }
