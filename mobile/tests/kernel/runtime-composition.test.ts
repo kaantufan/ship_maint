@@ -25033,7 +25033,7 @@ describe('deterministic runtime composition regression matrix', () => {
       expect(armed.lock).toHaveBeenCalledTimes(1);
     } finally {
       unsubscribe();
-      await lifecycleLock?.catch(() => undefined);
+      await Promise.resolve(lifecycleLock).catch(() => undefined);
       await stopOnlineTestRuntime(runtime);
       await armed.database.closeAsync();
     }
