@@ -4646,7 +4646,13 @@ export class ProductionMobileRuntime {
     try { previousSigner?.destroy(); } catch { /* Bounded cleanup retry below. */ }
     try { this.biometricVault?.clearBinding(); } catch { /* Best effort. */ }
     this.stopSyncProgress();
-    if (active) {
+    // Public logout captures this exact vault before fencing its own peer. Let
+    // the logout coordinator run preservation transactions before closing the
+    // database; an eager close marks SQLite CLOSING and makes those barriers
+    // fail. Other takeover/security fences still close eagerly because no
+    // logout-owned closure has retained their vault.
+    const deferVaultCloseToLogout = this.logoutFencedAuthority?.vault === active;
+    if (active && !deferVaultCloseToLogout) {
       void this.closeVaultSession(active).then(() => {
         if (this.pendingVaultLock === active) this.pendingVaultLock = null;
       }).catch(() => {
@@ -14886,6 +14892,7 @@ export class ProductionMobileRuntime {
       },
       lockVault: async (fence) => {
         await this.closeVaultSession(input.vault);
+        if (this.pendingVaultLock === input.vault) this.pendingVaultLock = null;
         fence.commitIfCurrent(() => undefined);
       },
       clearQueryScope: async (fence) => {
@@ -14957,7 +14964,12 @@ export class ProductionMobileRuntime {
     });
       if (input.signer) this.sparseLogoutSteps.set('SIGNING_KEY', async () => input.signer!.destroy());
       this.sparseLogoutSteps.set('QUERY_SCOPE', () => Promise.resolve(input.queryScopeCleaner()));
-      if (input.vault) this.sparseLogoutSteps.set('VAULT', () => this.closeVaultSession(input.vault!));
+      if (input.vault) {
+        this.sparseLogoutSteps.set('VAULT', async () => {
+          await this.closeVaultSession(input.vault!);
+          if (this.pendingVaultLock === input.vault) this.pendingVaultLock = null;
+        });
+      }
       if (input.serverLogoutTask) {
         this.sparseLogoutSteps.set(
           'SERVER',

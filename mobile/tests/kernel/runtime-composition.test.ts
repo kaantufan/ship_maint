@@ -24734,6 +24734,136 @@ describe('deterministic runtime composition regression matrix', () => {
     }
   });
 
+  it('preserves read-only logout transactions before its fenced vault close flight', async () => {
+    const accessToken = 'read-only-close-race-token';
+    const secrets = new Map<string, string>();
+    const fixture = dependencies({ secrets });
+    const processScope = {};
+    const readOnlyBootstrap = {
+      ...bootstrap,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      leases: bootstrap.leases.map((entry) => ({
+        ...entry,
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      })),
+    };
+    const fetcher = jest.fn(async (inputUrl: string | URL | Request, init?: RequestInit) => {
+      const pathname = new URL(inputUrl.toString()).pathname;
+      if (pathname !== '/api/v1/mobile/auth/logout') throw new Error(`unexpected auth path: ${pathname}`);
+      expect(new Headers(init?.headers).get('Authorization')).toBe(`Bearer ${accessToken}`);
+      return mobileResponse({ revoked: true });
+    });
+    const authGateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      fetcher as unknown as typeof fetch,
+    );
+    const session = new MemoryAccessSession(
+      null,
+      fixture.dependencies.secretStore!,
+      async () => ({
+        accessToken,
+        refreshToken: 'read-only-close-race-refresh-token',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 900,
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      }),
+      ACTIVE_REFRESH_TOKEN_KEY,
+    );
+    await session.publishLogin({
+      outcome: 'SESSION' as const,
+      accessToken,
+      refreshToken: 'read-only-close-race-refresh-token',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      deviceId: ids.deviceId,
+      deviceSessionId: '00000000-0000-0000-0000-000000000009',
+      integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+    });
+    const api = new MobileApiClient(
+      'https://api.neryth.test',
+      session,
+      fetcher as unknown as typeof fetch,
+    );
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway,
+      credentialStoreProcessScope: processScope,
+      createApi: () => api,
+    });
+    const armed = armScopedLogoutRuntime(runtime);
+    const database = new RuntimeEvidenceDatabase();
+    const events: string[] = [];
+    let closing = false;
+    const originalTransaction = database.withExclusiveTransactionAsync.bind(database);
+    database.withExclusiveTransactionAsync = async (task) => {
+      if (closing) throw new Error('SQLITE_CONNECTION_CLOSING');
+      events.push('transaction');
+      return originalTransaction(task);
+    };
+    const lock = jest.fn(async () => {
+      events.push('lock');
+      if (closing) throw new Error('SQLITE_CONNECTION_CLOSING');
+      closing = true;
+    });
+    const vault = {
+      database,
+      databaseName: 'neryth-read-only-close-race.db',
+      vaultId: '10000000-0000-4000-8000-000000000001',
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    } satisfies PrincipalVaultSession & { lock: jest.Mock };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+        writeAuthority: 'FROZEN',
+        leaseState: 'NO_LEASE',
+      }),
+      bootstrap: readOnlyBootstrap,
+      vault,
+      api,
+      session,
+      signer: null,
+      authorization: null,
+    });
+    const registerPeer = (runtime as unknown as {
+      registerPendingAuthoritativeAuthorityMutationPeer: () => boolean;
+    }).registerPendingAuthoritativeAuthorityMutationPeer.bind(runtime);
+    expect(registerPeer()).toBe(true);
+
+    try {
+      await expect(runtime.logout()).resolves.toBeUndefined();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+      expect(events.indexOf('transaction')).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf('lock')).toBeGreaterThan(events.indexOf('transaction'));
+      expect(lock).toHaveBeenCalledTimes(1);
+      const state = runtime as unknown as {
+        pendingVaultLock: PrincipalVaultSession | null;
+        sparseLogoutSteps: Map<string, unknown>;
+        logoutFenced: boolean;
+        logoutPendingAuthorityMutation: unknown;
+        logoutOperation: unknown;
+      };
+      expect(state.pendingVaultLock).toBeNull();
+      expect([...state.sparseLogoutSteps.keys()]).toEqual([]);
+      expect(state.logoutFenced).toBe(false);
+      expect(state.logoutPendingAuthorityMutation).toBeNull();
+      expect(state.logoutOperation).toBeNull();
+      expect(JSON.stringify(runtime.getSnapshot())).not.toContain(accessToken);
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+      await armed.database.closeAsync();
+      await database.closeAsync();
+    }
+  });
+
   it('does not classify an unresolved login as a confirmed server logout', async () => {
     const secrets = new Map<string, string>();
     const fixture = dependencies({ secrets });
