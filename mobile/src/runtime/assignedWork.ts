@@ -172,7 +172,7 @@ export async function applyAssignedWorkPage(input: {
          VALUES (?,?,?,?,?,?,?,?,0,'CACHED',?,?)
          ON CONFLICT(company_id,principal_id,authz_version,facility_id,local_id) DO UPDATE SET
           server_id=excluded.server_id,server_version=excluded.server_version,
-          tombstone=CASE WHEN work_item.sync_state='CACHED' THEN 0 ELSE 1 END,
+          tombstone=CASE WHEN work_item.sync_state='CACHED' THEN 0 ELSE work_item.tombstone END,
           base_version=CASE WHEN work_item.sync_state='CACHED' THEN excluded.base_version ELSE work_item.base_version END,
           sync_state=CASE WHEN work_item.sync_state='CACHED' THEN excluded.sync_state ELSE work_item.sync_state END,
           quarantine_reason=CASE WHEN work_item.sync_state='CACHED' THEN NULL ELSE work_item.quarantine_reason END,

@@ -51,6 +51,17 @@ export type TerminalWorkReceiptBindingInput = ReceiptScopeInput & TerminalWorkRe
   createdAt: string;
 }>;
 
+export type TerminalWorkReceiptRetirementInput = Readonly<{
+  scope: TerminalWorkReceiptScope;
+  batchId: string;
+  localId: string;
+  workOrderId: string;
+  correctionForOperationId: string | null;
+  schemaVersion?: number;
+  isCurrent?: () => boolean;
+  wallNow?: () => number;
+}>;
+
 type ReceiptRow = Readonly<{
   company_id: string;
   principal_id: string;
@@ -319,7 +330,7 @@ async function assertTerminalOperation(
   database: SqlDatabase,
   operations: readonly JournalOperationRow[],
   input: TerminalWorkReceiptBindingInput,
-): Promise<void> {
+): Promise<JournalOperationRow> {
   const candidates = input.correctionForOperationId === null
     ? operations.filter((operation) => operation.correction_for_operation_id === null
       && operation.operation_type === 'WORK_ORDER_COMPLETION_SUBMIT'
@@ -335,6 +346,7 @@ async function assertTerminalOperation(
       throw new Error(BINDING_INVALID);
     }
   }
+  return terminal;
 }
 
 async function loadStageWork(
@@ -483,6 +495,71 @@ export async function persistTerminalWorkReceiptBindingInTransaction(
   await assertTerminalOperation(transaction, operations, normalized);
   assertCurrent(input.isCurrent);
   return insertAndReadback(transaction, normalized, schemaVersion, wallNow);
+}
+
+/**
+ * Verifies the immutable final binding before a local work row is retired.
+ * Recovery must never manufacture a missing receipt at this late stage: the
+ * binding has to have been committed with the final batch seal already. The
+ * boolean is true only when the proven terminal operation completes the work
+ * order; legacy non-completion correction receipts remain visible.
+ */
+export async function assertTerminalWorkReceiptBindingInTransaction(
+  transaction: SqlDatabase,
+  input: TerminalWorkReceiptRetirementInput,
+): Promise<boolean> {
+  assertScope(input.scope);
+  const schemaVersion = input.schemaVersion ?? 1;
+  if (!nonEmpty(input.batchId) || !nonEmpty(input.localId) || !nonEmpty(input.workOrderId)
+    || (input.correctionForOperationId !== null && !nonEmpty(input.correctionForOperationId))
+    || schemaVersion !== 1) {
+    throw new Error(BINDING_INVALID);
+  }
+  const wallNow = currentWallNow(input);
+  assertCurrent(input.isCurrent);
+  const row = await transaction.getFirstAsync<ReceiptRow>(
+    `SELECT company_id,principal_id,authz_version,authorization_revision,facility_id,
+        local_id,work_order_id,correction_for_operation_id,batch_id,schema_version,created_at
+     FROM terminal_work_receipt WHERE batch_id=? LIMIT 1`,
+    input.batchId,
+  );
+  assertCurrent(input.isCurrent);
+  if (!row) throw new Error(BINDING_INVALID);
+  const bindingInput: TerminalWorkReceiptBindingInput = {
+    database: transaction,
+    scope: input.scope,
+    batchId: input.batchId,
+    localId: input.localId,
+    workOrderId: input.workOrderId,
+    correctionForOperationId: input.correctionForOperationId,
+    schemaVersion,
+    createdAt: row.created_at,
+    ...(input.isCurrent ? { isCurrent: input.isCurrent } : {}),
+    ...(input.wallNow ? { wallNow: input.wallNow } : {}),
+  };
+  if (!sameReceipt(row, expectedReceipt(bindingInput, schemaVersion))
+    || !exactRow(row, bindingInput, wallNow)) {
+    throw new Error(BINDING_INVALID);
+  }
+  const batch = await loadBatchScope(transaction, {
+    batchId: input.batchId,
+    ...(input.isCurrent ? { isCurrent: input.isCurrent } : {}),
+  });
+  assertBatchScope(batch, bindingInput);
+  if (batch.runtime_state !== 'TERMINAL' || batch.convergence_state !== 'CONVERGED') {
+    throw new Error(BINDING_INVALID);
+  }
+  const operations = await loadJournalOperations(transaction, {
+    batchId: input.batchId,
+    ...(input.isCurrent ? { isCurrent: input.isCurrent } : {}),
+  });
+  assertJournalScope(batch, operations, bindingInput, true);
+  const terminal = await assertTerminalOperation(transaction, operations, bindingInput);
+  await assertProducerWorkItem(transaction, bindingInput);
+  assertCurrent(input.isCurrent);
+  return terminal.operation_type === 'WORK_ORDER_COMPLETION_SUBMIT'
+    && terminal.entity_type === 'WorkOrder'
+    && terminal.entity_id === input.workOrderId;
 }
 
 /**

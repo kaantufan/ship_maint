@@ -4,6 +4,7 @@ import { migrateVault } from '@/db/migrations';
 import { sealQueuedBatch } from '@/sync/journal';
 import { TrustedClock } from '@/sync/trustedClock';
 import {
+  assertTerminalWorkReceiptBindingInTransaction,
   bindTerminalWorkReceipt,
   loadTerminalWorkReceipt,
 } from '@/sync/terminalWorkReceipt';
@@ -388,6 +389,45 @@ describe('durable terminal work receipt binding', () => {
       receipt: expect.objectContaining({ batchId: ids.batchId, workOrderId: ids.workOrderId }),
       bindingRequired: false,
     });
+    await database.closeAsync();
+  });
+
+  it('validates an already sealed terminal binding before local retirement', async () => {
+    const database = new RealSqliteDatabase();
+    await seedTerminalBatch(database);
+    await expect(bindTerminalWorkReceipt(bindingInput(database))).resolves.toMatchObject({ batchId: ids.batchId });
+    const { database: _database, ...retirement } = bindingInput(database);
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await expect(assertTerminalWorkReceiptBindingInTransaction(transaction, retirement)).resolves.toBe(true);
+    });
+    await database.closeAsync();
+  });
+
+  it.each([
+    ['missing binding', async (_database: RealSqliteDatabase): Promise<void> => undefined],
+    ['binding local identity mismatch', async (database: RealSqliteDatabase) => {
+      await bindTerminalWorkReceipt(bindingInput(database));
+    }],
+    ['binding work-order identity mismatch', async (database: RealSqliteDatabase) => {
+      await bindTerminalWorkReceipt(bindingInput(database));
+    }],
+    ['non-converged batch', async (database: RealSqliteDatabase) => {
+      await bindTerminalWorkReceipt(bindingInput(database));
+      await database.runAsync(
+        `UPDATE sync_change_convergence SET state='PENDING' WHERE batch_id=?`, ids.batchId,
+      );
+    }],
+  ] as const)('rejects local retirement when the terminal proof is %s', async (label, prepare) => {
+    const database = new RealSqliteDatabase();
+    await seedTerminalBatch(database);
+    await prepare(database);
+    const { database: _database, ...retirement } = bindingInput(database, {
+      ...(label === 'binding local identity mismatch' ? { localId: ids.workOrderId + '-wrong' } : {}),
+      ...(label === 'binding work-order identity mismatch' ? { workOrderId: ids.localId } : {}),
+    });
+    await expect(database.withExclusiveTransactionAsync(async (transaction) => {
+      await assertTerminalWorkReceiptBindingInTransaction(transaction, retirement);
+    })).rejects.toThrow('MOBILE_TERMINAL_WORK_RECEIPT_BINDING_INVALID');
     await database.closeAsync();
   });
 

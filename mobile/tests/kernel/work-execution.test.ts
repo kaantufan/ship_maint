@@ -1,4 +1,6 @@
+import { DatabaseSync } from 'node:sqlite';
 import type { SqlDatabase } from '@/db/types';
+import { migrateVault } from '@/db/migrations';
 import {
   advanceQueuedWorkForSync,
   MAX_WORK_SUBMISSION_OPERATION_IDS,
@@ -39,6 +41,18 @@ class WorkDatabase implements SqlDatabase {
     convergence_state: string | null;
   }>();
   terminalReceiptRows = new Map<string, Record<string, unknown>>();
+  preserveRemoteBatchStateOnApplied = false;
+  workItem: {
+    companyId: string;
+    principalId: string;
+    authzVersion: number;
+    facilityId: string;
+    localId: string;
+    serverId: string;
+    syncState: string;
+    tombstone: number;
+    payload: string;
+  } | null = null;
   stages = new Map<number, { state: string; operation_ids_json: string; batch_id: string | null }>();
   durableEvidence: { server_id: string | null; sync_state: string; payload_json: string } | null = {
     server_id: ids.attachmentId,
@@ -70,8 +84,33 @@ class WorkDatabase implements SqlDatabase {
       await deferred.release;
     }
     this.runs.push({ sql, params });
-    if (sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')) this.storedPayload = params[3];
-    if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[9];
+    if (sql.includes('UPDATE work_item SET tombstone=1')) {
+      if (this.workItem
+        && this.workItem.companyId === params[1]
+        && this.workItem.principalId === params[2]
+        && this.workItem.authzVersion === params[3]
+        && this.workItem.facilityId === params[4]
+        && this.workItem.localId === params[5]
+        && this.workItem.serverId === params[6]
+        && this.workItem.syncState === 'APPLIED'
+        && this.workItem.tombstone === 0) {
+        this.workItem.tombstone = 1;
+      }
+    }
+    if (sql.includes('UPDATE work_item SET base_version=?') && sql.includes('sync_state=?')) {
+      this.storedPayload = params[3];
+      if (this.workItem) {
+        this.workItem.syncState = params[1];
+        this.workItem.payload = params[3];
+      }
+    }
+    if (sql.includes('INSERT INTO work_item')) {
+      this.storedPayload = params[9];
+      this.workItem = {
+        companyId: params[0], principalId: params[1], authzVersion: params[2], facilityId: params[3],
+        localId: params[4], serverId: params[5], syncState: params[7], tombstone: 0, payload: params[9],
+      };
+    }
     if (sql.includes('INSERT INTO operation_envelope')) {
       this.operationRows.push({
         op_id: params[0], batch_id: params[1], principal_id: params[3], company_id: params[4],
@@ -107,6 +146,16 @@ class WorkDatabase implements SqlDatabase {
     if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) {
       const stage = this.stages.get(params[6]);
       if (stage) this.stages.set(params[6], { ...stage, state: 'APPLIED' });
+      const batchId = params[7];
+      if (!this.preserveRemoteBatchStateOnApplied) {
+        this.operationRows = this.operationRows.map((row) => row.batch_id === batchId
+          ? { ...row, state: 'APPLIED', status: 'APPLIED' }
+          : row);
+        const batch = this.batchRows.get(batchId);
+        if (batch) this.batchRows.set(batchId, {
+          ...batch, runtime_state: 'TERMINAL', convergence_state: 'CONVERGED',
+        });
+      }
     }
     return { changes: 1, lastInsertRowId: 0 };
   }
@@ -130,6 +179,27 @@ class WorkDatabase implements SqlDatabase {
         && row.company_id === params[1] && row.principal_id === params[2]
         && row.authz_version === params[3] && row.facility_id === params[4]) ?? null;
       return (source ? { ...source, status: source.state } : null) as T | null;
+    }
+    if (sql.includes('SELECT payload_json FROM work_item') && this.storedPayload) {
+      return { payload_json: this.storedPayload } as T;
+    }
+    if (sql.includes('FROM work_item') && this.workItem
+      && this.workItem.companyId === params[0]
+      && this.workItem.principalId === params[1]
+      && this.workItem.authzVersion === params[2]
+      && this.workItem.facilityId === params[3]
+      && this.workItem.localId === params[4]) {
+      return {
+        company_id: this.workItem.companyId,
+        principal_id: this.workItem.principalId,
+        authz_version: this.workItem.authzVersion,
+        facility_id: this.workItem.facilityId,
+        local_id: this.workItem.localId,
+        server_id: this.workItem.serverId,
+        sync_state: this.workItem.syncState,
+        tombstone: this.workItem.tombstone,
+        payload_json: this.workItem.payload,
+      } as T;
     }
     if (sql.includes('FROM work_item') && this.storedPayload) return { payload_json: this.storedPayload } as T;
     return null;
@@ -155,6 +225,8 @@ class WorkDatabase implements SqlDatabase {
       operationRows: this.operationRows.map((row) => ({ ...row })),
       batchRows: new Map([...this.batchRows].map(([key, row]) => [key, { ...row }])),
       terminalReceiptRows: new Map([...this.terminalReceiptRows].map(([key, row]) => [key, { ...row }])),
+      workItem: this.workItem && { ...this.workItem },
+      preserveRemoteBatchStateOnApplied: this.preserveRemoteBatchStateOnApplied,
       stages: new Map([...this.stages].map(([key, value]) => [key, { ...value }])),
     };
     try {
@@ -168,11 +240,51 @@ class WorkDatabase implements SqlDatabase {
       this.operationRows = snapshot.operationRows;
       this.batchRows = snapshot.batchRows;
       this.terminalReceiptRows = snapshot.terminalReceiptRows;
+      this.workItem = snapshot.workItem;
+      this.preserveRemoteBatchStateOnApplied = snapshot.preserveRemoteBatchStateOnApplied;
       this.stages = snapshot.stages;
       throw error;
     }
   }
   async closeAsync() {}
+}
+
+class RealFinalAdvanceDatabase implements SqlDatabase {
+  readonly connection = new DatabaseSync(':memory:');
+  onRetirement: (() => void) | null = null;
+
+  async execAsync(sql: string): Promise<void> {
+    this.connection.exec(sql);
+  }
+
+  async runAsync(sql: string, ...params: any[]): Promise<{ changes: number; lastInsertRowId: number }> {
+    const result = this.connection.prepare(sql).run(...params);
+    if (sql.includes('UPDATE work_item SET tombstone=1')) this.onRetirement?.();
+    return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
+  }
+
+  async getFirstAsync<T>(sql: string, ...params: any[]): Promise<T | null> {
+    return (this.connection.prepare(sql).get(...params) ?? null) as T | null;
+  }
+
+  async getAllAsync<T>(sql: string, ...params: any[]): Promise<T[]> {
+    return this.connection.prepare(sql).all(...params) as T[];
+  }
+
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>): Promise<void> {
+    this.connection.exec('BEGIN IMMEDIATE');
+    try {
+      await task(this);
+      this.connection.exec('COMMIT');
+    } catch (error) {
+      this.connection.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async closeAsync(): Promise<void> {
+    this.connection.close();
+  }
 }
 
 const ids = {
@@ -183,6 +295,13 @@ const ids = {
   partId: '00000000-0000-4000-8000-000000000007', attachmentId: '00000000-0000-4000-8000-000000000008',
   checklist: ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012', '00000000-0000-4000-8000-000000000013'] as const,
 };
+const finalAdvanceIds = {
+  batchId: '00000000-0000-4000-8000-000000000009',
+  completionOpId: '00000000-0000-4000-8000-000000000010',
+  correctionSourceOpId: '00000000-0000-4000-8000-000000000014',
+  correctionSourceBatchId: '00000000-0000-4000-8000-000000000015',
+  siblingFacilityId: '00000000-0000-4000-8000-000000000099',
+} as const;
 const work: CachedAssignedWork = {
   ...ids,
   checklistItems: ids.checklist.map((id, index) => ({ id, description: `Checklist ${index + 1}`, expectedCompleted: false })),
@@ -205,6 +324,149 @@ function completeDraft(): WorkExecutionDraft {
     checklist: draft.checklist.map((item) => ({ ...item, answer: 'YES' as const })) as unknown as WorkExecutionDraft['checklist'],
     meter: { ...draft.meter, value: '901.5' }, evidence,
   };
+}
+
+function finalAdvanceDraft(correctionForOpId: string | null = null): WorkExecutionDraft {
+  const draft = startDraft({
+    ...work,
+    checklistItems: [],
+    meteredPartId: null,
+    meterExpectedVersion: null,
+  }, '2026-08-05T00:00:00.000Z');
+  return {
+    ...draft,
+    status: 'APPLIED',
+    batchId: finalAdvanceIds.batchId,
+    submissionOperationIds: [finalAdvanceIds.completionOpId],
+    submissionBatchIds: [finalAdvanceIds.batchId],
+    submissionStage: correctionForOpId === null ? 1 : 0,
+    correctionForOpId,
+  };
+}
+
+type RealFinalAdvanceSeedOptions = {
+  binding?: 'valid' | 'missing' | 'local-mismatch' | 'work-order-mismatch';
+  convergenceState?: 'CONVERGED' | 'PENDING';
+  includeSibling?: boolean;
+  nonCompletionCorrection?: boolean;
+};
+
+async function seedRealFinalAdvanceState(
+  database: RealFinalAdvanceDatabase,
+  options: RealFinalAdvanceSeedOptions = {},
+): Promise<WorkExecutionDraft> {
+  await migrateVault(database);
+  const now = '2026-08-05T00:00:00.000Z';
+  const correctionSourceOpId = options.nonCompletionCorrection ? finalAdvanceIds.correctionSourceOpId : null;
+  const draft = finalAdvanceDraft(correctionSourceOpId);
+  const operationWorkOrderId = options.binding === 'work-order-mismatch'
+    ? `${ids.workOrderId}-wrong`
+    : ids.workOrderId;
+  const operationType = options.nonCompletionCorrection
+    ? 'CHECKLIST_ITEM_CAS'
+    : 'WORK_ORDER_COMPLETION_SUBMIT';
+  const entityType = options.nonCompletionCorrection ? 'WorkOrderChecklist' : 'WorkOrder';
+  const entityId = options.nonCompletionCorrection ? ids.checklist[0] : operationWorkOrderId;
+  await database.runAsync(
+    `INSERT INTO sync_batch(
+      batch_id,company_id,principal_id,facility_id,authz_version,authorization_revision,
+      offline_lease_token,envelope_digest,operation_count,sealed_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    finalAdvanceIds.batchId, ids.companyId, ids.principalId, ids.facilityId, ids.authzVersion,
+    'authorization-revision-a', 'lease-token', 'digest', 1, now,
+  );
+  await database.runAsync(
+    `INSERT INTO sync_batch_runtime(batch_id,state,attempt_count,updated_at)
+     VALUES (?,'TERMINAL',0,?)`, finalAdvanceIds.batchId, now,
+  );
+  await database.runAsync(
+    `INSERT INTO sync_change_convergence(batch_id,state,attempt_count,updated_at)
+     VALUES (?,?,0,?)`, finalAdvanceIds.batchId, options.convergenceState ?? 'CONVERGED', now,
+  );
+  await database.runAsync(
+    `INSERT INTO operation_envelope(
+      op_id,batch_id,device_id,principal_id,company_id,facility_id,authz_version,
+      protocol_version,schema_version,operation_type,entity_type,entity_id,correction_for_operation_id,
+      base_version,client_timestamp,payload_hash,idempotency_key,device_signature,payload_json,sealed_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    finalAdvanceIds.completionOpId, finalAdvanceIds.batchId, ids.deviceId, ids.principalId, ids.companyId, ids.facilityId,
+    ids.authzVersion, 2, 1, operationType, entityType, entityId, correctionSourceOpId,
+    '7', now, 'payload-hash', finalAdvanceIds.completionOpId, 'device-signature', '{}', now,
+  );
+  await database.runAsync(
+    `INSERT INTO operation_status(op_id,state,updated_at) VALUES (?,?,?)`,
+    finalAdvanceIds.completionOpId, 'APPLIED', now,
+  );
+  if (options.nonCompletionCorrection) {
+    await database.runAsync(
+      `INSERT INTO operation_envelope(
+        op_id,batch_id,device_id,principal_id,company_id,facility_id,authz_version,
+        protocol_version,schema_version,operation_type,entity_type,entity_id,correction_for_operation_id,
+        base_version,client_timestamp,payload_hash,idempotency_key,device_signature,payload_json,sealed_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      finalAdvanceIds.correctionSourceOpId, finalAdvanceIds.correctionSourceBatchId, ids.deviceId, ids.principalId,
+      ids.companyId, ids.facilityId, ids.authzVersion, 2, 1, operationType, entityType, entityId, null,
+      '7', now, 'source-payload-hash', finalAdvanceIds.correctionSourceOpId, 'source-device-signature', '{}', now,
+    );
+    await database.runAsync(
+      `INSERT INTO operation_status(op_id,state,updated_at) VALUES (?,?,?)`,
+      finalAdvanceIds.correctionSourceOpId, 'CONFLICT', now,
+    );
+  }
+  await database.runAsync(
+    `INSERT INTO work_item(
+      company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,
+      server_version,tombstone,sync_state,quarantine_reason,payload_json,updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.localId, ids.workOrderId,
+    '7', '8', 0, 'APPLIED', null,
+    JSON.stringify({ localId: ids.localId, workOrderId: ids.workOrderId }), now,
+  );
+  if (options.includeSibling) {
+    await database.runAsync(
+      `INSERT INTO work_item(
+        company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,
+        server_version,tombstone,sync_state,quarantine_reason,payload_json,updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ids.companyId, ids.principalId, ids.authzVersion, finalAdvanceIds.siblingFacilityId, `${ids.localId}-sibling`, ids.workOrderId,
+      '7', '8', 0, 'APPLIED', null,
+      JSON.stringify({ localId: `${ids.localId}-sibling`, workOrderId: ids.workOrderId }), now,
+    );
+  }
+  await database.runAsync(
+    `INSERT INTO work_submission_stage(
+      company_id,principal_id,authz_version,facility_id,local_id,stage_index,state,
+      operation_ids_json,batch_id,updated_at
+    ) VALUES (?,?,?,?,?,?,'SEALED',?,?,?)`,
+    ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.localId,
+    draft.submissionStage, JSON.stringify([finalAdvanceIds.completionOpId]), finalAdvanceIds.batchId, now,
+  );
+  if (options.binding !== 'missing') {
+    const bindingLocalId = options.binding === 'local-mismatch'
+      ? `${ids.localId}-wrong`
+      : ids.localId;
+    await database.runAsync(
+      `INSERT INTO terminal_work_receipt(
+        company_id,principal_id,authz_version,authorization_revision,facility_id,
+        local_id,work_order_id,correction_for_operation_id,batch_id,schema_version,created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      ids.companyId, ids.principalId, ids.authzVersion, 'authorization-revision-a', ids.facilityId,
+      bindingLocalId, operationWorkOrderId, correctionSourceOpId, finalAdvanceIds.batchId, 1, now,
+    );
+  }
+  return draft;
+}
+
+async function readRealFinalWorkItem(
+  database: RealFinalAdvanceDatabase,
+  facilityId = ids.facilityId,
+  localId = ids.localId,
+): Promise<{ server_id: string | null; sync_state: string; tombstone: number } | null> {
+  return database.getFirstAsync(
+    `SELECT server_id,sync_state,tombstone FROM work_item
+     WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+    ids.companyId, ids.principalId, ids.authzVersion, facilityId, localId,
+  );
 }
 
 function context(database: SqlDatabase, role: 'TECHNICIAN' | 'VIEWER' | 'REQUESTER' = 'TECHNICIAN') {
@@ -323,6 +585,149 @@ describe('P0 work execution adapter', () => {
     const completion = batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT');
     expect(completion).toMatchObject({ baseVersion: '8', payload: { expectedVersion: 8 } });
     expect(completion.payload.actualHours).toBeCloseTo(2 / 60);
+  });
+
+  it('retires the exact local applied work item only after its terminal receipt converges', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    const submissionContext = context(database);
+    let current = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    while (current.submissionStage !== 2) {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const finalBatchId = current.batchId!;
+    expect(database.terminalReceiptRows.has(finalBatchId)).toBe(true);
+    expect(database.workItem).toMatchObject({
+      serverId: ids.workOrderId,
+      syncState: 'QUEUED',
+      tombstone: 0,
+    });
+
+    const completed = await advanceQueuedWorkForSync(
+      submissionContext,
+      { ...current, status: 'APPLIED' },
+    );
+
+    expect(completed).toMatchObject({ status: 'APPLIED', batchId: finalBatchId, submissionStage: 2 });
+    expect(database.workItem).toMatchObject({
+      serverId: ids.workOrderId,
+      syncState: 'APPLIED',
+      tombstone: 1,
+    });
+  });
+
+  it('fails closed and keeps the local work item active when the final receipt binding is missing', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    const submissionContext = context(database);
+    let current = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    while (current.submissionStage !== 2) {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const finalBatchId = current.batchId!;
+    database.terminalReceiptRows.delete(finalBatchId);
+
+    await expect(advanceQueuedWorkForSync(
+      submissionContext,
+      { ...current, status: 'APPLIED' },
+    )).rejects.toThrow('MOBILE_TERMINAL_WORK_RECEIPT_BINDING_INVALID');
+
+    expect(database.workItem).toMatchObject({ syncState: 'QUEUED', tombstone: 0 });
+    expect(database.stages.get(2)).toMatchObject({ state: 'SEALED', batch_id: finalBatchId });
+  });
+
+  it('retires only the exact applied work item after real SQLite terminal proof converges', async () => {
+    const database = new RealFinalAdvanceDatabase();
+    const draft = await seedRealFinalAdvanceState(database, { includeSibling: true });
+    const submissionContext = context(database);
+
+    await expect(advanceQueuedWorkForSync(submissionContext, draft)).resolves.toMatchObject({
+      status: 'APPLIED', batchId: finalAdvanceIds.batchId, submissionStage: 1,
+    });
+    await expect(readWorkReceiptState({ database, batchId: finalAdvanceIds.batchId })).resolves.toBe('APPLIED');
+    await expect(readRealFinalWorkItem(database)).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 1,
+    });
+    await expect(readRealFinalWorkItem(
+      database, finalAdvanceIds.siblingFacilityId, `${ids.localId}-sibling`,
+    )).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 0,
+    });
+    await expect(database.getFirstAsync<{ state: string; batch_id: string }>(
+      `SELECT state,batch_id FROM work_submission_stage
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND stage_index=1`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.localId,
+    )).resolves.toEqual({ state: 'APPLIED', batch_id: finalAdvanceIds.batchId });
+    await database.closeAsync();
+  });
+
+  it('keeps active work visible after an applied non-completion correction receipt', async () => {
+    const database = new RealFinalAdvanceDatabase();
+    const draft = await seedRealFinalAdvanceState(database, { nonCompletionCorrection: true });
+
+    await expect(advanceQueuedWorkForSync(context(database), draft)).resolves.toMatchObject({
+      status: 'APPLIED', batchId: finalAdvanceIds.batchId,
+      correctionForOpId: finalAdvanceIds.correctionSourceOpId,
+    });
+    await expect(readWorkReceiptState({ database, batchId: finalAdvanceIds.batchId })).resolves.toBe('APPLIED');
+    await expect(readRealFinalWorkItem(database)).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 0,
+    });
+    await database.closeAsync();
+  });
+
+  it.each([
+    ['missing binding', { binding: 'missing' as const }],
+    ['mismatched local binding', { binding: 'local-mismatch' as const }],
+    ['mismatched work-order binding', { binding: 'work-order-mismatch' as const }],
+    ['non-converged batch', { convergenceState: 'PENDING' as const }],
+  ] as const)('rolls back real SQLite final retirement when proof is %s', async (_label, options) => {
+    const database = new RealFinalAdvanceDatabase();
+    const draft = await seedRealFinalAdvanceState(database, { ...options, includeSibling: true });
+
+    await expect(advanceQueuedWorkForSync(context(database), draft)).rejects.toThrow(
+      'MOBILE_TERMINAL_WORK_RECEIPT_BINDING_INVALID',
+    );
+    await expect(readRealFinalWorkItem(database)).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 0,
+    });
+    await expect(readRealFinalWorkItem(
+      database, finalAdvanceIds.siblingFacilityId, `${ids.localId}-sibling`,
+    )).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 0,
+    });
+    await expect(database.getFirstAsync<{ state: string; batch_id: string }>(
+      `SELECT state,batch_id FROM work_submission_stage
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND stage_index=1`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.localId,
+    )).resolves.toEqual({ state: 'SEALED', batch_id: finalAdvanceIds.batchId });
+    await database.closeAsync();
+  });
+
+  it('rolls back real SQLite retirement when the runtime fences after the tombstone write', async () => {
+    const database = new RealFinalAdvanceDatabase();
+    const draft = await seedRealFinalAdvanceState(database, { includeSibling: true });
+    let current = true;
+    database.onRetirement = () => { current = false; };
+
+    await expect(advanceQueuedWorkForSync({
+      ...context(database),
+      isRuntimeCurrent: () => current,
+    }, draft)).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    await expect(readRealFinalWorkItem(database)).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 0,
+    });
+    await expect(readRealFinalWorkItem(
+      database, finalAdvanceIds.siblingFacilityId, `${ids.localId}-sibling`,
+    )).resolves.toEqual({
+      server_id: ids.workOrderId, sync_state: 'APPLIED', tombstone: 0,
+    });
+    await expect(database.getFirstAsync<{ state: string; batch_id: string }>(
+      `SELECT state,batch_id FROM work_submission_stage
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=? AND stage_index=1`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.localId,
+    )).resolves.toEqual({ state: 'SEALED', batch_id: finalAdvanceIds.batchId });
+    await database.closeAsync();
   });
 
   it('migrates legacy single evidence and seals one descriptor operation per typed evidence item', async () => {
@@ -644,7 +1049,7 @@ describe('P0 work execution adapter', () => {
     expect(database.evidenceReads.at(-1)?.params).toContain(ids.authzVersion);
   });
 
-  it('creates a new immutable operation set for conflict correction', async () => {
+  it('rejects a non-completion conflict correction before draft persistence', async () => {
     const database = new WorkDatabase();
     const pending = await queueWorkDraftOffline(database, completeDraft());
     const original = await sealQueuedWorkForSync(context(database), pending, availableAttachment);
@@ -652,7 +1057,45 @@ describe('P0 work execution adapter', () => {
     originalOperation.state = 'CONFLICT';
     const conflicted = { ...original, status: 'CONFLICT' as const, updatedAt: '2026-08-05T00:30:00.000Z' };
     database.storedPayload = JSON.stringify(conflicted);
+    const writesBeforeCorrection = database.runs.length;
+
+    await expect(prepareConflictCorrectionDraft(
+      context(database),
+      conflicted,
+      originalOperation.op_id,
+      'CONFLICT',
+      {
+        baseVersion: '8',
+        checklistExpectedCompleted: {},
+        meterExpectedVersion: null,
+        inventoryExpectedVersions: {},
+      },
+    )).rejects.toThrow('WORK_CORRECTION_TYPE_UNSUPPORTED');
+
+    expect(originalOperation.operation_type).toBe('WORK_ORDER_START');
+    expect(database.runs).toHaveLength(writesBeforeCorrection);
+    expect(database.operationRows).toHaveLength(1);
+  });
+
+  it('creates a new immutable completion operation for conflict correction', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    const submissionContext = context(database);
+    let original = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    while (original.submissionStage !== 2) {
+      original = await advanceQueuedWorkForSync(submissionContext, { ...original, status: 'APPLIED' });
+    }
+    const originalOperation = database.operationRows.find((operation) => (
+      operation.batch_id === original.batchId
+      && operation.operation_type === 'WORK_ORDER_COMPLETION_SUBMIT'
+    ))!;
+    originalOperation.state = 'CONFLICT';
+    originalOperation.status = 'CONFLICT';
+    const conflicted = { ...original, status: 'CONFLICT' as const, updatedAt: '2026-08-05T00:30:00.000Z' };
+    database.storedPayload = JSON.stringify(conflicted);
     const originalWire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!.params[3];
+    const operationWritesBeforeCorrection = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO operation_envelope')).length;
     const editable = await prepareConflictCorrectionDraft(
       context(database),
       conflicted,
@@ -694,7 +1137,8 @@ describe('P0 work execution adapter', () => {
         { target: 'LOCAL_DRAFT', source: 'CONFLICT' },
         { target: 'PENDING_EVIDENCE', source: 'LOCAL_DRAFT' },
       ]);
-    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(2);
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope')))
+      .toHaveLength(operationWritesBeforeCorrection + 1);
   });
 
   it('rolls back a stage transition that resolves after its runtime generation is fenced', async () => {

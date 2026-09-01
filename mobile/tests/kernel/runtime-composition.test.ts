@@ -1540,6 +1540,45 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
           : { quarantine_reason: params[1] as string }),
       };
     }
+    if (sql.includes('UPDATE work_item SET tombstone=1,updated_at=?')
+      && sql.includes("AND server_id=? AND sync_state='APPLIED' AND tombstone=0")) {
+      const [, companyId, principalId, authzVersion, facilityId, localId, serverId] = params as [
+        string, string, string, number, string, string, string,
+      ];
+      const matchesTerminalWork = (payloadJson: string, syncState: string | null, tombstone: boolean): boolean => {
+        if (syncState !== 'APPLIED' || tombstone) return false;
+        try {
+          const payload = JSON.parse(payloadJson) as {
+            companyId?: string;
+            principalId?: string;
+            authzVersion?: number;
+            facilityId?: string;
+            localId?: string;
+            workOrderId?: string;
+          };
+          return payload.companyId === companyId
+            && payload.principalId === principalId
+            && payload.authzVersion === authzVersion
+            && payload.facilityId === facilityId
+            && payload.localId === localId
+            && payload.workOrderId === serverId;
+        } catch {
+          return false;
+        }
+      };
+      if (this.workPayload
+        && matchesTerminalWork(this.workPayload, this.workSyncState, this.workTombstone)) {
+        this.workTombstone = true;
+        return { changes: 1, lastInsertRowId: 0 };
+      }
+      const additional = this.additionalWorkRows.get(localId);
+      if (additional
+        && matchesTerminalWork(additional.payload, additional.syncState, additional.tombstone)) {
+        this.additionalWorkRows.set(localId, { ...additional, tombstone: true });
+        return { changes: 1, lastInsertRowId: 0 };
+      }
+      return { changes: 0, lastInsertRowId: 0 };
+    }
     if (sql.includes('UPDATE work_item SET tombstone=1')) {
       const [, companyId, principalId, authzVersion] = params as [
         string, string, string, number,
@@ -1728,7 +1767,7 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       const persisted = assignedWorkProjectionInsert && existing
         ? existing.syncState === 'CACHED'
           ? next
-          : { ...existing, tombstone: true }
+          : existing
         : next;
       if (isPrimary || (!existing && this.workPayload === null)) {
         this.workSyncState = persisted.syncState;
@@ -2101,6 +2140,39 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
             && ['CONFLICT', 'REJECTED', 'QUARANTINED'].includes(payload.status ?? ''));
       }).length;
       return { count } as T;
+    }
+    if (sql.includes('SELECT server_id,sync_state,tombstone FROM work_item')) {
+      const [companyId, principalId, authzVersion, facilityId, localId] = params as [
+        string, string, number, string, string,
+      ];
+      const readback = (payloadJson: string, syncState: string | null, tombstone: boolean) => {
+        try {
+          const payload = JSON.parse(payloadJson) as {
+            companyId?: string;
+            principalId?: string;
+            authzVersion?: number;
+            facilityId?: string;
+            localId?: string;
+            workOrderId?: string;
+          };
+          if (payload.companyId !== companyId || payload.principalId !== principalId
+            || payload.authzVersion !== authzVersion || payload.facilityId !== facilityId
+            || payload.localId !== localId || typeof payload.workOrderId !== 'string') return null;
+          return { server_id: payload.workOrderId, sync_state: syncState, tombstone: tombstone ? 1 : 0 };
+        } catch {
+          return null;
+        }
+      };
+      if (this.workPayload) {
+        const primary = readback(this.workPayload, this.workSyncState, this.workTombstone);
+        if (primary) return primary as T;
+      }
+      const additional = this.additionalWorkRows.get(localId);
+      if (additional) {
+        const row = readback(additional.payload, additional.syncState, additional.tombstone);
+        if (row) return row as T;
+      }
+      return null;
     }
     if (sql.includes('FROM work_item')) {
       const requestedLocalId = params[4] as string | undefined;
@@ -16154,7 +16226,7 @@ describe('production mobile runtime cold start', () => {
     expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO work_submission_stage'))).toHaveLength(3);
   });
 
-  it('prepares an exact durable correction once, then queues the edited successor through the protected flight', async () => {
+  it('prepares an exact durable completion correction once, then queues the edited successor through the protected flight', async () => {
     const sourceOperationId = '00000000-0000-4000-8000-000000000140';
     const sourceBatchId = '00000000-0000-4000-8000-000000000141';
     const base = pendingEvidenceDraft();
@@ -16172,11 +16244,11 @@ describe('production mobile runtime cold start', () => {
     database.correctionSource = {
       op_id: sourceOperationId,
       batch_id: sourceBatchId,
-      operation_type: 'WORK_ORDER_START',
+      operation_type: 'WORK_ORDER_COMPLETION_SUBMIT',
       entity_type: 'WorkOrder',
       entity_id: terminal.workOrderId,
       base_version: '7',
-      payload_json: JSON.stringify({ expectedVersion: 7 }),
+      payload_json: JSON.stringify({ expectedVersion: 7, actualHours: 1 }),
       state: 'CONFLICT',
     };
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);

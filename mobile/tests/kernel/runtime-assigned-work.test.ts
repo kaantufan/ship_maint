@@ -333,7 +333,7 @@ describe('assigned-work production projection cache', () => {
     expect(database.cachedPayload).toMatchObject({ workOrderId: ids.workOrderId });
   });
 
-  it('only an existing CACHED row may be reopened by a fresh page', async () => {
+  it('reopens only CACHED tombstones and preserves active local drafts', async () => {
     const database = new RealAssignedWorkDatabase();
     await migrateVault(database);
     await seedBootstrapCache(database);
@@ -372,11 +372,100 @@ describe('assigned-work production projection cache', () => {
     });
     await expect(database.getFirstAsync<{ tombstone: number; sync_state: string; payload_json: string }>(
       'SELECT tombstone,sync_state,payload_json FROM work_item WHERE local_id=?', ids.workOrderId,
-    )).resolves.toEqual({ tombstone: 1, sync_state: 'LOCAL_DRAFT', payload_json: '{"draft":"must-preserve"}' });
+    )).resolves.toEqual({ tombstone: 0, sync_state: 'LOCAL_DRAFT', payload_json: '{"draft":"must-preserve"}' });
+
+    await database.runAsync(
+      `UPDATE work_item SET tombstone=1
+       WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=? AND local_id=?`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId, ids.workOrderId,
+    );
+    await database.runAsync(
+      `UPDATE my_work_cursor SET cursor=NULL WHERE company_id=? AND principal_id=? AND authz_version=? AND facility_id=?`,
+      ids.companyId, ids.principalId, ids.authzVersion, ids.facilityId,
+    );
+    await applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: page(),
+    });
+    await expect(database.getFirstAsync<{ tombstone: number; sync_state: string }>(
+      'SELECT tombstone,sync_state FROM work_item WHERE local_id=?', ids.workOrderId,
+    )).resolves.toEqual({ tombstone: 1, sync_state: 'LOCAL_DRAFT' });
     await database.closeAsync();
   });
 
-  it('reproduces an applied work row being tombstoned by a fresh assigned snapshot', async () => {
+  it('preserves an active pending-evidence draft when a fresh non-tombstone page arrives', async () => {
+    const database = new RealAssignedWorkDatabase();
+    await migrateVault(database);
+    await seedBootstrapCache(database);
+    const pendingEvidence = {
+      ...startDraft({
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        authzVersion: ids.authzVersion,
+        facilityId: ids.facilityId,
+        localId: ids.workOrderId,
+        workOrderId: ids.workOrderId,
+        baseVersion: '7',
+        title: 'Pending evidence work',
+        assetName: 'Pump P-01',
+        checklistItems: [{ id: ids.checklistId, description: 'Inspect', expectedCompleted: false }],
+        meteredPartId: null,
+        meterExpectedVersion: null,
+        updatedAt: '2026-08-05T00:00:00.000Z',
+      }, '2026-08-05T00:00:00.000Z'),
+      status: 'PENDING_EVIDENCE' as const,
+      evidenceItems: [{
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        authzVersion: ids.authzVersion,
+        facilityId: ids.facilityId,
+        workOrderId: ids.workOrderId,
+        localId: ids.changeId,
+        clientEvidenceId: ids.changeId,
+        idempotencyKey: ids.changeId,
+        opaqueFileName: `${ids.changeId}.bin`,
+        mimeType: 'image/jpeg' as const,
+        plaintextSha256: 'a'.repeat(64),
+        plaintextByteSize: 100,
+        ciphertextByteSize: 128,
+        state: 'READY' as const,
+        createdAt: '2026-08-05T00:00:00.000Z',
+      }],
+    };
+    await seedWorkRow(database, 'PENDING_EVIDENCE', 0, JSON.stringify(pendingEvidence));
+
+    await expect(applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: ids.authzVersion,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: page(),
+    })).resolves.toMatchObject({ cached: 1 });
+
+    await expect(database.getFirstAsync<{ tombstone: number; sync_state: string }>(
+      'SELECT tombstone,sync_state FROM work_item WHERE local_id=?', ids.workOrderId,
+    )).resolves.toEqual({ tombstone: 0, sync_state: 'PENDING_EVIDENCE' });
+    await expect(loadDurableWorkDrafts({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      authzVersion: ids.authzVersion,
+      facilityId: ids.facilityId,
+    })).resolves.toMatchObject([{
+      localId: ids.workOrderId,
+      status: 'PENDING_EVIDENCE',
+    }]);
+    await database.closeAsync();
+  });
+
+  it('preserves an applied work row until an explicit server tombstone arrives', async () => {
     const database = new RealAssignedWorkDatabase();
     await migrateVault(database);
     await seedBootstrapCache(database);
@@ -412,7 +501,7 @@ describe('assigned-work production projection cache', () => {
 
     await expect(database.getFirstAsync<{ tombstone: number; sync_state: string }>(
       'SELECT tombstone,sync_state FROM work_item WHERE local_id=?', ids.workOrderId,
-    )).resolves.toEqual({ tombstone: 1, sync_state: 'APPLIED' });
+    )).resolves.toEqual({ tombstone: 0, sync_state: 'APPLIED' });
 
     await database.runAsync(
       `UPDATE work_item SET tombstone=0,sync_state='APPLIED',quarantine_reason=NULL
@@ -515,6 +604,8 @@ describe('assigned-work production projection cache', () => {
       page: page(),
     });
     const upsert = database.writes.find(({ sql }) => sql.includes('INSERT INTO work_item'));
+    expect(upsert?.sql).toContain("tombstone=CASE WHEN work_item.sync_state='CACHED' THEN 0 ELSE work_item.tombstone END");
+    expect(upsert?.sql).not.toContain("tombstone=CASE WHEN work_item.sync_state='CACHED' THEN 0 ELSE 1 END");
     expect(upsert?.sql).toContain("CASE WHEN work_item.sync_state='CACHED' THEN excluded.payload_json ELSE work_item.payload_json END");
     expect(upsert?.sql).toContain("CASE WHEN work_item.sync_state='CACHED' THEN excluded.sync_state ELSE work_item.sync_state END");
     expect(upsert?.sql).not.toContain("sync_state='CACHED',payload_json=excluded.payload_json");
