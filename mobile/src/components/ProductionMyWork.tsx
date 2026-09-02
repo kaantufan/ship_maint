@@ -94,6 +94,12 @@ export function ProductionMyWork() {
     || snapshot.phase === 'OFFLINE_NO_CACHE'
     || assignedProjectionState === 'STALE'
     || (!snapshot.online && assignedProjectionState !== 'CURRENT');
+  // Keep intermediate/security diagnostics fully hidden.  The completed
+  // marker is a one-pixel, non-interactive near-transparent surface so native
+  // automation can wait for durable sync completion without exposing a
+  // runtime identifier or changing the user-facing layout.
+  const onlineSyncDiagnosticReady = snapshot.onlineSyncState === 'COMPLETE'
+    && snapshot.onlineStage === 'COMPLETE';
   const requesterBoardAllowed = requester
     && snapshot.activeFacility !== null
     && !runtimeError
@@ -213,7 +219,12 @@ export function ProductionMyWork() {
         accessible={false}
         collapsable={false}
         pointerEvents="none"
-        style={{ height: 1, opacity: 0, position: 'absolute', width: 1 }}
+        style={{
+          height: 1,
+          opacity: onlineSyncDiagnosticReady ? 0.01 : 0,
+          position: 'absolute',
+          width: 1,
+        }}
         testID={onlineSyncDiagnosticTestID(snapshot.onlineSyncState, snapshot.onlineStage)}
       />
       <SubscriptionStatusCard access={snapshot.accountAccess} />

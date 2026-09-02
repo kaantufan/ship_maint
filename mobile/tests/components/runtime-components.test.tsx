@@ -349,6 +349,23 @@ test.each([
   expect(JSON.stringify(marker.props)).not.toContain(errorCode);
 });
 
+test('keeps the bounded completion diagnostic native-visible without exposing a user surface', () => {
+  mockSnapshot = {
+    ...signedOut(), onlineSyncState: 'COMPLETE', onlineStage: 'COMPLETE',
+  };
+  const { view } = renderWithQuery(<ProductionMyWork />);
+  const marker = view.getByTestId('mobile-online-sync-state-complete-stage-complete');
+
+  expect(marker.props).toMatchObject({
+    accessible: false,
+    collapsable: false,
+    pointerEvents: 'none',
+  });
+  expect(marker.props.style).toEqual(expect.objectContaining({
+    height: 1, opacity: 0.01, position: 'absolute', width: 1,
+  }));
+});
+
 test('production My Work exposes a generic runtime error with an accessible retry and no false empty state', async () => {
   mockSnapshot = {
     ...signedOut(),
