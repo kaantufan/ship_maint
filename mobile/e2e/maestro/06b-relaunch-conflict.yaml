@@ -9,6 +9,9 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 30000
 - tapOn:
     text: Load embedded bundle
+- openLink:
+    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- back
 - extendedWaitUntil:
     visible:
       id: secure-unlock-action
@@ -24,6 +27,9 @@ name: P1 multipart relaunch and conflict recovery
     visible:
       id: receipt-pending-evidence
     timeout: 60000
+- openLink:
+    link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- back
 - tapOn:
     id: tab-label-more
 - scrollUntilVisible:
