@@ -9,6 +9,10 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 30000
 - tapOn:
     text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
 - openLink:
     link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
 - back
