@@ -89,6 +89,7 @@ import {
 } from '@/security/biometricVault';
 import {
   nativeLogoutIntentFence,
+  type LogoutIntentDescriptor,
   type LogoutIntentFence,
   type LogoutIntentReceipt,
 } from '@/security/logoutIntentFence';
@@ -461,6 +462,16 @@ const DEFAULT_LOGOUT_SERVER_TIMEOUT_MS = 3_000;
 const PASSWORD_AUTHENTICATION_FRESH_MS = 5 * 60_000;
 const MAX_PRIVACY_STATUS_TIMER_MS = 2_147_000_000;
 const PENDING_AUTHORITATIVE_AUTHORITY_KEY = 'neryth.pending-authority.v1';
+const LOGOUT_CLOSURE_MARKER_KEY = 'neryth.logout-closure.v1';
+const LOGOUT_CLOSURE_STAGE_PENDING_QUEUE = 1;
+const LOGOUT_CLOSURE_STAGE_EVIDENCE = 2;
+const LOGOUT_CLOSURE_STAGE_VAULT = 4;
+const LOGOUT_CLOSURE_REQUIRED_STAGES =
+  LOGOUT_CLOSURE_STAGE_PENDING_QUEUE
+  | LOGOUT_CLOSURE_STAGE_EVIDENCE
+  | LOGOUT_CLOSURE_STAGE_VAULT;
+const OPAQUE_LOGOUT_CLOSURE_SLOT_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type PendingAuthoritativeAuthorityScope = Readonly<{
   vaultSlot: string;
@@ -472,6 +483,19 @@ type PendingAuthoritativeAuthorityScope = Readonly<{
   role: MobilePrincipalSnapshot['role'];
   assignedFacilityIds: readonly string[];
   authorityFingerprint: string;
+}>;
+
+type DurableLogoutClosureMarker = Readonly<{
+  version: 1;
+  kind: 'LOGOUT_CLOSURE';
+  /** Runtime-generated closure identity, created before native intent begin. */
+  closureId: string;
+  /** Native intent nonce after the marker is bound; null while PREPARED. */
+  nativeNonce: string | null;
+  vaultSlot: string;
+  companyId: string;
+  principalId: string;
+  completedStages: number;
 }>;
 
 type PendingAuthoritativeAuthorityScopedMarkerV1 = Readonly<{
@@ -1004,7 +1028,14 @@ function logoutIntentReceiptEquals(
   left: LogoutIntentReceipt | null | undefined,
   right: LogoutIntentReceipt | null | undefined,
 ): boolean {
-  return Boolean(left && right && left.version === right.version && left.nonce === right.nonce);
+  return Boolean(left && right
+    && left.version === right.version
+    && left.nonce === right.nonce
+    && left.purpose === right.purpose
+    && left.closureId === right.closureId
+    && left.vaultSlot === right.vaultSlot
+    && left.companyId === right.companyId
+    && left.principalId === right.principalId);
 }
 
 function transferPendingAuthoritativeAuthorityLogoutDelegate(
@@ -1256,6 +1287,116 @@ function parsePendingAuthoritativeAuthorityMarker(
   } catch {
     throw new Error('MOBILE_PENDING_AUTHORITY_MARKER_INVALID');
   }
+}
+
+function parseLogoutClosureMarker(encoded: string): DurableLogoutClosureMarker {
+  try {
+    const parsed = JSON.parse(encoded) as Record<string, unknown>;
+    const boundedString = (key: string, maxLength: number): boolean => {
+      const value = parsed[key];
+      return typeof value === 'string' && value.length >= 1 && value.length <= maxLength;
+    };
+    if (parsed.version !== 1 || parsed.kind !== 'LOGOUT_CLOSURE'
+      || !boundedString('vaultSlot', 256)
+      || !OPAQUE_LOGOUT_CLOSURE_SLOT_PATTERN.test(parsed.vaultSlot as string)
+      || !boundedString('companyId', 256)
+      || !boundedString('principalId', 256)
+      || !Number.isSafeInteger(parsed.completedStages)
+      || (parsed.completedStages as number) < 0
+      || (parsed.completedStages as number) > LOGOUT_CLOSURE_REQUIRED_STAGES
+      || ((parsed.completedStages as number) & ~LOGOUT_CLOSURE_REQUIRED_STAGES) !== 0) {
+      throw new Error('invalid');
+    }
+    // Accept the first candidate's six-field marker as a legacy bound record.
+    // It was never released, but normalizing it here keeps a partially
+    // upgraded process from losing a valid native nonce. New records use the
+    // explicit PREPARED/BOUND pair below and reject unknown fields.
+    const legacyKeys = ['version', 'kind', 'nonce', 'vaultSlot', 'companyId', 'principalId', 'completedStages'];
+    const currentKeys = [
+      'version', 'kind', 'closureId', 'nativeNonce', 'vaultSlot', 'companyId', 'principalId', 'completedStages',
+    ];
+    const keys = Object.keys(parsed);
+    const isLegacy = keys.every((key) => legacyKeys.includes(key))
+      && keys.length === legacyKeys.length
+      && boundedString('nonce', 256);
+    const isCurrent = keys.every((key) => currentKeys.includes(key))
+      && keys.length === currentKeys.length
+      && boundedString('closureId', 256)
+      && (parsed.nativeNonce === null
+        || (typeof parsed.nativeNonce === 'string' && parsed.nativeNonce.length >= 1
+          && parsed.nativeNonce.length <= 256));
+    if (!isLegacy && !isCurrent) throw new Error('invalid');
+    return Object.freeze({
+      version: 1,
+      kind: 'LOGOUT_CLOSURE' as const,
+      closureId: isLegacy ? parsed.nonce as string : parsed.closureId as string,
+      nativeNonce: isLegacy ? parsed.nonce as string : parsed.nativeNonce as string | null,
+      vaultSlot: parsed.vaultSlot as string,
+      companyId: parsed.companyId as string,
+      principalId: parsed.principalId as string,
+      completedStages: parsed.completedStages as number,
+    });
+  } catch {
+    throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_INVALID');
+  }
+}
+
+function logoutClosureMarkerEquals(
+  left: DurableLogoutClosureMarker | null | undefined,
+  right: DurableLogoutClosureMarker | null | undefined,
+): boolean {
+  return Boolean(left && right
+    && left.version === right.version
+    && left.kind === right.kind
+    && left.closureId === right.closureId
+    && left.nativeNonce === right.nativeNonce
+    && left.vaultSlot === right.vaultSlot
+    && left.companyId === right.companyId
+    && left.principalId === right.principalId
+    && left.completedStages === right.completedStages);
+}
+
+function logoutIntentDescriptorMatchesReceipt(
+  descriptor: LogoutIntentDescriptor,
+  receipt: LogoutIntentReceipt,
+): boolean {
+  return receipt.purpose === descriptor.purpose
+    && receipt.closureId === descriptor.closureId
+    && receipt.vaultSlot === descriptor.vaultSlot
+    && receipt.companyId === descriptor.companyId
+    && receipt.principalId === descriptor.principalId;
+}
+
+function logoutClosureMarkerFromReceipt(
+  receipt: LogoutIntentReceipt,
+): DurableLogoutClosureMarker | null {
+  if (receipt.purpose !== 'LOGOUT_CLOSURE'
+    || !receipt.closureId
+    || !receipt.vaultSlot
+    || !receipt.companyId
+    || !receipt.principalId) return null;
+  return Object.freeze({
+    version: 1 as const,
+    kind: 'LOGOUT_CLOSURE' as const,
+    closureId: receipt.closureId,
+    nativeNonce: receipt.nonce,
+    vaultSlot: receipt.vaultSlot,
+    companyId: receipt.companyId,
+    principalId: receipt.principalId,
+    completedStages: 0,
+  });
+}
+
+function logoutIntentDescriptorFromClosureMarker(
+  marker: DurableLogoutClosureMarker,
+): LogoutIntentDescriptor {
+  return Object.freeze({
+    purpose: 'LOGOUT_CLOSURE' as const,
+    closureId: marker.closureId,
+    vaultSlot: marker.vaultSlot,
+    companyId: marker.companyId,
+    principalId: marker.principalId,
+  });
 }
 
 function pendingAuthoritativeAuthorityMarkerMatchesScope(
@@ -2010,6 +2151,8 @@ export class ProductionMobileRuntime {
     nonce: string;
     flight: Promise<boolean>;
   }> | null = null;
+  /** Native receipt descriptor captured before its synchronous begin call. */
+  private logoutClosureDescriptor: LogoutIntentDescriptor | null = null;
   private logoutIntentClearedState: Readonly<{
     generation: number;
     nonce: string;
@@ -2080,6 +2223,9 @@ export class ProductionMobileRuntime {
   /** A same-runtime exact remove that committed before a native readback throw. */
   private pendingAuthoritativeAuthorityMarkerRemovalAttempted = false;
   private pendingAuthoritativeAuthorityMarkerRemovalEncoded: string | null = null;
+  /** Exact vault-scoped local preservation receipt bound to the native logout nonce. */
+  private logoutClosureMarker: DurableLogoutClosureMarker | null = null;
+  private logoutClosureMarkerRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
   private pendingDeletionRecoveryFlight: Promise<void> | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
@@ -5408,6 +5554,8 @@ export class ProductionMobileRuntime {
           const marker = armOutcome.value;
           this.vault = vault;
           stagedVault = null;
+          this.logoutClosureDescriptor = null;
+          this.prepareLogoutClosureDescriptor();
           this.beginLogoutFence(marker);
           await this.executeLogout(async () => Object.freeze({ deletionAccepted: true }));
           return;
@@ -6093,7 +6241,306 @@ export class ProductionMobileRuntime {
     return this.logoutOfflineDenyCommitted && this.logoutRefreshSecretRemoved;
   }
 
-  private async ensureLogoutIntentFence(): Promise<boolean> {
+  private async readLogoutClosureMarker(): Promise<DurableLogoutClosureMarker | null> {
+    return this.trackCredentialPublication(async () => {
+      const encoded = await this.credentialSecretStore.get(
+        LOGOUT_CLOSURE_MARKER_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (encoded === null) return null;
+      return parseLogoutClosureMarker(encoded);
+    });
+  }
+
+  private async commitLogoutClosureMarker(
+    marker: DurableLogoutClosureMarker,
+    expectedEncoded?: string,
+  ): Promise<void> {
+    const encoded = JSON.stringify(marker);
+    await this.trackCredentialPublication(async () => {
+      const current = await this.credentialSecretStore.get(
+        LOGOUT_CLOSURE_MARKER_KEY,
+        'PROVISIONING_MARKER',
+      );
+      // A prior set may have committed the desired bytes before its native
+      // promise rejected or its readback response was lost. Treat that exact
+      // semantic record as idempotent success before applying the expected
+      // old-byte CAS, so a retry cannot mistake our own durable successor for
+      // a foreign owner. Any other encoding remains a conflict.
+      if (current === encoded) {
+        const existing = parseLogoutClosureMarker(current);
+        if (!logoutClosureMarkerEquals(existing, marker)) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_OWNER_CONFLICT');
+        }
+        return;
+      }
+      if (expectedEncoded !== undefined) {
+        let expectedOwner = current === expectedEncoded;
+        if (!expectedOwner && current !== null) {
+          // Legacy six-field markers normalize to the current semantic
+          // record but retain a different JSON encoding. Once logout owns
+          // the process fence, that exact semantic predecessor is safe to
+          // migrate as the expected CAS value; unrelated scope/nonce bytes
+          // remain a conflict.
+          try {
+            expectedOwner = logoutClosureMarkerEquals(
+              parseLogoutClosureMarker(current),
+              parseLogoutClosureMarker(expectedEncoded),
+            );
+          } catch {
+            expectedOwner = false;
+          }
+        }
+        if (!expectedOwner) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_OWNER_CONFLICT');
+        }
+      } else if (current !== null) {
+        throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_OWNER_CONFLICT');
+      }
+      await this.credentialSecretStore.set(
+        LOGOUT_CLOSURE_MARKER_KEY,
+        encoded,
+        'PROVISIONING_MARKER',
+      );
+      const readback = await this.credentialSecretStore.get(
+        LOGOUT_CLOSURE_MARKER_KEY,
+        'PROVISIONING_MARKER',
+      );
+      if (readback !== encoded || !logoutClosureMarkerEquals(parseLogoutClosureMarker(readback), marker)) {
+        throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_COMMIT_FAILED');
+      }
+    });
+    this.logoutClosureMarker = marker;
+  }
+
+  private async armLogoutClosureMarker(
+    vault: PrincipalVaultSession,
+    nativeNonce: string | null = null,
+    closureIdOverride?: string,
+  ): Promise<void> {
+    const existing = await this.readLogoutClosureMarker();
+    const expectedClosureId = closureIdOverride ?? this.logoutClosureDescriptor?.closureId;
+    if (existing) {
+      if (existing.vaultSlot !== vault.vaultId
+        || existing.companyId !== vault.scope.companyId
+        || existing.principalId !== vault.scope.principalId
+        || (expectedClosureId !== undefined && existing.closureId !== expectedClosureId)
+        || (nativeNonce !== null
+          && existing.nativeNonce !== null
+          && existing.nativeNonce !== nativeNonce)) {
+        throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_OWNER_CONFLICT');
+      }
+      this.logoutClosureMarkerRequired = true;
+      this.logoutClosureMarker = existing;
+      return;
+    }
+    const closureId = expectedClosureId ?? this.randomId();
+    if (typeof closureId !== 'string' || closureId.length < 1 || closureId.length > 256) {
+      throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_INVALID');
+    }
+    const marker: DurableLogoutClosureMarker = Object.freeze({
+      version: 1,
+      kind: 'LOGOUT_CLOSURE',
+      closureId,
+      nativeNonce,
+      vaultSlot: vault.vaultId,
+      companyId: vault.scope.companyId,
+      principalId: vault.scope.principalId,
+      completedStages: 0,
+    });
+    this.logoutClosureMarkerRequired = true;
+    // Retain the exact descriptor before the first SecureStore write so a
+    // set/readback failure remains retry-owned rather than generating a
+    // second closure identity on the next attempt.
+    this.logoutClosureMarker = marker;
+    await this.commitLogoutClosureMarker(marker);
+  }
+
+  private async bindLogoutClosureMarker(receipt: LogoutIntentReceipt): Promise<void> {
+    if (!this.logoutClosureMarkerRequired) return;
+    const marker = this.logoutClosureMarker;
+    if (!marker) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_MISSING');
+    if (marker.nativeNonce === receipt.nonce) return;
+    if (marker.nativeNonce !== null) {
+      throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_SCOPE_MISMATCH');
+    }
+    const next = Object.freeze({ ...marker, nativeNonce: receipt.nonce });
+    await this.commitLogoutClosureMarker(next, JSON.stringify(marker));
+  }
+
+  /**
+   * A closure marker is meaningful only when the vault is restart-addressable.
+   * Some sparse/in-memory callers provide a vault handle without persisting a
+   * locator; writing a marker for those callers would manufacture a recovery
+   * obligation that can never be replayed. A persisted locator, on the other
+   * hand, is the exact ownership proof that lets cold-start recovery reopen
+   * this vault and must therefore be paired with a marker.
+   */
+  private async shouldArmLogoutClosureMarker(
+    vault: PrincipalVaultSession,
+  ): Promise<boolean> {
+    if (this.logoutClosureMarkerRequired) return true;
+    const locator = await this.boundedLogoutOperation(loadActiveVaultSlot(this.secrets));
+    if (!locator.settled) throw new Error('MOBILE_LOGOUT_CLOSURE_LOCATOR_UNAVAILABLE');
+    if (!locator.value) return false;
+    if (!locator.value.slots.includes(vault.vaultId)) {
+      // A live runtime can have adopted a vault handle before its locator was
+      // refreshed (for example, after an interrupted identity transition).
+      // Add that exact opaque slot through the locator's own set/readback
+      // contract before arming the marker; otherwise a crash would leave a
+      // valid in-memory vault with no restart address.
+      await persistActiveVaultSlot(
+        this.secrets,
+        reserveVaultSlot(locator.value, vault.vaultId),
+      );
+    }
+    return true;
+  }
+
+  private async markLogoutClosureStageCompleted(stage: number): Promise<void> {
+    if (!this.logoutClosureMarkerRequired) return;
+    const marker = this.logoutClosureMarker;
+    if (!marker) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_MISSING');
+    if ((marker.completedStages & stage) === stage) return;
+    const next = Object.freeze({
+      ...marker,
+      completedStages: marker.completedStages | stage,
+    });
+    await this.commitLogoutClosureMarker(next, JSON.stringify(marker));
+  }
+
+  private async confirmLogoutClosureMarker(): Promise<void> {
+    if (!this.logoutClosureMarkerRequired) return;
+    const marker = this.logoutClosureMarker;
+    if (!marker) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_MISSING');
+    if (!this.logoutIntentReceipt || marker.nativeNonce !== this.logoutIntentReceipt.nonce) {
+      throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_SCOPE_MISMATCH');
+    }
+    const encoded = JSON.stringify(marker);
+    const readback = await this.credentialSecretStore.get(
+      LOGOUT_CLOSURE_MARKER_KEY,
+      'PROVISIONING_MARKER',
+    );
+    if (readback !== encoded || !logoutClosureMarkerEquals(parseLogoutClosureMarker(readback), marker)) {
+      throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_SCOPE_MISMATCH');
+    }
+  }
+
+  private async clearLogoutClosureMarker(): Promise<void> {
+    if (!this.logoutClosureMarkerRequired) return;
+    const marker = this.logoutClosureMarker;
+    if (!marker) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_MISSING');
+    const encoded = JSON.stringify(marker);
+    const generation = this.logoutProcessFenceGeneration;
+    const markCleared = (): boolean => {
+      if (!this.logoutFenced || generation === null
+        || generation !== this.runtimeGeneration
+        || generation !== this.logoutProcessFenceGeneration) return false;
+      this.logoutClosureMarker = null;
+      this.logoutClosureMarkerRequired = false;
+      return true;
+    };
+    try {
+      await this.trackCredentialPublication(async () => {
+        const current = await this.credentialSecretStore.get(
+          LOGOUT_CLOSURE_MARKER_KEY,
+          'PROVISIONING_MARKER',
+        );
+        if (current === null) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_MISSING');
+        if (current !== encoded || !logoutClosureMarkerEquals(parseLogoutClosureMarker(current), marker)) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_OWNER_CONFLICT');
+        }
+        await this.credentialSecretStore.remove(LOGOUT_CLOSURE_MARKER_KEY);
+        const readback = await this.credentialSecretStore.get(
+          LOGOUT_CLOSURE_MARKER_KEY,
+          'PROVISIONING_MARKER',
+        );
+        if (readback !== null) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_REMOVE_FAILED');
+      });
+      if (!markCleared()) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_REMOVE_FAILED');
+    } catch {
+      // SecureStore implementations can commit remove and then reject (or
+      // lose the readback response). Reconcile once under the same bounded
+      // publication contract: null is idempotent success, the exact old
+      // bytes remain retry-owned, and any other bytes are a foreign-owner
+      // conflict. Never clear the in-memory requirement on an unconfirmed
+      // or scope-changed read.
+      const readback = await this.boundedLogoutOperation(
+        this.trackCredentialPublication(() => this.credentialSecretStore.get(
+          LOGOUT_CLOSURE_MARKER_KEY,
+          'PROVISIONING_MARKER',
+        )),
+      );
+      if (readback.settled && readback.value === null && markCleared()) return;
+      if (readback.settled && readback.value !== null && readback.value !== encoded) {
+        throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_OWNER_CONFLICT');
+      }
+      throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_REMOVE_FAILED');
+    }
+  }
+
+  /**
+   * Re-read the principal-scoped preservation surfaces that a closure stage
+   * owns before that stage becomes durable. The update helpers are
+   * intentionally write-only; this readback is the restart-safe proof that a
+   * crash cannot advance the marker (or clear native intent) after a partial
+   * transaction. Evidence is checked only after its own transaction has run;
+   * checking it during PENDING_QUEUE would make an otherwise valid two-stage
+   * closure fail while the evidence transaction is still outstanding.
+   */
+  private async confirmLogoutDatabasePreservation(
+    vault: PrincipalVaultSession,
+    stage: 'PENDING_QUEUE' | 'EVIDENCE',
+  ): Promise<void> {
+    const { companyId, principalId } = vault.scope;
+    // The preceding stage transaction already owns the logout fence and has
+    // committed its writes. Read back through the database facade directly so
+    // a failed readback does not masquerade as a failed *next* closure stage
+    // (and so retry presentation still names the stage that truly failed).
+    const pendingQueue = await vault.database.getFirstAsync<{ count: number }>(
+      `SELECT count(*) AS count
+       FROM sync_batch_runtime r
+       JOIN sync_batch b ON b.batch_id=r.batch_id
+       WHERE b.company_id=? AND b.principal_id=?
+         AND r.state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
+      companyId,
+      principalId,
+    );
+    if ((pendingQueue?.count ?? 0) !== 0) {
+      throw new Error('MOBILE_LOGOUT_PENDING_QUEUE_READBACK_FAILED');
+    }
+
+    const pendingOperations = await vault.database.getFirstAsync<{ count: number }>(
+      `SELECT count(*) AS count
+       FROM operation_status s
+       JOIN operation_envelope e ON e.op_id=s.op_id
+       WHERE e.company_id=? AND e.principal_id=?
+         AND s.state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
+      companyId,
+      principalId,
+    );
+    if ((pendingOperations?.count ?? 0) !== 0) {
+      throw new Error('MOBILE_LOGOUT_OPERATION_READBACK_FAILED');
+    }
+
+    if (stage === 'EVIDENCE') {
+      const mutableEvidence = await vault.database.getFirstAsync<{ count: number }>(
+        `SELECT count(*) AS count
+         FROM evidence_metadata
+         WHERE company_id=? AND principal_id=? AND tombstone=0
+           AND sync_state<>'FROZEN'`,
+        companyId,
+        principalId,
+      );
+      if ((mutableEvidence?.count ?? 0) !== 0) {
+        throw new Error('MOBILE_LOGOUT_EVIDENCE_READBACK_FAILED');
+      }
+    }
+  }
+
+  private async ensureLogoutIntentFence(
+    descriptor: LogoutIntentDescriptor | null = this.logoutClosureDescriptor,
+  ): Promise<boolean> {
     const generation = this.logoutProcessFenceGeneration ?? this.runtimeGeneration;
     const sharedOperation = this.currentLogoutOperation()
       ?? pendingAuthoritativeAuthorityLogoutOperation(this.credentialStoreProcessScope);
@@ -6101,7 +6548,8 @@ export class ProductionMobileRuntime {
       && this.logoutIntentGeneration === generation
       && generation === this.runtimeGeneration
       && this.logoutFenced) {
-      return !sharedOperation?.receipt || logoutIntentReceiptEquals(sharedOperation.receipt, this.logoutIntentReceipt);
+      return (!descriptor || logoutIntentDescriptorMatchesReceipt(descriptor, this.logoutIntentReceipt))
+        && (!sharedOperation?.receipt || logoutIntentReceiptEquals(sharedOperation.receipt, this.logoutIntentReceipt));
     }
     if (this.logoutIntentFailureGeneration === generation && this.logoutFenced) return false;
     if (!this.logoutIntentAttempt) {
@@ -6110,7 +6558,7 @@ export class ProductionMobileRuntime {
         // Invoke begin synchronously in the reservation call stack. Wrapping
         // its result handles both a native synchronous throw and a thenable
         // without deferring the native call to a later Promise microtask.
-        beginResult = Promise.resolve(this.dependencies.logoutIntentFence.begin());
+        beginResult = Promise.resolve(this.dependencies.logoutIntentFence.begin(descriptor ?? undefined));
       } catch {
         beginResult = Promise.reject(new Error('NATIVE_LOGOUT_INTENT_BEGIN_FAILED'));
       }
@@ -6123,6 +6571,10 @@ export class ProductionMobileRuntime {
           return false;
         }
         if (sharedOperation?.receipt && !logoutIntentReceiptEquals(sharedOperation.receipt, receipt)) {
+          this.logoutIntentFailureGeneration = boundGeneration ?? this.runtimeGeneration;
+          return false;
+        }
+        if (descriptor && !logoutIntentDescriptorMatchesReceipt(descriptor, receipt)) {
           this.logoutIntentFailureGeneration = boundGeneration ?? this.runtimeGeneration;
           return false;
         }
@@ -6149,6 +6601,7 @@ export class ProductionMobileRuntime {
       && this.logoutIntentGeneration === boundGeneration
       && boundGeneration === this.runtimeGeneration
       && this.logoutFenced
+      && (!descriptor || logoutIntentDescriptorMatchesReceipt(descriptor, this.logoutIntentReceipt))
       && (!sharedOperation?.receipt
         || logoutIntentReceiptEquals(sharedOperation.receipt, this.logoutIntentReceipt)));
   }
@@ -6160,8 +6613,8 @@ export class ProductionMobileRuntime {
     if (!expected) return false;
     const outcome = await this.readLogoutIntentFence();
     return outcome.status === 'READ'
-      && outcome.receipt?.version === expected.version
-      && outcome.receipt?.nonce === expected.nonce
+      && outcome.receipt !== null
+      && logoutIntentReceiptEquals(outcome.receipt, expected)
       && generation !== null
       && this.logoutFenced
       && generation === this.runtimeGeneration
@@ -6198,12 +6651,25 @@ export class ProductionMobileRuntime {
     deletionClosureRecoveryBlocked = false,
     resolveDeletionClosureOnRetry = false,
     recoveryErrorCode = 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+    requireLogoutClosureMarker = resolveDeletionClosureOnRetry,
+    closureMarker: DurableLogoutClosureMarker | null = null,
+    deferClosureMarkerRead = false,
+    startNativeIntent = true,
   ): void {
     // Cold-start recovery can be entered without a prior in-memory logout
     // call. Reuse the same process poison/ticket boundary as public logout;
     // when beginLogoutFence already ran this is an idempotent retry, so the
     // native receipt is bound to the original post-reservation generation.
-    this.reserveLogoutProcessFence(receipt);
+    // A legacy marker can be paired with a descriptorless native receipt from
+    // the pre-descriptor protocol.  Keep that receipt opaque for this retry;
+    // deriving a descriptor from the legacy marker would make the idempotent
+    // native begin reject its own existing receipt.  Current native receipts
+    // (or a marker-only recovery) still bind the exact scope descriptor.
+    if (!this.logoutClosureDescriptor && closureMarker
+      && (!receipt || receipt.purpose === 'LOGOUT_CLOSURE')) {
+      this.logoutClosureDescriptor = logoutIntentDescriptorFromClosureMarker(closureMarker);
+    }
+    this.reserveLogoutProcessFence(receipt, false, startNativeIntent);
     const generation = this.logoutProcessFenceGeneration ?? this.runtimeGeneration;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
@@ -6220,10 +6686,22 @@ export class ProductionMobileRuntime {
     this.logoutRefreshSecretRemoved = false;
     this.logoutPendingAuthorityMarker = undefined;
     this.logoutPendingAuthorityMarkerRemovalAttempted = false;
+    this.logoutClosureMarker = closureMarker;
+    // Only a receipt recovered from the ordinary vault-backed logout path is
+    // paired with the closure marker.  Authority-persistence fallbacks also
+    // use the native receipt as an independent restart fence, but they never
+    // armed a vault closure marker and must therefore retain the legacy
+    // finishLocalLogout continuation instead of manufacturing an impossible
+    // marker-replay obligation.
+    this.logoutClosureMarkerRequired = (requireLogoutClosureMarker || closureMarker !== null)
+      && deletionClosureMarker === null
+      && (receipt !== null || closureMarker !== null || deferClosureMarkerRead);
     this.offlineDenyLatched = true;
     this.passwordSessionMayClearOfflineDeny = false;
     this.pendingDurableLogoutContinuation = deletionClosureMarker && !deletionClosureRecoveryBlocked
       ? () => this.executeLogout(async () => Object.freeze({ deletionAccepted: true }))
+      : this.logoutClosureMarkerRequired
+        ? () => this.recoverColdStartLogoutClosure()
       : () => this.finishLocalLogout();
     this.publish({
       ...INITIAL_SNAPSHOT,
@@ -6233,6 +6711,203 @@ export class ProductionMobileRuntime {
       logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
       errorCode: recoveryErrorCode,
     });
+  }
+
+  private async recoverColdStartLogoutClosure(): Promise<void> {
+    const failClosed = (): void => {
+      this.pendingDurableLogoutContinuation = () => this.recoverColdStartLogoutClosure();
+      this.publishLogoutDurableFenceRecovery();
+    };
+    if (!this.logoutClosureMarkerRequired) {
+      failClosed();
+      return;
+    }
+    let receipt = this.logoutIntentReceipt;
+    let recoveryVault: PrincipalVaultSession | null = null;
+    try {
+      const locatorHasAddressableVault = (locator: ActiveVaultSlot | null): boolean => Boolean(
+        locator && (locator.slot !== null || locator.slots.length > 0),
+      );
+      let marker = await this.readLogoutClosureMarker();
+      // Marker-only recovery is the legacy reverse half of the two-store
+      // boundary.  Re-read the native fence only after the explicit retry has
+      // acquired the process ticket, and require an exact null result before
+      // resetting the marker's old nonce.  Startup discovery never mutates the
+      // marker and a concurrent native writer remains a hard fail-closed
+      // conflict.
+      if (!receipt && marker) {
+        const nativeProbe = await this.readLogoutIntentFence();
+        if (nativeProbe.status !== 'READ' || nativeProbe.receipt !== null) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_NATIVE_PROBE_UNCONFIRMED');
+        }
+        if (marker.nativeNonce !== null) {
+          const reset = Object.freeze({ ...marker, nativeNonce: null });
+          await this.commitLogoutClosureMarker(reset, JSON.stringify(marker));
+          marker = reset;
+          this.logoutClosureMarker = marker;
+          this.logoutClosureDescriptor = logoutIntentDescriptorFromClosureMarker(marker);
+        }
+      }
+      if (!receipt) {
+        if (!await this.ensureLogoutIntentFence(this.logoutClosureDescriptor)) {
+          failClosed();
+          return;
+        }
+        receipt = this.logoutIntentReceipt;
+      }
+      if (!receipt) {
+        failClosed();
+        return;
+      }
+      if (!marker) {
+        marker = logoutClosureMarkerFromReceipt(receipt);
+        if (marker) {
+          // A native descriptor may have been committed synchronously before
+          // the SecureStore marker was armed.  If the exact active-vault
+          // locator is absent, there is no restart-addressable vault to replay:
+          // finish the markerless credential/native closure through the same
+          // fenced sparse path.  A locator read error or a non-empty locator
+          // is never treated as this safe no-vault case.
+          const locatorOutcome = await this.boundedLogoutOperation(loadActiveVaultSlot(this.secrets));
+          if (!locatorOutcome.settled) throw new Error('MOBILE_LOGOUT_CLOSURE_LOCATOR_UNAVAILABLE');
+          if (!locatorHasAddressableVault(locatorOutcome.value)) {
+            this.logoutClosureMarker = null;
+            this.logoutClosureMarkerRequired = false;
+            await this.completeSparseLogout({
+              api: null,
+              bootstrap: null,
+              queryScopeCleaner: () => undefined,
+              serverLogoutTask: null,
+              serverLogoutFlight: null,
+              session: null,
+              signer: null,
+              vault: null,
+            });
+            return;
+          }
+          this.logoutClosureMarker = marker;
+          await this.commitLogoutClosureMarker(marker);
+        } else {
+          // A descriptorless receipt is the legacy authority-persistence
+          // fallback. It carries no vault scope and therefore cannot create a
+          // scoped marker-replay obligation. Once the marker read itself has
+          // an exact null result, finish through the fenced sparse path even
+          // when an old locator alias remains: ensureLogoutDurableFence will
+          // write the offline deny and remove the refresh credential without
+          // opening that unbound vault. A descriptor-bound receipt follows
+          // the branch above and still requires exact scope replay.
+          this.logoutClosureMarker = null;
+          this.logoutClosureMarkerRequired = false;
+          await this.completeSparseLogout({
+            api: null,
+            bootstrap: null,
+            queryScopeCleaner: () => undefined,
+            serverLogoutTask: null,
+            serverLogoutFlight: null,
+            session: null,
+            signer: null,
+            vault: null,
+          });
+          return;
+        }
+      }
+      this.logoutClosureMarker = marker;
+      // A transient native-read failure can leave a legacy marker on disk,
+      // followed by a fresh descriptorless probe receipt on retry.  Never
+      // bind that new nonce directly to the old marker: first confirm and
+      // clear the probe, reset the marker's nonce through its exact CAS, then
+      // reserve a new scope-bound native descriptor and bind it back. A
+      // descriptor-bound receipt with a mismatching marker remains a hard
+      // conflict and is never rewritten.
+      if (receipt.purpose !== 'LOGOUT_CLOSURE'
+        && marker.nativeNonce !== null
+        && marker.nativeNonce !== receipt.nonce) {
+        if (!await this.ensureLogoutIntentFenceReadback()
+          || !await this.clearLogoutIntentFence()) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_PROBE_UNCONFIRMED');
+        }
+        const reset = Object.freeze({ ...marker, nativeNonce: null });
+        await this.commitLogoutClosureMarker(reset, JSON.stringify(marker));
+        marker = reset;
+        this.logoutClosureMarker = marker;
+        const descriptor = logoutIntentDescriptorFromClosureMarker(marker);
+        this.logoutClosureDescriptor = descriptor;
+        if (!await this.ensureLogoutIntentFence(descriptor)
+          || !await this.ensureLogoutIntentFenceReadback()) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_DESCRIPTOR_UNCONFIRMED');
+        }
+        receipt = this.logoutIntentReceipt;
+        if (!receipt) throw new Error('MOBILE_LOGOUT_CLOSURE_RECEIPT_MISSING');
+      }
+      if (marker.nativeNonce === null) {
+        await this.bindLogoutClosureMarker(receipt);
+        marker = this.logoutClosureMarker ?? marker;
+      }
+      if (marker.nativeNonce !== receipt.nonce
+        || (receipt.purpose === 'LOGOUT_CLOSURE'
+          && (!receipt.closureId || marker.closureId !== receipt.closureId
+            || marker.vaultSlot !== receipt.vaultSlot
+            || marker.companyId !== receipt.companyId
+            || marker.principalId !== receipt.principalId))) {
+        throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_SCOPE_MISMATCH');
+      }
+      if (!this.isLogoutPendingAuthorityMutationCurrent()) {
+        throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+      }
+      if (marker.completedStages !== LOGOUT_CLOSURE_REQUIRED_STAGES) {
+        const locatorOutcome = await this.boundedLogoutOperation(loadActiveVaultSlot(this.secrets));
+        if (!locatorOutcome.settled
+          || !locatorOutcome.value
+          || !locatorOutcome.value.slots.includes(marker.vaultSlot)) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_SCOPE_MISMATCH');
+        }
+        const openFlight = Promise.resolve().then(() => this.dependencies.openVault({
+          slot: marker.vaultSlot,
+          expectedScope: {
+            companyId: marker.companyId,
+            principalId: marker.principalId,
+          },
+          secretStore: this.secrets,
+          vaultOpeningAuthority: this.vaultOpeningAuthority,
+        }));
+        const vaultOutcome = await this.boundedLogoutOperation(openFlight);
+        if (!vaultOutcome.settled) {
+          this.trackPendingDeletionRecoveryFlight(openFlight);
+          failClosed();
+          return;
+        }
+        recoveryVault = vaultOutcome.value;
+        if (recoveryVault.vaultId !== marker.vaultSlot
+          || recoveryVault.scope.companyId !== marker.companyId
+          || recoveryVault.scope.principalId !== marker.principalId) {
+          await this.retainDeletionRecoveryVault(recoveryVault);
+          recoveryVault = null;
+          throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_SCOPE_MISMATCH');
+        }
+      }
+      if (!this.logoutFenced || this.logoutIntentReceipt?.nonce !== receipt.nonce) {
+        if (recoveryVault) {
+          await this.retainDeletionRecoveryVault(recoveryVault);
+          recoveryVault = null;
+        }
+        throw new Error('MOBILE_LOGOUT_MUTATION_OWNER_CONFLICT');
+      }
+      this.logoutClosureMarker = marker;
+      await this.completeSparseLogout({
+        api: null,
+        bootstrap: null,
+        queryScopeCleaner: () => undefined,
+        serverLogoutTask: null,
+        serverLogoutFlight: null,
+        session: null,
+        signer: null,
+        vault: recoveryVault,
+        forceVaultClose: recoveryVault !== null,
+      });
+    } catch {
+      if (recoveryVault) await this.retainDeletionRecoveryVault(recoveryVault);
+      failClosed();
+    }
   }
 
   private async clearLogoutIntentFence(): Promise<boolean> {
@@ -6251,6 +6926,33 @@ export class ProductionMobileRuntime {
       || operation.cleanupClaim.runtimeOwner !== this.pendingAuthoritativeAuthorityProcessOwner) {
       return false;
     }
+    const applyCleared = (): boolean => {
+      if (generation !== this.runtimeGeneration || !this.logoutFenced
+        || generation !== this.logoutProcessFenceGeneration) return false;
+      this.logoutIntentClearedState = Object.freeze({ generation, nonce: receipt.nonce });
+      this.logoutIntentReceipt = null;
+      this.logoutIntentGeneration = null;
+      if (operation.receipt && logoutIntentReceiptEquals(operation.receipt, receipt)) {
+        // A retained logout operation may need a fresh native reservation on a
+        // later cleanup retry (for example after a private deletion pointer
+        // clear failure). Do not leave the completed receipt attached and make
+        // that exact retry look like a conflicting foreign operation.
+        operation.receipt = null;
+      }
+      return true;
+    };
+    const reconcileClear = async (): Promise<boolean> => {
+      const readback = await this.readLogoutIntentFence();
+      if (readback.status !== 'READ') return false;
+      if (readback.receipt === null) return applyCleared();
+      // The exact receipt is still present: the clear is retry-owned. Any
+      // different receipt is a foreign native owner and remains fail-closed;
+      // neither case may clear the in-memory fence.
+      if (!logoutIntentReceiptEquals(readback.receipt, receipt)) {
+        this.logoutIntentFailureGeneration = generation;
+      }
+      return false;
+    };
     let attempt = this.logoutIntentClearAttempt;
     if (attempt && (attempt.generation !== generation || attempt.nonce !== receipt.nonce)) return false;
     if (!attempt) {
@@ -6264,24 +6966,19 @@ export class ProductionMobileRuntime {
       this.logoutIntentClearAttempt = attempt;
     }
     const outcome = await this.boundedLogoutOperation(attempt.flight);
-    if (!outcome.settled) return false;
+    if (!outcome.settled) {
+      // A timed-out native clear may still commit after its Promise was
+      // abandoned. Read the durable receipt once, but retain the in-flight
+      // attempt while it is unresolved so a retry cannot issue a duplicate
+      // clear. A confirmed null readback is enough to retire the fence.
+      return await reconcileClear();
+    }
     if (!outcome.value) {
       if (this.logoutIntentClearAttempt === attempt) this.logoutIntentClearAttempt = null;
-      return false;
+      return await reconcileClear();
     }
-    if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
     if (this.logoutIntentClearAttempt === attempt) this.logoutIntentClearAttempt = null;
-    this.logoutIntentClearedState = Object.freeze({ generation, nonce: receipt.nonce });
-    this.logoutIntentReceipt = null;
-    this.logoutIntentGeneration = null;
-    if (operation.receipt && logoutIntentReceiptEquals(operation.receipt, receipt)) {
-      // A retained logout operation may need a fresh native reservation on a
-      // later cleanup retry (for example after a private deletion pointer
-      // clear failure). Do not leave the completed receipt attached and make
-      // that exact retry look like a conflicting foreign operation.
-      operation.receipt = null;
-    }
-    return true;
+    return applyCleared();
   }
 
   private async publishLogoutRecovery(
@@ -6297,13 +6994,16 @@ export class ProductionMobileRuntime {
   }
 
   private publishLogoutDurableFenceRecovery(): void {
+    const preservePlaintextFailure = this.snapshot.errorCode === 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED';
     this.publish({
       ...INITIAL_SNAPSHOT,
       phase: 'SIGNING_OUT',
       online: this.snapshot.online,
       writeAuthority: 'FROZEN',
       logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], false),
-      errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      errorCode: preservePlaintextFailure
+        ? 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED'
+        : 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
     });
   }
 
@@ -7075,17 +7775,114 @@ export class ProductionMobileRuntime {
     if (!isStartLifecycleCurrent()) return;
     if (pendingLogout.status === 'FAILED') {
       // An unreadable, corrupt, or timed-out native fence is ambiguous. Do not
-      // inspect SecureStore until retry owns a canonical durable intent.
-      this.enterColdStartLogoutRecovery(null);
+      // inspect SecureStore until retry owns a canonical durable intent. The
+      // retry deliberately reads the marker only after native begin and the
+      // process mutation ticket have been re-established.
+      this.enterColdStartLogoutRecovery(
+        null,
+        null,
+        false,
+        true,
+        'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+        true,
+        null,
+        true,
+      );
       if (plaintextCleanupFailed) this.publish({ errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
       return;
     }
-    if (pendingLogout.receipt) {
-      // Native logout authority must remain the first and only startup read.
-      // Exact deletion closure resolution is deferred until explicit recovery
-      // has re-established the durable SecureStore barriers.
-      this.enterColdStartLogoutRecovery(pendingLogout.receipt, null, false, true);
-      if (plaintextCleanupFailed) this.publish({ errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+    const pendingReceipt = pendingLogout.receipt;
+    if (pendingReceipt && !plaintextCleanupFailed) {
+      // A committed native receipt is already the durable startup signal.
+      // Defer SecureStore marker inspection until the explicit recovery owns
+      // the process ticket; this keeps startup read-only and closes the
+      // receipt/marker split-brain window.
+      const receiptClosureMarker = logoutClosureMarkerFromReceipt(pendingReceipt);
+      this.enterColdStartLogoutRecovery(
+        pendingReceipt,
+        null,
+        false,
+        true,
+        'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+        true,
+        receiptClosureMarker,
+        true,
+      );
+      return;
+    }
+    if (plaintextCleanupFailed) {
+      // A native receipt is retained even when the plaintext sweep failed;
+      // marker reads are deferred until the explicit recovery retry so this
+      // startup path never performs credential writes before its fence.
+      const receiptClosureMarker = pendingReceipt
+        ? logoutClosureMarkerFromReceipt(pendingReceipt)
+        : null;
+      if (pendingReceipt) {
+        this.enterColdStartLogoutRecovery(
+          pendingReceipt,
+          null,
+          false,
+          true,
+          'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+          true,
+          receiptClosureMarker,
+          true,
+        );
+        this.publish({ errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED' });
+      } else {
+        this.publish({
+          phase: 'SIGNED_OUT',
+          writeAuthority: 'FROZEN',
+          errorCode: 'EVIDENCE_PLAINTEXT_CLEANUP_FAILED',
+        });
+      }
+      return;
+    }
+    let startupClosureMarker: DurableLogoutClosureMarker | null = null;
+    try {
+      const markerOutcome = await this.boundedLogoutOperation(this.readLogoutClosureMarker());
+      if (!markerOutcome.settled) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_READ_TIMEOUT');
+      startupClosureMarker = markerOutcome.value;
+    } catch {
+      // A malformed or unreadable closure marker is itself a durable logout
+      // signal. Keep any native receipt that was read first: a descriptor-bound
+      // receipt is enough to reconstruct the marker on the retry path, while a
+      // descriptorless receipt remains the legacy authority-persistence
+      // fallback. Never drop the receipt and accidentally resume sign-in.
+      const receiptClosureMarker = pendingReceipt
+        ? logoutClosureMarkerFromReceipt(pendingReceipt)
+        : null;
+      this.enterColdStartLogoutRecovery(
+        pendingReceipt,
+        null,
+        false,
+        true,
+        'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+        true,
+        receiptClosureMarker,
+        true,
+      );
+      return;
+    }
+    if (!isStartLifecycleCurrent()) return;
+    if (startupClosureMarker) {
+      // A marker without a native receipt is the reverse half of the durable
+      // two-store boundary (for example, a process death after native clear
+      // but before SecureStore marker removal). Startup discovery is strictly
+      // read-only: defer the old-nonce reset and descriptor-bound native
+      // rebinding until an explicit recovery retry owns the process ticket
+      // and performs a fresh native-null readback.
+      this.enterColdStartLogoutRecovery(
+        null,
+        null,
+        false,
+        false,
+        'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+        true,
+        startupClosureMarker,
+        false,
+        false,
+      );
       return;
     }
     if (plaintextCleanupFailed) {
@@ -14330,6 +15127,30 @@ export class ProductionMobileRuntime {
   }
 
   /**
+   * Build the scope-bound native descriptor before the synchronous logout
+   * fence.  The native no-backup receipt persists this descriptor atomically
+   * with its nonce, so a process death before SecureStore marker commit can
+   * reconstruct the exact closure instead of treating a receipt as opaque.
+   */
+  private prepareLogoutClosureDescriptor(): void {
+    if (this.logoutClosureDescriptor) return;
+    const fencedAuthority = this.logoutFencedAuthority;
+    const vault = this.vault ?? fencedAuthority?.vault ?? null;
+    if (!vault) return;
+    const closureId = this.randomId();
+    if (typeof closureId !== 'string' || closureId.length < 1 || closureId.length > 256) {
+      throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_INVALID');
+    }
+    this.logoutClosureDescriptor = Object.freeze({
+      purpose: 'LOGOUT_CLOSURE' as const,
+      closureId,
+      vaultSlot: vault.vaultId,
+      companyId: vault.scope.companyId,
+      principalId: vault.scope.principalId,
+    });
+  }
+
+  /**
    * Establish the process-scope logout poison and its exact writer ticket as
    * one idempotent synchronous boundary.  The first caller owns the runtime
    * generation associated with the poison; recovery callers may only retry
@@ -14340,6 +15161,7 @@ export class ProductionMobileRuntime {
   private reserveLogoutProcessFence(
     recoveryReceipt: LogoutIntentReceipt | null = null,
     allowDelegateTransfer = false,
+    startNativeIntent = true,
   ): boolean {
     const firstFence = !this.logoutFenced;
     if (!this.logoutFenced) this.logoutFenced = true;
@@ -14397,8 +15219,8 @@ export class ProductionMobileRuntime {
       }
       // The native begin remains synchronous at the public fence boundary, but
       // the shared operation now exists so its receipt can be bound exactly.
-      if (!this.logoutIntentReceipt && !this.logoutIntentAttempt) {
-        void this.ensureLogoutIntentFence();
+      if (startNativeIntent && !this.logoutIntentReceipt && !this.logoutIntentAttempt) {
+        void this.ensureLogoutIntentFence(this.logoutClosureDescriptor);
       }
       mutationReady = tokenReady && this.tryBeginLogoutPendingAuthorityMutation();
       if (mutationReady && recoveryReceipt) {
@@ -14459,6 +15281,8 @@ export class ProductionMobileRuntime {
       this.logoutIntentReadAttempt = null;
       this.logoutIntentClearAttempt = null;
       this.logoutIntentClearedState = null;
+      this.logoutClosureMarker = null;
+      this.logoutClosureMarkerRequired = false;
       this.logoutCapturedPendingAuthorityProcessOwner = null;
       this.logoutCapturedPendingAuthorityProcessOwnerFenced = false;
       this.logoutOperation = null;
@@ -14653,6 +15477,8 @@ export class ProductionMobileRuntime {
       && typeof sessionAtLogout.currentAccessToken === 'function'
       ? sessionAtLogout.currentAccessToken()
       : null;
+    this.logoutClosureDescriptor = null;
+    this.prepareLogoutClosureDescriptor();
     this.beginLogoutFence();
     const flight = this.executeLogout(undefined, accessTokenAtIntent).finally(() => {
       if (this.logoutFlight === flight) this.logoutFlight = null;
@@ -14685,6 +15511,8 @@ export class ProductionMobileRuntime {
         throw error;
       }
     };
+    this.logoutClosureDescriptor = null;
+    this.prepareLogoutClosureDescriptor();
     this.beginLogoutFence();
     const flight = this.executeLogout(revokeCurrent).finally(() => {
       if (this.logoutFlight === flight) this.logoutFlight = null;
@@ -14715,9 +15543,11 @@ export class ProductionMobileRuntime {
   ): Promise<void> {
     // Reserve the native durable intent in this entrypoint's synchronous
     // call stack, before waiting for a foreign process writer or any other
-    // logout barrier. The promise is reused below after the local mutation
-    // ticket is acquired.
-    const intentAttempt = this.ensureLogoutIntentFence();
+    // logout barrier. When this is a vault-backed logout, the native receipt
+    // also carries the scope-bound descriptor created by beginLogoutFence;
+    // that receipt is the recovery witness if SecureStore marker commit is
+    // interrupted by process death.
+    const intentAttempt = this.ensureLogoutIntentFence(this.logoutClosureDescriptor);
     const fencedAuthority = this.logoutFencedAuthority;
     const apiAtIntent = this.api ?? fencedAuthority?.api ?? null;
     const sessionAtIntent = this.session ?? fencedAuthority?.session ?? null;
@@ -14792,6 +15622,33 @@ export class ProductionMobileRuntime {
       this.publishLogoutDurableFenceRecovery();
       return;
     }
+    if (vaultAtIntent) {
+      try {
+        if (!await this.shouldArmLogoutClosureMarker(vaultAtIntent)) {
+          this.logoutClosureMarker = null;
+          this.logoutClosureMarkerRequired = false;
+        } else {
+          await this.armLogoutClosureMarker(
+            vaultAtIntent,
+            this.logoutIntentReceipt?.nonce ?? null,
+            this.logoutClosureDescriptor?.closureId,
+          );
+        }
+      } catch {
+        this.pendingDurableLogoutContinuation = () => this.executeLogout(
+          serverRevocation,
+          accessTokenAtIntent,
+        );
+        this.publishLogoutDurableFenceRecovery();
+        return;
+      }
+    } else {
+      this.logoutClosureMarker = null;
+      this.logoutClosureMarkerRequired = false;
+    }
+    // Start the caller-owned server operation as soon as the native intent is
+    // confirmed and the SecureStore descriptor has an exact readback. The
+    // server response is safe to retry and does not reopen local authority.
     const serverLogoutTask = serverLogoutTaskAtIntent;
     let serverLogoutFlight: Promise<unknown> | null = null;
     if (serverLogoutTask) {
@@ -14802,6 +15659,23 @@ export class ProductionMobileRuntime {
     // A rejected immediate revocation remains observable by the coordinator,
     // while this handler prevents an unhandled rejection during quiescence.
     void serverLogoutFlight?.catch(() => undefined);
+
+    if (this.logoutClosureMarkerRequired) {
+      try {
+        if (!this.logoutIntentReceipt) throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_RECEIPT_MISSING');
+        await this.bindLogoutClosureMarker(this.logoutIntentReceipt);
+      } catch {
+        this.pendingDurableLogoutContinuation = () => this.executeLogout(
+          serverRevocation,
+          accessTokenAtIntent,
+        );
+        this.publishLogoutDurableFenceRecovery();
+        return;
+      }
+    } else {
+      this.logoutClosureMarker = null;
+      this.logoutClosureMarkerRequired = false;
+    }
     const onlineAtClosure = this.snapshot.online;
     this.unbindAuthoritySession();
     this.session = null;
@@ -14909,9 +15783,19 @@ export class ProductionMobileRuntime {
         initialServerLogoutFlight = null;
         return initialFlight ?? input.serverLogoutTask(signal);
       },
+      freezePendingOperations: async (isGenerationCurrent) => {
+        await freezePendingOperationsForLogout({
+          database: input.vault.database,
+          companyId: scope.companyId,
+          principalId: scope.principalId,
+          isGenerationCurrent,
+        });
+        await this.confirmLogoutDatabasePreservation(input.vault, 'PENDING_QUEUE');
+      },
       lockVault: async (fence) => {
         await this.closeVaultSession(input.vault);
         if (this.pendingVaultLock === input.vault) this.pendingVaultLock = null;
+        await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_VAULT);
         fence.commitIfCurrent(() => undefined);
       },
       clearQueryScope: async (fence) => {
@@ -14919,16 +15803,27 @@ export class ProductionMobileRuntime {
         fence.commitIfCurrent(() => undefined);
       },
       evidenceLifecycle: {
-        prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
-          database: input.vault.database,
-          keys: this.evidenceKeys,
-          scope,
-          reason: 'LOGOUT',
-          isGenerationCurrent,
-        }),
+        prepareForCredentialPurge: async (_reason, isGenerationCurrent) => {
+          const evidence = await prepareEvidenceCredentialPurge({
+            database: input.vault.database,
+            keys: this.evidenceKeys,
+            scope,
+            reason: 'LOGOUT',
+            isGenerationCurrent,
+          });
+          await this.confirmLogoutDatabasePreservation(input.vault, 'EVIDENCE');
+          return evidence;
+        },
       },
     });
-    await this.applyLogoutResult(await coordinator.logout());
+    const result = await coordinator.logout();
+    if (result.steps.pendingQueue.status === 'COMPLETED') {
+      await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_PENDING_QUEUE);
+    }
+    if (result.steps.evidence.status === 'COMPLETED') {
+      await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_EVIDENCE);
+    }
+    await this.applyLogoutResult(result);
   }
 
   private async completeSparseLogout(input: {
@@ -14940,7 +15835,12 @@ export class ProductionMobileRuntime {
     session: MemoryAccessSession | null;
     signer: DeviceSigningKey | null;
     vault: PrincipalVaultSession | null;
+    forceVaultClose?: boolean;
   }): Promise<void> {
+    const closureStagePending = (stage: number): boolean => {
+      const marker = this.logoutClosureMarker;
+      return marker === null || (marker.completedStages & stage) !== stage;
+    };
     if (this.sparseLogoutSteps.size === 0) {
       if (input.vault) {
         const scope = input.vault.scope;
@@ -14952,41 +15852,50 @@ export class ProductionMobileRuntime {
         };
         this.sparsePreservationRequired = true;
         this.sparsePendingPreserved = false;
-        this.sparseLogoutSteps.set('PENDING_QUEUE', () => {
-          assertScopeCoherent();
-          return freezePendingOperationsForLogout({
-            database: input.vault!.database,
-            companyId: scope.companyId,
-            principalId: scope.principalId,
-            isGenerationCurrent: () => this.logoutFenced,
+        if (closureStagePending(LOGOUT_CLOSURE_STAGE_PENDING_QUEUE)) {
+          this.sparseLogoutSteps.set('PENDING_QUEUE', async () => {
+            assertScopeCoherent();
+            await freezePendingOperationsForLogout({
+              database: input.vault!.database,
+              companyId: scope.companyId,
+              principalId: scope.principalId,
+              isGenerationCurrent: () => this.logoutFenced,
+            });
+            await this.confirmLogoutDatabasePreservation(input.vault!, 'PENDING_QUEUE');
+            await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_PENDING_QUEUE);
           });
-        });
-        this.sparseLogoutSteps.set('EVIDENCE', async () => {
-          assertScopeCoherent();
-          const result = await prepareEvidenceCredentialPurge({
-            database: input.vault!.database,
-            keys: this.evidenceKeys,
-            scope,
-            reason: 'LOGOUT',
-            isGenerationCurrent: () => this.logoutFenced,
+        }
+        if (closureStagePending(LOGOUT_CLOSURE_STAGE_EVIDENCE)) {
+          this.sparseLogoutSteps.set('EVIDENCE', async () => {
+            assertScopeCoherent();
+            const result = await prepareEvidenceCredentialPurge({
+              database: input.vault!.database,
+              keys: this.evidenceKeys,
+              scope,
+              reason: 'LOGOUT',
+              isGenerationCurrent: () => this.logoutFenced,
+            });
+            if (!result.pendingPreserved) throw new Error('EVIDENCE_PENDING_NOT_PRESERVED');
+            await this.confirmLogoutDatabasePreservation(input.vault!, 'EVIDENCE');
+            await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_EVIDENCE);
           });
-          if (!result.pendingPreserved) throw new Error('EVIDENCE_PENDING_NOT_PRESERVED');
-        });
+        }
       }
-    this.sparseLogoutSteps.set('SESSION_SECRET', () => {
-      if (input.session && typeof input.session.logout === 'function') {
-        return input.session.logout();
-      }
-      return this.removeRefreshCredentialThroughFence(
-        this.logoutCredentialFence ?? this.credentialPublicationCoordinator.fence(),
-      ).then(() => undefined);
-    });
+      this.sparseLogoutSteps.set('SESSION_SECRET', () => {
+        if (input.session && typeof input.session.logout === 'function') {
+          return input.session.logout();
+        }
+        return this.removeRefreshCredentialThroughFence(
+          this.logoutCredentialFence ?? this.credentialPublicationCoordinator.fence(),
+        ).then(() => undefined);
+      });
       if (input.signer) this.sparseLogoutSteps.set('SIGNING_KEY', async () => input.signer!.destroy());
       this.sparseLogoutSteps.set('QUERY_SCOPE', () => Promise.resolve(input.queryScopeCleaner()));
-      if (input.vault) {
+      if (input.vault && (input.forceVaultClose || closureStagePending(LOGOUT_CLOSURE_STAGE_VAULT))) {
         this.sparseLogoutSteps.set('VAULT', async () => {
           await this.closeVaultSession(input.vault!);
           if (this.pendingVaultLock === input.vault) this.pendingVaultLock = null;
+          await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_VAULT);
         });
       }
       if (input.serverLogoutTask) {
@@ -15119,6 +16028,26 @@ export class ProductionMobileRuntime {
       this.publishLogoutDurableFenceRecovery();
       return;
     }
+    // A coordinator retry can return a completed receipt without re-entering
+    // completeScopedLogout (for example, after a process-local recovery
+    // handle was retained).  Its step receipts are already backed by the
+    // coordinator's guarded tasks; advance the restart marker before any
+    // terminal decision so the same proof is retained across this hand-off.
+    try {
+      if (result.steps.pendingQueue.status === 'COMPLETED') {
+        await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_PENDING_QUEUE);
+      }
+      if (result.steps.evidence.status === 'COMPLETED') {
+        await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_EVIDENCE);
+      }
+      if (result.steps.vault.status === 'COMPLETED') {
+        await this.markLogoutClosureStageCompleted(LOGOUT_CLOSURE_STAGE_VAULT);
+      }
+    } catch {
+      this.pendingDurableLogoutContinuation = () => this.applyLogoutResult(result);
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
     this.pendingDurableLogoutContinuation = null;
     if (!result.localClosed) {
       await this.publishLogoutRecovery({
@@ -15206,6 +16135,23 @@ export class ProductionMobileRuntime {
         return;
       }
     }
+    if (this.logoutClosureMarkerRequired) {
+      try {
+        const marker = this.logoutClosureMarker;
+        if (!marker || marker.completedStages !== LOGOUT_CLOSURE_REQUIRED_STAGES) {
+          throw new Error('MOBILE_LOGOUT_CLOSURE_MARKER_INCOMPLETE');
+        }
+        // Each preservation bit is written only after the corresponding
+        // transaction has an exact principal-scoped readback.  The vault is
+        // already closed by this point, so reopening its native handle here
+        // would create a new lifecycle race rather than strengthen the proof.
+        await this.confirmLogoutClosureMarker();
+      } catch {
+        this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+        this.publishLogoutDurableFenceRecovery();
+        return;
+      }
+    }
     try {
       await this.clearPendingAuthoritativeAuthorityMarkerForLogout();
     } catch {
@@ -15222,6 +16168,15 @@ export class ProductionMobileRuntime {
         // The process fence remains held until the pointer is confirmed on a
         // later retry, so no new authority can enter the half-closed graph.
         deletionClosureClearPending = true;
+      }
+    }
+    if (this.logoutClosureMarkerRequired) {
+      try {
+        await this.clearLogoutClosureMarker();
+      } catch {
+        this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+        this.publishLogoutDurableFenceRecovery();
+        return;
       }
     }
     const intentFenceCleared = !this.logoutIntentReceipt
@@ -15288,6 +16243,7 @@ export class ProductionMobileRuntime {
     this.logoutFenced = false;
     this.terminalSecurityTransitionInProgress = false;
     this.logoutIntentClearedState = null;
+    this.logoutClosureDescriptor = null;
     this.logoutFencedAuthority = null;
     this.deletionClosureMarker = null;
     this.deletionClosureRecoveryBlocked = false;
@@ -15419,10 +16375,19 @@ export class ProductionMobileRuntime {
       && this.snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED';
     if (!durableFenceRetry && this.snapshot.phase !== 'LOGOUT_RECOVERY_REQUIRED'
       && this.snapshot.phase !== 'SERVER_REVOKE_UNCONFIRMED') return;
-    // Recovery is itself a public logout attempt. Start (or reuse) the
-    // process-native durable intent before any recovery await so a foreign
-    // writer cannot settle into a late publication window.
-    const intentAttempt = this.ensureLogoutIntentFence();
+    // Recovery is itself a public logout attempt.  Most paths start (or
+    // reuse) the process-native durable intent before any recovery await so a
+    // foreign writer cannot settle into a late publication window.  A
+    // marker-only cold-start recovery is the one legacy exception: startup
+    // deliberately deferred native begin, and the continuation must first
+    // re-read native null and reset the marker under the already-held process
+    // ticket before creating a descriptor-bound receipt.
+    const markerOnlyClosureRecovery = this.logoutClosureMarkerRequired
+      && this.logoutClosureMarker !== null
+      && this.logoutIntentReceipt === null;
+    const intentAttempt = markerOnlyClosureRecovery
+      ? Promise.resolve(true)
+      : this.ensureLogoutIntentFence();
     const recoveryPresentation = this.snapshot.logout;
     this.publish({
       phase: 'SIGNING_OUT',
@@ -15650,6 +16615,8 @@ export class ProductionMobileRuntime {
       if (this.pendingVaultLock === vault) this.pendingVaultLock = null;
       const marker = armOutcome.value;
       this.vault = vault;
+      this.logoutClosureDescriptor = null;
+      this.prepareLogoutClosureDescriptor();
       this.beginLogoutFence(marker);
       await this.executeLogout(async () => Object.freeze({ deletionAccepted: true }));
       return result;

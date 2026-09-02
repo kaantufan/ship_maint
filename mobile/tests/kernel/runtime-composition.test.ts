@@ -212,18 +212,26 @@ describe('public process-scope authority transition races', () => {
     const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
     const state = initialSecretState(signingKeyName, signingMarkerName);
     const processScope = {};
-    let pendingIntent: { version: 1; nonce: string } | null = null;
+    let pendingIntent: RuntimeTestLogoutIntent | null = null;
     let releaseLogoutIntentBegin!: () => void;
     let markLogoutIntentBegin!: () => void;
     const logoutIntentBeginGate = new Promise<void>((resolve) => { releaseLogoutIntentBegin = resolve; });
     const logoutIntentBeginStarted = new Promise<void>((resolve) => { markLogoutIntentBegin = resolve; });
     const intentReceipt = { version: 1 as const, nonce: '20000000-0000-4000-8000-000000000201' };
     const logoutIntentFence: RuntimeTestLogoutIntentFence = {
-      begin: jest.fn(async () => {
+      begin: jest.fn(async (descriptor?: RuntimeTestLogoutIntentDescriptor) => {
         markLogoutIntentBegin();
         await logoutIntentBeginGate;
-        pendingIntent = intentReceipt;
-        return intentReceipt;
+        if (pendingIntent && descriptor
+          && (pendingIntent.purpose !== descriptor.purpose
+            || pendingIntent.closureId !== descriptor.closureId
+            || pendingIntent.vaultSlot !== descriptor.vaultSlot
+            || pendingIntent.companyId !== descriptor.companyId
+            || pendingIntent.principalId !== descriptor.principalId)) {
+          throw new Error('TEST_LOGOUT_INTENT_DESCRIPTOR_MISMATCH');
+        }
+        pendingIntent ??= { ...intentReceipt, ...(descriptor ?? {}) };
+        return pendingIntent;
       }),
       read: jest.fn(async () => pendingIntent),
       clear: jest.fn(async (receipt) => {
@@ -992,10 +1000,28 @@ type RuntimeTestSecretStore = {
   remove(key: string): Promise<void>;
 };
 
+type RuntimeTestLogoutIntentDescriptor = {
+  purpose: 'LOGOUT_CLOSURE';
+  closureId: string;
+  vaultSlot: string;
+  companyId: string;
+  principalId: string;
+};
+
+type RuntimeTestLogoutIntent = {
+  version: 1;
+  nonce: string;
+  purpose?: 'LOGOUT_CLOSURE';
+  closureId?: string;
+  vaultSlot?: string;
+  companyId?: string;
+  principalId?: string;
+};
+
 type RuntimeTestLogoutIntentFence = {
-  begin(): Promise<{ version: 1; nonce: string }>;
-  read(): Promise<{ version: 1; nonce: string } | null>;
-  clear(receipt: { version: 1; nonce: string }): Promise<void>;
+  begin(descriptor?: RuntimeTestLogoutIntentDescriptor): Promise<RuntimeTestLogoutIntent>;
+  read(): Promise<RuntimeTestLogoutIntent | null>;
+  clear(receipt: RuntimeTestLogoutIntent): Promise<void>;
 };
 
 function logoutIntentFenceFixture(): RuntimeTestLogoutIntentFence & {
@@ -1003,13 +1029,25 @@ function logoutIntentFenceFixture(): RuntimeTestLogoutIntentFence & {
   read: jest.Mock;
   clear: jest.Mock;
 } {
-  let pending: { version: 1; nonce: string } | null = null;
-  const begin = jest.fn(async () => {
-    pending ??= { version: 1 as const, nonce: '20000000-0000-4000-8000-000000000002' };
+  let pending: RuntimeTestLogoutIntent | null = null;
+  const begin = jest.fn(async (descriptor?: RuntimeTestLogoutIntentDescriptor) => {
+    if (pending && descriptor) {
+      const matches = pending.purpose === descriptor.purpose
+        && pending.closureId === descriptor.closureId
+        && pending.vaultSlot === descriptor.vaultSlot
+        && pending.companyId === descriptor.companyId
+        && pending.principalId === descriptor.principalId;
+      if (!matches) throw new Error('LOGOUT_INTENT_DESCRIPTOR_MISMATCH');
+    }
+    pending ??= {
+      version: 1 as const,
+      nonce: '20000000-0000-4000-8000-000000000002',
+      ...(descriptor ?? {}),
+    };
     return pending;
   });
   const read = jest.fn(async () => pending);
-  const clear = jest.fn(async (receipt: { version: 1; nonce: string }) => {
+  const clear = jest.fn(async (receipt: RuntimeTestLogoutIntent) => {
     if (!pending || pending.nonce !== receipt.nonce) throw new Error('LOGOUT_INTENT_NONCE_MISMATCH');
     pending = null;
   });
@@ -11213,9 +11251,9 @@ describe('production mobile runtime cold start', () => {
     const beginGate = new Promise<void>((resolve) => { releaseBegin = resolve; });
     const nativeFence = logoutIntentFenceFixture();
     const committedBegin = nativeFence.begin.getMockImplementation()!;
-    nativeFence.begin.mockImplementationOnce(async () => {
+    nativeFence.begin.mockImplementationOnce(async (descriptor?: RuntimeTestLogoutIntentDescriptor) => {
       await beginGate;
-      return committedBegin();
+      return committedBegin(descriptor);
     });
     const refresh = jest.fn(async () => ({
       accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
@@ -11307,10 +11345,11 @@ describe('production mobile runtime cold start', () => {
       await logout;
 
       expect(nativeFence.clear).toHaveBeenCalledTimes(1);
-      expect(nativeFence.clear).toHaveBeenCalledWith({
+      expect(nativeFence.clear).toHaveBeenCalledWith(expect.objectContaining({
         version: 1,
         nonce: '20000000-0000-4000-8000-000000000002',
-      });
+        purpose: 'LOGOUT_CLOSURE',
+      }));
       expect(runtime.getSnapshot()).toMatchObject({
         phase: 'SIGNING_OUT',
         logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
@@ -11332,9 +11371,9 @@ describe('production mobile runtime cold start', () => {
     const beginGate = new Promise<void>((resolve) => { releaseBegin = resolve; });
     const nativeFence = logoutIntentFenceFixture();
     const commitBegin = nativeFence.begin.getMockImplementation()!;
-    nativeFence.begin.mockImplementationOnce(async () => {
+    nativeFence.begin.mockImplementationOnce(async (descriptor?: RuntimeTestLogoutIntentDescriptor) => {
       await beginGate;
-      return commitBegin();
+      return commitBegin(descriptor);
     });
     const runtime = new ProductionMobileRuntime({
       ...dependencies({ logoutIntentFence: nativeFence }).dependencies,
@@ -11441,7 +11480,7 @@ describe('production mobile runtime cold start', () => {
       } as never);
       await relaunched.start();
 
-      expect(credentialReads).toEqual([]);
+      expect(credentialReads.filter((key) => key === ACTIVE_REFRESH_TOKEN_KEY)).toEqual([]);
       expect(refresh).not.toHaveBeenCalled();
       expect(relaunched.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
     } finally {
@@ -11586,6 +11625,7 @@ describe('production mobile runtime cold start', () => {
     };
     database.getFirstAsync = async <T,>(sql: string) => {
       if (databaseClosed) throw new Error('DATABASE_ALREADY_LOCKED');
+      if (sql.includes("sync_state<>'FROZEN'")) return { count: 0 } as T;
       if (sql.includes('FROM evidence_metadata')) return { count: 1 } as T;
       return getFirst<T>(sql);
     };
@@ -13137,19 +13177,35 @@ describe('production mobile runtime cold start', () => {
       '20000000-0000-4000-8000-000000000202',
     ];
     let nextNativeNonce = 0;
-    let pendingNativeReceipt: { version: 1; nonce: string } | null = null;
+    let pendingNativeReceipt: RuntimeTestLogoutIntent | null = null;
     const logoutIntentFence = {
-      begin: jest.fn(async () => {
+      begin: jest.fn(async (descriptor?: RuntimeTestLogoutIntentDescriptor) => {
+        if (pendingNativeReceipt && descriptor
+          && (pendingNativeReceipt.purpose !== descriptor.purpose
+            || pendingNativeReceipt.closureId !== descriptor.closureId
+            || pendingNativeReceipt.vaultSlot !== descriptor.vaultSlot
+            || pendingNativeReceipt.companyId !== descriptor.companyId
+            || pendingNativeReceipt.principalId !== descriptor.principalId)) {
+          throw new Error('LOGOUT_INTENT_DESCRIPTOR_MISMATCH');
+        }
         pendingNativeReceipt ??= {
           version: 1 as const,
           nonce: nativeNonces[nextNativeNonce++]!,
+          ...(descriptor ?? {}),
         };
         return pendingNativeReceipt;
       }),
       read: jest.fn(async () => pendingNativeReceipt),
-      clear: jest.fn(async (receipt: { version: 1; nonce: string }) => {
+      clear: jest.fn(async (receipt: RuntimeTestLogoutIntent) => {
         if (!pendingNativeReceipt || pendingNativeReceipt.nonce !== receipt.nonce) {
           throw new Error('LOGOUT_INTENT_NONCE_MISMATCH');
+        }
+        if (receipt.purpose !== pendingNativeReceipt.purpose
+          || receipt.closureId !== pendingNativeReceipt.closureId
+          || receipt.vaultSlot !== pendingNativeReceipt.vaultSlot
+          || receipt.companyId !== pendingNativeReceipt.companyId
+          || receipt.principalId !== pendingNativeReceipt.principalId) {
+          throw new Error('LOGOUT_INTENT_DESCRIPTOR_MISMATCH');
         }
         pendingNativeReceipt = null;
       }),
@@ -13171,7 +13227,8 @@ describe('production mobile runtime cold start', () => {
       ...fixture.dependencies,
       randomId: jest.fn()
         .mockReturnValueOnce('00000000-0000-4000-8000-000000000204')
-        .mockReturnValueOnce('00000000-0000-4000-8000-000000000205'),
+        .mockReturnValueOnce('00000000-0000-4000-8000-000000000205')
+        .mockReturnValue('00000000-0000-4000-8000-000000000206'),
     });
     const armed = armScopedLogoutRuntime(runtime);
     Object.assign(runtime as unknown as Record<string, unknown>, {
@@ -13616,6 +13673,7 @@ describe('production mobile runtime cold start', () => {
     const database = new RuntimeEvidenceDatabase();
     const getFirst = database.getFirstAsync.bind(database);
     database.getFirstAsync = async <T,>(sql: string, ...params: any[]) => {
+      if (sql.includes("sync_state<>'FROZEN'")) return { count: 0 } as T;
       if (sql.includes('FROM evidence_metadata')) return { count: 1 } as T;
       return getFirst<T>(sql, ...params);
     };
@@ -13697,6 +13755,7 @@ describe('production mobile runtime cold start', () => {
     const database = new RuntimeEvidenceDatabase();
     const getFirst = database.getFirstAsync.bind(database);
     database.getFirstAsync = async <T,>(sql: string, ...params: any[]) => {
+      if (sql.includes("sync_state<>'FROZEN'")) return { count: 0 } as T;
       if (sql.includes('FROM evidence_metadata')) return { count: 1 } as T;
       return getFirst<T>(sql, ...params);
     };
@@ -13764,6 +13823,321 @@ describe('production mobile runtime cold start', () => {
       },
     });
     expect(secrets.has(deletionReceiptStoreKeys.activeClosure)).toBe(false);
+  });
+
+  it('replays read-only logout preservation from its exact closure marker before native clear', async () => {
+    const slot = '10000000-0000-4000-8000-000000000141';
+    const nonce = '20000000-0000-4000-8000-000000000002';
+    const logoutClosureKey = 'neryth.logout-closure.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-read-only-crash-cut'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      })],
+      [logoutClosureKey, JSON.stringify({
+        version: 1,
+        kind: 'LOGOUT_CLOSURE',
+        nonce,
+        vaultSlot: slot,
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        completedStages: 0,
+      })],
+    ]);
+    const nativeFence = logoutIntentFenceFixture();
+    const nativeReceipt = { version: 1 as const, nonce };
+    const events: string[] = [];
+    const pendingQueueReadback = { batchesFrozen: false, operationsQuarantined: false };
+    const evidenceReadback = { rowsFrozen: false };
+    const nativeClear = nativeFence.clear.getMockImplementation()!;
+    nativeFence.clear.mockImplementation(async (receipt) => {
+      events.push('native-clear');
+      await nativeClear(receipt);
+    });
+    await nativeFence.begin();
+
+    const refresh = jest.fn(async () => {
+      throw new Error('refresh must stay closed during logout recovery');
+    });
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => secrets.get(key) ?? null,
+      set: async (key, value) => {
+        if (key === logoutClosureKey) {
+          const marker = JSON.parse(value) as { completedStages: number };
+          events.push(`marker-${marker.completedStages}`);
+        }
+        secrets.set(key, value);
+      },
+      remove: async (key) => {
+        if (key === logoutClosureKey) events.push('marker-clear');
+        secrets.delete(key);
+      },
+    };
+    const fixture = dependencies({
+      secretStore,
+      refresh,
+      logoutIntentFence: nativeFence,
+    });
+    const database = new RuntimeEvidenceDatabase();
+    const getFirst = database.getFirstAsync.bind(database);
+    database.getFirstAsync = async <T,>(sql: string, ...params: any[]) => {
+      if (sql.includes('FROM sync_batch_runtime r')) {
+        return { count: pendingQueueReadback.batchesFrozen ? 0 : 1 } as T;
+      }
+      if (sql.includes('FROM operation_status s')) {
+        return { count: pendingQueueReadback.operationsQuarantined ? 0 : 1 } as T;
+      }
+      if (sql.includes("sync_state<>'FROZEN'")) {
+        return { count: evidenceReadback.rowsFrozen ? 0 : 1 } as T;
+      }
+      if (sql.includes('SELECT count(*) AS count FROM evidence_metadata')) return { count: 1 } as T;
+      return getFirst<T>(sql, ...params);
+    };
+    const run = database.runAsync.bind(database);
+    database.runAsync = async (sql: string, ...params: any[]) => {
+      if (sql.includes("UPDATE sync_batch_runtime SET state='FROZEN'")) {
+        expect(params.slice(-2)).toEqual([ids.companyId, ids.principalId]);
+        pendingQueueReadback.batchesFrozen = true;
+        events.push('pending-queue');
+      }
+      if (sql.includes("UPDATE operation_status SET state='QUARANTINED'")) {
+        expect(params.slice(-2)).toEqual([ids.companyId, ids.principalId]);
+        pendingQueueReadback.operationsQuarantined = true;
+        events.push('pending-queue');
+      }
+      if (sql.includes('UPDATE evidence_metadata')) {
+        expect(params.slice(-2)).toEqual([ids.companyId, ids.principalId]);
+        evidenceReadback.rowsFrozen = true;
+        events.push('evidence');
+      }
+      return run(sql, ...params);
+    };
+    const lock = jest.fn(async () => undefined);
+    const vault = {
+      database,
+      databaseName: 'neryth-read-only-crash-cut.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    } satisfies PrincipalVaultSession & { lock: jest.Mock };
+    fixture.dependencies.openVault.mockResolvedValue(vault);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh } as never,
+      createApi: () => ({ logout: jest.fn(async () => undefined) }) as never,
+      logoutIntentFence: nativeFence,
+    });
+
+    try {
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+      });
+
+      await runtime.retryLogoutRecovery();
+
+      expect(refresh).not.toHaveBeenCalled();
+      expect(fixture.dependencies.openVault).toHaveBeenCalledWith(expect.objectContaining({
+        slot,
+        expectedScope: { companyId: ids.companyId, principalId: ids.principalId },
+      }));
+      expect(pendingQueueReadback).toEqual({ batchesFrozen: true, operationsQuarantined: true });
+      expect(evidenceReadback).toEqual({ rowsFrozen: true });
+      await expect(database.getFirstAsync<{ count: number }>(
+        `SELECT count(*) AS count
+         FROM sync_batch_runtime r
+         JOIN sync_batch b ON b.batch_id=r.batch_id
+         WHERE b.company_id=? AND b.principal_id=?
+           AND r.state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
+        ids.companyId,
+        ids.principalId,
+      )).resolves.toEqual({ count: 0 });
+      await expect(database.getFirstAsync<{ count: number }>(
+        `SELECT count(*) AS count
+         FROM operation_status s
+         JOIN operation_envelope e ON e.op_id=s.op_id
+         WHERE e.company_id=? AND e.principal_id=?
+           AND s.state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
+        ids.companyId,
+        ids.principalId,
+      )).resolves.toEqual({ count: 0 });
+      await expect(database.getFirstAsync<{ count: number }>(
+        `SELECT count(*) AS count
+         FROM evidence_metadata
+         WHERE company_id=? AND principal_id=? AND tombstone=0
+           AND sync_state<>'FROZEN'`,
+        ids.companyId,
+        ids.principalId,
+      )).resolves.toEqual({ count: 0 });
+      expect(events).toEqual(expect.arrayContaining(['pending-queue', 'evidence', 'native-clear']));
+      expect(events.indexOf('marker-1')).toBeGreaterThan(events.indexOf('pending-queue'));
+      expect(events.indexOf('marker-3')).toBeGreaterThan(events.lastIndexOf('evidence'));
+      expect(events.indexOf('marker-7')).toBeGreaterThan(events.indexOf('marker-3'));
+      expect(events.indexOf('marker-clear')).toBeGreaterThan(events.indexOf('marker-7'));
+      expect(events.indexOf('native-clear')).toBeGreaterThan(events.indexOf('marker-clear'));
+      expect(nativeFence.clear).toHaveBeenCalledWith(nativeReceipt);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+      expect(secrets.has(logoutClosureKey)).toBe(false);
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+      await database.closeAsync();
+    }
+  });
+
+  it('finishes a descriptorless native receipt sparsely without opening an unbound locator vault', async () => {
+    const slot = '10000000-0000-4000-8000-000000000151';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-descriptorless-receipt'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      })],
+    ]);
+    const nativeFence = logoutIntentFenceFixture();
+    const nativeReceipt = await nativeFence.begin();
+    const refresh = jest.fn(async () => {
+      throw new Error('refresh must stay closed during descriptorless recovery');
+    });
+    const genericLogout = jest.fn(async () => undefined);
+    const fixture = dependencies({
+      secrets,
+      refresh,
+      logoutIntentFence: nativeFence,
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh } as never,
+      createApi: () => ({ logout: genericLogout }) as never,
+      logoutIntentFence: nativeFence,
+    });
+
+    try {
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+      });
+
+      await runtime.retryLogoutRecovery();
+
+      expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(genericLogout).not.toHaveBeenCalled();
+      expect(nativeFence.clear).toHaveBeenCalledWith(nativeReceipt);
+      expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+      await expect(loadActiveVaultSlot(fixture.dependencies.secretStore)).resolves.toMatchObject({
+        slot: null,
+        offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' },
+      });
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT',
+        writeAuthority: 'FROZEN',
+        principal: null,
+      });
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+    }
+  });
+
+  it('keeps marker-only startup read-only and rebinds it only after an exact native-null retry probe', async () => {
+    const slot = '10000000-0000-4000-8000-000000000161';
+    const staleNonce = '20000000-0000-4000-8000-000000000161';
+    const logoutClosureKey = 'neryth.logout-closure.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-marker-only-recovery'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      })],
+      [logoutClosureKey, JSON.stringify({
+        version: 1,
+        kind: 'LOGOUT_CLOSURE',
+        nonce: staleNonce,
+        vaultSlot: slot,
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        completedStages: 7,
+      })],
+    ]);
+    const nativeFence = logoutIntentFenceFixture();
+    const fixture = dependencies({ secrets, logoutIntentFence: nativeFence });
+    const events: string[] = [];
+    const nativeRead = nativeFence.read.getMockImplementation()!;
+    nativeFence.read.mockImplementation(async () => {
+      events.push('native-read');
+      return nativeRead();
+    });
+    const nativeBegin = nativeFence.begin.getMockImplementation()!;
+    nativeFence.begin.mockImplementation(async (descriptor) => {
+      events.push('native-begin');
+      return nativeBegin(descriptor);
+    });
+    const secretSet = fixture.dependencies.secretStore.set;
+    fixture.dependencies.secretStore.set = async (key, value, ...metadata) => {
+      if (key === logoutClosureKey) {
+        const marker = JSON.parse(value) as { nativeNonce: string | null };
+        events.push(`marker-set-${marker.nativeNonce}`);
+      }
+      return secretSet(key, value, ...metadata);
+    };
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({ logout: jest.fn(async () => undefined) }) as never,
+      logoutIntentFence: nativeFence,
+    });
+
+    try {
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        writeAuthority: 'FROZEN',
+      });
+      expect(fixture.writes).toEqual([]);
+      expect(nativeFence.begin).not.toHaveBeenCalled();
+
+      await runtime.retryLogoutRecovery();
+
+      const firstNativeRead = events.indexOf('native-read');
+      const secondNativeRead = events.indexOf('native-read', firstNativeRead + 1);
+      const markerReset = events.indexOf('marker-set-null');
+      const nativeBeginIndex = events.indexOf('native-begin');
+      const markerBind = events.findIndex((event) => event === 'marker-set-20000000-0000-4000-8000-000000000002');
+      expect(firstNativeRead).toBeGreaterThanOrEqual(0);
+      expect(secondNativeRead).toBeGreaterThan(firstNativeRead);
+      expect(secondNativeRead).toBeLessThan(markerReset);
+      expect(markerReset).toBeLessThan(nativeBeginIndex);
+      expect(nativeBeginIndex).toBeLessThan(markerBind);
+      expect(nativeFence.begin).toHaveBeenCalledWith(expect.objectContaining({
+        purpose: 'LOGOUT_CLOSURE',
+        closureId: staleNonce,
+        vaultSlot: slot,
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+      }));
+      expect(nativeFence.clear).toHaveBeenCalledTimes(1);
+      expect(secrets.has(logoutClosureKey)).toBe(false);
+      expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+      await expect(loadActiveVaultSlot(fixture.dependencies.secretStore)).resolves.toMatchObject({
+        slot: null,
+        offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' },
+      });
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT',
+        writeAuthority: 'FROZEN',
+        principal: null,
+      });
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+    }
   });
 
   it('retains a failed deferred deletion-recovery lock and retries before foreground reopen', async () => {
@@ -23019,7 +23393,11 @@ describe('production device and lease lifecycle', () => {
     expect(fixture.dependencies.logoutIntentFence.begin).toHaveBeenCalledTimes(1);
     const duplicate = runtime.revokeDevice(currentDevice.deviceId);
     expect(duplicate).toBe(first);
-    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    await waitForRuntimeCondition(
+      () => directRevoke.mock.calls.length === 1,
+      'current-device revoke dispatch',
+    );
+    expect(release).toBeDefined();
     release();
     await first;
 
@@ -23113,16 +23491,21 @@ describe('production device and lease lifecycle', () => {
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
     const { clearQueryScope, lock, serverLogout } = armScopedLogoutRuntime(runtime);
     let release!: () => void;
-    const directRevoke = jest.fn(() => new Promise<{ revoked: true }>((resolve) => {
-      release = () => resolve({ revoked: true });
-    }));
+    let markRevokeStarted!: () => void;
+    const revokeStarted = new Promise<void>((resolve) => { markRevokeStarted = resolve; });
+    const directRevoke = jest.fn(() => {
+      markRevokeStarted();
+      return new Promise<{ revoked: true }>((resolve) => {
+        release = () => resolve({ revoked: true });
+      });
+    });
     Object.assign((runtime as unknown as { api: object }).api, { revokeDevice: directRevoke });
     (runtime as unknown as { publish(value: unknown): void }).publish({
       devices: [currentDevice], deviceListState: 'READY',
     });
 
     const currentRevoke = runtime.revokeDevice(currentDevice.deviceId);
-    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    await revokeStarted;
     const realtime = runtime.handleAuthorityEvent('DEVICE_REVOKED');
     release();
     await Promise.all([currentRevoke, realtime]);
@@ -23311,7 +23694,11 @@ describe('production device and lease lifecycle', () => {
       release = () => resolve(undefined);
     }));
     const logout = loggingOut.logout();
-    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    await waitForRuntimeCondition(
+      () => serverLogout.mock.calls.length === 1,
+      'server logout dispatch',
+    );
+    expect(release).toBeDefined();
     const event = loggingOut.handleAuthorityEvent('DEVICE_REVOKED');
     release();
 
@@ -24874,12 +25261,12 @@ describe('deterministic runtime composition regression matrix', () => {
     const originalBegin = nativeFence.begin.getMockImplementation()!;
     let processOwner: { fence: () => boolean } | undefined;
     let processOwnerFenceCalls = 0;
-    nativeFence.begin.mockImplementation(async () => {
+    nativeFence.begin.mockImplementation(async (descriptor?: RuntimeTestLogoutIntentDescriptor) => {
       markIntentStarted();
       processOwnerFenceCalls += 1;
       if (!processOwner?.fence()) throw new Error('PROCESS_OWNER_FENCE_FAILED');
       await intentRelease;
-      return originalBegin();
+      return originalBegin(descriptor);
     });
     const fixture = dependencies({ secrets, logoutIntentFence: nativeFence });
     const processScope = {};

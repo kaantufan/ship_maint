@@ -28,7 +28,7 @@ test('Android fence uses an atomic synced no-backup file outside SecureStore', (
   assert.match(source, /OsConstants\.S_ISDIR\(Os\.fstat\(descriptor\)\.st_mode\)/);
   assert.doesNotMatch(source, /OsConstants\.O_DIRECTORY/);
   assert.match(source, /UUID\.randomUUID\(\)/);
-  assert.match(source, /val existing = readIntent\(file\)\s+if \(existing != null\) return existing/);
+  assert.match(source, /val existing = readIntent\(file\)[\s\S]*?if \(existing != null\) \{[\s\S]*?return existing/);
   assert.match(storage, /syncDirectory\(parent\)[\s\S]*syncDirectory\(directory\)/);
   assert.doesNotMatch(source, /val existing = try\s*\{/);
   assert.doesNotMatch(source, /SecureStore|KeyStore|SharedPreferences|refresh-token|active-vault-slot/i);
@@ -45,7 +45,7 @@ test('iOS fence atomically syncs a no-backup Application Support file outside Ke
   assert.match(source, /rename\(temporary\.path, target\.path\)/);
   assert.match(source, /unlink\(target\.path\)/);
   assert.match(source, /completeUntilFirstUserAuthentication/);
-  assert.match(source, /if let existing = try readIntent\(\) \{\s+return existing/);
+  assert.match(source, /if let existing = try readIntent\(\) \{[\s\S]*?return existing/);
   assert.match(storage, /syncDirectory\(applicationSupport\)[\s\S]*syncDirectory\(directory\)/);
   assert.ok(atomicWrite.indexOf('setAttributes(') < atomicWrite.indexOf('syncFile(temporary)'));
   assert.ok(atomicWrite.indexOf('syncFile(temporary)') < atomicWrite.indexOf('rename(temporary.path, target.path)'));
@@ -86,10 +86,15 @@ test('runtime reads the native intent before credential bootstrap and commits it
   assert.doesNotMatch(startBody, /this\.secrets\.get\(ACTIVE_REFRESH_TOKEN_KEY/);
 
   const logoutBody = source.slice(logout, source.indexOf('private async completeScopedLogout', logout));
-  assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') >= 0);
-  assert.match(logoutBody, /pendingDurableLogoutContinuation = \(\) => this\.executeLogout\(serverLogoutTaskAtIntent \?\? undefined\)/);
-  assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('serverLogoutTask()'));
-  assert.ok(logoutBody.indexOf('ensureLogoutIntentFence()') < logoutBody.indexOf('this.session = null'));
+  assert.match(logoutBody, /ensureLogoutIntentFence\([^)]*\)/);
+  assert.match(
+    logoutBody,
+    /pendingDurableLogoutContinuation = \(\) => this\.executeLogout\(\s*serverLogoutTaskAtIntent \?\? undefined,\s*accessTokenAtIntent,\s*\)/,
+  );
+  const nativeIntentReservation = logoutBody.search(/ensureLogoutIntentFence\([^)]*\)/);
+  assert.ok(nativeIntentReservation >= 0);
+  assert.ok(nativeIntentReservation < logoutBody.indexOf('serverLogoutTask()'));
+  assert.ok(nativeIntentReservation < logoutBody.indexOf('this.session = null'));
 
   const lateRecoveryStart = source.indexOf('private async publishLateSessionRevocationRecovery(');
   const lateRecoveryEnd = source.indexOf('private async quiesceAuthorityFlights', lateRecoveryStart);

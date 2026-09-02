@@ -380,6 +380,8 @@ export class MobileLogoutCoordinator {
     session: MemoryAccessSession;
     signingKey: DeviceSigningKey;
     serverLogout: (signal?: AbortSignal) => Promise<unknown>;
+    /** Optional composition hook for an exact post-transaction readback. */
+    freezePendingOperations?: (isGenerationCurrent: () => boolean) => Promise<void>;
     lockVault: GuardedCleanupTask;
     clearQueryScope: GuardedCleanupTask;
     evidenceLifecycle: EvidenceLogoutLifecycle;
@@ -446,10 +448,14 @@ export class MobileLogoutCoordinator {
     // decrypted vault or in-memory credentials open.
     const serverOutcome = state.observeServerLogout();
 
-    const freezePending = () => freezePendingOperationsForLogout({
-      ...this.dependencies,
-      isGenerationCurrent: () => this.dependencies.session.isGenerationCurrent(state.expectedGeneration),
-    });
+    const freezePending = () => this.dependencies.freezePendingOperations
+      ? this.dependencies.freezePendingOperations(
+        () => this.dependencies.session.isGenerationCurrent(state.expectedGeneration),
+      )
+      : freezePendingOperationsForLogout({
+        ...this.dependencies,
+        isGenerationCurrent: () => this.dependencies.session.isGenerationCurrent(state.expectedGeneration),
+      });
     try {
       await freezePending();
       state.complete('PENDING_QUEUE');

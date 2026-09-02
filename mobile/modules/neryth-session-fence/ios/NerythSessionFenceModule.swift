@@ -8,8 +8,8 @@ public final class NerythSessionFenceModule: Module {
   public func definition() -> ModuleDefinition {
     Name("NerythSessionFence")
 
-    AsyncFunction("begin") { () throws -> [String: Any] in
-      try self.withLock { try self.beginIntent() }
+    AsyncFunction("begin") { (descriptor: [String: Any]?) throws -> [String: Any] in
+      try self.withLock { try self.beginIntent(descriptor: descriptor) }
     }
 
     AsyncFunction("read") { () throws -> [String: Any]? in
@@ -51,14 +51,25 @@ public final class NerythSessionFenceModule: Module {
     try storageDirectory().appendingPathComponent("logout-intent.v1", isDirectory: false)
   }
 
-  private func beginIntent() throws -> [String: Any] {
+  private func beginIntent(descriptor: [String: Any]? = nil) throws -> [String: Any] {
     if let existing = try readIntent() {
+      if let descriptor, !descriptorMatches(existing: existing, descriptor: descriptor) {
+        throw fenceError("SESSION_FENCE_DESCRIPTOR_MISMATCH")
+      }
       return existing
     }
-    let intent: [String: Any] = [
+    var intent: [String: Any] = [
       "version": 1,
       "nonce": UUID().uuidString.lowercased(),
     ]
+    if let descriptor {
+      try validateDescriptor(descriptor)
+      intent["purpose"] = "LOGOUT_CLOSURE"
+      intent["closureId"] = descriptor["closureId"] as! String
+      intent["vaultSlot"] = descriptor["vaultSlot"] as! String
+      intent["companyId"] = descriptor["companyId"] as! String
+      intent["principalId"] = descriptor["principalId"] as! String
+    }
     let encoded = try encode(intent)
     try atomicWriteAndSync(encoded, to: intentURL())
     guard NSDictionary(dictionary: try readIntent() ?? [:]).isEqual(to: intent) else {
@@ -72,10 +83,28 @@ public final class NerythSessionFenceModule: Module {
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
     let encoded = try String(contentsOf: url, encoding: .ascii)
     let fields = encoded.split(separator: ":", omittingEmptySubsequences: false)
-    guard fields.count == 2, fields[0] == "1", isCanonicalNonce(String(fields[1])) else {
+    guard (fields.count == 2 || fields.count == 7), fields[0] == "1", isCanonicalNonce(String(fields[1])) else {
       throw fenceError("SESSION_FENCE_INVALID")
     }
-    return ["version": 1, "nonce": String(fields[1])]
+    if fields.count == 2 {
+      return ["version": 1, "nonce": String(fields[1])]
+    }
+    guard fields[2] == "LOGOUT_CLOSURE",
+          isSafeField(String(fields[3])),
+          isSafeField(String(fields[4])),
+          isSafeField(String(fields[5])),
+          isSafeField(String(fields[6])) else {
+      throw fenceError("SESSION_FENCE_INVALID")
+    }
+    return [
+      "version": 1,
+      "nonce": String(fields[1]),
+      "purpose": String(fields[2]),
+      "closureId": String(fields[3]),
+      "vaultSlot": String(fields[4]),
+      "companyId": String(fields[5]),
+      "principalId": String(fields[6]),
+    ]
   }
 
   private func clearIntent(expectedNonce: String) throws {
@@ -94,11 +123,48 @@ public final class NerythSessionFenceModule: Module {
 
   private func encode(_ intent: [String: Any]) throws -> Data {
     guard let version = intent["version"] as? Int,
-          let nonce = intent["nonce"] as? String,
-          let data = "\(version):\(nonce)".data(using: .ascii) else {
+          let nonce = intent["nonce"] as? String else {
+      throw fenceError("SESSION_FENCE_INVALID")
+    }
+    var value = "\(version):\(nonce)"
+    if let purpose = intent["purpose"] as? String,
+       let closureId = intent["closureId"] as? String,
+       let vaultSlot = intent["vaultSlot"] as? String,
+       let companyId = intent["companyId"] as? String,
+       let principalId = intent["principalId"] as? String {
+      value = [value, purpose, closureId, vaultSlot, companyId, principalId].joined(separator: ":")
+    }
+    guard let data = value.data(using: .ascii) else {
       throw fenceError("SESSION_FENCE_INVALID")
     }
     return data
+  }
+
+  private func descriptorMatches(existing: [String: Any], descriptor: [String: Any]) -> Bool {
+    guard (try? validateDescriptor(descriptor)) != nil else { return false }
+    return (existing["purpose"] as? String) == "LOGOUT_CLOSURE"
+      && (existing["closureId"] as? String) == (descriptor["closureId"] as? String)
+      && (existing["vaultSlot"] as? String) == (descriptor["vaultSlot"] as? String)
+      && (existing["companyId"] as? String) == (descriptor["companyId"] as? String)
+      && (existing["principalId"] as? String) == (descriptor["principalId"] as? String)
+  }
+
+  private func validateDescriptor(_ descriptor: [String: Any]) throws {
+    guard Set(descriptor.keys) == Set(["purpose", "closureId", "vaultSlot", "companyId", "principalId"]),
+          (descriptor["purpose"] as? String) == "LOGOUT_CLOSURE",
+          isSafeField(descriptor["closureId"] as? String),
+          isSafeField(descriptor["vaultSlot"] as? String),
+          isSafeField(descriptor["companyId"] as? String),
+          isSafeField(descriptor["principalId"] as? String) else {
+      throw fenceError("SESSION_FENCE_DESCRIPTOR_INVALID")
+    }
+  }
+
+  private func isSafeField(_ value: String?) -> Bool {
+    guard let value, value.count >= 1, value.count <= 256 else { return false }
+    return value.unicodeScalars.allSatisfy { scalar in
+      scalar.value >= 0x21 && scalar.value <= 0x7e && scalar.value != 0x3a
+    }
   }
 
   private func atomicWriteAndSync(_ data: Data, to target: URL) throws {
