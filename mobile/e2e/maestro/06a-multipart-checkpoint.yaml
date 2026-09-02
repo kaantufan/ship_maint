@@ -15,11 +15,13 @@ name: P1 multipart checkpoint before relaunch
     timeout: 30000
 - tapOn:
     id: sign-in-workspace
-- inputText: ${MAESTRO_E2E_WORKSPACE}
+- setClipboard: "${MAESTRO_E2E_WORKSPACE}"
+- pasteText
 - hideKeyboard
 - tapOn:
     id: sign-in-identifier
-- inputText: ${MAESTRO_E2E_CONFLICT_IDENTIFIER}
+- setClipboard: "${MAESTRO_E2E_CONFLICT_IDENTIFIER}"
+- pasteText
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -28,7 +30,8 @@ name: P1 multipart checkpoint before relaunch
     timeout: 20000
 - tapOn:
     id: sign-in-password
-- inputText: ${MAESTRO_E2E_PASSWORD}
+- setClipboard: "${MAESTRO_E2E_PASSWORD}"
+- pasteText
 - hideKeyboard
 - scrollUntilVisible:
     element:

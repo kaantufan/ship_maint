@@ -187,6 +187,34 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
   assert.doesNotMatch(deviceDelivery, /id: device-list-ready/);
 });
 
+test('native credential flows use the Maestro clipboard path for stable Android input', () => {
+  const credentialFlows = [
+    ['01-offline-submit.yaml', ['MAESTRO_E2E_WORKSPACE', 'MAESTRO_E2E_IDENTIFIER', 'MAESTRO_E2E_PASSWORD']],
+    ['04-account-read-only-privacy.yaml', [
+      'MAESTRO_E2E_READ_ONLY_WORKSPACE', 'MAESTRO_E2E_READ_ONLY_IDENTIFIER', 'MAESTRO_E2E_PASSWORD',
+      'MAESTRO_E2E_PRIVACY_WORKSPACE', 'MAESTRO_E2E_PRIVACY_IDENTIFIER', 'MAESTRO_E2E_PASSWORD',
+    ]],
+    ['05-multi-work-facility.yaml', ['MAESTRO_E2E_WORKSPACE', 'MAESTRO_E2E_IDENTIFIER', 'MAESTRO_E2E_PASSWORD']],
+    ['06a-multipart-checkpoint.yaml', ['MAESTRO_E2E_WORKSPACE', 'MAESTRO_E2E_CONFLICT_IDENTIFIER', 'MAESTRO_E2E_PASSWORD']],
+    ['07-supervisor-approval.yaml', ['MAESTRO_E2E_WORKSPACE', 'MAESTRO_E2E_MANAGER_IDENTIFIER', 'MAESTRO_E2E_PASSWORD']],
+    ['08-device-deep-link-push.yaml', ['MAESTRO_E2E_WORKSPACE', 'MAESTRO_E2E_IDENTIFIER', 'MAESTRO_E2E_PASSWORD']],
+  ];
+  for (const [file, values] of credentialFlows) {
+    const source = read(`mobile/e2e/maestro/${file}`);
+    for (const value of values) {
+      assert.match(source, new RegExp(`setClipboard: "\\$\\{${value}\\}"`), `${file} must clipboard-load ${value}`);
+      const clipboardIndex = source.indexOf(`setClipboard: "\${${value}}"`);
+      const pasteIndex = source.indexOf('- pasteText', clipboardIndex);
+      assert.ok(pasteIndex > clipboardIndex, `${file} must paste ${value}`);
+    }
+    assert.doesNotMatch(
+      source.slice(0, source.indexOf('- tapOn:\n    id: sign-in-submit')),
+      /inputText: \$\{MAESTRO_E2E_/,
+      `${file} must not type dynamic credentials through the flaky Android inputText path`,
+    );
+  }
+});
+
 test('fixture v2, scenario verification and cleanup are mandatory receipt evidence', () => {
   const parent = read('scripts/mobile-e2e/run-local.sh');
   const receipt = read('scripts/mobile-e2e/evidence-receipt.mjs');
@@ -266,12 +294,12 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   const privacyLogin = account.slice(signOutIndex);
   assert.match(
     privacyLogin,
-    /id: sign-in-workspace[\s\S]*?inputText: \$\{MAESTRO_E2E_PRIVACY_WORKSPACE\}/,
+    /id: sign-in-workspace[\s\S]*?setClipboard: "\$\{MAESTRO_E2E_PRIVACY_WORKSPACE\}"[\s\S]*?- pasteText/,
     'privacy login must begin only after read-only sign-out',
   );
   assert.match(
     privacyLogin,
-    /id: sign-in-identifier[\s\S]*?inputText: \$\{MAESTRO_E2E_PRIVACY_IDENTIFIER\}/,
+    /id: sign-in-identifier[\s\S]*?setClipboard: "\$\{MAESTRO_E2E_PRIVACY_IDENTIFIER\}"[\s\S]*?- pasteText/,
     'privacy login must use the exact fixture identity',
   );
   assert.match(backendVerifier, /readOnlyLogin\.outcome !== 'SESSION'/);

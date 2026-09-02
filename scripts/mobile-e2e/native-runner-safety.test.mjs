@@ -48,9 +48,9 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
     'a cold relaunch must reload the retained embedded bundle before recovery assertions',
   );
   for (const sequence of [
-    /id: sign-in-workspace[\s\S]*?inputText: \$\{MAESTRO_E2E_WORKSPACE\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-identifier/,
-    /id: sign-in-identifier[\s\S]*?inputText: \$\{MAESTRO_E2E_IDENTIFIER\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-password/,
-    /id: sign-in-password[\s\S]*?inputText: \$\{MAESTRO_E2E_PASSWORD\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-submit/,
+    /id: sign-in-workspace[\s\S]*?setClipboard: \"\$\{MAESTRO_E2E_WORKSPACE\}\"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-identifier/,
+    /id: sign-in-identifier[\s\S]*?setClipboard: \"\$\{MAESTRO_E2E_IDENTIFIER\}\"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-password/,
+    /id: sign-in-password[\s\S]*?setClipboard: \"\$\{MAESTRO_E2E_PASSWORD\}\"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-submit/,
   ]) assert.match(offlineFlow, sequence);
   assert.match(
     offlineFlow,
@@ -115,10 +115,10 @@ test('native Maestro login blocks scroll password and submit controls into the e
       const block = match[0];
       assert.match(
         block,
-        /- tapOn:\n    id: sign-in-identifier[\s\S]*?- inputText: [^\n]+\n- hideKeyboard\n/,
+        /- tapOn:\n    id: sign-in-identifier[\s\S]*?- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- hideKeyboard\n/,
         `${file} login block ${index + 1} must dismiss the identifier keyboard before viewport recovery`,
       );
-      const identifierKeyboard = block.match(/- inputText: [^\n]+\n- hideKeyboard\n/);
+      const identifierKeyboard = block.match(/- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- hideKeyboard\n/);
       const passwordScrollIndex = block.indexOf(passwordScroll);
       assert.ok(
         identifierKeyboard && passwordScrollIndex > identifierKeyboard.index,
@@ -130,10 +130,10 @@ test('native Maestro login blocks scroll password and submit controls into the e
       );
       assert.match(
         block,
-        /- tapOn:\n    id: sign-in-password[\s\S]*?- inputText: \$\{MAESTRO_E2E_PASSWORD\}\n- hideKeyboard\n/,
+        /- tapOn:\n    id: sign-in-password[\s\S]*?- setClipboard: \"\$\{MAESTRO_E2E_PASSWORD\}\"\n- pasteText\n- hideKeyboard\n/,
         `${file} login block ${index + 1} must dismiss the password keyboard before viewport recovery`,
       );
-      const passwordKeyboardIndex = block.indexOf('- inputText: ${MAESTRO_E2E_PASSWORD}\n- hideKeyboard\n', passwordScrollIndex);
+      const passwordKeyboardIndex = block.indexOf('- setClipboard: "${MAESTRO_E2E_PASSWORD}"\n- pasteText\n- hideKeyboard\n', passwordScrollIndex);
       const submitScrollIndex = block.indexOf(submitScroll);
       assert.ok(
         passwordKeyboardIndex >= 0 && submitScrollIndex > passwordKeyboardIndex,
