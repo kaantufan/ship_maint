@@ -291,6 +291,11 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   assert.match(multipartStart, /add-document-evidence/);
   assert.match(
     multipartStart,
+    /id: assigned-work-item-\$\{MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID\}[\s\S]*?id: mobile-online-sync-state-complete-stage-complete[\s\S]*?id: assigned-work-card/,
+    'multipart checkpoint must wait for the post-switch authoritative pull to settle before editing the draft',
+  );
+  assert.match(
+    multipartStart,
     /id: meter-input[\s\S]*?inputText: \$\{MAESTRO_E2E_METER_READING\}[\s\S]*?- hideKeyboard[\s\S]*?id: add-document-evidence/,
     'multipart checkpoint must complete the metered work form before adding protected evidence',
   );

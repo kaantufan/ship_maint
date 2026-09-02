@@ -296,6 +296,7 @@ cleanup() {
         "$android_emulator_identity:android-emulator.json" \
         "$android_emulator_cleanup:android-emulator-cleanup.json" \
         "$generated_android_cleanup:generated-android-cleanup.json" \
+        "$native_dir/android-build-template-provenance.json:android-build-template-provenance.json" \
         "$native_dir/android-sdk-inventory.json:android-sdk-inventory.json" \
         "$native_dir/android-debug-manifest.xml:android-debug-manifest.xml" \
         "$native_dir/android-native-libs-sha256.json:android-native-libs-sha256.json" \

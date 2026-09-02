@@ -242,6 +242,14 @@ function addAndroidNativeEvidence(state) {
   write('generated-android-cleanup.json', {
     status: 'DELETED', runNonce, relativePath: 'mobile/android',
   });
+  write('android-build-template-provenance.json', {
+    schemaVersion: 1,
+    expoVersion: '57.0.19',
+    unmodifiedBytes: 8192,
+    unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
+    patchedBytes: 8265,
+    patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+  });
   write('android-sdk-inventory.json', {
     schemaVersion: 1,
     sdkRoot: '/opt/homebrew/share/android-commandlinetools',
@@ -300,6 +308,7 @@ function addAndroidNativeEvidence(state) {
       androidSdkRoot: '/opt/homebrew/share/android-commandlinetools',
       androidSdkInventorySha256: sha256(fs.readFileSync(path.join(state.root, 'android-sdk-inventory.json'))),
       maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
+      androidTemplateProvenanceSha256: sha256(fs.readFileSync(path.join(state.root, 'android-build-template-provenance.json'))),
     },
     debugTrust: {
       cleartext: false, userCaTrusted: false,
@@ -459,14 +468,15 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
     'maestro-offline.redacted.log', 'maestro-relaunch.redacted.log', 'maestro-reconnect.redacted.log',
     'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
     'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
-    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-native-libs-sha256.json',
+    'android-build-template-provenance.json', 'android-sdk-inventory.json',
+    'android-debug-manifest.xml', 'android-native-libs-sha256.json',
     'android-adb-reverse.txt', 'android-debug-network-security.xml',
   ];
   try {
     for (const name of diagnosticArtifacts) {
       if (name !== 'cleanup.json') fs.writeFileSync(path.join(state.root, name), 'bounded evidence\n');
     }
-    assert.equal(fs.readdirSync(state.root).length, 37);
+    assert.equal(fs.readdirSync(state.root).length, 38);
     createReceipt(state.metadata, state.root, state.receipt);
     fs.rmSync(state.receipt);
     fs.writeFileSync(path.join(state.root, 'unexpected-runner-output.log'), 'not registered\n');

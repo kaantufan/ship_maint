@@ -13,6 +13,14 @@ const ENTROPY_PATTERN = /\b[A-Za-z0-9+/_-]{40,512}\b/g;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const IMAGE_PATTERN = /^sha256:([0-9a-f]{64})$/i;
+const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
+  schemaVersion: 1,
+  expoVersion: '57.0.19',
+  unmodifiedBytes: 8192,
+  unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
+  patchedBytes: 8265,
+  patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+});
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -391,6 +399,16 @@ function validatedArtifactContext(inputPath, input) {
     if (value.emulatorProcessIdentity !== null) {
       addSha256(context.identifiers, value.emulatorProcessIdentity, artifactName);
     }
+    return context;
+  }
+
+  if (artifactName === 'android-build-template-provenance.json') {
+    const value = parseJsonObject(input, 'Android template provenance');
+    if (canonical(value) !== canonical(ANDROID_TEMPLATE_PROVENANCE)) {
+      throw new Error('Android template provenance evidence failed its exact locked CNG boundary');
+    }
+    addSha256(context.identifiers, value.unmodifiedSha256, artifactName);
+    addSha256(context.identifiers, value.patchedSha256, artifactName);
     return context;
   }
 

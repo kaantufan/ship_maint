@@ -105,7 +105,8 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'xcode-build-settings.redacted.log', 'xcodebuild-tail.redacted.log',
   'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
   'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
-  'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-native-libs-sha256.json',
+  'android-build-template-provenance.json', 'android-sdk-inventory.json',
+  'android-debug-manifest.xml', 'android-native-libs-sha256.json',
   'android-adb-reverse.txt', 'android-debug-network-security.xml', 'android-debug-ca.crt',
   'android-release-manifest.xml', 'android-release-network-security.xml',
   'android-avd-config.ini', 'android-final.png', 'android-debug-scan.json', 'index.android.bundle',
@@ -120,6 +121,15 @@ const MAX_RECEIPT_ARTIFACTS = 64;
 const MAX_RELEASE_APK_BYTES = 192 * 1024 * 1024;
 const MAX_RELEASE_AAB_BYTES = 112 * 1024 * 1024;
 const MAX_RELEASE_PACKAGE_BYTES = MAX_RELEASE_APK_BYTES + MAX_RELEASE_AAB_BYTES;
+
+const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
+  schemaVersion: 1,
+  expoVersion: '57.0.19',
+  unmodifiedBytes: 8192,
+  unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
+  patchedBytes: 8265,
+  patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+});
 
 export function isConsumedSourcePath(relativePath) {
   return SOURCE_INPUT_REGISTRY.files.includes(relativePath)
@@ -550,6 +560,21 @@ function requireNativeArtifacts(artifactDirectory, names) {
   }
 }
 
+function validateAndroidTemplateProvenance(file) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 16 * 1024 * 1024) {
+    throw new Error('Android template provenance artifact is unsafe');
+  }
+  let value;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
+    throw new Error('Android template provenance artifact is not valid JSON');
+  }
+  if (canonical(value) !== canonical(ANDROID_TEMPLATE_PROVENANCE)) {
+    throw new Error('Android template provenance artifact is not the exact locked CNG result');
+  }
+  return value;
+}
+
 function androidRuntimeIdentity(runNonce, deviceProfile) {
   if (!/^[0-9a-f]{32,64}$/.test(runNonce ?? '')) throw new Error('Android receipt run nonce is invalid');
   if (!['phone', 'tablet'].includes(deviceProfile)) throw new Error('Android receipt device profile is invalid');
@@ -699,7 +724,8 @@ function validateIosNativeEvidence(receipt, artifactDirectory, summary, database
 function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, database) {
   requireNativeArtifacts(artifactDirectory, [
     'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
-    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-debug-scan.json',
+    'android-build-template-provenance.json', 'android-sdk-inventory.json',
+    'android-debug-manifest.xml', 'android-debug-scan.json',
     'index.android.bundle',
     'neryth-debug.apk', 'android-release-scan.json',
     'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
@@ -714,6 +740,8 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   const emulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator-cleanup.json'), 'utf8'));
   const treeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-android-cleanup.json'), 'utf8'));
   const sdkInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-sdk-inventory.json'), 'utf8'));
+  const templateProvenancePath = path.join(artifactDirectory, 'android-build-template-provenance.json');
+  validateAndroidTemplateProvenance(templateProvenancePath);
   const libraryInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-native-libs-sha256.json'), 'utf8'));
   const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
   const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
@@ -797,6 +825,7 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.emulator?.configSha256 !== fileSha256(path.join(artifactDirectory, 'android-avd-config.ini'))
       || summary.toolchain?.androidSdkRoot !== sdkInventory.sdkRoot
       || summary.toolchain?.androidSdkInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-sdk-inventory.json'))
+      || summary.toolchain?.androidTemplateProvenanceSha256 !== fileSha256(templateProvenancePath)
       || summary.toolchain?.maestro !== '2.8.0' || summary.toolchain?.javaMajor !== 17
       || summary.toolchain?.node !== '22.13.0' || !sdkExact || !librariesExact
       || summary.debugTrust?.cleartext !== false || summary.debugTrust?.userCaTrusted !== false

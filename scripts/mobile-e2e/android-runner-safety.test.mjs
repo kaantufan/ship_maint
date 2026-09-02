@@ -1246,7 +1246,7 @@ test('Android release closes a directory fd after triple close EIO and remains r
   }
 });
 
-test('Android Gradle template provenance binds Expo 57.0.16 and exact CNG source inventory', () => {
+test('Android Gradle template provenance binds Expo 57.0.19 and exact CNG source inventory', () => {
   const { manifest, entry, unmodified, patched } = derivedExpo57BuildTemplate;
   const expectedSources = new Map(manifest.cng.inputs.map((input) => [
     input.relativePath,
@@ -1263,7 +1263,7 @@ test('Android Gradle template provenance binds Expo 57.0.16 and exact CNG source
     const bytes = fs.readFileSync(path.join(repository, relative));
     assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), expectedSha256, relative);
   }
-  assert.equal(manifest.expo.version, '57.0.16');
+  assert.equal(manifest.expo.version, '57.0.19');
   assert.equal(entry.length, 8188);
   assert.equal(crypto.createHash('sha256').update(entry).digest('hex'), manifest.expo.templateTarball.entrySha256);
   assert.equal(unmodified.length, manifest.cng.output.bytes);
@@ -2130,14 +2130,20 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /maestro --device "\$serial"/);
   assert.match(runner, /EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'/);
   assert.match(runner, /NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD'/);
+  assert.match(
+    runner,
+    /android-build-template-provenance\.mjs" "\$repository_root"[\s\\\n]*>"\$native_dir\/android-build-template-provenance\.json"/,
+    'Android runner must materialize exact Expo CNG provenance before prebuild',
+  );
   const acquireOffset = runner.indexOf('acquire-run-lock');
+  const provenanceOffset = runner.indexOf('android-build-template-provenance.mjs');
   const prebuildOffset = runner.indexOf('npx expo prebuild --clean --platform android');
   const bindOffset = runner.indexOf('bind-build-target');
   const patchOffset = runner.indexOf('enable-embedded-debug');
   const releaseOffset = runner.indexOf('release-run-lock');
   const recoveryOffset = runner.indexOf('recover-acquire-failure');
   const exitTrapOffset = runner.indexOf("trap 'original_status=$?; trap - EXIT; cleanup");
-  assert.ok(acquireOffset > 0 && acquireOffset < prebuildOffset);
+  assert.ok(acquireOffset > 0 && acquireOffset < provenanceOffset && provenanceOffset < prebuildOffset);
   assert.ok(bindOffset > prebuildOffset && bindOffset < patchOffset);
   assert.ok(releaseOffset > 0 && releaseOffset < acquireOffset);
   assert.equal(runner.indexOf('release-run-lock', releaseOffset + 1), -1);

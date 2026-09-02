@@ -223,6 +223,13 @@ node "$script_dir/android-build-control.mjs" acquire-run-lock \
   "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" >"$build_lock_acquire"
 build_lock_acquired=1
 
+# Bind the generated Android tree to the exact locked Expo CNG inputs before
+# prebuild. The receipt carries this run-scoped output so package/template
+# drift cannot be hidden behind a successful Gradle build.
+node "$script_dir/android-build-template-provenance.mjs" "$repository_root" \
+  >"$native_dir/android-build-template-provenance.json"
+chmod 600 "$native_dir/android-build-template-provenance.json"
+
 phase_failpoint() {
   local expected="$1"
   if [[ "${NERYTH_MOBILE_E2E_FAIL_AFTER:-}" == "$expected" ]]; then
@@ -677,6 +684,7 @@ sdk_inventory_sha="$(shasum -a 256 "$native_dir/android-sdk-inventory.json" | aw
 release_scan_sha="$(shasum -a 256 "$native_dir/android-release-scan.json" | awk '{print $1}')"
 reverse_sha="$(shasum -a 256 "$native_dir/android-adb-reverse.txt" | awk '{print $1}')"
 avd_config_sha="$(shasum -a 256 "$avd_path/config.ini" | awk '{print $1}')"
+template_provenance_sha="$(shasum -a 256 "$native_dir/android-build-template-provenance.json" | awk '{print $1}')"
 cp "$avd_path/config.ini" "$native_dir/android-avd-config.ini"
 chmod 600 "$native_dir/android-avd-config.ini"
 screenshot_sha="$(shasum -a 256 "$native_dir/android-final.png" | awk '{print $1}')"
@@ -684,12 +692,12 @@ fixture_source_sha="$(node -e 'const v=require(process.argv[1]);process.stdout.w
 node - "$native_dir/native-summary.json" "$serial" "$avd_name" "$port" "$guest_api" "$guest_abi" \
   "$debug_apk_sha" "$bundle_sha" "$bundle_bytes" "$debug_manifest_sha" "$debug_network_sha" "$native_libraries_inventory_sha" "$sdk_inventory_sha" \
   "$debug_ca_resource_sha" "$ca_fingerprint" "$debug_scan_sha" "$native_dir/android-release-scan.json" "$release_scan_sha" \
-  "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" \
+  "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" "$template_provenance_sha" \
   "$camera_hash_status" <<'NODE'
 const fs = require('node:fs');
 const releaseScan = JSON.parse(fs.readFileSync(process.argv[18], 'utf8'));
 const value = {
-  schemaVersion: 2, status: process.argv[24], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
+  schemaVersion: 2, status: process.argv[25], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT, platform: 'ANDROID_EMULATOR',
   deviceProfile: process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE,
   application: {
@@ -707,6 +715,7 @@ const value = {
   toolchain: {
     androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[14],
     maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
+    androidTemplateProvenanceSha256: process.argv[24],
   },
   debugTrust: {
     cleartext: false, userCaTrusted: false, runCaResourceSha256: process.argv[15],

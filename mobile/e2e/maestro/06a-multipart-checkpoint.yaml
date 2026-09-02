@@ -55,6 +55,10 @@ name: P1 multipart checkpoint before relaunch
     visible:
       id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}
     timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: mobile-online-sync-state-complete-stage-complete
+    timeout: 120000
 - tapOn:
     id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}
 - extendedWaitUntil:
@@ -100,5 +104,12 @@ name: P1 multipart checkpoint before relaunch
 - extendedWaitUntil:
     visible:
       id: receipt-pending-evidence
+    timeout: 60000
+- openLink:
+    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- back
+- extendedWaitUntil:
+    visible:
+      id: offline-cached-work-label
     timeout: 60000
 - stopApp
