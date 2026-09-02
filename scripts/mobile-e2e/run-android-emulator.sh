@@ -421,7 +421,7 @@ fi
 [[ ! -e "$repository_root/mobile/android/app/src/debug/res/raw/neryth_e2e_ca.crt" ]] \
   || mobile_e2e_die 'release CNG retained the disposable debug CA'
 run_android_logged_step 'Release Gradle build' "$native_dir/android-release-gradle.log" \
-  /bin/bash -c 'cd "$1" && NODE_ENV=production ./gradlew --no-daemon --stacktrace app:assembleRelease app:bundleRelease' \
+  /bin/bash -c 'cd "$1" && NODE_ENV=production ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleRelease app:bundleRelease' \
   _ "$repository_root/mobile/android"
 node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
   --repository "$repository_root" --provenance "$native_dir/android-package-provenance.json" \

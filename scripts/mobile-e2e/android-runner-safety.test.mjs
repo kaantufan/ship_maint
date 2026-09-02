@@ -2176,6 +2176,11 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
     /app:assembleDebug[\s\S]*app:assembleRelease app:bundleRelease[\s\S]*android-release-scan\.mjs[\s\S]*run_maestro_command --device/,
   );
   assert.match(runner, /-PreactNativeArchitectures=arm64-v8a/);
+  assert.match(
+    runner,
+    /NODE_ENV=production \.\/gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleRelease app:bundleRelease/,
+    'the release boundary must build only the exact arm64 emulator ABI to keep the disposable native lane bounded',
+  );
   assert.match(runner, /build_lock_acquired=1/);
   assert.match(runner, /\[\[ "\$build_lock_acquired" == 1 \]\]/);
   assert.match(
