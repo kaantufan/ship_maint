@@ -77,7 +77,17 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
     if (!observedEvent) runtime.setForeground(isOperationalForeground(AppState.currentState));
     return () => subscription.remove();
   }, [runtime]);
-  useEffect(() => { void runtime.start(); }, [runtime]);
+  useEffect(() => {
+    // A persistent disposable transport fault is a startup security input,
+    // not merely a later connectivity notification. Seed the runtime's
+    // synchronous offline fence before start() can inspect a refresh marker
+    // or dispatch an authoritative request. The guard is inert outside the
+    // explicitly enabled Android development E2E boundary.
+    if (isDisposableMobileE2eEnabled() && isDevelopmentE2eTransportFaultActive()) {
+      runtime.setOnline(false);
+    }
+    void runtime.start();
+  }, [runtime]);
   useEffect(() => {
     const disposableE2e = isDisposableMobileE2eEnabled();
     const arbiter = createRuntimeConnectivityArbiter(
