@@ -110,6 +110,12 @@ name: P1 multipart checkpoint before relaunch
 - back
 - extendedWaitUntil:
     visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
       id: offline-cached-work-label
     timeout: 60000
 - stopApp
