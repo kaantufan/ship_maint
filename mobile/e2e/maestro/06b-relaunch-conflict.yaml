@@ -3,21 +3,23 @@ name: P1 multipart relaunch and conflict recovery
 ---
 - launchApp:
     clearState: false
+- openLink:
+    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- back
 - extendedWaitUntil:
     visible:
       text: Load embedded bundle
     timeout: 30000
 - tapOn:
     text: Load embedded bundle
-- openLink:
-    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
-- back
 - extendedWaitUntil:
     visible:
       id: secure-unlock-action
     timeout: 60000
 - tapOn:
     id: secure-unlock-action
+- assertVisible:
+    id: offline-cached-work-label
 - scrollUntilVisible:
     element:
       id: receipt-pending-evidence

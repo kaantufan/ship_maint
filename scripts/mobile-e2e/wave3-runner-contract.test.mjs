@@ -304,6 +304,11 @@ test('expanded flows exercise only bounded development controls and truthful UI 
     /state=offline[\s\S]*?id: receipt-pending-evidence[\s\S]*?state=online/,
     'multipart recovery must unlock the retained pending receipt offline before reconnecting for conflict discovery',
   );
+  assert.match(
+    multipartRecovery,
+    /id: secure-unlock-action[\s\S]*?id: offline-cached-work-label[\s\S]*?id: receipt-pending-evidence/,
+    'multipart recovery must visibly confirm the offline retained projection before checking its pending receipt',
+  );
 
   assert.match(approval, /MAESTRO_E2E_MANAGER_/);
   assert.match(approval, /work-approve/);
