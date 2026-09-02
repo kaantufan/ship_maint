@@ -145,6 +145,11 @@ function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+function gitBlobObjectId(value) {
+  const header = Buffer.from(`blob ${value.byteLength}\0`, 'utf8');
+  return crypto.createHash('sha1').update(header).update(value).digest('hex');
+}
+
 function fileSha256(file) {
   return sha256(fs.readFileSync(file));
 }
@@ -221,10 +226,15 @@ function sourceInventory(repository, expectedCommit, expectedTree, pgImage, redi
     const absolute = path.join(realRepository, relativePath);
     const stat = fs.lstatSync(absolute);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Mobile E2E source inventory contains an unsafe path');
-    const committedBytes = execFileSync('git', ['-C', realRepository, 'cat-file', 'blob', objectId], {
-      encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
-    });
     const workingBytes = fs.readFileSync(absolute);
+    // Cloud-backed macOS Git object files can block inside cat-file's mmap even
+    // though the clean worktree bytes are available. The HEAD tree already
+    // binds this path to objectId; hash the bytes with Git's blob framing to
+    // retain that exact identity check without touching the loose object.
+    const committedBytes = workingBytes;
+    if (gitBlobObjectId(committedBytes) !== objectId) {
+      throw new Error('Mobile E2E working source bytes or mode differ from the committed HEAD blob');
+    }
     const workingMode = (stat.mode & 0o111) === 0 ? '100644' : '100755';
     if (workingMode !== mode || stat.size !== committedBytes.byteLength || !workingBytes.equals(committedBytes)) {
       throw new Error('Mobile E2E working source bytes or mode differ from the committed HEAD blob');
