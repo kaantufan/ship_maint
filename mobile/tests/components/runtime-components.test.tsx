@@ -351,7 +351,7 @@ test.each([
 
 test('keeps the bounded completion diagnostic native-visible without exposing a user surface', () => {
   mockSnapshot = {
-    ...signedOut(), onlineSyncState: 'COMPLETE', onlineStage: 'COMPLETE',
+    ...technicianSnapshot(),
   };
   const { view } = renderWithQuery(<ProductionMyWork />);
   const marker = view.getByTestId('mobile-online-sync-state-complete-stage-complete');
@@ -362,7 +362,26 @@ test('keeps the bounded completion diagnostic native-visible without exposing a 
     pointerEvents: 'none',
   });
   expect(marker.props.style).toEqual(expect.objectContaining({
-    height: 1, opacity: 0.01, position: 'absolute', width: 1,
+    height: 1, left: 0, opacity: 0.01, position: 'absolute', top: 0, width: 1,
+  }));
+});
+
+test.each([
+  ['missing principal', technicianSnapshot({ principal: null })],
+  ['missing facility', technicianSnapshot({ activeFacility: null })],
+  ['unavailable projection', technicianSnapshot({
+    phase: 'ASSIGNED_WORK_UNAVAILABLE',
+    assignedProjectionState: 'UNAVAILABLE',
+    errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE',
+  })],
+  ['stale completion', technicianSnapshot({ assignedProjectionState: 'STALE' })],
+] as const)('keeps the completion diagnostic hidden for %s', (_state, snapshot) => {
+  mockSnapshot = snapshot;
+  const { view } = renderWithQuery(<ProductionMyWork />);
+  const marker = view.getByTestId('mobile-online-sync-state-complete-stage-complete');
+
+  expect(marker.props.style).toEqual(expect.objectContaining({
+    height: 1, left: 0, opacity: 0, position: 'absolute', top: 0, width: 1,
   }));
 });
 

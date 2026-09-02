@@ -98,7 +98,14 @@ export function ProductionMyWork() {
   // marker is a one-pixel, non-interactive near-transparent surface so native
   // automation can wait for durable sync completion without exposing a
   // runtime identifier or changing the user-facing layout.
-  const onlineSyncDiagnosticReady = snapshot.onlineSyncState === 'COMPLETE'
+  const onlineSyncDiagnosticReady = snapshot.phase === 'READY'
+    && snapshot.online
+    && snapshot.principal !== null
+    && snapshot.activeFacility !== null
+    && snapshot.assignedProjectionState === 'CURRENT'
+    && snapshot.lastSuccessfulSync !== null
+    && snapshot.errorCode === null
+    && snapshot.onlineSyncState === 'COMPLETE'
     && snapshot.onlineStage === 'COMPLETE';
   const requesterBoardAllowed = requester
     && snapshot.activeFacility !== null
@@ -221,8 +228,10 @@ export function ProductionMyWork() {
         pointerEvents="none"
         style={{
           height: 1,
+          left: 0,
           opacity: onlineSyncDiagnosticReady ? 0.01 : 0,
           position: 'absolute',
+          top: 0,
           width: 1,
         }}
         testID={onlineSyncDiagnosticTestID(snapshot.onlineSyncState, snapshot.onlineStage)}
