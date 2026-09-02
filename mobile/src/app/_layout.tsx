@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { Platform } from 'react-native';
 import { useState } from 'react';
 import { ReducedMotionConfig } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -36,7 +37,17 @@ export default function RootLayout() {
             <LogoutRecoveryGate>
               <AccountStateGate>
                 <DeliveryBridge />
-                <Stack screenOptions={{ headerShown: false }}>
+                <Stack
+                  screenOptions={{
+                    headerShown: false,
+                    // RN 0.86 + Fabric can crash in the native mounting
+                    // transaction when Android native-stack transitions are
+                    // enabled alongside Reanimated. Keep platform transitions
+                    // on iOS while failing closed to an instantaneous route
+                    // mount on Android.
+                    animation: Platform.OS === 'android' ? 'none' : 'default',
+                  }}
+                >
                   <Stack.Screen name="sign-in" />
                   <Stack.Screen name="(tabs)" />
                 </Stack>

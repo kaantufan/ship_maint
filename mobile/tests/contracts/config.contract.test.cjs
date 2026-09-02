@@ -57,6 +57,13 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
   });
 });
 
+test('disables Android native-stack transitions for the RN 0.86 Fabric mount boundary', () => {
+  const rootLayout = fs.readFileSync(path.join(mobileRoot, 'src/app/_layout.tsx'), 'utf8');
+
+  assert.match(rootLayout, /import \{ Platform \} from 'react-native';/);
+  assert.match(rootLayout, /animation:\s*Platform\.OS === 'android' \? 'none' : 'default'/);
+});
+
 test('enables SQLCipher for both CNG platforms and pins native targets', () => {
   const sqlite = pluginOptions('expo-sqlite');
   const build = pluginOptions('expo-build-properties');
