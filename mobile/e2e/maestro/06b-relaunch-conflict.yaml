@@ -6,6 +6,8 @@ name: P1 multipart relaunch and conflict recovery
 - openLink:
     link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
 - back
+- launchApp:
+    clearState: false
 - extendedWaitUntil:
     visible:
       text: Load embedded bundle
