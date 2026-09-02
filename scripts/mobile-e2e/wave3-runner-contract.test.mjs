@@ -289,6 +289,11 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   ]) assert.match(multiWork, new RegExp(`assertNotVisible:[\\s\\S]{0,80}${forbidden}`));
 
   assert.match(multipartStart, /add-document-evidence/);
+  assert.match(
+    multipartStart,
+    /id: meter-input[\s\S]*?inputText: \$\{MAESTRO_E2E_METER_READING\}[\s\S]*?- hideKeyboard[\s\S]*?id: add-document-evidence/,
+    'multipart checkpoint must complete the metered work form before adding protected evidence',
+  );
   assert.match(multipartStart, /evidence-ready/);
   assert.match(multipartStart, /receipt-pending-evidence/);
   assert.match(multipartRecovery, /clearState:\s*false/);

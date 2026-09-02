@@ -69,6 +69,16 @@ name: P1 multipart checkpoint before relaunch
     id: checklist-0-affirmative
 - scrollUntilVisible:
     element:
+      id: meter-input
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: meter-input
+- eraseText
+- inputText: ${MAESTRO_E2E_METER_READING}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
       id: add-document-evidence
     direction: DOWN
     timeout: 20000
