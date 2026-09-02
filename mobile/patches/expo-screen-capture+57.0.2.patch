@@ -2,42 +2,26 @@ diff --git a/node_modules/expo-screen-capture/android/src/main/java/expo/modules
 index e76da2f..77dd906 100644
 --- a/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
 +++ b/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
-@@ -3,6 +3,7 @@ package expo.modules.screencapture
- import android.Manifest
- import android.app.Activity
- import android.content.Context
+@@ -5,0 +6 @@
 +import android.content.pm.PackageManager
- import android.os.Build
- import android.util.Log
- import android.view.WindowManager
-@@ -47,12 +48,10 @@ class ScreenCaptureModule : Module() {
-     Events(eventName)
-     OnCreate {
+@@ -50,4 +51,2 @@
 -      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 -        screenCaptureCallback = Activity.ScreenCaptureCallback {
 -          emitEvent()
 -        }
 +      if (hasScreenCaptureDetectionPermission()) {
 +        // Android 14+ throws when this callback is registered without DETECT_SCREEN_CAPTURE.
-         // Let's try to register the callback
-         registerCallback()
+@@ -56 +55 @@
 -      } else {
 +      } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasMediaScreenshotPermission()) {
-         screenshotEventEmitter = ScreenshotEventEmitter(context) {
-           emitEvent()
-         }
-@@ -104,19 +103,63 @@ class ScreenCaptureModule : Module() {
-     OnDestroy {
-       screenshotEventEmitter?.onHostDestroy()
+@@ -107,5 +106 @@
 -      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 -        screenCaptureCallback?.let {
 -          safeCurrentActivity?.unregisterScreenCaptureCallback(it)
 -        }
 -      }
 +      unregisterCallback()
-+    }
-+  }
-+
+@@ -114,0 +110,21 @@
 +  private fun hasScreenCaptureDetectionPermission(): Boolean {
 +    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 +      return false
@@ -55,14 +39,14 @@ index e76da2f..77dd906 100644
 +      Manifest.permission.READ_MEDIA_IMAGES
 +    } else {
 +      Manifest.permission.READ_EXTERNAL_STORAGE
-     }
++    }
 +    return reactContext.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-   }
-   private fun registerCallback() {
++  }
++
+@@ -116 +132 @@
 -    if (isRegistered) {
 +    if (isRegistered || !hasScreenCaptureDetectionPermission()) {
-       return
-     }
+@@ -119,2 +135,6 @@
 -    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 -      safeCurrentActivity?.registerScreenCaptureCallback(currentActivity.mainExecutor, screenCaptureCallback!!) ?: return
 +    val activity = safeCurrentActivity ?: return
@@ -71,13 +55,12 @@ index e76da2f..77dd906 100644
 +    }.also { screenCaptureCallback = it }
 +    try {
 +      activity.registerScreenCaptureCallback(activity.mainExecutor, callback)
-       isRegistered = true
+@@ -121,0 +142,4 @@
 +    } catch (error: SecurityException) {
 +      // Permission state can change between the check and registration; stay fail-closed.
 +      screenCaptureCallback = null
 +      Log.w("ExpoScreenCapture", "Could not register screenshot callback: ${error.message}")
-+    }
-+  }
+@@ -123,0 +148,19 @@
 +
 +  private fun unregisterCallback() {
 +    val callback = screenCaptureCallback ?: return
@@ -93,8 +76,7 @@ index e76da2f..77dd906 100644
 +          Log.w("ExpoScreenCapture", "Could not unregister screenshot callback: ${error.message}")
 +        }
 +      }
-     }
++    }
 +    isRegistered = false
 +    screenCaptureCallback = null
-   }
- }
++  }

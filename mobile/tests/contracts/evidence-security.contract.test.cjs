@@ -10,7 +10,7 @@ const app = require(path.join(root, 'app.json')).expo;
 
 test('pins Expo 57 camera and image re-encoding without gallery dependencies', () => {
   assert.equal(pkg.dependencies['expo-camera'], '~57.0.4');
-  assert.equal(pkg.dependencies['expo-image-manipulator'], '~57.0.13');
+  assert.equal(pkg.dependencies['expo-image-manipulator'], '~57.0.15');
   assert.equal(pkg.dependencies['expo-media-library'], undefined);
   assert.equal(pkg.dependencies['expo-image-picker'], undefined);
   assert.equal(app.ios.infoPlist.NSPhotoLibraryUsageDescription, undefined);

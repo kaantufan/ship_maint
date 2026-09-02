@@ -7838,6 +7838,10 @@ export class ProductionMobileRuntime {
       }
       return;
     }
+    // SecureStore closure-marker inspection is an authoritative startup read.
+    // Defer it until the lifecycle is foregrounded so a background provider
+    // cannot touch credential storage before its explicit retry boundary.
+    if (!isStartCurrent()) return;
     let startupClosureMarker: DurableLogoutClosureMarker | null = null;
     try {
       const markerOutcome = await this.boundedLogoutOperation(this.readLogoutClosureMarker());
