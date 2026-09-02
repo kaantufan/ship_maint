@@ -603,16 +603,22 @@ export function assertCleanRepository(repository) {
 }
 
 function committedSourceEntries(repository, commit) {
+  // assertCleanRepository() has already verified that the index matches HEAD
+  // and that no skip-worktree/assume-unchanged flags are present. Read the
+  // committed entries from that validated index instead of recursively
+  // mmap'ing every tree object. On cloud-backed macOS worktrees, an older
+  // loose tree object may be dataless and block indefinitely even though the
+  // clean index and working bytes are available.
   const records = execFileSync(
-    'git', ['-C', repository, 'ls-tree', '-rz', '-r', '--full-tree', commit],
+    'git', ['-C', repository, 'ls-files', '--stage', '-z'],
     { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024 },
   ).toString('utf8').split('\0').filter(Boolean).filter((record) => {
     const separator = record.indexOf('\t');
     return separator >= 0 && isConsumedSourcePath(record.slice(separator + 1));
   });
   return records.map((record) => {
-    const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(record);
-    if (!match) throw new Error('Mobile E2E committed source tree contains an unsupported entry');
+    const match = /^(100644|100755) ([0-9a-f]{40}) 0\t(.+)$/.exec(record);
+    if (!match) throw new Error('Mobile E2E validated index contains an unsupported entry');
     const [, mode, objectId, relativePath] = match;
     if (path.isAbsolute(relativePath) || relativePath.split('/').some((segment) => segment === '..')) {
       throw new Error('Mobile E2E committed source tree contains an unsafe path');
