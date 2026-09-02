@@ -2178,7 +2178,10 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /-PreactNativeArchitectures=arm64-v8a/);
   assert.match(runner, /build_lock_acquired=1/);
   assert.match(runner, /\[\[ "\$build_lock_acquired" == 1 \]\]/);
-  assert.match(runner, /else\n\s+node "\$script_dir\/android-build-control\.mjs" recover-acquire-failure/);
+  assert.match(
+    runner,
+    /else\n\s+run_bounded_process "\$android_adb_timeout_seconds" node[\s\\n]+"\$script_dir\/android-build-control\.mjs" recover-acquire-failure/,
+  );
   assert.doesNotMatch(
     runner,
     /rg -F 'android:debuggable="false"'/,

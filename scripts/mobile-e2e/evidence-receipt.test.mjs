@@ -23,6 +23,7 @@ import {
   FIXTURE_ZERO_COUNT_KEYS,
   ANDROID_PACKAGE_PROVENANCE,
   captureAndroidPackageProvenance,
+  verifyAndroidPackageProvenance,
 } from './evidence-receipt.mjs';
 
 test('source registry covers complete Task8C inputs and excludes generated or secret-bearing trees', () => {
@@ -57,8 +58,47 @@ test('Android package provenance binds lock, installed manifest/native bytes and
       fs.copyFileSync(path.join(repository, relativePath), target);
     }
     const output = path.join(root, 'android-package-provenance.json');
-    assert.deepEqual(captureAndroidPackageProvenance({ repository: root, output }), ANDROID_PACKAGE_PROVENANCE);
+    const captured = captureAndroidPackageProvenance({ repository: root, output });
+    assert.deepEqual(captured, ANDROID_PACKAGE_PROVENANCE);
+    assert.deepEqual(
+      verifyAndroidPackageProvenance({ repository: root, provenance: output }),
+      ANDROID_PACKAGE_PROVENANCE,
+    );
+    for (const required of [
+      'mobile/node_modules/expo-screen-capture/android/build.gradle',
+      'mobile/node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml',
+      'mobile/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt',
+      'mobile/node_modules/expo-screen-capture/expo-module.config.json',
+      'mobile/node_modules/expo-screen-capture/build/ScreenCapture.js',
+      'mobile/node_modules/expo-screen-capture/src/ScreenCapture.ts',
+      'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar',
+    ]) assert.ok(captured.package.installed.some(({ relativePath }) => relativePath === required), `missing package input: ${required}`);
+    const rootExecutable = path.join(root, 'mobile/node_modules/expo-screen-capture/react-native.config.js');
+    fs.writeFileSync(rootExecutable, 'module.exports = {}\n');
+    assert.throws(
+      () => verifyAndroidPackageProvenance({ repository: root, provenance: output }),
+      /root executable input is not allowed/,
+    );
+    fs.rmSync(rootExecutable);
+    const extra = path.join(root, 'mobile/node_modules/expo-screen-capture/android/src/main/Unexpected.kt');
+    fs.writeFileSync(extra, 'package drift\n');
+    assert.throws(
+      () => captureAndroidPackageProvenance({ repository: root, output: path.join(root, 'extra.json') }),
+      /exact patched result/,
+    );
+    fs.rmSync(extra);
+    const symlink = path.join(root, 'mobile/node_modules/expo-screen-capture/android/src/main/UnexpectedLink.kt');
+    fs.symlinkSync('AndroidManifest.xml', symlink);
+    assert.throws(
+      () => captureAndroidPackageProvenance({ repository: root, output: path.join(root, 'symlink.json') }),
+      /unsafe/,
+    );
+    fs.rmSync(symlink);
     fs.appendFileSync(path.join(root, ANDROID_PACKAGE_PROVENANCE.package.installed[1].relativePath), '\n');
+    assert.throws(
+      () => verifyAndroidPackageProvenance({ repository: root, provenance: output }),
+      /changed after provenance capture/,
+    );
     assert.throws(
       () => captureAndroidPackageProvenance({ repository: root, output: path.join(root, 'drift.json') }),
       /exact patched result/,
@@ -335,7 +375,7 @@ function addAndroidNativeEvidence(state) {
       androidSdkRoot: '/opt/homebrew/share/android-commandlinetools',
       androidSdkInventorySha256: sha256(fs.readFileSync(path.join(state.root, 'android-sdk-inventory.json'))),
       maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
-      androidAdbTimeoutSeconds: 30, maestroTimeoutSeconds: 900,
+      androidAdbTimeoutSeconds: 30, androidBootTimeoutSeconds: 180, maestroTimeoutSeconds: 900,
       androidTemplateProvenanceSha256: sha256(fs.readFileSync(path.join(state.root, 'android-build-template-provenance.json'))),
     },
     debugTrust: {
@@ -379,7 +419,9 @@ function addAndroidCrashAttestation(state) {
       schemaVersion: 1,
       status: 'PARTIAL',
       redacted: true,
-      applicationPid: null,
+      applicationPid: 111,
+      postFailureApplicationPid: 111,
+      pidAttribution: 'PID_BOUND',
       sources: {
         tombstone: { status: 'UNAVAILABLE', artifact: 'android-failure-tombstone.redacted.log' },
         applicationExitInfo: { status: 'CAPTURED', artifact: 'android-failure-application-exit-info.redacted.log' },
@@ -388,8 +430,8 @@ function addAndroidCrashAttestation(state) {
     },
   }));
   write('android-failure-tombstone.redacted.log', 'NERYTH_MOBILE_TOMBSTONE_UNAVAILABLE\n');
-  write('android-failure-application-exit-info.redacted.log', 'ApplicationExitInfo: neryth-test-crash-marker\n');
-  write('android-failure-logcat.redacted.log', 'NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE\nlogcat: neryth-test-crash-marker\n');
+  write('android-failure-application-exit-info.redacted.log', 'ApplicationExitInfo: pid=111 package=com.neryth.cmms neryth-test-crash-marker\n');
+  write('android-failure-logcat.redacted.log', '111 F DEBUG neryth-test-crash-marker\n');
 }
 
 test('Maestro JUnit parser rejects zero-test, errored and text-decoy false greens', () => {
@@ -767,6 +809,90 @@ test('FAILED Android Maestro receipt binds redacted tombstone, ApplicationExitIn
       () => validateReceipt(state.receipt, state.root, 'b'.repeat(40)),
       /Required native receipt artifact|crash attestation|hashes/,
     );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('FAILED Android receipt validates package provenance when the artifact is present', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-maestro';
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    const provenancePath = path.join(state.root, 'android-package-provenance.json');
+    const provenance = JSON.parse(fs.readFileSync(provenancePath, 'utf8'));
+    provenance.package.version = '57.0.3';
+    fs.writeFileSync(provenancePath, JSON.stringify(provenance));
+    const receipt = JSON.parse(fs.readFileSync(state.receipt, 'utf8'));
+    const provenanceStat = fs.statSync(provenancePath);
+    receipt.artifacts['android-package-provenance.json'] = {
+      bytes: provenanceStat.size, sha256: sha256(fs.readFileSync(provenancePath)),
+    };
+    const receiptBody = { ...receipt };
+    delete receiptBody.receiptSha256;
+    receipt.receiptSha256 = sha256(canonical(receiptBody));
+    fs.writeFileSync(state.receipt, JSON.stringify(receipt));
+    assert.throws(
+      () => validateReceipt(state.receipt, state.root, 'b'.repeat(40)),
+     /exact locked and patched result/,
+   );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('Android crash receipt rejects captured evidence without exact PID attribution', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    addAndroidCrashAttestation(state);
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-maestro';
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    const stagePath = path.join(state.root, 'maestro-failure-stage.json');
+    const original = JSON.parse(fs.readFileSync(stagePath, 'utf8'));
+
+    const unbound = globalThis.structuredClone(original);
+    unbound.crashAttestation.applicationPid = null;
+    unbound.crashAttestation.postFailureApplicationPid = null;
+    unbound.crashAttestation.pidAttribution = 'PID_UNAVAILABLE';
+    fs.writeFileSync(stagePath, JSON.stringify(unbound));
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /exact PID attribution|crash attestation/i,
+    );
+
+    const mismatched = globalThis.structuredClone(original);
+    mismatched.crashAttestation.postFailureApplicationPid = 222;
+    mismatched.crashAttestation.pidAttribution = 'PID_MISMATCH';
+    fs.writeFileSync(stagePath, JSON.stringify(mismatched));
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /exact PID attribution|crash attestation/i,
+    );
+
+    const ambiguous = globalThis.structuredClone(original);
+    ambiguous.crashAttestation.status = 'AMBIGUOUS';
+    for (const source of Object.values(ambiguous.crashAttestation.sources)) source.status = 'AMBIGUOUS';
+    fs.writeFileSync(stagePath, JSON.stringify(ambiguous));
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40)).crashAttestation.status, 'AMBIGUOUS');
+
+    for (const pidAttribution of ['PID_LIFECYCLE_UNBOUND', 'PID_POST_UNAVAILABLE']) {
+      const unboundProcess = globalThis.structuredClone(ambiguous);
+      unboundProcess.crashAttestation.pidAttribution = pidAttribution;
+      unboundProcess.crashAttestation.postFailureApplicationPid = null;
+      fs.rmSync(state.receipt, { force: true });
+      fs.writeFileSync(stagePath, JSON.stringify(unboundProcess));
+      createReceipt(state.metadata, state.root, state.receipt);
+      assert.equal(
+        validateReceipt(state.receipt, state.root, 'b'.repeat(40)).crashAttestation.pidAttribution,
+        pidAttribution,
+      );
+    }
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

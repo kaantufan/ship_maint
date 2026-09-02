@@ -6,6 +6,17 @@ repository_root="$(cd "$script_dir/../.." && pwd -P)"
 # shellcheck source=lib.sh
 source "$script_dir/lib.sh"
 
+android_control_timeout_seconds=30
+bounded_command_runner="$repository_root/scripts/lib/run-bounded-command.sh"
+[[ -f "$bounded_command_runner" && ! -L "$bounded_command_runner" ]] \
+  || mobile_e2e_die 'Mobile E2E requires the repository bounded command runner'
+run_bounded_process() {
+  /bin/bash "$bounded_command_runner" "$@"
+}
+run_android_control() {
+  run_bounded_process "$android_control_timeout_seconds" node "$script_dir/android-emulator-control.mjs" "$@"
+}
+
 pg_image_id='sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179f0fb'
 redis_image_id='sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
 
@@ -139,13 +150,14 @@ cleanup() {
       android_cleanup_command='verify-cleanup'
       android_cleanup_args+=("$android_emulator_cleanup")
     fi
-    if node "$script_dir/android-emulator-control.mjs" "$android_cleanup_command" \
+    if run_android_control "$android_cleanup_command" \
       "${android_cleanup_args[@]}" >"$android_emulator_cleanup.outer" 2>>"$backend_log"; then
       mv "$android_emulator_cleanup.outer" "$android_emulator_cleanup" || native_device_status=1
     else
       native_device_status=1
     fi
-    if node "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_android_marker" \
+    if run_bounded_process "$android_control_timeout_seconds" node \
+      "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_android_marker" \
       >"$generated_android_cleanup.outer" 2>>"$backend_log"; then
       mv "$generated_android_cleanup.outer" "$generated_android_cleanup" || native_tree_status=1
     else

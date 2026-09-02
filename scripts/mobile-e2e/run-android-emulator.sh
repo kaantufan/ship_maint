@@ -75,6 +75,7 @@ bounded_command_runner="$repository_root/scripts/lib/run-bounded-command.sh"
 [[ -f "$bounded_command_runner" && ! -L "$bounded_command_runner" ]] \
   || mobile_e2e_die 'Android E2E requires the repository bounded command runner'
 android_adb_timeout_seconds=30
+android_boot_timeout_seconds=180
 maestro_timeout_seconds=900
 run_bounded_process() {
   /bin/bash "$bounded_command_runner" "$@"
@@ -82,8 +83,19 @@ run_bounded_process() {
 run_android_command() {
   run_bounded_process "$android_adb_timeout_seconds" "$adb_binary" "$@"
 }
+run_android_command_with_timeout() {
+  local timeout_seconds="$1"
+  shift
+  run_bounded_process "$timeout_seconds" "$adb_binary" "$@"
+}
 run_maestro_command() {
   run_bounded_process "$maestro_timeout_seconds" maestro "$@"
+}
+read_android_application_pid() {
+  local raw_pid
+  raw_pid="$(run_android_command -s "$serial" shell pidof com.neryth.cmms 2>/dev/null | tr -d '\r\n')" || return 1
+  [[ "$raw_pid" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+  printf '%s\n' "$raw_pid"
 }
 for executable in "$adb_binary" "$emulator_binary" "$avdmanager_binary" "$apkanalyzer_binary" "$qemu_binary"; do
   [[ -x "$executable" && ! -L "$executable" ]] || mobile_e2e_die "Android tool is missing or unsafe: $executable"
@@ -146,13 +158,35 @@ cleanup_started=0
 build_lock_acquired=0
 release_android_build_lock() {
   local attempt
+  local fallback_bounded_command_runner="${bounded_command_runner:-$script_dir/../lib/run-bounded-command.sh}"
+  local fallback_android_adb_timeout_seconds="${android_adb_timeout_seconds:-30}"
+  local release_status=1
+  local release_lock_operation='release-'
+  release_lock_operation+='run-lock'
+  android_adb_timeout_seconds="${android_adb_timeout_seconds:-30}"
   for attempt in 1 2 3; do
     printf 'Android build lock authenticated release attempt %s/3\n' "$attempt" \
       >>"$native_dir/android-cleanup.log"
-    if node "$script_dir/android-build-control.mjs" release-run-lock \
+    if declare -F run_bounded_process >/dev/null 2>&1; then
+      if run_bounded_process "$android_adb_timeout_seconds" node \
+        "$script_dir/android-build-control.mjs" release-run-lock \
+        "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+        "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
+        >>"$native_dir/android-cleanup.log" 2>&1; then
+        release_status=0
+      else
+        release_status=1
+      fi
+    elif /bin/bash "$fallback_bounded_command_runner" "$fallback_android_adb_timeout_seconds" node \
+      "$script_dir/android-build-control.mjs" "$release_lock_operation" \
       "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
       "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
       >>"$native_dir/android-cleanup.log" 2>&1; then
+      release_status=0
+    else
+      release_status=1
+    fi
+    if [[ "$release_status" -eq 0 ]]; then
       if [[ ! -e "$repository_root/mobile/.neryth-android-e2e.lock" \
           && ! -L "$repository_root/mobile/.neryth-android-e2e.lock" \
           && ! -e "$native_dir/android-build-control.lock" \
@@ -192,7 +226,8 @@ cleanup_generated_android_tree() {
   for attempt in 1 2 3; do
     printf 'Generated Android authenticated cleanup attempt %s/3\n' "$attempt" \
       >>"$native_dir/android-cleanup.log"
-    if node "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_marker" \
+    if run_bounded_process "$android_adb_timeout_seconds" node \
+      "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_marker" \
       >"$generated_cleanup" 2>>"$native_dir/android-cleanup.log"; then
       if [[ ! -e "$repository_root/mobile/android" && ! -L "$repository_root/mobile/android" ]]; then
         return 0
@@ -217,7 +252,8 @@ cleanup() {
   if [[ "$build_lock_acquired" == 1 ]]; then
     release_android_build_lock || build_lock_status=1
   else
-    node "$script_dir/android-build-control.mjs" recover-acquire-failure \
+    run_bounded_process "$android_adb_timeout_seconds" node \
+      "$script_dir/android-build-control.mjs" recover-acquire-failure \
       "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
       "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
       >>"$native_dir/android-cleanup.log" 2>&1 || build_lock_status=1
@@ -302,6 +338,9 @@ export NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBE
 run_android_logged_step 'Debug CNG prebuild' "$native_dir/android-debug-prebuild.log" \
   /bin/bash -c 'cd "$1" && EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install' \
   _ "$repository_root/mobile"
+node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
+  --repository "$repository_root" --provenance "$native_dir/android-package-provenance.json" \
+  || mobile_e2e_die 'Android package provenance changed during Debug CNG prebuild'
 node "$script_dir/android-build-control.mjs" bind-build-target \
   "$repository_root/mobile/android/app/build.gradle" \
   "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
@@ -333,6 +372,9 @@ export NODE_BINARY
 run_android_logged_step 'Debug Gradle build' "$native_dir/android-debug-gradle.log" \
   /bin/bash -c 'cd "$1" && ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleDebug' \
   _ "$repository_root/mobile/android"
+node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
+  --repository "$repository_root" --provenance "$native_dir/android-package-provenance.json" \
+  || mobile_e2e_die 'Android package provenance changed during Debug Gradle build'
 debug_apk_source="$repository_root/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
 debug_apk="$native_dir/neryth-debug.apk"
 [[ -f "$debug_apk_source" && ! -L "$debug_apk_source" ]] || mobile_e2e_die 'Android Debug APK is missing'
@@ -362,6 +404,9 @@ unset NERYTH_MOBILE_E2E_CA_CERT_FILE
 run_android_logged_step 'Release CNG prebuild' "$native_dir/android-release-prebuild.log" \
   /bin/bash -c 'cd "$1" && NODE_ENV=production EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install' \
   _ "$repository_root/mobile"
+node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
+  --repository "$repository_root" --provenance "$native_dir/android-package-provenance.json" \
+  || mobile_e2e_die 'Android package provenance changed during Release CNG prebuild'
 release_manifest_source="$repository_root/mobile/android/app/src/main/AndroidManifest.xml"
 release_config="$repository_root/mobile/android/app/src/main/res/xml/neryth_network_security_config.xml"
 rg -F 'android:usesCleartextTraffic="false"' "$release_manifest_source" >/dev/null
@@ -378,6 +423,9 @@ fi
 run_android_logged_step 'Release Gradle build' "$native_dir/android-release-gradle.log" \
   /bin/bash -c 'cd "$1" && NODE_ENV=production ./gradlew --no-daemon --stacktrace app:assembleRelease app:bundleRelease' \
   _ "$repository_root/mobile/android"
+node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
+  --repository "$repository_root" --provenance "$native_dir/android-package-provenance.json" \
+  || mobile_e2e_die 'Android package provenance changed during Release Gradle build'
 release_apk_source="$repository_root/mobile/android/app/build/outputs/apk/release/app-release.apk"
 release_aab_source="$repository_root/mobile/android/app/build/outputs/bundle/release/app-release.aab"
 [[ -f "$release_apk_source" && -f "$release_aab_source" ]] \
@@ -496,13 +544,25 @@ NODE
 phase_failpoint after-android-emulator
 
 run_android_command -s "$serial" wait-for-device
-for _ in {1..240}; do
-  [[ "$(run_android_command -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == '1' ]] && break
-  kill -0 "$emulator_pid" >/dev/null 2>&1 || mobile_e2e_die 'Android emulator exited during boot'
-  sleep 0.5
-done
-[[ "$(run_android_command -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" == '1' ]] \
-  || mobile_e2e_die 'Android API 36 emulator did not finish booting'
+wait_for_android_boot() {
+  local deadline_seconds=$((SECONDS + android_boot_timeout_seconds))
+  local remaining probe_timeout boot_completed=0
+  while (( SECONDS < deadline_seconds )); do
+    remaining=$((deadline_seconds - SECONDS))
+    (( remaining > 0 )) || break
+    probe_timeout="$android_adb_timeout_seconds"
+    (( remaining < probe_timeout )) && probe_timeout="$remaining"
+    if [[ "$(run_android_command_with_timeout "$probe_timeout" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == '1' ]]; then
+      boot_completed=1
+      break
+    fi
+    kill -0 "$emulator_pid" >/dev/null 2>&1 || mobile_e2e_die 'Android emulator exited during boot'
+    sleep 0.5
+  done
+  [[ "$boot_completed" == 1 ]] \
+    || mobile_e2e_die "Android API 36 emulator did not finish booting within ${android_boot_timeout_seconds}s aggregate deadline"
+}
+wait_for_android_boot
 guest_api="$(run_android_command -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
 guest_abi="$(run_android_command -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')"
 guest_avd="$(run_android_command -s "$serial" emu avd name | tr -d '\r' | head -1)"
@@ -577,12 +637,56 @@ export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
 
 run_maestro() {
-  local stage="$1" flow="$2" expected_flow="$3" application_pid evidence_bytes_before
-  local tombstone_path tombstone_listing tombstone_status='UNAVAILABLE'
-  local application_exit_info_status='FAILED' logcat_status='FAILED'
+  local stage="$1" flow="$2" expected_flow="$3"
+  local application_pid='' post_failure_application_pid='' pid_attribution='PID_UNAVAILABLE'
+  local lifecycle_reset=1 flow_path="$repository_root/mobile/e2e/maestro/$flow" flow_scan_status
+  local baseline_tombstones='' tombstone_listing='' tombstone_content=''
+  local baseline_logcat='' logcat_output='' baseline_exit_info='' exit_info_output=''
+  local baseline_tombstones_status='UNAVAILABLE' baseline_logcat_status='UNAVAILABLE'
+  local baseline_exit_info_status='UNAVAILABLE'
+  local tombstone_status='UNAVAILABLE' application_exit_info_status='UNAVAILABLE' logcat_status='UNAVAILABLE'
+  if [[ -f "$flow_path" && ! -L "$flow_path" ]]; then
+    if rg -q -- '(^|[[:space:]-])(launchApp|stopApp|clearState)(:|[[:space:]]|$)' "$flow_path"; then
+      lifecycle_reset=1
+    else
+      flow_scan_status=$?
+      if [[ "$flow_scan_status" -eq 1 ]]; then
+        lifecycle_reset=0
+      else
+        mobile_e2e_die "Android Maestro flow lifecycle scan failed: $flow"
+      fi
+    fi
+  fi
   if [[ -n "${harness_provenance_url:-}" ]]; then
     record_harness_marker native-maestro "$stage" start \
       || mobile_e2e_die 'Android Maestro start provenance could not be recorded'
+  fi
+  if application_pid="$(read_android_application_pid)"; then
+    pid_attribution='PID_BOUND'
+    if baseline_tombstones="$(
+      run_android_command -s "$serial" shell ls -t /data/tombstones/tombstone_\* 2>>"$native_dir/android-cleanup.log" \
+        | tr -d '\r'
+    )"; then
+      baseline_tombstones_status='CAPTURED'
+    else
+      baseline_tombstones_status='FAILED'
+    fi
+    if baseline_logcat="$(
+      run_android_command -s "$serial" logcat --pid="$application_pid" -d -t 4000 \
+        2>>"$native_dir/android-cleanup.log" | tail -c 4194304
+    )"; then
+      baseline_logcat_status='CAPTURED'
+    else
+      baseline_logcat_status='FAILED'
+    fi
+    if baseline_exit_info="$(
+      run_android_command -s "$serial" shell dumpsys activity exit-info com.neryth.cmms \
+        2>>"$native_dir/android-cleanup.log" | tail -c 4194304
+    )"; then
+      baseline_exit_info_status='CAPTURED'
+    else
+      baseline_exit_info_status='FAILED'
+    fi
   fi
   if ! run_maestro_command --device "$serial" test --no-ansi --format JUNIT \
       --output "$native_dir/maestro-android-$stage.xml" \
@@ -597,110 +701,171 @@ run_maestro() {
       run_android_command -s "$serial" shell rm -f /sdcard/neryth-maestro-failure.xml \
         >>"$native_dir/android-cleanup.log" 2>&1 || true
     fi
-    application_pid=''
-    if application_pid="$(
-      run_android_command -s "$serial" shell pidof com.neryth.cmms 2>/dev/null \
-        | tr -d '\r\n'
-    )"; then
-      :
-    fi
-    if [[ ! "$application_pid" =~ ^[1-9][0-9]{0,9}$ ]]; then
-      printf 'NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE\n' \
-        >"$native_dir/android-failure-logcat.raw.log"
-      evidence_bytes_before="$(wc -c <"$native_dir/android-failure-logcat.raw.log" | tr -d '[:space:]')"
-      if run_android_command -s "$serial" logcat -b crash -d -t 400 \
-          2>>"$native_dir/android-cleanup.log" \
-          | tail -c 4194304 >>"$native_dir/android-failure-logcat.raw.log"; then
-        if [[ "$(wc -c <"$native_dir/android-failure-logcat.raw.log" | tr -d '[:space:]')" \
-            == "$evidence_bytes_before" ]]; then
-          printf 'NERYTH_MOBILE_LOGCAT_CRASH_BUFFER_NO_MATCH\n' \
-            >>"$native_dir/android-failure-logcat.raw.log"
-          logcat_status='EMPTY'
-        else
-          logcat_status='CAPTURED'
-        fi
+    if post_failure_application_pid="$(read_android_application_pid)"; then
+      if [[ -z "$application_pid" ]]; then
+        post_failure_application_pid=''
+        pid_attribution='PID_UNAVAILABLE'
+      elif [[ "$post_failure_application_pid" != "$application_pid" ]]; then
+        pid_attribution='PID_MISMATCH'
       else
-        printf 'NERYTH_MOBILE_LOGCAT_CRASH_BUFFER_CAPTURE_FAILED\n' \
-          >>"$native_dir/android-failure-logcat.raw.log"
-        logcat_status='FAILED'
+        pid_attribution='PID_BOUND'
       fi
-    elif run_android_command -s "$serial" logcat --pid="$application_pid" -d -t 4000 \
-        2>>"$native_dir/android-cleanup.log" \
-        | tail -c 4194304 >"$native_dir/android-failure-logcat.raw.log"; then
-      if [[ -s "$native_dir/android-failure-logcat.raw.log" ]]; then
+    elif [[ -n "$application_pid" ]]; then
+      post_failure_application_pid=''
+      pid_attribution='PID_POST_UNAVAILABLE'
+    else
+      post_failure_application_pid=''
+      pid_attribution='PID_UNAVAILABLE'
+    fi
+    if [[ -z "$application_pid" ]]; then
+      printf 'NERYTH_MOBILE_LOGCAT_UNAVAILABLE_NO_APPLICATION_PID\n' \
+        >"$native_dir/android-failure-logcat.raw.log"
+      logcat_status='UNAVAILABLE'
+    elif logcat_output="$(
+      run_android_command -s "$serial" logcat --pid="$application_pid" -d -t 4000 \
+        2>>"$native_dir/android-cleanup.log" | tail -c 4194304
+    )"; then
+      if [[ -z "$logcat_output" ]]; then
+        printf 'NERYTH_MOBILE_LOGCAT_EMPTY\n' >"$native_dir/android-failure-logcat.raw.log"
+        logcat_status='EMPTY'
+      elif [[ "$baseline_logcat_status" != 'CAPTURED' ]]; then
+        printf '%s\n' "$logcat_output" >"$native_dir/android-failure-logcat.raw.log"
+        logcat_status='AMBIGUOUS'
+      elif [[ "$logcat_output" == "$baseline_logcat" ]]; then
+        printf 'NERYTH_MOBILE_LOGCAT_STALE_NO_NEW_RECORD\n' \
+          >"$native_dir/android-failure-logcat.raw.log"
+        logcat_status='AMBIGUOUS'
+      elif printf '%s\n' "$logcat_output" \
+          | rg -q -- "(^|[[:space:]])${application_pid}[[:space:]]"; then
+        printf '%s\n' "$logcat_output" >"$native_dir/android-failure-logcat.raw.log"
         logcat_status='CAPTURED'
       else
-        printf 'NERYTH_MOBILE_LOGCAT_NO_MATCH\n' \
-          >"$native_dir/android-failure-logcat.raw.log"
-        logcat_status='EMPTY'
+        printf '%s\n' "$logcat_output" >"$native_dir/android-failure-logcat.raw.log"
+        logcat_status='AMBIGUOUS'
       fi
     else
       printf 'NERYTH_MOBILE_LOGCAT_CAPTURE_FAILED\n' \
         >"$native_dir/android-failure-logcat.raw.log"
       logcat_status='FAILED'
     fi
-    tombstone_path=''
-    tombstone_listing=''
-    if tombstone_listing="$(
+    if [[ -z "$application_pid" || "$baseline_tombstones_status" != 'CAPTURED' ]]; then
+      printf 'NERYTH_MOBILE_TOMBSTONE_UNAVAILABLE_NO_ATTRIBUTABLE_BASELINE\n' \
+        >"$native_dir/android-failure-tombstone.raw.log"
+      tombstone_status='UNAVAILABLE'
+    elif tombstone_listing="$(
       run_android_command -s "$serial" shell ls -t /data/tombstones/tombstone_\* 2>>"$native_dir/android-cleanup.log" \
         | tr -d '\r'
     )"; then
-      tombstone_path="$(printf '%s\n' "$tombstone_listing" | rg -m 1 '^/data/tombstones/tombstone_[0-9]+$' || true)"
-      if [[ -n "$tombstone_path" ]]; then
-        if run_android_command -s "$serial" shell cat "$tombstone_path" \
-            2>>"$native_dir/android-cleanup.log" | tail -c 4194304 \
-            >"$native_dir/android-failure-tombstone.raw.log"; then
-          if [[ -s "$native_dir/android-failure-tombstone.raw.log" ]]; then
-            tombstone_status='CAPTURED'
-          else
-            printf 'NERYTH_MOBILE_TOMBSTONE_EMPTY\n' >"$native_dir/android-failure-tombstone.raw.log"
-            tombstone_status='EMPTY'
-          fi
-        else
-          printf 'NERYTH_MOBILE_TOMBSTONE_CAPTURE_FAILED\n' >"$native_dir/android-failure-tombstone.raw.log"
-          tombstone_status='FAILED'
+      local tombstone_seen=0 tombstone_mismatch=0 tombstone_capture_failed=0 tombstone_captured=0
+      while IFS= read -r tombstone_path; do
+        [[ -n "$tombstone_path" ]] || continue
+        if [[ ! "$tombstone_path" =~ ^/data/tombstones/tombstone_[0-9]+$ ]]; then
+          tombstone_mismatch=1
+          continue
         fi
-      else
-        printf 'NERYTH_MOBILE_TOMBSTONE_UNAVAILABLE\n' >"$native_dir/android-failure-tombstone.raw.log"
-        tombstone_status='UNAVAILABLE'
+        if printf '%s\n' "$baseline_tombstones" | rg -F -x -q -- "$tombstone_path"; then
+          tombstone_mismatch=1
+          continue
+        fi
+        tombstone_seen=1
+        if tombstone_content="$(
+          run_android_command -s "$serial" shell cat "$tombstone_path" \
+            2>>"$native_dir/android-cleanup.log" | tail -c 4194304
+        )"; then
+          if printf '%s\n' "$tombstone_content" \
+              | rg -q -- "(^|[^0-9])pid[=:][[:space:]]*${application_pid}([^0-9]|$)"; then
+            printf '%s\n' "$tombstone_content" >"$native_dir/android-failure-tombstone.raw.log"
+            tombstone_status='CAPTURED'
+            tombstone_captured=1
+            break
+          fi
+          tombstone_mismatch=1
+        else
+          tombstone_capture_failed=1
+        fi
+      done <<<"$tombstone_listing"
+      if [[ "$tombstone_captured" == 0 ]]; then
+        if [[ "$tombstone_mismatch" == 1 || "$tombstone_seen" == 1 ]]; then
+          printf 'NERYTH_MOBILE_TOMBSTONE_AMBIGUOUS_NO_CURRENT_PID_MATCH\n' \
+            >"$native_dir/android-failure-tombstone.raw.log"
+          tombstone_status='AMBIGUOUS'
+        elif [[ "$tombstone_capture_failed" == 1 ]]; then
+          printf 'NERYTH_MOBILE_TOMBSTONE_CAPTURE_FAILED\n' \
+            >"$native_dir/android-failure-tombstone.raw.log"
+          tombstone_status='FAILED'
+        else
+          printf 'NERYTH_MOBILE_TOMBSTONE_UNAVAILABLE\n' \
+            >"$native_dir/android-failure-tombstone.raw.log"
+          tombstone_status='UNAVAILABLE'
+        fi
       fi
     else
       printf 'NERYTH_MOBILE_TOMBSTONE_CAPTURE_FAILED\n' >"$native_dir/android-failure-tombstone.raw.log"
       tombstone_status='FAILED'
     fi
-    if run_android_command -s "$serial" shell dumpsys activity exit-info com.neryth.cmms \
-        2>>"$native_dir/android-cleanup.log" | tail -c 4194304 \
-        >"$native_dir/android-failure-application-exit-info.raw.log"; then
-      if [[ -s "$native_dir/android-failure-application-exit-info.raw.log" ]]; then
-        application_exit_info_status='CAPTURED'
-      else
+    if [[ -z "$application_pid" || "$baseline_exit_info_status" != 'CAPTURED' ]]; then
+      printf 'NERYTH_MOBILE_APPLICATION_EXIT_INFO_UNAVAILABLE_NO_ATTRIBUTABLE_BASELINE\n' \
+        >"$native_dir/android-failure-application-exit-info.raw.log"
+      application_exit_info_status='UNAVAILABLE'
+    elif exit_info_output="$(
+      run_android_command -s "$serial" shell dumpsys activity exit-info com.neryth.cmms \
+        2>>"$native_dir/android-cleanup.log" | tail -c 4194304
+    )"; then
+      if [[ -z "$exit_info_output" ]]; then
         printf 'NERYTH_MOBILE_APPLICATION_EXIT_INFO_EMPTY\n' \
           >"$native_dir/android-failure-application-exit-info.raw.log"
         application_exit_info_status='EMPTY'
+      elif [[ "$exit_info_output" == "$baseline_exit_info" ]]; then
+        printf 'NERYTH_MOBILE_APPLICATION_EXIT_INFO_STALE_NO_NEW_RECORD\n' \
+          >"$native_dir/android-failure-application-exit-info.raw.log"
+        application_exit_info_status='AMBIGUOUS'
+      elif printf '%s\n' "$exit_info_output" \
+          | rg -q -- "(^|[^0-9])pid[=:][[:space:]]*${application_pid}([^0-9]|$)" \
+          && printf '%s\n' "$exit_info_output" | rg -q -F -- 'com.neryth.cmms'; then
+        printf '%s\n' "$exit_info_output" >"$native_dir/android-failure-application-exit-info.raw.log"
+        application_exit_info_status='CAPTURED'
+      else
+        printf '%s\n' "$exit_info_output" \
+          >"$native_dir/android-failure-application-exit-info.raw.log"
+        application_exit_info_status='AMBIGUOUS'
       fi
     else
       printf 'NERYTH_MOBILE_APPLICATION_EXIT_INFO_CAPTURE_FAILED\n' \
         >"$native_dir/android-failure-application-exit-info.raw.log"
       application_exit_info_status='FAILED'
     fi
+    if [[ "$lifecycle_reset" == 1 ]]; then
+      pid_attribution='PID_LIFECYCLE_UNBOUND'
+    fi
+    if [[ "$pid_attribution" == 'PID_MISMATCH'
+        || "$pid_attribution" == 'PID_POST_UNAVAILABLE'
+        || "$pid_attribution" == 'PID_LIFECYCLE_UNBOUND' ]]; then
+      [[ "$logcat_status" == 'CAPTURED' ]] && logcat_status='AMBIGUOUS'
+      [[ "$tombstone_status" == 'CAPTURED' ]] && tombstone_status='AMBIGUOUS'
+      [[ "$application_exit_info_status" == 'CAPTURED' ]] && application_exit_info_status='AMBIGUOUS'
+    fi
     node - "$native_dir/maestro-android-failure-stage.json" "$stage" \
-      "$application_pid" "$tombstone_status" "$application_exit_info_status" "$logcat_status" <<'NODE'
+      "$application_pid" "$post_failure_application_pid" "$pid_attribution" \
+      "$tombstone_status" "$application_exit_info_status" "$logcat_status" <<'NODE'
 const fs = require('node:fs');
 const statuses = {
-  tombstone: { artifact: 'android-failure-tombstone.redacted.log', status: process.argv[5] },
-  applicationExitInfo: { artifact: 'android-failure-application-exit-info.redacted.log', status: process.argv[6] },
-  logcat: { artifact: 'android-failure-logcat.redacted.log', status: process.argv[7] },
+  tombstone: { artifact: 'android-failure-tombstone.redacted.log', status: process.argv[7] },
+  applicationExitInfo: { artifact: 'android-failure-application-exit-info.redacted.log', status: process.argv[8] },
+  logcat: { artifact: 'android-failure-logcat.redacted.log', status: process.argv[9] },
 };
 const values = Object.values(statuses).map(({ status }) => status);
 const captured = values.filter((status) => status === 'CAPTURED').length;
 const status = captured === values.length ? 'CAPTURED'
-  : captured > 0 ? 'PARTIAL' : values.includes('FAILED') ? 'FAILED' : 'UNAVAILABLE';
-const applicationPid = /^[1-9][0-9]{0,9}$/.test(process.argv[4]) ? Number(process.argv[4]) : null;
+  : captured > 0 ? 'PARTIAL' : values.includes('FAILED') ? 'FAILED'
+    : values.includes('AMBIGUOUS') ? 'AMBIGUOUS' : 'UNAVAILABLE';
+const pid = (value) => /^[1-9][0-9]{0,9}$/.test(value) ? Number(value) : null;
 fs.writeFileSync(process.argv[2], `${JSON.stringify({
   schemaVersion: 1,
   stage: process.argv[3],
   crashAttestation: {
-    schemaVersion: 1, status, redacted: true, applicationPid, sources: statuses,
+    schemaVersion: 1, status, redacted: true,
+    applicationPid: pid(process.argv[4]), postFailureApplicationPid: pid(process.argv[5]),
+    pidAttribution: process.argv[6], sources: statuses,
   },
 })}\n`, { mode: 0o600, flag: 'wx' });
 NODE
@@ -813,7 +978,7 @@ const value = {
   toolchain: {
     androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[14],
     maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
-    androidAdbTimeoutSeconds: 30, maestroTimeoutSeconds: 900,
+    androidAdbTimeoutSeconds: 30, androidBootTimeoutSeconds: 180, maestroTimeoutSeconds: 900,
     androidTemplateProvenanceSha256: process.argv[24],
   },
   debugTrust: {

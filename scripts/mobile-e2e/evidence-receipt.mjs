@@ -155,6 +155,11 @@ export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
     },
     installed: [
       {
+        relativePath: 'mobile/node_modules/expo-screen-capture/android/build.gradle',
+        bytes: 311,
+        sha256: '9551f337d878da5fe4c5d9d7ae5a414b2deb1f2afc029ea6bd473b9d08ab1125',
+      },
+      {
         relativePath: 'mobile/node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml',
         bytes: 419,
         sha256: 'b78e1fb55b63bed161eb0c0daf2be87ffdf87becf06f5f25ff852b2b51cf8013',
@@ -165,9 +170,179 @@ export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
         sha256: 'deaadbbf37126bb0afffe2a692bbe40984274af461ef5ce2d3239ef3c5ce87ab',
       },
       {
+        relativePath: 'mobile/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenShotEventEmitter.kt',
+        bytes: 3432,
+        sha256: 'b6a5202ffde5c6479cb94beb3c2a168e0d5715401d49e08cab18037efb8cc60b',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/build/ExpoScreenCapture.js',
+        bytes: 159,
+        sha256: '3c61feeb82b395ace2ae9233fcddafa81acac889f9108004c061f93eb98b22b0',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/build/ExpoScreenCapture.web.js',
+        bytes: 68,
+        sha256: 'a1c2d3e5a353108b455fe6daa9e359df6e0b1e39e25d0117d4eb698e09bea5ba',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/build/ScreenCapture.js',
+        bytes: 8539,
+        sha256: 'bf6ba2c2d600f2df00aa4b2de9205693f2530797fa2501400dde714089d85474',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/expo-module.config.json',
+        bytes: 372,
+        sha256: '95058699ed67cdd037b89ab3138516abf34fffceed0abbdc3b70c491fcce8f16',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2-sources.jar',
+        bytes: 3683,
+        sha256: '523bb4157d2d87571c9392390ab3d5cfd3a7fc74b91c0145f93a16930c32a0f7',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2-sources.jar.md5',
+        bytes: 32,
+        sha256: '03783a576792c31e43fb676e5ba9825d2bcc4850bce874aab9b77f720f0e3565',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2-sources.jar.sha1',
+        bytes: 40,
+        sha256: 'c90f14e34b4a51991a24cc4aa0332fdcface453caa4b97c6d95475e34e14347a',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2-sources.jar.sha256',
+        bytes: 64,
+        sha256: 'fe6d6737f371d30544bb18f0cb58892030c891460e51ccffd05d5ee80a691f23',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2-sources.jar.sha512',
+        bytes: 128,
+        sha256: '83b36cd79e18122e47f890cd831f5b78647684c192b0dc438573c531762c3901',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar',
+        bytes: 29264,
+        sha256: '37128441084ec294ca575577ec2fa571975111f6529bf5173b099a3c5477eeb1',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar.md5',
+        bytes: 32,
+        sha256: '38876866035df73e91e924e49726af74fbfeb9f79f00a116d73ac0202432a646',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar.sha1',
+        bytes: 40,
+        sha256: '71bd0672ac7c24f004f2615e46c959ca6674b21396a7a70b1444fca3d4cf7ace',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar.sha256',
+        bytes: 64,
+        sha256: '16f76e223504df9a7afcc0b1d46bdd6a61894f5b218d3a0cee0fc004806bbb87',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar.sha512',
+        bytes: 128,
+        sha256: '4e34c7dbdb66aa51976c75c0be274f6ed9b96377494ab50bb3cb3a689c811da1',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.module',
+        bytes: 3488,
+        sha256: 'eccebc89a072686f3445b9142ef9f8165fa1bd5ecfa22d9739ef6069b65634d2',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.module.md5',
+        bytes: 32,
+        sha256: '7224b381e30b5a17421aa60dddfe00bf49a7a6f37cc33a2d2bf825d2b71863ed',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.module.sha1',
+        bytes: 40,
+        sha256: 'ee3865264dbdf81a59eb71528f302163852fc3bea872f2b4d743174cc7ba2e1e',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.module.sha256',
+        bytes: 64,
+        sha256: '2a85c0d2a497cf6ff2079ee91fea06b233e9bfdeaa1a775b702ffd777bea882b',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.module.sha512',
+        bytes: 128,
+        sha256: '27fd0842e7f6259abcb421516013b4fbd7099df6cc9133b8943e441c0dd1a420',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.pom',
+        bytes: 2408,
+        sha256: 'b7bd1ef71582ec3239f125d2aa947c9a6404882a11d7708e096c9a037ca0075b',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.pom.md5',
+        bytes: 32,
+        sha256: 'd4155725d2cc88c4fe84a0198aa1d1531569723fcf3dcc6e68edb65fd168532b',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.pom.sha1',
+        bytes: 40,
+        sha256: 'b37339b967ca203531072da027d8f974092d1365846489eaa80dc1e44436f341',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.pom.sha256',
+        bytes: 64,
+        sha256: '2b444fa63ec360c9fac040afff6c655e2225914353376610746896ebacdaea01',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.pom.sha512',
+        bytes: 128,
+        sha256: 'd3d4f778a5465b6af893412184a9e2bce4b7c39da2d55bb2a1f1c1be5f2ac071',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml',
+        bytes: 353,
+        sha256: 'e3c0b5bb744bf02781a85d4765eca9ef81d741eea59bc899c86b0fdb6ba23aa6',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.md5',
+        bytes: 32,
+        sha256: '9abf5ba034832841053f7565a96575f79b052b3c6c0a7d09253cf571b5798c51',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.sha1',
+        bytes: 40,
+        sha256: '1a1a1d0e9b1f489829008c9ffe43dcd478a97c843b9a15c31e9b40720c6915e5',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.sha256',
+        bytes: 64,
+        sha256: 'dbff572d9367ce6039745260d71dd8dea1e5b609d05f4257702116803b4eccfe',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.sha512',
+        bytes: 128,
+        sha256: '293d0ad081566b851b2af0e7f80ef76ba1f50b937040c7218273abe10846e580',
+      },
+      {
         relativePath: 'mobile/node_modules/expo-screen-capture/package.json',
         bytes: 1212,
         sha256: '2e35b63ee789a99c7b227808dfa23f373dd87e958200fc5085fd34bfaa89a9da',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/src/ExpoScreenCapture.ts',
+        bytes: 114,
+        sha256: '7c11df9ca8602b02f98b483526df6961bad19f3201505566dd0aae8b17331a11',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/src/ExpoScreenCapture.web.ts',
+        bytes: 19,
+        sha256: '450f0af4f4c1ecc4c7180f2e364c8a59bfed69dd350fb6b47bce8641c2a37786',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/src/ScreenCapture.ts',
+        bytes: 8792,
+        sha256: '821e4f2590467082b541d7d96294988595274de9f79090872074f6c574fa0ca4',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/tsconfig.json',
+        bytes: 263,
+        sha256: 'c47e79bd86e360fc929d8bef85e0c111e005c324ff450109e8a821aa64096992',
       },
     ],
     patch: {
@@ -182,7 +357,10 @@ const CRASH_ATTESTATION_SOURCE_NAMES = Object.freeze([
   'tombstone', 'applicationExitInfo', 'logcat',
 ]);
 const CRASH_ATTESTATION_SOURCE_STATUSES = Object.freeze([
-  'CAPTURED', 'EMPTY', 'UNAVAILABLE', 'FAILED',
+  'CAPTURED', 'EMPTY', 'UNAVAILABLE', 'FAILED', 'AMBIGUOUS',
+]);
+const CRASH_ATTESTATION_PID_ATTRIBUTIONS = Object.freeze([
+  'PID_BOUND', 'PID_LIFECYCLE_UNBOUND', 'PID_MISMATCH', 'PID_POST_UNAVAILABLE', 'PID_UNAVAILABLE',
 ]);
 const CRASH_ATTESTATION_ARTIFACTS = Object.freeze({
   tombstone: 'android-failure-tombstone.redacted.log',
@@ -223,6 +401,91 @@ function fileSha256(file) {
   return sha256(fs.readFileSync(file));
 }
 
+const ANDROID_PACKAGE_ROOT_FILES = Object.freeze([
+  'package.json', 'expo-module.config.json', 'tsconfig.json',
+]);
+const ANDROID_PACKAGE_FORBIDDEN_ROOT_FILES = Object.freeze([
+  'react-native.config.js', 'react-native.config.ts',
+]);
+const ANDROID_PACKAGE_INPUT_DIRECTORIES = Object.freeze([
+  'android', 'build', 'src', 'local-maven-repo',
+]);
+const ANDROID_PACKAGE_MAX_FILES = 128;
+const ANDROID_PACKAGE_MAX_FILE_BYTES = 16 * 1024 * 1024;
+
+function androidPackageRoot(repository) {
+  const packageRoot = path.join(fs.realpathSync(repository), 'mobile/node_modules/expo-screen-capture');
+  const stat = fs.lstatSync(packageRoot);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Android package root is unsafe');
+  return packageRoot;
+}
+
+function addAndroidPackageInput(packageRoot, relativePath, records) {
+  const file = path.join(packageRoot, relativePath);
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > ANDROID_PACKAGE_MAX_FILE_BYTES) {
+    throw new Error('Android package provenance path is unsafe');
+  }
+  const bytes = fs.readFileSync(file);
+  records.push({
+    relativePath: `mobile/node_modules/expo-screen-capture/${relativePath}`,
+    bytes: stat.size,
+    sha256: sha256(bytes),
+  });
+}
+
+function collectAndroidPackageInputs(repository) {
+  const packageRoot = androidPackageRoot(repository);
+  const records = [];
+  for (const relativePath of ANDROID_PACKAGE_FORBIDDEN_ROOT_FILES) {
+    const file = path.join(packageRoot, relativePath);
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink()) throw new Error('Android package provenance path is unsafe');
+      throw new Error('Android package provenance root executable input is not allowed');
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  for (const relativePath of ANDROID_PACKAGE_ROOT_FILES) {
+    addAndroidPackageInput(packageRoot, relativePath, records);
+  }
+  const visit = (relativeDirectory) => {
+    const directory = path.join(packageRoot, relativeDirectory);
+    const directoryStat = fs.lstatSync(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
+      throw new Error('Android package provenance directory is unsafe');
+    }
+    const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => (
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0
+    ));
+    for (const entry of entries) {
+      const relativePath = path.posix.join(relativeDirectory, entry.name);
+      const file = path.join(packageRoot, relativePath);
+      const stat = fs.lstatSync(file);
+      // Gradle intermediates/cache are intentionally excluded. The clean CNG
+      // input is android/src and android/build.gradle, not android/build.
+      if (relativePath === 'android/build' && stat.isDirectory()) continue;
+      if (stat.isSymbolicLink()) throw new Error('Android package provenance path is unsafe');
+      if (stat.isDirectory()) {
+        visit(relativePath);
+      } else if (stat.isFile()) {
+        if (relativePath.startsWith('build/')
+            && (relativePath.endsWith('.map') || relativePath.endsWith('.d.ts'))) continue;
+        addAndroidPackageInput(packageRoot, relativePath, records);
+      } else {
+        throw new Error('Android package provenance path is unsafe');
+      }
+      if (records.length > ANDROID_PACKAGE_MAX_FILES) throw new Error('Android package provenance inventory is too large');
+    }
+  };
+  for (const relativeDirectory of ANDROID_PACKAGE_INPUT_DIRECTORIES) visit(relativeDirectory);
+  records.sort((left, right) => (
+    left.relativePath < right.relativePath ? -1 : left.relativePath > right.relativePath ? 1 : 0
+  ));
+  return records;
+}
+
 function readAndroidProvenanceFile(repository, relativePath) {
   if (path.isAbsolute(relativePath) || relativePath.split('/').some((segment) => segment === '..')) {
     throw new Error('Android package provenance path is unsafe');
@@ -243,7 +506,7 @@ function readAndroidProvenanceFile(repository, relativePath) {
   return { bytes: fs.readFileSync(file), size: stat.size };
 }
 
-export function captureAndroidPackageProvenance({ repository, output }) {
+function buildAndroidPackageProvenance(repository) {
   const lockBytes = readAndroidProvenanceFile(repository, 'mobile/package-lock.json').bytes;
   let lock;
   try { lock = JSON.parse(lockBytes.toString('utf8')); } catch {
@@ -264,10 +527,7 @@ export function captureAndroidPackageProvenance({ repository, output }) {
       || manifest.version !== ANDROID_PACKAGE_PROVENANCE.package.version) {
     throw new Error('Installed expo-screen-capture manifest identity is invalid');
   }
-  const installed = ANDROID_PACKAGE_PROVENANCE.package.installed.map(({ relativePath }) => {
-    const file = readAndroidProvenanceFile(repository, relativePath);
-    return { relativePath, bytes: file.size, sha256: sha256(file.bytes) };
-  });
+  const installed = collectAndroidPackageInputs(repository);
   const patchPath = ANDROID_PACKAGE_PROVENANCE.package.patch.relativePath;
   const patchFile = readAndroidProvenanceFile(repository, patchPath);
   const provenance = {
@@ -285,11 +545,25 @@ export function captureAndroidPackageProvenance({ repository, output }) {
       patch: { relativePath: patchPath, bytes: patchFile.size, sha256: sha256(patchFile.bytes) },
     },
   };
+  return provenance;
+}
+
+export function captureAndroidPackageProvenance({ repository, output }) {
+  const provenance = buildAndroidPackageProvenance(repository);
   if (canonical(provenance) !== canonical(ANDROID_PACKAGE_PROVENANCE)) {
     throw new Error('Installed expo-screen-capture bytes are not the exact patched result');
   }
   writePrivateJson(output, provenance);
   return provenance;
+}
+
+export function verifyAndroidPackageProvenance({ repository, provenance }) {
+  const expected = validateAndroidPackageProvenance(provenance);
+  const actual = buildAndroidPackageProvenance(repository);
+  if (canonical(actual) !== canonical(expected)) {
+    throw new Error('Installed expo-screen-capture bytes changed after provenance capture');
+  }
+  return actual;
 }
 
 function writePrivateJson(file, value) {
@@ -723,17 +997,36 @@ function crashAttestationStatus(sources) {
   const captured = statuses.filter((status) => status === 'CAPTURED').length;
   if (captured === statuses.length) return 'CAPTURED';
   if (captured > 0) return 'PARTIAL';
-  return statuses.includes('FAILED') ? 'FAILED' : 'UNAVAILABLE';
+  if (statuses.includes('FAILED')) return 'FAILED';
+  return statuses.includes('AMBIGUOUS') ? 'AMBIGUOUS' : 'UNAVAILABLE';
 }
 
 function validateCrashAttestation(value, artifactDirectory) {
   assertExactObjectKeys(
-    value, ['applicationPid', 'redacted', 'schemaVersion', 'sources', 'status'],
+    value, [
+      'applicationPid', 'pidAttribution', 'postFailureApplicationPid', 'redacted',
+      'schemaVersion', 'sources', 'status',
+    ],
     'Android crash attestation schema is invalid',
   );
+  const validPid = (pid) => pid === null
+    || (Number.isSafeInteger(pid) && pid >= 1 && pid <= 9999999999);
   if (value.schemaVersion !== 1 || value.redacted !== true
-      || (value.applicationPid !== null
-        && (!Number.isSafeInteger(value.applicationPid) || value.applicationPid < 1 || value.applicationPid > 9999999999))) {
+      || !validPid(value.applicationPid) || !validPid(value.postFailureApplicationPid)
+      || !CRASH_ATTESTATION_PID_ATTRIBUTIONS.includes(value.pidAttribution)
+      || (value.pidAttribution === 'PID_UNAVAILABLE'
+        && (value.applicationPid !== null || value.postFailureApplicationPid !== null))
+      || (value.pidAttribution === 'PID_BOUND'
+        && (value.applicationPid === null
+          || value.postFailureApplicationPid === null
+          || value.postFailureApplicationPid !== value.applicationPid))
+      || (value.pidAttribution === 'PID_POST_UNAVAILABLE'
+        && (value.applicationPid === null || value.postFailureApplicationPid !== null))
+      || (value.pidAttribution === 'PID_LIFECYCLE_UNBOUND'
+        && (value.applicationPid === null && value.postFailureApplicationPid !== null))
+      || (value.pidAttribution === 'PID_MISMATCH'
+        && (value.applicationPid === null || value.postFailureApplicationPid === null
+          || value.postFailureApplicationPid === value.applicationPid))) {
     throw new Error('Android crash attestation schema is invalid');
   }
   assertExactObjectKeys(value.sources, CRASH_ATTESTATION_SOURCE_NAMES, 'Android crash attestation sources are invalid');
@@ -744,9 +1037,13 @@ function validateCrashAttestation(value, artifactDirectory) {
         || descriptor.artifact !== CRASH_ATTESTATION_ARTIFACTS[source]) {
       throw new Error('Android crash attestation source schema is invalid');
     }
+    if (descriptor.status === 'CAPTURED'
+        && (value.applicationPid === null || value.pidAttribution !== 'PID_BOUND')) {
+      throw new Error('Android crash attestation captured evidence lacks exact PID attribution');
+    }
     requireNativeArtifacts(artifactDirectory, [descriptor.artifact]);
   }
-  if (!['CAPTURED', 'PARTIAL', 'UNAVAILABLE', 'FAILED'].includes(value.status)
+  if (!['CAPTURED', 'PARTIAL', 'UNAVAILABLE', 'FAILED', 'AMBIGUOUS'].includes(value.status)
       || value.status !== crashAttestationStatus(value.sources)) {
     throw new Error('Android crash attestation status is invalid');
   }
@@ -1038,6 +1335,7 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.toolchain?.androidSdkInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-sdk-inventory.json'))
       || summary.toolchain?.androidTemplateProvenanceSha256 !== fileSha256(templateProvenancePath)
       || summary.toolchain?.androidAdbTimeoutSeconds !== 30
+      || summary.toolchain?.androidBootTimeoutSeconds !== 180
       || summary.toolchain?.maestroTimeoutSeconds !== 900
       || summary.toolchain?.maestro !== '2.8.0' || summary.toolchain?.javaMajor !== 17
       || summary.toolchain?.node !== '22.13.0' || !sdkExact || !librariesExact
@@ -1461,6 +1759,10 @@ if (isMain) {
     } else if (command === 'android-package-provenance') {
       captureAndroidPackageProvenance({
         repository: option(arguments_, '--repository'), output: option(arguments_, '--output'),
+      });
+    } else if (command === 'verify-android-package-provenance') {
+      verifyAndroidPackageProvenance({
+        repository: option(arguments_, '--repository'), provenance: option(arguments_, '--provenance'),
       });
     } else if (command === 'finalize-scope') {
       finalizeScopeVerification(option(arguments_, '--verification'));
