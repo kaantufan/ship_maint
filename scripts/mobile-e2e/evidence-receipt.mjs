@@ -39,7 +39,7 @@ const RUN_METADATA_KEYS = Object.freeze([
 ]);
 const RECEIPT_V2_KEYS = Object.freeze([
   ...RUN_METADATA_KEYS, 'artifacts', 'claims', 'deviceProfile', 'fixtureCleanup',
-  'receiptSha256', 'scenarioVerification', 'schemaVersion', 'stages',
+  'crashAttestation', 'receiptSha256', 'scenarioVerification', 'schemaVersion', 'stages',
 ]);
 export const FIXTURE_ZERO_COUNT_KEYS = Object.freeze([
   'companies', 'users', 'facilityTypes', 'facilities', 'assignments', 'systems',
@@ -74,6 +74,7 @@ export const SOURCE_INPUT_REGISTRY = Object.freeze({
     'mobile/package-lock.json',
     'mobile/package.json',
     'mobile/tsconfig.json',
+    'scripts/lib/run-bounded-command.sh',
     'shared/package-lock.json',
     'shared/package.json',
     'shared/tsconfig.json',
@@ -111,7 +112,9 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'android-release-manifest.xml', 'android-release-network-security.xml',
   'android-avd-config.ini', 'android-final.png', 'android-debug-scan.json', 'index.android.bundle',
   'neryth-debug.apk', 'android-release-scan.json', 'neryth-release-boundary.apk',
-  'neryth-release-boundary.aab', 'android-failure-logcat.redacted.log',
+  'neryth-release-boundary.aab', 'android-package-provenance.json',
+  'android-failure-tombstone.redacted.log', 'android-failure-application-exit-info.redacted.log',
+  'android-failure-logcat.redacted.log',
   'maestro-failure-stage.json', 'maestro-failure-ui.xml', 'maestro-failure.png',
   ...NATIVE_MAESTRO_STAGES.flatMap(([stage]) => [
     `maestro-${stage}.xml`, `maestro-${stage}-summary.json`, `maestro-${stage}.redacted.log`,
@@ -129,6 +132,62 @@ const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
   unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
   patchedBytes: 8265,
   patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+});
+
+const ANDROID_PACKAGE_LOCK_ENTRY = Object.freeze({
+  version: '57.0.2',
+  resolved: 'https://registry.npmjs.org/expo-screen-capture/-/expo-screen-capture-57.0.2.tgz',
+  integrity: 'sha512-Ww8LFdSXuW7YeHc6/DwZd5tOEUqHAsOy4hLrfBxu99pbv+14sD9Lh0ueZeutg4QVktI+u2XJqFjMqyJ0b/5yxA==',
+  license: 'MIT',
+  peerDependencies: { expo: '*', react: '*' },
+});
+
+export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
+  schemaVersion: 1,
+  package: {
+    name: 'expo-screen-capture',
+    version: '57.0.2',
+    lock: {
+      relativePath: 'mobile/package-lock.json',
+      packagePath: 'node_modules/expo-screen-capture',
+      entrySha256: '7edcb5e53372856ba0939868d02886c022f8fe96932b4690c93ab019d99fdbaa',
+      ...ANDROID_PACKAGE_LOCK_ENTRY,
+    },
+    installed: [
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml',
+        bytes: 419,
+        sha256: 'b78e1fb55b63bed161eb0c0daf2be87ffdf87becf06f5f25ff852b2b51cf8013',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt',
+        bytes: 5919,
+        sha256: 'deaadbbf37126bb0afffe2a692bbe40984274af461ef5ce2d3239ef3c5ce87ab',
+      },
+      {
+        relativePath: 'mobile/node_modules/expo-screen-capture/package.json',
+        bytes: 1212,
+        sha256: '2e35b63ee789a99c7b227808dfa23f373dd87e958200fc5085fd34bfaa89a9da',
+      },
+    ],
+    patch: {
+      relativePath: 'mobile/patches/expo-screen-capture+57.0.2.patch',
+      bytes: 3649,
+      sha256: '600e59f150f351efc1fc8c7fc8ad75ce0d19d9569435d3d067a579e6d693545a',
+    },
+  },
+});
+
+const CRASH_ATTESTATION_SOURCE_NAMES = Object.freeze([
+  'tombstone', 'applicationExitInfo', 'logcat',
+]);
+const CRASH_ATTESTATION_SOURCE_STATUSES = Object.freeze([
+  'CAPTURED', 'EMPTY', 'UNAVAILABLE', 'FAILED',
+]);
+const CRASH_ATTESTATION_ARTIFACTS = Object.freeze({
+  tombstone: 'android-failure-tombstone.redacted.log',
+  applicationExitInfo: 'android-failure-application-exit-info.redacted.log',
+  logcat: 'android-failure-logcat.redacted.log',
 });
 
 export function isConsumedSourcePath(relativePath) {
@@ -162,6 +221,75 @@ function gitBlobObjectId(value) {
 
 function fileSha256(file) {
   return sha256(fs.readFileSync(file));
+}
+
+function readAndroidProvenanceFile(repository, relativePath) {
+  if (path.isAbsolute(relativePath) || relativePath.split('/').some((segment) => segment === '..')) {
+    throw new Error('Android package provenance path is unsafe');
+  }
+  let file = fs.realpathSync(repository);
+  const segments = relativePath.split('/');
+  for (const [index, segment] of segments.entries()) {
+    file = path.join(file, segment);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || (index < segments.length - 1 && !stat.isDirectory())) {
+      throw new Error('Android package provenance path is unsafe');
+    }
+  }
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 16 * 1024 * 1024) {
+    throw new Error('Android package provenance file is unsafe');
+  }
+  return { bytes: fs.readFileSync(file), size: stat.size };
+}
+
+export function captureAndroidPackageProvenance({ repository, output }) {
+  const lockBytes = readAndroidProvenanceFile(repository, 'mobile/package-lock.json').bytes;
+  let lock;
+  try { lock = JSON.parse(lockBytes.toString('utf8')); } catch {
+    throw new Error('Android package lock is not valid JSON');
+  }
+  const packagePath = ANDROID_PACKAGE_PROVENANCE.package.lock.packagePath;
+  const lockEntry = lock?.packages?.[packagePath];
+  if (!lockEntry || canonical(lockEntry) !== canonical(ANDROID_PACKAGE_LOCK_ENTRY)) {
+    throw new Error('Android package lock entry is not the exact expo-screen-capture 57.0.2 result');
+  }
+  const manifestPath = 'mobile/node_modules/expo-screen-capture/package.json';
+  const manifestFile = readAndroidProvenanceFile(repository, manifestPath);
+  let manifest;
+  try { manifest = JSON.parse(manifestFile.bytes.toString('utf8')); } catch {
+    throw new Error('Installed expo-screen-capture manifest is not valid JSON');
+  }
+  if (manifest.name !== ANDROID_PACKAGE_PROVENANCE.package.name
+      || manifest.version !== ANDROID_PACKAGE_PROVENANCE.package.version) {
+    throw new Error('Installed expo-screen-capture manifest identity is invalid');
+  }
+  const installed = ANDROID_PACKAGE_PROVENANCE.package.installed.map(({ relativePath }) => {
+    const file = readAndroidProvenanceFile(repository, relativePath);
+    return { relativePath, bytes: file.size, sha256: sha256(file.bytes) };
+  });
+  const patchPath = ANDROID_PACKAGE_PROVENANCE.package.patch.relativePath;
+  const patchFile = readAndroidProvenanceFile(repository, patchPath);
+  const provenance = {
+    schemaVersion: 1,
+    package: {
+      name: manifest.name,
+      version: manifest.version,
+      lock: {
+        relativePath: ANDROID_PACKAGE_PROVENANCE.package.lock.relativePath,
+        packagePath,
+        entrySha256: sha256(canonical(lockEntry)),
+        ...lockEntry,
+      },
+      installed,
+      patch: { relativePath: patchPath, bytes: patchFile.size, sha256: sha256(patchFile.bytes) },
+    },
+  };
+  if (canonical(provenance) !== canonical(ANDROID_PACKAGE_PROVENANCE)) {
+    throw new Error('Installed expo-screen-capture bytes are not the exact patched result');
+  }
+  writePrivateJson(output, provenance);
+  return provenance;
 }
 
 function writePrivateJson(file, value) {
@@ -575,6 +703,86 @@ function validateAndroidTemplateProvenance(file) {
   return value;
 }
 
+function validateAndroidPackageProvenance(file) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 1024 * 1024) {
+    throw new Error('Android package provenance artifact is unsafe');
+  }
+  let value;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
+    throw new Error('Android package provenance artifact is not valid JSON');
+  }
+  if (canonical(value) !== canonical(ANDROID_PACKAGE_PROVENANCE)) {
+    throw new Error('Android package provenance is not the exact locked and patched result');
+  }
+  return value;
+}
+
+function crashAttestationStatus(sources) {
+  const statuses = CRASH_ATTESTATION_SOURCE_NAMES.map((name) => sources[name].status);
+  const captured = statuses.filter((status) => status === 'CAPTURED').length;
+  if (captured === statuses.length) return 'CAPTURED';
+  if (captured > 0) return 'PARTIAL';
+  return statuses.includes('FAILED') ? 'FAILED' : 'UNAVAILABLE';
+}
+
+function validateCrashAttestation(value, artifactDirectory) {
+  assertExactObjectKeys(
+    value, ['applicationPid', 'redacted', 'schemaVersion', 'sources', 'status'],
+    'Android crash attestation schema is invalid',
+  );
+  if (value.schemaVersion !== 1 || value.redacted !== true
+      || (value.applicationPid !== null
+        && (!Number.isSafeInteger(value.applicationPid) || value.applicationPid < 1 || value.applicationPid > 9999999999))) {
+    throw new Error('Android crash attestation schema is invalid');
+  }
+  assertExactObjectKeys(value.sources, CRASH_ATTESTATION_SOURCE_NAMES, 'Android crash attestation sources are invalid');
+  for (const source of CRASH_ATTESTATION_SOURCE_NAMES) {
+    const descriptor = value.sources[source];
+    assertExactObjectKeys(descriptor, ['artifact', 'status'], 'Android crash attestation source schema is invalid');
+    if (!CRASH_ATTESTATION_SOURCE_STATUSES.includes(descriptor.status)
+        || descriptor.artifact !== CRASH_ATTESTATION_ARTIFACTS[source]) {
+      throw new Error('Android crash attestation source schema is invalid');
+    }
+    requireNativeArtifacts(artifactDirectory, [descriptor.artifact]);
+  }
+  if (!['CAPTURED', 'PARTIAL', 'UNAVAILABLE', 'FAILED'].includes(value.status)
+      || value.status !== crashAttestationStatus(value.sources)) {
+    throw new Error('Android crash attestation status is invalid');
+  }
+  return value;
+}
+
+function receiptCrashAttestation(receipt, artifactDirectory) {
+  const stagePath = path.join(artifactDirectory, 'maestro-failure-stage.json');
+  const crashArtifacts = Object.values(CRASH_ATTESTATION_ARTIFACTS)
+    .filter((name) => fs.existsSync(path.join(artifactDirectory, name)));
+  if (!fs.existsSync(stagePath)) {
+    if (crashArtifacts.length > 0) throw new Error('Android crash evidence is orphaned without a failed Maestro stage');
+    return null;
+  }
+  if (receipt.native?.platform !== 'ANDROID_EMULATOR') {
+    throw new Error('Android crash attestation is forbidden outside the Android native lane');
+  }
+  const stat = fs.lstatSync(stagePath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 4096) {
+    throw new Error('Android Maestro failure stage artifact is unsafe');
+  }
+  let stage;
+  try { stage = JSON.parse(fs.readFileSync(stagePath, 'utf8')); } catch {
+    throw new Error('Android Maestro failure stage artifact is not valid JSON');
+  }
+  assertExactObjectKeys(stage, ['crashAttestation', 'schemaVersion', 'stage'], 'Android Maestro failure stage schema is invalid');
+  if (stage.schemaVersion !== 1 || !NATIVE_MAESTRO_STAGES.some(([candidate]) => candidate === stage.stage)) {
+    throw new Error('Android Maestro failure stage schema is invalid');
+  }
+  const crashAttestation = validateCrashAttestation(stage.crashAttestation, artifactDirectory);
+  if (receipt.status === 'PASS' || receipt.native?.status === 'PASS') {
+    throw new Error('PASS receipt cannot carry failed Maestro crash attestation');
+  }
+  return crashAttestation;
+}
+
 function androidRuntimeIdentity(runNonce, deviceProfile) {
   if (!/^[0-9a-f]{32,64}$/.test(runNonce ?? '')) throw new Error('Android receipt run nonce is invalid');
   if (!['phone', 'tablet'].includes(deviceProfile)) throw new Error('Android receipt device profile is invalid');
@@ -725,6 +933,7 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   requireNativeArtifacts(artifactDirectory, [
     'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
     'android-build-template-provenance.json', 'android-sdk-inventory.json',
+    'android-package-provenance.json',
     'android-debug-manifest.xml', 'android-debug-scan.json',
     'index.android.bundle',
     'neryth-debug.apk', 'android-release-scan.json',
@@ -742,6 +951,8 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   const sdkInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-sdk-inventory.json'), 'utf8'));
   const templateProvenancePath = path.join(artifactDirectory, 'android-build-template-provenance.json');
   validateAndroidTemplateProvenance(templateProvenancePath);
+  const packageProvenancePath = path.join(artifactDirectory, 'android-package-provenance.json');
+  validateAndroidPackageProvenance(packageProvenancePath);
   const libraryInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-native-libs-sha256.json'), 'utf8'));
   const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
   const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
@@ -826,6 +1037,8 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.toolchain?.androidSdkRoot !== sdkInventory.sdkRoot
       || summary.toolchain?.androidSdkInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-sdk-inventory.json'))
       || summary.toolchain?.androidTemplateProvenanceSha256 !== fileSha256(templateProvenancePath)
+      || summary.toolchain?.androidAdbTimeoutSeconds !== 30
+      || summary.toolchain?.maestroTimeoutSeconds !== 900
       || summary.toolchain?.maestro !== '2.8.0' || summary.toolchain?.javaMajor !== 17
       || summary.toolchain?.node !== '22.13.0' || !sdkExact || !librariesExact
       || summary.debugTrust?.cleartext !== false || summary.debugTrust?.userCaTrusted !== false
@@ -1016,6 +1229,7 @@ export function createReceipt(metadataPath, artifactDirectory, outputPath) {
     scenarioVerification,
     fixtureCleanup,
     claims: { physicalDevice: false, storeRelease: false, biometric: false, airplaneMode: false },
+    crashAttestation: receiptCrashAttestation({ ...metadata, deviceProfile }, artifactDirectory),
     artifacts: artifactHashes(artifactDirectory, receiptName),
   };
   validateBoundArtifacts(body, artifactDirectory);
@@ -1115,15 +1329,27 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
       || canonical(receipt.fixtureCleanup) !== canonical(receiptFixtureCleanup(receipt, artifactDirectory))) {
     throw new Error('Receipt fixture scenario or cleanup proof is not bound');
   }
+  const crashAttestation = receiptCrashAttestation(receipt, artifactDirectory);
+  if (canonical(receipt.crashAttestation) !== canonical(crashAttestation)) {
+    throw new Error('Receipt Android crash attestation is not bound to its failed stage artifact');
+  }
   if (receipt.native.platform === 'ANDROID_EMULATOR') {
     validateAndroidCleanupArtifact(receipt, artifactDirectory);
   }
   const androidPackageArtifacts = [
     'android-debug-scan.json', 'index.android.bundle', 'neryth-debug.apk',
     'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+    'android-package-provenance.json',
   ].filter((name) => fs.existsSync(path.join(artifactDirectory, name)));
   if (androidPackageArtifacts.length > 0 && receipt.native.platform !== 'ANDROID_EMULATOR') {
     throw new Error('Android package evidence is forbidden outside the Android native lane');
+  }
+  if (androidPackageArtifacts.length > 0) {
+    const packageProvenancePath = path.join(artifactDirectory, 'android-package-provenance.json');
+    if (!fs.existsSync(packageProvenancePath)) {
+      throw new Error('Android package evidence requires exact package provenance');
+    }
+    validateAndroidPackageProvenance(packageProvenancePath);
   }
   const scopeBefore = fs.readFileSync(path.join(artifactDirectory, 'scope-before.json'));
   const scopeAfter = fs.readFileSync(path.join(artifactDirectory, 'scope-after.json'));
@@ -1232,6 +1458,10 @@ if (isMain) {
       writeMaestroJunitCleanupSummary(
         option(arguments_, '--input'), option(arguments_, '--output'), option(arguments_, '--expected-flow'),
       );
+    } else if (command === 'android-package-provenance') {
+      captureAndroidPackageProvenance({
+        repository: option(arguments_, '--repository'), output: option(arguments_, '--output'),
+      });
     } else if (command === 'finalize-scope') {
       finalizeScopeVerification(option(arguments_, '--verification'));
     } else if (command === 'create-receipt') {

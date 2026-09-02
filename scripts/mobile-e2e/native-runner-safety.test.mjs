@@ -417,6 +417,14 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(runner, /run-android-emulator\.sh" >>"\$backend_log" 2>&1/);
   assert.match(runner, /run-ios-simulator\.sh" >>"\$backend_log" 2>&1/);
   const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  assert.match(androidRunner, /android_adb_timeout_seconds=30/);
+  assert.match(androidRunner, /maestro_timeout_seconds=900/);
+  assert.match(androidRunner, /run_bounded_process\(\)/);
+  assert.match(androidRunner, /run_android_command\(\) \{[\s\S]*run_bounded_process "\$android_adb_timeout_seconds"/);
+  assert.match(androidRunner, /run_maestro_command\(\) \{[\s\S]*run_bounded_process "\$maestro_timeout_seconds"/);
+  assert.match(androidRunner, /run_bounded_process "\$android_adb_timeout_seconds" node \\\n\s+"\$script_dir\/android-emulator-control\.mjs" cleanup/);
+  assert.doesNotMatch(androidRunner, /\n\s*if ! maestro\b/);
+  assert.doesNotMatch(androidRunner, /\n\s*"\$adb_binary"\s+-s/);
   assert.equal(androidRunner.split("run_android_logged_step '").length - 1, 4);
   assert.match(androidRunner, /tail -c 4194304 "\$log" >&2/);
   assert.match(androidRunner, /maestro-android-failure-ui\.xml/);
@@ -427,6 +435,11 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(androidRunner, /tail -c 4194304/);
   assert.match(androidRunner, /NERYTH_MOBILE_LOGCAT_(?:APP_PID_UNAVAILABLE|CAPTURE_FAILED|NO_MATCH)/);
   assert.match(androidRunner, /android-failure-logcat\.raw\.log/);
+  assert.match(androidRunner, /android-failure-tombstone\.raw\.log/);
+  assert.match(androidRunner, /android-failure-application-exit-info\.raw\.log/);
+  assert.match(androidRunner, /shell ls -t \/data\/tombstones\/tombstone_/);
+  assert.match(androidRunner, /shell dumpsys activity exit-info com\.neryth\.cmms/);
+  assert.match(androidRunner, /android-package-provenance\.json/);
   assert.match(runner, /maestro-android-failure-ui\.xml:maestro-failure-ui\.xml/);
   assert.match(runner, /source_file="\$native_dir\/maestro-android-failure\.png"/);
   assert.match(runner, /android-failure-logcat\.raw\.log:android-failure-logcat\.redacted\.log/);
@@ -460,6 +473,27 @@ test('receipt hashes the published redacted config and scope artifacts', () => {
   assert.match(runner, /scope_sha="\$\(shasum -a 256 "\$artifact_dir\/scope-before\.json"/);
 });
 
+test('Android native command wrapper terminates a hanging child with a bounded status', () => {
+  const runner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  const start = runner.indexOf('run_bounded_process() {');
+  const end = runner.indexOf('\nrun_android_command() {', start);
+  assert.ok(start >= 0 && end > start, 'bounded process helper must be extractable');
+  const helper = runner.slice(start, end);
+  const root = fs.mkdtempSync('/private/tmp/neryth-android-bounded-command-');
+  try {
+    const harness = path.join(root, 'harness.sh');
+    fs.writeFileSync(harness, `#!/usr/bin/env bash
+set -u
+repository_root="$1"
+bounded_command_runner="$repository_root/scripts/lib/run-bounded-command.sh"
+${helper}
+run_bounded_process 1 /bin/sh -c 'sleep 5'
+`, { mode: 0o700 });
+    const result = spawnSync('/bin/bash', [harness, repository], { encoding: 'utf8' });
+    assert.equal(result.status, 124, result.stderr);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('Android failure evidence survives an absent application PID with only a bounded crash buffer', (t) => {
   const root = fs.mkdtempSync('/private/tmp/neryth-android-pid-evidence-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -474,6 +508,9 @@ printf '%s\\n' "$*" >>"$NERYTH_FAKE_ADB_CALLS"
 case " $* " in
   *" shell pidof com.neryth.cmms "*) exit 1 ;;
   *" logcat -b crash -d -t 400 "*) printf '08-14 12:00:00.000 F DEBUG : neryth-test-crash-marker\\n' ;;
+  *" shell ls -t /data/tombstones/tombstone_"*) printf '/data/tombstones/tombstone_42\\n' ;;
+  *" shell cat /data/tombstones/tombstone_42 "*) printf 'tombstone: neryth-test-crash-marker\\n' ;;
+  *" shell dumpsys activity exit-info com.neryth.cmms "*) printf 'ApplicationExitInfo: neryth-test-crash-marker\\n' ;;
   *" exec-out screencap -p "*) printf '\\211PNG\\r\\n\\032\\n' ;;
   *" shell uiautomator dump "*) exit 1 ;;
   *) exit 0 ;;
@@ -494,6 +531,8 @@ serial='emulator-5554'
 repository_root="$3"
 script_dir="$3/scripts/mobile-e2e"
 maestro() { return 1; }
+run_android_command() { "$adb_binary" "$@"; }
+run_maestro_command() { maestro "$@"; }
 ${runMaestro}
 run_maestro offline 01-offline-submit.yaml 'P0 offline submit'
 `, { mode: 0o700 });
@@ -509,6 +548,14 @@ run_maestro offline 01-offline-submit.yaml 'P0 offline submit'
   assert.match(evidence, /^NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE$/m);
   assert.match(evidence, /neryth-test-crash-marker/);
   assert.ok(fs.statSync(evidencePath).size <= 4194400, 'crash evidence must remain bounded');
+  const stage = JSON.parse(fs.readFileSync(path.join(nativeDir, 'maestro-android-failure-stage.json'), 'utf8'));
+  assert.equal(stage.crashAttestation.status, 'CAPTURED');
+  assert.equal(stage.crashAttestation.sources.tombstone.status, 'CAPTURED');
+  assert.equal(stage.crashAttestation.sources.applicationExitInfo.status, 'CAPTURED');
+  assert.equal(stage.crashAttestation.sources.logcat.status, 'CAPTURED');
+  for (const name of [
+    'android-failure-tombstone.raw.log', 'android-failure-application-exit-info.raw.log',
+  ]) assert.ok(fs.statSync(path.join(nativeDir, name)).size <= 4194304, `${name} must remain bounded`);
   const logcatCalls = fs.readFileSync(path.join(root, 'adb-calls.log'), 'utf8')
     .split('\n')
     .filter((line) => line.includes(' logcat '));

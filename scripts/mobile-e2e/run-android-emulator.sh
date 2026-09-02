@@ -71,6 +71,20 @@ export PATH="$sdk_root/cmdline-tools/latest/bin:$sdk_root/platform-tools:$sdk_ro
 mobile_e2e_require_node_22
 [[ "$(node --version)" == 'v22.13.0' ]] || mobile_e2e_die 'Android E2E requires Node 22.13.0'
 java -version 2>&1 | head -1 | rg -F '17.' >/dev/null || mobile_e2e_die 'Android E2E requires JDK 17'
+bounded_command_runner="$repository_root/scripts/lib/run-bounded-command.sh"
+[[ -f "$bounded_command_runner" && ! -L "$bounded_command_runner" ]] \
+  || mobile_e2e_die 'Android E2E requires the repository bounded command runner'
+android_adb_timeout_seconds=30
+maestro_timeout_seconds=900
+run_bounded_process() {
+  /bin/bash "$bounded_command_runner" "$@"
+}
+run_android_command() {
+  run_bounded_process "$android_adb_timeout_seconds" "$adb_binary" "$@"
+}
+run_maestro_command() {
+  run_bounded_process "$maestro_timeout_seconds" maestro "$@"
+}
 for executable in "$adb_binary" "$emulator_binary" "$avdmanager_binary" "$apkanalyzer_binary" "$qemu_binary"; do
   [[ -x "$executable" && ! -L "$executable" ]] || mobile_e2e_die "Android tool is missing or unsafe: $executable"
 done
@@ -83,7 +97,7 @@ for package in \
   "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" --list_installed \
     | rg -F "$package" >/dev/null || mobile_e2e_die "missing pinned Android package: $package"
 done
-[[ "$(maestro --version)" == '2.8.0' ]] || mobile_e2e_die 'Maestro version is not the probed 2.8.0'
+[[ "$(run_maestro_command --version)" == '2.8.0' ]] || mobile_e2e_die 'Maestro version is not the probed 2.8.0'
 
 native_dir="$NERYTH_MOBILE_E2E_RUN_ROOT/native"
 identity_path="$native_dir/android-emulator.json"
@@ -162,7 +176,8 @@ cleanup_android_emulator() {
   for attempt in 1 2 3; do
     printf 'Android emulator authenticated cleanup attempt %s/3\n' "$attempt" \
       >>"$native_dir/android-cleanup.log"
-    if node "$script_dir/android-emulator-control.mjs" cleanup "$identity_path" \
+    if run_bounded_process "$android_adb_timeout_seconds" node \
+      "$script_dir/android-emulator-control.mjs" cleanup "$identity_path" \
       >"$cleanup_path" 2>>"$native_dir/android-cleanup.log"; then
       return 0
     fi
@@ -229,6 +244,9 @@ build_lock_acquired=1
 node "$script_dir/android-build-template-provenance.mjs" "$repository_root" \
   >"$native_dir/android-build-template-provenance.json"
 chmod 600 "$native_dir/android-build-template-provenance.json"
+node "$script_dir/evidence-receipt.mjs" android-package-provenance \
+  --repository "$repository_root" --output "$native_dir/android-package-provenance.json" \
+  || mobile_e2e_die 'Android package provenance is not the exact locked and patched result'
 
 phase_failpoint() {
   local expected="$1"
@@ -438,8 +456,8 @@ const value = {
 };
 fs.writeFileSync(process.argv[2], `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });
 NODE
-"$adb_binary" start-server >/dev/null
-if "$adb_binary" devices | tail -n +2 | awk '{print $1}' | rg -Fx "$serial" >/dev/null; then
+run_android_command start-server >/dev/null
+if run_android_command devices | tail -n +2 | awk '{print $1}' | rg -Fx "$serial" >/dev/null; then
   mobile_e2e_die 'derived Android emulator serial is already in use'
 fi
 printf 'no\n' | "$avdmanager_binary" create avd \
@@ -477,24 +495,24 @@ fs.renameSync(temporary, file);
 NODE
 phase_failpoint after-android-emulator
 
-"$adb_binary" -s "$serial" wait-for-device
+run_android_command -s "$serial" wait-for-device
 for _ in {1..240}; do
-  [[ "$("$adb_binary" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == '1' ]] && break
+  [[ "$(run_android_command -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == '1' ]] && break
   kill -0 "$emulator_pid" >/dev/null 2>&1 || mobile_e2e_die 'Android emulator exited during boot'
   sleep 0.5
 done
-[[ "$("$adb_binary" -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" == '1' ]] \
+[[ "$(run_android_command -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" == '1' ]] \
   || mobile_e2e_die 'Android API 36 emulator did not finish booting'
-guest_api="$("$adb_binary" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
-guest_abi="$("$adb_binary" -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')"
-guest_avd="$("$adb_binary" -s "$serial" emu avd name | tr -d '\r' | head -1)"
+guest_api="$(run_android_command -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+guest_abi="$(run_android_command -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')"
+guest_avd="$(run_android_command -s "$serial" emu avd name | tr -d '\r' | head -1)"
 [[ "$guest_api" == '36' && "$guest_abi" == 'arm64-v8a' && "$guest_avd" == "$avd_name" ]] \
   || mobile_e2e_die 'Android emulator API, ABI, or AVD identity mismatch'
-"$adb_binary" -s "$serial" reverse --remove-all >/dev/null
-"$adb_binary" -s "$serial" reverse "tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT" \
+run_android_command -s "$serial" reverse --remove-all >/dev/null
+run_android_command -s "$serial" reverse "tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT" \
   "tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT"
 expected_reverse="tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT"
-reverse_list="$("$adb_binary" -s "$serial" reverse --list | tr -d '\r')"
+reverse_list="$(run_android_command -s "$serial" reverse --list | tr -d '\r')"
 if [[ "$reverse_list" != "$expected_reverse" && "$reverse_list" != "$serial $expected_reverse" \
     && ! "$reverse_list" =~ ^host-[1-9][0-9]*\ tcp:${NERYTH_MOBILE_E2E_GATEWAY_PORT}\ tcp:${NERYTH_MOBILE_E2E_GATEWAY_PORT}$ ]]; then
   mobile_e2e_die 'Android reverse transport receipt did not bind the exact gateway port'
@@ -502,8 +520,8 @@ fi
 printf '%s\n' "$expected_reverse" >"$native_dir/android-adb-reverse.txt"
 phase_failpoint after-android-reverse
 
-"$adb_binary" -s "$serial" install -r -t "$debug_apk" >"$native_dir/android-install.log"
-[[ "$("$adb_binary" -s "$serial" shell pm path com.neryth.cmms | tr -d '\r')" == package:* ]] \
+run_android_command -s "$serial" install -r -t "$debug_apk" >"$native_dir/android-install.log"
+[[ "$(run_android_command -s "$serial" shell pm path com.neryth.cmms | tr -d '\r')" == package:* ]] \
   || mobile_e2e_die 'Neryth Android package was not installed on the exact emulator'
 phase_failpoint after-android-install
 
@@ -560,52 +578,132 @@ export MAESTRO_E2E_METER_READING='101'
 
 run_maestro() {
   local stage="$1" flow="$2" expected_flow="$3" application_pid evidence_bytes_before
+  local tombstone_path tombstone_listing tombstone_status='UNAVAILABLE'
+  local application_exit_info_status='FAILED' logcat_status='FAILED'
   if [[ -n "${harness_provenance_url:-}" ]]; then
     record_harness_marker native-maestro "$stage" start \
       || mobile_e2e_die 'Android Maestro start provenance could not be recorded'
   fi
-  if ! maestro --device "$serial" test --no-ansi --format JUNIT \
+  if ! run_maestro_command --device "$serial" test --no-ansi --format JUNIT \
       --output "$native_dir/maestro-android-$stage.xml" \
       --debug-output "$native_dir/maestro-debug/android-$stage" --flatten-debug-output \
       "$repository_root/mobile/e2e/maestro/$flow" >"$native_dir/maestro-android-$stage.raw.log" 2>&1; then
-    printf '{"schemaVersion":1,"stage":"%s"}\n' "$stage" \
-      >"$native_dir/maestro-android-failure-stage.json"
-    "$adb_binary" -s "$serial" exec-out screencap -p \
+    run_android_command -s "$serial" exec-out screencap -p \
       >"$native_dir/maestro-android-failure.png" 2>>"$native_dir/android-cleanup.log" || true
-    if "$adb_binary" -s "$serial" shell uiautomator dump \
+    if run_android_command -s "$serial" shell uiautomator dump \
         /sdcard/neryth-maestro-failure.xml >/dev/null 2>>"$native_dir/android-cleanup.log"; then
-      "$adb_binary" -s "$serial" exec-out cat /sdcard/neryth-maestro-failure.xml \
+      run_android_command -s "$serial" exec-out cat /sdcard/neryth-maestro-failure.xml \
         >"$native_dir/maestro-android-failure-ui.xml" 2>>"$native_dir/android-cleanup.log" || true
-      "$adb_binary" -s "$serial" shell rm -f /sdcard/neryth-maestro-failure.xml \
+      run_android_command -s "$serial" shell rm -f /sdcard/neryth-maestro-failure.xml \
         >>"$native_dir/android-cleanup.log" 2>&1 || true
     fi
-    application_pid="$(
-      "$adb_binary" -s "$serial" shell pidof com.neryth.cmms 2>/dev/null \
-        | tr -d '\r\n' || true
-    )"
+    application_pid=''
+    if application_pid="$(
+      run_android_command -s "$serial" shell pidof com.neryth.cmms 2>/dev/null \
+        | tr -d '\r\n'
+    )"; then
+      :
+    fi
     if [[ ! "$application_pid" =~ ^[1-9][0-9]{0,9}$ ]]; then
       printf 'NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE\n' \
         >"$native_dir/android-failure-logcat.raw.log"
       evidence_bytes_before="$(wc -c <"$native_dir/android-failure-logcat.raw.log" | tr -d '[:space:]')"
-      if ! "$adb_binary" -s "$serial" logcat -b crash -d -t 400 \
+      if run_android_command -s "$serial" logcat -b crash -d -t 400 \
           2>>"$native_dir/android-cleanup.log" \
           | tail -c 4194304 >>"$native_dir/android-failure-logcat.raw.log"; then
+        if [[ "$(wc -c <"$native_dir/android-failure-logcat.raw.log" | tr -d '[:space:]')" \
+            == "$evidence_bytes_before" ]]; then
+          printf 'NERYTH_MOBILE_LOGCAT_CRASH_BUFFER_NO_MATCH\n' \
+            >>"$native_dir/android-failure-logcat.raw.log"
+          logcat_status='EMPTY'
+        else
+          logcat_status='CAPTURED'
+        fi
+      else
         printf 'NERYTH_MOBILE_LOGCAT_CRASH_BUFFER_CAPTURE_FAILED\n' \
           >>"$native_dir/android-failure-logcat.raw.log"
-      elif [[ "$(wc -c <"$native_dir/android-failure-logcat.raw.log" | tr -d '[:space:]')" \
-          == "$evidence_bytes_before" ]]; then
-        printf 'NERYTH_MOBILE_LOGCAT_CRASH_BUFFER_NO_MATCH\n' \
-          >>"$native_dir/android-failure-logcat.raw.log"
+        logcat_status='FAILED'
       fi
-    elif ! "$adb_binary" -s "$serial" logcat --pid="$application_pid" -d -t 4000 \
+    elif run_android_command -s "$serial" logcat --pid="$application_pid" -d -t 4000 \
         2>>"$native_dir/android-cleanup.log" \
         | tail -c 4194304 >"$native_dir/android-failure-logcat.raw.log"; then
+      if [[ -s "$native_dir/android-failure-logcat.raw.log" ]]; then
+        logcat_status='CAPTURED'
+      else
+        printf 'NERYTH_MOBILE_LOGCAT_NO_MATCH\n' \
+          >"$native_dir/android-failure-logcat.raw.log"
+        logcat_status='EMPTY'
+      fi
+    else
       printf 'NERYTH_MOBILE_LOGCAT_CAPTURE_FAILED\n' \
         >"$native_dir/android-failure-logcat.raw.log"
-    elif [[ ! -s "$native_dir/android-failure-logcat.raw.log" ]]; then
-      printf 'NERYTH_MOBILE_LOGCAT_NO_MATCH\n' \
-        >"$native_dir/android-failure-logcat.raw.log"
+      logcat_status='FAILED'
     fi
+    tombstone_path=''
+    tombstone_listing=''
+    if tombstone_listing="$(
+      run_android_command -s "$serial" shell ls -t /data/tombstones/tombstone_\* 2>>"$native_dir/android-cleanup.log" \
+        | tr -d '\r'
+    )"; then
+      tombstone_path="$(printf '%s\n' "$tombstone_listing" | rg -m 1 '^/data/tombstones/tombstone_[0-9]+$' || true)"
+      if [[ -n "$tombstone_path" ]]; then
+        if run_android_command -s "$serial" shell cat "$tombstone_path" \
+            2>>"$native_dir/android-cleanup.log" | tail -c 4194304 \
+            >"$native_dir/android-failure-tombstone.raw.log"; then
+          if [[ -s "$native_dir/android-failure-tombstone.raw.log" ]]; then
+            tombstone_status='CAPTURED'
+          else
+            printf 'NERYTH_MOBILE_TOMBSTONE_EMPTY\n' >"$native_dir/android-failure-tombstone.raw.log"
+            tombstone_status='EMPTY'
+          fi
+        else
+          printf 'NERYTH_MOBILE_TOMBSTONE_CAPTURE_FAILED\n' >"$native_dir/android-failure-tombstone.raw.log"
+          tombstone_status='FAILED'
+        fi
+      else
+        printf 'NERYTH_MOBILE_TOMBSTONE_UNAVAILABLE\n' >"$native_dir/android-failure-tombstone.raw.log"
+        tombstone_status='UNAVAILABLE'
+      fi
+    else
+      printf 'NERYTH_MOBILE_TOMBSTONE_CAPTURE_FAILED\n' >"$native_dir/android-failure-tombstone.raw.log"
+      tombstone_status='FAILED'
+    fi
+    if run_android_command -s "$serial" shell dumpsys activity exit-info com.neryth.cmms \
+        2>>"$native_dir/android-cleanup.log" | tail -c 4194304 \
+        >"$native_dir/android-failure-application-exit-info.raw.log"; then
+      if [[ -s "$native_dir/android-failure-application-exit-info.raw.log" ]]; then
+        application_exit_info_status='CAPTURED'
+      else
+        printf 'NERYTH_MOBILE_APPLICATION_EXIT_INFO_EMPTY\n' \
+          >"$native_dir/android-failure-application-exit-info.raw.log"
+        application_exit_info_status='EMPTY'
+      fi
+    else
+      printf 'NERYTH_MOBILE_APPLICATION_EXIT_INFO_CAPTURE_FAILED\n' \
+        >"$native_dir/android-failure-application-exit-info.raw.log"
+      application_exit_info_status='FAILED'
+    fi
+    node - "$native_dir/maestro-android-failure-stage.json" "$stage" \
+      "$application_pid" "$tombstone_status" "$application_exit_info_status" "$logcat_status" <<'NODE'
+const fs = require('node:fs');
+const statuses = {
+  tombstone: { artifact: 'android-failure-tombstone.redacted.log', status: process.argv[5] },
+  applicationExitInfo: { artifact: 'android-failure-application-exit-info.redacted.log', status: process.argv[6] },
+  logcat: { artifact: 'android-failure-logcat.redacted.log', status: process.argv[7] },
+};
+const values = Object.values(statuses).map(({ status }) => status);
+const captured = values.filter((status) => status === 'CAPTURED').length;
+const status = captured === values.length ? 'CAPTURED'
+  : captured > 0 ? 'PARTIAL' : values.includes('FAILED') ? 'FAILED' : 'UNAVAILABLE';
+const applicationPid = /^[1-9][0-9]{0,9}$/.test(process.argv[4]) ? Number(process.argv[4]) : null;
+fs.writeFileSync(process.argv[2], `${JSON.stringify({
+  schemaVersion: 1,
+  stage: process.argv[3],
+  crashAttestation: {
+    schemaVersion: 1, status, redacted: true, applicationPid, sources: statuses,
+  },
+})}\n`, { mode: 0o600, flag: 'wx' });
+NODE
     if [[ -n "${harness_provenance_url:-}" ]]; then
       record_harness_marker native-maestro "$stage" failed || true
     fi
@@ -645,17 +743,17 @@ node "$script_dir/evidence-receipt.mjs" conflict-injection \
 run_maestro multipart-conflict 06b-relaunch-conflict.yaml 'P1 multipart relaunch and conflict recovery'
 run_maestro approval 07-supervisor-approval.yaml 'P1 supervisor operational approval'
 run_maestro device-delivery 08-device-deep-link-push.yaml 'P1 device deep link and push recovery'
-"$adb_binary" -s "$serial" shell settings put system font_scale 2.0
-[[ "$("$adb_binary" -s "$serial" shell settings get system font_scale | tr -d '\r')" == '2.0' ]] \
+run_android_command -s "$serial" shell settings put system font_scale 2.0
+[[ "$(run_android_command -s "$serial" shell settings get system font_scale | tr -d '\r')" == '2.0' ]] \
   || mobile_e2e_die 'Android 200 percent font scale was not applied'
 run_maestro accessibility 09-a11y-rtl-tablet.yaml 'P1 accessibility RTL and responsive layout'
-"$adb_binary" -s "$serial" exec-out screencap -p >"$native_dir/android-final.png"
+run_android_command -s "$serial" exec-out screencap -p >"$native_dir/android-final.png"
 [[ -s "$native_dir/android-final.png" ]] || mobile_e2e_die 'Android final screenshot is empty'
 node -e 'const fs=require("node:fs");const v=fs.readFileSync(process.argv[1]);if(v.length<8||!v.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))process.exit(2)' \
   "$native_dir/android-final.png" || mobile_e2e_die 'Android final screenshot is not a PNG'
 phase_failpoint after-android-native-attachment
 
-if ! "$adb_binary" -s "$serial" shell run-as com.neryth.cmms find cache \
+if ! run_android_command -s "$serial" shell run-as com.neryth.cmms find cache \
   -name neryth-disposable-mobile-e2e-capture.jpg -print \
   >"$native_dir/android-cache-inventory.txt" 2>"$native_dir/android-cache-inventory.stderr.log"; then
   mobile_e2e_die 'Android application cache inspection failed'
@@ -663,7 +761,7 @@ fi
 if tr -d '\r' <"$native_dir/android-cache-inventory.txt" | rg . >/dev/null; then
   mobile_e2e_die 'plaintext camera fixture remains in the Android application cache'
 fi
-if ! "$adb_binary" -s "$serial" shell run-as com.neryth.cmms find files \
+if ! run_android_command -s "$serial" shell run-as com.neryth.cmms find files \
   -name .neryth-disposable-mobile-e2e-transport-fault -print \
   >"$native_dir/android-files-inventory.txt" 2>"$native_dir/android-files-inventory.stderr.log"; then
   mobile_e2e_die 'Android application files inspection failed'
@@ -715,6 +813,7 @@ const value = {
   toolchain: {
     androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[14],
     maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
+    androidAdbTimeoutSeconds: 30, maestroTimeoutSeconds: 900,
     androidTemplateProvenanceSha256: process.argv[24],
   },
   debugTrust: {

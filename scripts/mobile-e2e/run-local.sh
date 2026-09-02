@@ -325,6 +325,8 @@ cleanup() {
       for copy_spec in \
         "$native_dir/maestro-android-failure-stage.json:maestro-failure-stage.json" \
         "$native_dir/maestro-android-failure-ui.xml:maestro-failure-ui.xml" \
+        "$native_dir/android-failure-tombstone.raw.log:android-failure-tombstone.redacted.log" \
+        "$native_dir/android-failure-application-exit-info.raw.log:android-failure-application-exit-info.redacted.log" \
         "$native_dir/android-failure-logcat.raw.log:android-failure-logcat.redacted.log"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
@@ -341,7 +343,8 @@ cleanup() {
         "$native_dir/neryth-debug.apk:neryth-debug.apk" \
         "$native_dir/android-release-scan.json:android-release-scan.json" \
         "$native_dir/neryth-release-boundary.apk:neryth-release-boundary.apk" \
-        "$native_dir/neryth-release-boundary.aab:neryth-release-boundary.aab"; do
+        "$native_dir/neryth-release-boundary.aab:neryth-release-boundary.aab" \
+        "$native_dir/android-package-provenance.json:android-package-provenance.json"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
           cp "$source_file" "$artifact_dir/$target_name" || artifact_status=1

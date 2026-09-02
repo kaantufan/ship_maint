@@ -21,6 +21,8 @@ import {
   writeMaestroJunitCleanupSummary,
   NATIVE_MAESTRO_STAGES,
   FIXTURE_ZERO_COUNT_KEYS,
+  ANDROID_PACKAGE_PROVENANCE,
+  captureAndroidPackageProvenance,
 } from './evidence-receipt.mjs';
 
 test('source registry covers complete Task8C inputs and excludes generated or secret-bearing trees', () => {
@@ -32,12 +34,36 @@ test('source registry covers complete Task8C inputs and excludes generated or se
     'backend/vitest.config.ts',
     'mobile/src/sync/trustedClock.ts',
     'mobile/tests/kernel/trusted-clock.test.ts',
+    'scripts/lib/run-bounded-command.sh',
   ]) assert.equal(isConsumedSourcePath(required), true, `missing consumed source: ${required}`);
   for (const excluded of [
     'backend/.env', 'backend/security-verification-results.json', 'backend/dist/index.js',
     'mobile/.env', 'mobile/README.md', 'mobile/ios/Neryth/AppDelegate.swift',
     'mobile/node_modules/expo/package.json', 'reports/native-e2e.json',
   ]) assert.equal(isConsumedSourcePath(excluded), false, `unsafe source registry entry: ${excluded}`);
+});
+
+test('Android package provenance binds lock, installed manifest/native bytes and patch bytes', () => {
+  const repository = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-package-provenance-'));
+  try {
+    for (const relativePath of [
+      'mobile/package-lock.json',
+      'mobile/patches/expo-screen-capture+57.0.2.patch',
+      ...ANDROID_PACKAGE_PROVENANCE.package.installed.map(({ relativePath: file }) => file),
+    ]) {
+      const target = path.join(root, relativePath);
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      fs.copyFileSync(path.join(repository, relativePath), target);
+    }
+    const output = path.join(root, 'android-package-provenance.json');
+    assert.deepEqual(captureAndroidPackageProvenance({ repository: root, output }), ANDROID_PACKAGE_PROVENANCE);
+    fs.appendFileSync(path.join(root, ANDROID_PACKAGE_PROVENANCE.package.installed[1].relativePath), '\n');
+    assert.throws(
+      () => captureAndroidPackageProvenance({ repository: root, output: path.join(root, 'drift.json') }),
+      /exact patched result/,
+    );
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 function canonical(value) {
@@ -250,6 +276,7 @@ function addAndroidNativeEvidence(state) {
     patchedBytes: 8265,
     patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
   });
+  write('android-package-provenance.json', ANDROID_PACKAGE_PROVENANCE);
   write('android-sdk-inventory.json', {
     schemaVersion: 1,
     sdkRoot: '/opt/homebrew/share/android-commandlinetools',
@@ -308,6 +335,7 @@ function addAndroidNativeEvidence(state) {
       androidSdkRoot: '/opt/homebrew/share/android-commandlinetools',
       androidSdkInventorySha256: sha256(fs.readFileSync(path.join(state.root, 'android-sdk-inventory.json'))),
       maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
+      androidAdbTimeoutSeconds: 30, maestroTimeoutSeconds: 900,
       androidTemplateProvenanceSha256: sha256(fs.readFileSync(path.join(state.root, 'android-build-template-provenance.json'))),
     },
     debugTrust: {
@@ -338,6 +366,30 @@ function addAndroidNativeEvidence(state) {
   metadata.configSha256 = sha256(fs.readFileSync(config));
   metadata.native = { requested: true, platform: 'ANDROID_EMULATOR', deviceProfile: 'phone', status: 'PASS' };
   fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+}
+
+function addAndroidCrashAttestation(state) {
+  const write = (name, value) => fs.writeFileSync(
+    path.join(state.root, name), value, { mode: 0o600 },
+  );
+  write('maestro-failure-stage.json', JSON.stringify({
+    schemaVersion: 1,
+    stage: 'offline',
+    crashAttestation: {
+      schemaVersion: 1,
+      status: 'PARTIAL',
+      redacted: true,
+      applicationPid: null,
+      sources: {
+        tombstone: { status: 'UNAVAILABLE', artifact: 'android-failure-tombstone.redacted.log' },
+        applicationExitInfo: { status: 'CAPTURED', artifact: 'android-failure-application-exit-info.redacted.log' },
+        logcat: { status: 'CAPTURED', artifact: 'android-failure-logcat.redacted.log' },
+      },
+    },
+  }));
+  write('android-failure-tombstone.redacted.log', 'NERYTH_MOBILE_TOMBSTONE_UNAVAILABLE\n');
+  write('android-failure-application-exit-info.redacted.log', 'ApplicationExitInfo: neryth-test-crash-marker\n');
+  write('android-failure-logcat.redacted.log', 'NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE\nlogcat: neryth-test-crash-marker\n');
 }
 
 test('Maestro JUnit parser rejects zero-test, errored and text-decoy false greens', () => {
@@ -689,6 +741,42 @@ test('failed Android receipt binds pre-AVD ABSENT cleanup and forbids it for PAS
     assert.throws(
       () => createReceipt(state.metadata, state.root, state.receipt),
       /ABSENT Android cleanup evidence is forbidden/,
+    );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('FAILED Android Maestro receipt binds redacted tombstone, ApplicationExitInfo and logcat attestation', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    addAndroidCrashAttestation(state);
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-maestro';
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    const receipt = validateReceipt(state.receipt, state.root, 'b'.repeat(40));
+    assert.equal(receipt.crashAttestation.status, 'PARTIAL');
+    assert.equal(receipt.crashAttestation.sources.tombstone.status, 'UNAVAILABLE');
+    assert.equal(receipt.crashAttestation.sources.applicationExitInfo.status, 'CAPTURED');
+    assert.equal(receipt.crashAttestation.sources.logcat.status, 'CAPTURED');
+
+    fs.rmSync(path.join(state.root, 'android-failure-application-exit-info.redacted.log'));
+    assert.throws(
+      () => validateReceipt(state.receipt, state.root, 'b'.repeat(40)),
+      /Required native receipt artifact|crash attestation|hashes/,
+    );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('PASS receipts reject orphaned Android crash attestation artifacts', () => {
+  const state = fixture();
+  try {
+    addAndroidCrashAttestation(state);
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /Android crash evidence is orphaned|Android native lane/,
     );
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });

@@ -2127,7 +2127,7 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.doesNotMatch(runner, /\.android\/avd|~\/\.android/);
   assert.match(runner, /reverse "tcp:\$NERYTH_MOBILE_E2E_GATEWAY_PORT"/);
   assert.match(runner, /https:\/\/127\.0\.0\.1:\$NERYTH_MOBILE_E2E_GATEWAY_PORT\//);
-  assert.match(runner, /maestro --device "\$serial"/);
+  assert.match(runner, /run_maestro_command --device "\$serial"/);
   assert.match(runner, /EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'/);
   assert.match(runner, /NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD'/);
   assert.match(
@@ -2173,7 +2173,7 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   ]) assert.match(releaseFunction, new RegExp(requiredAbsentPath.replaceAll('.', '\\.')));
   assert.match(
     runner.slice(acquireOffset),
-    /app:assembleDebug[\s\S]*app:assembleRelease app:bundleRelease[\s\S]*android-release-scan\.mjs[\s\S]*maestro --device/,
+    /app:assembleDebug[\s\S]*app:assembleRelease app:bundleRelease[\s\S]*android-release-scan\.mjs[\s\S]*run_maestro_command --device/,
   );
   assert.match(runner, /-PreactNativeArchitectures=arm64-v8a/);
   assert.match(runner, /build_lock_acquired=1/);

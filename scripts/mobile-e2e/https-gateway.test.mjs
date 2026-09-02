@@ -651,7 +651,7 @@ test('local verifier and Android Maestro runners bracket traffic with explicit p
   const verifierCommand = localRunner.indexOf('if node "$script_dir/verify-backend.mjs"');
   const verifierComplete = localRunner.indexOf('record_harness_marker verifier protocol-verification complete');
   const maestroStart = androidRunner.indexOf('record_harness_marker native-maestro "$stage" start');
-  const maestroCommand = androidRunner.indexOf('if ! maestro --device "$serial"');
+  const maestroCommand = androidRunner.indexOf('if ! run_maestro_command --device "$serial"');
   const maestroComplete = androidRunner.indexOf('record_harness_marker native-maestro "$stage" complete');
   assert.ok(verifierStart >= 0 && verifierStart < verifierCommand && verifierCommand < verifierComplete);
   assert.ok(maestroStart >= 0 && maestroStart < maestroCommand && maestroCommand < maestroComplete);
