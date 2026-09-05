@@ -222,10 +222,11 @@ test('unsafe ownership files and directories are rejected before device access',
   }
 });
 
-test('setup flow uses only observed ids and selector-relative knob coordinates', () => {
+test('setup flow uses observed ids, bounded navigation and selector-relative targets', () => {
   const read = (name) => fs.readFileSync(path.join(directory, 'ios-autofill', name), 'utf8');
-  assert.match(read('open.yaml'), /id: com\.apple\.settings\.general/);
-  assert.match(read('open.yaml'), /id: AUTOFILL/);
+  assert.match(read('open.yaml'), /extendedWaitUntil:\n {4}visible:\n {6}id: com\.apple\.settings\.general\n {4}timeout: 10000/);
+  assert.match(read('open.yaml'), /waitForAnimationToEnd:\n {4}timeout: 5000\n- tapOn:\n {4}id: com\.apple\.settings\.general\n {4}point: "20%,50%"/);
+  assert.match(read('open.yaml'), /extendedWaitUntil:\n {4}visible:\n {6}id: AUTOFILL\n {4}timeout: 10000\n- tapOn:\n {4}id: AUTOFILL\n- assertVisible:\n {4}id: AutoFillToggle/);
   assert.match(read('disable.yaml'), /id: AutoFillToggle\n {4}checked: true\n {4}point: "90%,50%"/);
   assert.match(read('reopen.yaml'), /id: BackButton[\s\S]*id: AUTOFILL/);
   for (const name of ['open.yaml', 'disable.yaml', 'reopen.yaml']) {

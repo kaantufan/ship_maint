@@ -1,8 +1,19 @@
 appId: com.apple.Preferences
 ---
 - launchApp
+- extendedWaitUntil:
+    visible:
+      id: com.apple.settings.general
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000
 - tapOn:
     id: com.apple.settings.general
+    point: "20%,50%"
+- extendedWaitUntil:
+    visible:
+      id: AUTOFILL
+    timeout: 10000
 - tapOn:
     id: AUTOFILL
 - assertVisible:
