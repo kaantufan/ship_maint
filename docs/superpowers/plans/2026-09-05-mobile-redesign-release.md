@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - All conversations are Turkish; code and comments are English; visible copy uses all 11 existing mobile locales.
-- No production, store publication, real-user fixture mutation, signing-key creation/use or infrastructure change without a concrete final approval.
+- No production, store publication, real-user fixture mutation, production distribution signing-key creation/use or infrastructure change without a concrete final approval. Disposable native test builds may use the existing standard Debug certificate.
 - Preserve the original root checkout and Mobile V2 worktree, including dirty/untracked files and cloud placeholders.
 - No security runtime refactor or speculative selector changes to hide a missing native receipt.
 - Preserve `com.neryth.cmms`, SQLCipher, private evidence, deny-by-default roles and facility-bound data.
@@ -81,6 +81,8 @@ npm --prefix mobile run lint
 - [ ] If Gradle disappears, retain daemon/crash log and stage timing; isolate Gradle home and cap worker concurrency before another bounded attempt.
 - [x] Isolate SwiftPM package cache/clones and bound resolve/build commands. Fix deadline cleanup of TERM-resistant descendants and test it. The first candidate iOS build completed, but its missing embedded bundle correctly stopped the run before Maestro.
 - [x] Reproduce the pinned Expo Debug phase's unconditional SKIP_BUNDLING behavior. Add an exclusive, run-owned generated override after CocoaPods; retain Debug behavior and reject missing or empty embedded bundles. Focused bundle/bounds tests: 18/18 PASS; native contracts: 30/30 PASS. A new native run remains required.
+- [x] Prove that the second Android candidate embedded the first run's API port in its actual APK. Add distinct private Metro temporary/cache directories for Android Debug, Android Release and iOS Debug, including an explicit export at the iOS bundler boundary.
+- [x] Verify actual packaged API and attachment bindings against authenticated run inputs before installation. Support the pinned Android inline and iOS Debug Expo/Hermes representations; reject stale, ambiguous, unsupported and dotenv-overlaid representations. Keep existing package/source/CA/receipt checks. Full independent iOS JS bundle probes accept A/A and B/B and reject A/B and B/A; these probes are not native device evidence.
 - [ ] Run phones serially; run tablets only after their respective phone passes.
 - [x] Retain the baseline FAILED receipt, source inventory, cleanup and checksums in durable owner-only storage.
 - [x] Rebuild the Expo screen-capture patch with context; prove clean npm ci reproduces all 38 reviewed installed file hashes.
@@ -118,6 +120,7 @@ scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone
 ## Newly verified release blockers
 
 - A fresh baseline npm install applied the old zero-context Expo patch to the wrong Kotlin blocks. The contextual patch fix now reproduces the original reviewed output exactly and compiled in candidate Android Debug and Release builds. Complete phone flow evidence is still required.
+- The b625428 Android APK reused a JavaScript bundle containing the earlier run's port. The exact package mismatch is proven; a specific shared Metro cache read was not traced. Run-owned caches and pre-install binding checks address the observed failure and prevent the same stale package from reaching a device. Fresh native runs remain required.
 - The bounded process helper could return while a TERM-resistant grandchild remained alive. The helper now freezes and inventories the owned process tree, then uses direct KILL on timeout/cancellation so TERM handlers cannot create uncaptured shutdown children. The parent native harness retains responsibility for fixture and artifact cleanup. Graceful child shutdown on deadline is intentionally unavailable.
 - Mobile account deletion initiation exists, but the inspected backend/job/worker paths do not demonstrate a completion executor or external fulfillment process. Retention, fulfillment ownership, completed synthetic evidence and accurate copy remain release blockers.
 - Corrected the Turkish account-deletion warning to describe pseudonymization without claiming anonymization. Existing locale/account contracts: 15/15 PASS. This copy change does not implement the completion executor or establish retention policy.

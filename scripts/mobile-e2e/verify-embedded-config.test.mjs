@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { verifyEmbeddedConfig } from './verify-embedded-config.mjs';
+import { readHermesLiteralTables, readHermesRuntimeConfig } from './hermes-runtime-config.mjs';
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const repository = path.resolve(directory, '../..');
+const requireMobile = createRequire(path.join(repository, 'mobile/package.json'));
+const hermesPackage = requireMobile('hermes-compiler/package.json');
+assert.equal(hermesPackage.version, '250829098.0.17');
+const compiler = path.join(path.dirname(requireMobile.resolve('hermes-compiler/package.json')),
+  'hermesc', process.platform === 'darwin' ? 'osx-bin' : 'linux64-bin', 'hermesc');
+const providerSource = fs.readFileSync(path.join(repository, 'mobile/src/runtime/context.tsx'), 'utf8');
+const api = 'https://127.0.0.1:54121/';
+const attachment = 'https://neryth-bundle-probe-a.local:54121/';
+const nonce = '1'.repeat(32);
+
+function fixture(t, platform = 'ios') {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-config-guard-')));
+  fs.chmodSync(root, 0o700);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const config = path.join(root, 'config.json');
+  const manifest = path.join(root, 'manifest.json');
+  const nativePlatform = platform === 'ios' ? 'IOS_SIMULATOR' : 'ANDROID_EMULATOR';
+  fs.writeFileSync(config, JSON.stringify({ schemaVersion: 1, runNonce: nonce, gatewayPort: 54121,
+    apiOrigin: api, uploadHostname: 'neryth-bundle-probe-a.local', nativePlatform }), { mode: 0o600 });
+  fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 2, runNonce: nonce,
+    uploadHostname: 'neryth-bundle-probe-a.local', uploadOrigin: attachment, nativePlatform }), { mode: 0o600 });
+  let counter = 0;
+  const compile = ({ dev = platform === 'ios', apiOrigin = api, attachmentOrigin = attachment,
+    source = providerSource, extra = '' } = {}) => {
+    const input = path.join(root, `provider-${counter++}.js`);
+    const bundle = `${input}.hbc`;
+    // A fresh child reproduces pinned Expo's Babel caller and environment
+    // serializer without sharing Babel configuration or process.env caches.
+    fs.writeFileSync(input, source, { mode: 0o600 });
+    const transform = spawnSync(process.execPath, ['-e', `
+      const fs=require('node:fs'); const babel=require('@babel/core');
+      const serializer=require('@expo/metro-config/build/serializer/environmentVariableSerializerPlugin');
+      const dev=process.env.TEST_DEV==='true';
+      const transformed=babel.transformSync(fs.readFileSync(process.argv[1],'utf8'),{
+        filename:process.argv[2], presets:[require.resolve('babel-preset-expo')],
+        babelrc:false,configFile:false,
+        caller:{name:'metro',platform:process.env.TEST_PLATFORM,engine:'hermes',
+          isDev:dev,isServer:false,isNodeModule:false,isHMREnabled:false,supportsStaticESM:false}
+      });
+      fs.writeFileSync(process.argv[1],(dev?serializer.getEnvVarDevString(): '')+'\\n'+transformed.code+'\\n'+process.env.TEST_EXTRA);
+    `, input, path.join(repository, 'mobile/src/runtime/context.tsx')], {
+      cwd: path.join(repository, 'mobile'), encoding: 'utf8', timeout: 15000,
+      env: { PATH: process.env.PATH, TEST_DEV: String(dev), TEST_PLATFORM: platform, TEST_EXTRA: extra,
+        EXPO_PUBLIC_NERYTH_API_ORIGIN: apiOrigin, EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN: attachmentOrigin },
+    });
+    assert.equal(transform.status, 0, transform.stderr);
+    const compile = spawnSync(compiler, ['-emit-binary', dev ? '-Og' : '-O', '-out', bundle, input],
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024 });
+    assert.equal(compile.status, 0, compile.stderr);
+    fs.chmodSync(bundle, 0o600);
+    return bundle;
+  };
+  return { root, config, manifest, nonce, platform, compile,
+    verify: (bundle) => verifyEmbeddedConfig({ bundle, config, manifest, nonce, platform }) };
+}
+
+for (const platform of ['android', 'ios']) {
+  test(`${platform} pinned Expo/Hermes runtime binding accepts the exact config and rejects an unused expected string`, (t) => {
+    const value = fixture(t, platform);
+    const current = value.compile();
+    const result = value.verify(current);
+    assert.equal(result.status, 'VERIFIED');
+    assert.match(result.bundleSha256, /^[0-9a-f]{64}$/);
+    const stale = value.compile({ apiOrigin: 'https://127.0.0.1:54123/', extra: `global.decoy=${JSON.stringify(api)};` });
+    assert.throws(() => value.verify(stale), /PACKAGED_API_ORIGIN_MISMATCH/);
+    const wrongAttachment = value.compile({ attachmentOrigin: 'https://neryth-bundle-probe-b.local:54121/' });
+    assert.throws(() => value.verify(wrongAttachment), /PACKAGED_ATTACHMENT_ORIGIN_MISMATCH/);
+    const mixed = value.compile({ extra: 'global.decoy="https://127.0.0.1:54123/";' });
+    assert.throws(() => value.verify(mixed), /PACKAGED_CONFIG_AMBIGUOUS/);
+  });
+}
+
+test('correct environment literals cannot disguise a wrong provider binding or a dynamic options override', (t) => {
+  const value = fixture(t);
+  const wrongKey = value.compile({ source: providerSource.replace(
+    'const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;',
+    'const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN;') });
+  assert.throws(() => value.verify(wrongKey), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  const override = value.compile({ source: providerSource.replace(
+    'return createProductionMobileRuntime({\n      apiOrigin,',
+    'return createProductionMobileRuntime({\n      apiOrigin,\n      ...injected,') });
+  assert.throws(() => value.verify(override), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  const unused = value.compile({ source: providerSource.replace('createProductionMobileRuntime({', 'differentFactory({') });
+  assert.throws(() => value.verify(unused), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  const duplicate = value.compile({ extra: 'global.other=function(){ function MobileRuntimeProvider(){ return 1; } return MobileRuntimeProvider; };' });
+  assert.throws(() => value.verify(duplicate), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+});
+
+test('pinned Metro dotenv context maps are rejected even when their values could match', (t) => {
+  const value = fixture(t);
+  const { getContextModuleTemplate } = requireMobile(path.join(
+    path.dirname(requireMobile.resolve('metro/package.json')), 'src/lib/contextModuleTemplates.js'));
+  const context = getContextModuleTemplate('sync', value.root, [path.join(value.root, '.env.local')]);
+  assert.match(context, /"\.env\.local":/);
+  const bundle = value.compile({ extra: context });
+  assert.throws(() => value.verify(bundle), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+});
+
+test('malformed headers, unsupported flags/version/opcodes, truncation and empty files fail closed', (t) => {
+  const value = fixture(t);
+  const original = fs.readFileSync(value.compile());
+  const mutations = [
+    (bytes) => { bytes.writeUInt32LE(99, 8); },
+    (bytes) => { bytes[112] = 1; },
+    (bytes) => { bytes.writeUInt32LE(0xffffffff, 40); },
+    (bytes) => { bytes.writeUInt32LE(0xffffffff, 60); },
+    (bytes) => { bytes.writeUInt32LE(0xffffffff, 88); },
+    (bytes) => { bytes.writeUInt32LE(0xffffffff, 36); },
+  ];
+  for (const mutate of mutations) {
+    const bytes = Buffer.from(original);
+    mutate(bytes);
+    crypto.createHash('sha1').update(bytes.subarray(0, -20)).digest().copy(bytes, bytes.length - 20);
+    assert.throws(() => readHermesLiteralTables(bytes), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  }
+  const invalidOpcode = Buffer.from(original);
+  const tables = readHermesLiteralTables(original);
+  const providerIndex = tables.functions.findIndex((fn) => fn.name === 'MobileRuntimeProvider');
+  const header = 128 + providerIndex * 12;
+  const smallOffset = original.readUInt32LE(header) & 0x1ffffff;
+  const name = (original.readUInt32LE(header + 4) >>> 14) & 255;
+  const offset = original[header + 11] & 32
+    ? original.readUInt32LE(smallOffset | (name << 24)) : smallOffset;
+  invalidOpcode[offset] = 255;
+  crypto.createHash('sha1').update(invalidOpcode.subarray(0, -20)).digest().copy(invalidOpcode, invalidOpcode.length - 20);
+  assert.throws(() => readHermesRuntimeConfig(invalidOpcode), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  for (const bytes of [Buffer.alloc(0), original.subarray(0, -1), Buffer.alloc(200), Buffer.from('console.log("unsupported text bundle")')]) {
+    const target = path.join(value.root, 'malformed.hbc');
+    fs.writeFileSync(target, bytes, { mode: 0o600 });
+    assert.throws(() => value.verify(target));
+  }
+});
+
+test('repeated object reads share one aggregate literal expansion budget', (t) => {
+  const value = fixture(t, 'android');
+  const bytes = fs.readFileSync(value.compile());
+  const probe = readHermesLiteralTables(bytes);
+  const provider = probe.functions.find((fn) => fn.name === 'MobileRuntimeProvider').instructions();
+  const factory = provider.filter((instruction) => /^CreateClosure/.test(instruction.name))
+    .map((instruction) => probe.functions[instruction.args[2]].instructions())
+    .find((instructions) => instructions.some((instruction) => instruction.args.includes('createProductionMobileRuntime')));
+  const objectInstruction = factory.filter((instruction) => /^NewObjectWithBuffer(?:Long)?$/.test(instruction.name))
+    .find((instruction) => probe.object(instruction.args[1], instruction.args[2]).keys.includes('openVault'));
+  const [, shape, offset] = objectInstruction.args;
+  const expected = probe.object(shape, offset);
+  assert.equal(expected.keys.length, 5);
+  const tables = readHermesLiteralTables(bytes);
+  // The 300,000-item contract includes both keys and values, across every
+  // call. Re-reading the same five-field object must not reset that budget.
+  for (let count = 0; count < 30000; count += 1) {
+    assert.deepEqual(tables.object(shape, offset), expected);
+  }
+  for (let count = 0; count < 2; count += 1) {
+    assert.throws(() => tables.object(shape, offset), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  }
+  assert.deepEqual(readHermesLiteralTables(bytes).object(shape, offset), expected);
+});
+
+test('metadata, symlink and CLI errors are rejected without exposing arbitrary input', (t) => {
+  const value = fixture(t);
+  const bundle = value.compile();
+  assert.throws(() => verifyEmbeddedConfig({ ...value, bundle, nonce: '2'.repeat(32) }), /PACKAGED_CONFIG_INPUT_INVALID/);
+  const link = path.join(value.root, 'symlink.hbc');
+  fs.symlinkSync(bundle, link);
+  assert.throws(() => value.verify(link), /PACKAGED_CONFIG_INPUT_INVALID/);
+  const contents = JSON.parse(fs.readFileSync(value.config, 'utf8'));
+  fs.writeFileSync(value.config, JSON.stringify({ ...contents, uploadHostname: '<REDACTED>' }));
+  assert.throws(() => value.verify(bundle), /PACKAGED_CONFIG_INPUT_INVALID/);
+  const result = spawnSync(process.execPath, [path.join(directory, 'verify-embedded-config.mjs'),
+    '--bundle', 'PRIVATE\nTOKEN', '--config', value.config, '--manifest', value.manifest,
+    '--nonce', nonce, '--platform', 'ios'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'PACKAGED_CONFIG_INPUT_INVALID\n');
+});

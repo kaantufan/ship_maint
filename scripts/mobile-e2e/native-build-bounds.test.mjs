@@ -114,3 +114,26 @@ ${guard}
     if (kind !== 'file') assert.match(result.stderr, /embedded Debug Simulator application is incomplete/);
   }
 });
+
+test('native builds isolate Metro caches by run and build phase', () => {
+  const android = read('run-android-emulator.sh');
+  const ios = read('run-ios-simulator.sh');
+  for (const phase of ['android-debug', 'android-release']) {
+    assert.match(android, new RegExp(`native-metro-cache\\.mjs[^\\n]+${phase}`));
+  }
+  assert.match(ios, /native-metro-cache\.mjs[^\n]+ios-debug/);
+  assert.match(android, /TMPDIR="\$android_debug_tmp" run_android_logged_step 'Debug Gradle build'/);
+  assert.match(android, /TMPDIR="\$android_release_tmp" run_android_logged_step 'Release Gradle build'/);
+  assert.match(ios, /TMPDIR="\$ios_debug_tmp"/);
+});
+
+test('packaged runtime config is verified before either native app is installed', () => {
+  for (const platform of ['android', 'ios']) {
+    const source = read(platform === 'android' ? 'run-android-emulator.sh' : 'run-ios-simulator.sh');
+    const guard = source.indexOf('node "$script_dir/verify-embedded-config.mjs"');
+    const install = source.indexOf(platform === 'android' ? 'install -r' : 'xcrun simctl install');
+    assert.ok(guard > 0 && install > guard, `${platform} package config guard must precede install`);
+    assert.match(source, /--config "\$NERYTH_MOBILE_E2E_RUN_ROOT\/config.json"/);
+    assert.match(source, /--manifest "\$NERYTH_MOBILE_E2E_MANIFEST"/);
+  }
+});

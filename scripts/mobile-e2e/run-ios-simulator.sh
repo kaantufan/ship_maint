@@ -45,6 +45,7 @@ native_dir="$NERYTH_MOBILE_E2E_RUN_ROOT/native"
 identity_path="$native_dir/simulator.json"
 mkdir -m 700 "$native_dir" "$native_dir/maestro-debug"
 umask 077
+ios_debug_tmp="$(node "$script_dir/native-metro-cache.mjs" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" ios-debug)"
 [[ ! -e "$repository_root/mobile/ios" && ! -L "$repository_root/mobile/ios" ]] \
   || mobile_e2e_die 'native E2E requires an absent generated mobile/ios tree'
 
@@ -119,7 +120,7 @@ xcode_arguments=(
   -derivedDataPath "$native_dir/DerivedData"
   -clonedSourcePackagesDirPath "$native_dir/SourcePackages"
   -packageCachePath "$native_dir/PackageCache"
-  -disablePackageRepositoryCache CODE_SIGNING_ALLOWED=NO
+  -disablePackageRepositoryCache CODE_SIGNING_ALLOWED=NO TMPDIR="$ios_debug_tmp"
 )
 run_ios_logged_step 'SwiftPM resolution' 600 "$native_dir/xcode-package-resolution.log" \
   xcodebuild "${xcode_arguments[@]}" -resolvePackageDependencies
@@ -135,6 +136,9 @@ tail -c 4194304 "$native_dir/xcodebuild.log" >"$native_dir/xcodebuild-tail.log"
 app_path="$native_dir/DerivedData/Build/Products/Debug-iphonesimulator/NerythCMMS.app"
 [[ -d "$app_path" && ! -L "$app_path" && -f "$app_path/NerythCMMS" && -f "$app_path/main.jsbundle" && -s "$app_path/main.jsbundle" ]] \
   || mobile_e2e_die 'embedded Debug Simulator application is incomplete'
+node "$script_dir/verify-embedded-config.mjs" --bundle "$app_path/main.jsbundle" \
+  --config "$NERYTH_MOBILE_E2E_RUN_ROOT/config.json" --manifest "$NERYTH_MOBILE_E2E_MANIFEST" \
+  --nonce "$NERYTH_MOBILE_E2E_RUN_NONCE" --platform ios
 plutil -extract CFBundleIdentifier raw "$app_path/Info.plist" | grep -Fx 'com.neryth.cmms' >/dev/null
 [[ -f "$app_path/PrivacyInfo.xcprivacy" ]] || mobile_e2e_die 'native privacy manifest is missing from the application'
 xcrun simctl install "$simulator_udid" "$app_path"

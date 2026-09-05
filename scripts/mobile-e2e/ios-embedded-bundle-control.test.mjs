@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createIosEmbeddedBundleOverride } from './ios-embedded-bundle-control.mjs';
+import { createNativeMetroCache } from './native-metro-cache.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(directory, '../..');
@@ -38,6 +39,7 @@ function fixture(t) {
   fs.mkdirSync(runRoot, { mode: 0o700 });
   t.after(() => fs.rmSync(runRoot, { recursive: true, force: true }));
   fs.mkdirSync(path.join(runRoot, 'native'), { mode: 0o700 });
+  const metroTemporaryDirectory = createNativeMetroCache(runRoot, nonce, 'ios-debug');
   const marker = path.join(runRoot, 'native/generated-ios.json');
   fs.writeFileSync(marker, JSON.stringify({
     schemaVersion: 1, runNonce: nonce, relativePath: 'mobile/ios',
@@ -51,6 +53,7 @@ fs.writeFileSync(process.env.BUNDLE_PROBE, JSON.stringify({
   force: process.env.FORCE_BUNDLING ?? null,
   configuration: process.env.CONFIGURATION,
   dev: args[args.indexOf('--dev') + 1],
+  temporaryDirectory: require('node:os').tmpdir(),
 }));
 if (process.env.BUNDLE_PROBE_FAIL) process.exit(Number(process.env.BUNDLE_PROBE_FAIL));
 fs.writeFileSync(args[args.indexOf('--bundle-output') + 1], 'synthetic embedded bundle');
@@ -69,12 +72,13 @@ fs.writeFileSync(args[args.indexOf('--bundle-output') + 1], 'synthetic embedded 
     USE_HERMES: 'false',
     FORCE_BUNDLING: '1',
     BUNDLE_PROBE: path.join(root, 'bundle-probe.json'),
+    TMPDIR: root,
   };
   const run = (overrides = {}) => spawnSync('/bin/bash', ['-c', bundlePhase], {
     cwd: ios, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 10000,
   });
   const prepare = () => createIosEmbeddedBundleOverride(root, runRoot, nonce);
-  return { root, ios, app, env, run, runRoot, nonce, marker, prepare };
+  return { root, ios, app, env, run, runRoot, nonce, marker, prepare, metroTemporaryDirectory };
 }
 
 test('run-owned iOS Debug phase emits main.jsbundle with forced bundling', (t) => {
@@ -85,6 +89,7 @@ test('run-owned iOS Debug phase emits main.jsbundle with forced bundling', (t) =
   assert.equal(fs.existsSync(path.join(value.app, 'main.jsbundle')), true, result.stdout);
   assert.deepEqual(JSON.parse(fs.readFileSync(value.env.BUNDLE_PROBE, 'utf8')), {
     skip: null, force: '1', configuration: 'Debug', dev: 'true',
+    temporaryDirectory: value.metroTemporaryDirectory,
   });
   assert.equal(fs.statSync(path.join(value.ios, '.xcode.env.updates')).mode & 0o777, 0o600);
 });
@@ -120,6 +125,7 @@ test('Release configuration remains Release and an empty Xcode configuration fai
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(release.env.BUNDLE_PROBE, 'utf8')), {
     skip: null, force: '', configuration: 'Release', dev: 'false',
+    temporaryDirectory: release.root,
   });
   const empty = fixture(t);
   empty.prepare();

@@ -340,7 +340,8 @@ export EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_ANDROID_
 export NERYTH_MOBILE_E2E_ANDROID_CA_SENTINEL='NERYTH_DISPOSABLE_ANDROID_API36_CA'
 export NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD'
 
-run_android_logged_step 'Debug CNG prebuild' "$native_dir/android-debug-prebuild.log" \
+android_debug_tmp="$(node "$script_dir/native-metro-cache.mjs" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" android-debug)"
+TMPDIR="$android_debug_tmp" run_android_logged_step 'Debug CNG prebuild' "$native_dir/android-debug-prebuild.log" \
   /bin/bash -c 'cd "$1" && EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install' \
   _ "$repository_root/mobile"
 node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
@@ -374,7 +375,7 @@ phase_failpoint after-android-cng
 
 NODE_BINARY="$(command -v node)"
 export NODE_BINARY
-run_android_logged_step 'Debug Gradle build' "$native_dir/android-debug-gradle.log" \
+TMPDIR="$android_debug_tmp" run_android_logged_step 'Debug Gradle build' "$native_dir/android-debug-gradle.log" \
   /bin/bash -c 'cd "$1" && ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleDebug' \
   _ "$repository_root/mobile/android"
 node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
@@ -395,6 +396,9 @@ node "$script_dir/android-debug-scan.mjs" create \
   --bundle-output "$native_dir/index.android.bundle" \
   --output "$native_dir/android-debug-scan.json"
 [[ -s "$native_dir/index.android.bundle" ]] || mobile_e2e_die 'Android Debug scanner emitted no embedded JS bundle'
+node "$script_dir/verify-embedded-config.mjs" --bundle "$native_dir/index.android.bundle" \
+  --config "$NERYTH_MOBILE_E2E_RUN_ROOT/config.json" --manifest "$NERYTH_MOBILE_E2E_MANIFEST" \
+  --nonce "$NERYTH_MOBILE_E2E_RUN_NONCE" --platform android
 
 for marker in NERYTH_DISPOSABLE_MOBILE_E2E NERYTH_DISPOSABLE_SIMULATOR_UNLOCK \
   NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG; do
@@ -406,7 +410,8 @@ unset EXPO_PUBLIC_NERYTH_E2E_SENTINEL EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK
 unset EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG
 unset NERYTH_MOBILE_E2E_ANDROID_CA_SENTINEL NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL
 unset NERYTH_MOBILE_E2E_CA_CERT_FILE
-run_android_logged_step 'Release CNG prebuild' "$native_dir/android-release-prebuild.log" \
+android_release_tmp="$(node "$script_dir/native-metro-cache.mjs" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" android-release)"
+TMPDIR="$android_release_tmp" run_android_logged_step 'Release CNG prebuild' "$native_dir/android-release-prebuild.log" \
   /bin/bash -c 'cd "$1" && NODE_ENV=production EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install' \
   _ "$repository_root/mobile"
 node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \
@@ -425,7 +430,7 @@ if rg -F 'src="user"' "$release_config" >/dev/null; then
 fi
 [[ ! -e "$repository_root/mobile/android/app/src/debug/res/raw/neryth_e2e_ca.crt" ]] \
   || mobile_e2e_die 'release CNG retained the disposable debug CA'
-run_android_logged_step 'Release Gradle build' "$native_dir/android-release-gradle.log" \
+TMPDIR="$android_release_tmp" run_android_logged_step 'Release Gradle build' "$native_dir/android-release-gradle.log" \
   /bin/bash -c 'cd "$1" && NODE_ENV=production ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleRelease app:bundleRelease' \
   _ "$repository_root/mobile/android"
 node "$script_dir/evidence-receipt.mjs" verify-android-package-provenance \

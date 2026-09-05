@@ -3,13 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { verifyNativeMetroCache } from './native-metro-cache.mjs';
 
 const NONCE = /^[0-9a-f]{32,64}$/;
-const OVERRIDE = `# Run-owned Debug Simulator bundle override; generated after CocoaPods.
+const override = (temporaryDirectory) => `# Run-owned Debug Simulator bundle override; generated after CocoaPods.
 if [[ "$CONFIGURATION" == *Debug* && "$PLATFORM_NAME" == "iphonesimulator" ]]; then
   unset SKIP_BUNDLING
   export FORCE_BUNDLING=1
   export RCT_NO_LAUNCH_PACKAGER=1
+  # Xcode can replace its parent's TMPDIR. Bind Metro at the bundler boundary.
+  export TMPDIR='${temporaryDirectory}'
 fi
 `;
 
@@ -48,6 +51,7 @@ export function createIosEmbeddedBundleOverride(repository, runRoot, runNonce) {
   ownedDirectory(path.join(repository, 'mobile'));
   ownedDirectory(runRoot, true);
   ownedDirectory(path.join(runRoot, 'native'), true);
+  const temporaryDirectory = verifyNativeMetroCache(runRoot, runNonce, 'ios-debug');
   const marker = JSON.parse(readOwnedFile(path.join(runRoot, 'native/generated-ios.json')));
   if (!marker || marker.schemaVersion !== 1 || marker.runNonce !== runNonce
       || marker.relativePath !== 'mobile/ios'
@@ -80,7 +84,7 @@ export function createIosEmbeddedBundleOverride(repository, runRoot, runNonce) {
     fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
     0o600);
   try {
-    fs.writeFileSync(descriptor, OVERRIDE, 'utf8');
+    fs.writeFileSync(descriptor, override(temporaryDirectory), 'utf8');
     fs.fsyncSync(descriptor);
   } finally {
     fs.closeSync(descriptor);
