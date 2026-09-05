@@ -79,11 +79,12 @@ npm --prefix mobile run lint
 - [x] Attempt the unchanged source baseline in a clean run-owned environment. It stopped before native build on a verified Expo patch defect; this is a FAILED baseline receipt, not an emulator pass.
 - [ ] If Android account flow fails, capture before/after sign-out hierarchy, runtime/route and process generation before teardown. Do not insert retries/relaunches as a substitute.
 - [ ] If Gradle disappears, retain daemon/crash log and stage timing; isolate Gradle home and cap worker concurrency before another bounded attempt.
-- [x] Isolate SwiftPM package cache/clones and bound resolve/build commands. Fix deadline cleanup of TERM-resistant descendants and test it; candidate native execution is still pending.
+- [x] Isolate SwiftPM package cache/clones and bound resolve/build commands. Fix deadline cleanup of TERM-resistant descendants and test it. The first candidate iOS build completed, but its missing embedded bundle correctly stopped the run before Maestro.
+- [x] Reproduce the pinned Expo Debug phase's unconditional SKIP_BUNDLING behavior. Add an exclusive, run-owned generated override after CocoaPods; retain Debug behavior and reject missing or empty embedded bundles. Focused bundle/bounds tests: 18/18 PASS; native contracts: 30/30 PASS. A new native run remains required.
 - [ ] Run phones serially; run tablets only after their respective phone passes.
 - [x] Retain the baseline FAILED receipt, source inventory, cleanup and checksums in durable owner-only storage.
 - [x] Rebuild the Expo screen-capture patch with context; prove clean npm ci reproduces all 38 reviewed installed file hashes.
-- [x] Overwrite disposable credentials with a fixed clipboard sentinel immediately after every Maestro paste; retain keyboard and viewport behavior.
+- [x] Overwrite Maestro's copiedText buffer with a fixed sentinel immediately after every credential paste; retain keyboard and viewport behavior. The pinned Maestro implementation does not establish that the OS pasteboard was cleared.
 
 Canonical commands (only after inspecting fixture isolation and mutation scope):
 
@@ -116,6 +117,7 @@ scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone
 
 ## Newly verified release blockers
 
-- A fresh baseline npm install applied the old zero-context Expo patch to the wrong Kotlin blocks. The contextual patch fix now reproduces the original reviewed output exactly; native compilation still needs a new candidate run.
+- A fresh baseline npm install applied the old zero-context Expo patch to the wrong Kotlin blocks. The contextual patch fix now reproduces the original reviewed output exactly and compiled in candidate Android Debug and Release builds. Complete phone flow evidence is still required.
 - The bounded process helper could return while a TERM-resistant grandchild remained alive. The helper now freezes and inventories the owned process tree, then uses direct KILL on timeout/cancellation so TERM handlers cannot create uncaptured shutdown children. The parent native harness retains responsibility for fixture and artifact cleanup. Graceful child shutdown on deadline is intentionally unavailable.
 - Mobile account deletion initiation exists, but the inspected backend/job/worker paths do not demonstrate a completion executor or external fulfillment process. Retention, fulfillment ownership, completed synthetic evidence and accurate copy remain release blockers.
+- Corrected the Turkish account-deletion warning to describe pseudonymization without claiming anonymization. Existing locale/account contracts: 15/15 PASS. This copy change does not implement the completion executor or establish retention policy.

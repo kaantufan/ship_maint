@@ -82,3 +82,35 @@ test('every Xcode stage shares owned package paths and archives the resolver log
   assert.match(ios, /run_ios_logged_step 'Debug Simulator build' 2400/);
   assert.match(read('run-local.sh'), /xcode-package-resolution\.log:xcode-package-resolution\.redacted\.log/);
 });
+
+test('run-owned iOS bundle override follows CocoaPods and retains the completeness gate', () => {
+  const ios = read('run-ios-simulator.sh');
+  const pods = ios.indexOf("run_ios_logged_step 'CocoaPods install'");
+  const override = ios.indexOf('node "$script_dir/ios-embedded-bundle-control.mjs"');
+  const resolve = ios.indexOf("run_ios_logged_step 'SwiftPM resolution'");
+  assert.ok(pods >= 0 && pods < override && override < resolve);
+  assert.match(ios, /ios-embedded-bundle-control\.mjs" "\$repository_root" \\\n\s+"\$NERYTH_MOBILE_E2E_RUN_ROOT" "\$NERYTH_MOBILE_E2E_RUN_NONCE"/);
+  assert.match(ios, /-s "\$app_path\/main\.jsbundle"/);
+  assert.match(ios, /embedded Debug Simulator application is incomplete/);
+});
+
+test('iOS completeness gate rejects absent, empty and non-file embedded bundles', (t) => {
+  const ios = read('run-ios-simulator.sh');
+  const guard = ios.match(/\[\[ -d "\$app_path"[^\n]+\n\s+\|\| mobile_e2e_die 'embedded Debug Simulator application is incomplete'/)?.[0];
+  assert.ok(guard);
+  for (const kind of ['absent', 'empty', 'file', 'directory']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-ios-bundle-completeness-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(root, 'NerythCMMS'), 'synthetic executable');
+    const bundle = path.join(root, 'main.jsbundle');
+    if (kind === 'directory') fs.mkdirSync(bundle);
+    else if (kind !== 'absent') fs.writeFileSync(bundle, kind === 'file' ? 'synthetic bundle' : '');
+    const result = spawnSync('/bin/bash', ['-c', `
+mobile_e2e_die() { printf '%s\\n' "$1" >&2; exit 1; }
+app_path=${quote(root)}
+${guard}
+`], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, kind === 'file' ? 0 : 1);
+    if (kind !== 'file') assert.match(result.stderr, /embedded Debug Simulator application is incomplete/);
+  }
+});

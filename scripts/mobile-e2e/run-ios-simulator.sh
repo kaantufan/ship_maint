@@ -98,6 +98,10 @@ EXPO_NO_GIT_STATUS=1 run_ios_logged_step 'CNG prebuild' 600 "$native_dir/prebuil
   npx expo prebuild --clean --platform ios --no-install
 cd ios
 run_ios_logged_step 'CocoaPods install' 1200 "$native_dir/pods.log" pod install
+# CocoaPods may remove .xcode.env.updates. Create the run-owned override only
+# afterwards so the template's Debug SKIP_BUNDLING=1 cannot suppress the bundle.
+node "$script_dir/ios-embedded-bundle-control.mjs" "$repository_root" \
+  "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE"
 
 export EXPO_PUBLIC_NERYTH_API_ORIGIN="https://127.0.0.1:$NERYTH_MOBILE_E2E_GATEWAY_PORT/"
 export EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN="$NERYTH_MOBILE_E2E_UPLOAD_ORIGIN"
@@ -129,7 +133,7 @@ fi
 tail -c 4194304 "$native_dir/xcodebuild.log" >"$native_dir/xcodebuild-tail.log"
 
 app_path="$native_dir/DerivedData/Build/Products/Debug-iphonesimulator/NerythCMMS.app"
-[[ -d "$app_path" && ! -L "$app_path" && -f "$app_path/NerythCMMS" && -f "$app_path/main.jsbundle" ]] \
+[[ -d "$app_path" && ! -L "$app_path" && -f "$app_path/NerythCMMS" && -f "$app_path/main.jsbundle" && -s "$app_path/main.jsbundle" ]] \
   || mobile_e2e_die 'embedded Debug Simulator application is incomplete'
 plutil -extract CFBundleIdentifier raw "$app_path/Info.plist" | grep -Fx 'com.neryth.cmms' >/dev/null
 [[ -f "$app_path/PrivacyInfo.xcprivacy" ]] || mobile_e2e_die 'native privacy manifest is missing from the application'

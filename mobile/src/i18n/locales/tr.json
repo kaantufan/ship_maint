@@ -534,7 +534,7 @@
       "privacyDescription": "Gizlilik politikasını incele veya kimliği doğrulanmış hesap silme talebi gönder.",
       "openPrivacy": "Gizlilik politikasını aç",
     "requestDeletion": "Hesap silme talebi oluştur",
-    "deletionWarning": "Bu işlem hesap ve cihaz erişimini iptal eder. Sözleşme gereği tutulması gereken bakım denetim kayıtları anonimleştirilerek saklanabilir.",
+    "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
     "currentPassword": "Mevcut parola",
     "deletionReason": "Neden (isteğe bağlı)",
     "confirmDeletion": "Silme talebini onayla",
