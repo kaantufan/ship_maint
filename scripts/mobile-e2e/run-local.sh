@@ -592,6 +592,8 @@ export AUDIT_COMPANY_ID="$(node -e 'const c=require("crypto"),n=process.env.NERY
 
 local_hostname="$(scutil --get LocalHostName 2>/dev/null || true)"
 [[ "$local_hostname" =~ ^[A-Za-z0-9-]+$ ]] || local_hostname='neryth-mobile-e2e'
+# Bind every consumer to the same canonical ASCII hostname before creating URLs or certificates.
+local_hostname="$(printf '%s' "$local_hostname" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
 export NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME="${local_hostname}.local"
 export NERYTH_MOBILE_E2E_GATEWAY_PORT="$(mobile_e2e_reserve_port)"
 export NERYTH_MOBILE_E2E_BACKEND_PORT="$(mobile_e2e_reserve_port)"

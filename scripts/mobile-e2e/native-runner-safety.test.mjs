@@ -904,6 +904,34 @@ test('parent selects exactly one native platform and cleans Android ownership be
   assert.match(hostile.stderr, /at most one exact native platform flag/);
 });
 
+test('parent canonicalizes the actual hostname setup before origin, certificate and allowlist consumers', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  const setup = runner.match(/local_hostname="\$\(scutil --get LocalHostName[^\n]+\n[\s\S]*?export ALLOWED_ORIGINS="\$NERYTH_MOBILE_E2E_UPLOAD_ORIGIN"/);
+  assert.ok(setup, 'the actual hostname/origin setup block must be exercised');
+  assert.ok(setup.index + setup[0].length < runner.indexOf("phase='certificates-generate'"));
+  for (const [input, status, expected] of [
+    ['NERYTH-MacBook-PRO', '0', 'neryth-macbook-pro.local'],
+    ['neryth-lowercase', '0', 'neryth-lowercase.local'],
+    ['', '0', 'neryth-mobile-e2e.local'],
+    ['ignored-on-scutil-failure', '1', 'neryth-mobile-e2e.local'],
+    ['invalid host', '0', 'neryth-mobile-e2e.local'],
+    ['Host.local.', '0', 'neryth-mobile-e2e.local'],
+    ['Host\nInjected', '0', 'neryth-mobile-e2e.local'],
+  ]) {
+    const result = spawnSync('/bin/bash', ['-c', `
+set -euo pipefail
+scutil() { [[ "$TEST_SCUTIL_STATUS" == 0 ]] || return "$TEST_SCUTIL_STATUS"; printf '%s' "$TEST_LOCAL_HOSTNAME"; }
+mobile_e2e_reserve_port() { printf '44001'; }
+${setup[0]}
+printf '%s\\n' "$NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME" "$NERYTH_MOBILE_E2E_UPLOAD_ORIGIN" "$MOBILE_ATTACHMENT_UPLOAD_HOSTS" "$ALLOWED_ORIGINS"
+`], { encoding: 'utf8', timeout: 5000,
+      env: { PATH: process.env.PATH, TEST_LOCAL_HOSTNAME: input, TEST_SCUTIL_STATUS: status } });
+    assert.equal(result.status, 0, result.stderr);
+    const origin = `https://${expected}:44001/`;
+    assert.deepEqual(result.stdout.trim().split('\n'), [expected, origin, expected, origin]);
+  }
+});
+
 test('parent keeps mixed-case and trailing-dot hostname identity bound across config and fixture readback', (t) => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   const configBlock = runner.match(/node - "\$config_path" <<'NODE'\n([\s\S]*?)\nNODE/);
