@@ -130,6 +130,7 @@ export function verifyAdHocSignatureInfo(text, expectedBundleId) {
 export function verifyIosSimulatorSigning(appPath, expectedBundleId) {
   if (process.platform !== 'darwin' || typeof appPath !== 'string'
       || !path.isAbsolute(appPath) || path.resolve(appPath) !== appPath
+      // eslint-disable-next-line no-control-regex -- Reject ASCII control characters in application paths.
       || /[\x00-\x1f\x7f]/.test(appPath) || typeof expectedBundleId !== 'string'
       || expectedBundleId.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){2,}$/.test(expectedBundleId)) {
     reject('IOS_SIMULATOR_INPUT_INVALID');

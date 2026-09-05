@@ -48,9 +48,9 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
     'a cold relaunch must reload the retained embedded bundle before recovery assertions',
   );
   for (const sequence of [
-    /id: sign-in-workspace[\s\S]*?setClipboard: \"\$\{MAESTRO_E2E_WORKSPACE\}\"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-identifier/,
-    /id: sign-in-identifier[\s\S]*?setClipboard: \"\$\{MAESTRO_E2E_IDENTIFIER\}\"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-password/,
-    /id: sign-in-password[\s\S]*?setClipboard: \"\$\{MAESTRO_E2E_PASSWORD\}\"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-submit/,
+    /id: sign-in-workspace[\s\S]*?setClipboard: "\$\{MAESTRO_E2E_WORKSPACE\}"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-identifier/,
+    /id: sign-in-identifier[\s\S]*?setClipboard: "\$\{MAESTRO_E2E_IDENTIFIER\}"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-password/,
+    /id: sign-in-password[\s\S]*?setClipboard: "\$\{MAESTRO_E2E_PASSWORD\}"[\s\S]*?- pasteText[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-submit/,
   ]) assert.match(offlineFlow, sequence);
   assert.match(
     offlineFlow,
@@ -64,7 +64,7 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
   );
   assert.match(
     offlineFlow,
-    /id: offline-cached-work-label[\s\S]*?- assertNotVisible:\n    id: evidence-item-1[\s\S]*?neryth-e2e-multipart\.pdf[\s\S]*?- scrollUntilVisible:[\s\S]*?id: evidence-ready[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000\n- extendedWaitUntil:[\s\S]*?id: evidence-ready[\s\S]*?timeout: 60000\n- scrollUntilVisible:[\s\S]*?id: review-completion[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000\n- extendedWaitUntil:[\s\S]*?id: review-completion[\s\S]*?timeout: 60000[\s\S]*?- assertNotVisible:\n    id: evidence-item-1[\s\S]*?neryth-e2e-multipart\.pdf[\s\S]*?- tapOn:[\s\S]*?id: review-completion/,
+    /id: offline-cached-work-label[\s\S]*?- assertNotVisible:\n {4}id: evidence-item-1[\s\S]*?neryth-e2e-multipart\.pdf[\s\S]*?- scrollUntilVisible:[\s\S]*?id: evidence-ready[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000\n- extendedWaitUntil:[\s\S]*?id: evidence-ready[\s\S]*?timeout: 60000\n- scrollUntilVisible:[\s\S]*?id: review-completion[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000\n- extendedWaitUntil:[\s\S]*?id: review-completion[\s\S]*?timeout: 60000[\s\S]*?- assertNotVisible:\n {4}id: evidence-item-1[\s\S]*?neryth-e2e-multipart\.pdf[\s\S]*?- tapOn:[\s\S]*?id: review-completion/,
     'offline unlock must reject unexpected second evidence, target restored evidence and completion controls with bounded scrolls, and verify the exact completion action before tapping it',
   );
   const checklistIds = [
@@ -101,24 +101,24 @@ test('native Maestro login blocks scroll password and submit controls into the e
   const submitScroll = '- scrollUntilVisible:\n    element:\n      id: sign-in-submit\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: sign-in-submit';
   let totalLoginBlocks = 0;
   for (const { file, source } of loginFlows) {
-    const identifiers = source.match(/- tapOn:\n    id: sign-in-identifier/g) || [];
-    const passwords = source.match(/- tapOn:\n    id: sign-in-password/g) || [];
-    const submits = source.match(/- tapOn:\n    id: sign-in-submit/g) || [];
+    const identifiers = source.match(/- tapOn:\n {4}id: sign-in-identifier/g) || [];
+    const passwords = source.match(/- tapOn:\n {4}id: sign-in-password/g) || [];
+    const submits = source.match(/- tapOn:\n {4}id: sign-in-submit/g) || [];
     assert.ok(identifiers.length > 0, `${file} must contain at least one login identifier control`);
     assert.equal(passwords.length, identifiers.length, `${file} must have one password control per identifier control`);
     assert.equal(submits.length, identifiers.length, `${file} must have one submit control per identifier control`);
     totalLoginBlocks += identifiers.length;
 
-    const blocks = [...source.matchAll(/- tapOn:\n    id: sign-in-identifier[\s\S]*?- tapOn:\n    id: sign-in-submit/g)];
+    const blocks = [...source.matchAll(/- tapOn:\n {4}id: sign-in-identifier[\s\S]*?- tapOn:\n {4}id: sign-in-submit/g)];
     assert.equal(blocks.length, identifiers.length, `${file} login blocks must have a one-to-one identifier-to-submit mapping`);
     for (const [index, match] of blocks.entries()) {
       const block = match[0];
       assert.match(
         block,
-        /- tapOn:\n    id: sign-in-identifier[\s\S]*?- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
+        /- tapOn:\n {4}id: sign-in-identifier[\s\S]*?- setClipboard: "\$\{[^\n]+\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
         `${file} login block ${index + 1} must dismiss the identifier keyboard before viewport recovery`,
       );
-      const identifierKeyboard = block.match(/- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/);
+      const identifierKeyboard = block.match(/- setClipboard: "\$\{[^\n]+\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/);
       const passwordScrollIndex = block.indexOf(passwordScroll);
       assert.ok(
         identifierKeyboard && passwordScrollIndex > identifierKeyboard.index,
@@ -130,7 +130,7 @@ test('native Maestro login blocks scroll password and submit controls into the e
       );
       assert.match(
         block,
-        /- tapOn:\n    id: sign-in-password[\s\S]*?- setClipboard: \"\$\{MAESTRO_E2E_PASSWORD\}\"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
+        /- tapOn:\n {4}id: sign-in-password[\s\S]*?- setClipboard: "\$\{MAESTRO_E2E_PASSWORD\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
         `${file} login block ${index + 1} must dismiss the password keyboard before viewport recovery`,
       );
       const passwordKeyboardIndex = block.indexOf('- setClipboard: "${MAESTRO_E2E_PASSWORD}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n', passwordScrollIndex);
