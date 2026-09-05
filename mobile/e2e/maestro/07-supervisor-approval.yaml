@@ -18,13 +18,37 @@ name: P1 supervisor operational approval
 - setClipboard: "${MAESTRO_E2E_WORKSPACE}"
 - pasteText
 - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
-- hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
 - tapOn:
     id: sign-in-identifier
 - setClipboard: "${MAESTRO_E2E_MANAGER_IDENTIFIER}"
 - pasteText
 - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
-- hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
 - scrollUntilVisible:
     element:
       id: sign-in-password
@@ -35,7 +59,19 @@ name: P1 supervisor operational approval
 - setClipboard: "${MAESTRO_E2E_PASSWORD}"
 - pasteText
 - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
-- hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
 - scrollUntilVisible:
     element:
       id: sign-in-submit

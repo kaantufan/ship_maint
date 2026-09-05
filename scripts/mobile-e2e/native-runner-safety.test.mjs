@@ -97,6 +97,7 @@ test('native Maestro login blocks scroll password and submit controls into the e
     .map((file) => ({ file, source: read(`mobile/e2e/maestro/${file}`) }))
     .filter(({ source }) => /id: sign-in-(?:identifier|password|submit)\b/.test(source));
   assert.ok(loginFlows.length > 0, 'Maestro login-flow discovery must find at least one flow');
+  const keyboardDismissal = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
   const passwordScroll = '- scrollUntilVisible:\n    element:\n      id: sign-in-password\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: sign-in-password';
   const submitScroll = '- scrollUntilVisible:\n    element:\n      id: sign-in-submit\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: sign-in-submit';
   let totalLoginBlocks = 0;
@@ -113,32 +114,26 @@ test('native Maestro login blocks scroll password and submit controls into the e
     assert.equal(blocks.length, identifiers.length, `${file} login blocks must have a one-to-one identifier-to-submit mapping`);
     for (const [index, match] of blocks.entries()) {
       const block = match[0];
-      assert.match(
-        block,
-        /- tapOn:\n {4}id: sign-in-identifier[\s\S]*?- setClipboard: "\$\{[^\n]+\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
-        `${file} login block ${index + 1} must dismiss the identifier keyboard before viewport recovery`,
-      );
-      const identifierKeyboard = block.match(/- setClipboard: "\$\{[^\n]+\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/);
+      const identifierPaste = block.match(/^- tapOn:\n {4}id: sign-in-identifier\n- setClipboard: "\$\{[^\n]+\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n/);
+      assert.ok(identifierPaste, `${file} login block ${index + 1} must paste and clear the identifier`);
+      const identifierEnd = identifierPaste[0].length;
+      assert.equal(block.slice(identifierEnd, identifierEnd + keyboardDismissal.length), keyboardDismissal,
+        `${file} login block ${index + 1} must dismiss with the explicit iOS control and retain Android dismissal`);
       const passwordScrollIndex = block.indexOf(passwordScroll);
-      assert.ok(
-        identifierKeyboard && passwordScrollIndex > identifierKeyboard.index,
-        `${file} login block ${index + 1} must scroll after dismissing the identifier keyboard`,
-      );
-      assert.ok(
-        block.includes(passwordScroll),
-        `${file} login block ${index + 1} must scroll to and tap the password control`,
-      );
-      assert.match(
-        block,
-        /- tapOn:\n {4}id: sign-in-password[\s\S]*?- setClipboard: "\$\{MAESTRO_E2E_PASSWORD\}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
-        `${file} login block ${index + 1} must dismiss the password keyboard before viewport recovery`,
-      );
-      const passwordKeyboardIndex = block.indexOf('- setClipboard: "${MAESTRO_E2E_PASSWORD}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n', passwordScrollIndex);
+      assert.ok(passwordScrollIndex >= identifierEnd + keyboardDismissal.length,
+        `${file} login block ${index + 1} must scroll after dismissing the identifier keyboard`);
+      assert.ok(block.includes(passwordScroll),
+        `${file} login block ${index + 1} must scroll to and tap the password control`);
+      const passwordInput = '- tapOn:\n    id: sign-in-password\n- setClipboard: "${MAESTRO_E2E_PASSWORD}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n';
+      const passwordInputIndex = block.indexOf(passwordInput, passwordScrollIndex);
+      assert.ok(passwordInputIndex > passwordScrollIndex,
+        `${file} login block ${index + 1} must paste and clear the password after viewport recovery`);
+      const passwordEnd = passwordInputIndex + passwordInput.length;
+      assert.equal(block.slice(passwordEnd, passwordEnd + keyboardDismissal.length), keyboardDismissal,
+        `${file} login block ${index + 1} must verify keyboard dismissal before submit recovery`);
       const submitScrollIndex = block.indexOf(submitScroll);
-      assert.ok(
-        passwordKeyboardIndex >= 0 && submitScrollIndex > passwordKeyboardIndex,
-        `${file} login block ${index + 1} must scroll after dismissing the password keyboard`,
-      );
+      assert.ok(submitScrollIndex >= passwordEnd + keyboardDismissal.length,
+        `${file} login block ${index + 1} must scroll after dismissing the password keyboard`);
       assert.ok(
         block.includes(submitScroll),
         `${file} login block ${index + 1} must scroll to and tap the submit control`,

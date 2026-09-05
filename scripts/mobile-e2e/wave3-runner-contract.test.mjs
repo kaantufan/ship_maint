@@ -186,6 +186,7 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
 });
 
 test('native credential flows use the Maestro clipboard path for stable Android input', () => {
+  const keyboardDismissal = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
   const credentialFlows = [
     ['01-offline-submit.yaml', ['MAESTRO_E2E_WORKSPACE', 'MAESTRO_E2E_IDENTIFIER', 'MAESTRO_E2E_PASSWORD']],
     ['04-account-read-only-privacy.yaml', [
@@ -200,12 +201,15 @@ test('native credential flows use the Maestro clipboard path for stable Android 
   for (const [file, values] of credentialFlows) {
     const source = read(`mobile/e2e/maestro/${file}`);
     const lines = source.split('\n');
+    assert.doesNotMatch(source, /^- hideKeyboard$/m, `${file} must not depend on geometric iOS keyboard dismissal`);
     const credentialLoads = lines.filter((line) => /^- setClipboard: "\$\{MAESTRO_E2E_/.test(line));
     assert.equal(credentialLoads.length, values.length, `${file} must retain every expected credential input`);
     for (const [index, line] of lines.entries()) {
       if (line !== '- pasteText') continue;
       assert.equal(lines[index + 1], '- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"',
         `${file} must overwrite the disposable credential immediately after every paste`);
+      assert.equal(lines.slice(index + 2, index + 2 + keyboardDismissal.trimEnd().split('\n').length).join('\n') + '\n', keyboardDismissal,
+        `${file} must use the visible iOS dismiss control and assert its disappearance after every credential paste`);
     }
     for (const value of values) {
       assert.match(source, new RegExp(`setClipboard: "\\$\\{${value}\\}"`), `${file} must clipboard-load ${value}`);
