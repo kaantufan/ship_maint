@@ -609,7 +609,7 @@ export function assertCleanRepository(repository) {
   }
 }
 
-function committedSourceEntries(repository, commit) {
+function committedSourceEntries(repository) {
   // assertCleanRepository() has already verified that the index matches HEAD
   // and that no skip-worktree/assume-unchanged flags are present. Read the
   // committed entries from that validated index instead of recursively
@@ -645,7 +645,7 @@ function sourceInventory(repository, expectedCommit, expectedTree, pgImage, redi
   if (!IMAGE_PATTERN.test(pgImage) || !IMAGE_PATTERN.test(redisImage)) {
     throw new Error('Mobile E2E immutable image identity is invalid');
   }
-  const committed = committedSourceEntries(realRepository, expectedCommit);
+  const committed = committedSourceEntries(realRepository);
   if (committed.length < 10) throw new Error('Mobile E2E committed source inventory is incomplete');
   const files = committed.map(({ mode, objectId, relativePath }) => {
     const absolute = path.join(realRepository, relativePath);

@@ -299,7 +299,6 @@ function addAndroidNativeEvidence(state) {
   const avdName = `neryth_e2e_${runNonce}_phone`;
   const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
   const avdHome = `${runRoot}/android-avd`;
-  const operationIds = Array.from({ length: 7 }, (_value, index) => `durable-operation-${index + 1}`);
   const write = (name, value) => fs.writeFileSync(
     path.join(state.root, name),
     typeof value === 'string' ? value : JSON.stringify(value),
@@ -662,9 +661,10 @@ test('native receipt rejects self-consistent profile, stage, scenario, cleanup a
       (hostile) => { hostile.claims.physicalDevice = true; },
       (hostile) => { hostile.postgresRace.shadow = true; },
     ]) {
-      const hostile = structuredClone(original);
+      const hostile = globalThis.structuredClone(original);
       mutate(hostile);
-      const { receiptSha256: _ignored, ...body } = hostile;
+      const body = { ...hostile };
+      delete body.receiptSha256;
       hostile.receiptSha256 = sha256(canonical(body));
       fs.writeFileSync(state.receipt, JSON.stringify(hostile));
       assert.throws(
@@ -712,7 +712,8 @@ test('native receipt rejects nonce drift, arbitrary cleanup projections and shad
     createReceipt(state.metadata, state.root, state.receipt);
     const hostile = JSON.parse(fs.readFileSync(state.receipt, 'utf8'));
     hostile.storeReleaseClaimed = true;
-    const { receiptSha256: _ignored, ...body } = hostile;
+    const body = { ...hostile };
+    delete body.receiptSha256;
     hostile.receiptSha256 = sha256(canonical(body));
     fs.writeFileSync(state.receipt, JSON.stringify(hostile));
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true));
@@ -757,7 +758,7 @@ test('conflict injection binds exact scenario identity, versions and key set', (
       (value) => { value.toVersion = 9; },
       (value) => { value.extra = true; },
     ]) {
-      const hostile = structuredClone(valid);
+      const hostile = globalThis.structuredClone(valid);
       mutate(hostile);
       fs.writeFileSync(inputPath, JSON.stringify(hostile));
       assert.throws(() => validateConflictInjection(inputPath, manifestPath));
