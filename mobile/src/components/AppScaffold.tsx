@@ -30,7 +30,9 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   return (
     <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       <ScrollView
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
+        keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
         <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 24 : 12 }]}>

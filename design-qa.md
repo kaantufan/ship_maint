@@ -101,3 +101,8 @@ These bind the browser captures reviewed here, not a native package or an immuta
 | [guided-393-56-final.jpg](/Users/kaantufan/Developer/neryth-mobile-v2-recovery-20260905/design-evidence/guided-393-56-final.jpg) | `11770754a517c5510e85582fd3e95c8afb63ced1a58ebfda3d5d4fcf3d0752ab` |
 | [guided-393-56-final-dom.json](/Users/kaantufan/Developer/neryth-mobile-v2-recovery-20260905/design-evidence/guided-393-56-final-dom.json) | `691d7c7c326b0e4b67d7e97f612ad907b85a7a80d37f2cbf9068edbaf3c9ff8b` |
 | [signin-393-56-final.jpg](/Users/kaantufan/Developer/neryth-mobile-v2-recovery-20260905/design-evidence/signin-393-56-final.jpg) | `403ed26bc5507a48e60645482f0a9e4905a5950cf76620e72817c36abb0c14de` |
+
+
+## Native keyboard follow-up after the design freeze
+
+The065b9727 simulator build, signing and install passed, but the first native flow failed to dismiss the keyboard after identifier input. Native sign-in submission and work execution were not reached. The [retained result](/Users/kaantufan/Developer/neryth-mobile-v2-recovery-20260905/candidate-ios-evidence-065b9727/RESULT.md) remains FAILED0/10. Source follow-up enables real ScrollView on-drag dismissal and automatic iOS keyboard insets while preserving handled taps and Next/Go. Static review found no duplicate inset in this route; native iOS dismissal and Android drag/CTA/tab behavior require a fresh candidate. Existing browser screenshots have no OS keyboard and do not prove this correction.

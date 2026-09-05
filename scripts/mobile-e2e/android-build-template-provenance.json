@@ -32,11 +32,11 @@
       },
       {
         "relativePath": "mobile/package.json",
-        "sha256": "2533a9d73f7596b064290808af450b654b415c86d1c3b5f79ddbe56a0a4a6ad7"
+        "sha256": "93201da4b2859c4cf9c149552ba18c7453037f5cbfd5f7bff86922be8e8c24d6"
       },
       {
         "relativePath": "mobile/package-lock.json",
-        "sha256": "ad4b93f31ca56fb642fce2257cac651c66a9e412751b94726b1327e6bf40625c"
+        "sha256": "f88de614e993a7caaf10b0506333d904b1b5ee253d302230a495c778459f7aa6"
       },
       {
         "relativePath": "mobile/plugins/withNerythAndroidNetworkSecurity.cjs",
