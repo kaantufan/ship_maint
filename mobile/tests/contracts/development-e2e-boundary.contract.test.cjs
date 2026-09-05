@@ -10,11 +10,11 @@ const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
-test('disposable controls require development or the exact Android embedded conjunction', () => {
+test('disposable controls require development or an exact platform-bound embedded conjunction', () => {
   const source = read('src/e2e/developmentE2e.ts');
   assert.match(source, /platform === 'android'/);
   assert.match(source, /androidEmbedded === ANDROID_EMBEDDED_SENTINEL/);
-  assert.match(source, /sentinel === MODE_SENTINEL && \(development \|\| embeddedAndroidDebug\)/);
+  assert.match(source, /sentinel === MODE_SENTINEL && \(development \|\| embeddedAndroidDebug \|\| embeddedIosDebug\)/);
   assert.match(source, /mode === MODE_SENTINEL && unlock === UNLOCK_SENTINEL/);
   assert.match(source, /requireAuthentication: false/);
   assert.match(source, /MOBILE_E2E_CONTROL_DISABLED/);
@@ -108,7 +108,7 @@ test('tracked store configuration never weakens ATS for the simulator lane', () 
   assert.equal(app.ios.infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking, false);
 });
 
-test('Metro resolves the inert E2E stub unless an exact Android embedded build conjunction is present', () => {
+test('Metro resolves the inert E2E stub unless an exact platform-bound embedded build conjunction is present', () => {
   const metro = read('metro.config.cjs');
   const disabled = read('src/e2e/developmentE2e.disabled.ts');
   const verifier = read('scripts/verify-e2e-release-boundary.cjs');
@@ -165,4 +165,54 @@ test('Metro hostile matrix enables only exact Android release-context E2E bundli
     assert.equal(decideE2e({ env: missing }), false, `missing ${key}`);
   }
   assert.equal(decideE2e({ dev: true, platform: 'ios', env: {} }), true);
+});
+
+
+test('Metro iOS embedded boundary rejects missing controls and cross-platform private sentinels', () => {
+  const decide = require(path.join(root, 'metro.config.cjs')).__nerythShouldResolveDisposableE2e;
+  const shared = {
+    EXPO_PUBLIC_NERYTH_E2E_SENTINEL: 'NERYTH_DISPOSABLE_MOBILE_E2E',
+    EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK: 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK',
+  };
+  const controls = {
+    android: {
+      EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG: 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG',
+      NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL: 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD',
+    },
+    ios: {
+      EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG: 'NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG',
+      NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL: 'NERYTH_DISPOSABLE_IOS_EMBEDDED_BUNDLE_BUILD',
+    },
+  };
+  for (const platform of ['ios', 'android']) {
+    const other = platform === 'ios' ? 'android' : 'ios';
+    const check = (env, target = platform) => decide({ dev: false, moduleName: '@/e2e/developmentE2e', platform: target, env });
+    const exact = { ...shared, ...controls[platform] };
+    assert.equal(check(exact), true);
+    assert.equal(check(exact, other), false);
+    assert.equal(check(exact, 'web'), false);
+    for (const key of Object.keys(exact)) {
+      for (const invalid of ['', 'wrong', undefined]) {
+        assert.equal(check({ ...exact, ...controls[other], [key]: invalid }), false, `${platform}:${key}`);
+      }
+    }
+  }
+});
+
+test('production export environment defeats ambient own-platform build permission', () => {
+  const verifier = require(path.join(root, 'scripts/verify-e2e-release-boundary.cjs'));
+  const decide = require(path.join(root, 'metro.config.cjs')).__nerythShouldResolveDisposableE2e;
+  const ambient = {
+    NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL: 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD',
+    NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL: 'NERYTH_DISPOSABLE_IOS_EMBEDDED_BUNDLE_BUILD',
+  };
+  for (const platform of ['ios', 'android']) {
+    const env = verifier.productionExportEnvironment(platform, ambient);
+    const own = `NERYTH_MOBILE_E2E_${platform.toUpperCase()}_BUNDLE_SENTINEL`;
+    const other = `NERYTH_MOBILE_E2E_${platform === 'ios' ? 'ANDROID' : 'IOS'}_BUNDLE_SENTINEL`;
+    assert.equal(env[own], 'NERYTH_PRODUCTION_E2E_MUST_REMAIN_DISABLED');
+    assert.equal(env[other], ambient[other]);
+    assert.equal(decide({ dev: false, platform, moduleName: '@/e2e/developmentE2e', env }), false);
+  }
+  assert.throws(() => verifier.productionExportEnvironment('web', ambient), /platform is invalid/);
 });

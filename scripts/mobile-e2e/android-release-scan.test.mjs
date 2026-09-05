@@ -161,6 +161,28 @@ test('release scan rejects a marker in either package and a renamed or moved exa
   }
 });
 
+test('release scan rejects iOS embedded controls inside stored and compressed APK or AAB entries', () => {
+  const markers = [
+    'NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG',
+    'NERYTH_DISPOSABLE_IOS_EMBEDDED_BUNDLE_BUILD',
+    'EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG',
+    'NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL',
+  ];
+  for (const target of ['apk', 'aab']) {
+    const state = fixture();
+    try {
+      const entries = target === 'apk' ? state.apkEntries : state.aabEntries;
+      for (const marker of markers) {
+        for (const method of [0, 8]) {
+          storedZip(state[target], [...entries, ['assets/renamed.dat', marker, method]]);
+          assert.throws(() => scanAndroidReleasePackages(state), /disposable marker/,
+            `${target}: ${marker}, ZIP method ${method}`);
+        }
+      }
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
 test('release scan rejects AAB cleartext, wrong package, bundle drift and alternate network variants', () => {
   const cases = [
     (state) => { state.xml.aabNetwork = NETWORK.replace('false', 'true'); },

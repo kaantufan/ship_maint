@@ -24,6 +24,10 @@ const MARKERS = Object.freeze([
   'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG',
   'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD',
   'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE',
+  'NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG',
+  'NERYTH_DISPOSABLE_IOS_EMBEDDED_BUNDLE_BUILD',
+  'EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG',
+  'NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL',
 ]);
 const JAVA = '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/java';
 const JAVAC = '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/javac';

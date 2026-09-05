@@ -5,12 +5,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import test from 'node:test';
 import { createIosEmbeddedBundleOverride } from './ios-embedded-bundle-control.mjs';
 import { createNativeMetroCache } from './native-metro-cache.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(directory, '../..');
+const requireMobile = createRequire(path.join(repository, 'mobile/package.json'));
+const requireExpo = createRequire(requireMobile.resolve('expo/package.json'));
+const cliRoot = path.dirname(requireExpo.resolve('@expo/cli/package.json'));
+const parserPath = path.join(cliRoot, 'build/src/utils/resolveArgs.js');
+const { resolveCustomBooleanArgsAsync } = requireMobile(parserPath);
 const template = path.join(repository, 'mobile/node_modules/expo/template.tgz');
 const extracted = spawnSync('/usr/bin/tar', ['-xOf', template,
   'package/ios/HelloWorld.xcodeproj/project.pbxproj'], { encoding: 'utf8', timeout: 5000 });
@@ -47,16 +54,24 @@ function fixture(t) {
   const terminalBundler = path.join(root, 'terminal-bundler.cjs');
   fs.writeFileSync(terminalBundler, `
 const fs = require('node:fs');
-const args = process.argv.slice(2);
+const args = process.argv.slice(3);
+(async () => {
+const { resolveCustomBooleanArgsAsync } = require(${JSON.stringify(parserPath)});
+const parsed = await resolveCustomBooleanArgsAsync(args, {
+ '--entry-file': String, '--platform': String, '--bundle-output': String,
+ '--assets-dest': String, '--config-cmd': String, '--reset-cache': Boolean,
+}, { '--dev': Boolean, '--minify': Boolean });
 fs.writeFileSync(process.env.BUNDLE_PROBE, JSON.stringify({
   skip: process.env.SKIP_BUNDLING ?? null,
   force: process.env.FORCE_BUNDLING ?? null,
   configuration: process.env.CONFIGURATION,
-  dev: args[args.indexOf('--dev') + 1],
+  dev: parsed.args['--dev'],
+  minify: parsed.args['--minify'] ?? null,
   temporaryDirectory: require('node:os').tmpdir(),
 }));
 if (process.env.BUNDLE_PROBE_FAIL) process.exit(Number(process.env.BUNDLE_PROBE_FAIL));
 fs.writeFileSync(args[args.indexOf('--bundle-output') + 1], 'synthetic embedded bundle');
+})().catch(() => process.exit(1));
 `);
   const env = {
     PATH: process.env.PATH,
@@ -88,7 +103,7 @@ test('run-owned iOS Debug phase emits main.jsbundle with forced bundling', (t) =
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.existsSync(path.join(value.app, 'main.jsbundle')), true, result.stdout);
   assert.deepEqual(JSON.parse(fs.readFileSync(value.env.BUNDLE_PROBE, 'utf8')), {
-    skip: null, force: '1', configuration: 'Debug', dev: 'true',
+    skip: null, force: '1', configuration: 'Debug', dev: false, minify: false,
     temporaryDirectory: value.metroTemporaryDirectory,
   });
   assert.equal(fs.statSync(path.join(value.ios, '.xcode.env.updates')).mode & 0o777, 0o600);
@@ -124,7 +139,7 @@ test('Release configuration remains Release and an empty Xcode configuration fai
   const result = release.run({ CONFIGURATION: 'Release', FORCE_BUNDLING: '' });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(release.env.BUNDLE_PROBE, 'utf8')), {
-    skip: null, force: '', configuration: 'Release', dev: 'false',
+    skip: null, force: '', configuration: 'Release', dev: false, minify: null,
     temporaryDirectory: release.root,
   });
   const empty = fixture(t);
@@ -203,4 +218,64 @@ test('symlinked ownership marker, local environment or generated tree is rejecte
     assert.equal(fs.readlinkSync(target), moved);
     assert.equal(fs.existsSync(path.join(value.ios, '.xcode.env.updates')), false);
   }
+});
+
+
+test('pinned Expo CLI resolves repeated dev flags using the last explicit value', async () => {
+  for (const [args, expected] of [
+    [['--dev', 'true', '--dev', 'false'], false],
+    [['--dev', 'false', '--dev', 'true'], true],
+    [['--dev=true', '--dev=false'], false],
+  ]) {
+    const parsed = await resolveCustomBooleanArgsAsync(args, {}, { '--dev': Boolean });
+    assert.equal(parsed.args['--dev'], expected);
+  }
+});
+
+test('pinned Expo startup throws for embedded dev JS even with the LogBox server override', () => {
+  const babel = requireMobile('@babel/core');
+  const expoRoot = path.dirname(requireMobile.resolve('expo/package.json'));
+  const compile = (relative) => babel.transformFileSync(path.join(expoRoot, relative), {
+    presets: [requireMobile.resolve('babel-preset-expo')], babelrc: false, configFile: false,
+    caller: { name: 'metro', platform: 'ios', isDev: true, isServer: false, supportsStaticESM: false },
+  }).code;
+  const socket = compile('src/async-require/messageSocket.native.ts');
+  const setup = compile('src/async-require/setup.ts');
+  for (const development of [true, false]) {
+    const required = [];
+    const context = {
+      __DEV__: development, window: {}, exports: {},
+      process: { env: { EXPO_DEV_SERVER_ORIGIN: 'http://127.0.0.1:8081' } },
+      require: (name) => {
+        required.push(name);
+        if (name.startsWith('@babel/runtime/')) return requireMobile(name);
+        if (name.includes('getDevServer')) return () => ({ bundleLoadedFromServer: false });
+        if (name === './messageSocket') return vm.runInNewContext(socket, context);
+        return {};
+      },
+    };
+    if (development) {
+      assert.throws(() => vm.runInNewContext(setup, context),
+        /Cannot create devtools websocket connections in embedded environments/);
+      assert.ok(required.includes('./messageSocket'));
+    } else {
+      assert.doesNotThrow(() => vm.runInNewContext(setup, context));
+      assert.deepEqual(required, []);
+    }
+  }
+});
+
+test('embedded Debug phase refuses every inherited packager argument before bundling', (t) => {
+  for (const args of ['--dev true', '--dev false --minify false', '--platform android', ' ', 'secret\n--dev true']) {
+    const value = fixture(t);
+    value.prepare();
+    const result = value.run({ EXTRA_PACKAGER_ARGS: args });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /IOS_BUNDLE_PACKAGER_ARGS_UNSUPPORTED/);
+    assert.equal(result.stderr.includes(args), false);
+    assert.equal(fs.existsSync(value.env.BUNDLE_PROBE), false);
+  }
+  const empty = fixture(t);
+  empty.prepare();
+  assert.equal(empty.run({ EXTRA_PACKAGER_ARGS: '' }).status, 0);
 });

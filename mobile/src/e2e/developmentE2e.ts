@@ -11,6 +11,7 @@ import type { SecureSecretStore } from '@/security/secureStore';
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
 const UNLOCK_SENTINEL = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
 const ANDROID_EMBEDDED_SENTINEL = 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG';
+const IOS_EMBEDDED_SENTINEL = 'NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG';
 const CONTROL_HOST = 'e2e';
 const CONTROL_PATH = 'transport';
 const PUSH_CONTROL_PATH = 'push';
@@ -49,11 +50,15 @@ export function isDisposableMobileE2eEnabled(
   platform: string = Platform.OS,
   unlock = process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK,
   androidEmbedded = process.env.EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG,
+  iosEmbedded = process.env.EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG,
 ): boolean {
   const embeddedAndroidDebug = platform === 'android'
     && unlock === UNLOCK_SENTINEL
     && androidEmbedded === ANDROID_EMBEDDED_SENTINEL;
-  return sentinel === MODE_SENTINEL && (development || embeddedAndroidDebug);
+  const embeddedIosDebug = platform === 'ios'
+    && unlock === UNLOCK_SENTINEL
+    && iosEmbedded === IOS_EMBEDDED_SENTINEL;
+  return sentinel === MODE_SENTINEL && (development || embeddedAndroidDebug || embeddedIosDebug);
 }
 
 export function isDisposableSimulatorUnlockEnabled(
@@ -62,11 +67,14 @@ export function isDisposableSimulatorUnlockEnabled(
   unlock = process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK,
   platform: string = Platform.OS,
   androidEmbedded = process.env.EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG,
+  iosEmbedded = process.env.EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG,
 ): boolean {
   const embeddedAndroidDebug = platform === 'android'
     && androidEmbedded === ANDROID_EMBEDDED_SENTINEL;
+  const embeddedIosDebug = platform === 'ios'
+    && iosEmbedded === IOS_EMBEDDED_SENTINEL;
   return mode === MODE_SENTINEL && unlock === UNLOCK_SENTINEL
-    && (development || embeddedAndroidDebug);
+    && (development || embeddedAndroidDebug || embeddedIosDebug);
 }
 
 function faultMarker(): File {

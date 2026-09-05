@@ -281,10 +281,10 @@ function developmentEnvironment(tables) {
   return environments[0];
 }
 
-function developmentRuntime(tables, provider, instructions) {
-  // Support the pinned Expo dev transform only: env.API -> provider lexical
-  // slot -> options.apiOrigin -> createProductionMobileRuntime. Hermes lowers
-  // the other fixed object spreads to copyDataProperties on this same object.
+function developmentRuntime(tables, provider, instructions, inline, closure) {
+  // Pinned Hermes -Og keeps a provider lexical slot for both Expo transforms:
+  // env.API (dev) or a string literal (embedded) -> options.apiOrigin -> factory.
+  // Hermes lowers the other fixed object spreads to copyDataProperties on this same object.
   // Expo's virtual env merges .env modules over the serializer environment.
   // Support only an empty dotenv context; a context map key (not a mention in
   // a string) makes this representation ambiguous, even for matching values.
@@ -296,27 +296,58 @@ function developmentRuntime(tables, provider, instructions) {
       if (/^DefineOwnById/.test(instruction.name) && /^\.env/.test(instruction.args[3])) reject();
     }
   }
-  const reads = provider.filter((instruction) => getProperty(instruction, API_KEY));
+  const definitions = instructions.filter((instruction) => defines(instruction, 'apiOrigin'));
+  if (definitions.length !== 2) reject();
+  const firstLoad = instructions[instructions.indexOf(definitions[0]) - 1];
+  const reads = provider.filter((instruction, index) => inline
+    ? /^LoadConstString(?:LongIndex)?$/.test(instruction.name)
+      && firstLoad?.name === 'LoadFromEnvironment'
+      && provider[index + 1]?.name === 'StoreToEnvironment'
+      && provider[index + 1].args[1] === firstLoad.args[2]
+    : getProperty(instruction, API_KEY));
   if (reads.length !== 1) reject();
   const readIndex = provider.indexOf(reads[0]);
-  if (!getProperty(provider[readIndex - 1] ?? {}, 'env')) reject();
+  if (!inline && !getProperty(provider[readIndex - 1] ?? {}, 'env')) reject();
   const store = provider[readIndex + 1];
   if (store?.name !== 'StoreToEnvironment' || store.args[2] !== reads[0].args[0]) reject();
   const slot = store.args[1];
+  const environment = store.args[0];
+  const createdIndex = provider.findIndex((instruction) => instruction.name === 'CreateEnvironment'
+    && instruction.args[0] === environment);
+  const closureIndex = provider.indexOf(closure);
+  if (closure?.args[1] !== environment || createdIndex < 0 || createdIndex >= readIndex
+      || closureIndex <= readIndex) reject();
+  const overwrites = (instruction, register) =>
+    !/^(?:Put|Define|Store|Jmp|Declare)/.test(instruction.name) && instruction.args[0] === register;
+  if (provider.slice(createdIndex + 1, closureIndex).some((instruction) => overwrites(instruction, environment))) reject();
+  const aliases = (instruction, register) => /^(?:Mov|MovLong|GetEnvironment)$/.test(instruction.name)
+    && instruction.args[1] === register;
+  if (provider.slice(createdIndex + 1).some((instruction) => aliases(instruction, environment))) reject();
   if (provider.slice(readIndex + 2).some((instruction) => /^Store.*ToEnvironment/.test(instruction.name)
       && instruction.args[0] === store.args[0] && instruction.args[1] === slot)) reject();
   const methodIndex = instructions.findIndex((instruction) => getProperty(instruction, 'createProductionMobileRuntime'));
   const method = instructions[methodIndex]?.args[0];
-  const definitions = instructions.filter((instruction) => defines(instruction, 'apiOrigin'));
-  if (definitions.length !== 2) reject();
+  const parents = instructions.filter((instruction) => instruction.name === 'GetParentEnvironment');
+  if (parents.length !== 1 || parents[0].args[1] !== 0) reject();
+  const capturedEnvironment = parents[0].args[0];
+  // The pinned factory reads its capture and reaches module imports at depth
+  // one. Captured writes and alternative environment aliases are unsupported.
+  if (instructions.some((instruction) =>
+    (/^Store.*ToEnvironment/.test(instruction.name) && instruction.args[0] === capturedEnvironment)
+    || (/^Mov(?:Long)?$/.test(instruction.name) && instruction.args[1] === capturedEnvironment)
+    || (instruction.name === 'GetEnvironment'
+      && (instruction.args[1] !== capturedEnvironment || instruction.args[2] !== 1)))) reject();
   let runtimeObject;
   for (const definition of definitions) {
     const index = instructions.indexOf(definition);
     const load = instructions[index - 1];
     if (load?.name !== 'LoadFromEnvironment' || load.args[2] !== slot || load.args[0] !== definition.args[1]) reject();
-    const parent = instructions.find((instruction) => instruction.name === 'GetParentEnvironment'
+    const parentIndex = instructions.findIndex((instruction) => instruction.name === 'GetParentEnvironment'
       && instruction.args[0] === load.args[1]);
-    if (!parent || parent.args[1] !== 0) reject();
+    if (parentIndex < 0 || parentIndex >= index - 1 || instructions[parentIndex].args[1] !== 0
+        || instructions.slice(parentIndex + 1, index - 1).some((instruction) =>
+          overwrites(instruction, load.args[1])
+          || (/^Mov(?:Long)?$/.test(instruction.name) && instruction.args[1] === load.args[1]))) reject();
     if (index > methodIndex) {
       if (runtimeObject !== undefined) reject();
       runtimeObject = definition.args[0];
@@ -335,10 +366,14 @@ function developmentRuntime(tables, provider, instructions) {
   if (attachments.length !== 1) reject();
   const attachmentIndex = instructions.indexOf(attachments[0]);
   const attachmentRead = instructions[attachmentIndex - 1];
-  if (!getProperty(attachmentRead, ATTACHMENT_KEY) || attachmentRead.args[0] !== attachments[0].args[1]) reject();
+  if (!(inline ? /^LoadConstString(?:LongIndex)?$/.test(attachmentRead?.name)
+    : getProperty(attachmentRead ?? {}, ATTACHMENT_KEY))
+      || attachmentRead.args[0] !== attachments[0].args[1]) reject();
   if (instructions.some((instruction) => /^(?:Put|Define).*ByVal/.test(instruction.name)
       || (/^Put.*ById/.test(instruction.name) && ['apiOrigin', 'attachmentOrigin'].includes(instruction.args[3])))) reject();
-  return { ...developmentEnvironment(tables), format: 'hermes-98-expo-dev' };
+  return inline
+    ? { apiOrigin: reads[0].args[1], attachmentOrigin: attachmentRead.args[1], format: 'hermes-98-inline-og' }
+    : { ...developmentEnvironment(tables), format: 'hermes-98-expo-dev' };
 }
 
 export function readHermesRuntimeConfig(bytes) {
@@ -349,11 +384,14 @@ export function readHermesRuntimeConfig(bytes) {
   const closures = provider.filter((instruction) => /^CreateClosure/.test(instruction.name));
   if (closures.length > 32 || new Set(closures.map((instruction) => instruction.args[2])).size !== closures.length) reject();
   const children = closures
-    .map((instruction) => tables.functions[instruction.args[2]]?.instructions());
-  if (children.some((value) => !value)) reject();
-  const factories = children.filter((body) => body.some((instruction) => getProperty(instruction, 'createProductionMobileRuntime')));
+    .map((closure) => ({ closure, body: tables.functions[closure.args[2]]?.instructions() }));
+  if (children.some((value) => !value.body)) reject();
+  const factories = children.filter(({ body }) => body.some((instruction) => getProperty(instruction, 'createProductionMobileRuntime')));
   if (factories.length !== 1) reject();
+  const { body, closure } = factories[0];
   const result = provider.some((instruction) => getProperty(instruction, API_KEY))
-    ? developmentRuntime(tables, provider, factories[0]) : literalRuntime(tables, factories[0]);
+    ? developmentRuntime(tables, provider, body, false, closure)
+    : body.some((instruction) => defines(instruction, 'apiOrigin'))
+      ? developmentRuntime(tables, provider, body, true, closure) : literalRuntime(tables, body);
   return { ...result, strings: tables.strings };
 }

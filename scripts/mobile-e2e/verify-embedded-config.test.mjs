@@ -35,7 +35,7 @@ function fixture(t, platform = 'ios') {
     uploadHostname: 'neryth-bundle-probe-a.local', uploadOrigin: attachment, nativePlatform }), { mode: 0o600 });
   let counter = 0;
   const compile = ({ dev = platform === 'ios', apiOrigin = api, attachmentOrigin = attachment,
-    source = providerSource, extra = '' } = {}) => {
+    source = providerSource, extra = '', optimization = dev ? '-Og' : '-O', wrapModule = false } = {}) => {
     const input = path.join(root, `provider-${counter++}.js`);
     const bundle = `${input}.hbc`;
     // A fresh child reproduces pinned Expo's Babel caller and environment
@@ -51,14 +51,14 @@ function fixture(t, platform = 'ios') {
         caller:{name:'metro',platform:process.env.TEST_PLATFORM,engine:'hermes',
           isDev:dev,isServer:false,isNodeModule:false,isHMREnabled:false,supportsStaticESM:false}
       });
-      fs.writeFileSync(process.argv[1],(dev?serializer.getEnvVarDevString(): '')+'\\n'+transformed.code+'\\n'+process.env.TEST_EXTRA);
+      fs.writeFileSync(process.argv[1],(dev?serializer.getEnvVarDevString(): '')+'\\n'+(process.env.TEST_WRAP_MODULE==='true'?'(function(){'+transformed.code+'})();':transformed.code)+'\\n'+process.env.TEST_EXTRA);
     `, input, path.join(repository, 'mobile/src/runtime/context.tsx')], {
       cwd: path.join(repository, 'mobile'), encoding: 'utf8', timeout: 15000,
-      env: { PATH: process.env.PATH, TEST_DEV: String(dev), TEST_PLATFORM: platform, TEST_EXTRA: extra,
+      env: { PATH: process.env.PATH, TEST_DEV: String(dev), TEST_PLATFORM: platform, TEST_EXTRA: extra, TEST_WRAP_MODULE: String(wrapModule),
         EXPO_PUBLIC_NERYTH_API_ORIGIN: apiOrigin, EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN: attachmentOrigin },
     });
     assert.equal(transform.status, 0, transform.stderr);
-    const compile = spawnSync(compiler, ['-emit-binary', dev ? '-Og' : '-O', '-out', bundle, input],
+    const compile = spawnSync(compiler, ['-emit-binary', optimization, '-out', bundle, input],
       { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024 });
     assert.equal(compile.status, 0, compile.stderr);
     fs.chmodSync(bundle, 0o600);
@@ -186,4 +186,91 @@ test('metadata, symlink and CLI errors are rejected without exposing arbitrary i
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, 'PACKAGED_CONFIG_INPUT_INVALID\n');
+});
+
+
+test('iOS embedded dev-false Hermes -Og binds literal values through the provider closure', (t) => {
+  const value = fixture(t, 'ios');
+  const compile = (overrides = {}) => value.compile({ dev: false, optimization: '-Og', ...overrides });
+  assert.equal(value.verify(compile()).format, 'hermes-98-inline-og');
+  assert.throws(() => value.verify(compile({ apiOrigin: 'https://127.0.0.1:54123/',
+    extra: `global.decoy=${JSON.stringify(api)};` })), /PACKAGED_API_ORIGIN_MISMATCH/);
+  assert.throws(() => value.verify(compile({ attachmentOrigin: 'https://neryth-bundle-probe-b.local:54121/' })),
+    /PACKAGED_ATTACHMENT_ORIGIN_MISMATCH/);
+  assert.throws(() => value.verify(compile({ extra: 'global.decoy="https://127.0.0.1:54123/";' })),
+    /PACKAGED_CONFIG_AMBIGUOUS/);
+  for (const source of [
+    providerSource.replace('return createProductionMobileRuntime({\n      apiOrigin,',
+      'return createProductionMobileRuntime({\n      apiOrigin,\n      ...injected,'),
+    providerSource.replace('return createProductionMobileRuntime({\n      apiOrigin,',
+      "return createProductionMobileRuntime({\n      apiOrigin,\n      ...(global.override ? { apiOrigin: 'https://wrong-origin.example/' } : {}),"),
+    providerSource.replace('const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;',
+      'let apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN; if (global.override) apiOrigin = global.override;'),
+    providerSource.replace('createProductionMobileRuntime({', 'differentFactory({'),
+  ]) {
+    assert.throws(() => value.verify(compile({ source })), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+  }
+  assert.throws(() => value.verify(compile({
+    extra: 'global.other=function(){ function MobileRuntimeProvider(){ return 1; } return MobileRuntimeProvider; };',
+  })), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+});
+
+test('Hermes -Og binds the factory lexical environment and rejects intervening register clobbers', (t) => {
+  const value = fixture(t, 'ios');
+  for (const dev of [true, false]) {
+    const original = fs.readFileSync(value.compile({ dev, optimization: '-Og', wrapModule: true }));
+    const tables = readHermesLiteralTables(original);
+    const providerIndex = tables.functions.findIndex((fn) => fn.name === 'MobileRuntimeProvider');
+    const provider = tables.functions[providerIndex].instructions();
+    const closure = provider.filter((instruction) => /^CreateClosure/.test(instruction.name))
+      .find((instruction) => tables.functions[instruction.args[2]].instructions()
+        .some((candidate) => candidate.args[3] === 'createProductionMobileRuntime'));
+    const factoryIndex = closure.args[2];
+    const factory = tables.functions[factoryIndex].instructions();
+    const outer = provider.find((instruction) => instruction.name === 'GetParentEnvironment');
+    const parent = factory.find((instruction) => instruction.name === 'GetParentEnvironment');
+    const providerClobber = provider.find((instruction) => instruction.name === 'LoadConstUndefined');
+    const factoryClobber = factory.find((instruction) => instruction.name === 'LoadConstUndefined');
+    const factoryAlias = factory.find((instruction) => instruction.name === 'Mov');
+    const environmentLookup = factory.find((instruction) => instruction.name === 'GetEnvironment');
+    assert.ok(environmentLookup, 'Module-wrapped provider must retain the actual Metro ancestor lookup');
+    const otherEnvironmentRegister = outer.args[0] === closure.args[1]
+      ? (closure.args[1] + 1) % tables.functions[providerIndex].frameSize : outer.args[0];
+    assert.notEqual(otherEnvironmentRegister, closure.args[1]);
+    const bodyOffset = (index) => {
+      const header = 128 + index * 12;
+      const offset = original.readUInt32LE(header) & 0x1ffffff;
+      const name = (original.readUInt32LE(header + 4) >>> 14) & 255;
+      return original[header + 11] & 32 ? original.readUInt32LE(offset | (name << 24)) : offset;
+    };
+    assert.equal(closure.name, 'CreateClosure');
+    assert.equal(readHermesRuntimeConfig(original).apiOrigin, api);
+    for (const [label, index, instruction, operandOffset, register] of [
+      ['different closure environment', providerIndex, closure, 2, otherEnvironmentRegister],
+      ['provider environment clobber', providerIndex, providerClobber, 1, closure.args[1]],
+      ['factory parent environment clobber', factoryIndex, factoryClobber, 1, parent.args[0]],
+      ['different parent depth', factoryIndex, parent, 2, 1],
+      ['factory environment alias', factoryIndex, factoryAlias, 2, parent.args[0]],
+      ['factory depth-zero environment alias', factoryIndex, environmentLookup, 3, 0],
+    ]) {
+      const bytes = Buffer.from(original);
+      bytes[bodyOffset(index) + instruction.address + operandOffset] = register;
+      crypto.createHash('sha1').update(bytes.subarray(0, -20)).digest().copy(bytes, bytes.length - 20);
+      assert.throws(() => readHermesRuntimeConfig(bytes), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/,
+        `${label}, dev=${dev}`);
+    }
+  }
+});
+
+test('Hermes -Og rejects writes to the captured API slot inside the runtime factory', (t) => {
+  const value = fixture(t, 'ios');
+  const source = providerSource.replace('const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;',
+    'let apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;').replace(
+    'const runtime = useMemo(() => {', 'const runtime = useMemo(() => {\n    apiOrigin = global.override;');
+  assert.notEqual(source, providerSource);
+  assert.ok(source.includes('apiOrigin = global.override;'));
+  for (const dev of [true, false]) {
+    assert.throws(() => value.verify(value.compile({ dev, optimization: '-Og', source })),
+      /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/, `factory assignment, dev=${dev}`);
+  }
 });

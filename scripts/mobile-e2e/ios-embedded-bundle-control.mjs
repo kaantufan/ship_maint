@@ -8,6 +8,13 @@ import { verifyNativeMetroCache } from './native-metro-cache.mjs';
 const NONCE = /^[0-9a-f]{32,64}$/;
 const override = (temporaryDirectory) => `# Run-owned Debug Simulator bundle override; generated after CocoaPods.
 if [[ "$CONFIGURATION" == *Debug* && "$PLATFORM_NAME" == "iphonesimulator" ]]; then
+  # RN appends these after --dev true. Pinned Expo uses the last occurrence.
+  # Reject inherited arguments rather than allowing a later mode/platform override.
+  if [[ -n "\${EXTRA_PACKAGER_ARGS-}" ]]; then
+    echo 'IOS_BUNDLE_PACKAGER_ARGS_UNSUPPORTED' >&2
+    exit 1
+  fi
+  export EXTRA_PACKAGER_ARGS='--dev false --minify false'
   unset SKIP_BUNDLING
   export FORCE_BUNDLING=1
   export RCT_NO_LAUNCH_PACKAGER=1

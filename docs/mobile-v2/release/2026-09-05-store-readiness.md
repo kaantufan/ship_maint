@@ -18,11 +18,11 @@ Expo documents that an AAB is the normal Play-oriented output while an installab
 |---|---|---|
 | EAS project | No real project provisioned or queried in this task | Owner-approved project, protected production environment variables, project-ID readback |
 | Android Firebase/FCM | Structural validator only; no real provider file used | Correct `com.neryth.cmms` client file, FCM V1 service credential, signed-device token and delivery receipts |
-| Android signing | No key created, imported, or used | Owner-approved signing plan, continuity decision, signed AAB/APK certificate fingerprints and verification |
+| Android signing | Retained test APKs use the standard Android Debug certificate; no production distribution key was commissioned | Owner-approved signing plan, continuity decision, signed AAB/APK certificate fingerprints and verification |
 | Google Play | No console mutation or upload | Listing/disclosure review, Play App Signing decision, internal-track install and review results |
 | Apple signing/APNs | Developer membership and signing remain external | Approved membership, identifiers/profiles, APNs credential, signed IPA/TestFlight and physical-device delivery receipts |
 | Native/device quality | Source and contract checks are not native evidence | Android phone before tablet; iPhone before iPad; physical permissions, biometrics, airplane-mode, accessibility and notification tests |
-| Artifact identity | No release artifact exists | Exact commit/tree/source hash, version/build numbers, SHA-256, signing certificate and retained build receipt |
+| Artifact identity | Retained native test artifacts exist; no distributable production artifact is verified | Exact commit/tree/source hash, version/build numbers, SHA-256, signing certificate and retained build receipt |
 
 Android requires installable APKs to be signed, and Play distribution of AABs uses an upload key plus Play App Signing. Signing continuity affects future updates, so key selection remains an owner gate: <https://developer.android.com/studio/publish/app-signing>. Apple currently requires App Store Connect uploads to use Xcode 26 or later with the iOS 26 SDK; this must be checked again against the final builder at submission time: <https://developer.apple.com/news/upcoming-requirements/>.
 
@@ -43,4 +43,12 @@ The repository already declares photos/videos and other user content in the iOS 
 
 Before requesting publication approval, retain one packet that binds the exact commit and tree to the final native outputs. It must include resolved Expo/EAS config with secrets redacted, native manifests/entitlements, package and bundle identifiers, versions/build numbers, artifact SHA-256 values, signing certificate fingerprints, 16 KB Android page-alignment evidence, provider-delivery receipts, physical-device matrices and store validation results. APK distribution outside Play must use an owner-controlled HTTPS location and publish the matching versionCode, SHA-256 and signing certificate fingerprint.
 
-No production build, provider provisioning, signing operation, store upload, or live-user mutation was performed for this commissioning change.
+## Native evidence boundary
+
+The retained b625428 Android test APK and AAB have package ID `com.neryth.cmms`, version `1.0.0 (1)`, minimum API 29 and target API 36. Their Release JavaScript still binds the disposable test API origin from an earlier run. The APK signature verifies, but its certificate is `CN=Android Debug`; the AAB contains the same certificate identity. These files must not be offered as the website download or uploaded as production candidates. A successful native Release build does not establish production configuration or distribution signing.
+
+The retained aa07c12 iOS main Info.plist and PrivacyInfo manifest match the inspected source declarations. This is a Debug Simulator build and the retained observer copy contains selected files, not the entire application. It cannot establish signed archive entitlements, embedded SDK privacy completeness, physical permissions, or App Store readiness. The later 0428526 iOS candidate passed actual API/attachment bundle checks and installed, then failed before sign-in on Expo's development WebSocket startup error. There is still no passing iOS phone receipt.
+
+Detailed run receipts and supplemental inspections are linked in the owner-local `2026-09-05-mobile-redesign-progress.md` report outside the source checkout. None of the historical FAILED receipts is reclassified by a later fix.
+
+No production distribution signing, provider provisioning, store upload, or live-user mutation was performed. Native test builds used disposable fixtures and standard development signing where applicable.

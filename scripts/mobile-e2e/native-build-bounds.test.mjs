@@ -137,3 +137,13 @@ test('packaged runtime config is verified before either native app is installed'
     assert.match(source, /--manifest "\$NERYTH_MOBILE_E2E_MANIFEST"/);
   }
 });
+
+test('iOS keeps native Debug while selecting only its disposable embedded JS adapter', () => {
+  const ios = read('run-ios-simulator.sh');
+  assert.match(ios, /-configuration Debug -sdk iphonesimulator/);
+  assert.match(ios, /export EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG'/);
+  assert.match(ios, /export NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_IOS_EMBEDDED_BUNDLE_BUILD'/);
+  assert.doesNotMatch(ios, /export (?:EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG|NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL)=/);
+  const flags = ios.indexOf("export NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL=");
+  assert.ok(flags < ios.indexOf("run_ios_logged_step 'SwiftPM resolution'"));
+});

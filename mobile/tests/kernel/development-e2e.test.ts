@@ -218,3 +218,40 @@ describe('embedded Android Debug E2E boundary', () => {
     )).toBe(false);
   });
 });
+
+
+describe('embedded iOS Debug E2E boundary', () => {
+  const mode = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+  const unlock = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
+  const ios = 'NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG';
+  const android = 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG';
+
+  it('permits only mode, unlock and the exact iOS public sentinel on iOS', () => {
+    expect(isDisposableMobileE2eEnabled(false, mode, 'ios', unlock, '', ios)).toBe(true);
+    expect(isDisposableSimulatorUnlockEnabled(false, mode, unlock, 'ios', '', ios)).toBe(true);
+    for (const [candidateMode, platform, candidateUnlock, candidateIos] of [
+      ['', 'ios', unlock, ios], [mode, 'ios', '', ios], [mode, 'ios', unlock, ''],
+      [mode, 'ios', unlock, 'wrong'], [mode, 'android', unlock, ios], [mode, 'web', unlock, ios],
+    ]) {
+      expect(isDisposableMobileE2eEnabled(false, candidateMode, platform, candidateUnlock, '', candidateIos)).toBe(false);
+      expect(isDisposableSimulatorUnlockEnabled(false, candidateMode, candidateUnlock, platform, '', candidateIos)).toBe(false);
+    }
+    expect(isDisposableMobileE2eEnabled(false, mode, 'ios', unlock, android, '')).toBe(false);
+    expect(isDisposableSimulatorUnlockEnabled(false, mode, unlock, 'ios', android, '')).toBe(false);
+  });
+
+  it('never enables Android push controls on iOS, even with both public flags', () => {
+    const previous = { ...process.env };
+    try {
+      process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = mode;
+      process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK = unlock;
+      process.env.EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG = ios;
+      process.env.EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG = android;
+      const url = 'neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=%7B%7D';
+      expect(parseDevelopmentE2ePushControl(url, 'ios')).toBeNull();
+    } finally {
+      for (const name of Object.keys(process.env)) if (!(name in previous)) delete process.env[name];
+      Object.assign(process.env, previous);
+    }
+  });
+});

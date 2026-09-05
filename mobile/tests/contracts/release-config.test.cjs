@@ -361,3 +361,20 @@ test('the production pre-install CLI always enforces full worker inputs', (t) =>
     assert.equal(missingProvider.stderr.includes(root), false);
   }
 });
+
+
+test('both production profiles reject each iOS embedded build control on both platforms', (t) => {
+  const root = makeRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const profile of ['production', 'production-apk']) {
+    for (const platform of ['ios', 'android']) {
+      for (const [name, value] of [
+        ['EXPO_PUBLIC_NERYTH_IOS_E2E_EMBEDDED_DEBUG', 'NERYTH_DISPOSABLE_IOS_EMBEDDED_DEBUG'],
+        ['NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL', 'NERYTH_DISPOSABLE_IOS_EMBEDDED_BUNDLE_BUILD'],
+      ]) {
+        const result = validate({ ...productionEnv(root, profile), [name]: value }, root, platform);
+        assert.ok(result.errors.includes(`RELEASE_FLAG_${name}_ENABLED`), `${profile}:${platform}:${name}`);
+      }
+    }
+  }
+});
