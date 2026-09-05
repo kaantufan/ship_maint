@@ -29,7 +29,8 @@
     "moreTab": "その他タブを開く",
     "themeButton": "配色テーマを変更",
     "openQr": "設備用QRスキャナーを開く",
-    "stateGallery": "基本状態ギャラリー"
+    "stateGallery": "基本状態ギャラリー",
+    "dismissKeyboard": "キーボードを閉じる"
   },
   "validation": {
     "title": "強調表示された項目を確認してください",

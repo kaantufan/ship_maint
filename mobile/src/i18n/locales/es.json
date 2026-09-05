@@ -29,7 +29,8 @@
     "moreTab": "Abrir pestaña Más",
     "themeButton": "Cambiar tema de color",
     "openQr": "Abrir escáner QR contextual",
-    "stateGallery": "Galería de estados base"
+    "stateGallery": "Galería de estados base",
+    "dismissKeyboard": "Ocultar teclado"
   },
   "validation": {
     "title": "Revisa el campo resaltado",

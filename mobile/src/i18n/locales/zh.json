@@ -29,7 +29,8 @@
     "moreTab": "打开更多标签",
     "themeButton": "更改颜色主题",
     "openQr": "打开情境二维码扫描器",
-    "stateGallery": "基础状态图库"
+    "stateGallery": "基础状态图库",
+    "dismissKeyboard": "收起键盘"
   },
   "validation": {
     "title": "请检查突出显示的字段",

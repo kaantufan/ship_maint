@@ -29,7 +29,8 @@
     "moreTab": "فتح علامة تبويب المزيد",
     "themeButton": "تغيير سمة الألوان",
     "openQr": "فتح ماسح QR السياقي",
-    "stateGallery": "معرض الحالات الأساسية"
+    "stateGallery": "معرض الحالات الأساسية",
+    "dismissKeyboard": "إخفاء لوحة المفاتيح"
   },
   "validation": {
     "title": "تحقق من الحقل المميز",

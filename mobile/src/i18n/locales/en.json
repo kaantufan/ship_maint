@@ -29,7 +29,8 @@
     "moreTab": "Open More tab",
     "themeButton": "Change color theme",
     "openQr": "Open contextual QR scanner",
-    "stateGallery": "Foundation state gallery"
+    "stateGallery": "Foundation state gallery",
+    "dismissKeyboard": "Hide keyboard"
   },
   "validation": {
     "title": "Check the highlighted field",

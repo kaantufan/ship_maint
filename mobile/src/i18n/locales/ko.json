@@ -29,7 +29,8 @@
     "moreTab": "더보기 탭 열기",
     "themeButton": "색상 테마 변경",
     "openQr": "상황별 QR 스캐너 열기",
-    "stateGallery": "기본 상태 갤러리"
+    "stateGallery": "기본 상태 갤러리",
+    "dismissKeyboard": "키보드 닫기"
   },
   "validation": {
     "title": "강조된 필드를 확인하세요",

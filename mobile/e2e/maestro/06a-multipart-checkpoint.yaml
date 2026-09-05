@@ -110,7 +110,19 @@ name: P1 multipart checkpoint before relaunch
     id: meter-input
 - eraseText
 - inputText: ${MAESTRO_E2E_METER_READING}
-- hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
 - scrollUntilVisible:
     element:
       id: guided-continue

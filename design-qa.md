@@ -106,3 +106,11 @@ These bind the browser captures reviewed here, not a native package or an immuta
 ## Native keyboard follow-up after the design freeze
 
 The065b9727 simulator build, signing and install passed, but the first native flow failed to dismiss the keyboard after identifier input. Native sign-in submission and work execution were not reached. The [retained result](/Users/kaantufan/Developer/neryth-mobile-v2-recovery-20260905/candidate-ios-evidence-065b9727/RESULT.md) remains FAILED0/10. Source follow-up enables real ScrollView on-drag dismissal and automatic iOS keyboard insets while preserving handled taps and Next/Go. Static review found no duplicate inset in this route; native iOS dismissal and Android drag/CTA/tab behavior require a fresh candidate. Existing browser screenshots have no OS keyboard and do not prove this correction.
+
+## Numeric keyboard follow-up
+
+The f2cbf728 iOS run completed sign-in, facility selection, explicit work start, and three saved checklist answers. It failed after meter input while Maestro attempted to dismiss the decimal keyboard. The retained keyboard has no Done/Return key. Pinned Maestro 2.8 checks a `delete` resource identifier before swiping; this identifier is absent on the retained decimal keyboard. The exact branch taken is not proven by a post-failure hierarchy.
+
+AppScaffold now exposes a localized 48-point minimum **Hide keyboard** action outside its ScrollView while the native keyboard is visible. It calls `Keyboard.dismiss()`, leaves the draft and step untouched, and disappears only after the native hidden event. No autofocus is added. Existing inset and drag handling remains. Only the two numeric-input Maestro steps use this actual control on iOS; Android retains its native dismissal. A further native run is required to verify the fix.
+
+React Native documents [Keyboard.dismiss](https://reactnative.dev/docs/0.86/keyboard) as dismissing the active keyboard and removing focus. A custom InputAccessoryView was avoided because its [documented bottom-tab and multiline limitations](https://reactnative.dev/docs/0.86/inputaccessoryview) overlap this app. The toolbar is absent in closed-keyboard screenshots; RN Web does not emit native keyboard visibility and cannot prove this behavior.

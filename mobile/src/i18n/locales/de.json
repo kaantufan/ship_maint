@@ -29,7 +29,8 @@
     "moreTab": "Register Mehr öffnen",
     "themeButton": "Farbschema ändern",
     "openQr": "Kontextbezogenen QR-Scanner öffnen",
-    "stateGallery": "Galerie der Grundzustände"
+    "stateGallery": "Galerie der Grundzustände",
+    "dismissKeyboard": "Tastatur ausblenden"
   },
   "validation": {
     "title": "Markiertes Feld prüfen",

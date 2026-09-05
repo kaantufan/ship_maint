@@ -29,7 +29,8 @@
     "moreTab": "Ouvrir l’onglet Plus",
     "themeButton": "Changer le thème de couleur",
     "openQr": "Ouvrir le lecteur QR contextuel",
-    "stateGallery": "Galerie des états de base"
+    "stateGallery": "Galerie des états de base",
+    "dismissKeyboard": "Masquer le clavier"
   },
   "validation": {
     "title": "Vérifiez le champ signalé",

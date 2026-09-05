@@ -1,6 +1,6 @@
-import { useState, type PropsWithChildren } from 'react';
+import { useEffect, useState, type PropsWithChildren } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
@@ -26,9 +26,33 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   const directionStatus = getLocaleDirectionStatus(i18n.language);
   const layout = resolveResponsiveLayout({ width, height, fontScale });
   const [themeButtonFocused, setThemeButtonFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
 
   return (
     <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
+      {keyboardVisible ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => Keyboard.dismiss()}
+          style={({ pressed }) => [styles.keyboardDismiss, {
+            backgroundColor: pressed ? palette.border : palette.surface,
+            borderColor: palette.border,
+            minHeight: tokens.size.minimumTouchTarget,
+          }]}
+          testID="dismiss-keyboard"
+        >
+          <Ionicons accessible={false} name="chevron-down" size={20} color={palette.action} />
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.action, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
+            {t('accessibility.dismissKeyboard')}
+          </Text>
+        </Pressable>
+      ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
@@ -98,6 +122,16 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
 }
 
 const styles = StyleSheet.create({
+  keyboardDismiss: {
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: 8,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
   content: {
     alignSelf: 'center',
     gap: 24,

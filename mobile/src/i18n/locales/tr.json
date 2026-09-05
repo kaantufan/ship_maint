@@ -29,7 +29,8 @@
     "moreTab": "Diğer sekmesini aç",
     "themeButton": "Renk temasını değiştir",
     "openQr": "Bağlamsal QR tarayıcıyı aç",
-    "stateGallery": "Temel durum galerisi"
+    "stateGallery": "Temel durum galerisi",
+    "dismissKeyboard": "Klavyeyi kapat"
   },
   "validation": {
     "title": "Vurgulanan alanı kontrol et",
