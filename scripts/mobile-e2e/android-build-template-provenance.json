@@ -56,7 +56,7 @@
       },
       {
         "relativePath": "mobile/scripts/verify-release-config.cjs",
-        "sha256": "0a09c13009011cc47e7a8fe844ed13279434f2fd33037a31c65854ee93eeb320"
+        "sha256": "967da093f87fc937cb2be45d833e31d491269981eefc4f6e3621441a40b2151e"
       },
       {
         "relativePath": "mobile/eas.json",
