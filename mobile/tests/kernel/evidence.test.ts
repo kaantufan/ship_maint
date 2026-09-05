@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import type { EvidenceDiagnostic } from '@/evidence/diagnostics';
 import { inspectSanitizedJpeg } from '@/evidence/jpeg';
 import {
   cleanupOwnedEvidenceStaging,
   discardOwnedReadyEvidence,
   protectCapturedEvidence,
+  protectOwnedEvidence,
   readProtectedEvidence,
 } from '@/evidence/pipeline';
 import { MIN_FREE_STORAGE_RESERVE_BYTES, type EvidenceFile, type EvidenceFileStore } from '@/evidence/types';
@@ -275,6 +277,68 @@ describe('private evidence pipeline', () => {
     expect([...files.entries.values()].some((file) => file.uri.endsWith('.bin') && file.exists)).toBe(true);
     expect(database.runs.some(({ sql }) => sql.includes("sync_state='LOCAL_DRAFT'"))).toBe(true);
     await expect(readProtectedEvidence({ database, files, keys, crypto, scope, record })).resolves.toEqual(jpeg());
+  });
+
+  it.each([1, 2] as const)('removes re-encoder metadata before v%s hashing, encryption and durable readback', async (version) => {
+    const files = new MemoryFiles();
+    const clean = jpeg();
+    const metadata = new TextEncoder().encode('Exif\0\0GPSLatitude');
+    const iptc = new TextEncoder().encode('Photoshop 3.0 IPTC');
+    const encoded = Uint8Array.from([
+      ...clean.slice(0, 2), 0xff, 0xe1, 0, metadata.length + 2, ...metadata,
+      0xff, 0xed, 0, iptc.length + 2, ...iptc, ...clean.slice(2),
+    ]);
+    files.get('/camera/cache.jpg').data = jpeg();
+    files.get('/reencoded.jpg').data = encoded;
+    const database = new Database();
+    const keys = { get: async () => 'a'.repeat(64), set: async () => {} };
+    const expectedHash = createHash('sha256').update(clean).digest('hex');
+    const crypto = {
+      randomBytes: async (length: number) => new Uint8Array(length).fill(7),
+      encryptAesGcm: jest.fn(async ({ plaintext, nonce, additionalData }: {
+        plaintext: Uint8Array; nonce: Uint8Array; additionalData: Uint8Array;
+      }) => {
+        expect(plaintext).toEqual(clean);
+        expect(JSON.parse(new TextDecoder().decode(additionalData))).toMatchObject({
+          version, sha256: expectedHash,
+          ...(version === 2 ? { plaintextByteSize: clean.length, kind: 'PHOTO' } : {}),
+        });
+        return Uint8Array.from([...nonce, ...plaintext, ...new Uint8Array(16)]);
+      }),
+      decryptAesGcm: async ({ sealed }: { sealed: Uint8Array }) => sealed.slice(12, -16),
+    };
+    const input = {
+      database, files, keys, crypto, scope, sourceUri: '/camera/cache.jpg',
+      reencodeJpeg: async () => '/reencoded.jpg',
+      randomId: () => '00000000-0000-4000-8000-000000000099',
+    };
+    const record = version === 1 ? await protectCapturedEvidence(input)
+      : await protectOwnedEvidence({ ...input, kind: 'PHOTO', mimeType: 'image/jpeg', displayName: 'evidence.jpg' });
+    expect(record).toMatchObject({ state: 'READY', plaintextSha256: expectedHash, plaintextByteSize: clean.length });
+    expect(crypto.encryptAesGcm).toHaveBeenCalledTimes(1);
+    await expect(readProtectedEvidence({ database, files, keys, crypto, scope, record })).resolves.toEqual(clean);
+    expect(files.get('/camera/cache.jpg').exists).toBe(false);
+    expect(files.get('/reencoded.jpg').exists).toBe(false);
+    expect(encoded).toContain(0xe1);
+  });
+
+  it('cleans plaintext and never encrypts a truncated metadata segment', async () => {
+    const files = new MemoryFiles();
+    files.get('/camera/cache.jpg').data = jpeg();
+    files.get('/reencoded.jpg').data = Uint8Array.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff, 0xff, 0xd9]);
+    const database = new Database();
+    const encryptAesGcm = jest.fn(async () => new Uint8Array(100));
+    await expect(protectCapturedEvidence({
+      database, files, scope, sourceUri: '/camera/cache.jpg',
+      reencodeJpeg: async () => '/reencoded.jpg',
+      keys: { get: async () => 'a'.repeat(64), set: async () => {} },
+      crypto: { randomBytes: async (length) => new Uint8Array(length), encryptAesGcm, decryptAesGcm: async () => new Uint8Array() },
+      randomId: () => '00000000-0000-4000-8000-000000000099',
+    })).rejects.toMatchObject({ code: 'EVIDENCE_FORMAT_INVALID' });
+    expect(encryptAesGcm).not.toHaveBeenCalled();
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO evidence_metadata'))).toBe(false);
+    expect(files.get('/camera/cache.jpg').exists).toBe(false);
+    expect(files.get('/reencoded.jpg').exists).toBe(false);
   });
 
   it('fails honestly for low storage, cache eviction and encryption failure', async () => {
@@ -1176,7 +1240,7 @@ describe('bounded evidence stage diagnostics', () => {
     const files = new MemoryFiles();
     files.get('/camera/cache.jpg').data = jpeg();
     files.get('/reencoded.jpg').data = stage === 'INSPECT'
-      ? jpeg({ marker: 0xe1, body: new TextEncoder().encode('Exif\0\0private-image') }) : jpeg();
+      ? jpeg({ marker: 0xfe, body: new TextEncoder().encode('Exif\0\0private-image') }) : jpeg();
     const failure = new Error('private-native-path-and-token');
     const input = {
       database: new Database(), files, scope, sourceUri: '/camera/cache.jpg',

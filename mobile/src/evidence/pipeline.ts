@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { createEvidenceDiagnostics } from './diagnostics';
 import { canonicalEvidenceDisplayName } from './document';
 import { inspectSanitizedJpeg } from './jpeg';
+import { stripReencodedJpegMetadata } from './jpegMetadata';
 import { inspectExactPdf } from './pdf';
 import { inspectCanonicalSignaturePng } from './png';
 import {
@@ -324,9 +325,13 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     committed = input.files.committed(scopeId, opaqueFileName);
     const createdAt = (input.now?.() ?? new Date()).toISOString();
     diagnostic.start('READ');
-    const plaintext = await prepared.bytes();
+    const preparedBytes = await prepared.bytes();
     assertCurrent();
     diagnostic.start('INSPECT');
+    // Native JPEG encoders can retain APP metadata after pixel normalization.
+    // Remove it before inspection so the hash, AAD and ciphertext bind the same bytes.
+    const plaintext = input.kind === 'PHOTO' && input.mimeType === 'image/jpeg'
+      ? stripReencodedJpegMetadata(preparedBytes) : preparedBytes;
     const inspected = input.kind === 'PHOTO' && input.mimeType === 'image/jpeg'
       ? inspectSanitizedJpeg(plaintext)
       : inspectEvidencePlaintext({ kind: input.kind, mimeType: input.mimeType, bytes: plaintext });
