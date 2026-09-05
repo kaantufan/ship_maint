@@ -1079,3 +1079,16 @@ test('disposable gateway certificate uses an actual CA and covers Android loopba
   assert.match(leaf.subjectAltName, /DNS:neryth-cert-contract\.local/);
   assert.match(leaf.subjectAltName, /IP Address:127\.0\.0\.1/);
 });
+
+
+for (const name of ['01-offline-submit.yaml', '06a-multipart-checkpoint.yaml']) {
+  test(`${name} bounds the start-work hit and waits for the draft before checklist actions`, () => {
+    const flow = read(`mobile/e2e/maestro/${name}`);
+    assert.equal((flow.match(/- tapOn:\n {4}id: start-work\n/g) ?? []).length, 1);
+    assert.match(flow, /- tapOn:\n {4}id: assigned-work-card\n- scrollUntilVisible:\n {4}element:\n {6}id: start-work\n {4}direction: DOWN\n {4}timeout: 20000\n {4}visibilityPercentage: 100\n {4}centerElement: true\n- tapOn:\n {4}id: start-work\n- extendedWaitUntil:\n {4}visible:\n {6}id: work-runner\n {4}timeout: 20000\n/);
+    const firstChecklistAction = name === '01-offline-submit.yaml'
+      ? '- scrollUntilVisible:\n    element:\n      id: checklist-0-affirmative\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: checklist-0-affirmative'
+      : '- tapOn:\n    id: checklist-0-affirmative';
+    assert.ok(flow.includes(`- extendedWaitUntil:\n    visible:\n      id: work-runner\n    timeout: 20000\n${firstChecklistAction}`));
+  });
+}

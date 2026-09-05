@@ -69,8 +69,19 @@ name: P0 offline submit
     timeout: 60000
 - tapOn:
     id: assigned-work-card
+- scrollUntilVisible:
+    element:
+      id: start-work
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: start-work
+- extendedWaitUntil:
+    visible:
+      id: work-runner
+    timeout: 20000
 - scrollUntilVisible:
     element:
       id: checklist-0-affirmative
