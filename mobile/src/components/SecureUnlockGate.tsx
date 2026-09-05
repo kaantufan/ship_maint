@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import type { PrincipalVaultSession } from '@/db/vault';
@@ -179,59 +180,65 @@ export function SecureUnlockGate({
       ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedBody' : 'keyUnavailableBody'}`
       : 'workExecution.unlock.body';
   return (
-    <View
-      accessibilityRole="summary"
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: unavailable ? palette.critical : palette.border }]}
-      testID="secure-unlock-gate"
-    >
-      <AccountStateFocusHeading focusKey={effectiveState} maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
-        {t(titleKey)}
-      </AccountStateFocusHeading>
-      <Text
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.body, { color: palette.mutedText }]}
-        testID={evidenceRetry ? 'secure-unlock-evidence-retry' : undefined}
-      >
-        {t(bodyKey)}
-      </Text>
-      {!unavailable ? (
-        <Pressable
-          accessibilityLabel={actionLabel}
-          accessibilityRole="button"
-          accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}
-          disabled={effectiveState === 'UNLOCKING'}
-          onPress={unlockVault}
-          style={({ pressed }) => [styles.action, {
-            backgroundColor: pressed ? palette.focus : palette.action,
-            minHeight: tokens.size.minimumTouchTarget,
-          }]}
-          testID="secure-unlock-action"
+    <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <View
+          accessibilityRole="summary"
+          style={[styles.card, { backgroundColor: palette.surface, borderColor: unavailable ? palette.critical : palette.border }]}
+          testID="secure-unlock-gate"
         >
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-            {actionLabel}
+          <AccountStateFocusHeading focusKey={effectiveState} maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
+            {t(titleKey)}
+          </AccountStateFocusHeading>
+          <Text
+            maxFontSizeMultiplier={tokens.type.maximumScale}
+            style={[styles.body, { color: palette.mutedText }]}
+            testID={evidenceRetry ? 'secure-unlock-evidence-retry' : undefined}
+          >
+            {t(bodyKey)}
           </Text>
-        </Pressable>
-      ) : null}
-      {(biometricInvalidated || biometricRetry) && onPasswordFallback ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => { void Promise.resolve().then(onPasswordFallback).catch(() => undefined); }}
-          style={({ pressed }) => [styles.action, {
-            backgroundColor: pressed ? palette.focus : palette.action,
-            minHeight: tokens.size.minimumTouchTarget,
-          }]}
-          testID="secure-unlock-password-fallback"
-        >
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-            {t('workExecution.unlock.passwordFallback')}
-          </Text>
-        </Pressable>
-      ) : null}
-    </View>
+          {!unavailable ? (
+            <Pressable
+              accessibilityLabel={actionLabel}
+              accessibilityRole="button"
+              accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}
+              disabled={effectiveState === 'UNLOCKING'}
+              onPress={unlockVault}
+              style={({ pressed }) => [styles.action, {
+                backgroundColor: pressed ? palette.focus : palette.action,
+                minHeight: tokens.size.minimumTouchTarget,
+              }]}
+              testID="secure-unlock-action"
+            >
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
+                {actionLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+          {(biometricInvalidated || biometricRetry) && onPasswordFallback ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { void Promise.resolve().then(onPasswordFallback).catch(() => undefined); }}
+              style={({ pressed }) => [styles.action, {
+                backgroundColor: pressed ? palette.focus : palette.action,
+                minHeight: tokens.size.minimumTouchTarget,
+              }]}
+              testID="secure-unlock-password-fallback"
+            >
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
+                {t('workExecution.unlock.passwordFallback')}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: { flex: 1 },
+  scrollContent: { padding: 16 },
   action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   actionText: { fontSize: 16, fontWeight: '800' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
