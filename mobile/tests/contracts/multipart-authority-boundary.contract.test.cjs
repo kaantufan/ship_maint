@@ -36,3 +36,27 @@ test('multipart checkpoint stages its offline transport fence before relaunch', 
     '06a must stage the offline transport fault before stopping the process');
   assert.match(recovery, /clearState:\s*false/);
 });
+
+test('multipart recovery reopens the background-locked vault after its online control link', () => {
+  const recovery = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
+  const onlineControl = '- openLink:\n    link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"';
+  const onlineControlIndex = recovery.indexOf(onlineControl);
+  assert.ok(onlineControlIndex >= 0, '06b must restore transport before checking conflict recovery');
+  const afterReconnect = recovery.slice(onlineControlIndex + onlineControl.length);
+  const requiredTransitions = [
+    '- back',
+    offlineUnlockCheckpoint,
+    offlineUnlockAction,
+    '- extendedWaitUntil:\n    visible:\n      id: tab-label-more\n    timeout: 60000',
+    '- tapOn:\n    id: tab-label-more',
+  ];
+  let cursor = 0;
+  for (const transition of requiredTransitions) {
+    const index = afterReconnect.indexOf(transition, cursor);
+    assert.ok(index >= cursor,
+      `06b must return, explicitly unlock, and await navigation after the online link: ${transition}`);
+    cursor = index + transition.length;
+  }
+  assert.doesNotMatch(afterReconnect, /- (?:launchApp|stopApp)|clearState:\s*true/,
+    'online recovery must reopen the retained vault without resetting the native process or data');
+});

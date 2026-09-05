@@ -1319,7 +1319,10 @@ test('file redaction preserves only paths bound by a valid source inventory self
       tree: 'b'.repeat(40),
       pgImage: 'sha256:' + 'c'.repeat(64),
       redisImage: 'sha256:' + 'd'.repeat(64),
-      files: [{ path: 'mobile/scripts/verify-e2e-release-boundary.cjs', bytes: 10, mode: '644', sha256: 'e'.repeat(64) }],
+      files: [
+        { path: 'mobile/scripts/verify-e2e-release-boundary.cjs', bytes: 10, mode: '644', sha256: 'e'.repeat(64) },
+        { path: 'mobile/patches/expo-screen-capture+57.0.2.patch', bytes: 4432, mode: '644', sha256: 'f'.repeat(64) },
+      ],
     };
     const canonical = (value) => {
       if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -1342,6 +1345,29 @@ test('file redaction preserves only paths bound by a valid source inventory self
     fs.writeFileSync(invalidInput, JSON.stringify(inventory), { mode: 0o600 });
     redactEvidenceFile(invalidInput, invalidOutput);
     assert.match(fs.readFileSync(invalidOutput, 'utf8'), /REDACTED_HIGH_ENTROPY/);
+
+    for (const unsafePath of [
+      'mobile/patches/../../../../secret+value',
+      'mobile/patches/../secret+value',
+      'mobile//patches/expo+57.patch',
+      '/mobile/patches/expo+57.patch',
+      'mobile/patches/expo+57.patch?token=secret',
+      'mobile/patches/expo+57.patch\nsecret',
+      'mobile/patches/expo+57.patch"secret',
+    ]) {
+      const unsafeIdentity = {
+        ...identity,
+        files: [{ ...identity.files[1], path: unsafePath }],
+      };
+      fs.writeFileSync(input, JSON.stringify({
+        schemaVersion: 1,
+        ...unsafeIdentity,
+        sourceSha256: crypto.createHash('sha256').update(canonical(unsafeIdentity)).digest('hex'),
+      }), { mode: 0o600 });
+      const rejectedOutput = path.join(root, 'rejected.json');
+      assert.throws(() => redactEvidenceFile(input, rejectedOutput), /unsafe file entry/, unsafePath);
+      assert.equal(fs.existsSync(rejectedOutput), false, unsafePath);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

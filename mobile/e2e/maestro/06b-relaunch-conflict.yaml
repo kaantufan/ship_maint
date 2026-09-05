@@ -44,6 +44,16 @@ name: P1 multipart relaunch and conflict recovery
 - openLink:
     link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
 - back
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: tab-label-more
+    timeout: 60000
 - tapOn:
     id: tab-label-more
 - scrollUntilVisible:
