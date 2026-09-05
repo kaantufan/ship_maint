@@ -139,7 +139,7 @@ function fixture(t, initial = true, failure = '') {
   return { root, io, calls, execute };
 }
 
-test('observed ON toggles once, then verifies immediate and reopened OFF', (t) => {
+test('observed ON dispatches one bounded disable flow and requires reopened OFF', (t) => {
   const value = fixture(t); const result = value.execute();
   assert.equal(result.action, 'DISABLED');
   assert.equal(result.coverage, 'AutoFillOFF');
@@ -227,7 +227,12 @@ test('setup flow uses observed ids, bounded navigation and selector-relative tar
   assert.match(read('open.yaml'), /extendedWaitUntil:\n {4}visible:\n {6}id: com\.apple\.settings\.general\n {4}timeout: 10000/);
   assert.match(read('open.yaml'), /waitForAnimationToEnd:\n {4}timeout: 5000\n- tapOn:\n {4}id: com\.apple\.settings\.general\n {4}point: "20%,50%"/);
   assert.match(read('open.yaml'), /extendedWaitUntil:\n {4}visible:\n {6}id: AUTOFILL\n {4}timeout: 10000\n- tapOn:\n {4}id: AUTOFILL\n- assertVisible:\n {4}id: AutoFillToggle/);
-  assert.match(read('disable.yaml'), /id: AutoFillToggle\n {4}checked: true\n {4}point: "90%,50%"/);
+  const disable = read('disable.yaml');
+  assert.match(disable, /repeat:\n {4}times: 3\n {4}while:\n {6}visible:\n {8}id: AutoFillToggle\n {8}checked: true/);
+  assert.match(disable, /tapOn:\n {10}id: AutoFillToggle\n {10}checked: true\n {10}point: "90%,50%"/);
+  assert.equal((disable.match(/- tapOn:/g) ?? []).length, 1);
+  assert.match(disable, /waitForAnimationToEnd:\n {10}timeout: 2000/);
+  assert.match(disable, /- assertVisible:\n {4}id: AutoFillToggle\n {4}checked: false\n$/);
   assert.match(read('reopen.yaml'), /id: BackButton[\s\S]*id: AUTOFILL/);
   for (const name of ['open.yaml', 'disable.yaml', 'reopen.yaml']) {
     assert.doesNotMatch(read(name), /clearState|clearKeychain|setPermissions|optional|\$\{/);
