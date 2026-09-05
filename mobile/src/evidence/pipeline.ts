@@ -1,4 +1,5 @@
 import * as Crypto from 'expo-crypto';
+import { createEvidenceDiagnostics } from './diagnostics';
 import { canonicalEvidenceDisplayName } from './document';
 import { inspectSanitizedJpeg } from './jpeg';
 import { inspectExactPdf } from './pdf';
@@ -145,6 +146,7 @@ export async function protectCapturedEvidence(input: EvidenceDependencies & {
     ...(input.now ? { now: input.now } : {}),
     ...(input.randomId ? { randomId: input.randomId } : {}),
     ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
+    ...(input.diagnostic ? { diagnostic: input.diagnostic } : {}),
     ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
   };
   return withEvidenceScopeMutex(
@@ -266,9 +268,18 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
       throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     }
   };
-  const localId = input.randomId?.() ?? Crypto.randomUUID();
-  if (!input.files.isOwnedCaptureUri(input.sourceUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
-  const source = input.files.source(input.sourceUri);
+  const diagnostic = createEvidenceDiagnostics(input.diagnostic);
+  diagnostic.start('SOURCE');
+  let localId: string;
+  let source: ReturnType<EvidenceDependencies['files']['source']>;
+  try {
+    localId = input.randomId?.() ?? Crypto.randomUUID();
+    if (!input.files.isOwnedCaptureUri(input.sourceUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    source = input.files.source(input.sourceUri);
+  } catch (error) {
+    diagnostic.fail(error);
+    throw error;
+  }
   let prepared: ReturnType<EvidenceDependencies['files']['source']> | null = null;
   let preparedUri: string | null = null;
   let staging: ReturnType<EvidenceDependencies['files']['staging']> | null = null;
@@ -293,8 +304,10 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
 
     if (input.kind === 'PHOTO') {
       if (!input.reencodeJpeg) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      diagnostic.start('REENCODE');
       preparedUri = await input.reencodeJpeg(input.sourceUri);
       assertCurrent();
+      diagnostic.start('PREPARED_URI');
       if (!input.files.isOwnedCaptureUri(preparedUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
       prepared = input.files.source(preparedUri);
       if (!prepared.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
@@ -302,6 +315,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
       preparedUri = input.sourceUri;
       prepared = source;
     }
+    diagnostic.start('DIRECTORIES');
     const scopeId = evidenceScopeId(input.scope);
     const opaqueFileName = `${localId}.bin`;
     const temporaryName = `${localId}.tmp`;
@@ -309,15 +323,19 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     staging = input.files.staging(scopeId, temporaryName);
     committed = input.files.committed(scopeId, opaqueFileName);
     const createdAt = (input.now?.() ?? new Date()).toISOString();
+    diagnostic.start('READ');
     const plaintext = await prepared.bytes();
     assertCurrent();
+    diagnostic.start('INSPECT');
     const inspected = input.kind === 'PHOTO' && input.mimeType === 'image/jpeg'
       ? inspectSanitizedJpeg(plaintext)
       : inspectEvidencePlaintext({ kind: input.kind, mimeType: input.mimeType, bytes: plaintext });
+    diagnostic.start('KEY');
     const key = await loadOrCreateEvidenceKeyWithinScopeLock({
       database: input.database, keys: input.keys, crypto: input.crypto, scope: input.scope,
     });
     assertCurrent();
+    diagnostic.start('NONCE');
     const nonce = await input.crypto.randomBytes(12);
     assertCurrent();
     if (nonce.byteLength !== 12) throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED');
@@ -342,6 +360,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     const aad = input.writeProtectionVersion === 1
       ? evidenceAdditionalDataV1(recordBase)
       : evidenceAdditionalDataV2({ ...recordBase, ...protectedFields, ciphertextByteSize: 0 });
+    diagnostic.start('ENCRYPT');
     let ciphertext: Uint8Array;
     try {
       ciphertext = await input.crypto.encryptAesGcm({ plaintext, key, nonce, additionalData: aad });
@@ -351,6 +370,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     }
     if (ciphertext.byteLength <= plaintext.byteLength) throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED');
 
+    diagnostic.start('MANIFEST');
     const record: EvidenceRecord = input.writeProtectionVersion === 1
       ? { ...recordBase, ciphertextByteSize: ciphertext.byteLength }
       : { ...recordBase, ...protectedFields, ciphertextByteSize: ciphertext.byteLength };
@@ -383,6 +403,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     assertCurrent();
 
     assertCurrent();
+    diagnostic.start('WRITE');
     staging.write(ciphertext);
     if (!staging.exists || staging.size !== ciphertext.byteLength) {
       throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
@@ -390,6 +411,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     await input.checkpoint?.('evidence-staging-durable');
     assertCurrent();
 
+    diagnostic.start('PROMOTE');
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
       assertCurrent();
       await staging!.move(committed!);
@@ -409,9 +431,11 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
       assertCurrent();
     });
     assertCurrent();
+    diagnostic.finish();
     protectedRecord = record;
     return record;
   } catch (error) {
+    diagnostic.fail(error);
     const stagingCleanup = staging ? deleteOwnedFile(staging) : { absent: true, removed: false };
     const committedCleanup = committed ? deleteOwnedFile(committed) : { absent: true, removed: false };
     if (manifestPersisted) {
@@ -441,6 +465,7 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
     if (error instanceof Error && error.message === RUNTIME_GENERATION_STALE) throw error;
     throw persistenceError(error);
   } finally {
+    diagnostic.start('CLEANUP');
     const encodedCleanup = prepared && preparedUri !== input.sourceUri
       ? deleteOwnedFile(prepared) : { absent: true, removed: false };
     const sourceCleanup = deleteOwnedFile(source);
@@ -456,10 +481,13 @@ async function protectOwnedEvidenceWithinScopeLock(input: ProtectEvidenceWithinS
           ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
         });
       } catch (error) {
+        diagnostic.fail(new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED'));
         throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED', error);
       }
+      diagnostic.fail(new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED'));
       throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
     }
+    diagnostic.finish();
   }
 }
 

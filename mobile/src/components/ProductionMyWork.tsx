@@ -240,6 +240,7 @@ export function ProductionMyWork() {
         onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
         onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
         onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
+        onEvidenceDiagnostic={(event) => runtime.recordEvidenceDiagnostic(event)}
         onProtectDocument={() => runtime.protectDocument(selectedWork.workOrderId, selectedWork.facilityId)}
         onProtectSignature={(target) => runtime.protectSignature(target, selectedWork.workOrderId, selectedWork.facilityId)}
         onQueue={(draft) => runtime.queueWork(draft)}

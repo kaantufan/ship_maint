@@ -234,7 +234,9 @@
       "capture": "Capturer",
       "replace": "Remplacer la photo",
       "add": "Ajouter une preuve photo",
-      "protected": "La photo est chiffrée et enregistrée sur cet appareil."
+      "protected": "La photo est chiffrée et enregistrée sur cet appareil.",
+      "failedTitle": "Impossible d’ajouter la photo",
+      "failedBody": "Prenez une autre photo et réessayez."
     },
     "evidence": {
       "title": "Preuves",

@@ -1,3 +1,4 @@
+import { createEvidenceDiagnostics, safeEvidenceMutationError, type EvidenceDiagnosticSink } from '@/evidence/diagnostics';
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -63,6 +64,7 @@ type WorkExecutionRunnerProps = {
   onDiscardEvidence(evidence: EvidenceRecord): Promise<void>;
   onCaptureCleanupFailure(uri: string): Promise<void> | void;
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
+  onEvidenceDiagnostic?: EvidenceDiagnosticSink;
   onProtectDocument?(): Promise<EvidenceRecord | null>;
   onProtectSignature?(target: View): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
@@ -96,6 +98,7 @@ function WorkExecutionRunnerSession({
   onDiscardEvidence,
   onCaptureCleanupFailure,
   onProtectPhoto,
+  onEvidenceDiagnostic,
   onProtectDocument,
   onProtectSignature,
   onQueue,
@@ -210,12 +213,14 @@ function WorkExecutionRunnerSession({
   const appendProtectedEvidence = async (protect: () => Promise<EvidenceRecord | null>): Promise<void> => {
     if (queueTransitionLocked.current) return;
     beginEvidenceMutation();
+    const diagnostic = createEvidenceDiagnostics(onEvidenceDiagnostic);
     let protectedEvidence: EvidenceRecord | null = null;
     let discardAttempted = false;
     try {
       await serializeDraftMutation(async () => {
         protectedEvidence = await protect();
         if (!protectedEvidence) return;
+        diagnostic.start('DRAFT_SAVE');
         const current = draftRef.current;
         if (!current || current.status !== 'LOCAL_DRAFT' || !evidenceMatchesDraft(protectedEvidence!, current)) {
           throw new Error('WORK_DRAFT_MUTATION_STALE');
@@ -234,8 +239,10 @@ function WorkExecutionRunnerSession({
         };
         await commitDraftUpdate(next, current);
         protectedEvidence = null;
+        diagnostic.finish();
       });
     } catch (error) {
+      diagnostic.fail(error);
       if (protectedEvidence && !discardAttempted) {
         discardAttempted = true;
         try { await onDiscardEvidence(protectedEvidence); } catch { /* Durable cleanup remains retry-owned. */ }
@@ -243,7 +250,7 @@ function WorkExecutionRunnerSession({
       setEvidenceMutationError(error instanceof Error && error.message === 'EVIDENCE_LIMIT_REACHED'
         ? 'LIMIT_REACHED'
         : 'UPDATE_FAILED');
-      throw new Error('EVIDENCE_DRAFT_MUTATION_FAILED');
+      throw safeEvidenceMutationError(error);
     } finally {
       endEvidenceMutation();
     }

@@ -234,7 +234,9 @@
       "capture": "Çek",
       "replace": "Fotoğrafı değiştir",
       "add": "Fotoğraf kanıtı ekle",
-      "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi."
+      "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi.",
+      "failedTitle": "Fotoğraf eklenemedi",
+      "failedBody": "Yeniden fotoğraf çekip deneyin."
     },
     "evidence": {
       "title": "Kanıtlar",

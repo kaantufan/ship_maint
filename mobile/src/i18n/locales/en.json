@@ -234,7 +234,9 @@
       "capture": "Capture",
       "replace": "Replace photo",
       "add": "Add photo evidence",
-      "protected": "Photo is encrypted and saved on this device."
+      "protected": "Photo is encrypted and saved on this device.",
+      "failedTitle": "Photo could not be added",
+      "failedBody": "Take another photo and try again."
     },
     "evidence": {
       "title": "Evidence",

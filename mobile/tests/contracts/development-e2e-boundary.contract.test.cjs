@@ -216,3 +216,15 @@ test('production export environment defeats ambient own-platform build permissio
   }
   assert.throws(() => verifier.productionExportEnvironment('web', ambient), /platform is invalid/);
 });
+
+
+test('production artifact scanner rejects the private disposable evidence journal marker', () => {
+  const verifier = require(path.join(root, 'scripts/verify-e2e-release-boundary.cjs'));
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-evidence-boundary-'));
+  try {
+    fs.writeFileSync(path.join(output, 'bundle.js'), 'neryth-disposable-evidence-diagnostics-v1.json');
+    assert.throws(() => verifier.verifyProductionExportArtifacts(output), /disabled E2E marker/);
+    assert.doesNotMatch(read('src/e2e/developmentE2e.disabled.ts'), /neryth-disposable-evidence-diagnostics-v1/);
+    assert.match(read('src/e2e/developmentE2e.disabled.ts'), /recordDevelopmentE2eEvidenceDiagnostic/);
+  } finally { fs.rmSync(output, { recursive: true, force: true }); }
+});

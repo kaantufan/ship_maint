@@ -1,3 +1,4 @@
+import type { EvidenceDiagnostic } from '@/evidence/diagnostics';
 import { inspectSanitizedJpeg } from '@/evidence/jpeg';
 import {
   cleanupOwnedEvidenceStaging,
@@ -1165,5 +1166,57 @@ describe('private evidence pipeline', () => {
     expect(database.runs.some(({ sql }) => sql.includes("sync_state='QUARANTINED'"))).toBe(true);
     expect(files.staging(evidenceScopeId(scope), `${localId}.tmp`).exists).toBe(false);
     expect(files.committed(evidenceScopeId(scope), `${localId}.bin`).exists).toBe(false);
+  });
+});
+
+
+describe('bounded evidence stage diagnostics', () => {
+  it.each(['REENCODE', 'INSPECT', 'ENCRYPT'] as const)('identifies %s rejection without leaking payload and still deletes plaintext', async (stage) => {
+    const events: EvidenceDiagnostic[] = [];
+    const files = new MemoryFiles();
+    files.get('/camera/cache.jpg').data = jpeg();
+    files.get('/reencoded.jpg').data = stage === 'INSPECT'
+      ? jpeg({ marker: 0xe1, body: new TextEncoder().encode('Exif\0\0private-image') }) : jpeg();
+    const failure = new Error('private-native-path-and-token');
+    const input = {
+      database: new Database(), files, scope, sourceUri: '/camera/cache.jpg',
+      diagnostic: (event: EvidenceDiagnostic) => { events.push(event); },
+      keys: { get: async () => 'a'.repeat(64), set: async () => {} },
+      crypto: {
+        randomBytes: async (length: number) => new Uint8Array(length),
+        encryptAesGcm: async () => { throw failure; },
+        decryptAesGcm: async () => new Uint8Array(),
+      },
+      reencodeJpeg: async () => { if (stage === 'REENCODE') throw failure; return '/reencoded.jpg'; },
+      randomId: () => '00000000-0000-4000-8000-000000000099',
+    };
+    await expect(protectCapturedEvidence(input)).rejects.toBeInstanceOf(Error);
+    expect(events).toContainEqual({ stage, status: 'FAIL', code: stage === 'INSPECT'
+      ? 'EVIDENCE_METADATA_PRESENT' : stage === 'ENCRYPT' ? 'EVIDENCE_ENCRYPTION_FAILED' : 'NATIVE_UNKNOWN' });
+    expect(events.at(-1)).toEqual({ stage: 'CLEANUP', status: 'PASS', code: null });
+    expect(files.get('/camera/cache.jpg').exists).toBe(false);
+    if (stage !== 'REENCODE') expect(files.get('/reencoded.jpg').exists).toBe(false);
+    expect(JSON.stringify(events)).not.toMatch(/private|camera|cache|reencoded|token|00000000/);
+  });
+
+  it('does not let a failed diagnostic sink prevent ciphertext persistence or cleanup', async () => {
+    const files = new MemoryFiles();
+    files.get('/camera/cache.jpg').data = jpeg();
+    files.get('/reencoded.jpg').data = jpeg();
+    const record = await protectCapturedEvidence({
+      database: new Database(), files, scope, sourceUri: '/camera/cache.jpg',
+      diagnostic: () => { throw new Error('journal unavailable'); },
+      keys: { get: async () => 'a'.repeat(64), set: async () => {} },
+      crypto: {
+        randomBytes: async (length) => new Uint8Array(length),
+        encryptAesGcm: async ({ plaintext }) => new Uint8Array(plaintext.length + 28),
+        decryptAesGcm: async () => new Uint8Array(),
+      },
+      reencodeJpeg: async () => '/reencoded.jpg',
+      randomId: () => '00000000-0000-4000-8000-000000000099',
+    });
+    expect(record.state).toBe('READY');
+    expect(files.get('/camera/cache.jpg').exists).toBe(false);
+    expect(files.get('/reencoded.jpg').exists).toBe(false);
   });
 });

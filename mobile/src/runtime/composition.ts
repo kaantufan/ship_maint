@@ -1,3 +1,4 @@
+import { createEvidenceDiagnostics, type EvidenceDiagnostic, type EvidenceDiagnosticSink } from '@/evidence/diagnostics';
 import * as Crypto from 'expo-crypto';
 import type {
   FacilityCapabilityManifest,
@@ -415,6 +416,7 @@ export type MobileRuntimeDependencies = {
   evidenceKeys?: EvidenceKeyStore;
   sweepEvidencePlaintext?: () => void | Promise<void>;
   captureCameraFixture?(): CameraCapturedPicture | null;
+  evidenceDiagnostic?: EvidenceDiagnosticSink;
   pickOwnedPdfDocument?(): Promise<OwnedPdfDocument | null>;
   logoutQuiescenceTimeoutMs?: number;
   deletionReceiptStore?: DeletionReceiptStore;
@@ -2347,6 +2349,10 @@ export class ProductionMobileRuntime {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
+
+  recordEvidenceDiagnostic(event: EvidenceDiagnostic): void {
+    try { this.dependencies.evidenceDiagnostic?.(event); } catch { /* Optional diagnostics never affect work. */ }
+  }
 
   cameraCaptureOverride(): (() => CameraCapturedPicture | null) | undefined {
     return this.dependencies.captureCameraFixture;
@@ -14023,31 +14029,40 @@ export class ProductionMobileRuntime {
 
   protectPhoto(sourceUri: string, workOrderId: string, facilityId: string): Promise<EvidenceRecord> {
     return this.trackVaultOperation(async () => {
-    if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
-    const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
-      companyId: this.bootstrap.principal.companyId,
-      principalId: this.bootstrap.principal.principalId,
-      facilityId,
-    });
-    const record = await protectCapturedEvidence({
-      database: vault.database,
-      files: nativeEvidenceFiles,
-      keys: this.evidenceKeys,
-      crypto: nativeEvidenceCrypto,
-      reencodeJpeg: reencodeCapturedJpeg,
-      sourceUri,
-      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
-        && this.snapshot.writeAuthority === 'FULL',
-      scope: {
-        companyId: bootstrap.principal.companyId,
-        principalId: bootstrap.principal.principalId,
-        authzVersion: bootstrap.principal.authzVersion,
-        facilityId,
-        workOrderId,
-      },
-    });
-    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
-      return record;
+      const diagnostic = createEvidenceDiagnostics(this.dependencies.evidenceDiagnostic);
+      diagnostic.start('AUTHORITY');
+      try {
+        if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+        const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
+          companyId: this.bootstrap.principal.companyId,
+          principalId: this.bootstrap.principal.principalId,
+          facilityId,
+        });
+        diagnostic.finish();
+        const record = await protectCapturedEvidence({
+          ...(this.dependencies.evidenceDiagnostic ? { diagnostic: this.dependencies.evidenceDiagnostic } : {}),
+          database: vault.database,
+          files: nativeEvidenceFiles,
+          keys: this.evidenceKeys,
+          crypto: nativeEvidenceCrypto,
+          reencodeJpeg: reencodeCapturedJpeg,
+          sourceUri,
+          isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+            && this.snapshot.writeAuthority === 'FULL',
+          scope: {
+            companyId: bootstrap.principal.companyId,
+            principalId: bootstrap.principal.principalId,
+            authzVersion: bootstrap.principal.authzVersion,
+            facilityId,
+            workOrderId,
+          },
+        });
+        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+        return record;
+      } catch (error) {
+        diagnostic.fail(error);
+        throw error;
+      }
     });
   }
 
@@ -16734,6 +16749,7 @@ export function createProductionMobileRuntime(input: {
   evidenceKeys?: EvidenceKeyStore;
   fetcher?: typeof fetch;
   captureCameraFixture?: MobileRuntimeDependencies['captureCameraFixture'];
+  evidenceDiagnostic?: EvidenceDiagnosticSink;
   pickOwnedPdfDocument?: MobileRuntimeDependencies['pickOwnedPdfDocument'];
 }): ProductionMobileRuntime {
   let gateway: MobilePublicAuthGateway | null = null;
@@ -16784,6 +16800,7 @@ export function createProductionMobileRuntime(input: {
     secretStore: biometricVault,
     ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
     ...(input.captureCameraFixture ? { captureCameraFixture: input.captureCameraFixture } : {}),
+    ...(input.evidenceDiagnostic ? { evidenceDiagnostic: input.evidenceDiagnostic } : {}),
     ...(input.pickOwnedPdfDocument ? { pickOwnedPdfDocument: input.pickOwnedPdfDocument } : {}),
     platform: input.platform,
     deviceName: input.deviceName,

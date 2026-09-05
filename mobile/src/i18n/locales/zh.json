@@ -234,7 +234,9 @@
       "capture": "拍摄",
       "replace": "替换照片",
       "add": "添加照片证据",
-      "protected": "照片已加密并保存到此设备。"
+      "protected": "照片已加密并保存到此设备。",
+      "failedTitle": "无法添加照片",
+      "failedBody": "请重新拍照后再试。"
     },
     "evidence": {
       "title": "证据",

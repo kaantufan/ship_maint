@@ -19,6 +19,7 @@ const PROHIBITED_E2E_MARKERS = Object.freeze([
   'NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL',
   'NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL',
   'neryth-disposable-mobile-e2e-capture.jpg',
+  'neryth-disposable-evidence-diagnostics-v1.json',
   'neryth-disposable-mobile-e2e-multipart.pdf',
   'multipart-pdf-v1.json',
   '.neryth-disposable-mobile-e2e-transport-fault',

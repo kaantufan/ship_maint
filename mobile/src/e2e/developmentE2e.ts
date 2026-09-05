@@ -1,3 +1,4 @@
+import { sanitizeEvidenceDiagnostic, type EvidenceDiagnostic } from '@/evidence/diagnostics';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import { File, Paths } from 'expo-file-system';
@@ -322,4 +323,18 @@ export async function createDevelopmentE2ePdfDocumentFixture(): Promise<OwnedPdf
     ownedUri: file.uri,
     displayName: 'neryth-e2e-multipart.pdf',
   });
+}
+
+// Disposable-only, bounded, strict projection: no exception text, paths, IDs or evidence content.
+const evidenceDiagnosticJournal: EvidenceDiagnostic[] = [];
+export function recordDevelopmentE2eEvidenceDiagnostic(value: unknown): void {
+  if (!isDisposableMobileE2eEnabled()) return;
+  const event = sanitizeEvidenceDiagnostic(value);
+  if (!event) return;
+  try {
+    evidenceDiagnosticJournal.push(event);
+    if (evidenceDiagnosticJournal.length > 32) evidenceDiagnosticJournal.shift();
+    const file = new File(Paths.cache, 'neryth-disposable-evidence-diagnostics-v1.json');
+    file.write(JSON.stringify({ version: 1, events: evidenceDiagnosticJournal }));
+  } catch { /* Diagnostic storage is best effort and must never alter the evidence operation. */ }
 }

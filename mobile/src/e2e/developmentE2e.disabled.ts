@@ -50,3 +50,5 @@ export function createDevelopmentE2eCameraFixture(): CameraCapturedPicture | nul
 export async function createDevelopmentE2ePdfDocumentFixture(): Promise<OwnedPdfDocument | null> {
   return null;
 }
+
+export function recordDevelopmentE2eEvidenceDiagnostic(_value: unknown): void {}

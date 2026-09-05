@@ -234,7 +234,9 @@
       "capture": "Capturar",
       "replace": "Substituir foto",
       "add": "Adicionar evidência fotográfica",
-      "protected": "A foto foi criptografada e salva neste dispositivo."
+      "protected": "A foto foi criptografada e salva neste dispositivo.",
+      "failedTitle": "Não foi possível adicionar a foto",
+      "failedBody": "Tire outra foto e tente novamente."
     },
     "evidence": {
       "title": "Evidências",

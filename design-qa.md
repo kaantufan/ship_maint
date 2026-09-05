@@ -120,3 +120,19 @@ React Native documents [Keyboard.dismiss](https://reactnative.dev/docs/0.86/keyb
 The Android f2cbf728 run passed six phone flows, then failed before any typed pending-evidence Retry tap because `Evidence pending` was not visible to Maestro. The same failure hierarchy records the status bar at `[0,0][1080,132]`, the bare gate at `[0,0][1080,475]`, and the enabled Retry action below it. A later retained ADB hierarchy places the heading at `[44,44][1036,115]`, entirely within the status-bar area. The snapshots are distinct acquisitions; there is no complete geometry timeline or usable unprotected screenshot.
 
 The blocked SecureUnlockGate previously rendered a bare card outside AppScaffold. It now owns a SafeAreaView and a padded ScrollView, protecting all screen edges and allowing long/large text to remain reachable. The unlocked child branch, vault state, error handling, Retry label and all native assertions are unchanged. Source component/type/lint/preview checks pass; the correction still requires a fresh native receipt. The current iOS46 run remains bound to its prior source and cannot validate this later change.
+
+
+## Photo failure feedback and diagnosis
+
+The iOS46 run passed the explicit numeric-keyboard dismissal. After the camera review's Use photo action completed, the app returned to capture with `camera-error-FAILED`; the required `evidence-ready` state was absent. The retained logs cannot identify the failing protection/persistence stage. This is an application failure, not merely a scroll assertion failure. No metadata or encryption cause is claimed without native evidence.
+
+The generic camera error now uses dedicated, translated title and retry instructions in all11locales, with the existing large-text limit. While photo protection is pending, Retake and Cancel are disabled so they cannot delete plaintext still owned by the operation. EN/TR rejection-and-retry tests and a deferred-protection ownership test pass as part of48work-execution component tests. These changes do not weaken metadata inspection or encrypted storage.
+
+A bounded disposable-E2E diagnostic journal records only allowlisted stage/status/error-code values, at most32events. It contains no exception messages, paths, identifiers or image bytes; production uses the disabled sink. The runner preserves recognized evidence error codes through a safe copy, allowing the existing low-storage recovery message to remain reachable. Fresh native evidence is still required to identify and close the iOS photo failure.
+
+
+## Operational work-list priority
+
+Android f479 passed the previously failing pending-evidence recovery flow, then failed to find the approval work card after selecting Work. The retained hierarchy shows the large request composer occupying the content viewport; approval itself was never tapped. This does not prove an approval mutation or data-loading failure.
+
+Operational users now see their permitted work list before the request composer and request tracking; admin operational summary remains first. Request-only and no-read branches are unchanged. The native approval flow centers the exact work card and Approve control with bounded scrolling, while retaining all visibility, tap and review-receipt assertions. A fresh native run must establish whether the card is loaded and the full approval operation completes.

@@ -234,7 +234,9 @@
       "capture": "Aufnehmen",
       "replace": "Foto ersetzen",
       "add": "Fotonachweis hinzufügen",
-      "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert."
+      "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert.",
+      "failedTitle": "Foto konnte nicht hinzugefügt werden",
+      "failedBody": "Nehmen Sie ein neues Foto auf und versuchen Sie es erneut."
     },
     "evidence": {
       "title": "Nachweise",

@@ -9,6 +9,7 @@ import { createProductionMobileRuntime, type ProductionMobileRuntime } from './c
 import { createRuntimeConnectivityArbiter } from './connectivity';
 import {
   createDevelopmentE2eFetch,
+  recordDevelopmentE2eEvidenceDiagnostic,
   createDevelopmentE2eCameraFixture,
   createDevelopmentE2ePdfDocumentFixture,
   createDevelopmentE2eSecretStore,
@@ -63,6 +64,7 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
       ...(e2eFetch ? { fetcher: e2eFetch } : {}),
       ...(isDisposableMobileE2eEnabled() ? {
         captureCameraFixture: createDevelopmentE2eCameraFixture,
+        evidenceDiagnostic: recordDevelopmentE2eEvidenceDiagnostic,
         pickOwnedPdfDocument: createDevelopmentE2ePdfDocumentFixture,
       } : {}),
     });

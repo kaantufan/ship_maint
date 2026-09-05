@@ -127,8 +127,8 @@ export function EvidenceCamera({
           }}
           testID="camera-use-photo"
         />
-        <Action label={t('workExecution.camera.retake')} onPress={deleteOwnedPicture} secondary testID="camera-retake" />
-        <Action label={t('actions.cancel')} onPress={async () => { await deleteOwnedPicture(); onCancel(); }} secondary testID="camera-cancel" />
+        <Action disabled={busy} label={t('workExecution.camera.retake')} onPress={deleteOwnedPicture} secondary testID="camera-retake" />
+        <Action disabled={busy} label={t('actions.cancel')} onPress={async () => { await deleteOwnedPicture(); onCancel(); }} secondary testID="camera-cancel" />
       </View>
     );
   }
@@ -136,11 +136,11 @@ export function EvidenceCamera({
     <View style={styles.stack} testID="camera-capture">
       {captureError ? (
         <View accessibilityRole="alert" style={[styles.warning, { borderColor: palette.warning }]} testID={`camera-error-${captureError}`}>
-          <Text style={[styles.warningTitle, { color: palette.text }]}>
-            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageTitle' : 'states.needsAction.title')}
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.warningTitle, { color: palette.text }]}>
+            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageTitle' : 'workExecution.camera.failedTitle')}
           </Text>
-          <Text style={[styles.body, { color: palette.mutedText }]}>
-            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageDescription' : 'states.needsAction.description')}
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
+            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageDescription' : 'workExecution.camera.failedBody')}
           </Text>
         </View>
       ) : null}

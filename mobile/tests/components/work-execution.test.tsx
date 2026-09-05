@@ -409,6 +409,58 @@ test('camera reports low storage without leaving plaintext or an unhandled rejec
   expect(deleteCapturedFile).toHaveBeenCalledWith('/camera/photo.jpg');
 });
 
+test('camera keeps its plaintext while photo protection is still running', async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => { complete = resolve; });
+  const deleteCapturedFile = jest.fn();
+  const onCancel = jest.fn();
+  const view = render(<EvidenceCamera
+    deleteCapturedFile={deleteCapturedFile}
+    onCancel={onCancel}
+    onPlaintextCleanupFailure={jest.fn()}
+    onUsePhoto={() => pending}
+  />);
+  await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
+  fireEvent.press(view.getByTestId('camera-capture-action'));
+  await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('camera-use-photo'));
+  expect(view.getByTestId('camera-retake')).toBeDisabled();
+  expect(view.getByTestId('camera-cancel')).toBeDisabled();
+  fireEvent.press(view.getByTestId('camera-retake'));
+  fireEvent.press(view.getByTestId('camera-cancel'));
+  expect(deleteCapturedFile).not.toHaveBeenCalled();
+  expect(onCancel).not.toHaveBeenCalled();
+  await act(async () => { complete(); });
+  expect(deleteCapturedFile).toHaveBeenCalledWith('/camera/photo.jpg');
+  expect(view.getByTestId('camera-capture-action')).toBeEnabled();
+});
+
+test.each([
+  ['en', 'Photo could not be added', 'Take another photo and try again.'],
+  ['tr', 'Fotoğraf eklenemedi', 'Yeniden fotoğraf çekip deneyin.'],
+])('camera offers a readable retry after protection failure in %s', async (language, title, body) => {
+  await i18n.changeLanguage(language);
+  const deleteCapturedFile = jest.fn();
+  const view = render(<EvidenceCamera
+    deleteCapturedFile={deleteCapturedFile}
+    onCancel={jest.fn()}
+    onPlaintextCleanupFailure={jest.fn()}
+    onUsePhoto={async () => { throw new Error('private provider detail'); }}
+  />);
+  await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
+  fireEvent.press(view.getByTestId('camera-capture-action'));
+  await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('camera-use-photo'));
+  await waitFor(() => expect(view.getByText(title)).toBeOnTheScreen());
+  expect(view.getByText(body)).toBeOnTheScreen();
+  expect(view.queryByText('private provider detail')).toBeNull();
+  expect(deleteCapturedFile).toHaveBeenCalledWith('/camera/photo.jpg');
+  expect(view.getByTestId('camera-capture-action')).toBeEnabled();
+  fireEvent.press(view.getByTestId('camera-capture-action'));
+  await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+  expect(view.queryByTestId('camera-error-FAILED')).toBeNull();
+});
+
 test.each(['camera-retake', 'camera-cancel'] as const)('camera deletes captured plaintext on %s', async (action) => {
   const deleteCapturedFile = jest.fn();
   const onCancel = jest.fn();

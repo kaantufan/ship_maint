@@ -234,7 +234,9 @@
       "capture": "촬영",
       "replace": "사진 교체",
       "add": "사진 증거 추가",
-      "protected": "사진이 암호화되어 이 기기에 저장되었습니다."
+      "protected": "사진이 암호화되어 이 기기에 저장되었습니다.",
+      "failedTitle": "사진을 추가하지 못했습니다",
+      "failedBody": "사진을 다시 촬영한 후 시도해 주세요."
     },
     "evidence": {
       "title": "증빙",

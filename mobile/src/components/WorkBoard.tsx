@@ -294,8 +294,6 @@ export function WorkBoard() {
   const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
   return (
     <View style={styles.stack}>
-      <RequestComposer />
-      {requestTracking}
       {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data ? (
         <FieldRecordCard detail={t('field.work.operationalSummary', {
           approvals: operational.query.data.pendingApprovals,
@@ -314,6 +312,8 @@ export function WorkBoard() {
       >
         {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })} status={t(workStatusTranslationKey(item.state))} testID={`work-${item.recordId}`} title={item.title} /> : null)}
       </FieldProjectionState>
+      <RequestComposer />
+      {requestTracking}
     </View>
   );
 }

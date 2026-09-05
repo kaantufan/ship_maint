@@ -1,3 +1,4 @@
+import type { EvidenceDiagnosticSink } from './diagnostics';
 import type { SqlDatabase } from '@/db/types';
 
 export const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
@@ -101,6 +102,7 @@ export type EvidenceDependencies = {
   now?: () => Date;
   randomId?: () => string;
   checkpoint?: (name: string) => Promise<void>;
+  diagnostic?: EvidenceDiagnosticSink;
 };
 
 export type CanonicalEvidenceInspection = {

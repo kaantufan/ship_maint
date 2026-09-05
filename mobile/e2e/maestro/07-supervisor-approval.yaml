@@ -59,12 +59,26 @@ name: P1 supervisor operational approval
     id: facility-selection-confirm
 - tapOn:
     id: tab-label-work
+- scrollUntilVisible:
+    element:
+      id: work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
 - extendedWaitUntil:
     visible:
       id: work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}
     timeout: 60000
 - tapOn:
     id: work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}
+- scrollUntilVisible:
+    element:
+      id: work-approve
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
 - extendedWaitUntil:
     visible:
       id: work-approve

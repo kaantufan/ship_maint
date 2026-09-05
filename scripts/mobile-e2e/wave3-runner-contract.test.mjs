@@ -386,3 +386,15 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(mandatory, /assertVisible:\n {4}id: "sync-attention-state-\.\*"/);
   assert.match(mandatory, /assertVisible: "\(\?i\)conflict\|correction"/);
 });
+
+
+test('supervisor approval centers exact work and approval targets before strict assertions and taps', () => {
+  const source = read('mobile/e2e/maestro/07-supervisor-approval.yaml');
+  for (const target of ['work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}', 'work-approve']) {
+    const boundedScroll = `- scrollUntilVisible:\n    element:\n      id: ${target}\n    direction: DOWN\n    timeout: 20000\n    visibilityPercentage: 100\n    centerElement: true\n`;
+    const exactAssertionAndTap = `- extendedWaitUntil:\n    visible:\n      id: ${target}\n    timeout: 60000\n- tapOn:\n    id: ${target}`;
+    assert.ok(source.includes(boundedScroll + exactAssertionAndTap), `${target} must be centered before its unchanged assertion and tap`);
+  }
+  assert.ok(source.includes('- extendedWaitUntil:\n    visible:\n      id: work-review-receipt\n    timeout: 60000'));
+  assert.equal((source.match(/id: work-approve/g) ?? []).length, 3);
+});

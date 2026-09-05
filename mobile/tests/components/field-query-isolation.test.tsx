@@ -389,16 +389,26 @@ test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as cons
         <WorkBoard />
       </QueryClientProvider>,
     );
-    expect(view.getByTestId('request-composer')).toBeOnTheScreen();
-    await waitFor(() => expect(view.getByText(`Own ${role} request`)).toBeOnTheScreen());
-    if (role === 'REQUESTER') {
-      expect(view.queryByText(`${role} permitted work`)).toBeNull();
-    } else {
-      await waitFor(() => expect(view.getByText(`${role} permitted work`)).toBeOnTheScreen());
+    try {
+      expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+      await waitFor(() => expect(view.getByText(`Own ${role} request`)).toBeOnTheScreen());
+      if (role === 'REQUESTER') {
+        expect(view.queryByText(`${role} permitted work`)).toBeNull();
+      } else {
+        await waitFor(() => expect(view.getByText(`${role} permitted work`)).toBeOnTheScreen());
+        const rendered = JSON.stringify(view.toJSON());
+        const workPosition = rendered.indexOf('"testID":"work-00000000-0000-4000-8000-000000000031"');
+        const composerPosition = rendered.indexOf('"testID":"request-composer"');
+        const requestsPosition = rendered.indexOf('"testID":"request-00000000-0000-4000-8000-000000000030"');
+        expect(workPosition).toBeGreaterThanOrEqual(0);
+        expect(workPosition).toBeLessThan(composerPosition);
+        expect(composerPosition).toBeLessThan(requestsPosition);
+      }
+    } finally {
+      await client.cancelQueries();
+      view.unmount();
+      client.clear();
     }
-    await client.cancelQueries();
-    view.unmount();
-    client.clear();
   },
 );
 

@@ -1,5 +1,7 @@
+import { File } from 'expo-file-system';
 import {
   createDevelopmentE2eFetch,
+  recordDevelopmentE2eEvidenceDiagnostic,
   createDevelopmentE2ePdfDocumentFixture,
   probeDevelopmentE2eApi,
   isDisposableMobileE2eEnabled,
@@ -253,5 +255,42 @@ describe('embedded iOS Debug E2E boundary', () => {
       for (const name of Object.keys(process.env)) if (!(name in previous)) delete process.env[name];
       Object.assign(process.env, previous);
     }
+  });
+});
+
+
+describe('private disposable evidence diagnostics', () => {
+  const previousMode = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+  afterEach(() => {
+    if (previousMode === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = previousMode;
+    mockFiles.clear();
+  });
+  it('never writes a journal outside the disposable sentinel', () => {
+    delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    mockFiles.clear();
+    recordDevelopmentE2eEvidenceDiagnostic({ stage: 'READ', status: 'START', code: null });
+    expect(mockFiles.size).toBe(0);
+  });
+  it('swallows diagnostic file write failure without creating an unhandled promise', () => {
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+    const write = jest.spyOn(File.prototype, 'write').mockImplementation(() => { throw new Error('private-native-path'); });
+    try {
+      expect(recordDevelopmentE2eEvidenceDiagnostic({ stage: 'WRITE', status: 'START', code: null })).toBeUndefined();
+    } finally { write.mockRestore(); }
+  });
+  it('caps the journal at32 and rejects unknown codes, extra payload and accessors', () => {
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+    mockFiles.clear();
+    for (let i = 0; i < 40; i++) recordDevelopmentE2eEvidenceDiagnostic({ stage: 'READ', status: 'START', code: null });
+    const file = '/cache/neryth-disposable-evidence-diagnostics-v1.json';
+    const before = mockFiles.get(file);
+    recordDevelopmentE2eEvidenceDiagnostic({ stage: 'READ', status: 'FAIL', code: 'private-token' });
+    recordDevelopmentE2eEvidenceDiagnostic({ stage: 'READ', status: 'START', code: null, uri: 'private-path' });
+    recordDevelopmentE2eEvidenceDiagnostic({ get stage() { throw new Error('must not evaluate'); }, status: 'START', code: null });
+    expect(mockFiles.get(file)).toEqual(before);
+    const journal = JSON.parse(new TextDecoder().decode(before));
+    expect(journal.events).toHaveLength(32);
+    expect(journal.events.every((event: unknown) => JSON.stringify(event) === '{"stage":"READ","status":"START","code":null}')).toBe(true);
   });
 });
