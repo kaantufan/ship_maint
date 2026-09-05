@@ -7686,22 +7686,26 @@ describe('production mobile runtime cold start', () => {
         logout: jest.fn(async () => undefined),
       }) as never,
     });
+      try {
 
-    await runtime.start();
-    expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'SIGNED_OUT',
-      errorCode: null,
-      writeAuthority: 'UNKNOWN',
-    });
-    expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
-    expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT',
+        errorCode: null,
+        writeAuthority: 'UNKNOWN',
+      });
+      expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBeUndefined();
+      expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
 
-    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
-    expect(runtime.getSnapshot().phase).toBe('LOCKED');
-    await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+      expect(runtime.getSnapshot().phase).toBe('LOCKED');
+      await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
 
-    expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
-    expect(runtime.getSnapshot().phase).toBe('READY');
+      expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+      expect(runtime.getSnapshot().phase).toBe('READY');
+      } finally {
+        await stopOnlineTestRuntime(runtime);
+      }
     },
   );
 
@@ -7763,26 +7767,30 @@ describe('production mobile runtime cold start', () => {
         logout: jest.fn(async () => undefined),
       }) as never,
     });
+    try {
 
-    await runtime.start();
-    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: null });
-    expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: null });
+      expect(processStore.state.get(pendingAuthorityKey)).toBe(marker);
 
-    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
-    expect(runtime.getSnapshot().phase).toBe('LOCKED');
-    expect(processStore.state.get(pendingAuthorityKey)).toEqual(expect.stringContaining('SCOPED_CANDIDATE'));
-    expect(JSON.parse(processStore.state.get(pendingAuthorityKey)!)).toMatchObject({
-      version: 2,
-      kind: 'SCOPED_CANDIDATE',
-      nonce: scopedMarker.nonce,
-      vaultSlot: slot,
-      companyId: ids.companyId,
-      principalId: ids.principalId,
-    });
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+      expect(runtime.getSnapshot().phase).toBe('LOCKED');
+      expect(processStore.state.get(pendingAuthorityKey)).toEqual(expect.stringContaining('SCOPED_CANDIDATE'));
+      expect(JSON.parse(processStore.state.get(pendingAuthorityKey)!)).toMatchObject({
+        version: 2,
+        kind: 'SCOPED_CANDIDATE',
+        nonce: scopedMarker.nonce,
+        vaultSlot: slot,
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+      });
 
-    await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
-    expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
-    expect(runtime.getSnapshot().phase).toBe('READY');
+      await expect(runtime.unlock()).resolves.toMatchObject({ vaultId: slot });
+      expect(processStore.state.get(pendingAuthorityKey)).toBeUndefined();
+      expect(runtime.getSnapshot().phase).toBe('READY');
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+    }
   });
 
   it('keeps a prior-process marker fail-closed when password sign-in scope differs', async () => {
@@ -16725,80 +16733,88 @@ describe('production mobile runtime cold start', () => {
   it('reloads the terminal receipt after the real final seal creates its binding', async () => {
     const { database, runtime, draft, penultimateBatchId, operationIds, kick } =
       await armFinalSealReceiptRuntime();
+    try {
 
-    expect(runtime.getSnapshot()).toMatchObject({
-      cachedWork: { localId: draft.localId, status: 'ACCEPTED' },
-      selectedWorkLocalId: draft.localId,
-      workItems: [expect.objectContaining({ localId: draft.localId })],
-      terminalWorkReceipt: null,
-    });
-    expect(database.terminalReceiptFixture).toBeNull();
+      expect(runtime.getSnapshot()).toMatchObject({
+        cachedWork: { localId: draft.localId, status: 'ACCEPTED' },
+        selectedWorkLocalId: draft.localId,
+        workItems: [expect.objectContaining({ localId: draft.localId })],
+        terminalWorkReceipt: null,
+      });
+      expect(database.terminalReceiptFixture).toBeNull();
 
-    await (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      await (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
 
-    const finalBatchId = database.terminalReceiptFixture?.batch_id as string | undefined;
-    expect(finalBatchId).toEqual(expect.any(String));
-    expect(finalBatchId).not.toBe(penultimateBatchId);
-    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO terminal_work_receipt('))).toBe(true);
-    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch('))).toBe(true);
-    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch_runtime('))).toBe(true);
-    expect(database.journalRows.get(finalBatchId!)).toHaveLength(3);
-    expect(database.journalRows.get(finalBatchId!)!.map((row) => row.status))
-      .toEqual(['APPLIED', 'APPLIED', 'APPLIED']);
-    expect(database.syncReceiptReads).toContain(finalBatchId);
-    expect(database.submissionStages.get(1)).toMatchObject({ state: 'APPLIED', batch_id: penultimateBatchId });
-    expect(database.submissionStages.get(2)).toMatchObject({ state: 'APPLIED', batch_id: finalBatchId });
-    expect(database.runs.some(({ sql, params }) => sql.includes('INSERT INTO operation_envelope(')
-      && params[0] === operationIds[4])).toBe(true);
-    expect(kick).toHaveBeenCalledWith(finalBatchId);
-    expect(runtime.getSnapshot()).toMatchObject({
-      workItems: [],
-      selectedWorkLocalId: null,
-      cachedWork: null,
-      draft: null,
-      terminalWorkReceipt: {
-        companyId: draft.companyId,
-        principalId: draft.principalId,
-        authzVersion: draft.authzVersion,
-        authorizationRevision: bootstrap.authorizationRevision,
-        facilityId: draft.facilityId,
-        localId: draft.localId,
-        workOrderId: draft.workOrderId,
-        batchId: finalBatchId,
-      },
-    });
+      const finalBatchId = database.terminalReceiptFixture?.batch_id as string | undefined;
+      expect(finalBatchId).toEqual(expect.any(String));
+      expect(finalBatchId).not.toBe(penultimateBatchId);
+      expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO terminal_work_receipt('))).toBe(true);
+      expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch('))).toBe(true);
+      expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch_runtime('))).toBe(true);
+      expect(database.journalRows.get(finalBatchId!)).toHaveLength(3);
+      expect(database.journalRows.get(finalBatchId!)!.map((row) => row.status))
+        .toEqual(['APPLIED', 'APPLIED', 'APPLIED']);
+      expect(database.syncReceiptReads).toContain(finalBatchId);
+      expect(database.submissionStages.get(1)).toMatchObject({ state: 'APPLIED', batch_id: penultimateBatchId });
+      expect(database.submissionStages.get(2)).toMatchObject({ state: 'APPLIED', batch_id: finalBatchId });
+      expect(database.runs.some(({ sql, params }) => sql.includes('INSERT INTO operation_envelope(')
+        && params[0] === operationIds[4])).toBe(true);
+      expect(kick).toHaveBeenCalledWith(finalBatchId);
+      expect(runtime.getSnapshot()).toMatchObject({
+        workItems: [],
+        selectedWorkLocalId: null,
+        cachedWork: null,
+        draft: null,
+        terminalWorkReceipt: {
+          companyId: draft.companyId,
+          principalId: draft.principalId,
+          authzVersion: draft.authzVersion,
+          authorizationRevision: bootstrap.authorizationRevision,
+          facilityId: draft.facilityId,
+          localId: draft.localId,
+          workOrderId: draft.workOrderId,
+          batchId: finalBatchId,
+        },
+      });
+    } finally {
+      await stopOnlineTestRuntime(runtime);
+    }
   });
 
   it('does not downgrade a newer same-scope receipt during projection rehydrate', async () => {
     const { database, runtime } = await armFinalSealReceiptRuntime();
-    const newerBatchId = '00000000-0000-4000-8000-000000000066';
-    let replaced = false;
-    let previousBatchId: string | null = null;
-    database.terminalReceiptReadHook = (readNumber) => {
-      if (readNumber !== 2 || replaced) return;
-      replaced = true;
-      previousBatchId = database.terminalReceiptFixture?.batch_id as string | null;
-      armTerminalReceiptFixture(database, terminalReceiptFor({
-        batchId: newerBatchId,
-        createdAt: '2026-08-05T00:00:01.000Z',
-      }));
-    };
-    const observed: string[] = [];
-    const unsubscribe = runtime.subscribe(() => {
-      const receipt = runtime.getSnapshot().terminalWorkReceipt;
-      if (receipt) observed.push(receipt.batchId);
-    });
     try {
-      await (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      const newerBatchId = '00000000-0000-4000-8000-000000000066';
+      let replaced = false;
+      let previousBatchId: string | null = null;
+      database.terminalReceiptReadHook = (readNumber) => {
+        if (readNumber !== 2 || replaced) return;
+        replaced = true;
+        previousBatchId = database.terminalReceiptFixture?.batch_id as string | null;
+        armTerminalReceiptFixture(database, terminalReceiptFor({
+          batchId: newerBatchId,
+          createdAt: '2026-08-05T00:00:01.000Z',
+        }));
+      };
+      const observed: string[] = [];
+      const unsubscribe = runtime.subscribe(() => {
+        const receipt = runtime.getSnapshot().terminalWorkReceipt;
+        if (receipt) observed.push(receipt.batchId);
+      });
+      try {
+        await (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      } finally {
+        unsubscribe();
+      }
+      expect(replaced).toBe(true);
+      expect(database.terminalReceiptReadsCount).toBe(2);
+      expect(runtime.getSnapshot().terminalWorkReceipt?.batchId).toBe(newerBatchId);
+      expect(observed).toContain(newerBatchId);
+      expect(previousBatchId).toEqual(expect.any(String));
+      expect(observed).not.toContain(previousBatchId!);
     } finally {
-      unsubscribe();
+      await stopOnlineTestRuntime(runtime);
     }
-    expect(replaced).toBe(true);
-    expect(database.terminalReceiptReadsCount).toBe(2);
-    expect(runtime.getSnapshot().terminalWorkReceipt?.batchId).toBe(newerBatchId);
-    expect(observed).toContain(newerBatchId);
-    expect(previousBatchId).toEqual(expect.any(String));
-    expect(observed).not.toContain(previousBatchId!);
   });
 
   it.each([
@@ -16810,19 +16826,23 @@ describe('production mobile runtime cold start', () => {
     }, 'MOBILE_TERMINAL_WORK_RECEIPT_BINDING_MISSING'] as const,
   ])('fails closed when the final-seal second receipt read has %s', async (_label, inject, expectedError) => {
     const { database, runtime } = await armFinalSealReceiptRuntime();
-    const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
-    const unsubscribe = runtime.subscribe(() => observed.push(runtime.getSnapshot()));
     try {
-      inject(database);
-      const refresh = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
-      await expect(refresh).rejects.toThrow(expectedError);
-      expect(database.terminalReceiptReadsCount).toBe(2);
-      expect(database.syncCheckpoint).toBeNull();
-      expect(runtime.getSnapshot().terminalWorkReceipt).toBeNull();
-      expect(runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
-      expect(observed.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+      const observed: ReturnType<ProductionMobileRuntime['getSnapshot']>[] = [];
+      const unsubscribe = runtime.subscribe(() => observed.push(runtime.getSnapshot()));
+      try {
+        inject(database);
+        const refresh = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+        await expect(refresh).rejects.toThrow(expectedError);
+        expect(database.terminalReceiptReadsCount).toBe(2);
+        expect(database.syncCheckpoint).toBeNull();
+        expect(runtime.getSnapshot().terminalWorkReceipt).toBeNull();
+        expect(runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+        expect(observed.some((snapshot) => snapshot.onlineSyncState === 'COMPLETE')).toBe(false);
+      } finally {
+        unsubscribe();
+      }
     } finally {
-      unsubscribe();
+      await stopOnlineTestRuntime(runtime);
     }
   });
 
