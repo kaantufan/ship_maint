@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const repository = path.resolve(directory, '../..');
+const read = (name) => fs.readFileSync(path.join(directory, name), 'utf8');
+const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+function runStep(t, platform, command, { timeout = 5, fakeBound = false } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-build-bounds-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runner = read(platform === 'ios' ? 'run-ios-simulator.sh' : 'run-android-emulator.sh');
+  const name = platform === 'ios' ? 'run_ios_logged_step' : 'run_android_logged_step';
+  const functionSource = runner.match(new RegExp(`\n(${name}\\(\\) \\{[\\s\\S]*?\n\\})\n`))?.[1];
+  assert.ok(functionSource);
+  const log = path.join(root, "a quoted ' build.log");
+  const deadline = path.join(root, 'deadline');
+  const bound = path.join(repository, 'scripts/lib/run-bounded-command.sh');
+  const prefix = fakeBound
+    ? `run_bounded_process() { printf '%s' "$1" > ${quote(deadline)}; shift; "$@"; }`
+    : `run_bounded_process() { /bin/bash ${quote(bound)} "$@"; }`;
+  const argumentsSource = platform === 'ios'
+    ? `${quote('Build')} ${timeout} ${quote(log)}`
+    : `${quote(command.label ?? 'Debug CNG prebuild')} ${quote(log)}`;
+  const result = spawnSync('/bin/bash', ['-c', `
+set -euo pipefail
+bounded_command_runner=${quote(bound)}
+${prefix}
+${functionSource}
+${name} ${argumentsSource} /bin/bash -c ${quote(command.script)}
+`], { encoding: 'utf8', timeout: 12_000 });
+  return { result, output: fs.readFileSync(log, 'utf8'), deadline, root };
+}
+
+for (const platform of ['ios', 'android']) {
+  test(`${platform} native build retains output and exact failure status`, (t) => {
+    const failure = runStep(t, platform, { script: "printf 'compiler failed'; exit 17" });
+    assert.equal(failure.result.status, 17);
+    assert.equal(failure.output, 'compiler failed');
+    assert.match(failure.result.stderr, /exit 17/);
+  });
+
+  test(`${platform} successful native build preserves quoted log paths`, (t) => {
+    const success = runStep(t, platform, { script: "printf 'bundle built'" });
+    assert.equal(success.result.status, 0);
+    assert.equal(success.output, 'bundle built');
+  });
+}
+
+test('iOS stalled build reaches deadline and returns the timeout status', (t) => {
+  const stalled = runStep(t, 'ios', { script: "printf 'resolving'; sleep 30" }, { timeout: 1 });
+  assert.equal(stalled.result.status, 124);
+  // Bash may append its signal-exit diagnostic after the retained build output.
+  assert.match(stalled.output, /^resolving/);
+  assert.match(stalled.result.stderr, /exit 124/);
+});
+
+test('Android prebuild and Gradle use bounded, distinct deadlines', (t) => {
+  for (const [label, expected] of [
+    ['Debug CNG prebuild', '600'], ['Release CNG prebuild', '600'],
+    ['Debug Gradle build', '2400'], ['Release Gradle build', '2400'],
+  ]) {
+    const step = runStep(t, 'android', { label, script: 'exit 0' }, { fakeBound: true });
+    assert.equal(step.result.status, 0);
+    assert.equal(fs.readFileSync(step.deadline, 'utf8'), expected);
+  }
+});
+
+test('every Xcode stage shares owned package paths and archives the resolver log', () => {
+  const ios = read('run-ios-simulator.sh');
+  assert.match(ios, /-clonedSourcePackagesDirPath "\$native_dir\/SourcePackages"/);
+  assert.match(ios, /-packageCachePath "\$native_dir\/PackageCache"/);
+  assert.match(ios, /-disablePackageRepositoryCache CODE_SIGNING_ALLOWED=NO/);
+  assert.equal((ios.match(/xcodebuild "\$\{xcode_arguments\[@\]\}"/g) ?? []).length, 3);
+  assert.match(ios, /run_ios_logged_step 'SwiftPM resolution' 600/);
+  assert.match(ios, /run_ios_logged_step 'Xcode build settings' 180/);
+  assert.match(ios, /run_ios_logged_step 'Debug Simulator build' 2400/);
+  assert.match(read('run-local.sh'), /xcode-package-resolution\.log:xcode-package-resolution\.redacted\.log/);
+});

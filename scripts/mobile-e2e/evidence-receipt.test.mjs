@@ -35,6 +35,8 @@ test('source registry covers complete Task8C inputs and excludes generated or se
     'backend/vitest.config.ts',
     'mobile/src/sync/trustedClock.ts',
     'mobile/tests/kernel/trusted-clock.test.ts',
+    'mobile/app.config.js',
+    'mobile/patches/expo-screen-capture+57.0.2.patch',
     'scripts/lib/run-bounded-command.sh',
   ]) assert.equal(isConsumedSourcePath(required), true, `missing consumed source: ${required}`);
   for (const excluded of [
@@ -556,7 +558,7 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
   const diagnosticArtifacts = [
     'backend.redacted.log', 'gateway.redacted.log', 'cleanup.json', 'process-identity.json',
     'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
-    'xcode-build-settings.redacted.log', 'xcodebuild-tail.redacted.log',
+    'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',
     'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
     'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
     'maestro-offline.redacted.log', 'maestro-relaunch.redacted.log', 'maestro-reconnect.redacted.log',
@@ -570,7 +572,7 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
     for (const name of diagnosticArtifacts) {
       if (name !== 'cleanup.json') fs.writeFileSync(path.join(state.root, name), 'bounded evidence\n');
     }
-    assert.equal(fs.readdirSync(state.root).length, 38);
+    assert.equal(fs.readdirSync(state.root).length, 39);
     createReceipt(state.metadata, state.root, state.receipt);
     fs.rmSync(state.receipt);
     fs.writeFileSync(path.join(state.root, 'unexpected-runner-output.log'), 'not registered\n');

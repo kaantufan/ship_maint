@@ -2,26 +2,56 @@ diff --git a/node_modules/expo-screen-capture/android/src/main/java/expo/modules
 index e76da2f..77dd906 100644
 --- a/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
 +++ b/node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt
-@@ -5,0 +6 @@
+@@ -1,10 +1,11 @@
+ package expo.modules.screencapture
+-
++
+ import android.Manifest
+ import android.app.Activity
+ import android.content.Context
 +import android.content.pm.PackageManager
-@@ -50,4 +51,2 @@
+ import android.os.Build
+ import android.util.Log
+ import android.view.WindowManager
+ import expo.modules.interfaces.permissions.Permissions
+ import expo.modules.kotlin.Promise
+@@ -45,17 +46,15 @@
+     Name("ExpoScreenCapture")
+-
++
+     Events(eventName)
+-
++
+     OnCreate {
 -      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 -        screenCaptureCallback = Activity.ScreenCaptureCallback {
 -          emitEvent()
 -        }
 +      if (hasScreenCaptureDetectionPermission()) {
 +        // Android 14+ throws when this callback is registered without DETECT_SCREEN_CAPTURE.
-@@ -56 +55 @@
+         // Let's try to register the callback
+         registerCallback()
 -      } else {
 +      } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasMediaScreenshotPermission()) {
-@@ -107,5 +106 @@
+         screenshotEventEmitter = ScreenshotEventEmitter(context) {
+           emitEvent()
+         }
+       }
+     }
+@@ -102,23 +101,67 @@
+       screenshotEventEmitter?.onHostPause()
+     }
+-
++
+     OnDestroy {
+       screenshotEventEmitter?.onHostDestroy()
 -      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 -        screenCaptureCallback?.let {
 -          safeCurrentActivity?.unregisterScreenCaptureCallback(it)
--        }
--      }
 +      unregisterCallback()
-@@ -114,0 +110,21 @@
++    }
++  }
++
 +  private fun hasScreenCaptureDetectionPermission(): Boolean {
 +    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 +      return false
@@ -43,24 +73,23 @@ index e76da2f..77dd906 100644
 +    return reactContext.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 +  }
 +
-@@ -116 +132 @@
--    if (isRegistered) {
++  private fun registerCallback() {
 +    if (isRegistered || !hasScreenCaptureDetectionPermission()) {
-@@ -119,2 +135,6 @@
--    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
--      safeCurrentActivity?.registerScreenCaptureCallback(currentActivity.mainExecutor, screenCaptureCallback!!) ?: return
++      return
++    }
 +    val activity = safeCurrentActivity ?: return
 +    val callback = screenCaptureCallback ?: Activity.ScreenCaptureCallback {
 +      emitEvent()
 +    }.also { screenCaptureCallback = it }
 +    try {
 +      activity.registerScreenCaptureCallback(activity.mainExecutor, callback)
-@@ -121,0 +142,4 @@
++      isRegistered = true
 +    } catch (error: SecurityException) {
 +      // Permission state can change between the check and registration; stay fail-closed.
 +      screenCaptureCallback = null
 +      Log.w("ExpoScreenCapture", "Could not register screenshot callback: ${error.message}")
-@@ -123,0 +148,19 @@
++    }
++  }
 +
 +  private fun unregisterCallback() {
 +    val callback = screenCaptureCallback ?: return
@@ -74,9 +103,20 @@ index e76da2f..77dd906 100644
 +          activity.unregisterScreenCaptureCallback(callback)
 +        } catch (error: SecurityException) {
 +          Log.w("ExpoScreenCapture", "Could not unregister screenshot callback: ${error.message}")
-+        }
-+      }
-+    }
+         }
+       }
+     }
+-  }
+-
+-  private fun registerCallback() {
+-    if (isRegistered) {
+-      return
+-    }
+-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+-      safeCurrentActivity?.registerScreenCaptureCallback(currentActivity.mainExecutor, screenCaptureCallback!!) ?: return
+-      isRegistered = true
+-    }
 +    isRegistered = false
 +    screenCaptureCallback = null
-+  }
+   }
+ }

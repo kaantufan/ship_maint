@@ -115,10 +115,10 @@ test('native Maestro login blocks scroll password and submit controls into the e
       const block = match[0];
       assert.match(
         block,
-        /- tapOn:\n    id: sign-in-identifier[\s\S]*?- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- hideKeyboard\n/,
+        /- tapOn:\n    id: sign-in-identifier[\s\S]*?- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
         `${file} login block ${index + 1} must dismiss the identifier keyboard before viewport recovery`,
       );
-      const identifierKeyboard = block.match(/- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- hideKeyboard\n/);
+      const identifierKeyboard = block.match(/- setClipboard: \"\$\{[^\n]+\}\"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/);
       const passwordScrollIndex = block.indexOf(passwordScroll);
       assert.ok(
         identifierKeyboard && passwordScrollIndex > identifierKeyboard.index,
@@ -130,10 +130,10 @@ test('native Maestro login blocks scroll password and submit controls into the e
       );
       assert.match(
         block,
-        /- tapOn:\n    id: sign-in-password[\s\S]*?- setClipboard: \"\$\{MAESTRO_E2E_PASSWORD\}\"\n- pasteText\n- hideKeyboard\n/,
+        /- tapOn:\n    id: sign-in-password[\s\S]*?- setClipboard: \"\$\{MAESTRO_E2E_PASSWORD\}\"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n/,
         `${file} login block ${index + 1} must dismiss the password keyboard before viewport recovery`,
       );
-      const passwordKeyboardIndex = block.indexOf('- setClipboard: "${MAESTRO_E2E_PASSWORD}"\n- pasteText\n- hideKeyboard\n', passwordScrollIndex);
+      const passwordKeyboardIndex = block.indexOf('- setClipboard: "${MAESTRO_E2E_PASSWORD}"\n- pasteText\n- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- hideKeyboard\n', passwordScrollIndex);
       const submitScrollIndex = block.indexOf(submitScroll);
       assert.ok(
         passwordKeyboardIndex >= 0 && submitScrollIndex > passwordKeyboardIndex,

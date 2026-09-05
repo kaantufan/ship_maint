@@ -1,0 +1,121 @@
+# Neryth Mobile Redesign and Release Implementation Plan
+
+> **For agentic workers:** Use subagent-driven-development for bounded implementation and independent review. Steps use checkboxes for tracking. Preserve the recovery source and all user-owned work.
+
+**Goal:** Make Neryth's native mobile experience easy to understand and prepare verifiable Android APK, Google Play and App Store release candidates.
+
+**Architecture:** Continue from the independently verified Mobile V2 commit `92b74f3a9baa13034fe39d329e95ec0bb539e6e6` and tree `b76d981d59e60c5d5875ede7491dfab18a4dd23b` in a cloud-independent repository. Change presentation and build preparation without weakening the tenant/facility/role/session/offline authority kernel. Separate source checks, native receipts, physical-device evidence and publication.
+
+**Tech Stack:** Existing Expo 57, React Native 0.86, React 19, TypeScript, Expo Router, Jest, Node contract tests and Maestro.
+
+## Global Constraints
+
+- All conversations are Turkish; code and comments are English; visible copy uses all 11 existing mobile locales.
+- No production, store publication, real-user fixture mutation, signing-key creation/use or infrastructure change without a concrete final approval.
+- Preserve the original root checkout and Mobile V2 worktree, including dirty/untracked files and cloud placeholders.
+- No security runtime refactor or speculative selector changes to hide a missing native receipt.
+- Preserve `com.neryth.cmms`, SQLCipher, private evidence, deny-by-default roles and facility-bound data.
+- Use Neryth navy/petroleum/cyan identity. Light text accent `#0A5A70`, navy text `#142438`, light background `#F3F6F9`, white surface; dark background `#0B1220`, surface `#111C2E`, cyan action `#22D3EE`.
+- Body text at least 16; primary controls at least 56 high; other interactive controls at least 48; support 200% scaling, RTL and reduced motion.
+- Visual mockups are design proposals with synthetic data; they are not device screenshots or tested app behavior.
+- Android phone must pass before Android tablet; iOS phone must pass before iOS tablet.
+- Final release remains NO-GO until native, physical, signing and store evidence are complete.
+
+## Task 1: Recover a trustworthy isolated source
+
+**Files:** `.git/recovery-evidence/`, recovery-only inventory and report; no original files modified.
+
+- [x] Identify cloud `dataless` Git pack behavior and stop only this task's stalled readers.
+- [x] Independently verify loose commit, root tree and the active index checksum.
+- [x] Rebuild complete object closure from matching tracked blobs, preserving mode and SHA.
+- [x] Run `git fsck --full` and confirm exact HEAD/tree and source working tree before editing.
+- [x] Create branch `codex/mobile-redesign-release-20260905` and record recovery limitations.
+
+## Task 2: Production build commissioning gate and APK profile
+
+**Files:** Create `mobile/app.config.js`, `mobile/scripts/verify-release-config.cjs`, `mobile/tests/contracts/release-config.test.cjs`; modify `mobile/eas.json`, `mobile/package.json`, `mobile/.env.example`; add `docs/mobile-v2/release/2026-09-05-store-readiness.md`.
+
+**Interfaces:** A pure `validateReleaseConfig(env, { platform, root })` returns redacted error codes. Dynamic Expo config preserves the complete static config and sets only supplied validated EAS project ID and Android Firebase client file. Offline tests use synthetic temporary configs and do not provision providers.
+
+- [x] Add a `production-apk` EAS profile with `extends: production`, `environment: production`, `distribution: internal`, `developmentClient: false` and Android `buildType: apk`. Production AAB remains unchanged except explicit production environment and development-client prohibition.
+- [x] Reject missing/placeholder/non-HTTPS/credential-bearing/private-local release API and legal URLs; require origin-only API. Never log input values.
+- [x] Reject enabled development preview and known disposable E2E controls in production builds. Keep the existing deliberate E2E-boundary export test usable outside production EAS profiles.
+- [x] Validate supplied EAS project UUID. On production Android, require an existing parseable Firebase client file with a client for `com.neryth.cmms`; report only a redacted code on failure.
+- [x] Wire production-only verification into dynamic config and EAS build hooks before native work. Generic local developer/source tests must remain offline and usable.
+- [x] Exercise negative cases including omitted production profile, inheritance, `.invalid`, localhost, credentials, URL path/query, malformed provider JSON and wrong package. Exercise development with absent provider inputs and correctly configured synthetic production.
+
+Verification:
+
+```sh
+node --test mobile/tests/contracts/release-config.test.cjs
+node --test mobile/tests/contracts/*.test.cjs
+npm --prefix mobile run typecheck
+npm --prefix mobile run lint
+```
+
+**Exit:** Configuration defects fail before paid/native builds; no readiness assertion or remote provisioning is implied.
+
+## Task 3: Selected visual direction and accessible task flow
+
+**Files:** `mobile/src/design/tokens.json`, `mobile/src/components/AppScaffold.tsx`, `OperationalContext.tsx`, `MobileSignIn.tsx`, `AssignedWorkList.tsx`, `WorkExecutionRunner.tsx`, `mobile/src/app/(tabs)/_layout.tsx`, `mobile/src/i18n/locales/*.json`, relevant component tests.
+
+- [x] Inspect existing UI source, official icon and authenticated product colors; distinguish landing-page colors from product identity.
+- [x] Inspect Dribbble field-service reference and consult primary accessibility and field-work guidance.
+- [x] Generate three separate brand-grounded visual alternatives and show them inline.
+- [ ] Obtain the user's visual selection before UI implementation as required by Product Design ideation.
+- [ ] Preserve five familiar route destinations and all role/facility gates; make icons and labels meaningful.
+- [ ] Remove duplicated sign-in headings and technical context from the unauthenticated form; keep visible field labels, password manager semantics, predictable keyboard advancement and first-error focus.
+- [ ] Prioritize assigned work and one clear next action. Reveal identity/sync detail on demand while facility, connection and unsent/error state stay truthful and visible.
+- [ ] Make task completion instructions concise; distinguish saved locally, queued for sending, server accepted and corrective action required. Never map pending to success.
+- [ ] Preserve required safety/checklist/photo/signature steps; a simplified visual flow must not silently pre-answer or omit them.
+- [ ] Verify 320px phone, large font, light/dark, RTL and tablet layouts, unauthorized states, no cache, stale cache, duplicate taps and persistence errors.
+
+**Exit:** Selected visual direction implemented in existing native components, with relevant component and contract tests plus rendered native inspection. Screenshots must come from the real candidate app.
+
+## Task 4: Native host and receipt recovery
+
+**Files:** `scripts/mobile-e2e/run-ios-simulator.sh`, `run-android-emulator.sh`, focused harness tests and run-owned evidence outside temporary storage.
+
+- [x] Attempt the unchanged source baseline in a clean run-owned environment. It stopped before native build on a verified Expo patch defect; this is a FAILED baseline receipt, not an emulator pass.
+- [ ] If Android account flow fails, capture before/after sign-out hierarchy, runtime/route and process generation before teardown. Do not insert retries/relaunches as a substitute.
+- [ ] If Gradle disappears, retain daemon/crash log and stage timing; isolate Gradle home and cap worker concurrency before another bounded attempt.
+- [x] Isolate SwiftPM package cache/clones and bound resolve/build commands. Fix deadline cleanup of TERM-resistant descendants and test it; candidate native execution is still pending.
+- [ ] Run phones serially; run tablets only after their respective phone passes.
+- [x] Retain the baseline FAILED receipt, source inventory, cleanup and checksums in durable owner-only storage.
+- [x] Rebuild the Expo screen-capture patch with context; prove clean npm ci reproduces all 38 reviewed installed file hashes.
+- [x] Overwrite disposable credentials with a fixed clipboard sentinel immediately after every Maestro paste; retain keyboard and viewport behavior.
+
+Canonical commands (only after inspecting fixture isolation and mutation scope):
+
+```sh
+scripts/mobile-e2e/run-local.sh --android-emulator --device-profile phone
+scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone
+```
+
+## Task 5: Distribution and review packet
+
+**Files:** `docs/mobile-v2/release/2026-09-05-store-readiness.md`, privacy/data-flow draft and final work report.
+
+- [x] Update disclosures for uploaded photos, signatures and PDF/files; retain encryption/export-compliance review as an owner gate.
+- [x] Record public privacy URL availability and missing mobile/deletion explanations without modifying production.
+- [x] Provide App Store reviewer flow, account/facility setup requirements, permission purposes and truthful offline limitations.
+- [x] Specify official HTTPS APK distribution with versionCode, SHA-256 and signing certificate; require signing-key continuity for later Play migration.
+- [ ] Verify final signed native manifests, 16 KB page alignment, physical permissions/biometrics/airplane mode/accessibility and APNs/FCM delivery.
+- [ ] Bind final commit/tree/source hash to all native and signed artifacts, then request exact publication approval.
+
+## Evidence and decisions
+
+- Source baseline report: `/Users/kaantufan/Desktop/neryth/05-09DURUMRAPOR.md`.
+- The three report-linked `/private/tmp` receipts no longer exist on this host. Historical report results cannot be represented as newly verified artifact evidence.
+- GitHub no longer advertises the old Mobile V2 branch and rejected the exact SHA fetch. Source recovery must be evidenced independently.
+- Existing production privacy page is reachable; mobile-specific disclosure and account deletion content need owner review.
+- Apple developer membership is awaiting approval per user. It blocks signing/submission but not local preparation.
+- Visual reference: https://dribbble.com/shots/26378456-Field-Service-Mobile-App-UI-UX-Design
+- Accessibility reference: https://developer.apple.com/design/human-interface-guidelines/accessibility
+- Field workflow reference: https://learn.microsoft.com/en-us/dynamics365/field-service/mobile/get-work-done-mobile-app
+
+## Newly verified release blockers
+
+- A fresh baseline npm install applied the old zero-context Expo patch to the wrong Kotlin blocks. The contextual patch fix now reproduces the original reviewed output exactly; native compilation still needs a new candidate run.
+- The bounded process helper could return while a TERM-resistant grandchild remained alive. The helper now freezes and inventories the owned process tree, then uses direct KILL on timeout/cancellation so TERM handlers cannot create uncaptured shutdown children. The parent native harness retains responsibility for fixture and artifact cleanup. Graceful child shutdown on deadline is intentionally unavailable.
+- Mobile account deletion initiation exists, but the inspected backend/job/worker paths do not demonstrate a completion executor or external fulfillment process. Retention, fulfillment ownership, completed synthetic evidence and accurate copy remain release blockers.

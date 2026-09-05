@@ -1,0 +1,46 @@
+# Mobile V2 distribution commissioning status — 2026-09-05
+
+**Status: NO-GO.** This document records source-level commissioning and external gates. It is not evidence of a native build, signed artifact, physical-device pass, store acceptance, or publication readiness.
+
+## Source-level commissioning
+
+- `production` remains the Google Play AAB profile and now explicitly uses the EAS `production` environment with `developmentClient: false`.
+- `production-apk` inherits `production`, explicitly uses the production environment, disables the development client, selects internal distribution, and overrides Android output to APK.
+- Dynamic Expo configuration preserves the static `app.json` contract. It injects only a validated EAS project UUID and a supplied Android `google-services.json` path.
+- The production profiles fail before native build work when the API or privacy URL is unsafe, a development/E2E control is enabled, the platform or EAS project UUID is invalid, or Android Firebase registration is absent/malformed/package-mismatched.
+- Local development and the deliberate local production E2E-boundary export remain provider-free because commissioning is selected by the actual EAS production profile, not by `NODE_ENV`.
+
+Expo documents that an AAB is the normal Play-oriented output while an installable device artifact requires APK configuration; `android.buildType: apk` is one supported mechanism: <https://docs.expo.dev/build-reference/apk/>. Expo also requires `google-services.json` to register the Android app with FCM and configures it through `expo.android.googleServicesFile`: <https://docs.expo.dev/push-notifications/fcm-credentials/>.
+
+## External owner and provider gates
+
+| Gate | Current evidence | Required evidence before status can change |
+|---|---|---|
+| EAS project | No real project provisioned or queried in this task | Owner-approved project, protected production environment variables, project-ID readback |
+| Android Firebase/FCM | Structural validator only; no real provider file used | Correct `com.neryth.cmms` client file, FCM V1 service credential, signed-device token and delivery receipts |
+| Android signing | No key created, imported, or used | Owner-approved signing plan, continuity decision, signed AAB/APK certificate fingerprints and verification |
+| Google Play | No console mutation or upload | Listing/disclosure review, Play App Signing decision, internal-track install and review results |
+| Apple signing/APNs | Developer membership and signing remain external | Approved membership, identifiers/profiles, APNs credential, signed IPA/TestFlight and physical-device delivery receipts |
+| Native/device quality | Source and contract checks are not native evidence | Android phone before tablet; iPhone before iPad; physical permissions, biometrics, airplane-mode, accessibility and notification tests |
+| Artifact identity | No release artifact exists | Exact commit/tree/source hash, version/build numbers, SHA-256, signing certificate and retained build receipt |
+
+Android requires installable APKs to be signed, and Play distribution of AABs uses an upload key plus Play App Signing. Signing continuity affects future updates, so key selection remains an owner gate: <https://developer.android.com/studio/publish/app-signing>. Apple currently requires App Store Connect uploads to use Xcode 26 or later with the iOS 26 SDK; this must be checked again against the final builder at submission time: <https://developer.apple.com/news/upcoming-requirements/>.
+
+## Privacy and store disclosure gaps
+
+The public English privacy notice was reachable at <https://neryth.com/en/privacy/> on 2026-09-05. It describes customer-submitted document and photo content, retention/deletion at a general level, and user request channels. Before submission, owner/legal review must make the mobile behavior explicit, including:
+
+- uploaded maintenance photos, signatures, PDFs and other selected files/documents;
+- encrypted local/offline storage, queued uploads, retention after server acceptance, backup behavior and deletion boundaries;
+- camera, notification and biometric permission purposes, including which data stays on-device and which is uploaded;
+- account deletion initiation, verification, pending/restricted states, organisation-admin boundaries and backup rotation limits;
+- FCM/APNs and other mobile-specific processors/data flows;
+- Apple privacy labels, Google Play Data safety answers, export-compliance/encryption answers and reviewer notes aligned with the final signed binaries.
+
+The repository already declares photos/videos and other user content in the iOS privacy manifest, but manifest declarations alone do not prove complete store disclosures. The app includes PDF/file upload behavior, so Google Play disclosures must include Files and docs handling where the final flow permits selection or upload.
+
+## Release-candidate acceptance packet
+
+Before requesting publication approval, retain one packet that binds the exact commit and tree to the final native outputs. It must include resolved Expo/EAS config with secrets redacted, native manifests/entitlements, package and bundle identifiers, versions/build numbers, artifact SHA-256 values, signing certificate fingerprints, 16 KB Android page-alignment evidence, provider-delivery receipts, physical-device matrices and store validation results. APK distribution outside Play must use an owner-controlled HTTPS location and publish the matching versionCode, SHA-256 and signing certificate fingerprint.
+
+No production build, provider provisioning, signing operation, store upload, or live-user mutation was performed for this commissioning change.

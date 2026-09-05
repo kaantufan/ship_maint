@@ -201,6 +201,14 @@ test('native credential flows use the Maestro clipboard path for stable Android 
   ];
   for (const [file, values] of credentialFlows) {
     const source = read(`mobile/e2e/maestro/${file}`);
+    const lines = source.split('\n');
+    const credentialLoads = lines.filter((line) => /^- setClipboard: "\$\{MAESTRO_E2E_/.test(line));
+    assert.equal(credentialLoads.length, values.length, `${file} must retain every expected credential input`);
+    for (const [index, line] of lines.entries()) {
+      if (line !== '- pasteText') continue;
+      assert.equal(lines[index + 1], '- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"',
+        `${file} must overwrite the disposable credential immediately after every paste`);
+    }
     for (const value of values) {
       assert.match(source, new RegExp(`setClipboard: "\\$\\{${value}\\}"`), `${file} must clipboard-load ${value}`);
       const clipboardIndex = source.indexOf(`setClipboard: "\${${value}}"`);

@@ -32,11 +32,11 @@
       },
       {
         "relativePath": "mobile/package.json",
-        "sha256": "6bade547a7b659c88188a3c1167664788d442641a228e47a71d400cff8755b2a"
+        "sha256": "ebf99af18dfba382d8e4792cdb8dc97139d21d32d30fff0f8a48175c53831d1e"
       },
       {
         "relativePath": "mobile/package-lock.json",
-      "sha256": "e18395d04c6322a0eaf73e70b2775f0657f48393a24db858288074a88e5b9946"
+        "sha256": "e18395d04c6322a0eaf73e70b2775f0657f48393a24db858288074a88e5b9946"
       },
       {
         "relativePath": "mobile/plugins/withNerythAndroidNetworkSecurity.cjs",
@@ -49,6 +49,18 @@
       {
         "relativePath": "mobile/plugins/withNerythVaultBackupExclusion.cjs",
         "sha256": "b564fc8cbc8d32d5573bcc2c8f2805b604d6174c880067be80029c18614e37e3"
+      },
+      {
+        "relativePath": "mobile/app.config.js",
+        "sha256": "56a184be80fd32acccb0ff21db1f21e38f5ef643cc8ce81c698b06f13e25799e"
+      },
+      {
+        "relativePath": "mobile/scripts/verify-release-config.cjs",
+        "sha256": "0a09c13009011cc47e7a8fe844ed13279434f2fd33037a31c65854ee93eeb320"
+      },
+      {
+        "relativePath": "mobile/eas.json",
+        "sha256": "4cc50b19535392908e42d5727b599dfbe9cf83f9ccda42a0b43ff3c6e10afe97"
       }
     ],
     "transformations": [

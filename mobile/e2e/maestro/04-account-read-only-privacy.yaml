@@ -18,11 +18,13 @@ name: P1 account read-only privacy recovery
     id: sign-in-workspace
 - setClipboard: "${MAESTRO_E2E_READ_ONLY_WORKSPACE}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - tapOn:
     id: sign-in-identifier
 - setClipboard: "${MAESTRO_E2E_READ_ONLY_IDENTIFIER}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -33,6 +35,7 @@ name: P1 account read-only privacy recovery
     id: sign-in-password
 - setClipboard: "${MAESTRO_E2E_PASSWORD}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -76,11 +79,13 @@ name: P1 account read-only privacy recovery
     id: sign-in-workspace
 - setClipboard: "${MAESTRO_E2E_PRIVACY_WORKSPACE}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - tapOn:
     id: sign-in-identifier
 - setClipboard: "${MAESTRO_E2E_PRIVACY_IDENTIFIER}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -91,6 +96,7 @@ name: P1 account read-only privacy recovery
     id: sign-in-password
 - setClipboard: "${MAESTRO_E2E_PASSWORD}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - scrollUntilVisible:
     element:

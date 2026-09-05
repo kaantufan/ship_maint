@@ -17,11 +17,13 @@ name: P1 multipart checkpoint before relaunch
     id: sign-in-workspace
 - setClipboard: "${MAESTRO_E2E_WORKSPACE}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - tapOn:
     id: sign-in-identifier
 - setClipboard: "${MAESTRO_E2E_CONFLICT_IDENTIFIER}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -32,6 +34,7 @@ name: P1 multipart checkpoint before relaunch
     id: sign-in-password
 - setClipboard: "${MAESTRO_E2E_PASSWORD}"
 - pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - hideKeyboard
 - scrollUntilVisible:
     element:

@@ -88,9 +88,19 @@ test('disables OTA and carries no project IDs, credentials, or placeholder value
 
   const serialized = JSON.stringify({ app, eas }).toLowerCase();
   assert.doesNotMatch(serialized, /projectid|serviceaccountkeypath|ascapikey|your-|placeholder/);
-  assert.deepEqual(Object.keys(eas.build).sort(), ['development', 'preview', 'production']);
+  assert.deepEqual(Object.keys(eas.build).sort(), [
+    'development', 'preview', 'production', 'production-apk',
+  ]);
   assert.equal(eas.build.development.developmentClient, true);
+  assert.equal(eas.build.production.environment, 'production');
+  assert.equal(eas.build.production.developmentClient, false);
   assert.equal(eas.build.production.distribution, 'store');
+  assert.equal(eas.build.production.android.buildType, 'app-bundle');
+  assert.equal(eas.build['production-apk'].extends, 'production');
+  assert.equal(eas.build['production-apk'].environment, 'production');
+  assert.equal(eas.build['production-apk'].developmentClient, false);
+  assert.equal(eas.build['production-apk'].distribution, 'internal');
+  assert.equal(eas.build['production-apk'].android.buildType, 'apk');
   assert.equal(eas.submit, undefined);
 });
 

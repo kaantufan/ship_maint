@@ -292,14 +292,19 @@ phase_failpoint() {
 }
 
 run_android_logged_step() {
-  local label="$1" log="$2"
+  local label="$1" log="$2" timeout_seconds=600 status
   shift 2
-  if "$@" >"$log" 2>&1; then
+  case "$label" in
+    'Debug Gradle build'|'Release Gradle build') timeout_seconds=2400 ;;
+  esac
+  if run_bounded_process "$timeout_seconds" "$@" >"$log" 2>&1; then
     return 0
+  else
+    status="$?"
   fi
-  printf 'Android %s failed; bounded log tail follows\n' "$label" >&2
+  printf 'Android %s failed (exit %s); bounded log tail follows\n' "$label" "$status" >&2
   tail -c 4194304 "$log" >&2 || true
-  mobile_e2e_die "Android $label failed"
+  return "$status"
 }
 
 ca_fingerprint="$(openssl x509 -in "$NERYTH_MOBILE_E2E_CA_CERT_FILE" -noout -fingerprint -sha256 \

@@ -6,6 +6,22 @@ repository_root="$(cd "$script_dir/../.." && pwd -P)"
 # shellcheck source=lib.sh
 source "$script_dir/lib.sh"
 
+bounded_command_runner="$repository_root/scripts/lib/run-bounded-command.sh"
+[[ -f "$bounded_command_runner" && ! -L "$bounded_command_runner" ]] \
+  || mobile_e2e_die 'iOS E2E requires the repository bounded command runner'
+
+run_ios_logged_step() {
+  local label="$1" timeout_seconds="$2" log="$3" status
+  shift 3
+  if /bin/bash "$bounded_command_runner" "$timeout_seconds" "$@" >"$log" 2>&1; then
+    return 0
+  else
+    status="$?"
+  fi
+  printf 'iOS %s failed (exit %s); run-owned log retained\n' "$label" "$status" >&2
+  return "$status"
+}
+
 required_env=(
   NERYTH_MOBILE_E2E_RUN_ROOT NERYTH_MOBILE_E2E_RUN_NONCE
   NERYTH_MOBILE_E2E_SOURCE_COMMIT NERYTH_MOBILE_E2E_MANIFEST
@@ -78,9 +94,10 @@ cd "$repository_root/mobile"
 printf '{"schemaVersion":1,"runNonce":"%s","relativePath":"mobile/ios"}\n' \
   "$NERYTH_MOBILE_E2E_RUN_NONCE" >"$native_dir/generated-ios.json"
 chmod 600 "$native_dir/generated-ios.json"
-EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform ios --no-install >"$native_dir/prebuild.log" 2>&1
+EXPO_NO_GIT_STATUS=1 run_ios_logged_step 'CNG prebuild' 600 "$native_dir/prebuild.log" \
+  npx expo prebuild --clean --platform ios --no-install
 cd ios
-pod install >"$native_dir/pods.log" 2>&1
+run_ios_logged_step 'CocoaPods install' 1200 "$native_dir/pods.log" pod install
 
 export EXPO_PUBLIC_NERYTH_API_ORIGIN="https://127.0.0.1:$NERYTH_MOBILE_E2E_GATEWAY_PORT/"
 export EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN="$NERYTH_MOBILE_E2E_UPLOAD_ORIGIN"
@@ -89,14 +106,23 @@ export EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK='NERYTH_DISPOSABLE_SIMULATOR_UNLO
 export FORCE_BUNDLING=1
 export RCT_NO_LAUNCH_PACKAGER=1
 
-xcodebuild -workspace NerythCMMS.xcworkspace -scheme NerythCMMS \
-  -configuration Debug -sdk iphonesimulator -destination "id=$simulator_udid" \
-  -derivedDataPath "$native_dir/DerivedData" CODE_SIGNING_ALLOWED=NO \
-  -showBuildSettings >"$native_dir/xcode-build-settings.log"
-if ! xcodebuild -workspace NerythCMMS.xcworkspace -scheme NerythCMMS \
-  -configuration Debug -sdk iphonesimulator -destination "id=$simulator_udid" \
-  -derivedDataPath "$native_dir/DerivedData" CODE_SIGNING_ALLOWED=NO \
-  build >"$native_dir/xcodebuild.log" 2>&1; then
+# Keep package readers outside shared caches and bind every Xcode invocation
+# to the same run-owned paths. Resolve separately to identify SwiftPM stalls.
+mkdir -m 700 "$native_dir/SourcePackages" "$native_dir/PackageCache"
+xcode_arguments=(
+  -workspace NerythCMMS.xcworkspace -scheme NerythCMMS
+  -configuration Debug -sdk iphonesimulator -destination "id=$simulator_udid"
+  -derivedDataPath "$native_dir/DerivedData"
+  -clonedSourcePackagesDirPath "$native_dir/SourcePackages"
+  -packageCachePath "$native_dir/PackageCache"
+  -disablePackageRepositoryCache CODE_SIGNING_ALLOWED=NO
+)
+run_ios_logged_step 'SwiftPM resolution' 600 "$native_dir/xcode-package-resolution.log" \
+  xcodebuild "${xcode_arguments[@]}" -resolvePackageDependencies
+run_ios_logged_step 'Xcode build settings' 180 "$native_dir/xcode-build-settings.log" \
+  xcodebuild "${xcode_arguments[@]}" -showBuildSettings
+if ! run_ios_logged_step 'Debug Simulator build' 2400 "$native_dir/xcodebuild.log" \
+  xcodebuild "${xcode_arguments[@]}" build; then
   tail -c 4194304 "$native_dir/xcodebuild.log" >"$native_dir/xcodebuild-tail.log"
   mobile_e2e_die 'Debug Simulator xcodebuild failed; bounded redacted tail retained'
 fi
