@@ -9,6 +9,8 @@ import test from 'node:test';
 const directory = path.dirname(new URL(import.meta.url).pathname);
 const repository = path.resolve(directory, '../..');
 const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf8');
+const iosLinkPrompt = String.raw`(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)`;
+const iosLinkConfirmation = '- runFlow:\n    when:\n      platform: iOS\n      visible:\n        text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n    commands:\n      - tapOn:\n          text: \'^(Aç|Open)$\'\n          enabled: true\n          below:\n            text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n      - assertNotVisible:\n          text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n';
 
 test('native runner keeps secrets out of argv and binds the persistent fault stages', () => {
   const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
@@ -28,12 +30,12 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
   assert.match(flows, /state=online/);
   assert.match(flows, /receipt-applied-work/);
   assert.match(
-    offlineFlow,
+    offlineFlow.replaceAll(iosLinkConfirmation, ''),
     /state=offline[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- assertVisible:[\s\S]*?id: offline-cached-work-label/,
     'the offline control link must return from Expo Router and reopen the background-locked vault before checking runtime state',
   );
   assert.match(
-    read('mobile/e2e/maestro/03-reconnect-applied.yaml'),
+    read('mobile/e2e/maestro/03-reconnect-applied.yaml').replaceAll(iosLinkConfirmation, ''),
     /state=online[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- extendedWaitUntil:[\s\S]*?id: receipt-applied-work/,
     'the online control link must return from Expo Router and reopen the background-locked vault before checking the applied receipt',
   );
@@ -1124,4 +1126,43 @@ test('multi-work selection retains isolation assertions and opens details withou
   const flow = read('mobile/e2e/maestro/05-multi-work-facility.yaml');
   assert.match(flow, /- tapOn:\n {4}id: assigned-work-item-\$\{MAESTRO_E2E_MULTI_WORK_ORDER_2_ID\}\n- extendedWaitUntil:\n {4}visible:\n {6}id: work-detail\n {4}timeout: 20000\n- assertNotVisible:\n {4}id: work-runner/);
   assert.doesNotMatch(flow, /- tapOn:\n {4}id: start-work/);
+});
+
+
+test('iOS links confirm only the named application prompt before continuing strict recovery', () => {
+  const expected = new Map([
+    ['01-offline-submit.yaml', 1], ['03-reconnect-applied.yaml', 1],
+    ['06a-multipart-checkpoint.yaml', 1], ['06b-relaunch-conflict.yaml', 2],
+    ['08-device-deep-link-push.yaml', 1],
+  ]);
+  let total = 0;
+  for (const file of fs.readdirSync(path.join(repository, 'mobile/e2e/maestro')).filter((name) => name.endsWith('.yaml'))) {
+    const flow = read(`mobile/e2e/maestro/${file}`);
+    const links = [...flow.matchAll(/^- openLink:\n    link: [^\n]+\n/gm)];
+    assert.equal(links.length, expected.get(file) ?? 0, `${file} link inventory must remain explicit`);
+    for (const link of links) {
+      const end = link.index + link[0].length;
+      assert.equal(flow.slice(end, end + iosLinkConfirmation.length), iosLinkConfirmation,
+        `${file} must accept only its own iOS prompt and verify dismissal before the next action`);
+      const following = flow.slice(end + iosLinkConfirmation.length);
+      if (link[0].includes('e2e/transport')) {
+        assert.ok(following.startsWith('- back\n'), 'existing Android back action must remain');
+        assert.match(following, /- extendedWaitUntil:\n    visible:\n      id: secure-unlock-action\n    timeout: 60000/,
+          'system prompt handling must not replace the runtime unlock assertion');
+      } else {
+        assert.ok(following.startsWith('- extendedWaitUntil:\n    visible:\n      id: work-detail-card\n    timeout: 60000\n'),
+          'work deep links still require the authorized detail view');
+      }
+      total += 1;
+    }
+  }
+  assert.equal(total, 6);
+  const delivery = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
+  assert.ok(delivery.includes('- runFlow:\n    when:\n      platform: Android\n    commands:\n      - openLink:\n          link: ${MAESTRO_E2E_ANDROID_PUSH_LINK}\n      - extendedWaitUntil:\n          visible:\n            id: work-detail-card\n          timeout: 60000\n'));
+  const titleRegex = new RegExp(`^${iosLinkPrompt}$`, 'u');
+  assert.ok(titleRegex.test('“Neryth CMMS” ile Açılsın\u00a0mı?'));
+  assert.ok(titleRegex.test('Open in "Neryth CMMS"'));
+  assert.ok(titleRegex.test('Open in “Neryth CMMS”?'));
+  assert.ok(!titleRegex.test('“Another App” ile Açılsın mı?'));
+  assert.ok(!titleRegex.test('Neryth CMMS'));
 });

@@ -15,6 +15,19 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 60000
 - openLink:
     link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - back
 - launchApp:
     clearState: false
@@ -43,6 +56,19 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 60000
 - openLink:
     link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - back
 - extendedWaitUntil:
     visible:

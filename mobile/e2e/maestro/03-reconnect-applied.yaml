@@ -3,6 +3,19 @@ name: P0 reconnect to immutable applied receipt
 ---
 - openLink:
     link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - back
 - extendedWaitUntil:
     visible:
