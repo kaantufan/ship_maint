@@ -60,3 +60,5 @@ The 3b0582a Android attempt stopped before Gradle because an earlier release-con
 Detailed run receipts and supplemental inspections are linked in the owner-local `2026-09-05-mobile-redesign-progress.md` report outside the source checkout. None of the historical FAILED receipts is reclassified by a later fix.
 
 No production distribution signing, provider provisioning, store upload, or live-user mutation was performed. Native test builds used disposable fixtures and standard development signing where applicable.
+
+The 23c3fa7 integrated setup verified native AutoFill ON → OFF → reopened OFF, but stopped before CNG on screenshot permissions. CoreSimulator independently reproduced mode 0644 despite the caller umask. The helper now normalizes only its owned, non-symlink, single-link regular screenshot through a no-follow descriptor before retaining the existing strict private-file checks. Focused tests cover the observed mode, invalid/oversized bytes and symbolic/hard links. No full phone flow passed in that failed run.

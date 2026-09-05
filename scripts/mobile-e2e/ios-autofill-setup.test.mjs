@@ -119,7 +119,17 @@ function fixture(t, initial = true, failure = '') {
     if (command === 'xcrun' && args.includes('screenshot')) {
       const png = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(png);
       png.writeUInt32BE(1206, 16); png.writeUInt32BE(2622, 20);
-      fs.writeFileSync(resolve(args.at(-1)), png, { mode: 0o600 });
+      const data = failure === 'invalid-png' ? Buffer.from('not a PNG')
+        : failure === 'oversized-png' ? Buffer.alloc(8 * 1024 * 1024 + 1) : png;
+      if (failure === 'symlink-png' || failure === 'hardlink-png') {
+        const target = path.join(root, 'unrelated.png');
+        fs.writeFileSync(target, data, { mode: 0o644 }); fs.chmodSync(target, 0o644);
+        if (failure === 'symlink-png') fs.symlinkSync(target, resolve(args.at(-1)));
+        else fs.linkSync(target, resolve(args.at(-1)));
+        return Buffer.from('OK\n');
+      }
+      fs.writeFileSync(resolve(args.at(-1)), data, { mode: 0o644 });
+      fs.chmodSync(resolve(args.at(-1)), 0o644); // CoreSimulator ignores the caller's umask.
     }
     return Buffer.from('OK\n');
   };
@@ -220,5 +230,31 @@ test('setup flow uses only observed ids and selector-relative knob coordinates',
   assert.match(read('reopen.yaml'), /id: BackButton[\s\S]*id: AUTOFILL/);
   for (const name of ['open.yaml', 'disable.yaml', 'reopen.yaml']) {
     assert.doesNotMatch(read(name), /clearState|clearKeychain|setPermissions|optional|\$\{/);
+  }
+});
+
+
+test('simctl screenshot permissions are normalized inside the owned private directory', (t) => {
+  const value = fixture(t); value.execute();
+  const screenshot = path.join(value.root, 'native/autofill-setup/after-reopen.png');
+  assert.equal(fs.statSync(screenshot).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(screenshot).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+});
+
+test('invalid or oversized screenshot output cannot emit VERIFIED', (t) => {
+  for (const failure of ['invalid-png', 'oversized-png']) {
+    const value = fixture(t, true, failure);
+    assert.throws(value.execute, /IOS_AUTOFILL_SETUP_REJECTED:screenshot/);
+    assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
+  }
+});
+
+
+test('screenshot permission repair never follows symbolic or shared hard links', (t) => {
+  for (const failure of ['symlink-png', 'hardlink-png']) {
+    const value = fixture(t, true, failure);
+    assert.throws(value.execute, /IOS_AUTOFILL_SETUP_REJECTED:screenshot/);
+    assert.equal(fs.statSync(path.join(value.root, 'unrelated.png')).mode & 0o777, 0o644);
+    assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
   }
 });

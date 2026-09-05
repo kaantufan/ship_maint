@@ -155,7 +155,16 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     stage = 'screenshot';
     const screenshot = path.join(output, 'after-reopen.png');
     execute('xcrun', ['simctl', 'io', identity.udid, 'screenshot', screenshot], 15);
-    // simctl creates the screenshot with the runner's private umask.
+    // CoreSimulator writes mode 0644 even under umask 077. The new parent is
+    // private; normalize only this owned regular file through a no-follow fd.
+    const descriptor = io.openSync(screenshot, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const stat = io.fstatSync(descriptor);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size <= 0 || stat.size > 8 * 1024 * 1024
+          || (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+          || io.realpathSync(screenshot) !== screenshot) fail();
+      io.fchmodSync(descriptor, 0o600);
+    } finally { io.closeSync(descriptor); }
     privatePath(io, screenshot, false, 8 * 1024 * 1024);
     const png = io.readFileSync(screenshot);
     if (png.length < 24 || png.subarray(0, 16).toString('hex') !== '89504e470d0a1a0a0000000d49484452'
