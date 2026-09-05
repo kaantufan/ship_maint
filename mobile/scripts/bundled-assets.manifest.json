@@ -7,6 +7,11 @@
       "usage": "app-config"
     },
     {
+      "path": "assets/brand-mark.png",
+      "sha256": "00d39b4d46be30f0476de252646bada7ca8bcf9fe123f166d7d469dd23b247a7",
+      "usage": "static-import"
+    },
+    {
       "path": "assets/icon.png",
       "sha256": "00d39b4d46be30f0476de252646bada7ca8bcf9fe123f166d7d469dd23b247a7",
       "usage": "app-config"

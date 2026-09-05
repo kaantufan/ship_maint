@@ -34,6 +34,7 @@ export default function MyWorkRoute() {
           : snapshot.draft?.status === 'CONFLICT' || snapshot.draft?.status === 'REJECTED' || snapshot.draft?.status === 'QUARANTINED'
             ? 'needsAction' : snapshot.draft ? 'pending' : null,
       }}
+      showHeading={developmentPreview || !snapshot.selectedWorkLocalId}
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
     >

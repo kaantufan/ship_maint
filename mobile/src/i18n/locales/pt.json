@@ -49,7 +49,10 @@
     "neverSynced": "Nunca sincronizado",
     "noActiveRecord": "Nenhum registro ativo",
     "saveState": "Estado do registro",
-    "heading": "Contexto operacional"
+    "heading": "Contexto operacional",
+    "showDetails": "Detalhes da conta e sincronização",
+    "hideDetails": "Ocultar detalhes",
+    "details": "Detalhes"
   },
   "facilitySelection": {
     "title": "Selecionar instalação",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "Meu trabalho",
-    "myWorkSubtitle": "Trabalho atribuído pronto para o campo",
+    "myWorkSubtitle": "Escolha um trabalho e siga as etapas.",
     "workTitle": "Trabalho",
     "workSubtitle": "Visão do trabalho no escopo da instalação",
     "assetsTitle": "Ativos",
@@ -179,7 +182,7 @@
     }
   },
   "assignedWorkList": {
-    "title": "Trabalho atribuído",
+    "title": "Trabalhos atribuídos",
     "loading": "A carregar trabalho atribuído…",
     "empty": "Não há trabalho atribuído a esta instalação.",
     "stale": "Não foi possível atualizar o trabalho atribuído. Volte a ligar antes de confiar nesta lista.",
@@ -188,7 +191,9 @@
     "selected": "Selecionado",
     "openHint": "Seleciona este trabalho exato sem o iniciar",
     "selectionError": "Não foi possível selecionar este trabalho. Atualize a lista e tente novamente.",
-    "itemLabel": "{{title}}, {{asset}}"
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Outros trabalhos",
+    "backToList": "Mostrar trabalhos atribuídos"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "Usar assinatura",
       "clearSignature": "Limpar assinatura",
       "signatureFailed": "Não foi possível proteger a assinatura. Tente novamente.",
-      "kind": { "PHOTO": "Foto", "FILE": "Documento PDF", "SIGNATURE": "Assinatura" }
+      "kind": {
+        "PHOTO": "Foto",
+        "FILE": "Documento PDF",
+        "SIGNATURE": "Assinatura"
+      }
     },
     "denied": {
       "VIEWER": "O acesso de visualizador é somente leitura. Nenhuma alteração foi criada.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "Central de sincronização",
-      "filters": { "ALL": "Tudo", "RETRYABLE": "Nova tentativa", "CONFLICT": "Conflito", "REJECTED": "Rejeitado", "QUARANTINED": "Em quarentena", "RECOVERED": "Recuperado" },
+      "filters": {
+        "ALL": "Tudo",
+        "RETRYABLE": "Nova tentativa",
+        "CONFLICT": "Conflito",
+        "REJECTED": "Rejeitado",
+        "QUARANTINED": "Em quarentena",
+        "RECOVERED": "Recuperado"
+      },
       "retryAt": "Tentar novamente após {{time}}",
       "receiptAt": "Registrado em {{time}}",
-      "outcomes": { "REQUEUED": "Reenfileirado", "DEFERRED": "Adiado", "CORRECTION_REQUIRED": "Correção pronta para editar", "OMITTED": "Omitido" }
+      "outcomes": {
+        "REQUEUED": "Reenfileirado",
+        "DEFERRED": "Adiado",
+        "CORRECTION_REQUIRED": "Correção pronta para editar",
+        "OMITTED": "Omitido"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "Bomba de porão BP-04",
       "facility": "Doca seca 2",
       "identity": "Mara Chen · Técnica"
+    },
+    "guided": {
+      "title": "Próxima etapa",
+      "progress": "Etapa {{current}} de {{total}}",
+      "questionProgress": "Pergunta {{current}} de {{total}}",
+      "checks": "Verificações",
+      "details": "Detalhes do trabalho",
+      "evidence": "Evidências",
+      "review": "Revisar",
+      "continue": "Continuar",
+      "previous": "Etapa anterior",
+      "editAnswers": "Editar respostas",
+      "saveFailed": "Não foi possível salvar suas alterações. Tente novamente.",
+      "savedLocally": "As alterações são salvas neste dispositivo.",
+      "checksAnswered": "{{completed}} de {{total}} verificações respondidas",
+      "detailsIncomplete": "Preencha os campos obrigatórios com valores válidos.",
+      "evidenceRequired": "Adicione pelo menos uma evidência para continuar."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "Digite um espaço de trabalho com pelo menos 2 caracteres.",
         "identifier": "Digite um e-mail ou nome de usuário com pelo menos 2 caracteres.",
         "password": "Digite sua senha."
-      }
+      },
+      "showPassword": "Mostrar senha",
+      "hidePassword": "Ocultar senha",
+      "connectionFailed": "Não foi possível conectar. Verifique sua conexão com a internet e tente novamente."
     },
     "assignedWorkUnavailable": {
       "title": "Trabalho atribuído indisponível",

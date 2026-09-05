@@ -49,7 +49,10 @@
     "neverSynced": "Noch nie synchronisiert",
     "noActiveRecord": "Kein aktiver Datensatz",
     "saveState": "Datensatzstatus",
-    "heading": "Betriebskontext"
+    "heading": "Betriebskontext",
+    "showDetails": "Konto- und Synchronisierungsdetails",
+    "hideDetails": "Details ausblenden",
+    "details": "Details"
   },
   "facilitySelection": {
     "title": "Standort auswählen",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "Meine Arbeit",
-    "myWorkSubtitle": "Zugewiesene Arbeiten, bereit für den Einsatz",
+    "myWorkSubtitle": "Wähle einen Auftrag und folge den Schritten.",
     "workTitle": "Arbeit",
     "workSubtitle": "Standortbezogene Arbeitsübersicht",
     "assetsTitle": "Anlagen",
@@ -179,7 +182,7 @@
     }
   },
   "assignedWorkList": {
-    "title": "Zugewiesene Arbeiten",
+    "title": "Zugewiesene Aufträge",
     "loading": "Zugewiesene Arbeiten werden geladen…",
     "empty": "Dieser Anlage sind keine Arbeiten zugewiesen.",
     "stale": "Zugewiesene Arbeiten konnten nicht aktualisiert werden. Stelle die Verbindung wieder her, bevor du dich auf diese Liste verlässt.",
@@ -188,7 +191,9 @@
     "selected": "Ausgewählt",
     "openHint": "Wählt genau diese Arbeit aus, ohne sie zu starten",
     "selectionError": "Diese Arbeit konnte nicht ausgewählt werden. Aktualisiere die Liste und versuche es erneut.",
-    "itemLabel": "{{title}}, {{asset}}"
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Weitere Aufträge",
+    "backToList": "Zugewiesene Aufträge anzeigen"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "Unterschrift verwenden",
       "clearSignature": "Unterschrift löschen",
       "signatureFailed": "Die Unterschrift konnte nicht geschützt werden. Erneut versuchen.",
-      "kind": { "PHOTO": "Foto", "FILE": "PDF-Dokument", "SIGNATURE": "Unterschrift" }
+      "kind": {
+        "PHOTO": "Foto",
+        "FILE": "PDF-Dokument",
+        "SIGNATURE": "Unterschrift"
+      }
     },
     "denied": {
       "VIEWER": "Betrachter dürfen nur lesen. Keine Offline-Änderung wurde erstellt.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "Sync-Center",
-      "filters": { "ALL": "Alle", "RETRYABLE": "Wiederholen", "CONFLICT": "Konflikt", "REJECTED": "Abgelehnt", "QUARANTINED": "Quarantäne", "RECOVERED": "Wiederhergestellt" },
+      "filters": {
+        "ALL": "Alle",
+        "RETRYABLE": "Wiederholen",
+        "CONFLICT": "Konflikt",
+        "REJECTED": "Abgelehnt",
+        "QUARANTINED": "Quarantäne",
+        "RECOVERED": "Wiederhergestellt"
+      },
       "retryAt": "Wiederholen nach {{time}}",
       "receiptAt": "Erfasst {{time}}",
-      "outcomes": { "REQUEUED": "Neu eingereiht", "DEFERRED": "Zurückgestellt", "CORRECTION_REQUIRED": "Korrektur bereit zum Bearbeiten", "OMITTED": "Ausgelassen" }
+      "outcomes": {
+        "REQUEUED": "Neu eingereiht",
+        "DEFERRED": "Zurückgestellt",
+        "CORRECTION_REQUIRED": "Korrektur bereit zum Bearbeiten",
+        "OMITTED": "Ausgelassen"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "Lenzpumpe BP-04",
       "facility": "Trockendock 2",
       "identity": "Mara Chen · Technikerin"
+    },
+    "guided": {
+      "title": "Nächster Schritt",
+      "progress": "Schritt {{current}} von {{total}}",
+      "questionProgress": "Frage {{current}} von {{total}}",
+      "checks": "Prüfungen",
+      "details": "Auftragsdetails",
+      "evidence": "Nachweise",
+      "review": "Prüfen",
+      "continue": "Weiter",
+      "previous": "Vorheriger Schritt",
+      "editAnswers": "Antworten bearbeiten",
+      "saveFailed": "Deine Änderungen konnten nicht gespeichert werden. Versuche es erneut.",
+      "savedLocally": "Änderungen werden auf diesem Gerät gespeichert.",
+      "checksAnswered": "{{completed}} von {{total}} Prüfungen beantwortet",
+      "detailsIncomplete": "Fülle die Pflichtfelder mit gültigen Werten aus.",
+      "evidenceRequired": "Füge mindestens einen Nachweis hinzu, um fortzufahren."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "Geben Sie einen Arbeitsbereich mit mindestens 2 Zeichen ein.",
         "identifier": "Geben Sie eine E-Mail-Adresse oder einen Benutzernamen mit mindestens 2 Zeichen ein.",
         "password": "Geben Sie Ihr Passwort ein."
-      }
+      },
+      "showPassword": "Passwort anzeigen",
+      "hidePassword": "Passwort verbergen",
+      "connectionFailed": "Keine Verbindung. Prüfe deine Internetverbindung und versuche es erneut."
     },
     "assignedWorkUnavailable": {
       "title": "Zugewiesene Arbeit nicht verfügbar",

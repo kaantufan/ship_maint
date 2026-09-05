@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { redactEvidence } from './redact-evidence.mjs';
 import {
-  readAutoFillState, verifyAutoFillIdentity, setupIosAutoFill,
+  boundedRun, readAutoFillState, verifyAutoFillIdentity, setupIosAutoFill,
   validateAutoFillEvidence,
 } from './ios-autofill-setup.mjs';
 
@@ -76,7 +76,7 @@ test('run identity binds the exact canonical path, nonce and live owned device',
   assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, identity, duplicate), /AUTOFILL/);
 });
 
-function fixture(t, initial = true, failure = '') {
+function fixture(t, initial = true, failure = '', processResult = null) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-autofill-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
@@ -133,7 +133,13 @@ function fixture(t, initial = true, failure = '') {
     }
     return Buffer.from('OK\n');
   };
-  const execute = () => setupIosAutoFill(runRoot, nonce, { io, run,
+  const execute = () => setupIosAutoFill(runRoot, nonce, { io,
+    run: (command, args, options) => boundedRun(command, args, { ...options,
+      spawn: () => {
+        if (processResult && options.stage === 'flow-open') return processResult;
+        return { status: 0, signal: null, stdout: run(command, args, options), stderr: Buffer.from('private stream sentinel') };
+      },
+    }),
     environment: { PATH: '/usr/bin:/bin', JAVA_HOME: '/known/java17', HOME: '/preserved-user-home',
       MAESTRO_E2E_PASSWORD: 'must-not-pass' } });
   return { root, io, calls, execute };
@@ -270,4 +276,132 @@ test('screenshot permission repair never follows symbolic or shared hard links',
     assert.equal(fs.statSync(path.join(value.root, 'unrelated.png')).mode & 0o777, 0o644);
     assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
   }
+});
+
+const diagnosticKeys = ['schemaVersion', 'stage', 'status', 'signal', 'errorCode', 'elapsedMilliseconds', 'metadataValid'];
+
+test('successful commands retain only allowlisted metadata in exclusive private files', (t) => {
+  const value = fixture(t); value.execute();
+  const output = path.join(value.root, 'native/autofill-setup');
+  const names = fs.readdirSync(output).filter((name) => name.startsWith('command-'));
+  assert.equal(names.length, 9);
+  for (const name of names) {
+    const file = path.join(output, name); const raw = fs.readFileSync(file, 'utf8');
+    const diagnostic = JSON.parse(raw);
+    assert.deepEqual(Object.keys(diagnostic), diagnosticKeys);
+    assert.equal(diagnostic.schemaVersion, 1);
+    assert.equal(diagnostic.status, 0); assert.equal(diagnostic.signal, null);
+    assert.equal(diagnostic.errorCode, null); assert.equal(diagnostic.metadataValid, true);
+    assert.ok(Number.isSafeInteger(diagnostic.elapsedMilliseconds) && diagnostic.elapsedMilliseconds >= 0);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.doesNotMatch(raw, /preserved-user-home|must-not-pass|private stream sentinel|AAAAAAAA|JAVA_HOME|stdout|stderr|args|env/);
+  }
+});
+
+test('deadline, maxBuffer and spawn failures retain their codes without changing failure or leaking payloads', (t) => {
+  for (const outcome of [
+    { status: 124, signal: null },
+    { status: null, signal: 'SIGTERM', error: Object.assign(new Error('secret error message'), { code: 'ENOBUFS', path: '/secret/path' }) },
+    { status: null, signal: null, error: { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', message: 'secret error message' } },
+    { status: null, signal: null, error: { code: 'ENOENT', message: 'secret error message' } },
+  ]) {
+    const value = fixture(t, true, '', { ...outcome, stdout: Buffer.from('secret stdout'), stderr: Buffer.from('secret stderr'), env: { token: 'secret token' } });
+    assert.throws(value.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:flow-open$/);
+    const output = path.join(value.root, 'native/autofill-setup');
+    const raw = fs.readFileSync(path.join(output, 'command-flow-open.json'), 'utf8');
+    const diagnostic = JSON.parse(raw);
+    assert.equal(diagnostic.status, outcome.status); assert.equal(diagnostic.signal, outcome.signal);
+    assert.equal(diagnostic.errorCode, outcome.error?.code ?? null);
+    assert.equal(diagnostic.metadataValid, true);
+    assert.equal(fs.existsSync(path.join(output, 'before.json')), false);
+    assert.equal(fs.existsSync(path.join(output, 'result.json')), false);
+    assert.doesNotMatch(raw, /secret|message|stdout|stderr|token|path|env/);
+  }
+});
+
+test('invalid process metadata is sanitized and fails closed even alongside zero status', (t) => {
+  for (const outcome of [
+    { status: 'private status', signal: null },
+    { status: 999, signal: null },
+    { status: 0, signal: 'private signal' },
+    { status: 0, signal: null, error: { code: 'private error code' } },
+    { status: null, signal: null },
+  ]) {
+    const value = fixture(t, true, '', outcome);
+    assert.throws(value.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:flow-open$/);
+    const raw = fs.readFileSync(path.join(value.root, 'native/autofill-setup/command-flow-open.json'), 'utf8');
+    assert.equal(JSON.parse(raw).metadataValid, false);
+    assert.doesNotMatch(raw, /private/);
+  }
+});
+
+test('bounded process diagnostics handle thrown spawn errors and invalid elapsed clocks without stream retention', () => {
+  for (const [code, expected] of [['EACCES', 'EACCES'], ['private-code', 'UNKNOWN']]) {
+    let diagnostic;
+    assert.throws(() => boundedRun('not-executed', ['private-arg'], { stage: 'flow-open', env: { token: 'private-env' }, timeoutSeconds: 180,
+      onDiagnostic: (value) => { diagnostic = value; },
+      spawn: () => { throw Object.assign(new Error('private-message'), { code }); }, now: () => 10,
+    }), /IOS_AUTOFILL_SETUP_REJECTED/);
+    assert.equal(diagnostic.errorCode, expected);
+    assert.doesNotMatch(JSON.stringify(diagnostic), /private/);
+  }
+  let diagnostic;
+  assert.throws(() => boundedRun('not-executed', [], { stage: 'flow-open', env: {}, timeoutSeconds: 180,
+    onDiagnostic: (value) => { diagnostic = value; },
+    spawn: () => ({ status: 0, signal: null }), now: () => Number.NaN,
+  }), /IOS_AUTOFILL_SETUP_REJECTED/);
+  assert.equal(diagnostic.elapsedMilliseconds, null); assert.equal(diagnostic.metadataValid, false);
+});
+
+test('diagnostic write failure stops setup and never emits verified evidence', (t) => {
+  const value = fixture(t);
+  const write = value.io.writeFileSync;
+  value.io.writeFileSync = (file, ...args) => {
+    if (file.endsWith('command-flow-open.json')) throw new Error('private disk failure');
+    return write(file, ...args);
+  };
+  assert.throws(value.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:flow-open$/);
+  assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
+});
+
+test('injected runners cannot skip, forge or duplicate command diagnostics', (t) => {
+  for (const kind of ['missing', 'extra-data', 'wrong-stage', 'invalid-elapsed', 'duplicate']) {
+    const value = fixture(t);
+    assert.throws(() => setupIosAutoFill(runRoot, nonce, { io: value.io,
+      environment: { PATH: '/usr/bin:/bin', JAVA_HOME: '/known/java17', HOME: '/preserved-user-home' },
+      run: (_command, _args, options) => {
+        const diagnostic = { schemaVersion: 1, stage: options.stage, status: 0,
+          signal: null, errorCode: null, elapsedMilliseconds: 1, metadataValid: true };
+        if (kind === 'extra-data') diagnostic.stdout = 'private-sentinel';
+        if (kind === 'wrong-stage') diagnostic.stage = 'private-stage';
+        if (kind === 'invalid-elapsed') diagnostic.elapsedMilliseconds = null;
+        if (kind !== 'missing') options.onDiagnostic(diagnostic);
+        if (kind === 'duplicate') options.onDiagnostic(diagnostic);
+        return bytes(inventory());
+      },
+    }), /^Error: IOS_AUTOFILL_SETUP_REJECTED:device-inventory$/);
+    const output = path.join(value.root, 'native/autofill-setup');
+    for (const file of fs.readdirSync(output)) {
+      assert.doesNotMatch(fs.readFileSync(path.join(output, file), 'utf8'), /private-/);
+    }
+    assert.equal(fs.existsSync(path.join(output, 'result.json')), false);
+  }
+});
+
+test('bounded runner measures elapsed time and preserves the existing deadline and buffer bound', () => {
+  const clocks = [100, 180125.4]; let diagnostic;
+  const output = boundedRun('maestro', ['private-arg'], { stage: 'flow-open', env: { HOME: '/private-home' }, timeoutSeconds: 180,
+    onDiagnostic: (value) => { diagnostic = value; }, now: () => clocks.shift(),
+    spawn: (command, args, options) => {
+      assert.equal(command, '/bin/bash'); assert.equal(args[1], '180');
+      assert.equal(args[2], 'maestro'); assert.equal(args[3], 'private-arg');
+      assert.equal(options.maxBuffer, 1024 * 1024);
+      assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+      return { status: 0, signal: null, stdout: Buffer.from('output remains available to caller'), stderr: Buffer.from('private-stderr') };
+    },
+  });
+  assert.equal(diagnostic.elapsedMilliseconds, 180025);
+  assert.equal(diagnostic.metadataValid, true);
+  assert.equal(output.toString(), 'output remains available to caller');
+  assert.doesNotMatch(JSON.stringify(diagnostic), /private|output remains/);
 });

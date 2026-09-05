@@ -49,7 +49,10 @@
     "neverSynced": "Jamais synchronisé",
     "noActiveRecord": "Aucun enregistrement actif",
     "saveState": "État de l’enregistrement",
-    "heading": "Contexte opérationnel"
+    "heading": "Contexte opérationnel",
+    "showDetails": "Détails du compte et de la synchronisation",
+    "hideDetails": "Masquer les détails",
+    "details": "Détails"
   },
   "facilitySelection": {
     "title": "Sélectionner un site",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "Mon travail",
-    "myWorkSubtitle": "Travail attribué, prêt pour le terrain",
+    "myWorkSubtitle": "Choisissez une tâche et suivez les étapes.",
     "workTitle": "Travail",
     "workSubtitle": "Vue du travail limité au site",
     "assetsTitle": "Équipements",
@@ -179,7 +182,7 @@
     }
   },
   "assignedWorkList": {
-    "title": "Travaux assignés",
+    "title": "Tâches attribuées",
     "loading": "Chargement des travaux assignés…",
     "empty": "Aucun travail n’est assigné à ce site.",
     "stale": "Les travaux assignés n’ont pas pu être actualisés. Reconnectez-vous avant de vous fier à cette liste.",
@@ -188,7 +191,9 @@
     "selected": "Sélectionné",
     "openHint": "Sélectionne ce travail précis sans le démarrer",
     "selectionError": "Ce travail n’a pas pu être sélectionné. Actualisez la liste et réessayez.",
-    "itemLabel": "{{title}}, {{asset}}"
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Autres tâches",
+    "backToList": "Afficher les tâches attribuées"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "Utiliser la signature",
       "clearSignature": "Effacer la signature",
       "signatureFailed": "La signature n’a pas pu être protégée. Réessayez.",
-      "kind": { "PHOTO": "Photo", "FILE": "Document PDF", "SIGNATURE": "Signature" }
+      "kind": {
+        "PHOTO": "Photo",
+        "FILE": "Document PDF",
+        "SIGNATURE": "Signature"
+      }
     },
     "denied": {
       "VIEWER": "Le rôle lecteur est en lecture seule. Aucun changement hors ligne créé.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "Centre de synchronisation",
-      "filters": { "ALL": "Tout", "RETRYABLE": "Nouvel essai", "CONFLICT": "Conflit", "REJECTED": "Rejeté", "QUARANTINED": "En quarantaine", "RECOVERED": "Récupéré" },
+      "filters": {
+        "ALL": "Tout",
+        "RETRYABLE": "Nouvel essai",
+        "CONFLICT": "Conflit",
+        "REJECTED": "Rejeté",
+        "QUARANTINED": "En quarantaine",
+        "RECOVERED": "Récupéré"
+      },
       "retryAt": "Réessayer après {{time}}",
       "receiptAt": "Enregistré le {{time}}",
-      "outcomes": { "REQUEUED": "Remis en file", "DEFERRED": "Reporté", "CORRECTION_REQUIRED": "Correction prête à modifier", "OMITTED": "Omis" }
+      "outcomes": {
+        "REQUEUED": "Remis en file",
+        "DEFERRED": "Reporté",
+        "CORRECTION_REQUIRED": "Correction prête à modifier",
+        "OMITTED": "Omis"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "Pompe de cale BP-04",
       "facility": "Cale sèche 2",
       "identity": "Mara Chen · Technicienne"
+    },
+    "guided": {
+      "title": "Étape suivante",
+      "progress": "Étape {{current}} sur {{total}}",
+      "questionProgress": "Question {{current}} sur {{total}}",
+      "checks": "Contrôles",
+      "details": "Détails de la tâche",
+      "evidence": "Justificatifs",
+      "review": "Vérifier",
+      "continue": "Continuer",
+      "previous": "Étape précédente",
+      "editAnswers": "Modifier les réponses",
+      "saveFailed": "Vos modifications n’ont pas pu être enregistrées. Réessayez.",
+      "savedLocally": "Les modifications sont enregistrées sur cet appareil.",
+      "checksAnswered": "{{completed}} contrôles renseignés sur {{total}}",
+      "detailsIncomplete": "Renseignez les champs obligatoires avec des valeurs valides.",
+      "evidenceRequired": "Ajoutez au moins un justificatif pour continuer."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "Saisissez un espace de travail d’au moins 2 caractères.",
         "identifier": "Saisissez une adresse e-mail ou un identifiant d’au moins 2 caractères.",
         "password": "Saisissez votre mot de passe."
-      }
+      },
+      "showPassword": "Afficher le mot de passe",
+      "hidePassword": "Masquer le mot de passe",
+      "connectionFailed": "Connexion impossible. Vérifiez votre connexion internet et réessayez."
     },
     "assignedWorkUnavailable": {
       "title": "Travail assigné indisponible",

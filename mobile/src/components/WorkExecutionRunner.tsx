@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
+import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
+import { firstRequiredWorkStep, workDetailsComplete, workReadyForReview } from '@/design/workSteps';
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { formatLocalizedFileSize } from '@/presentation/localizedFormatters';
 import {
@@ -19,7 +22,7 @@ import {
 import { MAX_EVIDENCE_ITEMS, type EvidenceRecord } from '@/evidence';
 import type { CameraCapturedPicture } from 'expo-camera';
 
-export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 12;
+export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 16;
 
 type EvidenceMutationError = 'LIMIT_REACHED' | 'UPDATE_FAILED';
 
@@ -65,6 +68,9 @@ type WorkExecutionRunnerProps = {
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
   captureOverride?(): CameraCapturedPicture | null;
   writeEnabled?: boolean;
+  presentationActive?: boolean;
+  onEvidenceBusyChange?(busy: boolean): void;
+  initiallyOpened?: boolean;
   inventoryItems?: readonly {
     id: string;
     name: string;
@@ -96,15 +102,24 @@ function WorkExecutionRunnerSession({
   inventoryItems = [],
   captureOverride,
   writeEnabled = true,
+  presentationActive = true,
+  initiallyOpened = false,
+  onEvidenceBusyChange,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
+  const progressTarget = useRef<Text>(null);
   const { width, height, fontScale } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
-  const [openedByUser, setOpened] = useState(Boolean(initialDraft));
+  const [openedByUser, setOpened] = useState(Boolean(initialDraft) || initiallyOpened);
   const [localDraft, setLocalDraft] = useState<WorkExecutionDraft | null>(initialDraft);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [step, setStep] = useState(() => firstRequiredWorkStep(initialDraft));
+  const stepRef = useRef(step);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const pendingMutations = useRef(0);
   const [busy, setBusy] = useState(false);
   const [evidenceBusy, setEvidenceBusy] = useState(false);
   const [evidenceMutationError, setEvidenceMutationError] = useState<EvidenceMutationError | null>(null);
@@ -113,7 +128,7 @@ function WorkExecutionRunnerSession({
   const queueTransitionLocked = useRef(false);
   const draftRef = useRef<WorkExecutionDraft | null>(initialDraft);
   const responsive = resolveResponsiveLayout({ width, height, fontScale });
-  const useHorizontalHeader = responsive.columns > 1;
+  const useHorizontalHeader = (width >= 360 && fontScale <= 1.3) || responsive.columns > 1;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
 
   const draft = initialDraft && (!localDraft || initialDraft.updatedAt >= localDraft.updatedAt)
@@ -127,6 +142,9 @@ function WorkExecutionRunnerSession({
       draftRef.current = draft;
     }
   }, [draft]);
+  // Reset transient capture on the visibility transition; the draft session stays mounted.
+  if (!presentationActive && cameraOpen) setCameraOpen(false);
+  if (!presentationActive && signatureOpen) setSignatureOpen(false);
   const opened = openedByUser || Boolean(initialDraft);
   const evidenceItems = draft ? workDraftEvidenceItems(draft) : [];
 
@@ -147,14 +165,21 @@ function WorkExecutionRunnerSession({
     setLocalDraft(next);
     try {
       await onDraftChange(next, expected);
+      setSaveFailed(false);
     } catch (error) {
       if (draftRef.current === next) draftRef.current = previous;
       setLocalDraft((current) => current === next ? previous : current);
+      setSaveFailed(true);
       throw error;
     }
   };
   const serializeDraftMutation = <T,>(mutation: () => Promise<T>): Promise<T> => {
-    const operation = draftMutationTail.current.then(mutation, mutation);
+    pendingMutations.current += 1;
+    setSaving(true);
+    const operation = draftMutationTail.current.then(mutation, mutation).finally(() => {
+      pendingMutations.current -= 1;
+      if (pendingMutations.current === 0) setSaving(false);
+    });
     draftMutationTail.current = operation.then(() => undefined, () => undefined);
     return operation;
   };
@@ -171,12 +196,16 @@ function WorkExecutionRunnerSession({
   };
   const beginEvidenceMutation = () => {
     evidenceBusyCount.current += 1;
+    onEvidenceBusyChange?.(true);
     setEvidenceBusy(true);
     setEvidenceMutationError(null);
   };
   const endEvidenceMutation = () => {
     evidenceBusyCount.current = Math.max(0, evidenceBusyCount.current - 1);
-    if (evidenceBusyCount.current === 0) setEvidenceBusy(false);
+    if (evidenceBusyCount.current === 0) {
+      setEvidenceBusy(false);
+      onEvidenceBusyChange?.(false);
+    }
   };
   const appendProtectedEvidence = async (protect: () => Promise<EvidenceRecord | null>): Promise<void> => {
     if (queueTransitionLocked.current) return;
@@ -252,7 +281,7 @@ function WorkExecutionRunnerSession({
     try {
       await serializeDraftMutation(async () => {
         const current = draftRef.current;
-        if (!current || current.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_MUTATION_STALE');
+        if (!current || current.status !== 'LOCAL_DRAFT' || !workReadyForReview(current)) throw new Error('WORK_DRAFT_MUTATION_STALE');
         const queued = await onQueue(current);
         if (!sameDraftScope(current, queued) || queued.status !== 'PENDING_EVIDENCE') {
           throw new Error('WORK_QUEUE_TRANSITION_INVALID');
@@ -262,6 +291,7 @@ function WorkExecutionRunnerSession({
       });
     } catch (error) {
       queueTransitionLocked.current = false;
+      setSaveFailed(true);
       throw error;
     } finally {
       setBusy(false);
@@ -270,14 +300,27 @@ function WorkExecutionRunnerSession({
   const begin = async () => {
     if (!cachedWork || denied || queueTransitionLocked.current) return;
     if (draftRef.current !== null) throw new Error('WORK_DRAFT_MUTATION_STALE');
-    await commitDraftUpdate(startDraft(cachedWork, new Date().toISOString()), null);
+    await serializeDraftMutation(async () => {
+      if (draftRef.current !== null) return;
+      await commitDraftUpdate(startDraft(cachedWork, new Date().toISOString()), null);
+    });
+  };
+
+  const saveError = saveFailed ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="work-save-error">{t('workExecution.guided.saveFailed')}</Text> : null;
+  useEffect(() => { focusAccessibilityTarget(progressTarget.current); }, [step, reviewing]);
+
+  const navigateStep = (next: number) => {
+    if (queueTransitionLocked.current || pendingMutations.current > 0 || evidenceBusyCount.current > 0
+      || stepRef.current !== step) return;
+    stepRef.current = next;
+    setStep(next);
   };
 
   if (!cachedWork && !draft) {
     return (
       <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="offline-no-cache">
-        <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('states.offlineNoCache.title')}</Text>
-        <Text style={[styles.body, { color: palette.mutedText }]}>{t('states.offlineNoCache.description')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('states.offlineNoCache.title')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('states.offlineNoCache.description')}</Text>
       </View>
     );
   }
@@ -313,8 +356,9 @@ function WorkExecutionRunnerSession({
             {t('accountAccess.readOnly.workMutationPaused')}
           </Text>
         ) : (
-          <PrimaryAction label={t('workExecution.actions.start')} onPress={begin} testID="start-work" />
+          <PrimaryAction busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
         )}
+        {saveError}
       </View>
     );
   }
@@ -342,7 +386,7 @@ function WorkExecutionRunnerSession({
     return <SyncCenter state={draft.status} />;
   }
   const meter = draft.meter;
-  if (cameraOpen) {
+  if (cameraOpen && presentationActive) {
     return <EvidenceCamera
       {...(captureOverride ? { captureOverride } : {})}
       onCancel={() => setCameraOpen(false)}
@@ -355,7 +399,7 @@ function WorkExecutionRunnerSession({
       }}
     />;
   }
-  if (signatureOpen && onProtectSignature) {
+  if (signatureOpen && onProtectSignature && presentationActive) {
     return <EvidenceSignature
       onCancel={() => setSignatureOpen(false)}
       onUseSignature={async (target) => {
@@ -370,29 +414,40 @@ function WorkExecutionRunnerSession({
     const elapsedSeconds = activeElapsedSecondsAt(draft, new Date().toISOString());
     return (
       <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="completion-review">
-        <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">{t('workExecution.guided.progress', { current: draft.checklist.length + 3, total: draft.checklist.length + 3 })}</Text>
         {meter ? (
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.summary', {
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.summary', {
             completed: draft.checklist.filter((item) => item.answer !== null).length,
             meter: meter.value,
           })}</Text>
         ) : draft.checklist.length > 0 ? (
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.checklistSummary', {
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.checklistSummary', {
             completed: draft.checklist.filter((item) => item.answer !== null).length,
           })}</Text>
         ) : null}
-        <Text style={[styles.body, { color: palette.mutedText }]} testID="review-elapsed-summary">
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="review-elapsed-summary">
           {t('workExecution.review.elapsedSummary', {
             hours: Math.floor(elapsedSeconds / 3_600),
             minutes: Math.floor((elapsedSeconds % 3_600) / 60),
           })}
         </Text>
-        <Text style={[styles.body, { color: palette.mutedText }]} testID="review-evidence-summary">
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="review-evidence-summary">
           {t('workExecution.review.evidenceSummary', { count: evidenceItems.length })}
         </Text>
+        {draft.checklist.map((item, index) => <View key={item.id} style={[styles.reviewAnswer, { borderColor: palette.border }]}>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{item.description}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>{item.answer ? t(`workExecution.checklist.${item.answer}`) : ''}</Text>
+          <SecondaryAction accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
+            if (queueTransitionLocked.current || pendingMutations.current > 0) return;
+            navigateStep(index);
+            setReviewing(false);
+          }} />
+        </View>)}
+        {saveError}
         <PrimaryAction
           busy={busy}
-          disabled={evidenceBusy}
+          disabled={evidenceBusy || !workReadyForReview(draft)}
           label={t('workExecution.actions.submit')}
           onPress={() => { void queueLatestDraft().catch(() => undefined); }}
           testID="offline-submit"
@@ -402,7 +457,10 @@ function WorkExecutionRunnerSession({
           disabled={evidenceBusy}
           label={t('actions.back')}
           onPress={() => {
-            if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) setReviewing(false);
+            if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) {
+              setSaveFailed(false);
+              setReviewing(false);
+            }
           }}
           testID="review-back"
         />
@@ -410,12 +468,18 @@ function WorkExecutionRunnerSession({
     );
   }
 
+  const questionCount = draft.checklist.length;
+  const detailsStep = step === questionCount;
+  const evidenceStep = step >= questionCount + 1;
+  const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft);
+  const navigationBlocked = saving || evidenceBusy || busy || saveFailed;
+
   return (
     <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-runner">
       <View style={[styles.header, useHorizontalHeader && styles.tabletHeader]}>
         <View style={styles.grow}>
-          <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{draft.title}</Text>
-          <Text style={[styles.body, { color: palette.mutedText }]}>{draft.assetName}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.title')}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{draft.title} · {draft.assetName}</Text>
         </View>
         <SecondaryAction
           disabled={busy}
@@ -424,10 +488,24 @@ function WorkExecutionRunnerSession({
           testID="pause-resume"
         />
       </View>
-      <View accessibilityRole="list" style={styles.stack}>
-        {draft.checklist.map((item, index) => (
-          <View accessibilityRole="summary" key={item.id} style={[styles.row, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]} testID={`checklist-row-${index}`}>
-            <Text style={[styles.rowLabel, { color: palette.text }]}>{item.description}</Text>
+      <View style={styles.stages} testID="guided-stages">
+        {(['checks', 'details', 'evidence'] as const).filter((stage) => stage !== 'checks' || questionCount > 0).map((stage) => {
+          const active = stage === (evidenceStep ? 'evidence' : detailsStep ? 'details' : 'checks');
+          return <View key={stage} style={[styles.stage, { borderColor: active ? palette.action : palette.border }]}>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityState={{ selected: active }} style={[styles.label, { color: active ? palette.action : palette.mutedText }]}>{t(`workExecution.guided.${stage}`)}</Text>
+          </View>;
+        })}
+      </View>
+      <View style={styles.progressRow}>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">
+          {t('workExecution.guided.progress', { current: Math.min(step + 1, questionCount + 2), total: questionCount + 3 })}
+        </Text>
+        {step < questionCount ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.questionProgress', { current: step + 1, total: questionCount })}</Text> : null}
+      </View>
+      {step < questionCount ? <View style={styles.stack} testID="guided-checks">
+        {draft.checklist.map((item, index) => index === step ? (
+          <View key={item.id} style={[styles.row, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]} testID={`checklist-row-${index}`}>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.question, { color: palette.text }]}>{item.description}</Text>
             <View style={styles.answerGroup}>
               {(['YES', 'NO'] as const).map((answer) => (
                 <Pressable
@@ -442,7 +520,7 @@ function WorkExecutionRunnerSession({
                     updatedAt: now,
                   })).catch(() => undefined); }}
                   style={[styles.answer, {
-                    backgroundColor: item.answer === answer ? palette.action : palette.surface,
+                    backgroundColor: item.answer === answer ? palette.background : palette.surface,
                     borderColor: item.answer === answer ? palette.focus : palette.border,
                     borderWidth: item.answer === answer ? tokens.accessibility.focusIndicatorWidth : 1,
                     minHeight: tokens.size.minimumTouchTarget,
@@ -450,16 +528,20 @@ function WorkExecutionRunnerSession({
                   }]}
                   testID={`checklist-${index}-${CHECKLIST_ANSWER_PRESENTATION_IDS[answer]}`}
                 >
-                  <Text style={{ color: item.answer === answer ? palette.onAction : palette.text, fontWeight: '800' }}>{t(`workExecution.checklist.${answer}`)}</Text>
+                  <Ionicons accessible={false} importantForAccessibility="no" name={item.answer === answer ? 'checkmark-circle-outline' : 'radio-button-off'} size={24} color={item.answer === answer ? palette.action : palette.mutedText} />
+                  <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: item.answer === answer ? palette.action : palette.text, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{t(`workExecution.checklist.${answer}`)}</Text>
                 </Pressable>
               ))}
             </View>
           </View>
-        ))}
-      </View>
+        ) : null)}
+      </View> : null}
+      {detailsStep ? <View style={styles.detailStack} testID="guided-details">
+      <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.details')}</Text>
+      {!workDetailsComplete(draft) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
       {meter ? (
         <>
-          <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.meter.label')}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.meter.label')}</Text>
           <TextInput
             accessibilityLabel={t('workExecution.meter.label')}
             editable={!busy}
@@ -494,9 +576,9 @@ function WorkExecutionRunnerSession({
           borderColor: draft.captureTimeEntry ? palette.focus : palette.border,
           borderWidth: draft.captureTimeEntry ? tokens.accessibility.focusIndicatorWidth : 2,
         }]} />
-        <Text style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.time.capture')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.time.capture')}</Text>
       </Pressable>
-      <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.comment.label')}</Text>
+      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.comment.label')}</Text>
       <TextInput
         accessibilityLabel={t('workExecution.comment.label')}
         editable={!busy}
@@ -515,8 +597,8 @@ function WorkExecutionRunnerSession({
       />
       {inventoryItems.length > 0 ? (
         <View style={styles.stack} testID="inventory-consumption">
-          <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.inventory.label')}</Text>
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.inventory.description')}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.inventory.label')}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.inventory.description')}</Text>
           {inventoryItems.map((item) => {
             const selected = draft.inventoryConsumptions.find((entry) => entry.inventoryItemId === item.id);
             return (
@@ -543,7 +625,7 @@ function WorkExecutionRunnerSession({
                     borderColor: selected ? palette.focus : palette.border,
                     borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 2,
                   }]} />
-                  <Text style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.inventory.item', { name: item.name, stock: item.currentStock, unit: item.unit })}</Text>
+                  <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.inventory.item', { name: item.name, stock: item.currentStock, unit: item.unit })}</Text>
                 </Pressable>
                 {selected ? (
                   <TextInput
@@ -569,7 +651,9 @@ function WorkExecutionRunnerSession({
           })}
         </View>
       ) : null}
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
+      </View> : null}
+      {evidenceStep ? <View style={styles.detailStack} testID="guided-evidence">
+      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
       <SecondaryAction
         busy={evidenceBusy}
@@ -634,15 +718,31 @@ function WorkExecutionRunnerSession({
             : 'workExecution.evidence.updateFailed')}
         </Text>
       ) : null}
+      {evidenceItems.length === 0 ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.evidenceRequired')}</Text> : null}
       {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
       <PrimaryAction
-        disabled={evidenceBusy || busy || !draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || evidenceItems.length < 1 || Boolean(draft.pausedAt)}
+        disabled={navigationBlocked || !workReadyForReview(draft)}
         label={t('workExecution.actions.review')}
         onPress={() => {
-          if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) setReviewing(true);
+          const current = draftRef.current;
+          if (!queueTransitionLocked.current && evidenceBusyCount.current === 0 && pendingMutations.current === 0
+            && !saveFailed && current && workReadyForReview(current)) setReviewing(true);
         }}
         testID="review-completion"
       />
+      </View> : <PrimaryAction
+        disabled={navigationBlocked || !stepComplete}
+        label={t('workExecution.guided.continue')}
+        testID="guided-continue"
+        onPress={() => {
+          const current = draftRef.current;
+          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current))) return;
+          navigateStep(step + 1);
+        }}
+      />}
+      {step > 0 ? <SecondaryAction disabled={saving || evidenceBusy || busy} label={t('workExecution.guided.previous')} testID="guided-previous" onPress={() => navigateStep(step - 1)} /> : null}
+      {saveError}
+      {!saving && !saveFailed ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="guided-saved">{t('workExecution.guided.savedLocally')}</Text> : null}
     </View>
   );
 }
@@ -653,7 +753,7 @@ function PrimaryAction({ label, onPress, testID, disabled = false, busy = false 
   const { palette, tokens } = useAppTheme();
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [styles.primary, {
     backgroundColor: pressed ? palette.focus : palette.action,
-    minHeight: tokens.size.minimumTouchTarget,
+    minHeight: Math.max(56, tokens.size.minimumTouchTarget),
     opacity: disabled || busy ? 0.55 : 1,
   }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
@@ -667,8 +767,14 @@ function SecondaryAction({ accessibilityLabel, label, onPress, testID, disabled 
 }
 
 const styles = StyleSheet.create({
-  answer: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
-  answerGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  answer: { alignItems: 'center', flexDirection: 'row', gap: 12, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 14 },
+  answerGroup: { gap: 12, alignSelf: 'stretch' },
+  detailStack: { gap: 16 },
+  progressRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 16, rowGap: 4 },
+  question: { fontSize: 24, lineHeight: 32, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  stages: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  stage: { flexGrow: 1, borderBottomWidth: 3, paddingVertical: 8 },
+  reviewAnswer: { borderBottomWidth: 1, gap: 8, paddingBottom: 12 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   card: { borderRadius: 16, borderWidth: 1, gap: 16, padding: 16 },
   checkbox: { borderRadius: 4, borderWidth: 2, height: 22, width: 22 },
@@ -681,7 +787,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   link: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   primary: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  row: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', paddingVertical: 8 },
+  row: { gap: 16, paddingVertical: 8 },
   rowLabel: { flex: 1, fontSize: 16, fontWeight: '700', minWidth: 160, textAlign: 'auto', writingDirection: 'auto' },
   secondary: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
   stack: { gap: 8 },

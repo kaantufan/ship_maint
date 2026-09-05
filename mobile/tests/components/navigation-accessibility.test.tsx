@@ -51,14 +51,14 @@ test('theme tokens provide a three-pixel, 3:1 focus and selected indicator in bo
 
 test('tab selection indicator outlines only the selected route', () => {
   const selected = render(<TabSelectionIndicator selected testID="selected-tab" />);
-  expect(selected.getByTestId('selected-tab', { includeHiddenElements: true })).toHaveStyle({
+  expect(selected.getByTestId('selected-tab-indicator', { includeHiddenElements: true })).toHaveStyle({
     backgroundColor: tokens.color.light.focus,
     borderColor: tokens.color.light.focus,
     borderWidth: tokens.accessibility.focusIndicatorWidth,
   });
 
   const inactive = render(<TabSelectionIndicator selected={false} testID="inactive-tab" />);
-  expect(inactive.getByTestId('inactive-tab', { includeHiddenElements: true })).toHaveStyle({
+  expect(inactive.getByTestId('inactive-tab-indicator', { includeHiddenElements: true })).toHaveStyle({
     backgroundColor: 'transparent',
     borderColor: 'transparent',
     borderWidth: 0,

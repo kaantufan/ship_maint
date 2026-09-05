@@ -49,7 +49,10 @@
     "neverSynced": "لم تتم المزامنة من قبل",
     "noActiveRecord": "لا يوجد سجل نشط",
     "saveState": "حالة السجل",
-    "heading": "السياق التشغيلي"
+    "heading": "السياق التشغيلي",
+    "showDetails": "تفاصيل الحساب والمزامنة",
+    "hideDetails": "إخفاء التفاصيل",
+    "details": "التفاصيل"
   },
   "facilitySelection": {
     "title": "اختيار المنشأة",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "عملي",
-    "myWorkSubtitle": "أعمال معيّنة وجاهزة للميدان",
+    "myWorkSubtitle": "اختر عملاً واتبع الخطوات.",
     "workTitle": "الأعمال",
     "workSubtitle": "نظرة عامة على أعمال المنشأة",
     "assetsTitle": "الأصول",
@@ -188,7 +191,9 @@
     "selected": "محدد",
     "openHint": "يحدد هذا العمل بعينه من دون بدئه",
     "selectionError": "تعذر تحديد هذا العمل. حدّث القائمة ثم حاول مرة أخرى.",
-    "itemLabel": "{{title}}، {{asset}}"
+    "itemLabel": "{{title}}، {{asset}}",
+    "otherWork": "أعمال أخرى",
+    "backToList": "إظهار الأعمال المسندة"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "استخدام التوقيع",
       "clearSignature": "مسح التوقيع",
       "signatureFailed": "تعذّرت حماية التوقيع. حاول مرة أخرى.",
-      "kind": { "PHOTO": "صورة", "FILE": "مستند PDF", "SIGNATURE": "توقيع" }
+      "kind": {
+        "PHOTO": "صورة",
+        "FILE": "مستند PDF",
+        "SIGNATURE": "توقيع"
+      }
     },
     "denied": {
       "VIEWER": "وصول المشاهد للقراءة فقط. لم يُنشأ أي تغيير دون اتصال.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "مركز المزامنة",
-      "filters": { "ALL": "الكل", "RETRYABLE": "إعادة المحاولة", "CONFLICT": "تعارض", "REJECTED": "مرفوض", "QUARANTINED": "في الحجر", "RECOVERED": "تمت الاستعادة" },
+      "filters": {
+        "ALL": "الكل",
+        "RETRYABLE": "إعادة المحاولة",
+        "CONFLICT": "تعارض",
+        "REJECTED": "مرفوض",
+        "QUARANTINED": "في الحجر",
+        "RECOVERED": "تمت الاستعادة"
+      },
       "retryAt": "إعادة المحاولة بعد {{time}}",
       "receiptAt": "سُجّل في {{time}}",
-      "outcomes": { "REQUEUED": "أُعيد إلى قائمة الانتظار", "DEFERRED": "مؤجل", "CORRECTION_REQUIRED": "التصحيح جاهز للتحرير", "OMITTED": "تم التجاوز" }
+      "outcomes": {
+        "REQUEUED": "أُعيد إلى قائمة الانتظار",
+        "DEFERRED": "مؤجل",
+        "CORRECTION_REQUIRED": "التصحيح جاهز للتحرير",
+        "OMITTED": "تم التجاوز"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "مضخة النزح BP-04",
       "facility": "الحوض الجاف 2",
       "identity": "Mara Chen · فنية صيانة"
+    },
+    "guided": {
+      "title": "الخطوة التالية",
+      "progress": "الخطوة {{current}} من {{total}}",
+      "questionProgress": "السؤال {{current}} من {{total}}",
+      "checks": "الفحوصات",
+      "details": "تفاصيل العمل",
+      "evidence": "الأدلة",
+      "review": "مراجعة",
+      "continue": "متابعة",
+      "previous": "الخطوة السابقة",
+      "editAnswers": "تعديل الإجابات",
+      "saveFailed": "تعذر حفظ التغييرات. حاول مجددًا.",
+      "savedLocally": "تُحفظ التغييرات على هذا الجهاز.",
+      "checksAnswered": "تمت الإجابة عن {{completed}} من {{total}} فحوصات",
+      "detailsIncomplete": "أكمل الحقول المطلوبة بقيم صالحة.",
+      "evidenceRequired": "أضف دليلاً واحدًا على الأقل للمتابعة."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "أدخل مساحة عمل من حرفين على الأقل.",
         "identifier": "أدخل بريدًا إلكترونيًا أو اسم مستخدم من حرفين على الأقل.",
         "password": "أدخل كلمة المرور."
-      }
+      },
+      "showPassword": "إظهار كلمة المرور",
+      "hidePassword": "إخفاء كلمة المرور",
+      "connectionFailed": "تعذر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجددًا."
     },
     "assignedWorkUnavailable": {
       "title": "العمل المعيّن غير متاح",

@@ -1,4 +1,6 @@
-import { Text, View } from 'react-native';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { FoundationPanel } from './FoundationPanel';
 import { WorkExecutionRunner } from './WorkExecutionRunner';
@@ -42,13 +44,37 @@ function onlineSyncDiagnosticTestID(
   return `mobile-online-sync-state-${state}-stage-${stage}`;
 }
 
+async function rejectCaptureCleanupFailure(): Promise<void> {
+  throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED');
+}
+
 export function ProductionMyWork() {
   const { t } = useTranslation();
-  const { palette } = useAppTheme();
+  const { palette, tokens } = useAppTheme();
+  const [browseFocused, setBrowseFocused] = useState(false);
   const { runtime, snapshot } = useMobileRuntime();
   const selectedWork = snapshot.selectedWorkLocalId === null
     ? null
     : snapshot.workItems.find((work) => work.localId === snapshot.selectedWorkLocalId) ?? null;
+  const selectedScope = selectedWork
+    ? `${selectedWork.companyId}:${selectedWork.principalId}:${selectedWork.authzVersion}:${selectedWork.facilityId}:${selectedWork.localId}`
+    : null;
+  const [navigation, setNavigation] = useState({ scope: selectedScope, browsing: false, evidenceBusy: false });
+  if (navigation.scope !== selectedScope) {
+    setNavigation({ scope: selectedScope, browsing: false, evidenceBusy: false });
+  }
+  const evidenceNavigationOwner = useMemo(() => ({ scope: selectedScope }), [selectedScope]);
+  const evidenceNavigation = useRef({ owner: evidenceNavigationOwner, blocked: false });
+  useLayoutEffect(() => {
+    evidenceNavigation.current = { owner: evidenceNavigationOwner, blocked: false };
+  }, [evidenceNavigationOwner]);
+  const onEvidenceBusyChange = useCallback((blocked: boolean) => {
+    if (evidenceNavigation.current.owner !== evidenceNavigationOwner) return;
+    evidenceNavigation.current.blocked = blocked;
+    setNavigation((current) => current.scope === selectedScope ? { ...current, evidenceBusy: blocked } : current);
+  }, [evidenceNavigationOwner, selectedScope]);
+  const browsingAssignedWork = selectedScope === null
+    || (navigation.scope === selectedScope && navigation.browsing);
   const selectedDraft = selectedWork && snapshot.draft
     && snapshot.draft.companyId === selectedWork.companyId
     && snapshot.draft.principalId === selectedWork.principalId
@@ -185,9 +211,15 @@ export function ProductionMyWork() {
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
   const assignedWorkList = !requester ? (
     <AssignedWorkList
-      onSelect={(localId) => runtime.selectWork(localId)}
+      onSelect={async (localId) => {
+        // Returning to the already-mounted work is navigation only. Reloading it
+        // could replace an in-flight local edit with an older durable snapshot.
+        if (localId !== selectedWork?.localId) await runtime.selectWork(localId);
+        setNavigation({ scope: selectedScope, browsing: false, evidenceBusy: false });
+      }}
       selectedWorkLocalId={snapshot.selectedWorkLocalId}
       stale={stale || retainedWorkStale}
+      showSelectionHint={false}
       workItems={snapshot.workItems}
     />
   ) : null;
@@ -199,9 +231,12 @@ export function ProductionMyWork() {
       <WorkExecutionRunner
         {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
         cachedWork={selectedWork}
+        presentationActive={!browsingAssignedWork}
+        initiallyOpened
         initialDraft={selectedDraft}
         inventoryItems={detail.query.data?.inventoryItems ?? []}
-        onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
+        onCaptureCleanupFailure={rejectCaptureCleanupFailure}
+        onEvidenceBusyChange={onEvidenceBusyChange}
         onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
         onDraftChange={(draft, expected) => runtime.persistDraft(draft, expected)}
         onProtectPhoto={(uri) => runtime.protectPhoto(uri, selectedWork.workOrderId, selectedWork.facilityId)}
@@ -213,11 +248,43 @@ export function ProductionMyWork() {
       />
     </>
   ) : null;
+  const workNavigationSurface = (
+    <>
+      <View accessibilityElementsHidden={!browsingAssignedWork}
+        importantForAccessibility={browsingAssignedWork ? 'auto' : 'no-hide-descendants'}
+        style={!browsingAssignedWork ? styles.hidden : undefined}>
+        {assignedWorkList}
+      </View>
+      <View accessibilityElementsHidden={browsingAssignedWork}
+        importantForAccessibility={browsingAssignedWork ? 'no-hide-descendants' : 'auto'}
+        style={browsingAssignedWork ? styles.hidden : styles.runnerSurface}>
+        {selectedWork ? <Pressable accessibilityRole="button"
+          accessibilityState={{ disabled: navigation.evidenceBusy, busy: navigation.evidenceBusy }}
+          disabled={navigation.evidenceBusy}
+          onFocus={() => setBrowseFocused(true)} onBlur={() => setBrowseFocused(false)}
+          onPress={() => {
+            if (evidenceNavigation.current.blocked) return;
+            setNavigation({ scope: selectedScope, browsing: true, evidenceBusy: false });
+          }}
+          style={({ pressed }) => [styles.browseAction, {
+            backgroundColor: pressed ? palette.surface : 'transparent',
+            borderColor: browseFocused ? palette.focus : 'transparent',
+            borderWidth: tokens.accessibility.focusIndicatorWidth,
+            minHeight: tokens.size.minimumTouchTarget,
+          }]} testID="assigned-work-browse">
+          <Ionicons accessible={false} name="arrow-back" size={20} color={palette.action} />
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.browseLabel, { color: palette.action }]}>
+            {t('assignedWorkList.backToList')}
+          </Text>
+        </Pressable> : null}
+        {selectedWorkRunner}
+      </View>
+    </>
+  );
   const retainedWorkSurface = !requester && snapshot.workItems.length > 0 ? (
     <>
       {retainedWorkStale ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" /> : null}
-      {assignedWorkList}
-      {selectedWorkRunner}
+      {workNavigationSurface}
     </>
   ) : null;
   return (
@@ -283,10 +350,16 @@ export function ProductionMyWork() {
           {retainedWorkStale || (requester && stale)
             ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" />
             : null}
-          {assignedWorkList}
-          {selectedWorkRunner}
+          {workNavigationSurface}
         </>
       )}
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  hidden: { display: 'none' },
+  runnerSurface: { gap: 12 },
+  browseAction: { alignSelf: 'flex-start', alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 4, borderRadius: 8 },
+  browseLabel: { fontSize: 16, fontWeight: '700', flexShrink: 1, textAlign: 'auto', writingDirection: 'auto' },
+});

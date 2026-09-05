@@ -36,6 +36,8 @@ export function MobileSignIn({
   const [focusedField, setFocusedField] = useState<SignInField | null>(null);
   const [submitFocused, setSubmitFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const { control, getValues } = useForm<SignInValues>({
     defaultValues: { workspace: '', identifier: '', password: '' },
   });
@@ -60,8 +62,11 @@ export function MobileSignIn({
     submissionGuard.current = true;
     setValidationField(null);
     setSubmitting(true);
+    setSubmitFailed(false);
     try {
       await runtime.signIn(parsed.data);
+    } catch {
+      setSubmitFailed(true);
     } finally {
       submissionGuard.current = false;
       setSubmitting(false);
@@ -86,7 +91,17 @@ export function MobileSignIn({
                 accessibilityLabel={t(`runtime.signIn.${name}`)}
                 accessibilityHint={invalid ? t(`runtime.signIn.validation.${name}`) : undefined}
                 accessibilityState={{ disabled: busy }}
-                autoCapitalize={name === 'password' ? 'none' : 'none'}
+                autoCapitalize="none"
+                autoComplete={name === 'identifier' ? 'username' : name === 'password' ? 'current-password' : 'off'}
+                textContentType={name === 'identifier' ? 'username' : name === 'password' ? 'password' : 'none'}
+                importantForAutofill={name === 'workspace' ? 'no' : 'yes'}
+                returnKeyType={name === 'password' ? 'go' : 'next'}
+                submitBehavior={name === 'password' ? 'blurAndSubmit' : 'submit'}
+                onSubmitEditing={() => {
+                  if (busy) return;
+                  if (name === 'password') void submit();
+                  else focusInput(inputRefs.current[name === 'workspace' ? 'identifier' : 'password']);
+                }}
                 autoCorrect={false}
                 editable={!busy}
                 maxFontSizeMultiplier={tokens.type.maximumScale}
@@ -97,7 +112,7 @@ export function MobileSignIn({
                 }}
                 onFocus={() => setFocusedField(name)}
                 ref={(target) => { inputRefs.current[name] = target; }}
-                secureTextEntry={name === 'password'}
+                secureTextEntry={name === 'password' && !passwordVisible}
                 style={[styles.input, {
                   borderColor: invalid ? palette.critical : focusedField === name ? palette.focus : palette.border,
                   borderWidth: invalid || focusedField === name
@@ -109,6 +124,21 @@ export function MobileSignIn({
                 testID={`sign-in-${name}`}
                 value={value}
               />
+              {name === 'password' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t(passwordVisible ? 'runtime.signIn.hidePassword' : 'runtime.signIn.showPassword')}
+                  accessibilityState={{ disabled: busy, expanded: passwordVisible }}
+                  disabled={busy}
+                  onPress={() => setPasswordVisible((current) => !current)}
+                  style={[styles.passwordAction, { minHeight: tokens.size.minimumTouchTarget }]}
+                  testID="sign-in-password-visibility"
+                >
+                  <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>
+                    {t(passwordVisible ? 'runtime.signIn.hidePassword' : 'runtime.signIn.showPassword')}
+                  </Text>
+                </Pressable>
+              ) : null}
               {invalid ? (
                 <Text
                   maxFontSizeMultiplier={tokens.type.maximumScale}
@@ -140,9 +170,11 @@ export function MobileSignIn({
           </Text>
         </View>
       ) : null}
-      {snapshot.errorCode && !validationField ? (
+      {(snapshot.errorCode || submitFailed) && !validationField ? (
         <Text accessibilityLiveRegion="assertive" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="sign-in-error">
-          {t(safeErrorTranslationKey('signInFailed'))}
+          {t(snapshot.errorCode === 'MOBILE_TRANSPORT_UNAVAILABLE' && !submitFailed
+            ? 'runtime.signIn.connectionFailed'
+            : safeErrorTranslationKey('signInFailed'))}
         </Text>
       ) : null}
       <Pressable
@@ -156,7 +188,7 @@ export function MobileSignIn({
           backgroundColor: pressed ? palette.focus : palette.action,
           borderColor: submitFocused ? palette.focus : palette.action,
           borderWidth: submitFocused ? tokens.accessibility.focusIndicatorWidth : 1,
-          minHeight: tokens.size.minimumTouchTarget,
+          minHeight: Math.max(56, tokens.size.minimumTouchTarget),
           opacity: busy ? 0.55 : 1,
         }]}
         testID="sign-in-submit"
@@ -170,12 +202,13 @@ export function MobileSignIn({
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
+  action: { alignItems: 'center', paddingVertical: 16, borderRadius: 14, justifyContent: 'center', paddingHorizontal: 16 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 16, padding: 16 },
+  card: { borderRadius: 20, borderWidth: 1, gap: 20, padding: 20 },
+  passwordAction: { alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 4 },
   field: { gap: 8 },
   fieldError: { fontSize: 14, fontWeight: '700', lineHeight: 21, textAlign: 'auto', writingDirection: 'auto' },
-  input: { borderRadius: 10, fontSize: 16, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
+  input: { borderRadius: 12, fontSize: 17, paddingVertical: 14, paddingHorizontal: 14, textAlign: 'auto', writingDirection: 'auto' },
   label: { fontSize: 16, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
   title: { fontSize: 24, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   validationSummary: { borderRadius: 10, borderWidth: 2, gap: 4, padding: 12 },

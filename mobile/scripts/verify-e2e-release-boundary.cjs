@@ -7,6 +7,8 @@ const { spawnSync } = require('node:child_process');
 const { Buffer } = require('node:buffer');
 
 const PROHIBITED_E2E_MARKERS = Object.freeze([
+  'PRESENTATION_PREVIEW_ONLY',
+  'PreviewIonicons',
   'NERYTH_DISPOSABLE_MOBILE_E2E',
   'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK',
   'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG',

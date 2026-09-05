@@ -2,6 +2,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { MobileSignIn } from '@/components/MobileSignIn';
+import * as evidenceNative from '@/evidence/native';
 import { ProductionMyWork } from '@/components/ProductionMyWork';
 import { RequestComposer } from '@/components/RequestComposer';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
@@ -253,6 +254,51 @@ test('production sign-in validates and submits workspace credentials without per
   await waitFor(() => expect(mockRuntime.signIn).toHaveBeenCalledWith({
     workspace: 'acme-fleet', identifier: 'tech@example.com', password: 'private-password',
   }));
+});
+
+test('sign-in supports autofill, keyboard continuation and reversible password visibility', async () => {
+  const focusInput = jest.fn();
+  const view = render(<MobileSignIn focusInput={focusInput} />);
+  expect(view.getByTestId('sign-in-identifier').props.autoComplete).toBe('username');
+  expect(view.getByTestId('sign-in-password').props.textContentType).toBe('password');
+  expect(view.getByTestId('sign-in-workspace').props.importantForAutofill).toBe('no');
+  fireEvent(view.getByTestId('sign-in-workspace'), 'submitEditing');
+  expect(focusInput).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('sign-in-password').props.secureTextEntry).toBe(true);
+  fireEvent.press(view.getByTestId('sign-in-password-visibility'));
+  expect(view.getByTestId('sign-in-password').props.secureTextEntry).toBe(false);
+  fireEvent.press(view.getByTestId('sign-in-password-visibility'));
+  expect(view.getByTestId('sign-in-password').props.secureTextEntry).toBe(true);
+  fireEvent.changeText(view.getByTestId('sign-in-workspace'), '  acme-fleet  ');
+  fireEvent.changeText(view.getByTestId('sign-in-identifier'), '  tech@example.com  ');
+  fireEvent.changeText(view.getByTestId('sign-in-password'), '  private-password  ');
+  await act(async () => { fireEvent(view.getByTestId('sign-in-password'), 'submitEditing'); });
+  expect(mockRuntime.signIn).toHaveBeenCalledWith({
+    workspace: 'acme-fleet', identifier: 'tech@example.com', password: '  private-password  ',
+  });
+});
+
+test('sign-in exposes connectivity only for the exact safe transport code', () => {
+  mockSnapshot = { ...signedOut(), errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE' };
+  const view = render(<MobileSignIn />);
+  expect(view.getByTestId('sign-in-error').props.children).toBe(i18n.t('runtime.signIn.connectionFailed'));
+  mockSnapshot = { ...signedOut(), errorCode: 'unknown-workspace-private-detail' };
+  view.rerender(<MobileSignIn />);
+  expect(view.getByTestId('sign-in-error').props.children).toBe(i18n.t('errors.signInFailed'));
+  expect(view.queryByText('unknown-workspace-private-detail')).toBeNull();
+});
+
+test('sign-in catches rejected runtime calls without leaking the exception or retrying automatically', async () => {
+  mockRuntime.signIn.mockRejectedValueOnce(new Error('private-credential-detail') as never);
+  const view = render(<MobileSignIn />);
+  fireEvent.changeText(view.getByTestId('sign-in-workspace'), 'acme-fleet');
+  fireEvent.changeText(view.getByTestId('sign-in-identifier'), 'tech@example.com');
+  fireEvent.changeText(view.getByTestId('sign-in-password'), 'private-password');
+  await act(async () => { fireEvent.press(view.getByTestId('sign-in-submit')); });
+  expect(view.getByTestId('sign-in-error').props.children).toBe(i18n.t('errors.signInFailed'));
+  expect(view.queryByText('private-credential-detail')).toBeNull();
+  expect(mockRuntime.signIn).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('sign-in-submit').props.accessibilityState.disabled).toBe(false);
 });
 
 test.each([
@@ -963,7 +1009,7 @@ test.each([
   ['READY', 'FAILED', 'assigned-work-runtime-error'],
 ] as const)(
   'production My Work keeps retained assigned work unavailable and read-only for %s/%s',
-  (phase, onlineSyncState, unavailableTestID) => {
+  async (phase, onlineSyncState, unavailableTestID) => {
     mockSnapshot = technicianSnapshot({
       phase,
       online: true,
@@ -976,13 +1022,17 @@ test.each([
 
     expect(view.getByTestId(unavailableTestID)).toBeOnTheScreen();
     expect(view.getByTestId('assigned-work-retained-stale')).toBeOnTheScreen();
-    expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
-    expect(view.getByTestId('assigned-work-item-00000000-0000-4000-8000-000000000010')).toBeOnTheScreen();
+    expect(view.queryByTestId('assigned-work-list')).toBeNull();
     expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
     expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
 
-    fireEvent.press(view.getByTestId('assigned-work-card'));
     expect(view.getByTestId('work-detail')).toBeOnTheScreen();
+    expect(view.getByTestId('work-read-only')).toBeOnTheScreen();
+    expect(view.queryByTestId('start-work')).toBeNull();
+    fireEvent.press(view.getByTestId('assigned-work-browse'));
+    expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+    expect(view.queryByTestId('work-detail')).toBeNull();
+    await act(async () => fireEvent.press(view.getByTestId('assigned-work-item-00000000-0000-4000-8000-000000000010')));
     expect(view.getByTestId('work-read-only')).toBeOnTheScreen();
     expect(view.queryByTestId('start-work')).toBeNull();
   },
@@ -993,8 +1043,7 @@ test('production My Work enables an authorized technician runner only for online
   const { view } = renderWithQuery(<ProductionMyWork />);
 
   expect(view.queryByTestId('assigned-work-retained-stale')).toBeNull();
-  expect(view.getByTestId('assigned-work-card')).toBeOnTheScreen();
-  fireEvent.press(view.getByTestId('assigned-work-card'));
+  expect(view.getByTestId('work-detail')).toBeOnTheScreen();
   expect(view.getByTestId('start-work')).toBeOnTheScreen();
   expect(view.queryByTestId('work-read-only')).toBeNull();
   expect(view.queryByTestId('work-read-only-detail')).toBeNull();
@@ -1011,8 +1060,7 @@ test('production My Work preserves offline execution only for a valid OFFLINE_RE
   const { view } = renderWithQuery(<ProductionMyWork />);
 
   expect(view.getByTestId('offline-cached-work-label')).toBeOnTheScreen();
-  expect(view.getByTestId('assigned-work-card')).toBeOnTheScreen();
-  fireEvent.press(view.getByTestId('assigned-work-card'));
+  expect(view.getByTestId('work-detail')).toBeOnTheScreen();
   expect(view.getByTestId('start-work')).toBeOnTheScreen();
   expect(view.queryByTestId('work-read-only')).toBeNull();
 });
@@ -1028,8 +1076,7 @@ test('production My Work makes offline retained work read-only when the device l
   });
   const { view } = renderWithQuery(<ProductionMyWork />);
 
-  expect(view.getByTestId('assigned-work-card')).toBeOnTheScreen();
-  fireEvent.press(view.getByTestId('assigned-work-card'));
+  expect(view.getByTestId('work-detail')).toBeOnTheScreen();
   expect(view.getByTestId('work-read-only')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
 });
@@ -1290,3 +1337,136 @@ test.each([
     await waitFor(() => expect(client.getQueryData(key)).toBeUndefined());
   },
 );
+
+
+test('browsing assigned work preserves the mounted draft during an in-flight local save', async () => {
+  mockSnapshot = technicianSnapshot();
+  let completeSave!: () => void;
+  mockRuntime.persistDraft.mockImplementationOnce(() => new Promise<void>((resolve) => { completeSave = resolve; }));
+  const { view } = renderWithQuery(<ProductionMyWork />);
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+  await act(async () => fireEvent.press(view.getByTestId('start-work')));
+  expect(mockRuntime.persistDraft).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('work-runner')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+  expect(view.queryByTestId('work-runner')).toBeNull();
+  await act(async () => fireEvent.press(view.getByTestId(`assigned-work-item-${technicianWork().workOrderId}`)));
+  expect(view.getByTestId('work-runner')).toBeOnTheScreen();
+  expect(view.queryByTestId('start-work')).toBeNull();
+  expect(mockRuntime.selectWork).not.toHaveBeenCalled();
+  expect(mockRuntime.persistDraft).toHaveBeenCalledTimes(1);
+  await act(async () => completeSave());
+  expect(view.getByTestId('work-runner')).toBeOnTheScreen();
+});
+
+test('a changed selected scope resets browsing and opens only that work session', async () => {
+  mockSnapshot = technicianSnapshot();
+  const { element, view } = renderWithQuery(<ProductionMyWork />);
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+  const next = { ...technicianWork(), localId: '00000000-0000-4000-8000-000000000099',
+    workOrderId: '00000000-0000-4000-8000-000000000099', title: 'Second assigned work' };
+  mockSnapshot = technicianSnapshot({ workItems: [next], cachedWork: next, selectedWorkLocalId: next.localId });
+  view.rerender(element(<ProductionMyWork />));
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+  expect(view.getByTestId('work-detail')).toHaveTextContent(/Second assigned work/);
+  expect(view.queryByText('Inspect emergency bilge pump')).toBeNull();
+});
+
+
+test.each(['success', 'failure'] as const)('browse cannot delete a confirmed camera capture during %s protection', async (outcome) => {
+  mockSnapshot = technicianSnapshot();
+  let completeProtection!: () => void;
+  let sourceDeleted = false;
+  const deletion = jest.spyOn(evidenceNative, 'deleteCapturedPlaintext').mockImplementation(() => { sourceDeleted = true; });
+  const work = technicianWork();
+  const protection = new Promise<void>((resolve) => { completeProtection = resolve; });
+  mockRuntime.protectPhoto.mockImplementationOnce(async () => {
+    await protection;
+    if (sourceDeleted) throw new Error('CAPTURE_SOURCE_DELETED_BEFORE_PROTECTION');
+    if (outcome === 'failure') throw new Error('simulated protection failure');
+    return {
+      companyId: work.companyId, principalId: work.principalId, authzVersion: work.authzVersion,
+      facilityId: work.facilityId, workOrderId: work.workOrderId,
+      localId: '00000000-0000-4000-8000-000000000088',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000088',
+      idempotencyKey: '00000000-0000-4000-8000-000000000088',
+      opaqueFileName: '00000000-0000-4000-8000-000000000088.bin',
+      mimeType: 'image/jpeg', plaintextSha256: 'a'.repeat(64), plaintextByteSize: 100,
+      ciphertextByteSize: 128, state: 'READY', createdAt: '2026-09-05T12:00:00.000Z',
+    };
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+  try {
+    await act(async () => fireEvent.press(view.getByTestId('start-work')));
+    fireEvent.press(view.getByTestId('guided-continue'));
+    fireEvent.press(view.getByTestId('add-evidence'));
+    await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
+    fireEvent.press(view.getByTestId('camera-capture-action'));
+    await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+    let browseElement = view.getByTestId('assigned-work-browse');
+    while (typeof browseElement.props.onPress !== 'function' && browseElement.parent) browseElement = browseElement.parent;
+    const browseBeforeRender = browseElement.props.onPress as () => void;
+    expect(typeof browseBeforeRender).toBe('function');
+    await act(async () => {
+      fireEvent.press(view.getByTestId('camera-use-photo'));
+      browseBeforeRender();
+    });
+    expect(mockRuntime.protectPhoto).toHaveBeenCalledTimes(1);
+    expect(deletion).not.toHaveBeenCalled();
+    expect(view.getByTestId('assigned-work-browse')).toBeDisabled();
+    expect(view.queryByTestId('assigned-work-list')).toBeNull();
+    expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen();
+    await act(async () => completeProtection());
+    expect(view.getByTestId('assigned-work-browse')).toBeEnabled();
+    if (outcome === 'success') expect(view.getByTestId('evidence-ready')).toBeOnTheScreen();
+    else expect(view.queryByTestId('evidence-ready')).toBeNull();
+    fireEvent.press(view.getByTestId('assigned-work-browse'));
+    expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+  } finally {
+    completeProtection();
+    view.unmount();
+    deletion.mockRestore();
+  }
+});
+
+
+test('late evidence completion cannot unlock browse after an A to B to A scope cycle', async () => {
+  mockSnapshot = technicianSnapshot();
+  let failOldProtection!: (reason: Error) => void;
+  let failCurrentProtection!: (reason: Error) => void;
+  mockRuntime.protectPhoto
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { failOldProtection = reject; }))
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { failCurrentProtection = reject; }));
+  const { element, view } = renderWithQuery(<ProductionMyWork />);
+  const captureAndUse = async () => {
+    fireEvent.press(view.getByTestId('add-evidence'));
+    await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
+    fireEvent.press(view.getByTestId('camera-capture-action'));
+    await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+    await act(async () => fireEvent.press(view.getByTestId('camera-use-photo')));
+  };
+  await act(async () => fireEvent.press(view.getByTestId('start-work')));
+  const savedDraft = mockRuntime.persistDraft.mock.calls[0]![0];
+  fireEvent.press(view.getByTestId('guided-continue'));
+  await captureAndUse();
+  expect(view.getByTestId('assigned-work-browse')).toBeDisabled();
+  const otherWork = { ...technicianWork(), localId: '00000000-0000-4000-8000-000000000099',
+    workOrderId: '00000000-0000-4000-8000-000000000099', title: 'Other work' };
+  mockSnapshot = technicianSnapshot({ workItems: [otherWork], cachedWork: otherWork, selectedWorkLocalId: otherWork.localId });
+  view.rerender(element(<ProductionMyWork />));
+  mockSnapshot = technicianSnapshot({ draft: savedDraft, draftOrigin: 'RESTORED' });
+  view.rerender(element(<ProductionMyWork />));
+  await captureAndUse();
+  expect(mockRuntime.protectPhoto).toHaveBeenCalledTimes(2);
+  await act(async () => failOldProtection(new Error('stale old capture')));
+  expect(view.getByTestId('assigned-work-browse')).toBeDisabled();
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  expect(view.queryByTestId('assigned-work-list')).toBeNull();
+  expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen();
+  await act(async () => failCurrentProtection(new Error('current capture failed')));
+  expect(view.getByTestId('assigned-work-browse')).toBeEnabled();
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+});

@@ -45,9 +45,12 @@
     "test:unit": "node --test tests/unit/*.test.cjs",
     "test:component": "jest --runInBand tests/components",
     "test:kernel": "jest --runInBand tests/kernel",
-    "test:contract": "node --test tests/contracts/*.test.cjs"
+    "test:contract": "node --test tests/contracts/*.test.cjs",
+    "preview:design": "vite --config design-preview/vite.config.mjs",
+    "build:design-preview": "vite build --config design-preview/vite.config.mjs"
   },
   "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
     "@hookform/resolvers": "^5.2.2",
     "@neryth/shared": "file:../shared",
     "@noble/ed25519": "2.3.0",
@@ -97,13 +100,16 @@
     "@types/jest": "29.5.14",
     "@types/node": "^24.3.0",
     "@types/react": "~19.2.2",
+    "@vitejs/plugin-react": "^4.7.0",
     "eslint": "^9.34.0",
     "eslint-config-expo": "~57.0.2",
     "jest-expo": "~57.0.5",
     "patch-package": "8.0.1",
     "pngjs": "^7.0.0",
+    "react-native-web": "^0.21.2",
     "react-test-renderer": "^19.2.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vite": "^7.3.6"
   },
   "overrides": {
     "image-size": "$image-size",

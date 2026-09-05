@@ -1085,10 +1085,48 @@ for (const name of ['01-offline-submit.yaml', '06a-multipart-checkpoint.yaml']) 
   test(`${name} bounds the start-work hit and waits for the draft before checklist actions`, () => {
     const flow = read(`mobile/e2e/maestro/${name}`);
     assert.equal((flow.match(/- tapOn:\n {4}id: start-work\n/g) ?? []).length, 1);
-    assert.match(flow, /- tapOn:\n {4}id: assigned-work-card\n- scrollUntilVisible:\n {4}element:\n {6}id: start-work\n {4}direction: DOWN\n {4}timeout: 20000\n {4}visibilityPercentage: 100\n {4}centerElement: true\n- tapOn:\n {4}id: start-work\n- extendedWaitUntil:\n {4}visible:\n {6}id: work-runner\n {4}timeout: 20000\n/);
+    assert.match(flow, /- extendedWaitUntil:\n {4}visible:\n {6}id: work-detail\n {4}timeout: 60000\n- scrollUntilVisible:\n {4}element:\n {6}id: start-work\n {4}direction: DOWN\n {4}timeout: 20000\n {4}visibilityPercentage: 100\n {4}centerElement: true\n- tapOn:\n {4}id: start-work\n- extendedWaitUntil:\n {4}visible:\n {6}id: work-runner\n {4}timeout: 20000\n/);
     const firstChecklistAction = name === '01-offline-submit.yaml'
       ? '- scrollUntilVisible:\n    element:\n      id: checklist-0-affirmative\n    direction: DOWN\n    timeout: 20000\n- tapOn:\n    id: checklist-0-affirmative'
       : '- tapOn:\n    id: checklist-0-affirmative';
     assert.ok(flow.includes(`- extendedWaitUntil:\n    visible:\n      id: work-runner\n    timeout: 20000\n${firstChecklistAction}`));
   });
 }
+
+
+for (const [name, questionCount, evidenceAction] of [
+  ['01-offline-submit.yaml', 3, 'add-evidence'],
+  ['06a-multipart-checkpoint.yaml', 1, 'add-document-evidence'],
+]) {
+  test(`${name} advances only persisted guided answers and meter details before evidence`, () => {
+    const flow = read(`mobile/e2e/maestro/${name}`);
+    const forward = '- scrollUntilVisible:\n    element:\n      id: guided-continue\n    direction: DOWN\n    timeout: 20000\n    visibilityPercentage: 100\n    centerElement: true\n- extendedWaitUntil:\n    visible:\n      id: guided-continue\n      enabled: true\n    timeout: 20000\n- tapOn:\n    id: guided-continue\n    enabled: true\n';
+    assert.equal(flow.split(forward).length - 1, questionCount + 1,
+      'every question and the detail stage require one bounded, enabled forward action');
+    assert.doesNotMatch(flow, /assigned-work-card/,
+      'explicit list selection opens details without a redundant card or automatic start');
+    let cursor = flow.indexOf('- tapOn:\n    id: start-work\n');
+    assert.ok(cursor >= 0);
+    for (let index = 0; index < questionCount; index += 1) {
+      const answer = `- tapOn:\n    id: checklist-${index}-affirmative\n`;
+      const answerIndex = flow.indexOf(answer, cursor);
+      assert.ok(answerIndex > cursor, 'fixture answers retain their original order');
+      assert.equal(flow.slice(answerIndex + answer.length, answerIndex + answer.length + forward.length), forward,
+        'a persist-disabled Continue must never be tapped to skip the current answer');
+      cursor = answerIndex + answer.length + forward.length;
+    }
+    const meter = '- inputText: ${MAESTRO_E2E_METER_READING}\n- hideKeyboard\n';
+    const meterIndex = flow.indexOf(meter, cursor);
+    assert.ok(meterIndex > cursor);
+    assert.equal(flow.slice(meterIndex + meter.length, meterIndex + meter.length + forward.length), forward);
+    assert.ok(flow.indexOf(`- tapOn:\n    id: ${evidenceAction}`, meterIndex + meter.length + forward.length) > meterIndex);
+    assert.ok(flow.indexOf('id: review-completion', meterIndex) > meterIndex);
+    assert.ok(flow.indexOf('id: receipt-pending-evidence', meterIndex) > meterIndex);
+  });
+}
+
+test('multi-work selection retains isolation assertions and opens details without starting a draft', () => {
+  const flow = read('mobile/e2e/maestro/05-multi-work-facility.yaml');
+  assert.match(flow, /- tapOn:\n {4}id: assigned-work-item-\$\{MAESTRO_E2E_MULTI_WORK_ORDER_2_ID\}\n- extendedWaitUntil:\n {4}visible:\n {6}id: work-detail\n {4}timeout: 20000\n- assertNotVisible:\n {4}id: work-runner/);
+  assert.doesNotMatch(flow, /- tapOn:\n {4}id: start-work/);
+});

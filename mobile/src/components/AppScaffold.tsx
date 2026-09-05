@@ -1,5 +1,6 @@
 import { useState, type PropsWithChildren } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
@@ -13,9 +14,10 @@ interface AppScaffoldProps extends PropsWithChildren {
   titleKey: string;
   subtitleKey: string;
   operationalContext?: OperationalContextSnapshot;
+  showHeading?: boolean;
 }
 
-export function AppScaffold({ children, operationalContext, titleKey, subtitleKey }: AppScaffoldProps) {
+export function AppScaffold({ children, operationalContext, titleKey, subtitleKey, showHeading = true }: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
   const { width, height, fontScale } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
@@ -31,50 +33,41 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
         contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.content, { maxWidth: layout.contentWidth }]}>
-          <View style={styles.headingRow}>
-            <View style={styles.headingCopy}>
-              <Text
-                accessibilityRole="header"
-                allowFontScaling
-                maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.title, { color: palette.text }]}
-              >
-                {t(titleKey)}
-              </Text>
-              <Text
-                allowFontScaling
-                maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.subtitle, { color: palette.mutedText }]}
-              >
-                {t(subtitleKey)}
+        <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 24 : 12 }]}>
+          <View style={styles.brandRow}>
+            <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
+              <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
+                {t('app.name')}
               </Text>
             </View>
             <Pressable
               accessibilityLabel={t('accessibility.themeButton')}
               accessibilityRole="button"
-              hitSlop={8}
+              hitSlop={4}
               onBlur={() => setThemeButtonFocused(false)}
               onFocus={() => setThemeButtonFocused(true)}
-              onPress={() => {
-                setThemePreference(mode === 'dark' ? 'light' : 'dark');
-              }}
-              style={({ pressed }) => [
-                styles.themeButton,
-                {
-                  backgroundColor: pressed ? palette.border : palette.surface,
-                  borderColor: themeButtonFocused ? palette.focus : palette.border,
-                  borderWidth: themeButtonFocused ? tokens.accessibility.focusIndicatorWidth : 1,
-                  minHeight: tokens.size.minimumTouchTarget,
-                  minWidth: tokens.size.minimumTouchTarget,
-                },
-              ]}
+              onPress={() => setThemePreference(mode === 'dark' ? 'light' : 'dark')}
+              style={({ pressed }) => [styles.themeButton, {
+                backgroundColor: pressed ? palette.border : palette.surface,
+                borderColor: themeButtonFocused ? palette.focus : palette.border,
+                borderWidth: themeButtonFocused ? tokens.accessibility.focusIndicatorWidth : 1,
+                minHeight: tokens.size.minimumTouchTarget,
+                minWidth: tokens.size.minimumTouchTarget,
+              }]}
             >
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.themeButtonText, { color: palette.text }]}>
-                {t('actions.switchTheme')}
-              </Text>
+              <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
             </Pressable>
           </View>
+          {operationalContext ? <OperationalContext context={operationalContext} /> : null}
+          {showHeading && titleKey !== 'runtime.signIn.title' ? (
+            <View style={styles.headingCopy}>
+              <Text accessibilityRole="header" allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
+                style={[styles.title, { color: palette.text }]}>{t(titleKey)}</Text>
+              <Text allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
+                style={[styles.subtitle, { color: palette.mutedText }]}>{t(subtitleKey)}</Text>
+            </View>
+          ) : null}
           {settingsErrorCode ? (
             <Text
               accessibilityLiveRegion="polite"
@@ -95,7 +88,6 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               {t('direction.restartRequired')}
             </Text>
           ) : null}
-          <OperationalContext context={operationalContext} />
           {children}
         </View>
       </ScrollView>
@@ -106,7 +98,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
 const styles = StyleSheet.create({
   content: {
     alignSelf: 'center',
-    gap: 16,
+    gap: 24,
     width: '100%',
   },
   headingCopy: {
@@ -114,13 +106,10 @@ const styles = StyleSheet.create({
     gap: 4,
     minWidth: 180,
   },
-  headingRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    justifyContent: 'space-between',
-  },
+  brand: { alignItems: 'center', flexDirection: 'row', flex: 1, gap: 10, minWidth: 0 },
+  brandIcon: { width: 34, height: 34, borderRadius: 7 },
+  brandRow: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
+  wordmark: { flexShrink: 1, fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   safeArea: {
     flex: 1,
   },
@@ -161,9 +150,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   title: {
-    fontSize: 28,
+    fontSize: 32,
     fontWeight: '800',
-    lineHeight: 34,
+    lineHeight: 40,
     textAlign: 'auto',
     writingDirection: 'auto',
   },

@@ -62,13 +62,13 @@ npm --prefix mobile run lint
 - [x] Inspect existing UI source, official icon and authenticated product colors; distinguish landing-page colors from product identity.
 - [x] Inspect Dribbble field-service reference and consult primary accessibility and field-work guidance.
 - [x] Generate three separate brand-grounded visual alternatives and show them inline.
-- [ ] Obtain the user's visual selection before UI implementation as required by Product Design ideation.
-- [ ] Preserve five familiar route destinations and all role/facility gates; make icons and labels meaningful.
-- [ ] Remove duplicated sign-in headings and technical context from the unauthenticated form; keep visible field labels, password manager semantics, predictable keyboard advancement and first-error focus.
-- [ ] Prioritize assigned work and one clear next action. Reveal identity/sync detail on demand while facility, connection and unsent/error state stay truthful and visible.
-- [ ] Make task completion instructions concise; distinguish saved locally, queued for sending, server accepted and corrective action required. Never map pending to success.
-- [ ] Preserve required safety/checklist/photo/signature steps; a simplified visual flow must not silently pre-answer or omit them.
-- [ ] Verify 320px phone, large font, light/dark, RTL and tablet layouts, unauthorized states, no cache, stale cache, duplicate taps and persistence errors.
+- [x] Obtain the user's visual selection before UI implementation as required by Product Design ideation.
+- [x] Preserve five familiar route destinations and all role/facility gates; make icons and labels meaningful.
+- [x] Remove duplicated sign-in headings and technical context from the unauthenticated form; keep visible field labels, password manager semantics, predictable keyboard advancement and first-error focus.
+- [x] Prioritize assigned work and one clear next action. Reveal identity/sync detail on demand while facility, connection and unsent/error state stay truthful and visible.
+- [x] Make task completion instructions concise; distinguish saved locally, queued for sending, server accepted and corrective action required. Never map pending to success.
+- [x] Preserve required safety/checklist/photo/signature steps; a simplified visual flow must not silently pre-answer or omit them.
+- [ ] Complete native 320px/large-font/RTL/tablet/keyboard/assistive-technology validation. Browser phone/light-dark/tablet presentation and component unauthorized/no-cache/stale-cache/duplicate-tap/persistence-error checks are documented in `design-qa.md`; they do not close native coverage.
 
 **Exit:** Selected visual direction implemented in existing native components, with relevant component and contract tests plus rendered native inspection. Screenshots must come from the real candidate app.
 
@@ -135,3 +135,9 @@ scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone
 - Corrected the Turkish account-deletion warning to describe pseudonymization without claiming anonymization. Existing locale/account contracts: 15/15 PASS. This copy change does not implement the completion executor or establish retention policy.
 - A bounded 11-locale review found the Arabic deletion warning used ambiguous identity-hiding terminology while adjacent status text explicitly describes pseudonymous identifiers. Corrected only that warning to match the English meaning and existing Arabic terminology. No retention period, completion guarantee or runtime behavior was added. Full mobile contracts: 170/170 PASS; components: 314/314 PASS.
 - The embedded iOS fix passed 63/63 focused tests, the 18/18 E2E kernel target, typecheck, lint and both real production exports on the project's Node 22.13.1. Android marker/runner tests passed 38/38, receipt/wave3 contracts 42/42. Reviewer JS-only probes used Node 24.6.0 and are labelled separately; the next canonical native harness uses Node 22.13.0. Independent review found no remaining blocker within this delta, conditional on the exact source freeze and fresh native evidence.
+
+## Approved design implementation — 2026-09-05
+
+The user approved the light DailyWork direction combined with GuidedFocus. The design-selection gate is closed. Implemented in the existing React Native product: shared accessible action palette, real brand/icon assets, compact scope/status context, clear assigned work, retained-draft list navigation, one checklist question per step, explicit details/evidence/review, and sign-in autofill/visibility/connectivity handling. All new user-facing keys are translated in all 11 mobile locales.
+
+The local React Native Web presentation harness lives in `mobile/design-preview/`, outside the native entry graph. It is synthetic and does not provide native/runtime/store proof. Native flows must follow the new Continue steps while preserving fixture answers, scope and durable evidence assertions. Production distribution remains gated on fresh exact-source native receipts, physical device coverage, provider/signing evidence and account-deletion fulfillment policy.

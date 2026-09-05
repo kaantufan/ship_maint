@@ -49,7 +49,10 @@
     "neverSynced": "同期履歴なし",
     "noActiveRecord": "有効な記録なし",
     "saveState": "記録状態",
-    "heading": "運用コンテキスト"
+    "heading": "運用コンテキスト",
+    "showDetails": "アカウントと同期の詳細",
+    "hideDetails": "詳細を隠す",
+    "details": "詳細"
   },
   "facilitySelection": {
     "title": "施設を選択",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "自分の作業",
-    "myWorkSubtitle": "現場で実行できる割り当て済み作業",
+    "myWorkSubtitle": "作業を選び、手順に沿って進めてください。",
     "workTitle": "作業",
     "workSubtitle": "施設範囲の作業概要",
     "assetsTitle": "設備",
@@ -188,7 +191,9 @@
     "selected": "選択済み",
     "openHint": "開始せずにこの作業だけを選択します",
     "selectionError": "この作業を選択できませんでした。一覧を更新してもう一度お試しください。",
-    "itemLabel": "{{title}}、{{asset}}"
+    "itemLabel": "{{title}}、{{asset}}",
+    "otherWork": "その他の作業",
+    "backToList": "割り当てられた作業を表示"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "署名を使用",
       "clearSignature": "署名を消去",
       "signatureFailed": "署名を保護できませんでした。もう一度お試しください。",
-      "kind": { "PHOTO": "写真", "FILE": "PDF文書", "SIGNATURE": "署名" }
+      "kind": {
+        "PHOTO": "写真",
+        "FILE": "PDF文書",
+        "SIGNATURE": "署名"
+      }
     },
     "denied": {
       "VIEWER": "閲覧者は読み取り専用です。オフライン変更は作成されません。",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "同期センター",
-      "filters": { "ALL": "すべて", "RETRYABLE": "再試行", "CONFLICT": "競合", "REJECTED": "拒否", "QUARANTINED": "隔離", "RECOVERED": "復旧済み" },
+      "filters": {
+        "ALL": "すべて",
+        "RETRYABLE": "再試行",
+        "CONFLICT": "競合",
+        "REJECTED": "拒否",
+        "QUARANTINED": "隔離",
+        "RECOVERED": "復旧済み"
+      },
       "retryAt": "{{time}}以降に再試行",
       "receiptAt": "{{time}}に記録",
-      "outcomes": { "REQUEUED": "再キュー済み", "DEFERRED": "延期済み", "CORRECTION_REQUIRED": "修正を編集できます", "OMITTED": "省略済み" }
+      "outcomes": {
+        "REQUEUED": "再キュー済み",
+        "DEFERRED": "延期済み",
+        "CORRECTION_REQUIRED": "修正を編集できます",
+        "OMITTED": "省略済み"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "ビルジポンプ BP-04",
       "facility": "乾ドック2",
       "identity": "Mara Chen・技術者"
+    },
+    "guided": {
+      "title": "次の手順",
+      "progress": "手順 {{current}} / {{total}}",
+      "questionProgress": "質問 {{current}} / {{total}}",
+      "checks": "点検",
+      "details": "作業の詳細",
+      "evidence": "証拠",
+      "review": "確認",
+      "continue": "次へ",
+      "previous": "前の手順",
+      "editAnswers": "回答を編集",
+      "saveFailed": "変更を保存できませんでした。再試行してください。",
+      "savedLocally": "変更はこの端末に保存されます。",
+      "checksAnswered": "{{total}} 件中 {{completed}} 件の点検に回答済み",
+      "detailsIncomplete": "必須項目に有効な値を入力してください。",
+      "evidenceRequired": "続行するには証拠を1件以上追加してください。"
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "2文字以上のワークスペースを入力してください。",
         "identifier": "2文字以上のメールアドレスまたはユーザー名を入力してください。",
         "password": "パスワードを入力してください。"
-      }
+      },
+      "showPassword": "パスワードを表示",
+      "hidePassword": "パスワードを隠す",
+      "connectionFailed": "接続できません。インターネット接続を確認して再試行してください。"
     },
     "assignedWorkUnavailable": {
       "title": "割り当て作業を利用できません",

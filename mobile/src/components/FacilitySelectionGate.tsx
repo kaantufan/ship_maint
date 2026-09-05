@@ -114,7 +114,7 @@ export function FacilitySelectionGate({ children }: PropsWithChildren) {
             onPress={() => { void confirm(); }}
             style={[styles.action, {
               backgroundColor: palette.action,
-              minHeight: tokens.size.minimumTouchTarget,
+              minHeight: Math.max(56, tokens.size.minimumTouchTarget),
               opacity: busy || !candidate ? 0.55 : 1,
             }]}
             testID="facility-selection-confirm"

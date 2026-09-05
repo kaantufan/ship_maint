@@ -49,7 +49,10 @@
     "neverSynced": "Nunca sincronizado",
     "noActiveRecord": "Sin registro activo",
     "saveState": "Estado del registro",
-    "heading": "Contexto operativo"
+    "heading": "Contexto operativo",
+    "showDetails": "Detalles de cuenta y sincronización",
+    "hideDetails": "Ocultar detalles",
+    "details": "Detalles"
   },
   "facilitySelection": {
     "title": "Seleccionar instalación",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "Mi trabajo",
-    "myWorkSubtitle": "Trabajo asignado listo para campo",
+    "myWorkSubtitle": "Elige un trabajo y sigue los pasos.",
     "workTitle": "Trabajo",
     "workSubtitle": "Resumen del trabajo de la instalación",
     "assetsTitle": "Activos",
@@ -179,7 +182,7 @@
     }
   },
   "assignedWorkList": {
-    "title": "Trabajo asignado",
+    "title": "Trabajos asignados",
     "loading": "Cargando trabajo asignado…",
     "empty": "No hay trabajo asignado a esta instalación.",
     "stale": "No se pudo actualizar el trabajo asignado. Vuelve a conectarte antes de confiar en esta lista.",
@@ -188,7 +191,9 @@
     "selected": "Seleccionado",
     "openHint": "Selecciona este trabajo exacto sin iniciarlo",
     "selectionError": "No se pudo seleccionar este trabajo. Actualiza la lista e inténtalo de nuevo.",
-    "itemLabel": "{{title}}, {{asset}}"
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Otros trabajos",
+    "backToList": "Mostrar trabajos asignados"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "Usar firma",
       "clearSignature": "Borrar firma",
       "signatureFailed": "No se pudo proteger la firma. Inténtalo de nuevo.",
-      "kind": { "PHOTO": "Foto", "FILE": "Documento PDF", "SIGNATURE": "Firma" }
+      "kind": {
+        "PHOTO": "Foto",
+        "FILE": "Documento PDF",
+        "SIGNATURE": "Firma"
+      }
     },
     "denied": {
       "VIEWER": "El acceso de visor es solo lectura. No se creó ningún cambio.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "Centro de sincronización",
-      "filters": { "ALL": "Todo", "RETRYABLE": "Reintento", "CONFLICT": "Conflicto", "REJECTED": "Rechazado", "QUARANTINED": "En cuarentena", "RECOVERED": "Recuperado" },
+      "filters": {
+        "ALL": "Todo",
+        "RETRYABLE": "Reintento",
+        "CONFLICT": "Conflicto",
+        "REJECTED": "Rechazado",
+        "QUARANTINED": "En cuarentena",
+        "RECOVERED": "Recuperado"
+      },
       "retryAt": "Reintentar después de {{time}}",
       "receiptAt": "Registrado el {{time}}",
-      "outcomes": { "REQUEUED": "En cola de nuevo", "DEFERRED": "Aplazado", "CORRECTION_REQUIRED": "Corrección lista para editar", "OMITTED": "Omitido" }
+      "outcomes": {
+        "REQUEUED": "En cola de nuevo",
+        "DEFERRED": "Aplazado",
+        "CORRECTION_REQUIRED": "Corrección lista para editar",
+        "OMITTED": "Omitido"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "Bomba de achique BP-04",
       "facility": "Dique seco 2",
       "identity": "Mara Chen · Técnica"
+    },
+    "guided": {
+      "title": "Siguiente paso",
+      "progress": "Paso {{current}} de {{total}}",
+      "questionProgress": "Pregunta {{current}} de {{total}}",
+      "checks": "Comprobaciones",
+      "details": "Detalles del trabajo",
+      "evidence": "Evidencias",
+      "review": "Revisar",
+      "continue": "Continuar",
+      "previous": "Paso anterior",
+      "editAnswers": "Editar respuestas",
+      "saveFailed": "No se pudieron guardar los cambios. Inténtalo de nuevo.",
+      "savedLocally": "Los cambios se guardan en este dispositivo.",
+      "checksAnswered": "{{completed}} de {{total}} comprobaciones respondidas",
+      "detailsIncomplete": "Completa los campos obligatorios con valores válidos.",
+      "evidenceRequired": "Añade al menos una evidencia para continuar."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "Introduce un espacio de trabajo de al menos 2 caracteres.",
         "identifier": "Introduce un correo o usuario de al menos 2 caracteres.",
         "password": "Introduce tu contraseña."
-      }
+      },
+      "showPassword": "Mostrar contraseña",
+      "hidePassword": "Ocultar contraseña",
+      "connectionFailed": "No se puede conectar. Comprueba tu conexión a internet e inténtalo de nuevo."
     },
     "assignedWorkUnavailable": {
       "title": "Trabajo asignado no disponible",

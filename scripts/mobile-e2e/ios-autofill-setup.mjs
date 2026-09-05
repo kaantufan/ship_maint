@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -98,13 +99,44 @@ function privatePath(io, file, isDirectory, maximum = 4096) {
       || io.realpathSync(file) !== file || (!isDirectory && (stat.size <= 0 || stat.size > maximum))) fail();
 }
 
-function boundedRun(command, args, { env, timeoutSeconds }) {
-  const result = spawnSync('/bin/bash', [path.resolve(directory, '../lib/run-bounded-command.sh'),
-    String(timeoutSeconds), command, ...args], {
-    env, encoding: null, maxBuffer: MAX_JSON, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  // Never propagate stderr or command environments into public diagnostics.
-  if (result.error || result.status !== 0) fail();
+const COMMAND_STAGES = new Set(['device-inventory', 'maestro-version', 'flow-open',
+  'hierarchy-before', 'flow-disable', 'hierarchy-after', 'flow-reopen', 'hierarchy-after-reopen', 'screenshot']);
+const COMMAND_SIGNALS = new Set(['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGILL', 'SIGTRAP', 'SIGABRT',
+  'SIGBUS', 'SIGFPE', 'SIGKILL', 'SIGSEGV', 'SIGPIPE', 'SIGALRM', 'SIGTERM', 'SIGSYS', 'SIGXCPU', 'SIGXFSZ']);
+const COMMAND_ERRORS = new Set(['E2BIG', 'EACCES', 'EAGAIN', 'EBADF', 'EFAULT', 'EINVAL', 'EIO',
+  'EMFILE', 'ENFILE', 'ENOENT', 'ENOEXEC', 'ENOMEM', 'ENOBUFS', 'ENOTDIR', 'EPERM', 'ETIMEDOUT',
+  'ERR_CHILD_PROCESS_STDIO_MAXBUFFER']);
+
+export function boundedRun(command, args, { env, timeoutSeconds, stage, onDiagnostic,
+  spawn = spawnSync, now = () => performance.now() }) {
+  if (!COMMAND_STAGES.has(stage) || typeof onDiagnostic !== 'function') fail();
+  const started = now();
+  let result;
+  try {
+    result = spawn('/bin/bash', [path.resolve(directory, '../lib/run-bounded-command.sh'),
+      String(timeoutSeconds), command, ...args], {
+      env, encoding: null, maxBuffer: MAX_JSON, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    result = { status: null, signal: null, error };
+  }
+  const elapsed = Math.round(now() - started);
+  const statusValid = result?.status === null
+    || (Number.isInteger(result?.status) && result.status >= 0 && result.status <= 255);
+  const signal = result?.signal == null ? null
+    : COMMAND_SIGNALS.has(result.signal) ? result.signal : 'UNKNOWN';
+  const hasError = result?.error != null;
+  const errorCode = !hasError ? null
+    : COMMAND_ERRORS.has(result.error?.code) ? result.error.code : 'UNKNOWN';
+  const elapsedValid = Number.isSafeInteger(elapsed) && elapsed >= 0;
+  const metadataValid = statusValid && signal !== 'UNKNOWN' && errorCode !== 'UNKNOWN' && elapsedValid
+    && !(result.status === 0 && signal !== null)
+    && !(result.status === null && signal === null && !hasError);
+  // These fixed fields are the entire diagnostic contract. Never serialize the
+  // spawn result, error object, messages, streams, arguments or environment.
+  onDiagnostic({ schemaVersion: 1, stage, status: statusValid ? result.status : null,
+    signal, errorCode, elapsedMilliseconds: elapsedValid ? elapsed : null, metadataValid });
+  if (!metadataValid || hasError || result.status !== 0 || signal !== null) fail();
   return result.stdout;
 }
 
@@ -122,7 +154,31 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     if (!environment.PATH || !environment.JAVA_HOME || !environment.HOME) fail();
     const env = { PATH: environment.PATH, JAVA_HOME: environment.JAVA_HOME,
       HOME: environment.HOME, TMPDIR: `${output}/`, LANG: 'tr_TR.UTF-8', LC_ALL: 'tr_TR.UTF-8' };
-    const execute = (command, args, timeoutSeconds = 90) => run(command, args, { env, timeoutSeconds });
+    const execute = (command, args, timeoutSeconds = 90) => {
+      let recorded = false;
+      const bytes = run(command, args, {
+        env, timeoutSeconds, stage,
+        onDiagnostic: (diagnostic) => {
+          if (recorded || !COMMAND_STAGES.has(stage)
+              || !exact(diagnostic, ['schemaVersion', 'stage', 'status', 'signal', 'errorCode', 'elapsedMilliseconds', 'metadataValid'])
+              || diagnostic.schemaVersion !== 1 || diagnostic.stage !== stage
+              || !(diagnostic.status === null || (Number.isInteger(diagnostic.status) && diagnostic.status >= 0 && diagnostic.status <= 255))
+              || !(diagnostic.signal === null || diagnostic.signal === 'UNKNOWN' || COMMAND_SIGNALS.has(diagnostic.signal))
+              || !(diagnostic.errorCode === null || diagnostic.errorCode === 'UNKNOWN' || COMMAND_ERRORS.has(diagnostic.errorCode))
+              || !(diagnostic.elapsedMilliseconds === null || (Number.isSafeInteger(diagnostic.elapsedMilliseconds) && diagnostic.elapsedMilliseconds >= 0))
+              || typeof diagnostic.metadataValid !== 'boolean') fail();
+          const file = path.join(output, `command-${stage}.json`);
+          const record = { schemaVersion: 1, stage, status: diagnostic.status, signal: diagnostic.signal,
+            errorCode: diagnostic.errorCode, elapsedMilliseconds: diagnostic.elapsedMilliseconds, metadataValid: diagnostic.metadataValid };
+          io.writeFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' });
+          privatePath(io, file, false);
+          recorded = true;
+          if (!diagnostic.metadataValid || diagnostic.elapsedMilliseconds === null || diagnostic.status !== 0 || diagnostic.signal !== null || diagnostic.errorCode !== null) fail();
+        },
+      });
+      if (!recorded) fail();
+      return bytes;
+    };
     stage = 'device-inventory';
     verifyAutoFillIdentity(runRoot, nonce, identity,
       parse(execute('xcrun', ['simctl', 'list', 'devices', '-j'], 15)));

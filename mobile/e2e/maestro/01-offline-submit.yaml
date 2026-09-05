@@ -65,10 +65,8 @@ name: P0 offline submit
     id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}
 - extendedWaitUntil:
     visible:
-      id: assigned-work-card
+      id: work-detail
     timeout: 60000
-- tapOn:
-    id: assigned-work-card
 - scrollUntilVisible:
     element:
       id: start-work
@@ -91,6 +89,21 @@ name: P0 offline submit
     id: checklist-0-affirmative
 - scrollUntilVisible:
     element:
+      id: guided-continue
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: guided-continue
+      enabled: true
+    timeout: 20000
+- tapOn:
+    id: guided-continue
+    enabled: true
+- scrollUntilVisible:
+    element:
       id: checklist-1-affirmative
     direction: DOWN
     timeout: 20000
@@ -98,11 +111,41 @@ name: P0 offline submit
     id: checklist-1-affirmative
 - scrollUntilVisible:
     element:
+      id: guided-continue
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: guided-continue
+      enabled: true
+    timeout: 20000
+- tapOn:
+    id: guided-continue
+    enabled: true
+- scrollUntilVisible:
+    element:
       id: checklist-2-affirmative
     direction: DOWN
     timeout: 20000
 - tapOn:
     id: checklist-2-affirmative
+- scrollUntilVisible:
+    element:
+      id: guided-continue
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: guided-continue
+      enabled: true
+    timeout: 20000
+- tapOn:
+    id: guided-continue
+    enabled: true
 - scrollUntilVisible:
     element:
       id: meter-input
@@ -113,6 +156,21 @@ name: P0 offline submit
 - eraseText
 - inputText: ${MAESTRO_E2E_METER_READING}
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: guided-continue
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: guided-continue
+      enabled: true
+    timeout: 20000
+- tapOn:
+    id: guided-continue
+    enabled: true
 - scrollUntilVisible:
     element:
       id: add-evidence

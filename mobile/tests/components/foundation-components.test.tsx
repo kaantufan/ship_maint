@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
+import { OperationalContext } from '@/components/OperationalContext';
 import { AppScaffold } from '@/components/AppScaffold';
 import { InboxBoard } from '@/components/InboxBoard';
 import { MorePanel } from '@/components/MorePanel';
@@ -208,18 +209,15 @@ beforeEach(async () => {
   setAssetScope('TECHNICIAN', true);
 });
 
-test('global chrome renders truthful unauthenticated defaults', () => {
+test('global chrome hides operational context before authentication', () => {
   const view = render(
     <AppScaffold titleKey="screens.myWorkTitle" subtitleKey="screens.myWorkSubtitle">
       <Text>Test content</Text>
     </AppScaffold>
   );
 
-  expect(within(view.getByTestId('facility-context')).getByText('No active facility')).toBeOnTheScreen();
-  expect(within(view.getByTestId('identity-context')).getByText('Not signed in')).toBeOnTheScreen();
-  expect(within(view.getByTestId('connection-context')).getByText('Connection unknown')).toBeOnTheScreen();
-  expect(within(view.getByTestId('last-sync-context')).getByText('Never synced')).toBeOnTheScreen();
-  expect(within(view.getByTestId('save-state-context')).getByText('No active record')).toBeOnTheScreen();
+  expect(view.queryByTestId('operational-context')).toBeNull();
+  expect(view.getByText('Test content')).toBeOnTheScreen();
   expect(view.queryByText('Drydock 2')).toBeNull();
   expect(view.queryByText('Mara Chen · Technician')).toBeNull();
 });
@@ -276,7 +274,8 @@ test('runtime and facility settings show localized sectors and honest device rec
       <Text>Content</Text>
     </RuntimeScaffold>
   );
-  expect(within(runtimeView.getByTestId('facility-context')).getByText('Vessel A · Maritime')).toBeOnTheScreen();
+  expect(within(runtimeView.getByTestId('facility-context')).getByText('Vessel A')).toBeOnTheScreen();
+  expect(within(runtimeView.getByTestId('facility-context')).getByText('Maritime')).toBeOnTheScreen();
   expect(runtimeView.queryByText('MARITIME')).toBeNull();
   runtimeView.unmount();
 
@@ -717,4 +716,24 @@ test('valid workspace submit produces a localized local-only result', async () =
       'fleet.neryth.app was validated locally. No connection was made.'
     );
   });
+});
+
+
+test('operational context keeps connection and pending state visible while account details are collapsed', async () => {
+  const view = render(<OperationalContext context={{
+    facilityName: 'Facility A', identityName: 'Technician A', connection: 'offline',
+    lastSuccessfulSync: null, saveState: 'pending',
+  }} />);
+  expect(view.getByTestId('facility-context')).toBeOnTheScreen();
+  expect(view.getByTestId('connection-context')).toBeOnTheScreen();
+  expect(view.getByTestId('save-state-context')).toBeOnTheScreen();
+  expect(view.queryByTestId('identity-context')).toBeNull();
+  const toggle = view.getByTestId('operational-context-details-toggle');
+  expect(toggle).toHaveProp('accessibilityState', { expanded: false });
+  fireEvent.press(toggle);
+  expect(toggle).toHaveProp('accessibilityState', { expanded: true });
+  expect(within(view.getByTestId('identity-context')).getByText('Technician A')).toBeOnTheScreen();
+  expect(within(view.getByTestId('last-sync-context')).getByText('Never synced')).toBeOnTheScreen();
+  fireEvent.press(toggle);
+  expect(view.queryByTestId('identity-context')).toBeNull();
 });

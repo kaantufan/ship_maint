@@ -73,3 +73,18 @@ test('selection failures are contained and announced without an unhandled press 
   await waitFor(() => expect(view.getByTestId('assigned-work-selection-error')).toBeOnTheScreen());
   expect(view.getByTestId(`assigned-work-item-${work(1).workOrderId}`)).not.toBeDisabled();
 });
+
+
+test('synchronous selection rejection stays contained and the same-tick double press starts one selection', async () => {
+  const onSelect = jest.fn(() => { throw new Error('synchronous stale target'); });
+  const item = work(1);
+  const view = render(<AssignedWorkList onSelect={onSelect} selectedWorkLocalId={null} workItems={[item]} />);
+  await act(async () => {
+    const row = view.getByTestId(`assigned-work-item-${item.workOrderId}`);
+    fireEvent.press(row);
+    fireEvent.press(row);
+  });
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('assigned-work-selection-error')).toBeOnTheScreen();
+  expect(view.getByTestId(`assigned-work-item-${item.workOrderId}`)).not.toBeDisabled();
+});

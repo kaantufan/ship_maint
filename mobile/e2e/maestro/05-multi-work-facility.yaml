@@ -75,5 +75,9 @@ name: P1 multi work and facility isolation
     id: assigned-work-item-${MAESTRO_E2E_DECOY_WORK_ORDER_ID}
 - tapOn:
     id: assigned-work-item-${MAESTRO_E2E_MULTI_WORK_ORDER_2_ID}
-- assertVisible:
-    id: assigned-work-card
+- extendedWaitUntil:
+    visible:
+      id: work-detail
+    timeout: 20000
+- assertNotVisible:
+    id: work-runner

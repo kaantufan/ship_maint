@@ -132,8 +132,7 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
   requireOrderedBlocks(offline, [
     '- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}\n    timeout: 60000',
     '- tapOn:\n    id: assigned-work-item-${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}',
-    '- extendedWaitUntil:\n    visible:\n      id: assigned-work-card\n    timeout: 60000',
-    '- tapOn:\n    id: assigned-work-card',
+    '- extendedWaitUntil:\n    visible:\n      id: work-detail\n    timeout: 60000',
     '- tapOn:\n    id: start-work',
   ], 'offline flow must select and open its exact assigned work before starting');
 
@@ -156,8 +155,7 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
   requireOrderedBlocks(multipartStart, [
     '- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}\n    timeout: 60000',
     '- tapOn:\n    id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}',
-    '- extendedWaitUntil:\n    visible:\n      id: assigned-work-card\n    timeout: 60000',
-    '- tapOn:\n    id: assigned-work-card',
+    '- extendedWaitUntil:\n    visible:\n      id: work-detail\n    timeout: 60000',
     '- tapOn:\n    id: start-work',
   ], 'multipart checkpoint must select and open its exact conflict work before starting');
   assert.doesNotMatch(multipartStart, /assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}/);
@@ -327,7 +325,7 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   assert.match(multipartStart, /add-document-evidence/);
   assert.match(
     multipartStart,
-    /id: assigned-work-item-\$\{MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID\}[\s\S]*?id: mobile-online-sync-state-complete-stage-complete[\s\S]*?id: assigned-work-card/,
+    /id: assigned-work-item-\$\{MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID\}[\s\S]*?id: mobile-online-sync-state-complete-stage-complete[\s\S]*?id: work-detail/,
     'multipart checkpoint must wait for the post-switch authoritative pull to settle before editing the draft',
   );
   assert.match(

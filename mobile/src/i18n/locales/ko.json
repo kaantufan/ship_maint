@@ -49,7 +49,10 @@
     "neverSynced": "동기화한 적 없음",
     "noActiveRecord": "활성 기록 없음",
     "saveState": "기록 상태",
-    "heading": "운영 컨텍스트"
+    "heading": "운영 컨텍스트",
+    "showDetails": "계정 및 동기화 세부 정보",
+    "hideDetails": "세부 정보 숨기기",
+    "details": "세부 정보"
   },
   "facilitySelection": {
     "title": "시설 선택",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "내 작업",
-    "myWorkSubtitle": "현장에서 수행할 배정 작업",
+    "myWorkSubtitle": "작업을 선택하고 단계를 따라 진행하세요.",
     "workTitle": "작업",
     "workSubtitle": "시설 범위 작업 개요",
     "assetsTitle": "자산",
@@ -179,7 +182,7 @@
     }
   },
   "assignedWorkList": {
-    "title": "할당된 작업",
+    "title": "배정된 작업",
     "loading": "할당된 작업을 불러오는 중…",
     "empty": "이 시설에 할당된 작업이 없습니다.",
     "stale": "할당된 작업을 새로 고칠 수 없습니다. 이 목록을 사용하기 전에 다시 연결하세요.",
@@ -188,7 +191,9 @@
     "selected": "선택됨",
     "openHint": "작업을 시작하지 않고 이 작업만 선택합니다",
     "selectionError": "이 작업을 선택할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.",
-    "itemLabel": "{{title}}, {{asset}}"
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "다른 작업",
+    "backToList": "배정된 작업 보기"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "서명 사용",
       "clearSignature": "서명 지우기",
       "signatureFailed": "서명을 보호하지 못했습니다. 다시 시도하세요.",
-      "kind": { "PHOTO": "사진", "FILE": "PDF 문서", "SIGNATURE": "서명" }
+      "kind": {
+        "PHOTO": "사진",
+        "FILE": "PDF 문서",
+        "SIGNATURE": "서명"
+      }
     },
     "denied": {
       "VIEWER": "뷰어는 읽기 전용입니다. 오프라인 변경이 생성되지 않았습니다.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "동기화 센터",
-      "filters": { "ALL": "전체", "RETRYABLE": "재시도", "CONFLICT": "충돌", "REJECTED": "거부됨", "QUARANTINED": "격리됨", "RECOVERED": "복구됨" },
+      "filters": {
+        "ALL": "전체",
+        "RETRYABLE": "재시도",
+        "CONFLICT": "충돌",
+        "REJECTED": "거부됨",
+        "QUARANTINED": "격리됨",
+        "RECOVERED": "복구됨"
+      },
       "retryAt": "{{time}} 이후 재시도",
       "receiptAt": "{{time}}에 기록",
-      "outcomes": { "REQUEUED": "다시 대기열에 추가됨", "DEFERRED": "연기됨", "CORRECTION_REQUIRED": "수정 항목 편집 가능", "OMITTED": "생략됨" }
+      "outcomes": {
+        "REQUEUED": "다시 대기열에 추가됨",
+        "DEFERRED": "연기됨",
+        "CORRECTION_REQUIRED": "수정 항목 편집 가능",
+        "OMITTED": "생략됨"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "빌지 펌프 BP-04",
       "facility": "드라이도크 2",
       "identity": "Mara Chen · 기술자"
+    },
+    "guided": {
+      "title": "다음 단계",
+      "progress": "{{total}}단계 중 {{current}}단계",
+      "questionProgress": "{{total}}개 질문 중 {{current}}번째",
+      "checks": "점검",
+      "details": "작업 세부 정보",
+      "evidence": "증빙",
+      "review": "검토",
+      "continue": "계속",
+      "previous": "이전 단계",
+      "editAnswers": "답변 수정",
+      "saveFailed": "변경 사항을 저장하지 못했습니다. 다시 시도하세요.",
+      "savedLocally": "변경 사항은 이 기기에 저장됩니다.",
+      "checksAnswered": "{{total}}개 점검 중 {{completed}}개 답변 완료",
+      "detailsIncomplete": "필수 항목에 유효한 값을 입력하세요.",
+      "evidenceRequired": "계속하려면 증빙을 하나 이상 추가하세요."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "2자 이상의 작업 공간을 입력하세요.",
         "identifier": "2자 이상의 이메일 주소 또는 사용자 이름을 입력하세요.",
         "password": "비밀번호를 입력하세요."
-      }
+      },
+      "showPassword": "비밀번호 표시",
+      "hidePassword": "비밀번호 숨기기",
+      "connectionFailed": "연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요."
     },
     "assignedWorkUnavailable": {
       "title": "할당 작업을 사용할 수 없음",

@@ -458,23 +458,30 @@ test('representative work reaches locally saved state within the interaction bud
     onQueue={onQueue}
     role="TECHNICIAN"
   />);
-  fireEvent.press(view.getByTestId('assigned-work-card'));
-  fireEvent.press(view.getByTestId('start-work'));
-  fireEvent.press(view.getByTestId('checklist-0-affirmative'));
-  fireEvent.press(view.getByTestId('checklist-1-affirmative'));
-  fireEvent.press(view.getByTestId('checklist-2-negative'));
-  fireEvent.changeText(view.getByTestId('meter-input'), '901.5');
-  fireEvent.press(view.getByTestId('add-evidence'));
+  let interactions = 0;
+  const press = (id: string) => { interactions += 1; fireEvent.press(view.getByTestId(id)); };
+  press('assigned-work-card');
+  await act(async () => { press('start-work'); });
+  for (const [index, answer] of ['affirmative', 'affirmative', 'negative'].entries()) {
+    expect(view.queryByTestId(`checklist-row-${(index + 1) % 3}`)).toBeNull();
+    await act(async () => { press(`checklist-${index}-${answer}`); });
+    press('guided-continue');
+  }
+  interactions += 1;
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '901.5'); });
+  press('guided-continue');
+  press('add-evidence');
   await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
-  fireEvent.press(view.getByTestId('camera-capture-action'));
+  press('camera-capture-action');
   await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
-  fireEvent.press(view.getByTestId('camera-use-photo'));
+  press('camera-use-photo');
   await waitFor(() => expect(view.getByTestId('evidence-ready')).toBeOnTheScreen());
-  fireEvent.press(view.getByTestId('review-completion'));
-  fireEvent.press(view.getByTestId('offline-submit'));
+  press('review-completion');
+  press('offline-submit');
   await waitFor(() => expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen());
   expect(onQueue).toHaveBeenCalledTimes(1);
-  expect(REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET).toBe(12);
+  expect(interactions).toBe(15);
+  expect(interactions).toBeLessThanOrEqual(REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET);
   expect(view.queryByPlaceholderText(/required note/i)).toBeNull();
 });
 
@@ -540,7 +547,7 @@ test('normalizes a locale decimal comma before persisting inventory consumption'
   const drafts: WorkExecutionDraft[] = [];
   const view = render(<WorkExecutionRunner
     cachedWork={work}
-    initialDraft={startForTest()}
+    initialDraft={{ ...readyForEvidence(), meter: startForTest().meter }}
     inventoryItems={[{ id: inventoryId, name: 'Seal kit', currentStock: '4', version: 6, unit: 'ea' }]}
     onCaptureCleanupFailure={jest.fn()}
     onDiscardEvidence={jest.fn()}
@@ -568,7 +575,7 @@ test('appends multiple READY evidence items and discards only an explicitly remo
   const view = render(<WorkExecutionRunner
     cachedWork={work}
     onCaptureCleanupFailure={jest.fn()}
-    initialDraft={{ ...startForTest(), evidenceItems: [oldEvidence] }}
+    initialDraft={{ ...readyForEvidence(), evidenceItems: [oldEvidence] }}
     onDiscardEvidence={async (record) => { events.push(`discard:${record.localId}`); }}
     onDraftChange={async (draft) => { events.push(`persist:${draft.evidenceItems.map((item) => item.localId).join(',')}`); }}
     onProtectPhoto={async () => replacement}
@@ -608,7 +615,7 @@ test('adds a PDF document through the owned protection callback without replacin
   const persisted: WorkExecutionDraft[] = [];
   const view = render(<WorkExecutionRunner
     cachedWork={work}
-    initialDraft={{ ...startForTest(), evidenceItems: [evidence] }}
+    initialDraft={{ ...readyForEvidence(), evidenceItems: [evidence] }}
     onCaptureCleanupFailure={jest.fn()}
     onDiscardEvidence={jest.fn()}
     onDraftChange={(draft) => { persisted.push(draft); }}
@@ -633,7 +640,7 @@ test('serializes concurrent ninth-slot additions, persists one tenth item, and d
     .mockResolvedValueOnce(eleventh);
   const view = render(<WorkExecutionRunner
     cachedWork={work}
-    initialDraft={{ ...startForTest(), evidenceItems: existing }}
+    initialDraft={{ ...readyForEvidence(), evidenceItems: existing }}
     onCaptureCleanupFailure={jest.fn()}
     onDiscardEvidence={async (record) => { discarded.push(record); }}
     onDraftChange={async (draft) => { persisted.push(draft); }}
@@ -664,7 +671,7 @@ test('serializes add/remove against the current draft and never resurrects remov
   const events: string[] = [];
   const view = render(<WorkExecutionRunner
     cachedWork={work}
-    initialDraft={{ ...startForTest(), evidenceItems: [first, second] }}
+    initialDraft={{ ...readyForEvidence(), evidenceItems: [first, second] }}
     onCaptureCleanupFailure={jest.fn()}
     onDiscardEvidence={async (record) => { events.push(`discard:${record.localId}`); }}
     onDraftChange={async (draft) => { events.push(`persist:${draft.evidenceItems.map((item) => item.localId).join(',')}`); }}
@@ -769,7 +776,9 @@ test('queue transition synchronously blocks Review Back and stale ordinary draft
     role="TECHNICIAN"
   />);
 
+  fireEvent.press(view.getByTestId('guided-previous'));
   const staleCaptureTime = pressCallbackIgnoringDisabled(view.getByTestId('capture-time-entry'));
+  fireEvent.press(view.getByTestId('guided-continue'));
   fireEvent.press(view.getByTestId('review-completion'));
   fireEvent.press(view.getByTestId('offline-submit'));
   await waitFor(() => expect(onQueue).toHaveBeenCalledTimes(1));
@@ -797,7 +806,7 @@ test('gives every evidence remove control a distinct accessible name', () => {
   const second = evidenceAt(32, 'SIGNATURE');
   const view = render(<WorkExecutionRunner
     cachedWork={work}
-    initialDraft={{ ...startForTest(), evidenceItems: [first, second] }}
+    initialDraft={{ ...readyForEvidence(), evidenceItems: [first, second] }}
     onCaptureCleanupFailure={jest.fn()}
     onDiscardEvidence={jest.fn()}
     onDraftChange={jest.fn()}
@@ -899,4 +908,139 @@ function startForTest(): WorkExecutionDraft {
     remoteAttachmentIds: null,
     correctionForOpId: null, updatedAt: '2026-08-05T00:00:00.000Z',
   };
+}
+
+function guidedRunnerProps(initialDraft = startForTest()) {
+  return {
+    cachedWork: work, initialDraft, role: 'TECHNICIAN' as const,
+    onCaptureCleanupFailure: jest.fn(), onDiscardEvidence: jest.fn(),
+    onDraftChange: jest.fn(async (): Promise<void> => undefined), onProtectPhoto: jest.fn(async () => evidence),
+    onQueue: jest.fn(async (draft: WorkExecutionDraft) => ({ ...draft, status: 'PENDING_EVIDENCE' as const })),
+  };
+}
+
+test('explicit list selection opens details without automatically starting work or a timer', async () => {
+  const props = guidedRunnerProps();
+  const view = render(<WorkExecutionRunner {...props} initialDraft={null} initiallyOpened />);
+  expect(view.getByTestId('work-detail')).toBeOnTheScreen();
+  expect(view.queryByTestId('assigned-work-card')).toBeNull();
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.press(view.getByTestId('start-work')); });
+  expect(props.onDraftChange).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('checklist-row-0')).toBeOnTheScreen();
+});
+
+test('repeated stale Continue handlers cannot skip the next unanswered question', async () => {
+  const props = guidedRunnerProps();
+  const view = render(<WorkExecutionRunner {...props} />);
+  await act(async () => { fireEvent.press(view.getByTestId('checklist-0-affirmative')); });
+  const staleContinue = pressCallbackIgnoringDisabled(view.getByTestId('guided-continue'));
+  act(() => { staleContinue(); staleContinue(); });
+  expect(view.getByTestId('checklist-row-1')).toBeOnTheScreen();
+  expect(view.queryByTestId('checklist-row-2')).toBeNull();
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+});
+
+test('guided answers await persistence, rollback visibly on rejection, and retry without skipping a question', async () => {
+  const props = guidedRunnerProps();
+  let rejectSave!: (error: Error) => void;
+  props.onDraftChange.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectSave = reject; }));
+  const view = render(<WorkExecutionRunner {...props} />);
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+  expect(view.queryByTestId('checklist-row-1')).toBeNull();
+  fireEvent.press(view.getByTestId('checklist-0-affirmative'));
+  await waitFor(() => expect(props.onDraftChange).toHaveBeenCalledTimes(1));
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+  act(() => pressHandlerIgnoringDisabled(view.getByTestId('guided-continue')));
+  expect(view.getByTestId('checklist-row-0')).toBeOnTheScreen();
+  await act(async () => { rejectSave(new Error('DISK_WRITE_FAILED')); });
+  expect(view.getByTestId('work-save-error')).toBeOnTheScreen();
+  expect(view.getByTestId('checklist-0-affirmative').props.accessibilityState.checked).toBe(false);
+  expect(view.queryByTestId('guided-saved')).toBeNull();
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+  await act(async () => { fireEvent.press(view.getByTestId('checklist-0-negative')); });
+  expect(view.queryByTestId('work-save-error')).toBeNull();
+  fireEvent.press(view.getByTestId('guided-continue'));
+  expect(view.getByTestId('checklist-row-1')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('guided-previous'));
+  expect(view.getByTestId('checklist-0-negative').props.accessibilityState.checked).toBe(true);
+  expect(props.onQueue).not.toHaveBeenCalled();
+});
+
+test('guided resume opens the first unanswered question and scope replacement resets progress and answers', async () => {
+  const initial = startForTest();
+  const resumed = { ...initial, checklist: initial.checklist.map((item, index) => index === 0 ? { ...item, answer: 'NO' as const } : item) };
+  const props = guidedRunnerProps(resumed);
+  const view = render(<WorkExecutionRunner {...props} />);
+  expect(view.getByTestId('checklist-row-1')).toBeOnTheScreen();
+  expect(view.queryByTestId('checklist-row-0')).toBeNull();
+  const changed = { ...startForTest(), facilityId: 'other-facility', localId: 'other-work' };
+  view.rerender(<WorkExecutionRunner {...props} initialDraft={changed} cachedWork={{ ...work, facilityId: changed.facilityId, localId: changed.localId }} />);
+  expect(view.getByTestId('checklist-row-0')).toBeOnTheScreen();
+  expect(view.getByTestId('checklist-0-negative').props.accessibilityState.checked).toBe(false);
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+});
+
+test('guided details reject invalid meter and selected quantities while retaining optional fields', async () => {
+  const inventoryId = 'part-1';
+  const initial = { ...readyForEvidence(), meter: { ...startForTest().meter!, value: '-1' } };
+  const props = guidedRunnerProps(initial);
+  const view = render(<WorkExecutionRunner {...props} inventoryItems={[{ id: inventoryId, name: 'Seal', currentStock: '4', version: 1, unit: 'ea' }]} />);
+  expect(view.getByTestId('guided-details')).toBeOnTheScreen();
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+  act(() => pressHandlerIgnoringDisabled(view.getByTestId('guided-continue')));
+  expect(view.queryByTestId('guided-evidence')).toBeNull();
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '9,5'); });
+  expect(view.getByTestId('guided-continue')).toBeEnabled();
+  await act(async () => { fireEvent.press(view.getByTestId(`inventory-toggle-${inventoryId}`)); });
+  await act(async () => { fireEvent.changeText(view.getByTestId(`inventory-quantity-${inventoryId}`), '0'); });
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+  await act(async () => { fireEvent.press(view.getByTestId(`inventory-toggle-${inventoryId}`)); });
+  expect(view.getByTestId('guided-continue')).toBeEnabled();
+  fireEvent.press(view.getByTestId('guided-continue'));
+  expect(view.getByTestId('review-completion')).toBeDisabled();
+  expect(view.queryByTestId('add-document-evidence')).toBeNull();
+  expect(view.queryByTestId('add-signature-evidence')).toBeNull();
+});
+
+test('guided review edits a persisted answer and a failed queue remains a retryable local draft', async () => {
+  const props = guidedRunnerProps({ ...readyForEvidence(), evidenceItems: [evidence] });
+  props.onQueue.mockRejectedValueOnce(new Error('QUEUE_PERSISTENCE_FAILED'));
+  const view = render(<WorkExecutionRunner {...props} />);
+  fireEvent.press(view.getByTestId('review-completion'));
+  fireEvent.press(view.getByTestId('review-edit-2'));
+  expect(view.getByTestId('checklist-row-2')).toBeOnTheScreen();
+  await act(async () => { fireEvent.press(view.getByTestId('checklist-2-negative')); });
+  fireEvent.press(view.getByTestId('guided-continue'));
+  fireEvent.press(view.getByTestId('guided-continue'));
+  fireEvent.press(view.getByTestId('review-completion'));
+  await act(async () => { fireEvent.press(view.getByTestId('offline-submit')); });
+  expect(view.getByTestId('work-save-error')).toBeOnTheScreen();
+  expect(view.queryByTestId('receipt-pending-evidence')).toBeNull();
+  expect(view.getByTestId('offline-submit')).toBeEnabled();
+  await act(async () => { fireEvent.press(view.getByTestId('offline-submit')); });
+  expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen();
+  expect(props.onQueue).toHaveBeenCalledTimes(2);
+  expect(props.onQueue.mock.calls[1]![0].checklist[2]?.answer).toBe('NO');
+});
+
+test('leaving guided work closes transient capture and preserves protected evidence on return', async () => {
+  const props = guidedRunnerProps({ ...readyForEvidence(), evidenceItems: [evidence] });
+  const view = render(<WorkExecutionRunner {...props} presentationActive />);
+  fireEvent.press(view.getByTestId('add-evidence'));
+  await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
+  fireEvent.press(view.getByTestId('camera-capture-action'));
+  await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+  view.rerender(<WorkExecutionRunner {...props} presentationActive={false} />);
+  expect(view.queryByTestId('camera-use-photo')).toBeNull();
+  view.rerender(<WorkExecutionRunner {...props} presentationActive />);
+  expect(view.getByTestId('evidence-item-0')).toBeOnTheScreen();
+  expect(props.onDiscardEvidence).not.toHaveBeenCalled();
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+  expect(props.onProtectPhoto).not.toHaveBeenCalled();
+});
+
+function readyForEvidence(): WorkExecutionDraft {
+  const draft = startForTest();
+  return { ...draft, checklist: draft.checklist.map((item) => ({ ...item, answer: 'YES' })), meter: { ...draft.meter!, value: '901.5' } };
 }

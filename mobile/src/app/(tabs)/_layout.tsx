@@ -5,103 +5,23 @@ import {
   Text,
   View,
   useWindowDimensions,
-  type ColorValue,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
+import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION, TAB_ICONS } from '@/components/NavigationTab';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
-import { resolveResponsiveLayout, type ViewportMetrics } from '@/design/responsive';
+import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
-import designTokens from '@/design/tokens.json';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
 
-export const TAB_BAR_LABEL_POSITION = 'below-icon' as const;
-export const TAB_BAR_GEOMETRY = Object.freeze({
-  barPaddingPerEdge: designTokens.space.sm,
-  iconWrapperHeight: 28,
-  itemPaddingPerEdge: 5,
-  labelLineHeight: 16,
-  labelLines: 2,
-});
-
-function normalizedFontScale(fontScale: number): number {
-  if (!Number.isFinite(fontScale) || fontScale <= 0) {
-    return 1;
-  }
-  return Math.min(fontScale, designTokens.type.maximumScale);
-}
-
-function normalizedBottomInset(bottomInset: number): number {
-  return Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
-}
-
-export function resolveTabBarHeight(metrics: ViewportMetrics, bottomInset = 0): number {
-  const labelHeight = Math.ceil(
-    TAB_BAR_GEOMETRY.labelLineHeight
-      * TAB_BAR_GEOMETRY.labelLines
-      * normalizedFontScale(metrics.fontScale),
-  );
-  return TAB_BAR_GEOMETRY.barPaddingPerEdge * 2
-    + TAB_BAR_GEOMETRY.itemPaddingPerEdge * 2
-    + TAB_BAR_GEOMETRY.iconWrapperHeight
-    + labelHeight
-    + normalizedBottomInset(bottomInset);
-}
-
-export function resolveTabBarLayout(metrics: ViewportMetrics, bottomInset = 0) {
-  const safeAreaInset = normalizedBottomInset(bottomInset);
-  const height = resolveTabBarHeight(metrics, safeAreaInset);
-  return {
-    height,
-    minHeight: height,
-    paddingBottom: TAB_BAR_GEOMETRY.barPaddingPerEdge + safeAreaInset,
-    paddingTop: TAB_BAR_GEOMETRY.barPaddingPerEdge,
-  } as const;
-}
-
-export function LocalizedTabLabel({
-  color,
-  labelKey,
-  testID,
-}: Readonly<{ color: ColorValue; labelKey: string; testID: string }>) {
-  const { t } = useTranslation();
-  const { tokens } = useAppTheme();
-  return (
-    <Text
-      maxFontSizeMultiplier={tokens.type.maximumScale}
-      numberOfLines={2}
-      style={[styles.tabLabel, { color }]}
-      testID={testID}
-    >
-      {t(labelKey)}
-    </Text>
-  );
-}
-
-export function TabSelectionIndicator({
-  selected,
-  testID,
-}: Readonly<{ selected: boolean; testID: string }>) {
-  const { palette, tokens } = useAppTheme();
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no"
-      style={[styles.tabIndicator, {
-        backgroundColor: selected ? palette.focus : 'transparent',
-        borderColor: selected ? palette.focus : 'transparent',
-        borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 0,
-      }]}
-      testID={testID}
-    />
-  );
-}
+export { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarHeight,
+  TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
 
 export default function TabLayout() {
   const { t } = useTranslation();
@@ -191,6 +111,7 @@ export default function TabLayout() {
                     tabBarIcon: ({ focused }) => (
                       <TabSelectionIndicator
                         selected={focused}
+                        routeId={route.id as keyof typeof TAB_ICONS}
                         testID={`tab-selection-${route.id}`}
                       />
                     ),
@@ -256,15 +177,4 @@ const styles = StyleSheet.create({
   },
   recoverySafeArea: { paddingHorizontal: 16, paddingTop: 8 },
   tabBoundary: { flex: 1 },
-  tabIndicator: { borderRadius: 999, height: 8, width: 24 },
-  tabLabel: {
-    flexShrink: 1,
-    fontSize: 12,
-    fontWeight: '700',
-    includeFontPadding: false,
-    lineHeight: TAB_BAR_GEOMETRY.labelLineHeight,
-    textAlign: 'center',
-    width: '100%',
-    writingDirection: 'auto',
-  },
 });

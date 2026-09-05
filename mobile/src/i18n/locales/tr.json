@@ -49,7 +49,10 @@
     "neverSynced": "Hiç eşitlenmedi",
     "noActiveRecord": "Etkin kayıt yok",
     "saveState": "Kayıt durumu",
-    "heading": "Operasyon bağlamı"
+    "heading": "Operasyon bağlamı",
+    "showDetails": "Hesap ve kayıt ayrıntıları",
+    "hideDetails": "Ayrıntıları gizle",
+    "details": "Ayrıntılar"
   },
   "facilitySelection": {
     "title": "Tesis seçin",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "İşlerim",
-    "myWorkSubtitle": "Sahaya hazır atanmış işler",
+    "myWorkSubtitle": "Bir iş seç, adımları takip et.",
     "workTitle": "İşler",
     "workSubtitle": "Tesis kapsamındaki işlere genel bakış",
     "assetsTitle": "Varlıklar",
@@ -188,7 +191,9 @@
     "selected": "Seçili",
     "openHint": "İşi başlatmadan yalnızca bu işi seçer",
     "selectionError": "Bu iş seçilemedi. Listeyi yenileyip tekrar dene.",
-    "itemLabel": "{{title}}, {{asset}}"
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Diğer işler",
+    "backToList": "Atanan işleri göster"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "İmzayı kullan",
       "clearSignature": "İmzayı temizle",
       "signatureFailed": "İmza korumaya alınamadı. Tekrar dene.",
-      "kind": { "PHOTO": "Fotoğraf", "FILE": "PDF belgesi", "SIGNATURE": "İmza" }
+      "kind": {
+        "PHOTO": "Fotoğraf",
+        "FILE": "PDF belgesi",
+        "SIGNATURE": "İmza"
+      }
     },
     "denied": {
       "VIEWER": "Görüntüleyici erişimi salt okunurdur. Çevrimdışı değişiklik oluşturulmadı.",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "Eşitleme Merkezi",
-      "filters": { "ALL": "Tümü", "RETRYABLE": "Yeniden denenecek", "CONFLICT": "Çakışma", "REJECTED": "Reddedildi", "QUARANTINED": "Karantinada", "RECOVERED": "Kurtarıldı" },
+      "filters": {
+        "ALL": "Tümü",
+        "RETRYABLE": "Yeniden denenecek",
+        "CONFLICT": "Çakışma",
+        "REJECTED": "Reddedildi",
+        "QUARANTINED": "Karantinada",
+        "RECOVERED": "Kurtarıldı"
+      },
       "retryAt": "{{time}} sonrasında yeniden denenecek",
       "receiptAt": "{{time}} tarihinde kaydedildi",
-      "outcomes": { "REQUEUED": "Yeniden sıraya alındı", "DEFERRED": "Ertelendi", "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır", "OMITTED": "Atlandı" }
+      "outcomes": {
+        "REQUEUED": "Yeniden sıraya alındı",
+        "DEFERRED": "Ertelendi",
+        "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır",
+        "OMITTED": "Atlandı"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "Sintine pompası BP-04",
       "facility": "Kuru Havuz 2",
       "identity": "Mara Chen · Teknisyen"
+    },
+    "guided": {
+      "title": "Sıradaki adım",
+      "progress": "Adım {{current}} / {{total}}",
+      "questionProgress": "Soru {{current}} / {{total}}",
+      "checks": "Kontrol",
+      "details": "İş ayrıntıları",
+      "evidence": "Kanıt",
+      "review": "İncele",
+      "continue": "Devam et",
+      "previous": "Önceki adım",
+      "editAnswers": "Yanıtları düzenle",
+      "saveFailed": "Değişiklikler kaydedilemedi. Yeniden dene.",
+      "savedLocally": "Değişiklikler bu cihaza kaydedilir.",
+      "checksAnswered": "{{total}} kontrolden {{completed}} tanesi yanıtlandı",
+      "detailsIncomplete": "Gerekli alanları geçerli değerlerle doldur.",
+      "evidenceRequired": "Devam etmek için en az bir kanıt ekle."
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "En az 2 karakterli bir çalışma alanı gir.",
         "identifier": "En az 2 karakterli bir e-posta adresi veya kullanıcı adı gir.",
         "password": "Parolanı gir."
-      }
+      },
+      "showPassword": "Şifreyi göster",
+      "hidePassword": "Şifreyi gizle",
+      "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene."
     },
     "assignedWorkUnavailable": {
       "title": "Atanmış iş kullanılamıyor",
@@ -533,12 +574,12 @@
       "privacyTitle": "Gizlilik ve hesap",
       "privacyDescription": "Gizlilik politikasını incele veya kimliği doğrulanmış hesap silme talebi gönder.",
       "openPrivacy": "Gizlilik politikasını aç",
-    "requestDeletion": "Hesap silme talebi oluştur",
-    "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
-    "currentPassword": "Mevcut parola",
-    "deletionReason": "Neden (isteğe bağlı)",
-    "confirmDeletion": "Silme talebini onayla",
-    "deletionAccepted": "Silme talebiniz güvenli biçimde alındı. Güncellemeler için sınırlı gizlilik durumu akışını izleyin.",
+      "requestDeletion": "Hesap silme talebi oluştur",
+      "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
+      "currentPassword": "Mevcut parola",
+      "deletionReason": "Neden (isteğe bağlı)",
+      "confirmDeletion": "Silme talebini onayla",
+      "deletionAccepted": "Silme talebiniz güvenli biçimde alındı. Güncellemeler için sınırlı gizlilik durumu akışını izleyin.",
       "deletionFailed": "Silme talebi kabul edilmedi. Hiçbir yerel veri sessizce kaldırılmadı.",
       "signOut": "Çıkış yap",
       "biometric": {
@@ -620,7 +661,14 @@
     "lastVerified": "Son doğrulama",
     "lastVerifiedValue": "Son doğrulama: {{date}}",
     "cachedStatus": "Önbelleğe alınmış hesap özeti",
-    "roles": { "superAdmin": "Süper yönetici", "admin": "Yönetici", "manager": "Müdür", "technician": "Teknisyen", "viewer": "Görüntüleyici", "requester": "Talep sahibi" },
+    "roles": {
+      "superAdmin": "Süper yönetici",
+      "admin": "Yönetici",
+      "manager": "Müdür",
+      "technician": "Teknisyen",
+      "viewer": "Görüntüleyici",
+      "requester": "Talep sahibi"
+    },
     "profile": {
       "title": "Profil",
       "verifiedDescription": "Aşağıda gösterilen zamanda doğrulanmış hesap özetindeki kimlik bilgileri.",
@@ -647,8 +695,15 @@
       "language": "Dil",
       "theme": "Renk teması",
       "motion": "Hareket",
-      "themeOptions": { "system": "Cihaz ayarını kullan", "light": "Açık", "dark": "Koyu" },
-      "motionOptions": { "system": "Cihaz ayarını kullan", "reduce": "Hareketi azalt" }
+      "themeOptions": {
+        "system": "Cihaz ayarını kullan",
+        "light": "Açık",
+        "dark": "Koyu"
+      },
+      "motionOptions": {
+        "system": "Cihaz ayarını kullan",
+        "reduce": "Hareketi azalt"
+      }
     }
   },
   "accountAccess": {

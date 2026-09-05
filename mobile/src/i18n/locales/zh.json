@@ -49,7 +49,10 @@
     "neverSynced": "从未同步",
     "noActiveRecord": "没有活动记录",
     "saveState": "记录状态",
-    "heading": "操作上下文"
+    "heading": "操作上下文",
+    "showDetails": "账户与同步详情",
+    "hideDetails": "隐藏详情",
+    "details": "详情"
   },
   "facilitySelection": {
     "title": "选择设施",
@@ -60,7 +63,7 @@
   },
   "screens": {
     "myWorkTitle": "我的工作",
-    "myWorkSubtitle": "已分配且可现场执行的工作",
+    "myWorkSubtitle": "选择任务，然后按步骤操作。",
     "workTitle": "工作",
     "workSubtitle": "设施范围内的工作概览",
     "assetsTitle": "资产",
@@ -179,7 +182,7 @@
     }
   },
   "assignedWorkList": {
-    "title": "已分配工作",
+    "title": "已分配任务",
     "loading": "正在加载已分配工作…",
     "empty": "此设施没有已分配的工作。",
     "stale": "无法刷新已分配工作。请重新连接后再使用此列表。",
@@ -188,7 +191,9 @@
     "selected": "已选择",
     "openHint": "仅选择此工作，不会启动它",
     "selectionError": "无法选择此工作。请刷新列表后重试。",
-    "itemLabel": "{{title}}，{{asset}}"
+    "itemLabel": "{{title}}，{{asset}}",
+    "otherWork": "其他任务",
+    "backToList": "显示已分配任务"
   },
   "workExecution": {
     "unlock": {
@@ -255,7 +260,11 @@
       "useSignature": "使用签名",
       "clearSignature": "清除签名",
       "signatureFailed": "无法保护签名，请重试。",
-      "kind": { "PHOTO": "照片", "FILE": "PDF 文档", "SIGNATURE": "签名" }
+      "kind": {
+        "PHOTO": "照片",
+        "FILE": "PDF 文档",
+        "SIGNATURE": "签名"
+      }
     },
     "denied": {
       "VIEWER": "查看者为只读权限，未创建离线更改。",
@@ -303,10 +312,22 @@
     },
     "sync": {
       "title": "同步中心",
-      "filters": { "ALL": "全部", "RETRYABLE": "重试", "CONFLICT": "冲突", "REJECTED": "已拒绝", "QUARANTINED": "已隔离", "RECOVERED": "已恢复" },
+      "filters": {
+        "ALL": "全部",
+        "RETRYABLE": "重试",
+        "CONFLICT": "冲突",
+        "REJECTED": "已拒绝",
+        "QUARANTINED": "已隔离",
+        "RECOVERED": "已恢复"
+      },
       "retryAt": "{{time}} 后重试",
       "receiptAt": "记录于 {{time}}",
-      "outcomes": { "REQUEUED": "已重新排队", "DEFERRED": "已延后", "CORRECTION_REQUIRED": "修正内容可编辑", "OMITTED": "已省略" }
+      "outcomes": {
+        "REQUEUED": "已重新排队",
+        "DEFERRED": "已延后",
+        "CORRECTION_REQUIRED": "修正内容可编辑",
+        "OMITTED": "已省略"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
@@ -356,6 +377,23 @@
       "assetName": "舱底泵 BP-04",
       "facility": "干船坞 2",
       "identity": "Mara Chen · 技术员"
+    },
+    "guided": {
+      "title": "下一步",
+      "progress": "第 {{current}} 步，共 {{total}} 步",
+      "questionProgress": "第 {{current}} 题，共 {{total}} 题",
+      "checks": "检查",
+      "details": "任务详情",
+      "evidence": "凭证",
+      "review": "核对",
+      "continue": "继续",
+      "previous": "上一步",
+      "editAnswers": "修改答案",
+      "saveFailed": "无法保存更改，请重试。",
+      "savedLocally": "更改会保存在此设备上。",
+      "checksAnswered": "已回答 {{completed}} 项检查，共 {{total}} 项",
+      "detailsIncomplete": "请在必填字段中输入有效值。",
+      "evidenceRequired": "请至少添加一项凭证以继续。"
     }
   },
   "fixtures": {
@@ -375,7 +413,10 @@
         "workspace": "请输入至少 2 个字符的工作区。",
         "identifier": "请输入至少 2 个字符的电子邮件地址或用户名。",
         "password": "请输入密码。"
-      }
+      },
+      "showPassword": "显示密码",
+      "hidePassword": "隐藏密码",
+      "connectionFailed": "无法连接。请检查网络连接后重试。"
     },
     "assignedWorkUnavailable": {
       "title": "无法使用已分配工作",
