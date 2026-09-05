@@ -276,6 +276,11 @@ cleanup() {
         "$native_dir/xcode-package-resolution.log:xcode-package-resolution.redacted.log" \
         "$native_dir/xcodebuild-tail.log:xcodebuild-tail.redacted.log" \
         "$native_dir/simulator-signing.log:simulator-signing.redacted.log" \
+        "$native_dir/autofill-setup.log:ios-autofill-setup.redacted.log" \
+        "$native_dir/autofill-setup/result.json:ios-autofill-setup.json" \
+        "$native_dir/autofill-setup/before.json:ios-autofill-before.json" \
+        "$native_dir/autofill-setup/after.json:ios-autofill-after.json" \
+        "$native_dir/autofill-setup/after-reopen.json:ios-autofill-after-reopen.json" \
         "$native_dir/prebuild.log:prebuild.redacted.log" "$native_dir/pods.log:pods.redacted.log"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
@@ -297,12 +302,16 @@ cleanup() {
           elif [[ "$primary_phase" == 'complete' ]]; then artifact_status=1; fi
         done
       done
-      if [[ -f "$native_dir/ios-final.png" && ! -L "$native_dir/ios-final.png" ]]; then
-        cp "$native_dir/ios-final.png" "$artifact_dir/ios-final.png" || artifact_status=1
-        chmod 600 "$artifact_dir/ios-final.png" || artifact_status=1
-      elif [[ "$primary_phase" == 'complete' ]]; then
-        artifact_status=1
-      fi
+      for copy_spec in "$native_dir/ios-final.png:ios-final.png" \
+        "$native_dir/autofill-setup/after-reopen.png:ios-autofill-after-reopen.png"; do
+        local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
+        if [[ -f "$source_file" && ! -L "$source_file" ]]; then
+          cp "$source_file" "$artifact_dir/$target_name" || artifact_status=1
+          chmod 600 "$artifact_dir/$target_name" || artifact_status=1
+        elif [[ "$primary_phase" == 'complete' ]]; then
+          artifact_status=1
+        fi
+      done
     elif [[ "$native_platform" == 'ANDROID_EMULATOR' ]]; then
       for copy_spec in \
         "$native_summary:native-summary.json" "$native_db_verification:native-db-verification.json" \

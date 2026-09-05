@@ -242,7 +242,7 @@ function addNativeEvidence(state) {
     schemaVersion: 2, runNonce: 'a'.repeat(32), deviceProfile: 'phone',
     deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
     udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
-    name: 'Neryth-Mobile-E2E-phone-aaaaaaaaaaaa', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-1',
+    name: 'Neryth-Mobile-E2E-phone-aaaaaaaaaaaa', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-5',
   };
   const digest = 'd'.repeat(64);
   fs.writeFileSync(path.join(state.root, 'native-summary.json'), JSON.stringify({
@@ -255,6 +255,21 @@ function addNativeEvidence(state) {
   }));
   fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify(nativeDatabase()));
   fs.writeFileSync(path.join(state.root, 'simulator.json'), JSON.stringify(simulator));
+  const off = { value: '0', checked: false };
+  fs.writeFileSync(path.join(state.root, 'ios-autofill-setup.json'), JSON.stringify({
+    schemaVersion: 1, status: 'VERIFIED',
+    simulator: Object.fromEntries(['udid', 'name', 'runtime', 'deviceType', 'deviceProfile'].map((key) => [key, simulator[key]])),
+    resourceId: 'AutoFillToggle', action: 'ALREADY_OFF', before: off, after: off, afterReopen: off,
+    coverage: 'AutoFillOFF', integration: 'PasswordManagerON_UNVERIFIED',
+  }));
+  for (const stage of ['before', 'after', 'after-reopen']) {
+    fs.writeFileSync(path.join(state.root, `ios-autofill-${stage}.json`), JSON.stringify({
+      attributes: { 'resource-id': 'AutoFillToggle', value: '0', checked: 'false', enabled: 'true',
+        accessibilityText: 'Parolaları ve Geçiş Anahtarlarını Otomatik Doldur', bounds: '[16,151][386,223]' },
+      checked: false, enabled: true, children: [],
+    }));
+  }
+  fs.writeFileSync(path.join(state.root, 'ios-autofill-after-reopen.png'), 'png\n');
   fs.writeFileSync(path.join(state.root, 'simulator-cleanup.json'), JSON.stringify({ ...simulator, status: 'DELETED' }));
   fs.writeFileSync(path.join(state.root, 'generated-ios-cleanup.json'), JSON.stringify({ status: 'DELETED' }));
   fs.writeFileSync(path.join(state.root, 'conflict-injection.json'), JSON.stringify({
@@ -560,6 +575,9 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
     'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
     'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',
     'simulator-signing.redacted.log',
+    'ios-autofill-setup.redacted.log', 'ios-autofill-setup.json',
+    'ios-autofill-before.json', 'ios-autofill-after.json',
+    'ios-autofill-after-reopen.json', 'ios-autofill-after-reopen.png',
     'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
     'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
     'maestro-offline.redacted.log', 'maestro-relaunch.redacted.log', 'maestro-reconnect.redacted.log',
@@ -573,7 +591,7 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
     for (const name of diagnosticArtifacts) {
       if (name !== 'cleanup.json') fs.writeFileSync(path.join(state.root, name), 'bounded evidence\n');
     }
-    assert.equal(fs.readdirSync(state.root).length, 40);
+    assert.equal(fs.readdirSync(state.root).length, 46);
     createReceipt(state.metadata, state.root, state.receipt);
     fs.rmSync(state.receipt);
     fs.writeFileSync(path.join(state.root, 'unexpected-runner-output.log'), 'not registered\n');
@@ -596,6 +614,38 @@ test('native receipt binds app, simulator, Maestro, database convergence and own
     fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify(database));
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes|Native receipt/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('iOS PASS cannot rehash missing or inconsistent AutoFill setup into valid coverage', () => {
+  for (const mutate of [
+    (state) => fs.rmSync(path.join(state.root, 'ios-autofill-after-reopen.json')),
+    (state) => {
+      const file = path.join(state.root, 'ios-autofill-setup.json');
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      value.integration = 'PasswordManagerON_VERIFIED';
+      fs.writeFileSync(file, JSON.stringify(value));
+    },
+    (state) => {
+      const file = path.join(state.root, 'ios-autofill-setup.json');
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      value.simulator.udid = 'BBBBBBBB-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+      fs.writeFileSync(file, JSON.stringify(value));
+    },
+    (state) => {
+      const file = path.join(state.root, 'ios-autofill-after-reopen.json');
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      value.attributes.value = '1'; value.attributes.checked = 'true'; value.checked = true;
+      fs.writeFileSync(file, JSON.stringify(value));
+    },
+  ]) {
+    const state = fixture();
+    try {
+      addNativeEvidence(state); mutate(state);
+      // Receipt creation would hash these current bytes; semantic validation
+      // must still reject missing evidence, another device or reopened ON.
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /AUTOFILL|missing required/i);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
 });
 
 test('native receipt rejects self-consistent profile, stage, scenario, cleanup and claim tampering', () => {

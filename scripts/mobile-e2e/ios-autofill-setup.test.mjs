@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { redactEvidence } from './redact-evidence.mjs';
+import {
+  readAutoFillState, verifyAutoFillIdentity, setupIosAutoFill,
+  validateAutoFillEvidence,
+} from './ios-autofill-setup.mjs';
+
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const nonce = 'a'.repeat(32);
+const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
+const identity = {
+  schemaVersion: 2, runNonce: nonce, deviceProfile: 'phone',
+  udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
+  name: 'Neryth-Mobile-E2E-phone-aaaaaaaaaaaa',
+  runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-5',
+  deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
+};
+const inventory = () => ({ devices: { [identity.runtime]: [{
+  udid: identity.udid, name: identity.name, deviceTypeIdentifier: identity.deviceType,
+  state: 'Booted', isAvailable: true,
+}] } });
+const hierarchy = (on = true) => ({ attributes: {}, children: [{
+  attributes: { 'resource-id': 'AutoFillToggle', value: on ? '1' : '0',
+    checked: String(on), enabled: 'true', bounds: '[16,151][386,223]',
+    accessibilityText: 'Parolaları ve Geçiş Anahtarlarını Otomatik Doldur' },
+  checked: on, enabled: true, children: [],
+}] });
+const bytes = (value) => Buffer.from(JSON.stringify(value));
+
+test('unique native AutoFill values agree with both checked states', () => {
+  for (const on of [true, false]) assert.deepEqual(readAutoFillState(bytes(hierarchy(on))),
+    { value: on ? '1' : '0', checked: on });
+});
+
+test('missing, ambiguous, malformed and inconsistent native controls fail closed', () => {
+  const wrong = [];
+  wrong.push(hierarchy()); wrong.at(-1).children = [];
+  wrong.push(hierarchy()); wrong.at(-1).children.push(hierarchy().children[0]);
+  for (const field of ['value', 'checked', 'enabled', 'bounds', 'accessibilityText']) {
+    const value = hierarchy(); value.children[0].attributes[field] = 'invalid'; wrong.push(value);
+  }
+  wrong.push(hierarchy()); wrong.at(-1).children[0].checked = false;
+  wrong.push(hierarchy()); wrong.at(-1).children[0].enabled = false;
+  for (const value of wrong) assert.throws(() => readAutoFillState(bytes(value)), /AUTOFILL/);
+  for (const value of [Buffer.alloc(0), Buffer.from('{'), Buffer.alloc(1024 * 1024 + 1)]) {
+    assert.throws(() => readAutoFillState(value), /AUTOFILL/);
+  }
+  let deep = hierarchy(); for (let i = 0; i < 65; i++) deep = { children: [deep] };
+  assert.throws(() => readAutoFillState(bytes(deep)), /AUTOFILL/);
+});
+
+test('run identity binds the exact canonical path, nonce and live owned device', () => {
+  assert.doesNotThrow(() => verifyAutoFillIdentity(runRoot, nonce, identity, inventory()));
+  for (const mutate of [
+    (v) => { v.runNonce = 'b'.repeat(32); }, (v) => { v.name = 'User phone'; },
+    (v) => { v.runtime += '-unknown'; }, (v) => { v.deviceType = 'another'; },
+    (v) => { v.udid = 'booted'; }, (v) => { v.deviceProfile = 'tablet'; },
+    (v) => { v.extra = true; },
+  ]) {
+    const value = globalThis.structuredClone(identity); mutate(value);
+    assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, value, inventory()), /AUTOFILL/);
+  }
+  for (const root of ['/tmp/user-device', `${runRoot}/..`, `${runRoot}/`]) {
+    assert.throws(() => verifyAutoFillIdentity(root, nonce, identity, inventory()), /AUTOFILL/);
+  }
+  for (const field of ['name', 'state', 'deviceTypeIdentifier', 'isAvailable']) {
+    const value = inventory(); value.devices[identity.runtime][0][field] = 'wrong';
+    assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, identity, value), /AUTOFILL/);
+  }
+  const duplicate = inventory(); duplicate.devices.other = [duplicate.devices[identity.runtime][0]];
+  assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, identity, duplicate), /AUTOFILL/);
+});
+
+function fixture(t, initial = true, failure = '') {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-autofill-test-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
+  fs.writeFileSync(path.join(root, 'native/simulator.json'), bytes(identity), { mode: 0o600 });
+  // Map the canonical production path onto an ordinary owned test directory.
+  // Pure identity tests above still exercise the unmodified exact-path check.
+  const resolve = (file) => file.startsWith(runRoot) ? root + file.slice(runRoot.length) : file;
+  const io = Object.create(fs);
+  for (const key of ['lstatSync', 'readFileSync', 'writeFileSync', 'mkdirSync', 'openSync']) {
+    io[key] = (file, ...args) => fs[key](resolve(file), ...args);
+  }
+  io.realpathSync = (file) => {
+    const actual = fs.realpathSync(resolve(file));
+    return actual.startsWith(root) ? runRoot + actual.slice(root.length) : actual;
+  };
+  const calls = [];
+  let on = initial;
+  const run = (command, args, options) => {
+    calls.push({ command, args, options });
+    assert.ok(options.timeoutSeconds > 0 && options.timeoutSeconds <= 180);
+    assert.equal(options.env.MAESTRO_E2E_PASSWORD, undefined);
+    assert.equal(options.env.NERYTH_MOBILE_E2E_MANIFEST, undefined);
+    assert.equal(options.env.HOME, '/preserved-user-home');
+    if (command === 'xcrun' && args.includes('devices')) {
+      const value = inventory();
+      if (failure === 'device') value.devices[identity.runtime][0].name = 'User-owned device';
+      return bytes(value);
+    }
+    if (args.includes('--version')) return Buffer.from(failure === 'version' ? '2.10.0\n' : '2.8.0\n');
+    if (args.includes('hierarchy')) {
+      const value = hierarchy(on);
+      if (failure === 'ambiguous') value.children.push(hierarchy(on).children[0]);
+      return bytes(value);
+    }
+    if (args.some((v) => v.endsWith('disable.yaml'))) {
+      if (failure === 'command') throw new Error('synthetic secret must not reach public output');
+      if (failure !== 'unchanged') on = false;
+    }
+    if (args.some((v) => v.endsWith('reopen.yaml')) && failure === 'reopened-on') on = true;
+    if (command === 'xcrun' && args.includes('screenshot')) {
+      const png = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(png);
+      png.writeUInt32BE(1206, 16); png.writeUInt32BE(2622, 20);
+      fs.writeFileSync(resolve(args.at(-1)), png, { mode: 0o600 });
+    }
+    return Buffer.from('OK\n');
+  };
+  const execute = () => setupIosAutoFill(runRoot, nonce, { io, run,
+    environment: { PATH: '/usr/bin:/bin', JAVA_HOME: '/known/java17', HOME: '/preserved-user-home',
+      MAESTRO_E2E_PASSWORD: 'must-not-pass' } });
+  return { root, io, calls, execute };
+}
+
+test('observed ON toggles once, then verifies immediate and reopened OFF', (t) => {
+  const value = fixture(t); const result = value.execute();
+  assert.equal(result.action, 'DISABLED');
+  assert.equal(result.coverage, 'AutoFillOFF');
+  assert.equal(result.integration, 'PasswordManagerON_UNVERIFIED');
+  assert.equal(value.calls.filter((c) => c.args.some((v) => v.endsWith('disable.yaml'))).length, 1);
+  assert.equal(value.calls.filter((c) => c.args.includes('hierarchy')).length, 3);
+  const flows = value.calls.filter((c) => c.args.includes('test'));
+  assert.equal(flows[0].args.includes('--no-reinstall-driver'), false);
+  assert.equal(flows[0].options.timeoutSeconds, 180);
+  assert.ok(flows.slice(1).every((c) => c.args.includes('--no-reinstall-driver')));
+  assert.ok(value.calls.filter((c) => c.args.includes('hierarchy')).every((c) => c.options.timeoutSeconds === 90));
+  assert.throws(value.execute, /AUTOFILL/); // Existing output is never clobbered.
+});
+
+test('already OFF is a no-op but still requires immediate and reopened readback', (t) => {
+  const value = fixture(t, false); const result = value.execute();
+  assert.equal(result.action, 'ALREADY_OFF');
+  assert.equal(value.calls.some((c) => c.args.some((v) => v.endsWith('disable.yaml'))), false);
+  assert.equal(value.calls.filter((c) => c.args.includes('hierarchy')).length, 3);
+});
+
+test('command failure, ineffective tap and state reverting on reopen cannot emit VERIFIED', (t) => {
+  for (const failure of ['command', 'unchanged', 'reopened-on']) {
+    const value = fixture(t, true, failure);
+    assert.throws(value.execute, (error) => {
+      assert.match(error.message, /^IOS_AUTOFILL_SETUP_REJECTED:(flow-disable|hierarchy-after|hierarchy-after-reopen)$/);
+      assert.doesNotMatch(error.message, /synthetic secret/);
+      return true;
+    });
+    assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
+  }
+});
+
+test('retained coverage and identity bind native readbacks and survive existing redaction', (t) => {
+  const value = fixture(t); const result = value.execute();
+  const hierarchies = { before: bytes(hierarchy(true)), after: bytes(hierarchy(false)),
+    afterReopen: bytes(hierarchy(false)) };
+  assert.doesNotThrow(() => validateAutoFillEvidence(result, identity, hierarchies));
+  for (const mutate of [
+    (v) => { v.simulator.udid = 'different'; }, (v) => { v.coverage = 'AutoFillON'; },
+    (v) => { v.integration = 'VERIFIED'; }, (v) => { v.action = 'ALREADY_OFF'; },
+    (v) => { v.after.value = '1'; }, (v) => { v.extra = true; },
+  ]) {
+    const hostile = globalThis.structuredClone(result); mutate(hostile);
+    assert.throws(() => validateAutoFillEvidence(hostile, identity, hierarchies), /AUTOFILL/);
+  }
+  assert.throws(() => validateAutoFillEvidence(result, identity,
+    { ...hierarchies, afterReopen: bytes(hierarchy(true)) }), /AUTOFILL/);
+  const redact = (object) => JSON.parse(redactEvidence(JSON.stringify(object)));
+  assert.doesNotThrow(() => validateAutoFillEvidence(redact(result), redact(identity),
+    Object.fromEntries(Object.entries(hierarchies).map(([key, buffer]) =>
+      [key, Buffer.from(redactEvidence(buffer.toString('utf8')))]))));
+});
+
+test('wrong live ownership and unprobed Maestro versions stop before Settings interaction', (t) => {
+  for (const failure of ['device', 'version']) {
+    const value = fixture(t, true, failure);
+    assert.throws(value.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:(device-inventory|maestro-version)$/);
+    assert.equal(value.calls.some((call) => call.args.includes('test')), false);
+  }
+});
+
+test('ambiguous hierarchy is retained for diagnosis and never toggles the control', (t) => {
+  const value = fixture(t, true, 'ambiguous');
+  assert.throws(value.execute, /IOS_AUTOFILL_SETUP_REJECTED:hierarchy-before/);
+  assert.equal(value.calls.some((call) => call.args.some((arg) => arg.endsWith('disable.yaml'))), false);
+  assert.ok(fs.existsSync(path.join(value.root, 'native/autofill-setup/before.json')));
+  assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
+});
+
+test('unsafe ownership files and directories are rejected before device access', (t) => {
+  for (const mutate of [
+    (v) => fs.chmodSync(path.join(v.root, 'native/simulator.json'), 0o644),
+    (v) => fs.chmodSync(path.join(v.root, 'native'), 0o755),
+    (v) => { const p = path.join(v.root, 'native/simulator.json'); fs.renameSync(p, `${p}.real`); fs.symlinkSync(`${p}.real`, p); },
+  ]) {
+    const value = fixture(t); mutate(value);
+    assert.throws(value.execute, /AUTOFILL/);
+    assert.equal(value.calls.length, 0);
+  }
+});
+
+test('setup flow uses only observed ids and selector-relative knob coordinates', () => {
+  const read = (name) => fs.readFileSync(path.join(directory, 'ios-autofill', name), 'utf8');
+  assert.match(read('open.yaml'), /id: com\.apple\.settings\.general/);
+  assert.match(read('open.yaml'), /id: AUTOFILL/);
+  assert.match(read('disable.yaml'), /id: AutoFillToggle\n {4}checked: true\n {4}point: "90%,50%"/);
+  assert.match(read('reopen.yaml'), /id: BackButton[\s\S]*id: AUTOFILL/);
+  for (const name of ['open.yaml', 'disable.yaml', 'reopen.yaml']) {
+    assert.doesNotMatch(read(name), /clearState|clearKeychain|setPermissions|optional|\$\{/);
+  }
+});

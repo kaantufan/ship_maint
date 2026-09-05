@@ -1,0 +1,9 @@
+appId: com.apple.Preferences
+---
+- launchApp
+- tapOn:
+    id: com.apple.settings.general
+- tapOn:
+    id: AUTOFILL
+- assertVisible:
+    id: AutoFillToggle

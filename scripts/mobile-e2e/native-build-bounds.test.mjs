@@ -161,3 +161,18 @@ test('simulator signing is ad-hoc, team/profile-free and verified before install
   assert.match(ios, /"\$app_path" com\.neryth\.cmms/);
   assert.match(read('run-local.sh'), /simulator-signing\.log:simulator-signing\.redacted\.log/);
 });
+
+test('owned AutoFill setup precedes fixture reads and retains separate coverage evidence', () => {
+  const ios = read('run-ios-simulator.sh');
+  const setup = ios.indexOf('node "$script_dir/ios-autofill-setup.mjs"');
+  assert.ok(setup > ios.indexOf('phase_failpoint after-simulator-cert'));
+  assert.ok(setup < ios.indexOf('cd "$repository_root/mobile"'));
+  assert.ok(setup < ios.indexOf('maestro_environment='));
+  assert.ok(setup < ios.indexOf('password="$('));
+  assert.match(ios, /run_ios_logged_step 'AutoFillOFF device setup' 720/);
+  const archive = read('run-local.sh');
+  for (const file of ['result.json:ios-autofill-setup.json', 'before.json:ios-autofill-before.json',
+    'after.json:ios-autofill-after.json', 'after-reopen.json:ios-autofill-after-reopen.json',
+    'after-reopen.png:ios-autofill-after-reopen.png']) assert.ok(archive.includes(file));
+  assert.doesNotMatch(ios, /run_maestro .*autofill/);
+});

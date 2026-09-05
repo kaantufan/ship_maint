@@ -1,0 +1,12 @@
+appId: com.apple.Preferences
+---
+- assertVisible:
+    id: AutoFillToggle
+    checked: false
+- tapOn:
+    id: BackButton
+- tapOn:
+    id: AUTOFILL
+- assertVisible:
+    id: AutoFillToggle
+    checked: false

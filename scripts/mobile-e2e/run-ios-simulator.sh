@@ -91,6 +91,14 @@ xcrun simctl keychain "$simulator_udid" reset
 xcrun simctl keychain "$simulator_udid" add-root-cert "$NERYTH_MOBILE_E2E_CA_CERT_FILE"
 phase_failpoint after-simulator-cert
 
+# Prepare only the newly owned phone before reading any fixture credentials.
+# Password-manager-on integration remains a separate, unverified coverage gate.
+java_prefix="$(brew --prefix openjdk@17)"
+export JAVA_HOME="$java_prefix/libexec/openjdk.jdk/Contents/Home"
+export PATH="$java_prefix/bin:$PATH"
+run_ios_logged_step 'AutoFillOFF device setup' 720 "$native_dir/autofill-setup.log" \
+  node "$script_dir/ios-autofill-setup.mjs" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE"
+
 cd "$repository_root/mobile"
 printf '{"schemaVersion":1,"runNonce":"%s","relativePath":"mobile/ios"}\n' \
   "$NERYTH_MOBILE_E2E_RUN_NONCE" >"$native_dir/generated-ios.json"
@@ -199,9 +207,6 @@ source "$maestro_environment"
 password="$(<"$NERYTH_MOBILE_E2E_RUN_ROOT/secrets/audit_password")"
 export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
-java_prefix="$(brew --prefix openjdk@17)"
-export JAVA_HOME="$java_prefix/libexec/openjdk.jdk/Contents/Home"
-export PATH="$java_prefix/bin:$PATH"
 [[ "$(maestro --version)" == '2.8.0' ]] || mobile_e2e_die 'Maestro version is not the probed 2.8.0'
 
 run_maestro() {

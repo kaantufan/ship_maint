@@ -1,0 +1,12 @@
+appId: com.apple.Preferences
+---
+- assertVisible:
+    id: AutoFillToggle
+    checked: true
+- tapOn:
+    id: AutoFillToggle
+    checked: true
+    point: "90%,50%"
+- assertVisible:
+    id: AutoFillToggle
+    checked: false

@@ -10,6 +10,7 @@ import {
   validateAndroidDebugScan,
 } from './android-debug-scan.mjs';
 import { validateAndroidReleaseScan } from './android-release-scan.mjs';
+import { validateAutoFillEvidence } from './ios-autofill-setup.mjs';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
@@ -107,6 +108,9 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
   'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',
   'simulator-signing.redacted.log',
+  'ios-autofill-setup.redacted.log', 'ios-autofill-setup.json',
+  'ios-autofill-before.json', 'ios-autofill-after.json',
+  'ios-autofill-after-reopen.json', 'ios-autofill-after-reopen.png',
   'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
   'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
   'android-build-template-provenance.json', 'android-sdk-inventory.json',
@@ -1203,11 +1207,19 @@ function validateIosNativeEvidence(receipt, artifactDirectory, summary, database
   requireNativeArtifacts(artifactDirectory, [
     'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
     'xcode-build-settings.redacted.log', 'ios-final.png',
+    'ios-autofill-setup.json', 'ios-autofill-before.json', 'ios-autofill-after.json',
+    'ios-autofill-after-reopen.json', 'ios-autofill-after-reopen.png',
     ...NATIVE_MAESTRO_STAGES.flatMap(([stage]) => [
       `maestro-${stage}.xml`, `maestro-${stage}-summary.json`,
     ]),
   ]);
   const simulator = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator.json'), 'utf8'));
+  validateAutoFillEvidence(
+    JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'ios-autofill-setup.json'), 'utf8')),
+    simulator,
+    Object.fromEntries([['before', 'before'], ['after', 'after'], ['afterReopen', 'after-reopen']]
+      .map(([key, suffix]) => [key, fs.readFileSync(path.join(artifactDirectory, `ios-autofill-${suffix}.json`))])),
+  );
   const simulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator-cleanup.json'), 'utf8'));
   const nativeTreeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-ios-cleanup.json'), 'utf8'));
   if (!hasExactNativeSummaryContract(receipt, summary)
