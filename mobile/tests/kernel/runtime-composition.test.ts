@@ -6680,6 +6680,61 @@ describe('production mobile runtime cold start', () => {
     await database.closeAsync();
   });
 
+  it.each(['COMPLETE', 'BACKGROUND', 'DISCONNECT'] as const)(
+    'reconciles an offline cold-start unlock after reconnect without bypassing %s lifecycle guards',
+    async (outcome) => {
+      const candidate = await coldStartCandidateFixture({ rotateAuthorization: false });
+      const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+      const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+      try {
+        candidate.runtime.setOnline(false);
+        await candidate.runtime.start();
+        const offlineVault = await candidate.runtime.unlock();
+        expect(candidate.runtime.getSnapshot().phase).toBe('OFFLINE_READY');
+        expect(candidate.api.me).not.toHaveBeenCalled();
+        expect(candidate.api.bootstrap).not.toHaveBeenCalled();
+        expect(candidate.myWork).not.toHaveBeenCalled();
+        expect(candidate.secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+        expect(readProtected).not.toHaveBeenCalled();
+        expect(upload).not.toHaveBeenCalled();
+        await candidate.runtime.lockVault(offlineVault);
+
+        candidate.myWork.mockImplementationOnce(async (_facilityId, cursor) => {
+          expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(true);
+          expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+          if (outcome === 'BACKGROUND') candidate.runtime.setForeground(false);
+          if (outcome === 'DISCONNECT') candidate.runtime.setOnline(false);
+          return { protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [] };
+        });
+        candidate.runtime.setOnline(true);
+        if (outcome === 'COMPLETE') {
+          await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+          expect(candidate.runtime.getSnapshot()).toMatchObject({
+            phase: 'READY', onlineSyncState: 'COMPLETE', writeAuthority: 'FULL', leaseState: 'VALID',
+            activeFacility: { id: ids.facilityId }, assignedProjectionState: 'CURRENT',
+          });
+          expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(false);
+        } else {
+          await expect(candidate.runtime.unlock()).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+          expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+          expect(candidate.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+          expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(true);
+          expect(candidate.vault.lock).toHaveBeenCalled();
+        }
+        expect(candidate.api.me).toHaveBeenCalledTimes(1);
+        expect(candidate.api.bootstrap).toHaveBeenCalledTimes(1);
+        expect(candidate.myWork).toHaveBeenCalledTimes(1);
+        expect(readProtected).not.toHaveBeenCalled();
+        expect(upload).not.toHaveBeenCalled();
+      } finally {
+        await stopOnlineTestRuntime(candidate.runtime);
+        await candidate.runtime.lockVault().catch(() => undefined);
+        errors.mockRestore();
+      }
+    },
+  );
+
   it('keeps a cold-start candidate FROZEN when assigned-work support is unavailable', async () => {
     const candidate = await coldStartCandidateFixture({ includeMyWork: false });
     let replacement: ProductionMobileRuntime | null = null;

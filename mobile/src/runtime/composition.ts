@@ -8209,6 +8209,10 @@ export class ProductionMobileRuntime {
       this.session = session;
       if (!this.startupSession) this.startupSession = session;
       if (!this.snapshot.online) {
+        // Bind the restored session without dispatching or refreshing offline.
+        // A later online unlock configures its cached vault before the normal
+        // authority reconciliation, which requires this session's API client.
+        this.api = this.dependencies.createApi(session);
         this.publish({
           phase: 'LOCKED_OFFLINE',
           online: false,
