@@ -106,6 +106,7 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'native-summary.json', 'native-db-verification.json', 'conflict-injection.json',
   'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
   'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',
+  'simulator-signing.redacted.log',
   'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
   'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
   'android-build-template-provenance.json', 'android-sdk-inventory.json',

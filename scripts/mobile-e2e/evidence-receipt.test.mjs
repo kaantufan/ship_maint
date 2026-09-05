@@ -559,6 +559,7 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
     'backend.redacted.log', 'gateway.redacted.log', 'cleanup.json', 'process-identity.json',
     'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
     'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',
+    'simulator-signing.redacted.log',
     'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
     'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
     'maestro-offline.redacted.log', 'maestro-relaunch.redacted.log', 'maestro-reconnect.redacted.log',
@@ -572,7 +573,7 @@ test('receipt accepts the bounded diagnostic lane but rejects an unknown artifac
     for (const name of diagnosticArtifacts) {
       if (name !== 'cleanup.json') fs.writeFileSync(path.join(state.root, name), 'bounded evidence\n');
     }
-    assert.equal(fs.readdirSync(state.root).length, 39);
+    assert.equal(fs.readdirSync(state.root).length, 40);
     createReceipt(state.metadata, state.root, state.receipt);
     fs.rmSync(state.receipt);
     fs.writeFileSync(path.join(state.root, 'unexpected-runner-output.log'), 'not registered\n');

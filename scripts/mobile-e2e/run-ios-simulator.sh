@@ -122,7 +122,8 @@ xcode_arguments=(
   -derivedDataPath "$native_dir/DerivedData"
   -clonedSourcePackagesDirPath "$native_dir/SourcePackages"
   -packageCachePath "$native_dir/PackageCache"
-  -disablePackageRepositoryCache CODE_SIGNING_ALLOWED=NO TMPDIR="$ios_debug_tmp"
+  -disablePackageRepositoryCache CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+  DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER= TMPDIR="$ios_debug_tmp"
 )
 run_ios_logged_step 'SwiftPM resolution' 600 "$native_dir/xcode-package-resolution.log" \
   xcodebuild "${xcode_arguments[@]}" -resolvePackageDependencies
@@ -143,6 +144,8 @@ node "$script_dir/verify-embedded-config.mjs" --bundle "$app_path/main.jsbundle"
   --nonce "$NERYTH_MOBILE_E2E_RUN_NONCE" --platform ios
 plutil -extract CFBundleIdentifier raw "$app_path/Info.plist" | grep -Fx 'com.neryth.cmms' >/dev/null
 [[ -f "$app_path/PrivacyInfo.xcprivacy" ]] || mobile_e2e_die 'native privacy manifest is missing from the application'
+run_ios_logged_step 'Simulator signing verification' 45 "$native_dir/simulator-signing.log" \
+  node "$script_dir/verify-ios-simulator-signing.mjs" "$app_path" com.neryth.cmms
 xcrun simctl install "$simulator_udid" "$app_path"
 phase_failpoint after-app-install
 

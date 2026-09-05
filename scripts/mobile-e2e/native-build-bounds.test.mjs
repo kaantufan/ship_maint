@@ -75,7 +75,7 @@ test('every Xcode stage shares owned package paths and archives the resolver log
   const ios = read('run-ios-simulator.sh');
   assert.match(ios, /-clonedSourcePackagesDirPath "\$native_dir\/SourcePackages"/);
   assert.match(ios, /-packageCachePath "\$native_dir\/PackageCache"/);
-  assert.match(ios, /-disablePackageRepositoryCache CODE_SIGNING_ALLOWED=NO/);
+  assert.match(ios, /-disablePackageRepositoryCache CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-/);
   assert.equal((ios.match(/xcodebuild "\$\{xcode_arguments\[@\]\}"/g) ?? []).length, 3);
   assert.match(ios, /run_ios_logged_step 'SwiftPM resolution' 600/);
   assert.match(ios, /run_ios_logged_step 'Xcode build settings' 180/);
@@ -146,4 +146,18 @@ test('iOS keeps native Debug while selecting only its disposable embedded JS ada
   assert.doesNotMatch(ios, /export (?:EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG|NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL)=/);
   const flags = ios.indexOf("export NERYTH_MOBILE_E2E_IOS_BUNDLE_SENTINEL=");
   assert.ok(flags < ios.indexOf("run_ios_logged_step 'SwiftPM resolution'"));
+});
+
+
+test('simulator signing is ad-hoc, team/profile-free and verified before install', () => {
+  const ios = read('run-ios-simulator.sh');
+  assert.match(ios, /DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER=/);
+  assert.doesNotMatch(ios, /CODE_SIGNING_ALLOWED=NO|-allowProvisioningUpdates/);
+  const signing = ios.indexOf('verify-ios-simulator-signing.mjs');
+  assert.ok(signing > ios.indexOf('app_path='));
+  assert.ok(signing < ios.indexOf('xcrun simctl install'));
+  assert.match(ios, /run_ios_logged_step 'Simulator signing verification' 45/);
+  assert.match(ios, /"\$native_dir\/simulator-signing.log"/);
+  assert.match(ios, /"\$app_path" com\.neryth\.cmms/);
+  assert.match(read('run-local.sh'), /simulator-signing\.log:simulator-signing\.redacted\.log/);
 });

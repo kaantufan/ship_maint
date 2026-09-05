@@ -275,6 +275,7 @@ cleanup() {
         "$native_dir/xcode-build-settings.log:xcode-build-settings.redacted.log" \
         "$native_dir/xcode-package-resolution.log:xcode-package-resolution.redacted.log" \
         "$native_dir/xcodebuild-tail.log:xcodebuild-tail.redacted.log" \
+        "$native_dir/simulator-signing.log:simulator-signing.redacted.log" \
         "$native_dir/prebuild.log:prebuild.redacted.log" "$native_dir/pods.log:pods.redacted.log"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
