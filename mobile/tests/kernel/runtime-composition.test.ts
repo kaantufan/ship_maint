@@ -7,7 +7,7 @@ import type {
   MobileMeV2Response,
   MobileSyncRecoveryCommand,
 } from '@neryth/shared/mobile';
-import { MOBILE_CURRENT_PROTOCOL_VERSION } from '@neryth/shared/mobile';
+import { MOBILE_CURRENT_PROTOCOL_VERSION, MobileAttachmentState } from '@neryth/shared/mobile';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
 import { migrateVault } from '@/db/migrations';
@@ -2574,6 +2574,7 @@ async function coldStartCandidateFixture(input: {
   authorizationFixture?: boolean;
   authorizationPersistenceVisible?: boolean;
   rotateAuthorization?: boolean;
+  wallNow?: () => number;
 } = {}) {
   const slot = '10000000-0000-4000-8000-000000000001';
   const pendingAuthorityKey = 'neryth.pending-authority.v1';
@@ -2682,6 +2683,7 @@ async function coldStartCandidateFixture(input: {
   const runtime = new ProductionMobileRuntime({
     ...fixture.dependencies,
     authGateway: gateway,
+    ...(input.wallNow ? { wallNow: input.wallNow } : {}),
     createApi: () => api as never,
   });
   return {
@@ -6735,6 +6737,227 @@ describe('production mobile runtime cold start', () => {
     },
   );
 
+  it.each([
+    'FUTURE_RETRY', 'RETRYABLE_FAILURE', 'PART_TWO_FAILURE', 'SECOND_PENDING', 'BACKGROUND', 'DISCONNECT',
+    'AUTHORITY_CHANGED', 'SIGNING_KEY_MISSING',
+  ] as const)('recovers an unlock-owned online evidence retry without losing its owner (%s)', async (mode) => {
+    jest.useFakeTimers({ now: new Date('2026-08-05T00:00:00.000Z') });
+    const candidate = await coldStartCandidateFixture({ rotateAuthorization: false, wallNow: Date.now });
+    const base = pendingEvidenceDraft();
+    const draft: WorkExecutionDraft = {
+      ...base,
+      checklist: base.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: { partId: '00000000-0000-4000-8000-000000000022', expectedVersion: 3, value: '12' },
+      activeSegmentStartedAt: null, elapsedSeconds: 1,
+    };
+    candidate.candidateBootstrap.leases[0]!.lease.allowedOperationTypes = [
+      'WORK_ORDER_START', 'CHECKLIST_ITEM_CAS', 'MEASUREMENT_APPEND',
+      'EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT',
+    ];
+    candidate.database.bootstrapCacheFixture!.bootstrap_json = JSON.stringify(candidate.candidateBootstrap);
+    candidate.database.leaseFixture = cloneJson(candidate.candidateBootstrap.leases[0]!.lease);
+    candidate.database.leaseFixtures = new Map([[ids.facilityId, candidate.database.leaseFixture]]);
+    const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+    const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+    readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    const available = evidenceRuntime.parseAttachmentCompletionReceipt({
+      attachmentId: RUNTIME_ATTACHMENT_ID, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+    });
+    upload.mockResolvedValue(available);
+    // The sync engine is a peripheral here; the public coordinator, session,
+    // authority receipts, retry ownership, and vault closure remain real.
+    const engine = {
+      drainReady: jest.fn(async () => []), nextProgressAt: jest.fn(async () => null),
+      kick: jest.fn(async (batchId: string) => {
+        const batch = candidate.database.batchRows.get(batchId);
+        if (!batch) throw new Error('TEST_SYNC_BATCH_NOT_SEALED');
+        candidate.database.batchRows.set(batchId, {
+          ...batch, runtime_state: 'TERMINAL', convergence_state: 'CONVERGED',
+        });
+        candidate.database.syncReceipts.set(batchId, { state: 'TERMINAL', change_state: 'CONVERGED' });
+        for (const row of candidate.database.journalRows.get(batchId) ?? []) row.status = 'APPLIED';
+      }),
+    };
+    const engineSpy = jest.spyOn(candidate.runtime as never, 'createSyncEngine' as never)
+      .mockReturnValue(engine as never);
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    let multipartDatabase: RealSqliteRuntimeDatabase | null = null;
+    const multipartDatabaseSpies: jest.SpyInstance[] = [];
+    const uploadedParts: number[] = [];
+    const internals = candidate.runtime as unknown as {
+      pendingEvidenceInlineWaitCancellers: Set<() => void>;
+      evidenceRetryTimers: Map<string, unknown>;
+    };
+    const waitForInlineRetry = async () => {
+      for (let index = 0; index < 2_000 && internals.pendingEvidenceInlineWaitCancellers.size === 0; index += 1) {
+        await Promise.resolve();
+      }
+      expect(internals.pendingEvidenceInlineWaitCancellers.size).toBe(1);
+    };
+    try {
+      if (mode === 'PART_TWO_FAILURE') {
+        const database = new RealSqliteRuntimeDatabase();
+        multipartDatabase = database;
+        await migrateVault(database);
+        await database.runAsync(
+          `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,tombstone,sync_state,payload_json,updated_at)
+           VALUES (?,?,?,?,0,'READY',?,?)`,
+          draft.companyId, draft.principalId, draft.facilityId, draft.evidence!.localId,
+          JSON.stringify(draft.evidence), draft.updatedAt,
+        );
+        // Persist multipart allocations, ETags and upload attempts in SQLite.
+        // Other coordinator data keeps the existing deterministic peripheral.
+        const run = candidate.database.runAsync.bind(candidate.database);
+        const first = candidate.database.getFirstAsync.bind(candidate.database);
+        const all = candidate.database.getAllAsync.bind(candidate.database);
+        const isUploadSql = (sql: string) => /evidence_(multipart|upload|metadata)/.test(sql);
+        multipartDatabaseSpies.push(
+          jest.spyOn(candidate.database, 'runAsync').mockImplementation((sql, ...params) =>
+            isUploadSql(sql) ? database.runAsync(sql, ...params) : run(sql, ...params)),
+          jest.spyOn(candidate.database, 'getFirstAsync').mockImplementation((sql, ...params) =>
+            isUploadSql(sql) ? database.getFirstAsync(sql, ...params) : first(sql, ...params)),
+          jest.spyOn(candidate.database, 'getAllAsync').mockImplementation((sql, ...params) =>
+            isUploadSql(sql) ? database.getAllAsync(sql, ...params) : all(sql, ...params)),
+        );
+        const realUpload = jest.requireActual<typeof import('@/evidence/upload')>('@/evidence/upload').uploadSanitizedEvidence;
+        upload.mockImplementation((input) => realUpload({
+          ...input,
+          transport: {
+            init: async (request) => ({
+              descriptor: {
+                protocolVersion: 2, schemaVersion: 1, attachmentId: RUNTIME_ATTACHMENT_ID,
+                companyId: ids.companyId, facilityId: request.facilityId,
+                entityType: request.entityType, entityId: request.entityId,
+                fileName: request.fileName, evidenceKind: request.evidenceKind!, mimeType: request.mimeType,
+                byteSize: request.byteSize, sha256: request.sha256, state: MobileAttachmentState.UPLOADING,
+                createdAt: '2026-08-05T00:00:00.000Z',
+              },
+              multipartIntent: {
+                uploadId: 'unlock-part-two-retry', expiresAt: '2099-08-05T01:00:00.000Z',
+                parts: [1, 2].map((partNumber) => ({
+                  partNumber, byteStart: (partNumber - 1) * 2,
+                  byteEndExclusive: partNumber * 2, byteLength: 2,
+                  url: `https://upload.neryth.test/part-${partNumber}`,
+                })),
+              },
+              initializationStatus: 'READY', retryable: false,
+            }),
+            uploadPart: async (part) => {
+              uploadedParts.push(part.partNumber);
+              if (part.partNumber === 2 && uploadedParts.length === 2) throw new MobileTransportError();
+              return `etag-${part.partNumber}`;
+            },
+            complete: async () => available,
+          },
+        }));
+      }
+      candidate.runtime.setOnline(false);
+      await candidate.runtime.start();
+      await persistWorkDraft(candidate.database, draft);
+      const offline = await candidate.runtime.unlock();
+      expect(candidate.runtime.getSnapshot().phase).toBe('OFFLINE_READY');
+      await candidate.runtime.lockVault(offline);
+      if (mode === 'SIGNING_KEY_MISSING') candidate.secrets.delete(candidate.signingKeyName);
+      if (mode === 'RETRYABLE_FAILURE') {
+        upload.mockRejectedValueOnce(new MobileTransportError());
+      } else if (mode !== 'SIGNING_KEY_MISSING' && mode !== 'PART_TWO_FAILURE') {
+        await evidenceRuntime.scheduleEvidenceUploadRetry({
+          database: candidate.database, evidence: draft.evidence!,
+          errorCode: 'ATTACHMENT_UPLOAD_TRANSPORT_UNAVAILABLE', now: () => new Date(),
+        });
+      }
+      if (mode === 'SECOND_PENDING') {
+        upload.mockImplementationOnce(async (input) => {
+          await evidenceRuntime.scheduleEvidenceUploadRetry({
+            database: input.database, evidence: input.evidence,
+            errorCode: 'ATTACHMENT_SCAN_PENDING', now: () => new Date(),
+          });
+          return { attachmentId: RUNTIME_ATTACHMENT_ID, state: 'PENDING_SCAN', scannerStatus: 'PENDING', available: false };
+        });
+      }
+      candidate.runtime.setOnline(true);
+      const unlock = candidate.runtime.unlock();
+      void unlock.catch(() => undefined);
+      if (mode === 'SIGNING_KEY_MISSING') {
+        await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+        expect(candidate.secrets.has(candidate.signingKeyName)).toBe(false);
+        expect(upload).not.toHaveBeenCalled();
+        expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+        return;
+      }
+      if (mode === 'PART_TWO_FAILURE') {
+        // Part two failed before a completion-attempt row existed. There is
+        // no durable retry timestamp, so return a bounded recoverable result.
+        await expect(unlock).rejects.toThrow('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+        expect(uploadedParts).toEqual([1, 2]);
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'LOCKED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', onlineSyncState: 'FAILED',
+        });
+        expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(true);
+        expect(internals.evidenceRetryTimers.size).toBe(0);
+        expect(internals.pendingEvidenceInlineWaitCancellers.size).toBe(0);
+        await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+        expect(uploadedParts).toEqual([1, 2, 2]);
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'READY', onlineSyncState: 'COMPLETE', writeAuthority: 'FULL', leaseState: 'VALID',
+        });
+        expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(false);
+        return;
+      }
+      await waitForInlineRetry();
+      expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(true);
+      expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+      expect(candidate.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+      expect(internals.evidenceRetryTimers.size).toBe(0);
+      if (mode !== 'RETRYABLE_FAILURE') expect(readProtected).not.toHaveBeenCalled();
+      if (mode === 'BACKGROUND') candidate.runtime.setForeground(false);
+      if (mode === 'DISCONNECT') candidate.runtime.setOnline(false);
+      if (mode === 'AUTHORITY_CHANGED') candidate.runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+      await jest.advanceTimersByTimeAsync(30_000);
+      if (mode === 'BACKGROUND' || mode === 'DISCONNECT' || mode === 'AUTHORITY_CHANGED') {
+        await expect(unlock).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+        expect(upload).not.toHaveBeenCalled();
+        expect(candidate.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+        expect(candidate.runtime.getSnapshot().onlineSyncState).not.toBe('COMPLETE');
+        expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(true);
+        expect(candidate.vault.lock).toHaveBeenCalled();
+      } else if (mode === 'SECOND_PENDING') {
+        await expect(unlock).rejects.toThrow('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'LOCKED', onlineSyncState: 'FAILED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+          errorCode: 'MOBILE_AUTHORITY_EVIDENCE_PENDING',
+        });
+        expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(true);
+        expect(internals.pendingEvidenceInlineWaitCancellers.size).toBe(0);
+        expect(internals.evidenceRetryTimers.size).toBe(0);
+        expect(upload).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(60_000);
+        expect(upload).toHaveBeenCalledTimes(1);
+        // A later explicit user unlock must own a fresh reconciliation.
+        await expect(candidate.runtime.unlock()).resolves.toBe(candidate.vault);
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'READY', onlineSyncState: 'COMPLETE', writeAuthority: 'FULL', leaseState: 'VALID',
+        });
+        expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(false);
+      } else {
+        await expect(unlock).resolves.toBe(candidate.vault);
+        expect(candidate.runtime.getSnapshot()).toMatchObject({
+          phase: 'READY', onlineSyncState: 'COMPLETE', writeAuthority: 'FULL', leaseState: 'VALID',
+        });
+        expect(candidate.secrets.has(candidate.pendingAuthorityKey)).toBe(false);
+        expect(upload).toHaveBeenCalledTimes(mode === 'RETRYABLE_FAILURE' ? 2 : 1);
+        expect(engine.drainReady).toHaveBeenCalled();
+      }
+    } finally {
+      await stopOnlineTestRuntime(candidate.runtime);
+      await candidate.runtime.lockVault().catch(() => undefined);
+      engineSpy.mockRestore(); errors.mockRestore(); readProtected.mockReset(); upload.mockReset();
+      for (const spy of multipartDatabaseSpies) spy.mockRestore();
+      await multipartDatabase?.closeAsync();
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps a cold-start candidate FROZEN when assigned-work support is unavailable', async () => {
     const candidate = await coldStartCandidateFixture({ includeMyWork: false });
     let replacement: ProductionMobileRuntime | null = null;
@@ -6933,7 +7156,7 @@ describe('production mobile runtime cold start', () => {
       await pendingScanReady;
       const pendingInternals = candidate.runtime as unknown as {
         pendingEvidenceInlineWaitCancellers: Set<() => void>;
-        pendingEvidenceCandidateRetryAt: Map<string, number>;
+        pendingEvidenceAuthorityRetryAt: Map<string, unknown>;
         evidenceRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
       };
       if (mode === 'BACKGROUND' || mode === 'LOGOUT') {
@@ -7000,7 +7223,7 @@ describe('production mobile runtime cold start', () => {
         });
         expect(pendingInternals.evidenceRetryTimers.size).toBe(0);
         expect(pendingInternals.pendingEvidenceInlineWaitCancellers.size).toBe(0);
-        expect(pendingInternals.pendingEvidenceCandidateRetryAt.size).toBe(0);
+        expect(pendingInternals.pendingEvidenceAuthorityRetryAt.size).toBe(0);
         return;
       }
       if (mode === 'AUTH_401' || mode === 'AUTH_403' || mode === 'AUTH_403_BACKGROUND') {

@@ -50,6 +50,31 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 60000
 - tapOn:
     id: secure-unlock-action
+# The fixture has two deliberate part-two faults. The checkpoint flow may
+# already have consumed either one; only the typed recovery state permits retry.
+- extendedWaitUntil:
+    visible:
+      id: "tab-label-more|secure-unlock-evidence-retry"
+    timeout: 60000
+- repeat:
+    times: 2
+    while:
+      visible:
+        id: secure-unlock-evidence-retry
+    label: "At most two typed evidence retries"
+    commands:
+      - assertVisible: "Evidence pending"
+      - assertVisible:
+          id: secure-unlock-action
+          text: "Retry"
+          enabled: true
+      - tapOn:
+          id: secure-unlock-action
+          label: "Retry typed pending evidence"
+      - extendedWaitUntil:
+          visible:
+            id: "tab-label-more|secure-unlock-evidence-retry"
+          timeout: 60000
 - extendedWaitUntil:
     visible:
       id: tab-label-more

@@ -731,7 +731,8 @@ type UnlockOnlineHandoffContext = {
   fencedGeneration: number | null;
   lastOwnedGeneration: number | null;
   finalGeneration: number | null;
-  outcome: 'COMPLETE' | 'ACCESS_DISABLED' | null;
+  outcome: 'COMPLETE' | 'ACCESS_DISABLED' | 'EVIDENCE_PENDING' | null;
+  pendingEvidenceCapability: AuthoritativeOnlineSinkCapability | null;
   invalid: boolean;
   mutationReceipts: PendingAuthoritativeAuthorityMutationReceipt[];
 };
@@ -750,7 +751,8 @@ type UnlockOnlineHandoffReceipt = Readonly<{
   mutationReceipts: readonly PendingAuthoritativeAuthorityMutationReceipt[];
   startupLifecycleGeneration: number;
   connectivityEpoch: number;
-  outcome: 'COMPLETE' | 'ACCESS_DISABLED';
+  outcome: 'COMPLETE' | 'ACCESS_DISABLED' | 'EVIDENCE_PENDING';
+  pendingEvidenceCapability: AuthoritativeOnlineSinkCapability | null;
 }>;
 
 type PendingAuthoritativeAuthorityMutationTicket = Readonly<{
@@ -2236,7 +2238,9 @@ export class ProductionMobileRuntime {
   private readonly evidenceCaptureFlights = new Set<Promise<unknown>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly pendingEvidenceInlineWaitCancellers = new Set<() => void>();
-  private readonly pendingEvidenceCandidateRetryAt = new Map<string, number>();
+  private readonly pendingEvidenceAuthorityRetryAt = new Map<string, Readonly<{
+    retryAt: number; capability: AuthoritativeOnlineSinkCapability;
+  }>>();
   private loginInstallationId: string | null = null;
   private loginDeviceId: string | null = null;
   private queryScopeCleaner: () => Promise<void> | void = () => undefined;
@@ -10331,7 +10335,9 @@ export class ProductionMobileRuntime {
         this.publish({
           phase: requiresPasswordReauthentication
             ? 'REAUTHENTICATION_REQUIRED'
-            : !this.snapshot.online && lockedPhase === 'LOCKED' ? 'LOCKED_OFFLINE' : lockedPhase,
+            : code === 'MOBILE_AUTHORITY_EVIDENCE_PENDING'
+              ? this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE'
+              : !this.snapshot.online && lockedPhase === 'LOCKED' ? 'LOCKED_OFFLINE' : lockedPhase,
           ...(requiresPasswordReauthentication || candidateSinkIncomplete
             ? { writeAuthority: 'FROZEN' as const, leaseState: 'NO_LEASE' as const }
             : {}),
@@ -11084,6 +11090,28 @@ export class ProductionMobileRuntime {
           && mutationStateAfterOnlineResume.writer === null
           && mutationStateAfterOnlineResume.logoutFence === null
           && expectedPeerClaim;
+        const pendingEvidence = handoffReceipt?.pendingEvidenceCapability;
+        const pendingEvidenceIsCurrent = pendingEvidence !== null && pendingEvidence !== undefined
+          && pendingEvidence.kind === 'ONLINE_ATTEMPT'
+          && pendingEvidence.attempt === handoffReceipt?.attempt
+          && pendingEvidence.vault === vault
+          && pendingEvidence.session === session
+          && pendingEvidence.generation === this.runtimeGeneration
+          && pendingEvidence.bootstrap === this.bootstrap
+          && pendingEvidence.authorization === this.authorization
+          && pendingEvidence.signer === this.signer
+          && pendingEvidence.syncEngine === this.syncEngine
+          && pendingEvidence.facilityId === this.snapshot.activeFacility?.id
+          && pendingEvidence.pendingOwner === this.pendingAuthoritativeAuthorityOwner
+          && pendingEvidence.startOwner === this.pendingAuthoritativeAuthorityStartOwner
+          && pendingAuthoritativeAuthorityProcessOwnerClaimEquals(
+            processPendingAuthoritativeAuthorityOwners().get(this.credentialStoreProcessScope),
+            pendingEvidence.processOwnerClaim,
+          )
+          && this.snapshot.onlineSyncState === 'FAILED'
+          && this.snapshot.writeAuthority === 'FROZEN'
+          && this.snapshot.leaseState === 'NO_LEASE'
+          && this.snapshot.errorCode === 'MOBILE_AUTHORITY_EVIDENCE_PENDING';
         const handoffIsCurrent = handoffReceipt !== null
           && mutationReceiptChainIsExact
           && handoffReceipt.token === handoffToken
@@ -11112,8 +11140,10 @@ export class ProductionMobileRuntime {
           && this.snapshot.onlineAttemptId === handoffReceipt.attempt.id
           && (handoffReceipt.outcome === 'COMPLETE'
             ? this.snapshot.onlineSyncState === 'COMPLETE'
-            : this.snapshot.writeAuthority === 'FROZEN'
-              && this.snapshot.errorCode === 'MOBILE_ACCESS_DISABLED');
+            : handoffReceipt.outcome === 'EVIDENCE_PENDING'
+              ? pendingEvidenceIsCurrent
+              : this.snapshot.writeAuthority === 'FROZEN'
+                && this.snapshot.errorCode === 'MOBILE_ACCESS_DISABLED');
         const currentUnlockFlight = this.unlockFlight;
         if (!handoffIsCurrent
           || currentUnlockFlight === null
@@ -11124,6 +11154,11 @@ export class ProductionMobileRuntime {
         generation = handoffReceipt.finalGeneration;
         currentUnlockFlight.generation = generation;
         currentUnlockFlight.scopeKey = this.unlockScopeKey();
+        if (handoffReceipt.outcome === 'EVIDENCE_PENDING') {
+          generation = this.fenceWriteRuntime(false);
+          currentUnlockFlight.generation = generation;
+          throw new Error('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+        }
         // The online resume may replace the bootstrap graph while the vault
         // opener is still holding its pre-resume reference.  Rebind the
         // candidate and terminal kill-switch decision before validating or
@@ -11972,6 +12007,7 @@ export class ProductionMobileRuntime {
       lastOwnedGeneration: null,
       finalGeneration: null,
       outcome: null,
+      pendingEvidenceCapability: null,
       invalid: false,
       mutationReceipts: [],
     };
@@ -12003,6 +12039,7 @@ export class ProductionMobileRuntime {
           startupLifecycleGeneration: handoff.startupLifecycleGeneration,
           connectivityEpoch: handoff.connectivityEpoch,
           outcome: handoff.outcome,
+          pendingEvidenceCapability: handoff.pendingEvidenceCapability,
         });
       },
       () => null,
@@ -12275,6 +12312,7 @@ export class ProductionMobileRuntime {
       && onlineAttempt.connectivityEpoch === this.onlineConnectivityEpoch
       && this.isRuntimeGenerationCurrent(generation, vault, session)
       && isOnlinePendingAuthorityMutationCurrent();
+    let pendingEvidenceCapability: AuthoritativeOnlineSinkCapability | null = null;
     let periodicEngineOwner: Readonly<{
       facilityId: string;
       generation: number;
@@ -12589,6 +12627,7 @@ export class ProductionMobileRuntime {
             generation,
             session,
           });
+          pendingEvidenceCapability = capability;
           return {
             ...(capability ? { capability } : {}),
             suppressPublications: true,
@@ -12882,6 +12921,27 @@ export class ProductionMobileRuntime {
         this.cancelOnlineAttemptIfCurrent(onlineAttempt);
         return;
       }
+      if (errorCode(error) === 'MOBILE_AUTHORITY_EVIDENCE_PENDING' && pendingEvidenceCapability
+        && this.canRunPendingAuthorityInstallSink({ capability: pendingEvidenceCapability })) {
+        const capability = pendingEvidenceCapability;
+        if (!this.failOnlineAttempt(onlineAttempt, error, {
+          writeAuthority: 'FROZEN', leaseState: 'NO_LEASE',
+          ...(unlockHandoff ? {} : { phase: 'ERROR' as const }),
+        })) return;
+        // A failure receipt carries no authority grant. The owning unlock
+        // must still verify the full mutation chain and exact staged graph
+        // before it can classify this failure as retryable instead of stale.
+        if (unlockHandoff && !unlockHandoff.invalid
+          && unlockHandoff.lastOwnedGeneration === generation
+          && isOnlineCurrent() && this.ownsOnlineAttemptIdentity(onlineAttempt)
+          && this.bootstrap === capability.bootstrap
+          && this.pendingAuthoritativeAuthorityOwner === capability.pendingOwner) {
+          unlockHandoff.finalGeneration = generation;
+          unlockHandoff.outcome = 'EVIDENCE_PENDING';
+          unlockHandoff.pendingEvidenceCapability = capability;
+        }
+        return;
+      }
       if (isOrdinaryTransportOutage(error)) {
         let offlineFailure: unknown = error;
         let hydrationFailed = false;
@@ -13105,17 +13165,25 @@ export class ProductionMobileRuntime {
     if (!isCurrent()) return null;
     if (!markStage('EVIDENCE')) return null;
     let evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
-    if (evidenceOutcome.status === 'PENDING' && capability?.kind === 'VERIFIED_CANDIDATE') {
-      const retryCurrent = await this.waitForPendingEvidenceRetry(
-        bootstrap,
-        activeFacilityId!,
-        isCurrent,
-      );
-      if (!retryCurrent) return null;
-      evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
-    }
-    if (evidenceOutcome.status === 'PENDING' && capability?.kind === 'VERIFIED_CANDIDATE') {
-      throw new Error('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+    if (evidenceOutcome.status === 'PENDING' && capability) {
+      // Both private authority owners get one bounded retry. A detached
+      // FULL-only timer cannot advance an authority-fenced online attempt.
+      try {
+        const retryCurrent = await this.waitForPendingEvidenceRetry(
+          bootstrap,
+          activeFacilityId!,
+          isCurrent,
+          capability,
+        );
+        if (!isCurrent()) return null;
+        if (retryCurrent) evidenceOutcome = await this.resumePendingEvidenceWithOutcome(isCurrent, options);
+        if (!isCurrent()) return null;
+        if (evidenceOutcome.status === 'PENDING') throw new Error('MOBILE_AUTHORITY_EVIDENCE_PENDING');
+      } finally {
+        for (const [key, retry] of this.pendingEvidenceAuthorityRetryAt) {
+          if (retry.capability === capability) this.pendingEvidenceAuthorityRetryAt.delete(key);
+        }
+      }
     }
     if (evidenceOutcome.status === 'STALE') return null;
     if (evidenceOutcome.status === 'BLOCKED') {
@@ -14245,7 +14313,7 @@ export class ProductionMobileRuntime {
   private clearEvidenceRetryTimers(): void {
     for (const timer of this.evidenceRetryTimers.values()) clearTimeout(timer);
     this.evidenceRetryTimers.clear();
-    this.pendingEvidenceCandidateRetryAt.clear();
+    this.pendingEvidenceAuthorityRetryAt.clear();
     for (const cancel of [...this.pendingEvidenceInlineWaitCancellers]) cancel();
     this.pendingEvidenceInlineWaitCancellers.clear();
   }
@@ -14254,15 +14322,16 @@ export class ProductionMobileRuntime {
     bootstrap: ReturnTypeOfBootstrap,
     facilityId: string,
     isCurrent: () => boolean,
+    capability: AuthoritativeOnlineSinkCapability,
   ): Promise<boolean> {
     if (!isCurrent()) return false;
     const prefix = `${bootstrap.principal.companyId}:${bootstrap.principal.principalId}:${bootstrap.principal.authzVersion}:${facilityId}:`;
-    const retryAts = [...this.pendingEvidenceCandidateRetryAt.entries()]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, retryAt]) => retryAt);
+    const retryAts = [...this.pendingEvidenceAuthorityRetryAt.entries()]
+      .filter(([key, retry]) => key.startsWith(prefix) && retry.capability === capability)
+      .map(([, retry]) => retry.retryAt);
     if (retryAts.length === 0) return false;
-    for (const key of [...this.pendingEvidenceCandidateRetryAt.keys()]) {
-      if (key.startsWith(prefix)) this.pendingEvidenceCandidateRetryAt.delete(key);
+    for (const [key, retry] of this.pendingEvidenceAuthorityRetryAt) {
+      if (key.startsWith(prefix) && retry.capability === capability) this.pendingEvidenceAuthorityRetryAt.delete(key);
     }
     const delay = Math.max(0, Math.min(30_000, Math.max(...retryAts) - this.wallNow()));
     if (delay === 0) return isCurrent();
@@ -14500,10 +14569,10 @@ export class ProductionMobileRuntime {
       const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
       if (!isCurrent()) return 'STALE';
       if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
-        if (options?.capability?.kind !== 'VERIFIED_CANDIDATE') {
+        if (!options?.capability) {
           this.scheduleEvidenceRetry(key, vault, durableRetryAt, draft);
         } else {
-          this.pendingEvidenceCandidateRetryAt.set(key, durableRetryAt);
+          this.pendingEvidenceAuthorityRetryAt.set(key, { retryAt: durableRetryAt, capability: options.capability });
         }
         return 'PENDING';
       }
@@ -14586,10 +14655,10 @@ export class ProductionMobileRuntime {
           const retryAt = await readEvidenceUploadRetryAt(vault.database, evidence);
           if (!isCurrent()) return 'STALE' as const;
           if (retryAt === null) throw new Error('ATTACHMENT_UPLOAD_RETRY_MISSING');
-          if (options?.capability?.kind !== 'VERIFIED_CANDIDATE') {
+          if (!options?.capability) {
             this.scheduleEvidenceRetry(key, vault, retryAt, draft);
           } else {
-            this.pendingEvidenceCandidateRetryAt.set(key, retryAt);
+            this.pendingEvidenceAuthorityRetryAt.set(key, { retryAt, capability: options.capability });
           }
           return 'PENDING' as const;
         }
@@ -14639,10 +14708,10 @@ export class ProductionMobileRuntime {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
       }
       if (isCurrent()) {
-        if (options?.capability?.kind !== 'VERIFIED_CANDIDATE') {
+        if (!options?.capability) {
           this.scheduleEvidenceRetry(key, vault, retryAt, draft);
         } else if (retryPersisted) {
-          this.pendingEvidenceCandidateRetryAt.set(key, retryAt);
+          this.pendingEvidenceAuthorityRetryAt.set(key, { retryAt, capability: options.capability });
         }
         if (this.isSelectedWorkScopeCurrent(draft) && !options?.suppressPublications) {
           this.publish({ errorCode: errorCode(error) });

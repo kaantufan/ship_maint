@@ -118,7 +118,7 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
 
   assert.match(
     offline,
-    /- extendedWaitUntil:\n    visible:\n      id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}\n    timeout:/,
+    /- extendedWaitUntil:\n {4}visible:\n {6}id: assigned-work-item-\$\{MAESTRO_E2E_BASELINE_WORK_ORDER_ID\}\n {4}timeout:/,
     'clean-state offline flow must wait for its exact assigned work item',
   );
   const requireOrderedBlocks = (source, blocks, message) => {
@@ -177,7 +177,7 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
   }
   assert.doesNotMatch(offline, /id: checklist-[012]-YES/);
 
-  const targetDeviceWait = /- extendedWaitUntil:\n    visible:\n      id: device-\$\{MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID\}\n    timeout:/;
+  const targetDeviceWait = /- extendedWaitUntil:\n {4}visible:\n {6}id: device-\$\{MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID\}\n {4}timeout:/;
   const targetDeviceWaitIndex = deviceDelivery.search(targetDeviceWait);
   const armTargetIndex = deviceDelivery.indexOf(
     '- tapOn:\n    id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}',
@@ -271,7 +271,7 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   assert.match(account, /id: tab-label-more/);
   assert.match(account, /id: read-only-access-banner/);
   assert.match(account, /id: sign-out/);
-  assert.doesNotMatch(account, /- extendedWaitUntil:\n    visible:\n      id: account-access-panel/);
+  assert.doesNotMatch(account, /- extendedWaitUntil:\n {4}visible:\n {6}id: account-access-panel/);
   assert.doesNotMatch(account, /id: account-use-another/);
   assert.match(account, /privacy-deletion-status-PSEUDONYMIZATION_PENDING/);
   assert.match(account, /privacy-status-(?:result|error)/);
@@ -364,4 +364,27 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   assert.match(accessibility, /settings-locale-ar/);
   assert.match(accessibility, /settings-theme-dark/);
   assert.match(accessibility, /tab-label-/);
+});
+
+
+test('multipart relaunch retries only the typed evidence state at most twice before mandatory conflict assertions', () => {
+  const flow = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
+  const gate = read('mobile/src/components/SecureUnlockGate.tsx');
+  const online = flow.slice(flow.indexOf('transport?state=online'));
+  const repeat = online.slice(online.indexOf('- repeat:'), online.indexOf('- extendedWaitUntil:\n    visible:\n      id: tab-label-more'));
+  assert.match(gate, /testID=\{evidenceRetry \? 'secure-unlock-evidence-retry' : undefined\}/);
+  assert.match(online, /id: "tab-label-more\|secure-unlock-evidence-retry"/);
+  assert.equal((repeat.match(/times: 2/g) ?? []).length, 1);
+  assert.match(repeat, /while:\n {6}visible:\n {8}id: secure-unlock-evidence-retry/);
+  assert.match(repeat, /assertVisible: "Evidence pending"/);
+  assert.match(repeat, /assertVisible:\n {10}id: secure-unlock-action\n {10}text: "Retry"\n {10}enabled: true/);
+  assert.equal((repeat.match(/- tapOn:/g) ?? []).length, 1);
+  assert.match(repeat, /label: "Retry typed pending evidence"/);
+  assert.match(repeat, /extendedWaitUntil:[\s\S]*id: "tab-label-more\|secure-unlock-evidence-retry"/);
+  assert.doesNotMatch(online, /optional:|clearState:|launchApp:|runFlow:|keyUnavailable|KEY_UNAVAILABLE|GENERATION_STALE/);
+  const mandatory = online.slice(online.indexOf('- extendedWaitUntil:\n    visible:\n      id: tab-label-more'));
+  assert.match(mandatory, /^- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000\n- tapOn:\n {4}id: tab-label-more/);
+  assert.match(mandatory, /scrollUntilVisible:[\s\S]*id: "sync-attention-\.\*"[\s\S]*timeout: 240000/);
+  assert.match(mandatory, /assertVisible:\n {4}id: "sync-attention-state-\.\*"/);
+  assert.match(mandatory, /assertVisible: "\(\?i\)conflict\|correction"/);
 });

@@ -178,6 +178,42 @@ test('transient biometric failure keeps retry and password re-login actions acce
   expect(unlock).toHaveBeenCalledTimes(2);
 });
 
+test('pending authority evidence offers an explicit retry without revealing work or claiming key loss', async () => {
+  const session: PrincipalVaultSession = {
+    database: {} as never, databaseName: 'vault.db', vaultId: 'vault',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  };
+  const unlock = jest.fn()
+    .mockRejectedValueOnce(new Error('MOBILE_AUTHORITY_EVIDENCE_PENDING'))
+    .mockResolvedValueOnce(session);
+  const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Evidence pending')).toBeOnTheScreen());
+  expect(view.queryByText('Secret work')).toBeNull();
+  expect(view.queryByText('Evidence key unavailable')).toBeNull();
+  expect(view.getByTestId('secure-unlock-evidence-retry')).toBeOnTheScreen();
+  expect(view.getByText('Retry')).toBeOnTheScreen();
+  expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
+  expect(view.queryByTestId('secure-unlock-password-fallback')).toBeNull();
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+  expect(unlock).toHaveBeenCalledTimes(2);
+});
+
+test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'])(
+  'a key failure still keeps secure unlock unavailable (%s)', async (code) => {
+    const unlock = jest.fn().mockRejectedValue(new Error(code));
+    const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
+    fireEvent.press(view.getByTestId('secure-unlock-action'));
+    await waitFor(() => expect(view.getByText('Evidence key unavailable')).toBeOnTheScreen());
+    expect(view.queryByText('Secret work')).toBeNull();
+    expect(view.queryByText('Evidence pending')).toBeNull();
+    expect(view.queryByTestId('secure-unlock-evidence-retry')).toBeNull();
+    expect(view.queryByTestId('secure-unlock-action')).toBeNull();
+  },
+);
+
 test('secure unlock gate closes the vault once on background and stays gated after foreground', async () => {
   let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
   const remove = jest.fn();

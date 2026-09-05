@@ -12,6 +12,7 @@ export type UnlockState =
   | 'UNLOCKED'
   | 'REVOKED'
   | 'KEY_UNAVAILABLE'
+  | 'EVIDENCE_RETRY'
   | 'BIOMETRIC_RETRY'
   | 'BIOMETRIC_INVALIDATED';
 
@@ -104,7 +105,7 @@ export function SecureUnlockGate({
   }, [closeSession, initialState]);
 
   const unlockVault = async () => {
-    if (effectiveState !== 'LOCKED' && effectiveState !== 'BIOMETRIC_RETRY') return;
+    if (effectiveState !== 'LOCKED' && effectiveState !== 'BIOMETRIC_RETRY' && effectiveState !== 'EVIDENCE_RETRY') return;
     const attemptGeneration = unlockGeneration.current;
     setGate({ observedInitialState: initialState, state: 'UNLOCKING' });
     try {
@@ -142,7 +143,9 @@ export function SecureUnlockGate({
         setGate({
           observedInitialState: initialState,
           state: attemptIsCurrent
-            ? isTransientBiometricError(error) ? 'BIOMETRIC_RETRY' : 'KEY_UNAVAILABLE'
+            ? error instanceof Error && error.message === 'MOBILE_AUTHORITY_EVIDENCE_PENDING'
+              ? 'EVIDENCE_RETRY'
+              : isTransientBiometricError(error) ? 'BIOMETRIC_RETRY' : 'KEY_UNAVAILABLE'
             : 'LOCKED',
         });
       }
@@ -151,15 +154,20 @@ export function SecureUnlockGate({
   if (effectiveState === 'UNLOCKED') return <>{children}</>;
   const biometricInvalidated = effectiveState === 'BIOMETRIC_INVALIDATED';
   const biometricRetry = effectiveState === 'BIOMETRIC_RETRY';
+  const evidenceRetry = effectiveState === 'EVIDENCE_RETRY';
   const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE' || biometricInvalidated;
-  const titleKey = biometricInvalidated
+  const titleKey = evidenceRetry
+    ? 'workExecution.receipts.PENDING_EVIDENCE.label'
+    : biometricInvalidated
     ? 'workExecution.unlock.biometricInvalidatedTitle'
     : biometricRetry
       ? 'workExecution.unlock.biometricRetryTitle'
     : unavailable
       ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedTitle' : 'keyUnavailableTitle'}`
       : 'workExecution.unlock.title';
-  const bodyKey = biometricInvalidated
+  const bodyKey = evidenceRetry
+    ? 'workExecution.receipts.PENDING_EVIDENCE.description'
+    : biometricInvalidated
     ? 'workExecution.unlock.biometricInvalidatedBody'
     : biometricRetry
       ? 'workExecution.unlock.biometricRetryBody'
@@ -175,7 +183,11 @@ export function SecureUnlockGate({
       <AccountStateFocusHeading focusKey={effectiveState} maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
         {t(titleKey)}
       </AccountStateFocusHeading>
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
+      <Text
+        maxFontSizeMultiplier={tokens.type.maximumScale}
+        style={[styles.body, { color: palette.mutedText }]}
+        testID={evidenceRetry ? 'secure-unlock-evidence-retry' : undefined}
+      >
         {t(bodyKey)}
       </Text>
       {!unavailable ? (
@@ -193,7 +205,8 @@ export function SecureUnlockGate({
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
             {t(effectiveState === 'UNLOCKING'
               ? 'workExecution.unlock.unlocking'
-              : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action')}
+              : evidenceRetry ? 'actions.retry'
+                : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action')}
           </Text>
         </Pressable>
       ) : null}
