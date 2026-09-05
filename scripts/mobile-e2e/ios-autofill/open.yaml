@@ -7,9 +7,21 @@ appId: com.apple.Preferences
     timeout: 10000
 - waitForAnimationToEnd:
     timeout: 5000
-- tapOn:
-    id: com.apple.settings.general
-    point: "20%,50%"
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: com.apple.settings.general
+        enabled: true
+      notVisible:
+        id: AUTOFILL
+    commands:
+      - tapOn:
+          id: com.apple.settings.general
+          enabled: true
+          point: "20%,50%"
+      - waitForAnimationToEnd:
+          timeout: 2000
 - extendedWaitUntil:
     visible:
       id: AUTOFILL

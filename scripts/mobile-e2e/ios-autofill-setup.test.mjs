@@ -225,7 +225,7 @@ test('unsafe ownership files and directories are rejected before device access',
 test('setup flow uses observed ids, bounded navigation and selector-relative targets', () => {
   const read = (name) => fs.readFileSync(path.join(directory, 'ios-autofill', name), 'utf8');
   assert.match(read('open.yaml'), /extendedWaitUntil:\n {4}visible:\n {6}id: com\.apple\.settings\.general\n {4}timeout: 10000/);
-  assert.match(read('open.yaml'), /waitForAnimationToEnd:\n {4}timeout: 5000\n- tapOn:\n {4}id: com\.apple\.settings\.general\n {4}point: "20%,50%"/);
+  assert.match(read('open.yaml'), /waitForAnimationToEnd:\n {4}timeout: 5000\n- repeat:\n {4}times: 3\n {4}while:\n {6}visible:\n {8}id: com\.apple\.settings\.general\n {8}enabled: true\n {6}notVisible:\n {8}id: AUTOFILL\n {4}commands:\n {6}- tapOn:\n {10}id: com\.apple\.settings\.general\n {10}enabled: true\n {10}point: "20%,50%"\n {6}- waitForAnimationToEnd:\n {10}timeout: 2000\n- extendedWaitUntil:/);
   assert.match(read('open.yaml'), /extendedWaitUntil:\n {4}visible:\n {6}id: AUTOFILL\n {4}timeout: 10000\n- tapOn:\n {4}id: AUTOFILL\n- assertVisible:\n {4}id: AutoFillToggle/);
   const disable = read('disable.yaml');
   assert.match(disable, /repeat:\n {4}times: 3\n {4}while:\n {6}visible:\n {8}id: AutoFillToggle\n {8}checked: true/);
@@ -233,7 +233,14 @@ test('setup flow uses observed ids, bounded navigation and selector-relative tar
   assert.equal((disable.match(/- tapOn:/g) ?? []).length, 1);
   assert.match(disable, /waitForAnimationToEnd:\n {10}timeout: 2000/);
   assert.match(disable, /- assertVisible:\n {4}id: AutoFillToggle\n {4}checked: false\n$/);
-  assert.match(read('reopen.yaml'), /id: BackButton[\s\S]*id: AUTOFILL/);
+  const reopen = read('reopen.yaml');
+  assert.match(reopen, /- assertVisible:\n {4}id: AutoFillToggle\n {4}checked: false\n- repeat:\n {4}times: 3\n {4}while:\n {6}visible:\n {8}id: AutoFillToggle\n {6}notVisible:\n {8}id: AUTOFILL\n {4}commands:\n {6}- tapOn:\n {10}id: BackButton\n {10}enabled: true\n {6}- waitForAnimationToEnd:\n {10}timeout: 2000\n- extendedWaitUntil:/);
+  assert.match(reopen, /extendedWaitUntil:\n {4}visible:\n {6}id: AUTOFILL\n {4}timeout: 10000\n- tapOn:\n {4}id: AUTOFILL\n- assertVisible:\n {4}id: AutoFillToggle\n {4}checked: false\n$/);
+  for (const navigation of [read('open.yaml'), reopen]) {
+    assert.equal((navigation.match(/- repeat:/g) ?? []).length, 1);
+    assert.equal((navigation.match(/- tapOn:/g) ?? []).length, 2);
+    assert.doesNotMatch(navigation, /runFlow|retry|swipe|scroll|launchApp:/);
+  }
   for (const name of ['open.yaml', 'disable.yaml', 'reopen.yaml']) {
     assert.doesNotMatch(read(name), /clearState|clearKeychain|setPermissions|optional|\$\{/);
   }
