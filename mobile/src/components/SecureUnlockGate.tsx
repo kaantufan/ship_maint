@@ -156,6 +156,10 @@ export function SecureUnlockGate({
   const biometricRetry = effectiveState === 'BIOMETRIC_RETRY';
   const evidenceRetry = effectiveState === 'EVIDENCE_RETRY';
   const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE' || biometricInvalidated;
+  const actionLabel = t(effectiveState === 'UNLOCKING'
+    ? 'workExecution.unlock.unlocking'
+    : evidenceRetry ? 'actions.retry'
+      : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action');
   const titleKey = evidenceRetry
     ? 'workExecution.receipts.PENDING_EVIDENCE.label'
     : biometricInvalidated
@@ -192,6 +196,7 @@ export function SecureUnlockGate({
       </Text>
       {!unavailable ? (
         <Pressable
+          accessibilityLabel={actionLabel}
           accessibilityRole="button"
           accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}
           disabled={effectiveState === 'UNLOCKING'}
@@ -203,10 +208,7 @@ export function SecureUnlockGate({
           testID="secure-unlock-action"
         >
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-            {t(effectiveState === 'UNLOCKING'
-              ? 'workExecution.unlock.unlocking'
-              : evidenceRetry ? 'actions.retry'
-                : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action')}
+            {actionLabel}
           </Text>
         </Pressable>
       ) : null}

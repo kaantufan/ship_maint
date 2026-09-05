@@ -167,6 +167,7 @@ test('transient biometric failure keeps retry and password re-login actions acce
 
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   await waitFor(() => expect(view.getByText('Biometric unlock was not completed')).toBeOnTheScreen());
+  expect(view.getByTestId('secure-unlock-action')).toHaveProp('accessibilityLabel', i18n.t('workExecution.unlock.retry'));
   expect(view.getByTestId('secure-unlock-gate').props.accessibilityLiveRegion).toBeUndefined();
   expect(view.getByTestId('account-state-heading')).toHaveProp('accessibilityRole', 'header');
   expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
@@ -176,6 +177,32 @@ test('transient biometric failure keeps retry and password re-login actions acce
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
   expect(unlock).toHaveBeenCalledTimes(2);
+});
+
+test.each(['en', 'tr'])('secure unlock exposes its current spoken action through busy and pending states (%s)', async (language) => {
+  await i18n.changeLanguage(language);
+  let rejectUnlock!: (error: Error) => void;
+  const unlock = jest.fn(() => new Promise<PrincipalVaultSession>((_resolve, reject) => { rejectUnlock = reject; }));
+  const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
+  const assertAction = (label: string, busy: boolean) => {
+    const action = view.getByTestId('secure-unlock-action');
+    expect(action).toHaveProp('accessibilityLabel', label);
+    expect(action).toHaveProp('accessibilityState', expect.objectContaining({ busy, disabled: busy }));
+    expect(view.getByRole('button', { name: label })).toBe(action);
+    expect(view.getByText(label)).toBeOnTheScreen();
+    if (busy) expect(action).toBeDisabled();
+    else expect(action).toBeEnabled();
+    expect(view.queryByText('Secret work')).toBeNull();
+  };
+
+  assertAction(i18n.t('workExecution.unlock.action'), false);
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  assertAction(i18n.t('workExecution.unlock.unlocking'), true);
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  expect(unlock).toHaveBeenCalledTimes(1);
+  await act(async () => { rejectUnlock(new Error('MOBILE_AUTHORITY_EVIDENCE_PENDING')); });
+  assertAction(i18n.t('actions.retry'), false);
+  expect(view.getByTestId('secure-unlock-evidence-retry')).toBeOnTheScreen();
 });
 
 test('pending authority evidence offers an explicit retry without revealing work or claiming key loss', async () => {
