@@ -9667,35 +9667,39 @@ describe('production mobile runtime cold start', () => {
       randomId: () => '80000000-0000-4000-8000-000000000008',
     });
 
-    await runtime.start();
-    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
-    expect((await loadActiveVaultSlot(fixture.dependencies.secretStore))?.offlineDeny).not.toBeNull();
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
-    expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED', writeAuthority: 'FROZEN', errorCode: 'REAUTHENTICATION_REQUIRED',
-    });
-    const adoptedEnrollment = JSON.parse(
-      secrets.get(signingEnrollmentSecretName('acme', 'tech@example.com'))!,
-    ) as Record<string, unknown>;
-    expect(adoptedEnrollment).toMatchObject({ v: 1, state: 'ADOPTED_PUBLIC' });
-    expect(adoptedEnrollment).not.toHaveProperty('privateKeyHex');
-    expect((runtime as unknown as { pendingSigningEnrollmentIdentity: unknown })
-      .pendingSigningEnrollmentIdentity).toBeNull();
-    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
-      slot: null,
-      offlineDeny: { reason: 'IDENTITY_TRANSITION' },
-    });
-    database.bootstrapCachePersistenceVisible = true;
-    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
-    await runtime.unlock();
-    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toEqual({
-      version: 2,
-      slot,
-      slots: [slot],
-      offlineDeny: null,
-    });
-    consoleError.mockRestore();
+    try {
+      await runtime.start();
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+      expect((await loadActiveVaultSlot(fixture.dependencies.secretStore))?.offlineDeny).not.toBeNull();
+      await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'REAUTHENTICATION_REQUIRED', writeAuthority: 'FROZEN', errorCode: 'REAUTHENTICATION_REQUIRED',
+      });
+      const adoptedEnrollment = JSON.parse(
+        secrets.get(signingEnrollmentSecretName('acme', 'tech@example.com'))!,
+      ) as Record<string, unknown>;
+      expect(adoptedEnrollment).toMatchObject({ v: 1, state: 'ADOPTED_PUBLIC' });
+      expect(adoptedEnrollment).not.toHaveProperty('privateKeyHex');
+      expect((runtime as unknown as { pendingSigningEnrollmentIdentity: unknown })
+        .pendingSigningEnrollmentIdentity).toBeNull();
+      expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+        slot: null,
+        offlineDeny: { reason: 'IDENTITY_TRANSITION' },
+      });
+      database.bootstrapCachePersistenceVisible = true;
+      await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'password' });
+      await runtime.unlock();
+      expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toEqual({
+        version: 2,
+        slot,
+        slots: [slot],
+        offlineDeny: null,
+      });
+    } finally {
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(runtime);
+    }
   });
 
   it('locks a deferred vault handle locally and never republishes its principal after logout', async () => {
