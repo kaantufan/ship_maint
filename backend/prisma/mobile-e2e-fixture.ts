@@ -1325,49 +1325,46 @@ export function assertExactNativeBatchEvidence(
         status: value.status,
         errorCode: value.errorCode,
     }));
+    // Fixed categories localize a failed gate without logging row values or exceptions.
+    const fail = (reason: 'BATCH_COUNT' | 'OPERATION_COUNT' | 'OPERATION_SET'
+        | 'OPERATION_IDENTITY' | 'OPERATION_SCOPE' | 'OPERATION_BATCH' | 'OPERATION_PAYLOAD_HASH'
+        | 'BATCH_IDENTITY' | 'BATCH_SCOPE' | 'BATCH_PROTOCOL' | 'BATCH_PAYLOAD_HASH'
+        | 'BATCH_COMPLETION' | 'BATCH_EXECUTION_ORDER' | 'BATCH_WIRE_ORDER'): never => {
+        throw new Error(`Native batch evidence is not exact: ${reason}`);
+    };
     const batchIds = new Set(batches.map(({ id }) => id));
-    if (batches.length !== expectation.completedBatchCount
-        || batchIds.size !== batches.length
-        || operations.length !== expectation.operationSet.length
-        || observedOperations !== expectedOperations
-        || operations.some((operation) => !UUID_PATTERN.test(operation.id)
-            || !UUID_PATTERN.test(operation.opId)
-            || !UUID_PATTERN.test(operation.idempotencyKey)
-            || operation.companyId !== expectation.companyId
-            || operation.facilityId !== expectation.facilityId
-            || operation.userId !== expectation.principalId
-            || operation.deviceId !== expectation.deviceId
-            || !batchIds.has(operation.batchId)
-            || !SHA256_PATTERN.test(operation.payloadHash)
-            || operation.payloadHash === '0'.repeat(64)
-            || computeFixtureCanonicalPayloadHash(operation.payload as CanonicalJsonValue) !== operation.payloadHash)
-        || batches.some((batch) => {
-            const batchOperations = operations.filter((operation) => operation.batchId === batch.id)
-                .sort((left, right) => left.batchOrder - right.batchOrder);
-            const orderedOpIds = batchOperations.map(({ opId }) => opId);
-            return !UUID_PATTERN.test(batch.id)
-                || batch.companyId !== expectation.companyId
-                || batch.facilityId !== expectation.facilityId
-                || batch.userId !== expectation.principalId
-                || batch.deviceId !== expectation.deviceId
-                || batch.protocolVersion !== 2
-                || batch.schemaVersion !== 1
-                // This persisted value attests the full wire batch accepted by
-                // mobileSyncService. It cannot be independently reconstructed
-                // here because lease tokens and device signatures are purposely
-                // not stored; operation payload hashes remain recomputed above.
-                || !SHA256_PATTERN.test(batch.payloadHash)
-                || batch.payloadHash === '0'.repeat(64)
-                || batch.status !== 'COMPLETED'
-                || !(batch.completedAt instanceof Date)
-                || !Number.isFinite(batch.completedAt.getTime())
-                || batchOperations.length < 1
-                || batchOperations.some((operation, index) => operation.deviceId !== batch.deviceId
-                    || operation.batchOrder !== index)
-                || !Array.isArray(batch.operationOrder)
-                || JSON.stringify(batch.operationOrder) !== JSON.stringify(orderedOpIds);
-        })) {
-        throw new Error('Native batch evidence is not exact');
+    if (batches.length !== expectation.completedBatchCount || batchIds.size !== batches.length) fail('BATCH_COUNT');
+    if (operations.length !== expectation.operationSet.length) fail('OPERATION_COUNT');
+    if (observedOperations !== expectedOperations) fail('OPERATION_SET');
+    for (const operation of operations) {
+        if (!UUID_PATTERN.test(operation.id) || !UUID_PATTERN.test(operation.opId)
+            || !UUID_PATTERN.test(operation.idempotencyKey)) fail('OPERATION_IDENTITY');
+        if (operation.companyId !== expectation.companyId || operation.facilityId !== expectation.facilityId
+            || operation.userId !== expectation.principalId || operation.deviceId !== expectation.deviceId) fail('OPERATION_SCOPE');
+        if (!batchIds.has(operation.batchId)) fail('OPERATION_BATCH');
+        if (!SHA256_PATTERN.test(operation.payloadHash) || operation.payloadHash === '0'.repeat(64)) fail('OPERATION_PAYLOAD_HASH');
+        let payloadHash = '';
+        try { payloadHash = computeFixtureCanonicalPayloadHash(operation.payload as CanonicalJsonValue); }
+        catch { fail('OPERATION_PAYLOAD_HASH'); }
+        if (payloadHash !== operation.payloadHash) fail('OPERATION_PAYLOAD_HASH');
+    }
+    for (const batch of batches) {
+        const batchOperations = operations.filter((operation) => operation.batchId === batch.id)
+            .sort((left, right) => left.batchOrder - right.batchOrder);
+        const orderedOpIds = batchOperations.map(({ opId }) => opId);
+        if (!UUID_PATTERN.test(batch.id)) fail('BATCH_IDENTITY');
+        if (batch.companyId !== expectation.companyId || batch.facilityId !== expectation.facilityId
+            || batch.userId !== expectation.principalId || batch.deviceId !== expectation.deviceId) fail('BATCH_SCOPE');
+        if (batch.protocolVersion !== 2 || batch.schemaVersion !== 1) fail('BATCH_PROTOCOL');
+        // This persisted value attests the full accepted wire batch. Lease tokens
+        // and signatures are not stored; only operation payload hashes are recomputed.
+        if (!SHA256_PATTERN.test(batch.payloadHash) || batch.payloadHash === '0'.repeat(64)) fail('BATCH_PAYLOAD_HASH');
+        if (batch.status !== 'COMPLETED' || !(batch.completedAt instanceof Date)
+            || !Number.isFinite(batch.completedAt.getTime())) fail('BATCH_COMPLETION');
+        if (batchOperations.length < 1 || batchOperations.some((operation, index) =>
+            operation.deviceId !== batch.deviceId || operation.batchOrder !== index)) fail('BATCH_EXECUTION_ORDER');
+        if (!Array.isArray(batch.operationOrder)
+            || JSON.stringify(batch.operationOrder) !== JSON.stringify(orderedOpIds)) fail('BATCH_WIRE_ORDER');
     }
 }
 

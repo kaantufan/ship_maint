@@ -507,6 +507,34 @@ describe('mobile E2E fixture environment contract', () => {
         };
 
         expect(() => assertFixtureNativeBatchEvidence([operation], [batch], expectation)).not.toThrow();
+        // Each failure reports only a fixed category, never the offending data.
+        const privateValue = 'private-value-must-never-appear';
+        const diagnosticCases = [
+            { reason: 'BATCH_COUNT', operations: [operation], batches: [] },
+            { reason: 'OPERATION_COUNT', operations: [], batches: [batch] },
+            { reason: 'OPERATION_SET', operations: [{ ...operation, entityId: privateValue }], batches: [batch] },
+            { reason: 'OPERATION_IDENTITY', operations: [{ ...operation, opId: privateValue }], batches: [batch] },
+            { reason: 'OPERATION_SCOPE', operations: [{ ...operation, companyId: privateValue }], batches: [batch] },
+            { reason: 'OPERATION_BATCH', operations: [{ ...operation, batchId: privateValue }], batches: [batch] },
+            { reason: 'OPERATION_PAYLOAD_HASH', operations: [{ ...operation, payload: { secret: privateValue } }], batches: [batch] },
+            { reason: 'OPERATION_PAYLOAD_HASH', operations: [{ ...operation, payload: { secret: undefined } }], batches: [batch] },
+            { reason: 'OPERATION_PAYLOAD_HASH', operations: [{ ...operation, payload: { get secret() { throw new Error(privateValue); } } }], batches: [batch] },
+            { reason: 'BATCH_IDENTITY', operations: [{ ...operation, batchId: privateValue }], batches: [{ ...batch, id: privateValue }] },
+            { reason: 'BATCH_SCOPE', operations: [operation], batches: [{ ...batch, companyId: privateValue }] },
+            { reason: 'BATCH_PROTOCOL', operations: [operation], batches: [{ ...batch, protocolVersion: 1 }] },
+            { reason: 'BATCH_PAYLOAD_HASH', operations: [operation], batches: [{ ...batch, payloadHash: privateValue }] },
+            { reason: 'BATCH_COMPLETION', operations: [operation], batches: [{ ...batch, completedAt: new Date('invalid') }] },
+            { reason: 'BATCH_EXECUTION_ORDER', operations: [{ ...operation, batchOrder: 2 }], batches: [batch] },
+            { reason: 'BATCH_WIRE_ORDER', operations: [operation], batches: [{ ...batch, operationOrder: [privateValue] }] },
+        ];
+        for (const sample of diagnosticCases) {
+            let observed: unknown;
+            try { assertFixtureNativeBatchEvidence(sample.operations, sample.batches, expectation); }
+            catch (error) { observed = error; }
+            expect(observed).toBeInstanceOf(Error);
+            expect((observed as Error).message).toBe(`Native batch evidence is not exact: ${sample.reason}`);
+            expect((observed as Error).message).not.toContain(privateValue);
+        }
         const invalid = [
             [{ ...operation, companyId: crypto.randomUUID() }],
             [{ ...operation, facilityId: crypto.randomUUID() }],
