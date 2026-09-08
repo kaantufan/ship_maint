@@ -70,7 +70,7 @@ export default function TabLayout() {
         <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
           <DeviceRecoveryPanel />
         </AppScaffold>
-      ) : deviceRoute ? (
+      ) : deviceRoute && (facilitySelectionRequired || facilityUnavailable) ? (
         <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
           <DeviceRecoveryPanel onBack={() => router.back()} />
         </AppScaffold>
@@ -82,6 +82,7 @@ export default function TabLayout() {
         <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
           <FacilitySelectionGate>
             <Tabs
+              initialRouteName="index"
               backBehavior="history"
               safeAreaInsets={{ bottom: 0 }}
               screenOptions={{
@@ -101,7 +102,7 @@ export default function TabLayout() {
                 },
               }}
             >
-              <Tabs.Screen name="devices" options={{ href: null }} />
+              <Tabs.Screen name="devices" options={{ href: null, tabBarStyle: { display: 'none' } }} />
               {tabRoutes.map((route) => (
                 <Tabs.Screen
                   key={route.id}
