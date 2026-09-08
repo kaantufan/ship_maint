@@ -102,6 +102,7 @@ const field = new MobileFieldOperationsRuntime({
 const mockRuntime = {
   field,
   getSnapshot: () => mockSnapshot,
+  subscribe: () => () => undefined,
   registerQueryScopeCleaner: jest.fn((cleaner: () => Promise<void> | void) => {
     registeredQueryScopeCleaner = cleaner;
     return () => { if (registeredQueryScopeCleaner === cleaner) registeredQueryScopeCleaner = null; };

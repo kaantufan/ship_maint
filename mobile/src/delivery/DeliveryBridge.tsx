@@ -25,6 +25,15 @@ import {
 } from './deepLinks';
 
 const HANDLED_EVENT_LIMIT = 500;
+// A provider runtime outlives account/logout gate remounts. Never replay its launch URL.
+const initialUrlConsumed = new WeakSet<object>();
+const PENDING_LINK_TTL_MS = 5 * 60 * 1_000;
+type PendingNativeLink = {
+  target: AuthorizedNavigationTarget;
+  expiresAt: number;
+  principal: string | null;
+  facility: string | null;
+};
 
 export function DeliveryBridge() {
   const { runtime, snapshot } = useMobileRuntime();
@@ -32,6 +41,8 @@ export function DeliveryBridge() {
   const queryClient = useQueryClient();
   const realtime = useRef<MobileRealtimeClient | null>(null);
   const handledEvents = useRef(new Set<string>());
+  const pendingNativeLink = useRef<PendingNativeLink | null>(null);
+  const navigationEpoch = useRef(0);
   const queryScope = useRef<string | null | undefined>(undefined);
   const queryPartition = useRef<readonly unknown[] | null | undefined>(undefined);
   const currentFieldScope = fieldProjectionScope(runtime.field.context());
@@ -70,6 +81,7 @@ export function DeliveryBridge() {
     && deliveryContext.killSwitches?.pushDeliveryDisabled === false;
 
   useLayoutEffect(() => runtime.registerQueryScopeCleaner(async () => {
+    navigationEpoch.current += 1;
     await queryClient.cancelQueries({ queryKey: ['mobile-field'] });
     queryClient.removeQueries({ queryKey: ['mobile-field'] });
     useDeliveryStore.getState().reset();
@@ -78,6 +90,7 @@ export function DeliveryBridge() {
   useLayoutEffect(() => {
     const changed = queryScope.current !== undefined && queryScope.current !== currentQueryScope;
     if (currentQueryScope === null || changed || unsafeQueryPhase) {
+      navigationEpoch.current += 1;
       const retiredPartition = queryPartition.current;
       const filter = changed && retiredPartition
         ? { predicate: (query: { queryKey: readonly unknown[] }) => retiredPartition.every(
@@ -106,22 +119,92 @@ export function DeliveryBridge() {
       && context.killSwitches?.fieldOperationsDisabled !== true;
   }, [runtime]);
 
+  const navigationScope = useCallback(() => {
+    const current = runtime.getSnapshot();
+    const context = runtime.field.context();
+    const scope = fieldProjectionScope(context);
+    return JSON.stringify([
+      current.principal?.companyId, current.principal?.principalId,
+      current.principal?.authzVersion, current.principal?.role,
+      current.activeFacility?.id, current.facilitySelection,
+      context.deviceId, scope ? fieldAuthorizationFingerprint(scope) : null,
+      context.accountAccessMode, context.accountAccessRevision, context.writeAuthority,
+    ]);
+  }, [runtime]);
+
   const authorizeAndNavigate = useCallback(async (target: AuthorizedNavigationTarget) => {
     if (!hasAuthoritativeNavigationScope()) {
       useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_OFFLINE');
       return;
     }
+    const epoch = navigationEpoch.current;
+    const capturedScope = navigationScope();
     try {
       await runtime.field.authorizeDeepLink(target);
-      if (!hasAuthoritativeNavigationScope()) throw new Error('MOBILE_DELIVERY_SCOPE_STALE');
+      if (navigationEpoch.current !== epoch) return;
+      if (!hasAuthoritativeNavigationScope() || navigationScope() !== capturedScope) throw new Error('MOBILE_DELIVERY_SCOPE_STALE');
       if (target.target === 'INBOX') router.push('/(tabs)/inbox');
       else if (target.target === 'ASSET') router.push({ pathname: '/(tabs)/assets', params: { recordId: target.recordId! } });
       else router.push({ pathname: '/(tabs)/work', params: { recordId: target.recordId!, kind: target.target } });
     } catch {
+      if (navigationEpoch.current !== epoch) return;
       useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
       useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_DENIED');
     }
-  }, [hasAuthoritativeNavigationScope, router, runtime]);
+  }, [hasAuthoritativeNavigationScope, navigationScope, router, runtime]);
+
+  const nativeLinkIdentity = useCallback(() => {
+    const current = runtime.getSnapshot();
+    return {
+      principal: current.principal
+        ? JSON.stringify([current.principal.companyId, current.principal.principalId]) : null,
+      facility: current.activeFacility?.id ?? null,
+    };
+  }, [runtime]);
+
+  const reconcilePendingNativeLink = useCallback(() => {
+    const pending = pendingNativeLink.current;
+    if (!pending) return null;
+    const current = runtime.getSnapshot();
+    const identity = nativeLinkIdentity();
+    if (Date.now() >= pending.expiresAt || current.logout
+      || ['ACCESS_DISABLED', 'STALE_AUTHORIZATION', 'ERROR', 'ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'].includes(current.phase)
+      || (pending.principal !== null && pending.principal !== identity.principal)
+      || (pending.facility !== null && pending.facility !== identity.facility)) {
+      pendingNativeLink.current = null;
+      useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_DENIED');
+      return null;
+    }
+    pending.principal ??= identity.principal;
+    pending.facility ??= identity.facility;
+    return pending;
+  }, [nativeLinkIdentity, runtime]);
+
+  const openPendingNativeLink = useCallback(() => {
+    const pending = reconcilePendingNativeLink();
+    if (!pending || !hasAuthoritativeNavigationScope()) return;
+    pendingNativeLink.current = null;
+    void authorizeAndNavigate(pending.target);
+  }, [authorizeAndNavigate, hasAuthoritativeNavigationScope, reconcilePendingNativeLink]);
+
+  useLayoutEffect(() => {
+    let previousScope = navigationScope();
+    let previousReady = hasAuthoritativeNavigationScope();
+    return runtime.subscribe(() => {
+      const scope = navigationScope();
+      const ready = hasAuthoritativeNavigationScope();
+      if (scope !== previousScope || ready !== previousReady) navigationEpoch.current += 1;
+      previousScope = scope;
+      previousReady = ready;
+      reconcilePendingNativeLink();
+    });
+  }, [hasAuthoritativeNavigationScope, navigationScope, reconcilePendingNativeLink, runtime]);
+
+  useEffect(() => { openPendingNativeLink(); }, [openPendingNativeLink, snapshot]);
+  useEffect(() => () => {
+    navigationEpoch.current += 1;
+    pendingNativeLink.current = null;
+  }, []);
 
   const onPayload = useCallback(async (payload: MobilePushPayload) => {
     if (handledEvents.current.has(payload.eventId)) return;
@@ -181,8 +264,17 @@ export function DeliveryBridge() {
       }
       return;
     }
-    void authorizeAndNavigate(attempt.target);
-  }, [authorizeAndNavigate, onDirectPushPayload]);
+    navigationEpoch.current += 1;
+    pendingNativeLink.current = null;
+    if (!runtime.getSnapshot().online) {
+      useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_OFFLINE');
+      return;
+    }
+    pendingNativeLink.current = {
+      target: attempt.target, expiresAt: Date.now() + PENDING_LINK_TTL_MS, ...nativeLinkIdentity(),
+    };
+    openPendingNativeLink();
+  }, [nativeLinkIdentity, onDirectPushPayload, openPendingNativeLink, runtime]);
 
   const onRealtimePayload = useCallback(async (payload: MobilePushPayload) => {
     if (payload.eventType !== 'RECORD_CHANGED') {
@@ -231,17 +323,19 @@ export function DeliveryBridge() {
       });
     void Linking.getInitialURL()
       .then((value) => {
-        if (!live || !value) return;
-        handleNativeUrl(value);
+        if (!live || initialUrlConsumed.has(runtime)) return;
+        initialUrlConsumed.add(runtime);
+        if (value) handleNativeUrl(value);
       })
       .catch(() => {
         if (live) useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
       });
     const listener = Linking.addEventListener('url', ({ url }) => {
+      initialUrlConsumed.add(runtime);
       handleNativeUrl(url);
     });
     return () => { live = false; listener.remove(); };
-  }, [handleNativeUrl, onDirectPushPayload]);
+  }, [handleNativeUrl, onDirectPushPayload, runtime]);
 
   useEffect(() => {
     const context = runtime.field.context();

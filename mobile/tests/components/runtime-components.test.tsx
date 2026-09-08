@@ -61,6 +61,10 @@ const mockRuntime = {
   requireAuthorityRefresh: jest.fn(),
   handleAuthorityEvent: jest.fn(async () => undefined),
   registerQueryScopeCleaner: jest.fn(() => jest.fn()),
+  subscribe: (listener: () => void) => {
+    mockRuntimeListeners.add(listener);
+    return () => { mockRuntimeListeners.delete(listener); };
+  },
   getSnapshot: jest.fn(() => mockSnapshot),
   deliveryAccessToken: jest.fn(async () => 'mobile-access-token'),
   field: {
@@ -83,9 +87,11 @@ const mockRuntime = {
 };
 
 let mockSnapshot: MobileRuntimeSnapshot;
+let mockRuntimeInstance = Object.create(mockRuntime) as typeof mockRuntime;
+const mockRuntimeListeners = new Set<() => void>();
 
 jest.mock('@/runtime/context', () => ({
-  useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
+  useMobileRuntime: () => ({ runtime: mockRuntimeInstance, snapshot: mockSnapshot }),
   isDevelopmentPreviewEnabled: () => false,
 }));
 
@@ -227,6 +233,8 @@ const technicianSnapshot = (
 
 beforeEach(async () => {
   mockSnapshot = signedOut();
+  mockRuntimeInstance = Object.create(mockRuntime) as typeof mockRuntime;
+  mockRuntimeListeners.clear();
   jest.clearAllMocks();
   mockNotificationReceived = null;
   mockLinkListener = null;
@@ -1469,4 +1477,169 @@ test('late evidence completion cannot unlock browse after an A to B to A scope c
   expect(view.getByTestId('assigned-work-browse')).toBeEnabled();
   fireEvent.press(view.getByTestId('assigned-work-browse'));
   expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
+});
+
+const nativeRecordId = '10000000-0000-4000-8000-000000000001';
+
+test.each([
+  ['work', 'WORK_ORDER', '/(tabs)/work'], ['requests', 'REQUEST', '/(tabs)/work'],
+  ['assets', 'ASSET', '/(tabs)/assets'], ['inbox', 'INBOX', '/(tabs)/inbox'],
+])('authorizes a warm %s link before navigating', async (kind, target, pathname) => {
+  mockSnapshot = requesterSnapshot();
+  let finish!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ authorized: true, path: pathname });
+  }));
+  renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: `neryth://${kind}${kind === 'inbox' ? '' : `/${nativeRecordId}`}` }));
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledWith(
+    kind === 'inbox' ? { target } : { target, recordId: nativeRecordId },
+  );
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(mockRouter.push).toHaveBeenCalledWith(kind === 'inbox' ? pathname : {
+    pathname, params: { recordId: nativeRecordId, ...(kind === 'assets' ? {} : { kind: target }) },
+  });
+});
+
+test('retains a cold link through sign-in and facility selection and consumes it once', async () => {
+  mockInitialUrl = `neryth://assets/${nativeRecordId}`;
+  mockSnapshot = { ...signedOut(), phase: 'STARTING' };
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await act(async () => {});
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  mockSnapshot = requesterSnapshot({ phase: 'FACILITY_SELECTION_REQUIRED', activeFacility: null,
+    facilitySelection: { status: 'UNAVAILABLE', selectedFacilityId: null, pendingFacilityId: null, revision: null } });
+  view.rerender(element(<DeliveryBridge />));
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledTimes(1));
+  mockSnapshot = { ...mockSnapshot, lastSuccessfulSync: '2026-09-08T00:00:00.000Z' };
+  view.rerender(element(<DeliveryBridge />));
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+});
+
+test('keeps only the latest locked link and authorizes it after unlock', async () => {
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: `neryth://work/${nativeRecordId}` }));
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox'));
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+});
+
+test.each(['principal', 'facility', 'logout', 'expired'] as const)('discards pending links on %s', async (change) => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+  try {
+    mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+    const { view, element } = renderWithQuery(<DeliveryBridge />);
+    await waitFor(() => expect(mockLinkListener).not.toBeNull());
+    act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+    mockSnapshot = requesterSnapshot();
+    if (change === 'principal') mockSnapshot.principal = { ...mockSnapshot.principal!, principalId: nativeRecordId };
+    if (change === 'facility') mockSnapshot.activeFacility = { ...mockSnapshot.activeFacility!, id: nativeRecordId };
+    if (change === 'logout') mockSnapshot = signedOut();
+    if (change === 'expired') now.mockReturnValue(310_000);
+    view.rerender(element(<DeliveryBridge />));
+    mockSnapshot = requesterSnapshot();
+    view.rerender(element(<DeliveryBridge />));
+    expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  } finally { now.mockRestore(); }
+});
+
+test.each(['unmount', 'lock', 'scope', 'cleaner'] as const)('rejects an in-flight authorization retired by %s', async (change) => {
+  mockSnapshot = requesterSnapshot();
+  let finish!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ authorized: true, path: '/inbox' });
+  }));
+  const { view } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  if (change === 'unmount') view.unmount();
+  if (change === 'lock') mockSnapshot = { ...mockSnapshot, phase: 'LOCKED' };
+  if (change === 'scope') mockSnapshot.activeFacility = { ...mockSnapshot.activeFacility!, id: nativeRecordId };
+  if (change === 'cleaner') {
+    const cleaner = (mockRuntime.registerQueryScopeCleaner.mock.calls.at(-1) as unknown as [() => Promise<void>])[0];
+    await act(async () => cleaner());
+  }
+  await act(async () => finish());
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test('a newer warm link wins over a delayed initial URL', async () => {
+  const linking = jest.requireMock('expo-linking');
+  let initial!: (value: string) => void;
+  linking.getInitialURL.mockImplementationOnce(() => new Promise<string>((resolve) => { initial = resolve; }));
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  await act(async () => initial(`neryth://work/${nativeRecordId}`));
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox'));
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+});
+
+test('does not replay a consumed launch URL after logout and gate remount', async () => {
+  mockInitialUrl = `neryth://assets/${nativeRecordId}`;
+  mockSnapshot = requesterSnapshot();
+  const first = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledTimes(1));
+  first.view.unmount();
+  mockSnapshot = signedOut();
+  const second = renderWithQuery(<DeliveryBridge />);
+  await act(async () => {});
+  mockSnapshot = requesterSnapshot();
+  second.view.rerender(second.element(<DeliveryBridge />));
+  await act(async () => {});
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+});
+
+test.each(['pending', 'in-flight'])('an unrendered A-B-A facility change retires %s navigation', async (phase) => {
+  mockSnapshot = requesterSnapshot({ phase: phase === 'pending' ? 'LOCKED' : 'READY' });
+  let finish!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ authorized: true, path: '/inbox' });
+  }));
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  const original = mockSnapshot;
+  act(() => {
+    mockSnapshot = { ...original, activeFacility: { ...original.activeFacility!, id: nativeRecordId } };
+    mockRuntimeListeners.forEach((listener) => listener());
+    mockSnapshot = original;
+    mockRuntimeListeners.forEach((listener) => listener());
+  });
+  if (phase === 'pending') {
+    mockSnapshot = requesterSnapshot();
+    view.rerender(element(<DeliveryBridge />));
+    expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  } else await act(async () => finish());
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test('a newer warm link retires an older authorization even if its response arrives last', async () => {
+  mockSnapshot = requesterSnapshot();
+  let older!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    older = () => resolve({ authorized: true, path: '/work' });
+  }));
+  renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: `neryth://work/${nativeRecordId}` }));
+  await act(async () => mockLinkListener!({ url: 'neryth://inbox' }));
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox');
+  await act(async () => older());
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
 });

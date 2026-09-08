@@ -110,12 +110,28 @@ name: P1 device deep link and push recovery
           text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - extendedWaitUntil:
     visible:
+      id: '^(work-detail-card|secure-unlock-action)$'
+    timeout: 60000
+- runFlow:
+    when:
+      visible:
+        id: secure-unlock-action
+    commands:
+      - tapOn:
+          id: secure-unlock-action
+          enabled: true
+- extendedWaitUntil:
+    visible:
       id: work-detail-card
     timeout: 60000
 - runFlow:
     when:
       platform: Android
     commands:
+      - tapOn:
+          id: tab-label-more
+      - assertNotVisible:
+          id: work-detail-card
       - openLink:
           link: ${MAESTRO_E2E_ANDROID_PUSH_LINK}
       - extendedWaitUntil:
