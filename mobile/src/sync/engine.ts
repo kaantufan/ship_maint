@@ -1,3 +1,4 @@
+import { emitSyncProgress, type SyncProgressPoint } from './progressDiagnostics';
 import {
   MobileApiError,
   MobileProtocolError,
@@ -62,6 +63,7 @@ export class MobileSyncEngine {
     private readonly authorizationProvider: MobileAuthorizationProvider,
     private readonly now: () => number = Date.now,
     private readonly random: () => number = Math.random,
+    private readonly diagnostic?: (point: SyncProgressPoint) => void,
   ) {}
 
   kick(batchId: string): Promise<void> {
@@ -111,9 +113,12 @@ export class MobileSyncEngine {
 
     let durable: DurableBatch;
     try {
+      emitSyncProgress(this.diagnostic, { stage: 'LOAD_BATCH', status: 'START', state: 'UNKNOWN' });
       durable = await loadDurableBatch(this.database, batchId);
+      emitSyncProgress(this.diagnostic, { stage: 'LOAD_BATCH', status: 'PASS', state: durable.runtimeState });
       this.localRecovery.delete(batchId);
     } catch (error) {
+      emitSyncProgress(this.diagnostic, { stage: 'LOAD_BATCH', status: 'FAIL', state: 'UNKNOWN' });
       await this.handleDurableLoadFailure(batchId, error);
       throw error;
     }
@@ -121,7 +126,9 @@ export class MobileSyncEngine {
     if (durable.runtimeState === 'TERMINAL') {
       if (durable.changeState === 'PENDING'
         && (!durable.changeRetryAt || Date.parse(durable.changeRetryAt) <= this.now())) {
+        emitSyncProgress(this.diagnostic, { stage: 'CONVERGE', status: 'START', state: durable.runtimeState });
         await this.convergeChanges(durable);
+        emitSyncProgress(this.diagnostic, { stage: 'CONVERGE', status: 'PASS', state: durable.runtimeState });
       }
       return;
     }
@@ -154,15 +161,18 @@ export class MobileSyncEngine {
 
     if (!receipt) {
       try {
+        emitSyncProgress(this.diagnostic, { stage: durable.runtimeState === 'ACCEPTED' ? 'POLL' : 'SUBMIT', status: 'START', state: durable.runtimeState });
         receipt = durable.runtimeState === 'ACCEPTED'
           ? await this.api.pollBatch(batchId, undefined, durable.batch.protocolVersion)
           : await this.api.submitBatchWire(durable.wireBatchJson);
+        emitSyncProgress(this.diagnostic, { stage: durable.runtimeState === 'ACCEPTED' ? 'POLL' : 'SUBMIT', status: 'PASS', state: durable.runtimeState });
         // Keep an acknowledged server receipt in memory until its entire
         // SQLite transaction commits. A temporary SQLITE_FULL must never
         // cause this runtime to re-submit the mutation body.
         this.pendingReceipts.set(batchId, receipt);
       } catch (error) {
         try {
+          emitSyncProgress(this.diagnostic, { stage: durable.runtimeState === 'ACCEPTED' ? 'POLL' : 'SUBMIT', status: 'FAIL', state: durable.runtimeState });
           await this.recordMutationFailure(durable, error);
         } catch {
           this.scheduleLocalRecovery(batchId);
@@ -173,15 +183,18 @@ export class MobileSyncEngine {
 
     let outcome: Awaited<ReturnType<typeof applyReceiptsAtomically>>;
     try {
+      emitSyncProgress(this.diagnostic, { stage: 'APPLY_RECEIPT', status: 'START', state: durable.runtimeState });
       outcome = await applyReceiptsAtomically({
         database: this.database,
         batchId,
         expectedOperationIds: durable.batch.operations.map((operation) => operation.opId),
         results: receipt.operations,
       });
+      emitSyncProgress(this.diagnostic, { stage: 'APPLY_RECEIPT', status: 'PASS', state: outcome.state });
       this.pendingReceipts.delete(batchId);
       this.localRecovery.delete(batchId);
     } catch (error) {
+      emitSyncProgress(this.diagnostic, { stage: 'APPLY_RECEIPT', status: 'FAIL', state: durable.runtimeState });
       if (error instanceof Error && error.message.startsWith('RECEIPT_')) {
         this.pendingReceipts.delete(batchId);
       } else {
@@ -189,7 +202,11 @@ export class MobileSyncEngine {
       }
       throw error;
     }
-    if (outcome.terminal) await this.convergeChanges({ ...durable, changeState: 'PENDING' });
+    if (outcome.terminal) {
+      emitSyncProgress(this.diagnostic, { stage: 'CONVERGE', status: 'START', state: 'TERMINAL' });
+      await this.convergeChanges({ ...durable, changeState: 'PENDING' });
+      emitSyncProgress(this.diagnostic, { stage: 'CONVERGE', status: 'PASS', state: 'TERMINAL' });
+    }
   }
 
   private async handleDurableLoadFailure(batchId: string, error: unknown): Promise<void> {

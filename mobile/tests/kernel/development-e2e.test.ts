@@ -2,6 +2,7 @@ import { File } from 'expo-file-system';
 import {
   createDevelopmentE2eFetch,
   recordDevelopmentE2eEvidenceDiagnostic,
+  recordDevelopmentE2eSyncProgress,
   createDevelopmentE2ePdfDocumentFixture,
   probeDevelopmentE2eApi,
   isDisposableMobileE2eEnabled,
@@ -292,5 +293,47 @@ describe('private disposable evidence diagnostics', () => {
     const journal = JSON.parse(new TextDecoder().decode(before));
     expect(journal.events).toHaveLength(32);
     expect(journal.events.every((event: unknown) => JSON.stringify(event) === '{"stage":"READ","status":"START","code":null}')).toBe(true);
+  });
+});
+
+
+describe('disposable sync progress journal', () => {
+  const event = { stage: 'POLL', status: 'START', state: 'ACCEPTED', foreground: true, online: true,
+    fullAuthority: true, generationCurrent: true, engineCurrent: true, engineGuardChecked: true, onlineFlight: false,
+    progressFlight: true, timerScheduled: false };
+  const original = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+  afterEach(() => {
+    if (original === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL; else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = original;
+    mockFiles.clear();
+  });
+  it('does not write outside disposable mode, coalesces64 bounded events and rejects extra data', async () => {
+    delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    recordDevelopmentE2eSyncProgress(event);
+    await Promise.resolve();
+    expect(mockFiles.size).toBe(0);
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+    const write = jest.spyOn(File.prototype, 'write');
+    try {
+      for (let i = 0; i < 70; i++) recordDevelopmentE2eSyncProgress(event);
+      recordDevelopmentE2eSyncProgress({ ...event, uri: 'private' });
+      expect(write).not.toHaveBeenCalled();
+      await Promise.resolve();
+      expect(write).toHaveBeenCalledTimes(1);
+      const raw = mockFiles.get('/cache/neryth-disposable-sync-progress-v1.json');
+      const journal = JSON.parse(new TextDecoder().decode(raw));
+      expect(journal.events).toHaveLength(64);
+      expect(journal.events.every((value: unknown) => JSON.stringify(value) === JSON.stringify(event))).toBe(true);
+    } finally { write.mockRestore(); }
+  });
+  it('contains deferred write errors and permits a later diagnostic write', async () => {
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+    const write = jest.spyOn(File.prototype, 'write').mockImplementationOnce(() => { throw new Error('private'); });
+    try {
+      recordDevelopmentE2eSyncProgress(event);
+      await Promise.resolve(); await Promise.resolve();
+      recordDevelopmentE2eSyncProgress(event);
+      await Promise.resolve();
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally { write.mockRestore(); }
   });
 });

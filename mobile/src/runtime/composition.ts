@@ -1,3 +1,4 @@
+import { type SyncProgressPoint, type SyncProgressSink } from '@/sync/progressDiagnostics';
 import { createEvidenceDiagnostics, type EvidenceDiagnostic, type EvidenceDiagnosticSink } from '@/evidence/diagnostics';
 import * as Crypto from 'expo-crypto';
 import type {
@@ -417,6 +418,7 @@ export type MobileRuntimeDependencies = {
   sweepEvidencePlaintext?: () => void | Promise<void>;
   captureCameraFixture?(): CameraCapturedPicture | null;
   evidenceDiagnostic?: EvidenceDiagnosticSink;
+  syncProgressDiagnostic?: SyncProgressSink;
   pickOwnedPdfDocument?(): Promise<OwnedPdfDocument | null>;
   logoutQuiescenceTimeoutMs?: number;
   deletionReceiptStore?: DeletionReceiptStore;
@@ -9984,6 +9986,10 @@ export class ProductionMobileRuntime {
         return authorization;
       },
       this.wallNow,
+      undefined,
+      this.dependencies.syncProgressDiagnostic
+        ? (point) => this.recordSyncProgress(point, this.syncProgressGeneration, isCurrent())
+        : undefined,
     );
   }
 
@@ -14233,12 +14239,28 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
+  private recordSyncProgress(point: SyncProgressPoint, generation = this.syncProgressGeneration, engineCurrent?: boolean): void {
+    if (!this.dependencies.syncProgressDiagnostic) return;
+    try {
+      const result = this.dependencies.syncProgressDiagnostic({ ...point,
+        foreground: this.foreground, online: this.snapshot.online,
+        fullAuthority: this.snapshot.writeAuthority === 'FULL' && this.snapshot.accountAccess?.mode === 'FULL',
+        generationCurrent: generation === this.syncProgressGeneration,
+        engineCurrent: engineCurrent ?? false, engineGuardChecked: engineCurrent !== undefined,
+        onlineFlight: this.onlineFlight !== null, progressFlight: this.syncProgressFlight !== null,
+        timerScheduled: this.syncProgressTimer !== null,
+      });
+      void Promise.resolve(result).catch(() => undefined);
+    } catch { /* Optional diagnostics never change sync behavior. */ }
+  }
+
   private stopSyncProgress(): void {
     this.syncProgressGeneration += 1;
     if (this.syncProgressTimer) clearTimeout(this.syncProgressTimer);
     this.syncProgressTimer = null;
     this.syncProgressFailures = 0;
     this.syncProgressRearmOwner = null;
+    this.recordSyncProgress({ stage: 'SCHEDULE', status: 'STOP', state: 'UNKNOWN' });
   }
 
   private canProgressSync(vault: PrincipalVaultSession | null = this.vault): vault is PrincipalVaultSession {
@@ -14256,8 +14278,12 @@ export class ProductionMobileRuntime {
 
   private scheduleSyncProgress(delayMs = MIN_SYNC_PROGRESS_DELAY_MS): void {
     const vault = this.vault;
-    if (!this.canProgressSync(vault)) return;
+    if (!this.canProgressSync(vault)) {
+      this.recordSyncProgress({ stage: 'SCHEDULE', status: 'SKIP', state: 'UNKNOWN' });
+      return;
+    }
     if (this.syncProgressFlight) {
+      this.recordSyncProgress({ stage: 'SCHEDULE', status: 'WAIT', state: 'UNKNOWN' });
       this.syncProgressRearmOwner = Object.freeze({
         generation: this.syncProgressGeneration,
         vault,
@@ -14266,6 +14292,7 @@ export class ProductionMobileRuntime {
       return;
     }
     if (this.syncProgressTimer) return;
+    this.recordSyncProgress({ stage: 'SCHEDULE', status: 'REARM', state: 'UNKNOWN' });
     const generation = this.syncProgressGeneration;
     const boundedDelay = Math.max(
       MIN_SYNC_PROGRESS_DELAY_MS,
@@ -14273,6 +14300,7 @@ export class ProductionMobileRuntime {
     );
     this.syncProgressTimer = setTimeout(() => {
       this.syncProgressTimer = null;
+      this.recordSyncProgress({ stage: 'TIMER', status: 'START', state: 'UNKNOWN' }, generation);
       if (generation !== this.syncProgressGeneration || !this.canProgressSync(vault)) return;
       const flight = this.progressSync(vault, generation);
       this.syncProgressFlight = flight;
@@ -14294,15 +14322,25 @@ export class ProductionMobileRuntime {
   }
 
   private async progressSync(vault: PrincipalVaultSession, generation: number): Promise<number | null> {
+    let diagnosticStage: SyncProgressPoint['stage'] = 'DRAIN';
     try {
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
+      this.recordSyncProgress({ stage: 'DRAIN', status: 'START', state: 'UNKNOWN' }, generation);
       const drained = await this.syncEngine!.drainReady();
+      this.recordSyncProgress({ stage: 'DRAIN', status: 'PASS', state: 'UNKNOWN' }, generation);
       assertTerminalReceiptDrain(drained);
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
+      diagnosticStage = 'RECEIPT';
+      this.recordSyncProgress({ stage: 'RECEIPT', status: 'START', state: 'UNKNOWN' }, generation);
       await this.refreshDraftReceipt();
+      this.recordSyncProgress({ stage: 'RECEIPT', status: 'PASS', state: 'UNKNOWN' }, generation);
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
       this.syncProgressFailures = 0;
+      diagnosticStage = 'NEXT_DUE';
+      this.recordSyncProgress({ stage: 'NEXT_DUE', status: 'START', state: 'UNKNOWN' }, generation);
       const nextAt = await this.syncEngine!.nextProgressAt();
+      this.recordSyncProgress({ stage: 'NEXT_DUE', status: 'PASS', state: 'UNKNOWN' }, generation);
+      if (nextAt === null) this.recordSyncProgress({ stage: 'NEXT_DUE', status: 'IDLE', state: 'UNKNOWN' }, generation);
       // A drain can atomically retire the final work row before the receipt
       // binding/projection read in this same turn becomes observable to the
       // presentation pass (the native reconnect path exercises this boundary).
@@ -14314,6 +14352,7 @@ export class ProductionMobileRuntime {
         ? null
         : Math.min(MAX_SYNC_PROGRESS_DELAY_MS, Math.max(0, nextAt - this.wallNow()));
     } catch (error) {
+      this.recordSyncProgress({ stage: diagnosticStage, status: 'FAIL', state: 'UNKNOWN' }, generation);
       if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
       this.syncProgressFailures += 1;
       const delay = Math.min(
@@ -16750,6 +16789,7 @@ export function createProductionMobileRuntime(input: {
   fetcher?: typeof fetch;
   captureCameraFixture?: MobileRuntimeDependencies['captureCameraFixture'];
   evidenceDiagnostic?: EvidenceDiagnosticSink;
+  syncProgressDiagnostic?: SyncProgressSink;
   pickOwnedPdfDocument?: MobileRuntimeDependencies['pickOwnedPdfDocument'];
 }): ProductionMobileRuntime {
   let gateway: MobilePublicAuthGateway | null = null;
@@ -16801,6 +16841,7 @@ export function createProductionMobileRuntime(input: {
     ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
     ...(input.captureCameraFixture ? { captureCameraFixture: input.captureCameraFixture } : {}),
     ...(input.evidenceDiagnostic ? { evidenceDiagnostic: input.evidenceDiagnostic } : {}),
+    ...(input.syncProgressDiagnostic ? { syncProgressDiagnostic: input.syncProgressDiagnostic } : {}),
     ...(input.pickOwnedPdfDocument ? { pickOwnedPdfDocument: input.pickOwnedPdfDocument } : {}),
     platform: input.platform,
     deviceName: input.deviceName,

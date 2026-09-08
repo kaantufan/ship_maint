@@ -1,3 +1,4 @@
+import { sanitizeSyncProgressDiagnostic, type SyncProgressDiagnostic } from '@/sync/progressDiagnostics';
 import { sanitizeEvidenceDiagnostic, type EvidenceDiagnostic } from '@/evidence/diagnostics';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
@@ -337,4 +338,23 @@ export function recordDevelopmentE2eEvidenceDiagnostic(value: unknown): void {
     const file = new File(Paths.cache, 'neryth-disposable-evidence-diagnostics-v1.json');
     file.write(JSON.stringify({ version: 1, events: evidenceDiagnosticJournal }));
   } catch { /* Diagnostic storage is best effort and must never alter the evidence operation. */ }
+}
+
+// Coalesce synchronous bursts; no filesystem work is awaited by sync operations.
+const syncProgressJournal: SyncProgressDiagnostic[] = [];
+let syncProgressWriteQueued = false;
+export function recordDevelopmentE2eSyncProgress(value: unknown): void {
+  if (!isDisposableMobileE2eEnabled()) return;
+  const event = sanitizeSyncProgressDiagnostic(value);
+  if (!event) return;
+  syncProgressJournal.push(event);
+  if (syncProgressJournal.length > 64) syncProgressJournal.shift();
+  if (syncProgressWriteQueued) return;
+  syncProgressWriteQueued = true;
+  void Promise.resolve().then(() => {
+    syncProgressWriteQueued = false;
+    if (!isDisposableMobileE2eEnabled()) return;
+    new File(Paths.cache, 'neryth-disposable-sync-progress-v1.json')
+      .write(JSON.stringify({ version: 1, events: syncProgressJournal }));
+  }).catch(() => { /* Diagnostic storage never changes sync authority or progress. */ });
 }
