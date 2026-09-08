@@ -378,6 +378,12 @@ test('settings smoke waits for each committed native radio choice rather than vi
   assert.match(card, /accessibilityState=\{\{ checked: selected, disabled \}\}/);
   assert.match(card, /selected=\{i18n.language.startsWith\(locale\)\}/);
   assert.match(card, /selected=\{themePreference === value\}/);
+  const recoveryBack = '- tapOn:\n    id: device-recovery-back\n';
+  assert.equal(flow.split(recoveryBack).length - 1, 1, 'return from the previous device flow exactly once');
+  assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: tab-layout-phone'),
+    'the device route does not render the phone tab boundary until returning');
+  assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: tab-layout-tablet'),
+    'the device route does not render the tablet tab boundary until returning');
   const choices = ['settings-locale-en', 'settings-theme-light', 'settings-locale-tr', 'settings-theme-dark', 'settings-locale-ar'];
   let previous = -1;
   for (const id of choices) {
