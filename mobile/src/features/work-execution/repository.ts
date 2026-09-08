@@ -1,4 +1,4 @@
-import { MOBILE_MAX_PAYLOAD_BYTES } from '@neryth/shared/mobile';
+import { MOBILE_MAX_BATCH_OPERATIONS, MOBILE_MAX_PAYLOAD_BYTES } from '@neryth/shared/mobile';
 import { z } from 'zod';
 import type { SqlDatabase } from '@/db/types';
 import { MAX_EVIDENCE_ITEMS } from '@/evidence';
@@ -384,8 +384,21 @@ export async function readWorkReceiptState(input: {
   database: SqlDatabase;
   batchId: string;
 }): Promise<WorkExecutionReceiptState> {
-  const row = await input.database.getFirstAsync<{ state: string; change_state: string | null }>(
-    `SELECT r.state,c.state AS change_state FROM sync_batch_runtime r
+  // Read convergence and every sealed operation in one SQLite snapshot. A
+  // terminal batch can contain conflicts/rejections; convergence only means
+  // that its change feed has been consumed, not that its writes applied.
+  const row = await input.database.getFirstAsync<{
+    state: string;
+    change_state: string | null;
+    operation_count: number | null;
+    operation_states: string;
+  }>(
+    `SELECT r.state,c.state AS change_state,b.operation_count,
+       (SELECT json_group_array(s.state) FROM operation_envelope e
+        LEFT JOIN operation_status s ON s.op_id=e.op_id
+        WHERE e.batch_id=r.batch_id) AS operation_states
+     FROM sync_batch_runtime r
+     LEFT JOIN sync_batch b ON b.batch_id=r.batch_id
      LEFT JOIN sync_change_convergence c ON c.batch_id=r.batch_id WHERE r.batch_id=?`,
     input.batchId,
   );
@@ -394,8 +407,21 @@ export async function readWorkReceiptState(input: {
   if (row.state === 'RETRYABLE') return 'RETRYABLE';
   if (row.state === 'ACCEPTED') return 'ACCEPTED';
   if (row.state === 'QUARANTINED' || row.state === 'FROZEN') return 'QUARANTINED';
-  if (row.state === 'TERMINAL' && row.change_state === 'CONVERGED') return 'APPLIED';
-  if (row.state === 'TERMINAL' && row.change_state === 'NEEDS_ACTION') return 'CONFLICT';
-  if (row.state === 'TERMINAL') return 'ACCEPTED';
+  if (row.state === 'TERMINAL') {
+    let states: unknown;
+    try { states = JSON.parse(row.operation_states); } catch { return 'QUARANTINED'; }
+    if (typeof row.operation_count !== 'number' || !Number.isSafeInteger(row.operation_count)
+      || row.operation_count < 1 || row.operation_count > MOBILE_MAX_BATCH_OPERATIONS
+      || !Array.isArray(states) || states.length !== row.operation_count
+      || states.some((state) => !['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(state))) {
+      return 'QUARANTINED';
+    }
+    if (states.includes('QUARANTINED')) return 'QUARANTINED';
+    if (states.includes('CONFLICT')) return 'CONFLICT';
+    if (states.includes('REJECTED')) return 'REJECTED';
+    if (row.change_state === 'CONVERGED') return 'APPLIED';
+    if (row.change_state === 'NEEDS_ACTION') return 'CONFLICT';
+    return 'ACCEPTED';
+  }
   return 'SYNCING';
 }

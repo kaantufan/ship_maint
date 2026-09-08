@@ -609,6 +609,42 @@ describe('durable terminal work receipt binding', () => {
     await database.closeAsync();
   });
 
+  it.each(['CONFLICT', 'REJECTED', 'QUARANTINED'] as const)(
+    'suppresses a sealed receipt after a legitimate terminal %s result', async (state) => {
+      const database = new RealSqliteDatabase();
+      try {
+        await seedTerminalBatch(database);
+        await bindTerminalWorkReceipt(bindingInput(database));
+        await database.runAsync('UPDATE operation_status SET state=? WHERE op_id=?', state, ids.completionOpId);
+        await expect(loadTerminalWorkReceipt(bindingInput(database))).resolves.toEqual({
+          receipt: null, bindingRequired: false,
+        });
+        await expect(database.getFirstAsync<{ count: number }>(
+          'SELECT COUNT(*) AS count FROM terminal_work_receipt',
+        )).resolves.toEqual({ count: 1 });
+      } finally { await database.closeAsync(); }
+    },
+  );
+
+  it.each(['UNKNOWN', 'ACCEPTED', 'missing'] as const)(
+    'keeps malformed terminal operations fail-closed: %s', async (caseName) => {
+      const database = new RealSqliteDatabase();
+      try {
+        await seedTerminalBatch(database);
+        await bindTerminalWorkReceipt(bindingInput(database));
+        if (caseName === 'missing') {
+          await database.runAsync('DELETE FROM operation_status WHERE op_id=?', ids.completionOpId);
+        } else {
+          await database.runAsync('PRAGMA ignore_check_constraints=ON');
+          await database.runAsync('UPDATE operation_status SET state=? WHERE op_id=?', caseName, ids.completionOpId);
+        }
+        await expect(loadTerminalWorkReceipt(bindingInput(database))).rejects.toThrow(
+          'MOBILE_TERMINAL_WORK_RECEIPT_BINDING_INVALID',
+        );
+      } finally { await database.closeAsync(); }
+    },
+  );
+
   it('fails persistence and rolls back when exact readback is unavailable', async () => {
     const database = new RealSqliteDatabase();
     await seedTerminalBatch(database);

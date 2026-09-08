@@ -191,6 +191,9 @@ name: P0 offline submit
     id: meter-input
 - eraseText
 - inputText: ${MAESTRO_E2E_METER_READING}
+- assertVisible:
+    id: meter-input
+    text: "^${MAESTRO_E2E_METER_READING}$"
 - runFlow:
     when:
       platform: iOS

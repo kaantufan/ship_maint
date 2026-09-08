@@ -22,7 +22,7 @@ class WorkDatabase implements SqlDatabase {
   runs: { sql: string; params: any[] }[] = [];
   evidenceReads: { sql: string; params: any[] }[] = [];
   storedPayload: string | null = null;
-  receipt: { state: string; change_state: string | null } | null = null;
+  receipt: { state: string; change_state: string | null; operation_count?: number; operation_states?: string } | null = null;
   committed = false;
   operationRows: {
     op_id: string; batch_id: string; company_id: string; principal_id: string; authz_version: number;
@@ -554,9 +554,9 @@ describe('P0 work execution adapter', () => {
     const database = new WorkDatabase();
     database.receipt = { state: 'ACCEPTED', change_state: null };
     await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('ACCEPTED');
-    database.receipt = { state: 'TERMINAL', change_state: 'PENDING' };
+    database.receipt = { state: 'TERMINAL', change_state: 'PENDING', operation_count: 1, operation_states: '["APPLIED"]' };
     await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('ACCEPTED');
-    database.receipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+    database.receipt = { state: 'TERMINAL', change_state: 'CONVERGED', operation_count: 1, operation_states: '["APPLIED"]' };
     await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('APPLIED');
   });
 

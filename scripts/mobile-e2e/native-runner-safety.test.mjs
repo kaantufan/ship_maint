@@ -1116,7 +1116,10 @@ for (const [name, questionCount, evidenceAction] of [
         'a persist-disabled Continue must never be tapped to skip the current answer');
       cursor = answerIndex + answer.length + forward.length;
     }
-    const meter = '- inputText: ${MAESTRO_E2E_METER_READING}\n- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
+    const meterReadback = name === '01-offline-submit.yaml'
+      ? '- assertVisible:\n    id: meter-input\n    text: "^${MAESTRO_E2E_METER_READING}$"\n'
+      : '';
+    const meter = '- inputText: ${MAESTRO_E2E_METER_READING}\n' + meterReadback + '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
     const meterIndex = flow.indexOf(meter, cursor);
     assert.ok(meterIndex > cursor);
     assert.equal(flow.slice(meterIndex + meter.length, meterIndex + meter.length + forward.length), forward);

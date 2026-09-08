@@ -2021,7 +2021,8 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       return (row ? { retry_at: row.retry_at, updated_at: row.client_timestamp } : null) as T | null;
     }
     if (sql.includes('FROM facility_selection')) return this.facilitySelection as T | null;
-    if (sql.includes('FROM operation_envelope e') && sql.includes('JOIN operation_status')) {
+    if (sql.includes('FROM operation_envelope e') && sql.includes('JOIN operation_status')
+      && !sql.includes('FROM sync_batch_runtime')) {
       const source = this.correctionSource;
       return (source && source.op_id === params[0] ? source : null) as T | null;
     }
@@ -2200,7 +2201,14 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
         deferred.started();
         await deferred.release;
       }
-      return (this.syncReceipts.get(batchId) ?? this.syncReceipt) as T | null;
+      const receipt = this.syncReceipts.get(batchId) ?? this.syncReceipt;
+      if (!receipt || !sql.includes('AS operation_states')) return receipt as T | null;
+      const operations = this.journalRows.get(batchId) ?? this.terminalJournalFixtures;
+      return {
+        ...receipt,
+        operation_count: (this.batchRows.get(batchId) ?? this.terminalBatchFixture)?.operation_count ?? null,
+        operation_states: JSON.stringify(operations.map((operation) => operation.status)),
+      } as T;
     }
     if (sql.includes('FROM evidence_metadata')) {
       const [companyId, principalId, facilityId, authzVersion, localId] = params as [
@@ -16785,6 +16793,35 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
+  it.each([
+    ['CONFLICT', ['CONFLICT', 'REJECTED', 'REJECTED']],
+    ['REJECTED', ['APPLIED', 'REJECTED', 'REJECTED']],
+  ] as const)('finishes receipt refresh with truthful %s and preserves recoverable work', async (expected, outcomes) => {
+    const { database, runtime, draft, kick } = await armFinalSealReceiptRuntime();
+    try {
+      const apply = kick.getMockImplementation()!;
+      kick.mockImplementation(async (batchId: string) => {
+        await apply(batchId);
+        database.journalRows.get(batchId)!.forEach((operation, index) => {
+          operation.status = outcomes[index];
+        });
+      });
+      const refresh = () => (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      await expect(refresh()).resolves.toBeUndefined();
+      const finalBatchId = database.terminalReceiptFixture!.batch_id;
+      expect(runtime.getSnapshot()).toMatchObject({
+        draft: { localId: draft.localId, status: expected },
+        terminalWorkReceipt: null,
+      });
+      expect(database.submissionStages.get(2)).toMatchObject({ state: 'SEALED', batch_id: finalBatchId });
+      expect(database.workTombstone).toBe(false);
+      await expect(refresh()).resolves.toBeUndefined();
+      expect(kick).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot().draft?.status).toBe(expected);
+      expect(database.terminalReceiptFixture?.batch_id).toBe(finalBatchId);
+    } finally { await stopOnlineTestRuntime(runtime); }
+  });
+
   it('does not downgrade a newer same-scope receipt during projection rehydrate', async () => {
     const { database, runtime } = await armFinalSealReceiptRuntime();
     try {
@@ -17246,6 +17283,14 @@ describe('production mobile runtime cold start', () => {
       updated_at: draft.updatedAt,
     };
     database.syncReceipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+    database.batchRows.set(batchId, {
+      company_id: draft.companyId, principal_id: draft.principalId,
+      authz_version: draft.authzVersion, facility_id: draft.facilityId,
+      authorization_revision: bootstrap.authorizationRevision,
+      operation_count: draft.submissionOperationIds!.length,
+      runtime_state: 'TERMINAL', convergence_state: 'CONVERGED',
+    });
+    database.journalRows.set(batchId, draft.submissionOperationIds!.map((op_id) => ({ op_id, status: 'APPLIED' })));
 
     let markPullStarted!: () => void;
     let releasePull!: () => void;
@@ -17763,6 +17808,14 @@ describe('production mobile runtime cold start', () => {
       database.workPayload = JSON.stringify(draft);
       database.workSyncState = 'ACCEPTED';
       database.syncReceipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+      database.batchRows.set(batchId, {
+        company_id: draft.companyId, principal_id: draft.principalId,
+        authz_version: draft.authzVersion, facility_id: draft.facilityId,
+        authorization_revision: bootstrap.authorizationRevision,
+        operation_count: draft.submissionOperationIds!.length,
+        runtime_state: 'TERMINAL', convergence_state: 'CONVERGED',
+      });
+      database.journalRows.set(batchId, draft.submissionOperationIds!.map((op_id) => ({ op_id, status: 'APPLIED' })));
       const gate = database.deferNextRun(/UPDATE work_submission_stage SET state='APPLIED'/);
       const runtime = new ProductionMobileRuntime({
         ...dependencies({}).dependencies,

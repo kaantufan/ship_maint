@@ -518,7 +518,7 @@ export async function sealQueuedWorkForSync(
         ...operation(() => currentOperationIds[nextId++]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
           reading: Number(draft.meter.value.replace(',', '.')),
           expectedVersion: draft.meter.expectedVersion,
-        }, []),
+        }, [], String(draft.meter.expectedVersion)),
         entityId: draft.meter.partId,
       });
     }

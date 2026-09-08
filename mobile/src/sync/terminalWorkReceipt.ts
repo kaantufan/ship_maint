@@ -673,10 +673,18 @@ export async function loadTerminalWorkReceipt(input: ReceiptScopeInput): Promise
         batchId: bindingInput.batchId,
         ...(input.isCurrent ? { isCurrent: input.isCurrent } : {}),
       });
-      assertJournalScope(batch, operations, bindingInput, true);
+      assertJournalScope(batch, operations, bindingInput, false);
       await assertTerminalOperation(transaction, operations, bindingInput);
       assertCurrent(input.isCurrent);
-      result = { receipt: toReceipt(row), bindingRequired: false };
+      if (operations.some((operation) => !['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(operation.status ?? ''))) {
+        throw new Error(BINDING_INVALID);
+      }
+      // A valid sealed binding may finish with a conflict or rejection. Keep
+      // the binding durable for recovery without publishing an applied receipt.
+      result = {
+        receipt: operations.every((operation) => operation.status === 'APPLIED') ? toReceipt(row) : null,
+        bindingRequired: false,
+      };
     });
     assertCurrent(input.isCurrent);
     if (!result) throw new Error(READ_FAILED);
