@@ -1054,6 +1054,22 @@ describe('mobile field request boundary', () => {
                 },
                 replayed: false,
             });
+        const advisoryQuery = vi.mocked(db.$queryRaw).mock.calls.find(([query]) => (
+            queryText(query).includes('pg_advisory_xact_lock')
+        ))?.[0] as { text: string; values: unknown[] } | undefined;
+        // Prisma binds JS numbers as bigint; PostgreSQL's two-key overload requires int4.
+        expect(advisoryQuery?.text).toMatch(
+            /pg_advisory_xact_lock\(\$1::integer, \$2::integer\)::text/,
+        );
+        const scopedHash = Buffer.from(computeCanonicalPayloadHash({
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            deviceId: 'device-id',
+            idempotencyKey: command.idempotencyKey,
+        }), 'hex');
+        expect(advisoryQuery?.values).toEqual([
+            scopedHash.readInt32BE(0), scopedHash.readInt32BE(4),
+        ]);
         expect(mocks.reviewMaintenanceRecordMock).toHaveBeenCalledWith(
             mocks.transactionDb,
             MAINTENANCE_RECORD_ID,

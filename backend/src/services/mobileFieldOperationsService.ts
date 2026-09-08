@@ -265,7 +265,7 @@ async function lockReviewIdempotencyKey(
     const lockHash = computeCanonicalPayloadHash(scope as unknown as CanonicalJsonValue);
     const first = advisoryLockPart(lockHash.slice(0, 8));
     const second = advisoryLockPart(lockHash.slice(8, 16));
-    await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${first}, ${second}) AS "locked"`);
+    await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${first}::integer, ${second}::integer)::text AS "locked"`);
 }
 
 function p2034(error: unknown): boolean {
