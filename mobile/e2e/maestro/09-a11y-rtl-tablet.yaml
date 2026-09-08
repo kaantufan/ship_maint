@@ -1,8 +1,48 @@
 appId: com.neryth.cmms
 name: P1 accessibility RTL and responsive layout
 ---
-- tapOn:
-    id: device-recovery-back
+- extendedWaitUntil:
+    visible:
+      id: '^(secure-unlock-gate|device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'
+    timeout: 60000
+- runFlow:
+    when:
+      visible:
+        id: secure-unlock-gate
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: secure-unlock-action
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: secure-unlock-action
+          enabled: true
+- extendedWaitUntil:
+    visible:
+      id: '^(device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'
+    timeout: 60000
+- runFlow:
+    when:
+      visible:
+        id: '^(device-offline-boundary|device-recovery-back|device-recovery-sign-out)$'
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: device-recovery-back
+          direction: UP
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: device-recovery-back
+          enabled: true
+- extendedWaitUntil:
+    visible:
+      id: tab-label-more
+    timeout: 60000
 - runFlow:
     when:
       true: ${MAESTRO_E2E_DEVICE_PROFILE == 'phone'}
@@ -19,9 +59,18 @@ name: P1 accessibility RTL and responsive layout
     id: tab-label-more
 - scrollUntilVisible:
     element:
-      id: account-settings-card
+      id: account-profile-card
+    direction: UP
+    timeout: 30000
+    visibilityPercentage: 1
+    centerElement: false
+- scrollUntilVisible:
+    element:
+      id: settings-locale-en
     direction: DOWN
     timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: settings-locale-en
 - runFlow:
@@ -44,6 +93,13 @@ name: P1 accessibility RTL and responsive layout
             text: "^radio button, checked$"
             enabled: true
           timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-theme-light
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: settings-theme-light
 - runFlow:
@@ -68,6 +124,13 @@ name: P1 accessibility RTL and responsive layout
           timeout: 10000
 - assertVisible:
     id: tab-label-my-work
+- scrollUntilVisible:
+    element:
+      id: settings-locale-tr
+    direction: UP
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: settings-locale-tr
 - runFlow:
@@ -90,6 +153,13 @@ name: P1 accessibility RTL and responsive layout
             text: "^radio button, checked$"
             enabled: true
           timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-theme-dark
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: settings-theme-dark
 - runFlow:
@@ -114,6 +184,13 @@ name: P1 accessibility RTL and responsive layout
           timeout: 10000
 - assertVisible:
     id: tab-label-work
+- scrollUntilVisible:
+    element:
+      id: settings-locale-ar
+    direction: UP
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: settings-locale-ar
 - runFlow:
@@ -138,5 +215,12 @@ name: P1 accessibility RTL and responsive layout
           timeout: 10000
 - assertVisible:
     id: tab-label-more
+- scrollUntilVisible:
+    element:
+      id: settings-theme-dark
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
 - assertVisible:
     id: settings-theme-dark

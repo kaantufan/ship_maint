@@ -379,6 +379,35 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 });
 
 
+test('settings smoke recovers only authorized lifecycle states and never signs in around a lost session', () => {
+  const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
+  const prefix = flow.slice(0, flow.indexOf('- tapOn:\n    id: tab-label-more\n'));
+  const allowed = "id: '^(secure-unlock-gate|device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'";
+  assert.ok(prefix.includes(allowed), 'font-scale recreation must await a real authorized screen');
+  assert.ok(prefix.includes("id: '^(device-offline-boundary|device-recovery-back|device-recovery-sign-out)$'"));
+  assert.match(prefix, /element:\n {12}id: secure-unlock-action\n {10}direction: DOWN\n {10}timeout: 30000\n {10}visibilityPercentage: 100\n {10}centerElement: true/);
+  assert.match(prefix, /- tapOn:\n {10}id: secure-unlock-action\n {10}enabled: true/);
+  assert.equal((prefix.match(/- tapOn:\n {10}id: secure-unlock-action/g) ?? []).length, 1);
+  assert.match(prefix, /element:\n {12}id: device-recovery-back\n {10}direction: UP\n {10}timeout: 30000\n {10}visibilityPercentage: 100\n {10}centerElement: true/);
+  assert.match(prefix, /- tapOn:\n {10}id: device-recovery-back\n {10}enabled: true/);
+  assert.match(prefix, /- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000/);
+  assert.doesNotMatch(flow, /production-sign-in|sign-in-|clearState|launchApp|optional:|password-fallback|openLink|\$\{MAESTRO_E2E_(?:PASSWORD|IDENTIFIER|WORKSPACE)/);
+  assert.ok(prefix.indexOf('id: tab-label-more\n    timeout: 60000') < prefix.indexOf('id: tab-layout-phone'));
+});
+
+test('settings smoke targets every radio at large text rather than assuming a whole card fits', () => {
+  const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
+  // The tall profile card is only a scroll origin; each real radio still needs 100% visibility.
+  assert.match(flow, /element:\n {6}id: account-profile-card\n {4}direction: UP\n {4}timeout: 30000\n {4}visibilityPercentage: 1\n {4}centerElement: false/);
+  assert.doesNotMatch(flow, /element:\n {6}id: account-settings-card/);
+  for (const [id, direction] of [['settings-locale-en','DOWN'], ['settings-theme-light','DOWN'],
+    ['settings-locale-tr','UP'], ['settings-theme-dark','DOWN'], ['settings-locale-ar','UP']]) {
+    const scroll = `- scrollUntilVisible:\n    element:\n      id: ${id}\n    direction: ${direction}\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- tapOn:\n    id: ${id}\n`;
+    assert.ok(flow.includes(scroll), `${id} must be fully visible before tapping`);
+  }
+  assert.ok(flow.endsWith('- scrollUntilVisible:\n    element:\n      id: settings-theme-dark\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- assertVisible:\n    id: settings-theme-dark\n'));
+});
+
 test('settings smoke waits for each committed native radio choice rather than visible controls alone', () => {
   const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
   const card = read('mobile/src/components/AccountSettingsCard.tsx');
@@ -386,12 +415,12 @@ test('settings smoke waits for each committed native radio choice rather than vi
   assert.match(card, /accessibilityState=\{\{ checked: selected, disabled \}\}/);
   assert.match(card, /selected=\{i18n.language.startsWith\(locale\)\}/);
   assert.match(card, /selected=\{themePreference === value\}/);
-  const recoveryBack = '- tapOn:\n    id: device-recovery-back\n';
+  const recoveryBack = '- tapOn:\n          id: device-recovery-back\n          enabled: true\n';
   assert.equal(flow.split(recoveryBack).length - 1, 1, 'return from the previous device flow exactly once');
   assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: tab-layout-phone'),
-    'the device route does not render the phone tab boundary until returning');
+    'return from device management before checking the normal phone navigation');
   assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: tab-layout-tablet'),
-    'the device route does not render the tablet tab boundary until returning');
+    'return from device management before checking the normal tablet navigation');
   const choices = ['settings-locale-en', 'settings-theme-light', 'settings-locale-tr', 'settings-theme-dark', 'settings-locale-ar'];
   let previous = -1;
   for (const id of choices) {
