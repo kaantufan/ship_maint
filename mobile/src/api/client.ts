@@ -265,10 +265,10 @@ export class MobileApiClient {
       this.recordDiagnostic('API_REQUEST', 'PASS');
       return result;
     } catch (error) {
+      const winningError = boundaryError ?? error;
       this.recordDiagnostic('API_REQUEST', 'FAIL');
-      if (boundaryError) throw boundaryError;
-      if (error instanceof MobileProtocolError) this.recordDiagnostic('API_PROTOCOL', 'FAIL');
-      throw error;
+      if (winningError instanceof MobileProtocolError) this.recordDiagnostic('API_PROTOCOL', 'FAIL');
+      throw winningError;
     } finally {
       clearTimeout(timeout);
       callerSignal?.removeEventListener('abort', abortFromCaller);

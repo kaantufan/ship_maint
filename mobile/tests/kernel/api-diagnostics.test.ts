@@ -123,6 +123,19 @@ describe('nonsecret API boundary diagnostics', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('preserves the selected request failure when its diagnostic synchronously cancels the caller', async () => {
+    const caller = new AbortController();
+    const selectedError = new MobileTransportError();
+    const f = setup(jest.fn(async () => response({}, 401)), (point) => {
+      if (point.stage === 'API_REQUEST' && point.status === 'FAIL') {
+        caller.abort(new Error('private diagnostic cancellation'));
+      }
+    });
+    f.session.accessTokenAfterUnauthorized.mockRejectedValue(selectedError);
+    await expect(f.client.pollBatch(batchId, caller.signal)).rejects.toBe(selectedError);
+    expect(caller.signal.aborted).toBe(true);
+  });
+
   it.each(['contract', 'schema', 'json', 'http'] as const)('distinguishes the %s boundary while retaining the public error contract', async (kind) => {
     const value = kind === 'contract' ? response(receipt, 200, '999')
       : kind === 'schema' ? response({ private: 'payload' })
