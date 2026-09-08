@@ -9,7 +9,7 @@ export default function SignInRoute() {
   const isolatedAccess = snapshot.phase === 'ACCOUNT_ACTION_REQUIRED' || snapshot.phase === 'PRIVACY_STATUS_ONLY';
   const logoutBlocked = MOBILE_LOGOUT_BLOCKING_PHASES.some((phase) => phase === snapshot.phase);
   if (!isolatedAccess && !logoutBlocked
-    && (isDevelopmentPreviewEnabled(__DEV__) || !['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase))) {
+    && (isDevelopmentPreviewEnabled(__DEV__) || !['STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'REAUTHENTICATION_REQUIRED'].includes(snapshot.phase))) {
     return <Redirect href="/(tabs)" />;
   }
   return <AppScaffold titleKey="runtime.signIn.title" subtitleKey="runtime.signIn.description"><MobileSignIn /></AppScaffold>;
