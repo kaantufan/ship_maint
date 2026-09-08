@@ -728,7 +728,7 @@
         "noneTitle": "没有有效的删除请求",
         "noneBody": "此受限会话没有对应的当前删除请求。",
         "receivedTitle": "已收到删除请求",
-        "receivedBody": "请求已排队等待假名化处理。依法必须保留的审计引用仍会保留。",
+        "receivedBody": "已收到你的删除请求。数据删除尚未完成。你可以在此查看当前状态。",
         "processingTitle": "正在处理删除请求",
         "processingBody": "正在进行假名化处理。依法必须保留的审计引用仍会保留。",
         "completedTitle": "假名化已完成",

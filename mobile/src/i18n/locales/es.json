@@ -728,7 +728,7 @@
         "noneTitle": "No hay una solicitud de eliminación activa",
         "noneBody": "No se encontró una solicitud de eliminación actual para esta sesión limitada.",
         "receivedTitle": "Solicitud de eliminación recibida",
-        "receivedBody": "Tu solicitud está en cola para la seudonimización. Se conservan las referencias legales de auditoría necesarias.",
+        "receivedBody": "Hemos recibido tu solicitud de eliminación. La eliminación de los datos aún no ha finalizado. Puedes consultar el estado actual aquí.",
         "processingTitle": "Solicitud de eliminación en curso",
         "processingBody": "La seudonimización está en curso. Se conservan las referencias legales de auditoría necesarias.",
         "completedTitle": "Seudonimización completada",

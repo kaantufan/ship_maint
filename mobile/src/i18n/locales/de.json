@@ -728,7 +728,7 @@
         "noneTitle": "Kein aktiver Löschantrag",
         "noneBody": "Für diese eingeschränkte Sitzung wurde kein aktueller Löschantrag gefunden.",
         "receivedTitle": "Löschantrag eingegangen",
-        "receivedBody": "Ihr Antrag wartet auf die Pseudonymisierung. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
+        "receivedBody": "Ihr Löschantrag ist eingegangen. Die Löschung der Daten ist noch nicht abgeschlossen. Hier können Sie den aktuellen Status prüfen.",
         "processingTitle": "Löschantrag wird bearbeitet",
         "processingBody": "Die Pseudonymisierung läuft. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
         "completedTitle": "Pseudonymisierung abgeschlossen",

@@ -118,7 +118,7 @@ Gizlilik soruları ve uygulanabilir hak talepleri için `[[OWNER: izlenen gizlil
 | Public mobile deletion resource | Existing general rights/contact text does not demonstrate the proposed direct resource |
 | Actual mobile processors, locations, transfers and logging | APNs/FCM routing is in source; provisioned provider details and contracts are not supplied |
 | Effective native permission/backup behavior and signed SDK inventory | Source configuration and encryption design are not device/artifact evidence |
-| TR terminology alignment | `mobile/src/i18n/locales/tr.json:537`, `field.more.deletionWarning`, says “anonimleştirilerek”; EN at the same key and backend describe pseudonymization. Proposed technical correction: replace that word with “takma adlandırılarak”. Separately, review the entire retention sentence's legal basis; no locale edit is made by this draft |
+| TR terminology alignment | Resolved in source: `field.more.deletionWarning` uses “kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak”, avoiding an anonymity claim. The pending-request explanation in all eleven locales now states that the request was received and data deletion is not complete. Fulfillment and retention decisions remain open; this copy correction does not establish completed deletion. |
 | Final navigation labels and accessibility | Redesign is concurrent; recheck the reviewer and privacy paths on the exact candidate |
 
 ## Source and policy traceability

@@ -728,7 +728,7 @@
         "noneTitle": "Nenhum pedido de eliminação ativo",
         "noneBody": "Não foi encontrado um pedido de eliminação atual para esta sessão limitada.",
         "receivedTitle": "Pedido de eliminação recebido",
-        "receivedBody": "O pedido está em fila para pseudonimização. As referências legais de auditoria necessárias permanecem preservadas.",
+        "receivedBody": "Recebemos o seu pedido de eliminação. A eliminação dos dados ainda não foi concluída. Pode consultar o estado atual aqui.",
         "processingTitle": "Pedido de eliminação em curso",
         "processingBody": "A pseudonimização está em curso. As referências legais de auditoria necessárias permanecem preservadas.",
         "completedTitle": "Pseudonimização concluída",

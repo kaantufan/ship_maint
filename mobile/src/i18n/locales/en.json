@@ -728,7 +728,7 @@
         "noneTitle": "No active deletion request",
         "noneBody": "No current deletion request was returned for this limited session.",
         "receivedTitle": "Deletion request received",
-        "receivedBody": "Your request is queued for pseudonymization. Required legal audit references remain preserved.",
+        "receivedBody": "Your deletion request was received. Data deletion is not complete yet. You can check the current status here.",
         "processingTitle": "Deletion request in progress",
         "processingBody": "Pseudonymization is in progress. Required legal audit references remain preserved.",
         "completedTitle": "Pseudonymization completed",

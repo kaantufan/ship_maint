@@ -728,7 +728,7 @@
         "noneTitle": "Etkin silme isteği yok",
         "noneBody": "Bu sınırlı oturum için güncel bir silme isteği bulunamadı.",
         "receivedTitle": "Silme isteği alındı",
-        "receivedBody": "İsteğin takma adlandırma için sıraya alındı. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
+        "receivedBody": "Silme talebin alındı. Verilerin silinmesi henüz tamamlanmadı. Güncel durumu buradan takip edebilirsin.",
         "processingTitle": "Silme isteği işleniyor",
         "processingBody": "Takma adlandırma işlemi devam ediyor. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
         "completedTitle": "Takma adlandırma tamamlandı",

@@ -728,7 +728,7 @@
         "noneTitle": "Aucune demande de suppression active",
         "noneBody": "Aucune demande de suppression actuelle n’a été trouvée pour cette session limitée.",
         "receivedTitle": "Demande de suppression reçue",
-        "receivedBody": "Votre demande est en attente de pseudonymisation. Les références d’audit légal requises restent conservées.",
+        "receivedBody": "Votre demande de suppression a été reçue. La suppression des données n’est pas encore terminée. Vous pouvez consulter son état actuel ici.",
         "processingTitle": "Demande de suppression en cours",
         "processingBody": "La pseudonymisation est en cours. Les références d’audit légal requises restent conservées.",
         "completedTitle": "Pseudonymisation terminée",
