@@ -82,7 +82,7 @@ test('native runs are profile-bound and never imply physical-device or store evi
   const accessibility = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
   assert.match(accessibility, /MAESTRO_E2E_DEVICE_PROFILE/);
   assert.match(accessibility, /tab-layout-phone/);
-  assert.match(accessibility, /tab-layout-tablet/);
+  assert.ok(accessibility.includes('id: ^tab-layout-(tablet|wide)$'));
 });
 
 test('Maestro selectors bind rendered native testIDs and reject legacy enum selectors', () => {
@@ -408,6 +408,18 @@ test('settings smoke targets every radio at large text rather than assuming a wh
   assert.ok(flow.endsWith('- scrollUntilVisible:\n    element:\n      id: settings-theme-dark\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- assertVisible:\n    id: settings-theme-dark\n'));
 });
 
+test('tablet settings accepts both tablet orientations but rejects phone and unrelated layouts', () => {
+  const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
+  const branch = flow.split("true: ${MAESTRO_E2E_DEVICE_PROFILE == 'tablet'}")[1];
+  const selector = branch?.match(/commands:\n {6}- assertVisible:\n {10}id: ([^\n]+)/)?.[1];
+  assert.ok(selector, 'tablet branch must assert its actual navigation layout');
+  const matches = new RegExp(`^(?:${selector})$`);
+  for (const layout of ['tab-layout-tablet', 'tab-layout-wide']) assert.ok(matches.test(layout), layout);
+  for (const layout of ['tab-layout-phone', 'tab-layout', 'unrelated-tab-layout-wide', 'tab-layout-wide-hidden']) {
+    assert.equal(matches.test(layout), false, layout);
+  }
+});
+
 test('settings smoke waits for each committed native radio choice rather than visible controls alone', () => {
   const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
   const card = read('mobile/src/components/AccountSettingsCard.tsx');
@@ -419,7 +431,7 @@ test('settings smoke waits for each committed native radio choice rather than vi
   assert.equal(flow.split(recoveryBack).length - 1, 1, 'return from the previous device flow exactly once');
   assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: tab-layout-phone'),
     'return from device management before checking the normal phone navigation');
-  assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: tab-layout-tablet'),
+  assert.ok(flow.indexOf(recoveryBack) < flow.indexOf('id: ^tab-layout-(tablet|wide)$'),
     'return from device management before checking the normal tablet navigation');
   const choices = ['settings-locale-en', 'settings-theme-light', 'settings-locale-tr', 'settings-theme-dark', 'settings-locale-ar'];
   let previous = -1;
@@ -436,7 +448,7 @@ test('settings smoke waits for each committed native radio choice rather than vi
   }
   assert.equal((flow.match(/timeout: 10000/g) ?? []).length, 10);
   assert.doesNotMatch(flow, /optional:|clearState:|launchApp:|selected: true/);
-  for (const id of ['tab-layout-phone', 'tab-layout-tablet', 'tab-label-my-work', 'tab-label-work', 'tab-label-more']) {
+  for (const id of ['tab-layout-phone', '^tab-layout-(tablet|wide)$', 'tab-label-my-work', 'tab-label-work', 'tab-label-more']) {
     assert.ok(flow.includes(`id: ${id}`), 'existing layout/navigation checks must remain');
   }
   assert.ok(flow.endsWith('- assertVisible:\n    id: settings-theme-dark\n'));
