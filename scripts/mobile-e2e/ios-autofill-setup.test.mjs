@@ -76,7 +76,7 @@ test('run identity binds the exact canonical path, nonce and live owned device',
   assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, identity, duplicate), /AUTOFILL/);
 });
 
-function fixture(t, initial = true, failure = '', processResult = null) {
+function fixture(t, initial = true, failure = '', processResult = null, processStage = 'flow-open') {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-autofill-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
@@ -136,7 +136,7 @@ function fixture(t, initial = true, failure = '', processResult = null) {
   const execute = () => setupIosAutoFill(runRoot, nonce, { io,
     run: (command, args, options) => boundedRun(command, args, { ...options,
       spawn: () => {
-        if (processResult && options.stage === 'flow-open') return processResult;
+        if (processResult && options.stage === processStage) return processResult;
         return { status: 0, signal: null, stdout: run(command, args, options), stderr: Buffer.from('private stream sentinel') };
       },
     }),
@@ -154,7 +154,9 @@ test('observed ON dispatches one bounded disable flow and requires reopened OFF'
   assert.equal(value.calls.filter((c) => c.args.includes('hierarchy')).length, 3);
   const flows = value.calls.filter((c) => c.args.includes('test'));
   assert.equal(flows[0].args.includes('--no-reinstall-driver'), false);
-  assert.equal(flows[0].options.timeoutSeconds, 180);
+  assert.deepEqual(flows.map((c) => [c.options.stage, c.options.timeoutSeconds]), [
+    ['flow-open', 180], ['flow-disable', 180], ['flow-reopen', 180],
+  ]);
   assert.ok(flows.slice(1).every((c) => c.args.includes('--no-reinstall-driver')));
   assert.ok(value.calls.filter((c) => c.args.includes('hierarchy')).every((c) => c.options.timeoutSeconds === 90));
   assert.throws(value.execute, /AUTOFILL/); // Existing output is never clobbered.
@@ -279,6 +281,20 @@ test('screenshot permission repair never follows symbolic or shared hard links',
 });
 
 const diagnosticKeys = ['schemaVersion', 'stage', 'status', 'signal', 'errorCode', 'elapsedMilliseconds', 'metadataValid'];
+
+test('disable and reopen deadlines still reject setup before VERIFIED evidence', (t) => {
+  for (const stage of ['flow-disable', 'flow-reopen']) {
+    const value = fixture(t, true, '', { status: 124, signal: null }, stage);
+    assert.throws(value.execute, new RegExp(`^Error: IOS_AUTOFILL_SETUP_REJECTED:${stage}$`));
+    const output = path.join(value.root, 'native/autofill-setup');
+    const diagnostic = JSON.parse(fs.readFileSync(path.join(output, `command-${stage}.json`), 'utf8'));
+    assert.equal(diagnostic.status, 124);
+    assert.equal(diagnostic.metadataValid, true);
+    assert.equal(fs.existsSync(path.join(output, 'result.json')), false);
+    const nextReadback = stage === 'flow-disable' ? 'after.json' : 'after-reopen.json';
+    assert.equal(fs.existsSync(path.join(output, nextReadback)), false);
+  }
+});
 
 test('successful commands retain only allowlisted metadata in exclusive private files', (t) => {
   const value = fixture(t); value.execute();

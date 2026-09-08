@@ -187,10 +187,12 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     const flow = (name) => {
       stage = `flow-${name}`;
       const stageOutput = path.join(output, name); io.mkdirSync(stageOutput, { mode: 0o700 });
+      // Each CLI invocation starts XCTest even when driver reinstall is skipped.
+      // Keep its startup allowance consistent within the outer 720-second bound.
       execute('maestro', ['--device', identity.udid, 'test',
         ...(name === 'open' ? [] : ['--no-reinstall-driver']),
         '--test-output-dir', stageOutput, path.join(directory, 'ios-autofill', `${name}.yaml`)],
-      name === 'open' ? 180 : 60);
+      180);
     };
     const snapshot = (name) => {
       stage = `hierarchy-${name}`;
