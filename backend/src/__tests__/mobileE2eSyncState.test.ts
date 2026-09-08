@@ -44,7 +44,9 @@ async function fixture() {
         $queryRaw: vi.fn().mockResolvedValue([identity]),
         company: { findMany: vi.fn().mockResolvedValue(companies) },
         mobileSyncBatch: { groupBy: vi.fn().mockResolvedValue([{ status: 'PROCESSING', _count: { _all: 1 } }]) },
-        mobileSyncOperation: { groupBy: vi.fn().mockResolvedValue([{ status: 'APPLIED', _count: { _all: 2 } }]) },
+        mobileSyncOperation: { groupBy: vi.fn().mockImplementation(async ({ by }: { by: string[] }) => by.length === 1
+            ? [{ status: 'APPLIED', _count: { _all: 2 } }]
+            : [{ operationType: 'WORK_ORDER_START', status: 'APPLIED', errorCode: null, _count: { _all: 2 } }]) },
     };
     const transaction = vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx));
     const db = { $transaction: transaction } as unknown as PrismaClient;
@@ -65,8 +67,52 @@ describe('run-owned aggregate sync diagnostics', () => {
             } });
         }
         expect(f.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 10000 });
-        expect(Object.keys(result).sort()).toEqual(['batches', 'capturedAt', 'operations', 'schemaVersion', 'scope', 'status']);
+        expect(Object.keys(result).sort()).toEqual(['batches', 'capturedAt', 'operationOutcomes', 'operations', 'schemaVersion', 'scope', 'status']);
         expect(JSON.stringify(result)).not.toContain(f.config.companyId);
+    });
+
+    it('groups known outcome codes under the same bounded native scope', async () => {
+        const f = await fixture();
+        f.tx.mobileSyncOperation.groupBy.mockResolvedValueOnce([
+            { status: 'CONFLICT', _count: { _all: 1 } }, { status: 'REJECTED', _count: { _all: 2 } },
+        ]).mockResolvedValueOnce([
+            { operationType: 'MEASUREMENT_APPEND', status: 'CONFLICT', errorCode: 'MEASUREMENT_VERSION_CONFLICT', _count: { _all: 1 } },
+            { operationType: 'EVIDENCE_DESCRIPTOR_APPEND', status: 'REJECTED', errorCode: 'MOBILE_DEPENDENCY_FAILED', _count: { _all: 2 } },
+        ]);
+        const result = await f.run();
+        expect(result.operationOutcomes).toEqual([
+            { operationType: 'MEASUREMENT_APPEND', status: 'CONFLICT', errorCode: 'MEASUREMENT_VERSION_CONFLICT', count: 1 },
+            { operationType: 'EVIDENCE_DESCRIPTOR_APPEND', status: 'REJECTED', errorCode: 'MOBILE_DEPENDENCY_FAILED', count: 2 },
+        ]);
+        expect(f.tx.mobileSyncOperation.groupBy).toHaveBeenLastCalledWith({
+            by: ['operationType', 'status', 'errorCode'], _count: { _all: true }, take: 65,
+            orderBy: [{ operationType: 'asc' }, { status: 'asc' }, { errorCode: 'asc' }],
+            where: { companyId: f.config.companyId, facilityId: f.id('facility'), userId: f.id('technician'),
+                device: { platform: 'IOS' }, createdAt: { gte: new Date('2026-01-01T00:00:00.000Z') } },
+        });
+    });
+
+    it('coalesces secret-bearing unknown names and codes without retaining their content', async () => {
+        const f = await fixture();
+        f.tx.mobileSyncOperation.groupBy.mockResolvedValueOnce([{ status: 'REJECTED', _count: { _all: 2 } }])
+            .mockResolvedValueOnce([
+                { operationType: 'secret operation', status: 'REJECTED', errorCode: 'private-token-one', _count: { _all: 1 } },
+                { operationType: 'another secret', status: 'REJECTED', errorCode: 'private-token-two', _count: { _all: 1 } },
+            ]);
+        const result = await f.run();
+        expect(result.operationOutcomes).toEqual([{ operationType: 'OTHER', status: 'REJECTED', errorCode: 'OTHER', count: 2 }]);
+        expect(JSON.stringify(result)).not.toMatch(/private|secret|token/);
+    });
+
+    it.each(['limit', 'unknown status', 'invalid count', 'total mismatch'] as const)('fails closed on outcome %s', async (invalid) => {
+        const f = await fixture();
+        const row = { operationType: 'WORK_ORDER_START', status: 'APPLIED', errorCode: null, _count: { _all: 2 } };
+        const rows = invalid === 'limit' ? Array(65).fill(row)
+            : [{ ...row, ...(invalid === 'unknown status' ? { status: 'private-value' } : {}),
+                _count: { _all: invalid === 'invalid count' ? -1 : 1 } }];
+        f.tx.mobileSyncOperation.groupBy.mockResolvedValueOnce([{ status: 'APPLIED', _count: { _all: 2 } }])
+            .mockResolvedValueOnce(rows);
+        await expect(f.run()).rejects.toThrow('Mobile E2E sync diagnostic outcome');
     });
 
     it('represents no rows as zero counts', async () => {

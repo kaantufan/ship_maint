@@ -1116,10 +1116,56 @@ export async function readMobileE2eSyncState(
         const operations = await tx.mobileSyncOperation.groupBy({
             by: ['status'], where: { ...where, createdAt: { gte: startedAt } }, _count: { _all: true },
         });
+        const groupedOutcomes = await tx.mobileSyncOperation.groupBy({
+            by: ['operationType', 'status', 'errorCode'],
+            where: { ...where, createdAt: { gte: startedAt } },
+            _count: { _all: true },
+            orderBy: [{ operationType: 'asc' }, { status: 'asc' }, { errorCode: 'asc' }],
+            take: 65,
+        });
+        if (groupedOutcomes.length > 64) throw new Error('Mobile E2E sync diagnostic outcome limit exceeded');
+        const operationStates = ['ACCEPTED', 'PROCESSING', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'];
+        const operationTypes = [
+            'WORK_ORDER_START', 'WORK_ORDER_PAUSE', 'WORK_ORDER_COMPLETION_SUBMIT', 'CHECKLIST_ITEM_CAS',
+            'MEASUREMENT_APPEND', 'TIME_ENTRY_APPEND', 'COMMENT_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND',
+            'INVENTORY_CONSUMPTION_APPEND',
+        ];
+        const errorCodes = [
+            'MEASUREMENT_VERSION_CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'CHECKLIST_CAS_CONFLICT',
+            'MOBILE_DEPENDENCY_FAILED', 'MOBILE_DEPENDENCY_INVALID', 'MOBILE_OPERATION_PAYLOAD_INVALID',
+            'MOBILE_ENTITY_NOT_FOUND', 'MOBILE_ATTACHMENT_NOT_FOUND', 'MOBILE_ATTACHMENT_NOT_CLEARED',
+            'MOBILE_ATTACHMENT_KIND_MISMATCH', 'MOBILE_AUTHORIZATION_STALE', 'TIME_ENTRY_OVERLAP',
+            'INVENTORY_ITEM_NOT_FOUND', 'MATERIAL_LINE_CONFLICT', 'INVENTORY_COMMAND_CONFLICT',
+            'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH', 'MOBILE_OPERATION_ONLINE_ONLY',
+        ];
+        const totals = counters(operationStates, operations);
+        const detailedTotals = Object.fromEntries(operationStates.map((state) => [state, 0]));
+        const outcomes = new Map<string, { operationType: string; status: string; errorCode: string; count: number }>();
+        for (const row of groupedOutcomes) {
+            if (!operationStates.includes(row.status) || !Number.isSafeInteger(row._count?._all) || row._count._all < 1) {
+                throw new Error('Mobile E2E sync diagnostic outcome counters are invalid');
+            }
+            // Only static enums leave this boundary. Unknown strings coalesce
+            // without exposing arbitrary error text or operation names.
+            const operationType = operationTypes.includes(row.operationType) ? row.operationType : 'OTHER';
+            const errorCode = row.errorCode === null ? 'NONE'
+                : errorCodes.includes(row.errorCode) ? row.errorCode : 'OTHER';
+            const key = `${operationType}:${row.status}:${errorCode}`;
+            const count = (outcomes.get(key)?.count ?? 0) + row._count._all;
+            detailedTotals[row.status]! += row._count._all;
+            if (!Number.isSafeInteger(count) || !Number.isSafeInteger(detailedTotals[row.status])) {
+                throw new Error('Mobile E2E sync diagnostic outcome counters are invalid');
+            }
+            outcomes.set(key, { operationType, status: row.status, errorCode, count });
+        }
+        if (operationStates.some((state) => detailedTotals[state] !== totals[state])) {
+            throw new Error('Mobile E2E sync diagnostic outcome totals disagree');
+        }
         return {
             schemaVersion: 1, status: 'CAPTURED', scope: 'BASELINE', capturedAt: new Date().toISOString(),
             batches: counters(['ACCEPTED', 'PROCESSING', 'COMPLETED'], batches),
-            operations: counters(['ACCEPTED', 'PROCESSING', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'], operations),
+            operations: totals,
+            operationOutcomes: [...outcomes.values()],
         };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10000 });
 }
