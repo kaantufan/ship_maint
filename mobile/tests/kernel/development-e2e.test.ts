@@ -3,6 +3,7 @@ import {
   createDevelopmentE2eFetch,
   recordDevelopmentE2eEvidenceDiagnostic,
   recordDevelopmentE2eSyncProgress,
+  recordDevelopmentE2eFetchDiagnostic,
   createDevelopmentE2ePdfDocumentFixture,
   probeDevelopmentE2eApi,
   isDisposableMobileE2eEnabled,
@@ -335,5 +336,82 @@ describe('disposable sync progress journal', () => {
       await Promise.resolve();
       expect(write).toHaveBeenCalledTimes(2);
     } finally { write.mockRestore(); }
+  });
+});
+
+describe('disposable fetch boundary diagnostics', () => {
+  const previous = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+  const file = '/cache/neryth-disposable-fetch-diagnostics-v1.json';
+  const events = () => JSON.parse(new TextDecoder().decode(mockFiles.get(file))).events;
+  beforeEach(() => {
+    mockFiles.clear();
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+  });
+  afterEach(() => {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = previous;
+    jest.restoreAllMocks();
+  });
+  it('distinguishes native rejection and retains the exact original error without payload', async () => {
+    const error = new Error('private-url-secret');
+    const fetcher = jest.fn().mockRejectedValue(error);
+    const wrapped = createDevelopmentE2eFetch({ apiOrigin: 'https://127.0.0.1:4443', fetcher });
+    await expect(wrapped('https://127.0.0.1:4443/api/private')).rejects.toBe(error);
+    await Promise.resolve();
+    expect(events().slice(-4)).toEqual([
+      { stage: 'MARKER_READ', status: 'PASS' }, { stage: 'URL_PARSE', status: 'PASS' },
+      { stage: 'NATIVE_FETCH', status: 'START' }, { stage: 'NATIVE_FETCH', status: 'FAIL' },
+    ]);
+    expect(JSON.stringify(events())).not.toMatch(/private|secret/);
+  });
+  it('distinguishes a marker read exception from intentional offline injection', async () => {
+    const error = new Error('private-native-marker');
+    const getter = jest.spyOn(File.prototype, 'exists', 'get').mockImplementationOnce(() => { throw error; });
+    const fetcher = jest.fn();
+    const wrapped = createDevelopmentE2eFetch({ apiOrigin: 'https://127.0.0.1:4443', fetcher });
+    await expect(wrapped('https://127.0.0.1:4443')).rejects.toBe(error);
+    await Promise.resolve();
+    expect(events().slice(-1)).toEqual([{ stage: 'MARKER_READ', status: 'FAIL' }]);
+    getter.mockRestore();
+    mockFiles.set('/documents/.neryth-disposable-mobile-e2e-transport-fault', new Uint8Array());
+    await expect(wrapped('https://127.0.0.1:4443')).rejects.toBeInstanceOf(MobileTransportError);
+    await Promise.resolve();
+    expect(events().slice(-1)).toEqual([{ stage: 'OFFLINE_INJECTED', status: 'FAIL' }]);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('attributes malformed request URLs before native fetch and preserves successful response identity', async () => {
+    const response = {} as Response;
+    const fetcher = jest.fn().mockResolvedValue(response);
+    const wrapped = createDevelopmentE2eFetch({ apiOrigin: 'https://127.0.0.1:4443', fetcher });
+    await expect(wrapped('invalid-private-url')).rejects.toThrow();
+    await Promise.resolve();
+    expect(events().slice(-1)).toEqual([{ stage: 'URL_PARSE', status: 'FAIL' }]);
+    expect(fetcher).not.toHaveBeenCalled();
+    const init = { method: 'GET' };
+    await expect(wrapped('https://127.0.0.1:4443', init)).resolves.toBe(response);
+    expect(fetcher).toHaveBeenCalledWith('https://127.0.0.1:4443', init);
+  });
+  it('keeps successful and rejected fetch results when deferred journal writes fail', async () => {
+    jest.spyOn(File.prototype, 'write').mockImplementation(() => { throw new Error('private-write'); });
+    const response = {} as Response;
+    const error = new Error('original-native-error');
+    const fetcher = jest.fn().mockResolvedValueOnce(response).mockRejectedValueOnce(error);
+    const wrapped = createDevelopmentE2eFetch({ apiOrigin: 'https://127.0.0.1:4443', fetcher });
+    await expect(wrapped('https://127.0.0.1:4443')).resolves.toBe(response);
+    await expect(wrapped('https://127.0.0.1:4443')).rejects.toBe(error);
+    await Promise.resolve(); await Promise.resolve();
+  });
+  it('coalesces bounded diagnostics and contains write errors; disabled mode returns the same fetcher', async () => {
+    const write = jest.spyOn(File.prototype, 'write').mockImplementationOnce(() => { throw new Error('private'); });
+    for (let i = 0; i < 70; i++) recordDevelopmentE2eFetchDiagnostic({ stage: 'NATIVE_FETCH', status: 'START' });
+    expect(write).not.toHaveBeenCalled();
+    await Promise.resolve(); await Promise.resolve();
+    recordDevelopmentE2eFetchDiagnostic({ stage: 'NATIVE_FETCH', status: 'PASS' });
+    recordDevelopmentE2eFetchDiagnostic({ stage: 'NATIVE_FETCH', status: 'PASS', url: 'private' });
+    await Promise.resolve();
+    expect(events()).toHaveLength(64);
+    delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    const fetcher = jest.fn();
+    expect(createDevelopmentE2eFetch({ apiOrigin: 'ignored', fetcher })).toBe(fetcher);
   });
 });

@@ -11338,7 +11338,63 @@ export class ProductionMobileRuntime {
     return currentGeneration;
   }
 
+  async suspendProviderAttachment(): Promise<void> {
+    const alreadyDetached = !this.foreground;
+    this.setForeground(false);
+    // These transitions own their own ordered closure and recovery presentation.
+    // Provider replacement must not turn them into an ordinary unlock screen.
+    if (this.logoutFenced || this.terminalSecurityTransitionInProgress
+      || this.snapshot.phase === 'PRIVACY_STATUS_ONLY'
+      || this.snapshot.phase === 'ACCOUNT_ACTION_REQUIRED') {
+      // A synchronous publication can detach the provider before its owning
+      // transition assigns its flight. Inspect after that stack has unwound.
+      const settled = await this.boundedLogoutOperation(Promise.resolve().then(async () => {
+        const observed = new Set<Promise<void>>();
+        while (true) {
+          const closingVaults = [this.vault, this.pendingVaultLock, this.logoutFencedAuthority?.vault]
+            .filter((vault): vault is PrincipalVaultSession => Boolean(vault));
+          const flights = [this.logoutFlight, this.logoutRecoveryFlight, this.terminalRefreshFlight,
+            this.pendingDeletionRecoveryFlight, ...closingVaults.map((vault) => this.vaultCloseFlights.get(vault) ?? null)]
+            .filter((flight): flight is Promise<void> => flight !== null && !observed.has(flight));
+          if (flights.length === 0) return;
+          await Promise.allSettled(flights);
+          flights.forEach((flight) => observed.add(flight));
+        }
+      }));
+      // A retry while already detached cannot rely on another AppState edge
+      // to restart a failed close. Reuse the exact pending-handle/query barrier
+      // only after the ordered security owner has finished.
+      if (alreadyDetached && settled.settled && !this.terminalSecurityTransitionInProgress) {
+        if (this.logoutFenced && this.snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED'
+          && (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED' || this.snapshot.phase === 'SIGNING_OUT')) {
+          await this.retryLogoutRecovery();
+        } else if (!this.logoutFenced) {
+          await this.retryPendingVaultClosure();
+        }
+      }
+      if (!settled.settled || this.pendingVaultLock || this.pendingQueryScopeCleanup || this.vault
+        || this.logoutFenced && this.snapshot.logout?.state === 'LOCAL_RECOVERY_REQUIRED') {
+        throw new Error('MOBILE_PROVIDER_CLOSURE_INCOMPLETE');
+      }
+      return;
+    }
+    await this.closePresentationVault(undefined, true);
+    await this.retryPendingVaultClosure();
+  }
+
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
+    return this.closePresentationVault(expectedSession, false);
+  }
+
+  private async closePresentationVault(
+    expectedSession: PrincipalVaultSession | undefined,
+    preserveSpecialPresentation: boolean,
+  ): Promise<void> {
+    const keepPresentation = () => preserveSpecialPresentation
+      && !['READY', 'OFFLINE_READY', 'LOCKED', 'LOCKED_OFFLINE',
+        'OFFLINE_NO_CACHE', 'ASSIGNED_WORK_UNAVAILABLE'].includes(this.snapshot.phase);
+    const lockedPhase = () => keepPresentation()
+      ? this.snapshot.phase : this.snapshot.online ? 'LOCKED' as const : 'LOCKED_OFFLINE' as const;
     const active = this.vault;
     const authoritativeTransition = this.authoritativeTransitionOwner;
     if (authoritativeTransition
@@ -11358,7 +11414,7 @@ export class ProductionMobileRuntime {
       this.requestAuthoritativeTransitionClose(authoritativeTransition);
       this.biometricVault?.clearBinding();
       this.publish({
-        phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+        phase: lockedPhase(),
         workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
         cachedWork: null,
         draft: null,
@@ -11366,7 +11422,7 @@ export class ProductionMobileRuntime {
         writeAuthority: this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
         leaseState: 'NO_LEASE',
         leaseExpiresAt: null,
-        errorCode: null,
+        errorCode: keepPresentation() ? this.snapshot.errorCode : null,
       });
       return authoritativeTransition.completion
         .then(() => this.closeAuthoritativeTransitionVault(authoritativeTransition));
@@ -11396,7 +11452,7 @@ export class ProductionMobileRuntime {
       if (pendingUnlock) this.fenceWriteRuntime();
       this.clearDraftOrigins();
       this.publish({
-        phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+        phase: lockedPhase(),
         writeAuthority: 'FROZEN',
         draftOrigin: 'NONE',
       });
@@ -11413,7 +11469,7 @@ export class ProductionMobileRuntime {
     this.pendingVaultLock = active;
     this.vault = null;
     this.publish({
-      phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
+      phase: lockedPhase(),
       workItems: [], selectedWorkLocalId: null, workSelectionRevision: null,
       cachedWork: null,
       draft: null,
@@ -11423,7 +11479,8 @@ export class ProductionMobileRuntime {
         : this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
       leaseState: 'NO_LEASE',
       leaseExpiresAt: null,
-      errorCode: this.authorityRefreshRequired ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED' : null,
+      errorCode: keepPresentation() ? this.snapshot.errorCode
+        : this.authorityRefreshRequired ? 'MOBILE_AUTHORITY_REFRESH_REQUIRED' : null,
     });
     this.biometricVault?.clearBinding();
     if (!await this.quiesceLogoutFlights()) return;
@@ -11884,7 +11941,9 @@ export class ProductionMobileRuntime {
 
   private invalidatePendingUnlockForBackground(): void {
     if (!this.unlockFlight) return;
-    if (this.terminalSecurityTransitionInProgress) return;
+    // Logout already owns the generation and drains the unlock before its
+    // ordered close. A background attachment must not replace that owner.
+    if (this.logoutFenced || this.terminalSecurityTransitionInProgress) return;
     const openedVault = this.vault;
     this.fenceWriteRuntime(false);
     if (openedVault && this.vault === openedVault) {

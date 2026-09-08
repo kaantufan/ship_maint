@@ -1,3 +1,4 @@
+import { sanitizeFetchDiagnostic, type FetchDiagnostic } from './fetchDiagnostics';
 import { sanitizeSyncProgressDiagnostic, type SyncProgressDiagnostic } from '@/sync/progressDiagnostics';
 import { sanitizeEvidenceDiagnostic, type EvidenceDiagnostic } from '@/evidence/diagnostics';
 import * as Linking from 'expo-linking';
@@ -258,30 +259,60 @@ export function createDevelopmentE2eFetch(input: {
     throw new Error('MOBILE_E2E_ATTACHMENT_ORIGIN_INVALID');
   }
   return (async (request, init) => {
-    if (isDevelopmentE2eTransportFaultActive()) throw new MobileTransportError();
-    const original = new URL(requestUrl(request));
-    if (!attachmentOrigin || original.origin !== attachmentOrigin.origin) return fetcher(request, init);
-    if (isExactPdfPartTwoUpload(request, init, original, attachmentOrigin)
-      && await consumeMultipartPartTwoFault()) {
-      throw new MobileTransportError();
+    let stage: FetchDiagnostic['stage'] = 'MARKER_READ';
+    recordDevelopmentE2eFetchDiagnostic({ stage, status: 'START' });
+    try {
+      const offline = isDevelopmentE2eTransportFaultActive();
+      recordDevelopmentE2eFetchDiagnostic({ stage, status: 'PASS' });
+      if (offline) {
+        stage = 'OFFLINE_INJECTED';
+        throw new MobileTransportError();
+      }
+      stage = 'URL_PARSE';
+      const original = new URL(requestUrl(request));
+      recordDevelopmentE2eFetchDiagnostic({ stage, status: 'PASS' });
+      let target = request;
+      if (attachmentOrigin && original.origin === attachmentOrigin.origin) {
+        stage = 'ATTACHMENT_REWRITE';
+        if (isExactPdfPartTwoUpload(request, init, original, attachmentOrigin)
+          && await consumeMultipartPartTwoFault()) {
+          stage = 'MULTIPART_FAULT';
+          throw new MobileTransportError();
+        }
+        original.hostname = '127.0.0.1';
+        target = typeof request === 'string' || request instanceof URL
+          ? original.toString() : new Request(original.toString(), request);
+        recordDevelopmentE2eFetchDiagnostic({ stage, status: 'PASS' });
+      }
+      stage = 'NATIVE_FETCH';
+      recordDevelopmentE2eFetchDiagnostic({ stage, status: 'START' });
+      const response = await fetcher(target, init);
+      recordDevelopmentE2eFetchDiagnostic({ stage, status: 'PASS' });
+      return response;
+    } catch (error) {
+      recordDevelopmentE2eFetchDiagnostic({ stage, status: 'FAIL' });
+      throw error;
     }
-    original.hostname = '127.0.0.1';
-    if (typeof request === 'string' || request instanceof URL) return fetcher(original.toString(), init);
-    return fetcher(new Request(original.toString(), request), init);
   }) as typeof fetch;
 }
 
+let disposableSecretStore: SecureSecretStore | null = null;
+
 export function createDevelopmentE2eSecretStore(): SecureSecretStore | null {
   if (!isDisposableSimulatorUnlockEnabled()) return null;
+  if (disposableSecretStore) return disposableSecretStore;
+  // Runtime peer fencing keys the physical credential store by object identity.
+  // Provider remounts share this adapter, never an authenticated session or value.
   const options: SecureStore.SecureStoreOptions = {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
     requireAuthentication: false,
   };
-  return {
-    get: (key) => SecureStore.getItemAsync(key, options),
-    set: (key, value) => SecureStore.setItemAsync(key, value, options),
-    remove: (key) => SecureStore.deleteItemAsync(key),
-  };
+  disposableSecretStore = Object.freeze({
+    get: (key: string) => SecureStore.getItemAsync(key, options),
+    set: (key: string, value: string) => SecureStore.setItemAsync(key, value, options),
+    remove: (key: string) => SecureStore.deleteItemAsync(key),
+  });
+  return disposableSecretStore;
 }
 
 function decodeBase64(value: string): Uint8Array {
@@ -357,4 +388,23 @@ export function recordDevelopmentE2eSyncProgress(value: unknown): void {
     new File(Paths.cache, 'neryth-disposable-sync-progress-v1.json')
       .write(JSON.stringify({ version: 1, events: syncProgressJournal }));
   }).catch(() => { /* Diagnostic storage never changes sync authority or progress. */ });
+}
+
+// Fixed, payload-free stages only. Storage is never awaited by the fetch wrapper.
+const fetchDiagnosticJournal: FetchDiagnostic[] = [];
+let fetchDiagnosticWriteQueued = false;
+export function recordDevelopmentE2eFetchDiagnostic(value: unknown): void {
+  if (!isDisposableMobileE2eEnabled()) return;
+  const event = sanitizeFetchDiagnostic(value);
+  if (!event) return;
+  fetchDiagnosticJournal.push(event);
+  if (fetchDiagnosticJournal.length > 64) fetchDiagnosticJournal.shift();
+  if (fetchDiagnosticWriteQueued) return;
+  fetchDiagnosticWriteQueued = true;
+  void Promise.resolve().then(() => {
+    fetchDiagnosticWriteQueued = false;
+    if (!isDisposableMobileE2eEnabled()) return;
+    new File(Paths.cache, 'neryth-disposable-fetch-diagnostics-v1.json')
+      .write(JSON.stringify({ version: 1, events: fetchDiagnosticJournal }));
+  }).catch(() => { /* Optional diagnostic storage never changes the fetch result. */ });
 }

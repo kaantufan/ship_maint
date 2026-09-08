@@ -9,6 +9,8 @@ import type {
 } from '@neryth/shared/mobile';
 import { MOBILE_CURRENT_PROTOCOL_VERSION, MobileAttachmentState } from '@neryth/shared/mobile';
 import { VaultError } from '@/db/errors';
+import { createDevelopmentE2eSecretStore } from '@/e2e/developmentE2e';
+import { getRuntimeProviderOwner } from '@/runtime/providerOwner';
 import type { SqlDatabase } from '@/db/types';
 import { migrateVault } from '@/db/migrations';
 import { createVaultOpeningAuthority, openOpaquePrincipalVault, type PrincipalVaultSession } from '@/db/vault';
@@ -206,6 +208,48 @@ describe('public process-scope authority transition races', () => {
       openVault,
     };
   }
+
+  it('reattaches a real READY runtime without claiming refresh credentials under a new owner', async () => {
+    const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+    const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+    const state = initialSecretState(signingKeyName, signingMarkerName);
+    const store = scopedStore(state).store;
+    const database = seededDatabase();
+    const vault = vaultFor(database, 'reattachment.db');
+    const graph = await makeRuntime({ state, processScope: store, logoutIntentFence: logoutIntentFenceFixture(),
+      database, vault, store });
+    const start = jest.spyOn(graph.runtime, 'start');
+    const create = jest.fn(() => graph.runtime);
+    const owner = getRuntimeProviderOwner(store, 'exact-config', create);
+    const first = owner.attach();
+    let replacement: ReturnType<typeof owner.attach> | null = null;
+    try {
+      await first.ready;
+      await owner.startOnce();
+      await graph.runtime.unlock();
+      expect(graph.runtime.getSnapshot()).toMatchObject({ phase: 'READY', writeAuthority: 'FULL' });
+      const session = (graph.runtime as unknown as { session: MemoryAccessSession }).session;
+      first.detach();
+      expect(graph.runtime.getSnapshot().phase).toBe('LOCKED');
+      expect((graph.runtime as unknown as { vault: unknown }).vault).toBeNull();
+      expect((graph.runtime as unknown as { authorization: unknown }).authorization).toBeNull();
+      const reattached = getRuntimeProviderOwner(store, 'exact-config', create);
+      replacement = reattached.attach();
+      await replacement.ready;
+      await reattached.startOnce();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect((graph.runtime as unknown as { session: MemoryAccessSession }).session).toBe(session);
+      graph.runtime.setForeground(true);
+      await graph.runtime.unlock();
+      expect(graph.runtime.getSnapshot()).toMatchObject({ phase: 'READY', writeAuthority: 'FULL', errorCode: null });
+      expect(state.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(true);
+    } finally {
+      replacement?.detach();
+      first.detach();
+      await stopOnlineTestRuntime(graph.runtime);
+    }
+  });
 
   it('fences an offline opener before outer logout reaches its first durable native barrier', async () => {
     const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
@@ -8196,10 +8240,28 @@ describe('production mobile runtime cold start', () => {
     }
   });
 
-  it('synchronously fences a READY peer before a different runtime writes a pending marker', async () => {
+  it.each(['explicit shared scope', 'disposable provider remount'] as const)(
+    'synchronously fences a READY peer before a different runtime writes a pending marker (%s)', async (scopeKind) => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const pendingAuthorityKey = 'neryth.pending-authority.v1';
-    const processScope = {};
+    const createDisposableScope = () => {
+      const previousMode = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+      const previousUnlock = process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK;
+      process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+      process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
+      try {
+        const store = createDevelopmentE2eSecretStore();
+        if (!store) throw new Error('TEST_DISPOSABLE_STORE_MISSING');
+        return store;
+      } finally {
+        if (previousMode === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+        else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = previousMode;
+        if (previousUnlock === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK;
+        else process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK = previousUnlock;
+      }
+    };
+    const processScope = scopeKind === 'disposable provider remount' ? createDisposableScope() : {};
+    const replacementScope = scopeKind === 'disposable provider remount' ? createDisposableScope() : processScope;
     const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
     const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
     const state = new Map<string, string>([
@@ -8291,7 +8353,7 @@ describe('production mobile runtime cold start', () => {
     const fixture = dependencies({ secretStore: sharedStore, refresh });
     const writer = new ProductionMobileRuntime({
       ...fixture.dependencies,
-      credentialStoreProcessScope: processScope,
+      credentialStoreProcessScope: replacementScope,
       createApi: () => ({
         me: jest.fn(async () => me as unknown as MobileMeV2Response),
         bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
@@ -8340,6 +8402,159 @@ describe('production mobile runtime cold start', () => {
       await stopOnlineTestRuntime(ready.runtime);
       await stopOnlineTestRuntime(writer);
     }
+  });
+
+  it.each(['ACCESS_DISABLED', 'FACILITY_SELECTION_REQUIRED', 'STALE_AUTHORIZATION'] as const)(
+    'provider detachment closes an active vault while preserving %s presentation', async (phase) => {
+      const armed = armFacilitySwitchRuntime();
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...armed.runtime.getSnapshot(), phase, errorCode: 'RETAINED_ERROR' },
+      });
+      await armed.runtime.suspendProviderAttachment();
+      expect(armed.vault.lock).toHaveBeenCalledTimes(1);
+      expect((armed.runtime as unknown as { vault: unknown }).vault).toBeNull();
+      expect(armed.runtime.getSnapshot()).toMatchObject({ phase, errorCode: 'RETAINED_ERROR' });
+      expect(armed.runtime.getSnapshot().writeAuthority).not.toBe('FULL');
+    },
+  );
+
+  it.each(['SIGNED_OUT', 'PRIVACY_STATUS_ONLY', 'ACCOUNT_ACTION_REQUIRED'] as const)(
+    'provider detachment does not replace no-vault %s with LOCKED', async (phase) => {
+      const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map() }).dependencies);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...runtime.getSnapshot(), phase, errorCode: 'RETAINED_ERROR' },
+      });
+      await runtime.suspendProviderAttachment();
+      expect(runtime.getSnapshot()).toMatchObject({ phase, errorCode: 'RETAINED_ERROR' });
+    },
+  );
+
+  it('provider detachment retains the barrier when special-phase query cleanup is incomplete', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map() }).dependencies);
+    const cleanup = jest.fn(async () => undefined);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'ACCOUNT_ACTION_REQUIRED' },
+      pendingQueryScopeCleanup: cleanup,
+    });
+    await expect(runtime.suspendProviderAttachment()).rejects.toThrow('MOBILE_PROVIDER_CLOSURE_INCOMPLETE');
+    expect(runtime.getSnapshot().phase).toBe('ACCOUNT_ACTION_REQUIRED');
+    expect(cleanup).not.toHaveBeenCalled();
+    const generation = (runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    await runtime.suspendProviderAttachment();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect((runtime as unknown as { pendingQueryScopeCleanup: unknown }).pendingQueryScopeCleanup).toBeNull();
+    expect((runtime as unknown as { runtimeGeneration: number }).runtimeGeneration).toBe(generation);
+    expect(runtime.getSnapshot().phase).toBe('ACCOUNT_ACTION_REQUIRED');
+  });
+
+  it('provider detachment waits for a privacy-owned pending native close without rewriting its phase', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map() }).dependencies);
+    let release!: () => void;
+    const close = new Promise<void>((resolve) => { release = resolve; });
+    const vault = { lock: jest.fn(() => close) } as unknown as PrincipalVaultSession;
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'PRIVACY_STATUS_ONLY' },
+      pendingVaultLock: vault,
+    });
+    let settled = false;
+    const suspension = runtime.suspendProviderAttachment().then(() => { settled = true; });
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+      expect(runtime.getSnapshot().phase).toBe('PRIVACY_STATUS_ONLY');
+      release();
+      await suspension;
+      expect(runtime.getSnapshot().phase).toBe('PRIVACY_STATUS_ONLY');
+      expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBeNull();
+    } finally {
+      release();
+      await suspension;
+    }
+  });
+
+  it('explicit provider startup retry recovers a native quarantine read without changing the runtime owner', async () => {
+    let failOnce = true;
+    const store = {
+      get: jest.fn(async (key: string) => {
+        if (key === deletionReceiptStoreKeys.quarantine && failOnce) {
+          failOnce = false;
+          throw new Error('NATIVE_READ_FAILED');
+        }
+        return null;
+      }),
+      set: jest.fn(async () => undefined),
+      remove: jest.fn(async () => undefined),
+    };
+    const fixture = dependencies({ secrets: new Map(), secretStore: store });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    const create = jest.fn(() => runtime);
+    const owner = getRuntimeProviderOwner(store, 'quarantine-retry', create);
+    const first = owner.attach();
+    await first.ready;
+    await expect(owner.startOnce()).rejects.toThrow('NATIVE_READ_FAILED');
+    expect(runtime.getSnapshot().phase).toBe('STARTING');
+    first.detach();
+    const retry = owner.attach();
+    try {
+      await retry.ready;
+      await expect(owner.startOnce()).rejects.toThrow('NATIVE_READ_FAILED');
+      runtime.setForeground(true);
+      await owner.retryStart();
+      expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+      expect(getRuntimeProviderOwner(store, 'quarantine-retry', create)).toBe(owner);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    } finally {
+      retry.detach();
+    }
+  });
+
+  it('provider detachment preserves the logout owner while an unlock flight is still draining', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map() }).dependencies);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const internal = runtime as unknown as Record<string, unknown>;
+    Object.assign(internal, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'SIGNING_OUT' },
+      logoutFenced: true,
+      logoutFlight: pending,
+      unlockFlight: { promise: pending },
+    });
+    const generation = internal.runtimeGeneration;
+    let finished = false;
+    const suspension = runtime.suspendProviderAttachment().then(() => { finished = true; });
+    try {
+      expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+      expect(internal.runtimeGeneration).toBe(generation);
+      await Promise.resolve();
+      expect(finished).toBe(false);
+      release();
+      await suspension;
+      expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+    } finally {
+      release();
+      await suspension;
+    }
+  });
+
+  it('provider detachment rejects an incomplete privacy closure without replacing its recovery phase', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({ secrets: new Map() }).dependencies);
+    const lock = jest.fn(async (): Promise<void> => undefined).mockRejectedValueOnce(new Error('NATIVE_CLOSE_FAILED'));
+    const vault = { lock } as unknown as PrincipalVaultSession;
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'PRIVACY_STATUS_ONLY' },
+      pendingVaultLock: vault,
+    });
+    await expect(runtime.suspendProviderAttachment()).rejects.toThrow('MOBILE_PROVIDER_CLOSURE_INCOMPLETE');
+    expect(runtime.getSnapshot().phase).toBe('PRIVACY_STATUS_ONLY');
+    expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBe(vault);
+    expect(vault.lock).toHaveBeenCalledTimes(1);
+    const generation = (runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    await runtime.suspendProviderAttachment();
+    expect(vault.lock).toHaveBeenCalledTimes(2);
+    expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBeNull();
+    expect((runtime as unknown as { runtimeGeneration: number }).runtimeGeneration).toBe(generation);
+    expect(runtime.getSnapshot().phase).toBe('PRIVACY_STATUS_ONLY');
   });
 
   it('serializes absent-key pre-arm writers so only one nonce can become durable', async () => {
@@ -10325,7 +10540,7 @@ describe('production mobile runtime cold start', () => {
     consoleError.mockRestore();
   });
 
-  it('isolates READ_ONLY logout cleanup failures, survives relaunch, and retries each sparse resource once', async () => {
+  it.each(['explicit recovery', 'provider attachment retry'] as const)('isolates READ_ONLY logout cleanup failures and retries each sparse resource once via %s', async (retryKind) => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
@@ -10402,10 +10617,16 @@ describe('production mobile runtime cold start', () => {
       writeAuthority: 'FROZEN',
     });
 
-    const firstRetry = runtime.retryLogoutRecovery();
-    const joinedRetry = runtime.retryLogoutRecovery();
-    expect(joinedRetry).toBe(firstRetry);
-    await firstRetry;
+    if (retryKind === 'provider attachment retry') {
+      await expect(runtime.suspendProviderAttachment()).rejects.toThrow('MOBILE_PROVIDER_CLOSURE_INCOMPLETE');
+      expect(runtime.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
+      await runtime.suspendProviderAttachment();
+    } else {
+      const firstRetry = runtime.retryLogoutRecovery();
+      const joinedRetry = runtime.retryLogoutRecovery();
+      expect(joinedRetry).toBe(firstRetry);
+      await firstRetry;
+    }
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
     expect(clearQueryScope).toHaveBeenCalledTimes(2);
     expect(lock).toHaveBeenCalledTimes(2);

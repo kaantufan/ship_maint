@@ -240,3 +240,14 @@ test('production artifact scanner rejects the disposable sync journal marker', (
     assert.match(read('src/e2e/developmentE2e.disabled.ts'), /recordDevelopmentE2eSyncProgress/);
   } finally { fs.rmSync(output, { recursive: true, force: true }); }
 });
+
+test('production artifact scanner rejects the disposable fetch journal marker', () => {
+  const verifier = require(path.join(root, 'scripts/verify-e2e-release-boundary.cjs'));
+  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-sync-boundary-'));
+  try {
+    fs.writeFileSync(path.join(output, 'bundle.js'), 'neryth-disposable-fetch-diagnostics-v1.json');
+    assert.throws(() => verifier.verifyProductionExportArtifacts(output), /disabled E2E marker/);
+    assert.doesNotMatch(read('src/e2e/developmentE2e.disabled.ts'), /neryth-disposable-fetch-diagnostics-v1/);
+    assert.match(read('src/e2e/developmentE2e.disabled.ts'), /recordDevelopmentE2eSyncProgress/);
+  } finally { fs.rmSync(output, { recursive: true, force: true }); }
+});
