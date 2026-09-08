@@ -179,11 +179,19 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
 
   const targetDeviceWait = /- extendedWaitUntil:\n {4}visible:\n {6}id: device-\$\{MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID\}\n {4}timeout:/;
   const targetDeviceWaitIndex = deviceDelivery.search(targetDeviceWait);
+  const targetDeviceScroll = '- scrollUntilVisible:\n    element:\n      id: device-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n';
+  const targetDeviceScrollIndex = deviceDelivery.indexOf(targetDeviceScroll);
+  assert.ok(targetDeviceScrollIndex > deviceDelivery.indexOf('- tapOn:\n    id: device-recovery-guidance'),
+    'device recovery opens before searching its exact target below the current-device card');
+  assert.equal(targetDeviceScrollIndex + targetDeviceScroll.length, targetDeviceWaitIndex,
+    'bounded centered scrolling precedes the original mandatory device wait');
   const armTargetIndex = deviceDelivery.indexOf(
     '- tapOn:\n    id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}',
   );
   assert.ok(targetDeviceWaitIndex >= 0 && targetDeviceWaitIndex < armTargetIndex,
     'device flow must wait for the rendered target card before arming revoke');
+  assert.ok(deviceDelivery.includes('- tapOn:\n    id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- tapOn:\n    id: confirm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- assertNotVisible:\n    id: device-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- assertVisible:\n    id: device-recovery-sign-out'),
+    'the exact arm, confirmation, target removal and sign-out assertions remain mandatory');
   assert.doesNotMatch(deviceDelivery, /id: device-list-ready/);
 });
 
