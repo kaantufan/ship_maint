@@ -1163,7 +1163,7 @@ test('iOS links confirm only the named application prompt before continuing stri
   }
   assert.equal(total, 6);
   const delivery = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
-  assert.ok(delivery.includes('- runFlow:\n    when:\n      platform: Android\n    commands:\n      - tapOn:\n          id: tab-label-more\n      - assertNotVisible:\n          id: work-detail-card\n      - openLink:\n          link: ${MAESTRO_E2E_ANDROID_PUSH_LINK}\n      - extendedWaitUntil:\n          visible:\n            id: work-detail-card\n          timeout: 60000\n'));
+  assert.ok(delivery.includes('- runFlow:\n    when:\n      platform: Android\n    commands:\n      - tapOn:\n          id: tab-label-more\n      - assertNotVisible:\n          id: work-detail-card\n      - openLink:\n          link: ${MAESTRO_E2E_ANDROID_PUSH_LINK}\n      - extendedWaitUntil:\n          visible:\n            id: \'^(work-detail-card|secure-unlock-action)$\'\n          timeout: 60000\n      - runFlow:\n          when:\n            visible:\n              id: secure-unlock-action\n          commands:\n            - tapOn:\n                id: secure-unlock-action\n                enabled: true\n      - extendedWaitUntil:\n          visible:\n            id: work-detail-card\n          timeout: 60000\n'));
   const titleRegex = new RegExp(`^${iosLinkPrompt}$`, 'u');
   assert.ok(titleRegex.test('“Neryth CMMS” ile Açılsın\u00a0mı?'));
   assert.ok(titleRegex.test('Open in "Neryth CMMS"'));

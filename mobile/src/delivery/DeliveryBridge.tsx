@@ -33,6 +33,8 @@ type PendingNativeLink = {
   expiresAt: number;
   principal: string | null;
   facility: string | null;
+  fromPush: boolean;
+  awaitingInvalidation: boolean;
 };
 
 export function DeliveryBridge() {
@@ -43,6 +45,7 @@ export function DeliveryBridge() {
   const handledEvents = useRef(new Set<string>());
   const pendingNativeLink = useRef<PendingNativeLink | null>(null);
   const navigationEpoch = useRef(0);
+  const pushAccessEpoch = useRef(0);
   const queryScope = useRef<string | null | undefined>(undefined);
   const queryPartition = useRef<readonly unknown[] | null | undefined>(undefined);
   const currentFieldScope = fieldProjectionScope(runtime.field.context());
@@ -119,6 +122,13 @@ export function DeliveryBridge() {
       && context.killSwitches?.fieldOperationsDisabled !== true;
   }, [runtime]);
 
+  const hasPushDeliveryAccess = useCallback(() => {
+    const switches = runtime.field.context().killSwitches;
+    return switches?.mobileAccessDisabled === false
+      && switches?.fieldOperationsDisabled === false
+      && switches?.pushDeliveryDisabled === false;
+  }, [runtime]);
+
   const navigationScope = useCallback(() => {
     const current = runtime.getSnapshot();
     const context = runtime.field.context();
@@ -132,26 +142,34 @@ export function DeliveryBridge() {
     ]);
   }, [runtime]);
 
-  const authorizeAndNavigate = useCallback(async (target: AuthorizedNavigationTarget) => {
+  const authorizeAndNavigate = useCallback(async (target: AuthorizedNavigationTarget, fromPush = false) => {
     if (!hasAuthoritativeNavigationScope()) {
       useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_OFFLINE');
       return;
     }
+    if (fromPush && !hasPushDeliveryAccess()) {
+      useDeliveryStore.getState().setPush('disabled');
+      return;
+    }
     const epoch = navigationEpoch.current;
+    const capturedPushAccessEpoch = pushAccessEpoch.current;
     const capturedScope = navigationScope();
     try {
       await runtime.field.authorizeDeepLink(target);
-      if (navigationEpoch.current !== epoch) return;
-      if (!hasAuthoritativeNavigationScope() || navigationScope() !== capturedScope) throw new Error('MOBILE_DELIVERY_SCOPE_STALE');
+      if (navigationEpoch.current !== epoch
+        || (fromPush && pushAccessEpoch.current !== capturedPushAccessEpoch)) return;
+      if (!hasAuthoritativeNavigationScope() || navigationScope() !== capturedScope
+        || (fromPush && !hasPushDeliveryAccess())) throw new Error('MOBILE_DELIVERY_SCOPE_STALE');
       if (target.target === 'INBOX') router.push('/(tabs)/inbox');
       else if (target.target === 'ASSET') router.push({ pathname: '/(tabs)/assets', params: { recordId: target.recordId! } });
       else router.push({ pathname: '/(tabs)/work', params: { recordId: target.recordId!, kind: target.target } });
     } catch {
-      if (navigationEpoch.current !== epoch) return;
+      if (navigationEpoch.current !== epoch
+        || (fromPush && pushAccessEpoch.current !== capturedPushAccessEpoch)) return;
       useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
       useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_DENIED');
     }
-  }, [hasAuthoritativeNavigationScope, navigationScope, router, runtime]);
+  }, [hasAuthoritativeNavigationScope, hasPushDeliveryAccess, navigationScope, router, runtime]);
 
   const nativeLinkIdentity = useCallback(() => {
     const current = runtime.getSnapshot();
@@ -167,6 +185,11 @@ export function DeliveryBridge() {
     if (!pending) return null;
     const current = runtime.getSnapshot();
     const identity = nativeLinkIdentity();
+    if (pending.fromPush && !hasPushDeliveryAccess()) {
+      pendingNativeLink.current = null;
+      useDeliveryStore.getState().setPush('disabled');
+      return null;
+    }
     if (Date.now() >= pending.expiresAt || current.logout
       || ['ACCESS_DISABLED', 'STALE_AUTHORIZATION', 'ERROR', 'ACCOUNT_ACTION_REQUIRED', 'PRIVACY_STATUS_ONLY'].includes(current.phase)
       || (pending.principal !== null && pending.principal !== identity.principal)
@@ -178,27 +201,31 @@ export function DeliveryBridge() {
     pending.principal ??= identity.principal;
     pending.facility ??= identity.facility;
     return pending;
-  }, [nativeLinkIdentity, runtime]);
+  }, [hasPushDeliveryAccess, nativeLinkIdentity, runtime]);
 
   const openPendingNativeLink = useCallback(() => {
     const pending = reconcilePendingNativeLink();
-    if (!pending || !hasAuthoritativeNavigationScope()) return;
+    if (!pending || pending.awaitingInvalidation || !hasAuthoritativeNavigationScope()) return;
     pendingNativeLink.current = null;
-    void authorizeAndNavigate(pending.target);
+    void authorizeAndNavigate(pending.target, pending.fromPush);
   }, [authorizeAndNavigate, hasAuthoritativeNavigationScope, reconcilePendingNativeLink]);
 
   useLayoutEffect(() => {
     let previousScope = navigationScope();
     let previousReady = hasAuthoritativeNavigationScope();
+    let previousPushAccess = hasPushDeliveryAccess();
     return runtime.subscribe(() => {
       const scope = navigationScope();
       const ready = hasAuthoritativeNavigationScope();
+      const pushAccess = hasPushDeliveryAccess();
+      if (pushAccess !== previousPushAccess) pushAccessEpoch.current += 1;
+      previousPushAccess = pushAccess;
       if (scope !== previousScope || ready !== previousReady) navigationEpoch.current += 1;
       previousScope = scope;
       previousReady = ready;
       reconcilePendingNativeLink();
     });
-  }, [hasAuthoritativeNavigationScope, navigationScope, reconcilePendingNativeLink, runtime]);
+  }, [hasAuthoritativeNavigationScope, hasPushDeliveryAccess, navigationScope, reconcilePendingNativeLink, runtime]);
 
   useEffect(() => { openPendingNativeLink(); }, [openPendingNativeLink, snapshot]);
   useEffect(() => () => {
@@ -206,7 +233,22 @@ export function DeliveryBridge() {
     pendingNativeLink.current = null;
   }, []);
 
-  const onPayload = useCallback(async (payload: MobilePushPayload) => {
+  const reservePendingNativeLink = useCallback((target: AuthorizedNavigationTarget, fromPush = false) => {
+    navigationEpoch.current += 1;
+    pendingNativeLink.current = null;
+    if (!runtime.getSnapshot().online) {
+      useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_OFFLINE');
+      return null;
+    }
+    const pending: PendingNativeLink = {
+      target, expiresAt: Date.now() + PENDING_LINK_TTL_MS, ...nativeLinkIdentity(),
+      fromPush, awaitingInvalidation: fromPush,
+    };
+    pendingNativeLink.current = pending;
+    return pending;
+  }, [nativeLinkIdentity, runtime]);
+
+  const onPayload = useCallback(async (payload: MobilePushPayload, fromPush = false) => {
     if (handledEvents.current.has(payload.eventId)) return;
     handledEvents.current.add(payload.eventId);
     if (handledEvents.current.size > HANDLED_EVENT_LIMIT) {
@@ -231,10 +273,26 @@ export function DeliveryBridge() {
       || current.killSwitches?.fieldOperationsDisabled !== false) {
       return;
     }
-    await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
     const target = navigationTargetFromPush(payload);
+    if (fromPush && target) {
+      // Reserve arrival order before invalidation so a later link cannot be overwritten.
+      const pending = reservePendingNativeLink(target, true);
+      if (!pending) return;
+      try {
+        await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
+      } catch (error) {
+        if (pendingNativeLink.current === pending) pendingNativeLink.current = null;
+        throw error;
+      }
+      if (pendingNativeLink.current === pending) {
+        pending.awaitingInvalidation = false;
+        openPendingNativeLink();
+      }
+      return;
+    }
+    await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
     if (target) await authorizeAndNavigate(target);
-  }, [authorizeAndNavigate, queryClient, runtime]);
+  }, [authorizeAndNavigate, openPendingNativeLink, queryClient, reservePendingNativeLink, runtime]);
 
   const onDirectPushPayload = useCallback(async (payload: MobilePushPayload) => {
     if (payload.eventType !== 'RECORD_CHANGED') {
@@ -248,7 +306,7 @@ export function DeliveryBridge() {
       useDeliveryStore.getState().setPush('disabled');
       return;
     }
-    await onPayload(payload);
+    await onPayload(payload, true);
   }, [onPayload, runtime]);
 
   const handleNativeUrl = useCallback((value: string) => {
@@ -264,17 +322,9 @@ export function DeliveryBridge() {
       }
       return;
     }
-    navigationEpoch.current += 1;
-    pendingNativeLink.current = null;
-    if (!runtime.getSnapshot().online) {
-      useDeliveryStore.getState().showNotice('MOBILE_DEEP_LINK_OFFLINE');
-      return;
-    }
-    pendingNativeLink.current = {
-      target: attempt.target, expiresAt: Date.now() + PENDING_LINK_TTL_MS, ...nativeLinkIdentity(),
-    };
+    reservePendingNativeLink(attempt.target);
     openPendingNativeLink();
-  }, [nativeLinkIdentity, onDirectPushPayload, openPendingNativeLink, runtime]);
+  }, [onDirectPushPayload, openPendingNativeLink, reservePendingNativeLink]);
 
   const onRealtimePayload = useCallback(async (payload: MobilePushPayload) => {
     if (payload.eventType !== 'RECORD_CHANGED') {

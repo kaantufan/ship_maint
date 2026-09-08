@@ -14,6 +14,7 @@ const mockRouter = { push: jest.fn(), replace: jest.fn() };
 let mockNotificationReceived: ((notification: any) => void | Promise<void>) | null = null;
 let mockLinkListener: ((event: { url: string }) => void) | null = null;
 let mockInitialUrl: string | null = null;
+let mockPushDeliveryDisabled: boolean | undefined = false;
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({}),
@@ -78,7 +79,7 @@ const mockRuntime = {
       killSwitches: {
         mobileAccessDisabled: mockSnapshot.phase === 'ACCESS_DISABLED',
         fieldOperationsDisabled: false,
-        pushDeliveryDisabled: false,
+        pushDeliveryDisabled: mockPushDeliveryDisabled,
         pushRegistrationDisabled: false,
         realtimeDisabled: true,
       },
@@ -239,6 +240,7 @@ beforeEach(async () => {
   mockNotificationReceived = null;
   mockLinkListener = null;
   mockInitialUrl = null;
+  mockPushDeliveryDisabled = false;
   mockRuntime.field.authorizeDeepLink.mockReset().mockResolvedValue({ authorized: true, path: '/inbox' });
   useDeliveryStore.getState().reset();
   await i18n.changeLanguage('en');
@@ -1641,5 +1643,188 @@ test('a newer warm link retires an older authorization even if its response arri
   expect(mockRouter.push).toHaveBeenCalledTimes(1);
   expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox');
   await act(async () => older());
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+});
+
+
+const directRecordPush = (eventId = '10000000-0000-4000-8000-000000000002') => ({
+  request: { content: { data: {
+    protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED',
+    deepLinkHint: { target: 'WORK_ORDER', recordId: nativeRecordId },
+  } } },
+});
+
+test('retains one direct push while locked and consumes the duplicate event only once after unlock', async () => {
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledTimes(1));
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledWith({ target: 'WORK_ORDER', recordId: nativeRecordId });
+  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/(tabs)/work', params: { recordId: nativeRecordId, kind: 'WORK_ORDER' } });
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+});
+
+test.each(['offline', 'disabled', 'unknown-switch'] as const)('does not queue a direct push received with %s access', async (state) => {
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED', online: state !== 'offline' });
+  if (state === 'disabled') mockPushDeliveryDisabled = true;
+  if (state === 'unknown-switch') mockPushDeliveryDisabled = undefined;
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  mockPushDeliveryDisabled = false;
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await act(async () => {});
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test.each(['principal', 'facility', 'logout', 'expired'] as const)('retires a pending direct push on %s', async (change) => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+  try {
+    mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+    const { view, element } = renderWithQuery(<DeliveryBridge />);
+    await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+    await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+    mockSnapshot = requesterSnapshot();
+    if (change === 'principal') mockSnapshot.principal = { ...mockSnapshot.principal!, principalId: nativeRecordId };
+    if (change === 'facility') mockSnapshot.activeFacility = { ...mockSnapshot.activeFacility!, id: nativeRecordId };
+    if (change === 'logout') mockSnapshot = signedOut();
+    if (change === 'expired') now.mockReturnValue(310_000);
+    view.rerender(element(<DeliveryBridge />));
+    mockSnapshot = requesterSnapshot();
+    view.rerender(element(<DeliveryBridge />));
+    await act(async () => {});
+    expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  } finally { now.mockRestore(); }
+});
+
+test.each(['pending', 'in-flight'] as const)('an unrendered A-B-A facility change retires %s direct push navigation', async (phase) => {
+  mockSnapshot = requesterSnapshot({ phase: phase === 'pending' ? 'LOCKED' : 'READY' });
+  let finish!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ authorized: true, path: '/work' });
+  }));
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  const original = mockSnapshot;
+  act(() => {
+    mockSnapshot = { ...original, activeFacility: { ...original.activeFacility!, id: nativeRecordId } };
+    mockRuntimeListeners.forEach((listener) => listener());
+    mockSnapshot = original;
+    mockRuntimeListeners.forEach((listener) => listener());
+  });
+  if (phase === 'pending') {
+    mockSnapshot = requesterSnapshot();
+    view.rerender(element(<DeliveryBridge />));
+    expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  } else await act(async () => finish());
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test.each(['pending', 'in-flight', 'unobserved-in-flight'] as const)('revoked push delivery access blocks %s navigation even after it is restored', async (phase) => {
+  mockSnapshot = requesterSnapshot({ phase: phase === 'pending' ? 'LOCKED' : 'READY' });
+  let finish!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ authorized: true, path: '/work' });
+  }));
+  const { view, element } = renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  act(() => {
+    mockPushDeliveryDisabled = true;
+    if (phase !== 'unobserved-in-flight') {
+      mockRuntimeListeners.forEach((listener) => listener());
+      mockPushDeliveryDisabled = false;
+      mockRuntimeListeners.forEach((listener) => listener());
+    }
+  });
+  if (phase === 'pending') {
+    mockSnapshot = requesterSnapshot();
+    view.rerender(element(<DeliveryBridge />));
+    expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  } else await act(async () => finish());
+  mockPushDeliveryDisabled = false;
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await act(async () => {});
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test('a newer link replaces a pending push even while the earlier cache invalidation is unfinished', async () => {
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+  const { view, element, client } = renderWithQuery(<DeliveryBridge />);
+  let finishInvalidation!: () => void;
+  const invalidation = jest.spyOn(client, 'invalidateQueries').mockImplementationOnce(() => new Promise<void>((resolve) => {
+    finishInvalidation = resolve;
+  }));
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  act(() => { void mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(invalidation).toHaveBeenCalledTimes(1));
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox'));
+  await act(async () => finishInvalidation());
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+});
+
+test('a failed push cache invalidation cannot later release its pending navigation', async () => {
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+  const { view, element, client } = renderWithQuery(<DeliveryBridge />);
+  jest.spyOn(client, 'invalidateQueries').mockRejectedValueOnce(new Error('cache failure'));
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  expect(useDeliveryStore.getState().errorCode).toBe('MOBILE_PUSH_DELIVERY_FAILED');
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  await act(async () => {});
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+
+test('a locked push waits for its cache invalidation even if unlock becomes ready first', async () => {
+  mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
+  const { view, element, client } = renderWithQuery(<DeliveryBridge />);
+  let finishInvalidation!: () => void;
+  const invalidation = jest.spyOn(client, 'invalidateQueries').mockImplementationOnce(() => new Promise<void>((resolve) => {
+    finishInvalidation = resolve;
+  }));
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+  act(() => { void mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(invalidation).toHaveBeenCalledTimes(1));
+  mockSnapshot = requesterSnapshot();
+  view.rerender(element(<DeliveryBridge />));
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  await act(async () => finishInvalidation());
+  expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+});
+
+test('a push-only kill-switch change does not retire an authorized ordinary link', async () => {
+  mockSnapshot = requesterSnapshot();
+  let finish!: () => void;
+  mockRuntime.field.authorizeDeepLink.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ authorized: true, path: '/inbox' });
+  }));
+  renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockLinkListener).not.toBeNull());
+  act(() => mockLinkListener!({ url: 'neryth://inbox' }));
+  act(() => {
+    mockPushDeliveryDisabled = true;
+    mockRuntimeListeners.forEach((listener) => listener());
+  });
+  await act(async () => finish());
+  expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox');
   expect(mockRouter.push).toHaveBeenCalledTimes(1);
 });
