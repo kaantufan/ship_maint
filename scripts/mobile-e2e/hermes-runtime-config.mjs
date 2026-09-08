@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import crypto from 'node:crypto';
 import { opcodes } from './hermes-98-opcodes.mjs';
 
@@ -103,6 +104,14 @@ export function readHermesLiteralTables(bytes) {
       if (offset < cursor || offset + size > bytes.length - 20 || name >= strings.length) reject();
       return {
         name: strings[name], frameSize,
+        mayReferenceFunctions(ids) {
+          const code = bytes.subarray(offset, offset + size);
+          return ids.every((id) => {
+            const encoded = Buffer.alloc(id < 65536 ? 2 : 4);
+            encoded.writeUIntLE(id, 0, encoded.length);
+            return code.includes(encoded);
+          });
+        },
         mayReferenceStrings(ids) {
           // This only selects candidates. A hit must subsequently be decoded
           // at instruction boundaries before it can be treated as a key.
@@ -281,7 +290,7 @@ function developmentEnvironment(tables) {
   return environments[0];
 }
 
-function developmentRuntime(tables, provider, instructions, inline, closure) {
+function developmentRuntime(tables, provider, instructions, inline, closure, captureDepth = 0) {
   // Pinned Hermes -Og keeps a provider lexical slot for both Expo transforms:
   // env.API (dev) or a string literal (embedded) -> options.apiOrigin -> factory.
   // Hermes lowers the other fixed object spreads to copyDataProperties on this same object.
@@ -336,15 +345,22 @@ function developmentRuntime(tables, provider, instructions, inline, closure) {
     (/^Store.*ToEnvironment/.test(instruction.name) && instruction.args[0] === capturedEnvironment)
     || (/^Mov(?:Long)?$/.test(instruction.name) && instruction.args[1] === capturedEnvironment)
     || (instruction.name === 'GetEnvironment'
-      && (instruction.args[1] !== capturedEnvironment || instruction.args[2] !== 1)))) reject();
+      && (instruction.args[1] !== capturedEnvironment
+        || ![captureDepth || 1, captureDepth + 1].includes(instruction.args[2]))))) reject();
   let runtimeObject;
   for (const definition of definitions) {
     const index = instructions.indexOf(definition);
     const load = instructions[index - 1];
     if (load?.name !== 'LoadFromEnvironment' || load.args[2] !== slot || load.args[0] !== definition.args[1]) reject();
-    const parentIndex = instructions.findIndex((instruction) => instruction.name === 'GetParentEnvironment'
-      && instruction.args[0] === load.args[1]);
-    if (parentIndex < 0 || parentIndex >= index - 1 || instructions[parentIndex].args[1] !== 0
+    const parentIndex = captureDepth === 0
+      ? instructions.indexOf(parents[0]) : index - 2;
+    const parent = instructions[parentIndex];
+    if (parentIndex < 0 || parentIndex >= index - 1
+        || (captureDepth === 0 ? parent.args[0] !== load.args[1]
+          : parent.name !== 'GetEnvironment' || parent.args[0] !== load.args[1]
+            || parent.args[1] !== capturedEnvironment || parent.args[2] !== captureDepth)
+        || instructions.slice(instructions.indexOf(parents[0]) + 1, parentIndex).some((instruction) =>
+          overwrites(instruction, capturedEnvironment))
         || instructions.slice(parentIndex + 1, index - 1).some((instruction) =>
           overwrites(instruction, load.args[1])
           || (/^Mov(?:Long)?$/.test(instruction.name) && instruction.args[1] === load.args[1]))) reject();
@@ -376,22 +392,195 @@ function developmentRuntime(tables, provider, instructions, inline, closure) {
     : { ...developmentEnvironment(tables), format: 'hermes-98-expo-dev' };
 }
 
+const overwritesRegister = (instruction, register) =>
+  !/^(?:Put|Define|Store|Jmp|Declare)/.test(instruction.name) && instruction.args[0] === register;
+const closuresOf = (tables, instructions) => {
+  const closures = instructions.filter((instruction) => /^CreateClosure/.test(instruction.name));
+  if (closures.length > 32 || new Set(closures.map((instruction) => instruction.args[2])).size !== closures.length) reject();
+  return closures.map((closure) => {
+    const body = tables.functions[closure.args[2]]?.instructions();
+    if (!body) reject();
+    return { closure, body };
+  });
+};
+
+function boundCall(instructions, property, closure, callName, argument) {
+  const methods = instructions.filter((instruction) => getProperty(instruction, property));
+  if (methods.length !== 1) reject();
+  const method = methods[0];
+  const call = instructions.slice(instructions.indexOf(method) + 1).find((instruction) => instruction.name === callName
+    && instruction.args[1] === method.args[0]);
+  const calls = call ? [call] : [];
+  if (!call || call.args[argument] !== closure.args[0]) reject();
+  const end = instructions.indexOf(calls[0]);
+  for (const value of [method, closure]) {
+    const start = instructions.indexOf(value);
+    if (start < 0 || start >= end || instructions.slice(start + 1, end)
+      .some((instruction) => overwritesRegister(instruction, value.args[0]))) reject();
+  }
+  return calls[0];
+}
+
+function returnsCallResult(instructions, call) {
+  let register = call.args[0];
+  let index = instructions.indexOf(call) + 1;
+  // These two pinned JSX branches join through at most two Moves and a
+  // forward Jump. Do not accept an unused JSX expression elsewhere in a body.
+  for (let steps = 0; steps < 8; steps += 1) {
+    const instruction = instructions[index];
+    if (!instruction) reject();
+    if (instruction.name === 'Ret') {
+      if (instruction.args[0] !== register) reject();
+      return;
+    }
+    if (/^Mov(?:Long)?$/.test(instruction.name) && instruction.args[1] === register) {
+      register = instruction.args[0];
+      index += 1;
+    } else if (instruction.name === 'Jmp' || instruction.name === 'JmpLong') {
+      const target = instructions.findIndex((candidate) => candidate.address === instruction.address + instruction.args[0]);
+      if (target <= index) reject();
+      index = target;
+    } else reject();
+  }
+  reject();
+}
+
+function processProviderBinding(tables, mobileIndex, processIndex, mobile) {
+  // Select only a common lexical declaration, then prove the entry component
+  // passes that exact ProcessRuntimeProvider binding as the JSX element type.
+  // A same-named but unused function is not an executable config authority.
+  const candidates = [];
+  for (const fn of tables.functions) {
+    if (!fn.mayReferenceFunctions([mobileIndex, processIndex])) continue;
+    const body = fn.instructions();
+    const declarations = [mobileIndex, processIndex].map((id) => body.filter((instruction) =>
+      /^CreateClosure/.test(instruction.name) && instruction.args[2] === id));
+    if (declarations.every((values) => values.length === 1)) candidates.push({ body, declarations });
+  }
+  if (candidates.length !== 1) reject();
+  const { body, declarations: [[entry], [process]] } = candidates[0];
+  if (entry.args[1] !== process.args[1]) reject();
+  const index = body.indexOf(process);
+  const store = body[index + 1];
+  if (store?.name !== 'StoreToEnvironment' || store.args[0] !== process.args[1]
+      || store.args[2] !== process.args[0]) reject();
+  if (body.slice(index + 2).some((instruction) => /^Store.*ToEnvironment/.test(instruction.name)
+    && instruction.args[0] === store.args[0] && instruction.args[1] === store.args[1])) reject();
+  const parents = mobile.filter((instruction) => instruction.name === 'GetParentEnvironment');
+  if (parents.length !== 1 || parents[0].args[1] !== 0) reject();
+  const loads = mobile.filter((instruction) => instruction.name === 'LoadFromEnvironment'
+    && instruction.args[1] === parents[0].args[0] && instruction.args[2] === store.args[1]);
+  if (loads.length !== 1) reject();
+  const loadIndex = mobile.indexOf(loads[0]);
+  if (mobile.slice(mobile.indexOf(parents[0]) + 1, loadIndex).some((instruction) =>
+    overwritesRegister(instruction, parents[0].args[0]))) reject();
+  const call = mobile.slice(loadIndex + 1).find((instruction) => instruction.name === 'Call3' && instruction.args[3] === loads[0].args[0]);
+  const calls = call ? [call] : [];
+  if (calls.length !== 1 || mobile.slice(loadIndex + 1, mobile.indexOf(calls[0])).some((instruction) =>
+    overwritesRegister(instruction, loads[0].args[0]))) reject();
+  const beforeCall = mobile.slice(0, mobile.indexOf(calls[0]));
+  const jsx = beforeCall.findLast((instruction) => overwritesRegister(instruction, calls[0].args[1]));
+  if (!jsx || !['jsx', 'jsxs', 'jsxDEV'].some((key) => getProperty(jsx, key))) reject();
+  returnsCallResult(mobile, call);
+  return call;
+}
+
+function ownerPropertyBinding(tables, body, ownerCall, presentation) {
+  const end = body.indexOf(presentation);
+  const object = presentation.args[4];
+  const start = body.findLastIndex((instruction, index) => index < end && overwritesRegister(instruction, object));
+  const created = body[start];
+  if (!created || !/^NewObject(?:WithBuffer(?:Long)?)?$/.test(created.name)) reject();
+  let slot;
+  if (created.name !== 'NewObject') {
+    const keys = tables.object(created.args[1], created.args[2]).keys;
+    if (keys.join(',') !== 'owner,children') reject();
+    slot = 0;
+  }
+  const writes = body.slice(start + 1, end).filter((instruction) =>
+    (defines(instruction, 'owner') && instruction.args[0] === object)
+    || (instruction.name === 'PutOwnBySlotIdx' && instruction.args[0] === object && instruction.args[2] === slot));
+  if (writes.length !== 1 || body.slice(start + 1, end).some((instruction) =>
+    /^Call/.test(instruction.name) || /ByVal/.test(instruction.name)
+    || (/^Put.*ById/.test(instruction.name) && instruction.args[0] === object))) reject();
+  const write = writes[0];
+  const definition = (register, before) => body.findLast((instruction, index) =>
+    index < before && overwritesRegister(instruction, register));
+  let value = definition(write.args[1], body.indexOf(write));
+  if (value?.name === 'LoadFromEnvironment') {
+    const store = body.findLast((instruction, index) => index < body.indexOf(value)
+      && /^Store.*ToEnvironment/.test(instruction.name)
+      && instruction.args[0] === value.args[1] && instruction.args[1] === value.args[2]);
+    if (store?.name !== 'StoreToEnvironment') reject();
+    value = definition(store.args[2], body.indexOf(store));
+  }
+  if (value !== ownerCall) reject();
+}
+
+function ownedFactory(tables, mobileIndex, mobile) {
+  const processIndexes = tables.functions.flatMap((fn, index) => fn.name === 'ProcessRuntimeProvider' ? [index] : []);
+  if (processIndexes.length !== 1) reject();
+  const processIndex = processIndexes[0];
+  processProviderBinding(tables, mobileIndex, processIndex, mobile);
+  const provider = tables.functions[processIndex].instructions();
+  const children = closuresOf(tables, provider);
+  const owners = children.filter(({ body }) => body.some((instruction) => getProperty(instruction, 'getRuntimeProviderOwner')));
+  if (owners.length !== 1 || children.length !== 1) reject();
+  const { closure, body: memo } = owners[0];
+  const providerEnvironment = provider.find((instruction) =>
+    ['CreateEnvironment', 'CreateFunctionEnvironment'].includes(instruction.name)
+    && instruction.args[0] === closure.args[1]);
+  if (!providerEnvironment || provider.indexOf(providerEnvironment) >= provider.indexOf(closure)
+      || provider.slice(provider.indexOf(providerEnvironment) + 1, provider.indexOf(closure)).some((instruction) =>
+        overwritesRegister(instruction, closure.args[1])
+        || (/^Mov(?:Long)?$/.test(instruction.name) && instruction.args[1] === closure.args[1]))) reject();
+  const ownerCall = boundCall(provider, 'useMemo', closure, 'Call3', 3);
+  const ownedIndexes = tables.functions.flatMap((fn, index) => fn.name === 'OwnedRuntimeProvider' ? [index] : []);
+  if (ownedIndexes.length !== 1) reject();
+  const presentation = processProviderBinding(tables, processIndex, ownedIndexes[0], provider);
+  ownerPropertyBinding(tables, provider, ownerCall, presentation);
+  const factories = closuresOf(tables, memo);
+  if (factories.length !== 1 || !factories[0].body.some((instruction) => getProperty(instruction, 'createProductionMobileRuntime'))) reject();
+  const factory = factories[0];
+  const call = boundCall(memo, 'getRuntimeProviderOwner', factory.closure, 'Call4', 5);
+  const end = memo.indexOf(call);
+  if (memo[end + 1]?.name !== 'Ret' || memo[end + 1].args[0] !== call.args[0] || end + 2 !== memo.length
+      || memo.filter((instruction) => /^Call/.test(instruction.name)).length !== 1) reject();
+  const parents = memo.filter((instruction) => instruction.name === 'GetParentEnvironment' && instruction.args[1] === 0);
+  if (parents.length !== 1) reject();
+  const parent = parents[0];
+  const environments = memo.filter((instruction) => instruction.name === 'CreateEnvironment');
+  if (environments.length > 1) reject();
+  const environment = environments[0];
+  const captureDepth = environment ? 1 : 0;
+  if (environment && (environment.args[1] !== parent.args[0] || environment.args[2] !== 0
+      || memo.indexOf(environment) <= memo.indexOf(parent))) reject();
+  const captured = environment ?? parent;
+  const closureIndex = memo.indexOf(factory.closure);
+  if (factory.closure.args[1] !== captured.args[0]
+      || memo.slice(memo.indexOf(captured) + 1, closureIndex).some((instruction) => overwritesRegister(instruction, captured.args[0]))
+      || memo.slice(memo.indexOf(parent) + 1, closureIndex).some((instruction) => overwritesRegister(instruction, parent.args[0]))
+      || memo.some((instruction) => /^Store.*ToEnvironment/.test(instruction.name)
+        || (/^Mov(?:Long)?$/.test(instruction.name) && [parent.args[0], captured.args[0]].includes(instruction.args[1]))
+        || (instruction.name === 'GetEnvironment' && (instruction.args[1] !== parent.args[0] || instruction.args[2] !== 1)))) reject();
+  return { provider, body: factory.body, closure, captureDepth };
+}
+
 export function readHermesRuntimeConfig(bytes) {
   const tables = readHermesLiteralTables(bytes);
-  const providers = tables.functions.filter((value) => value.name === 'MobileRuntimeProvider');
-  if (providers.length !== 1) reject();
-  const provider = providers[0].instructions();
-  const closures = provider.filter((instruction) => /^CreateClosure/.test(instruction.name));
-  if (closures.length > 32 || new Set(closures.map((instruction) => instruction.args[2])).size !== closures.length) reject();
-  const children = closures
-    .map((closure) => ({ closure, body: tables.functions[closure.args[2]]?.instructions() }));
-  if (children.some((value) => !value.body)) reject();
+  const providerIndexes = tables.functions.flatMap((fn, index) => fn.name === 'MobileRuntimeProvider' ? [index] : []);
+  if (providerIndexes.length !== 1) reject();
+  const providerIndex = providerIndexes[0];
+  let provider = tables.functions[providerIndex].instructions();
+  const children = closuresOf(tables, provider);
   const factories = children.filter(({ body }) => body.some((instruction) => getProperty(instruction, 'createProductionMobileRuntime')));
-  if (factories.length !== 1) reject();
-  const { body, closure } = factories[0];
+  let body, closure, captureDepth = 0;
+  if (factories.length === 1) ({ body, closure } = factories[0]);
+  else if (factories.length === 0 && children.length === 0) ({ provider, body, closure, captureDepth } = ownedFactory(tables, providerIndex, provider));
+  else reject();
   const result = provider.some((instruction) => getProperty(instruction, API_KEY))
-    ? developmentRuntime(tables, provider, body, false, closure)
+    ? developmentRuntime(tables, provider, body, false, closure, captureDepth)
     : body.some((instruction) => defines(instruction, 'apiOrigin'))
-      ? developmentRuntime(tables, provider, body, true, closure) : literalRuntime(tables, body);
+      ? developmentRuntime(tables, provider, body, true, closure, captureDepth) : literalRuntime(tables, body);
   return { ...result, strings: tables.strings };
 }

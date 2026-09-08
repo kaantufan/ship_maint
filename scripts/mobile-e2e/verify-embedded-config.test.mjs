@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +18,8 @@ const hermesPackage = requireMobile('hermes-compiler/package.json');
 assert.equal(hermesPackage.version, '250829098.0.17');
 const compiler = path.join(path.dirname(requireMobile.resolve('hermes-compiler/package.json')),
   'hermesc', process.platform === 'darwin' ? 'osx-bin' : 'linux64-bin', 'hermesc');
-const providerSource = fs.readFileSync(path.join(repository, 'mobile/src/runtime/context.tsx'), 'utf8');
+const currentProviderSource = fs.readFileSync(path.join(repository, 'mobile/src/runtime/context.tsx'), 'utf8');
+const providerSource = fs.readFileSync(path.join(directory, 'fixtures/runtime-provider-legacy.tsx'), 'utf8');
 const api = 'https://127.0.0.1:54121/';
 const attachment = 'https://neryth-bundle-probe-a.local:54121/';
 const nonce = '1'.repeat(32);
@@ -274,3 +276,90 @@ test('Hermes -Og rejects writes to the captured API slot inside the runtime fact
       /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/, `factory assignment, dev=${dev}`);
   }
 });
+
+for (const [platform, dev, optimization] of [['android', false, '-O'], ['ios', true, '-Og'], ['ios', false, '-Og']]) {
+  test(`process-owned ${platform} dev=${dev} retains the actual factory config binding`, (t) => {
+    const value = fixture(t, platform);
+    const compile = (overrides = {}) => value.compile({ source: currentProviderSource, dev, optimization, wrapModule: true, ...overrides });
+    assert.equal(value.verify(compile()).status, 'VERIFIED');
+    const unusedJsx = currentProviderSource.replace('return injected', 'const ignored = <ProcessRuntimeProvider>{children}</ProcessRuntimeProvider>; return injected').replace(': <ProcessRuntimeProvider>{children}</ProcessRuntimeProvider>;', ': <OtherProvider>{children}</OtherProvider>;');
+    assert.throws(() => value.verify(compile({ source: unusedJsx })), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+    assert.throws(() => value.verify(compile({ apiOrigin: 'https://127.0.0.1:54123/', extra: `global.decoy=${JSON.stringify(api)};` })), /PACKAGED_API_ORIGIN_MISMATCH/);
+    assert.throws(() => value.verify(compile({ attachmentOrigin: 'https://neryth-bundle-probe-b.local:54121/' })), /PACKAGED_ATTACHMENT_ORIGIN_MISMATCH/);
+    assert.throws(() => value.verify(compile({ extra: 'global.decoy="https://127.0.0.1:54123/";' })), /PACKAGED_CONFIG_AMBIGUOUS/);
+    for (const [from, to] of [
+      ['return createProductionMobileRuntime({\n        apiOrigin,', 'return createProductionMobileRuntime({\n        apiOrigin,\n        ...global.override,'],
+      ['return createProductionMobileRuntime({\n        apiOrigin,', "return createProductionMobileRuntime({\n        apiOrigin,\n        ...(global.override ? { apiOrigin: 'https://wrong-origin.example/' } : {}),"],
+      ['getRuntimeProviderOwner(e2eSecretStore', 'differentOwner(e2eSecretStore'],
+      ['owner={owner}', 'owner={global.otherOwner}'],
+      ['<ProcessRuntimeProvider>{children}</ProcessRuntimeProvider>', '<OtherProvider>{children}</OtherProvider>'],
+      ['const owner = useMemo(() => {', 'const owner = differentMemo(() => {'],
+      ['return injected', 'const ignored = <ProcessRuntimeProvider>{children}</ProcessRuntimeProvider>; return injected'],
+      ['return createProductionMobileRuntime({', 'return differentFactory({'],
+    ]) {
+      const source = currentProviderSource.replace(from, to);
+      assert.notEqual(source, currentProviderSource, `mutation must apply: ${from}`);
+      assert.throws(() => value.verify(compile({ source })), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+    }
+  });
+}
+
+for (const [platform, dev, optimization] of [['android', false, '-O'], ['ios', true, '-Og'], ['ios', false, '-Og']]) {
+  test(`process-owned ${platform} dev=${dev} rejects broken owner calls and lexical captures`, (t) => {
+    const value = fixture(t, platform);
+    const original = fs.readFileSync(value.compile({ source: currentProviderSource, dev, optimization, wrapModule: true }));
+    const tables = readHermesLiteralTables(original);
+    const providerIndex = tables.functions.findIndex((fn) => fn.name === 'ProcessRuntimeProvider');
+    const provider = tables.functions[providerIndex].instructions();
+    const closure = provider.find((instruction) => instruction.name === 'CreateClosure');
+    const memoIndex = closure.args[2];
+    const memo = tables.functions[memoIndex].instructions();
+    const factoryClosure = memo.find((instruction) => instruction.name === 'CreateClosure');
+    const factoryIndex = factoryClosure.args[2];
+    const factory = tables.functions[factoryIndex].instructions();
+    const parent = memo.find((instruction) => instruction.name === 'GetParentEnvironment' && instruction.args[1] === 0);
+    const ownerCall = memo.find((instruction) => instruction.name === 'Call4');
+    const useMemoCall = provider.find((instruction) => instruction.name === 'Call3' && instruction.args[3] === closure.args[0]);
+    const bodyOffset = (index) => {
+      const header = 128 + index * 12;
+      const offset = original.readUInt32LE(header) & 0x1ffffff;
+      const name = (original.readUInt32LE(header + 4) >>> 14) & 255;
+      return original[header + 11] & 32 ? original.readUInt32LE(offset | (name << 24)) : offset;
+    };
+    const mutations = [
+      ['provider capture register', providerIndex, closure, 2, (closure.args[1] + 1) % tables.functions[providerIndex].frameSize],
+      ['useMemo callback register', providerIndex, useMemoCall, 4, (closure.args[0] + 1) % tables.functions[providerIndex].frameSize],
+      ['memo ancestor depth', memoIndex, parent, 2, 1],
+      ['factory capture register', memoIndex, factoryClosure, 2, (factoryClosure.args[1] + 1) % tables.functions[memoIndex].frameSize],
+      ['owner factory argument', memoIndex, ownerCall, 6, (factoryClosure.args[0] + 1) % tables.functions[memoIndex].frameSize],
+      ['unused owner result', memoIndex, memo.at(-1), 1, (ownerCall.args[0] + 1) % tables.functions[memoIndex].frameSize],
+    ];
+    if (optimization === '-Og') {
+      const environment = memo.find((instruction) => instruction.name === 'CreateEnvironment');
+      const apiDefinition = factory.findIndex((instruction) => instruction.name === 'DefineOwnById' && instruction.args[3] === 'apiOrigin');
+      const apiParent = factory[apiDefinition - 2];
+      const apiLoad = factory[apiDefinition - 1];
+      assert.equal(apiParent.name, 'GetEnvironment');
+      mutations.push(['nonempty intermediary environment', memoIndex, environment, 3, 1],
+        ['wrong API ancestor', factoryIndex, apiParent, 3, 2],
+        ['wrong API slot', factoryIndex, apiLoad, 3, apiLoad.args[2] + 1]);
+    }
+    assert.equal(readHermesRuntimeConfig(original).apiOrigin, api);
+    for (const [label, index, instruction, operand, replacement] of mutations) {
+      assert.ok(instruction, label);
+      const bytes = Buffer.from(original);
+      const offset = bodyOffset(index) + instruction.address + operand;
+      assert.notEqual(bytes[offset], replacement, label);
+      bytes[offset] = replacement;
+      crypto.createHash('sha1').update(bytes.subarray(0, -20)).digest().copy(bytes, bytes.length - 20);
+      assert.throws(() => readHermesRuntimeConfig(bytes), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/, label);
+    }
+    if (optimization === '-Og') {
+      const source = currentProviderSource.replace('const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;',
+        'let apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;').replace('const owner = useMemo(() => {',
+        'const owner = useMemo(() => { apiOrigin = global.override;');
+      assert.ok(source.includes('apiOrigin = global.override;'));
+      assert.throws(() => value.verify(value.compile({ source, dev, optimization, wrapModule: true })), /PACKAGED_CONFIG_REPRESENTATION_UNSUPPORTED/);
+    }
+  });
+}
