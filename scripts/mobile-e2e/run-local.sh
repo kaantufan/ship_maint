@@ -17,6 +17,19 @@ run_android_control() {
   run_bounded_process "$android_control_timeout_seconds" node "$script_dir/android-emulator-control.mjs" "$@"
 }
 
+capture_sync_state() {
+  local status
+  if (cd "$repository_root/backend" && run_bounded_process 30 node \
+    node_modules/ts-node/dist/bin.js prisma/mobile-e2e-fixture.ts sync-state) \
+      >"$sync_state.tmp" 2>/dev/null; then
+    mv "$sync_state.tmp" "$sync_state"
+  else
+    status="$?"
+    rm -f "$sync_state.tmp"
+    printf '{"schemaVersion":1,"status":"UNAVAILABLE","exitCode":%s}\n' "$status" >"$sync_state"
+  fi
+}
+
 pg_image_id='sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179f0fb'
 redis_image_id='sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'
 
@@ -85,6 +98,7 @@ source_inventory="$run_root/source-inventory.json"
 config_path="$run_root/config.json"
 scope_before="$run_root/scope-before.json"
 scope_after="$run_root/scope-after.json"
+sync_state="$run_root/sync-state.json"
 postgres_race_raw="$run_root/postgres-race.raw.json"
 postgres_race_summary="$run_root/postgres-race.json"
 process_identity_path="$run_root/process-identity.json"
@@ -121,6 +135,7 @@ umask 077
 : > "$gateway_log"
 : > "$verification_log"
 : > "$cleanup_log"
+printf '{"schemaVersion":1,"status":"NOT_REQUESTED"}\n' >"$sync_state"
 chmod 600 "$manifest_path" "$backend_log" "$gateway_log" "$verification_log" "$cleanup_log"
 
 cleanup() {
@@ -170,6 +185,9 @@ cleanup() {
   if [[ -n "$gateway_pid" ]] && kill -0 "$gateway_pid" >/dev/null 2>&1; then process_status=1; fi
   if [[ -n "$api_pid" ]] && kill -0 "$api_pid" >/dev/null 2>&1; then process_status=1; fi
   if [[ "$fixture_created" == 1 ]]; then
+    if [[ "$original_status" -ne 0 && "$native_platform" != 'NONE' ]]; then
+      capture_sync_state || artifact_status=1
+    fi
     (cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:scope-state >"$scope_after" 2>>"$backend_log")
     scope_status="$?"
     if [[ "$scope_status" -eq 0 ]] && ! cmp -s "$scope_before" "$scope_after"; then scope_status=1; fi
@@ -244,6 +262,7 @@ cleanup() {
     for copy_spec in \
       "$verification_log:verification.json" "$cleanup_log:cleanup.json" "$source_inventory:source-inventory.json" \
       "$manifest_path:manifest.json" "$config_path:config.json" "$scope_before:scope-before.json" "$scope_after:scope-after.json" \
+      "$sync_state:sync-state.json" \
       "$postgres_race_summary:postgres-race.json"; do
       local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
       if [[ ( "$target_name" == 'manifest.json' || "$target_name" == 'verification.json' ) \

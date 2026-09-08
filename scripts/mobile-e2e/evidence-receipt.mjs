@@ -103,7 +103,7 @@ export const SOURCE_INPUT_REGISTRY = Object.freeze({
 const RECEIPT_ARTIFACT_NAMES = new Set([
   'backend.redacted.log', 'gateway.redacted.log', 'verification.json', 'cleanup.json',
   'source-inventory.json', 'manifest.json', 'config.json', 'scope-before.json',
-  'scope-after.json', 'postgres-race.json', 'process-identity.json', 'run-metadata.json',
+  'scope-after.json', 'sync-state.json', 'postgres-race.json', 'process-identity.json', 'run-metadata.json',
   'native-summary.json', 'native-db-verification.json', 'conflict-injection.json',
   'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
   'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',

@@ -1068,6 +1068,62 @@ function readOwnedManifestV2(config: FixtureEnvironment): OwnedFixtureManifestV2
     return decoded as OwnedFixtureManifestV2;
 }
 
+export async function readMobileE2eSyncState(
+    config: FixtureEnvironment,
+    startedAtValue: string,
+    db: PrismaClient = prisma,
+) {
+    const manifest = readOwnedManifestV2(config);
+    const startedAt = new Date(startedAtValue);
+    const facilityId = deterministicMobileE2eUuid(config.runNonce, 'facility');
+    const userId = deterministicMobileE2eUuid(config.runNonce, 'technician');
+    const baseline = manifest.fixture?.scenarios?.nativeVerification?.baseline;
+    if (config.nativePlatform === 'NONE' || !Number.isFinite(startedAt.getTime())
+        || startedAt.toISOString() !== startedAtValue || startedAt.getTime() > Date.now()
+        || baseline?.companyId !== config.companyId || baseline.facilityId !== facilityId
+        || baseline.principalId !== userId) {
+        throw new Error('Mobile E2E sync diagnostic scope is invalid');
+    }
+    const counters = (states: readonly string[], rows: Array<{ status: string; _count: { _all: number } }>) => {
+        const result = Object.fromEntries(states.map((state) => [state, 0]));
+        const seen = new Set<string>();
+        for (const row of rows) {
+            if (!states.includes(row.status) || seen.has(row.status)
+                || !Number.isSafeInteger(row._count?._all) || row._count._all < 0) {
+                throw new Error('Mobile E2E sync diagnostic counters are invalid');
+            }
+            seen.add(row.status);
+            result[row.status] = row._count._all;
+        }
+        return result;
+    };
+    return db.$transaction(async (tx) => {
+        const [identity] = await tx.$queryRaw<Array<{
+            database: string; username: string; serverAddress: string | null; serverPort: number | null;
+        }>>(Prisma.sql`SELECT current_database() AS database, current_user AS username,
+            inet_server_addr()::text AS "serverAddress", inet_server_port() AS "serverPort"`);
+        if (fingerprintIdentity(identity) !== config.expectedFingerprint) {
+            throw new Error('Mobile E2E sync diagnostic database fingerprint changed');
+        }
+        assertExactOwnedCompanies(config, await tx.company.findMany({ select: { id: true, features: true } }));
+        const where = {
+            companyId: config.companyId, facilityId, userId,
+            device: { platform: config.nativePlatform === 'IOS_SIMULATOR' ? 'IOS' : 'ANDROID' },
+        };
+        const batches = await tx.mobileSyncBatch.groupBy({
+            by: ['status'], where: { ...where, acceptedAt: { gte: startedAt } }, _count: { _all: true },
+        });
+        const operations = await tx.mobileSyncOperation.groupBy({
+            by: ['status'], where: { ...where, createdAt: { gte: startedAt } }, _count: { _all: true },
+        });
+        return {
+            schemaVersion: 1, status: 'CAPTURED', scope: 'BASELINE', capturedAt: new Date().toISOString(),
+            batches: counters(['ACCEPTED', 'PROCESSING', 'COMPLETED'], batches),
+            operations: counters(['ACCEPTED', 'PROCESSING', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'], operations),
+        };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10000 });
+}
+
 async function injectVersionConflict(config: FixtureEnvironment) {
     const manifest = readOwnedManifestV2(config);
     const scenario = manifest.fixture?.scenarios?.multipartConflict;
@@ -1685,15 +1741,19 @@ async function main(): Promise<void> {
     }
     else if (mode === 'verify-zero') process.stdout.write(`${JSON.stringify(await verifyZero(config))}\n`);
     else if (mode === 'scope-state') process.stdout.write(`${JSON.stringify(await scopeState(config))}\n`);
+    else if (mode === 'sync-state') process.stdout.write(`${JSON.stringify(await readMobileE2eSyncState(
+        config, process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT || '',
+    ))}\n`);
     else if (mode === 'verify-native') process.stdout.write(`${JSON.stringify(await verifyNativeConvergence(config))}\n`);
     else if (mode === 'prove-foreign-cleanup-rejection') {
         process.stdout.write(`${JSON.stringify(await proveForeignCompanyCleanupRejection(config))}\n`);
-    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|account-contract|create|cleanup|inject-version-conflict|verify-zero|scope-state|verify-native|prove-foreign-cleanup-rejection>');
+    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|account-contract|create|cleanup|inject-version-conflict|verify-zero|scope-state|sync-state|verify-native|prove-foreign-cleanup-rejection>');
 }
 
 if (require.main === module) {
     main().catch((error) => {
-        process.stderr.write(`mobile E2E fixture failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+        process.stderr.write(`mobile E2E fixture failed: ${process.argv[2] === 'sync-state'
+            ? 'sync diagnostic unavailable' : error instanceof Error ? error.message : 'unknown error'}\n`);
         process.exitCode = 1;
     }).finally(async () => prisma.$disconnect());
 }
