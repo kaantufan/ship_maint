@@ -127,7 +127,9 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
     `maestro-${stage}.xml`, `maestro-${stage}-summary.json`, `maestro-${stage}.redacted.log`,
   ]),
 ]);
-const MAX_RECEIPT_ARTIFACTS = 64;
+// A late failure can retain all ten flow packets plus platform diagnostics.
+// Keep the count bounded by the finite filename registry, not an older flow count.
+const MAX_RECEIPT_ARTIFACTS = RECEIPT_ARTIFACT_NAMES.size;
 const MAX_RELEASE_APK_BYTES = 192 * 1024 * 1024;
 const MAX_RELEASE_AAB_BYTES = 112 * 1024 * 1024;
 const MAX_RELEASE_PACKAGE_BYTES = MAX_RELEASE_APK_BYTES + MAX_RELEASE_AAB_BYTES;

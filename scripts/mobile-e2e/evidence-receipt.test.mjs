@@ -866,6 +866,50 @@ test('FAILED Android Maestro receipt binds redacted tombstone, ApplicationExitIn
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
+test('late Android failure retains all ten flow artifacts without becoming a PASS receipt', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    for (const [stage] of NATIVE_MAESTRO_STAGES) {
+      fs.writeFileSync(path.join(state.root, `maestro-${stage}.redacted.log`), 'Bounded test output\n');
+    }
+    for (const name of ['backend.redacted.log', 'gateway.redacted.log', 'prebuild.redacted.log']) {
+      fs.writeFileSync(path.join(state.root, name), 'Bounded test output\n');
+    }
+    const [stage, flow] = NATIVE_MAESTRO_STAGES.at(-1);
+    const junit = path.join(state.root, `maestro-${stage}.xml`);
+    fs.writeFileSync(junit, `<testsuites><testsuite name="${flow}" tests="1" failures="1" errors="0" skipped="0"><testcase name="${flow}"><failure message="Target absent"/></testcase></testsuite></testsuites>\n`);
+    fs.rmSync(path.join(state.root, `maestro-${stage}-summary.json`));
+    writeMaestroJunitCleanupSummary(junit, path.join(state.root, `maestro-${stage}-summary.json`), flow);
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-device';
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    fs.rmSync(path.join(state.root, 'native-summary.json'));
+    fs.rmSync(path.join(state.root, 'native-db-verification.json'));
+    addAndroidCrashAttestation(state);
+    const failurePath = path.join(state.root, 'maestro-failure-stage.json');
+    const failure = JSON.parse(fs.readFileSync(failurePath, 'utf8'));
+    failure.stage = stage;
+    fs.writeFileSync(failurePath, JSON.stringify(failure));
+    fs.writeFileSync(path.join(state.root, 'maestro-failure.png'), 'png\n');
+    fs.writeFileSync(path.join(state.root, 'maestro-failure-ui.xml'), '<hierarchy/>\n');
+    fs.writeFileSync(path.join(state.root, 'sync-state.json'), JSON.stringify({
+      schemaVersion: 1, status: 'CAPTURED', scope: 'BASELINE', batches: [], operations: [], operationOutcomes: [],
+    }));
+    const artifactCount = fs.readdirSync(state.root).length;
+    assert.equal(artifactCount, 65);
+    createReceipt(state.metadata, state.root, state.receipt);
+    const receipt = validateReceipt(state.receipt, state.root, 'b'.repeat(40));
+    assert.equal(receipt.status, 'FAILED');
+    assert.equal(Object.keys(receipt.artifacts).length, artifactCount);
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /PASS/);
+    fs.writeFileSync(path.join(state.root, 'unexpected-output.log'), 'Unregistered\n');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /name is not registered/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
 test('FAILED Android receipt validates package provenance when the artifact is present', () => {
   const state = fixture();
   try {
