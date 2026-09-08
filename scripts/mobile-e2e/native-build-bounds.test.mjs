@@ -60,6 +60,64 @@ test('iOS stalled build reaches deadline and returns the timeout status', (t) =>
   assert.match(stalled.result.stderr, /exit 124/);
 });
 
+function runIosMaestro(t, outcome) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-bounds-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ios = read('run-ios-simulator.sh');
+  const functions = ['run_ios_logged_step', 'run_maestro'].map((name) => {
+    const source = ios.match(new RegExp(`\n(${name}\\(\\) \\{[\\s\\S]*?\n\\})\n`))?.[1];
+    assert.ok(source);
+    return source;
+  }).join('\n');
+  const native = path.join(root, "quoted ' native");
+  fs.mkdirSync(native);
+  const deadline = path.join(root, 'deadline');
+  const bound = path.join(root, 'bounded.sh');
+  // Exercise the real process-tree timeout, shortened only in this test adapter.
+  fs.writeFileSync(bound, `#!/bin/bash
+printf '%s' "$1" > ${quote(deadline)}
+shift
+exec /bin/bash ${quote(path.join(repository, 'scripts/lib/run-bounded-command.sh'))} 1 "$@"
+`, { mode: 0o600 });
+  const maestro = path.join(root, 'maestro');
+  fs.writeFileSync(maestro, `#!/bin/bash
+printf 'synthetic Maestro output'
+printf '%s' '<testsuites><testsuite name="container" tests="1" failures="0" errors="0" skipped="0"><testcase name="P0 offline submit"/></testsuite></testsuites>' > ${quote(path.join(native, 'maestro-offline.xml'))}
+${outcome === 'timeout' ? 'sleep 30' : `exit ${outcome === 'failure' ? 17 : 0}`}
+`, { mode: 0o700 });
+  const result = spawnSync('/bin/bash', ['-c', `
+set -euo pipefail
+export PATH=${quote(`${root}:${path.dirname(process.execPath)}:${process.env.PATH}`)}
+bounded_command_runner=${quote(bound)}
+native_dir=${quote(native)}
+repository_root=${quote(repository)}
+script_dir=${quote(directory)}
+simulator_udid=synthetic-not-a-device
+${functions}
+# Conditional invocation deliberately suppresses errexit inside the function.
+if run_maestro offline 01-offline-submit.yaml 'P0 offline submit'; then exit 0; else exit "$?"; fi
+`], { encoding: 'utf8', timeout: 6000 });
+  return { result, native, deadline };
+}
+
+for (const [outcome, status] of [['success', 0], ['failure', 17], ['timeout', 124]]) {
+  test(`iOS Maestro ${outcome} retains exact status and only validates successful completion`, (t) => {
+    const run = runIosMaestro(t, outcome);
+    assert.equal(run.result.status, status, run.result.stderr);
+    assert.equal(fs.readFileSync(run.deadline, 'utf8'), '900');
+    assert.match(fs.readFileSync(path.join(run.native, 'maestro-offline.raw.log'), 'utf8'), /^synthetic Maestro output/);
+    assert.ok(fs.existsSync(path.join(run.native, 'maestro-offline.xml')));
+    const summary = path.join(run.native, 'maestro-offline-summary.json');
+    if (outcome === 'success') {
+      assert.equal(JSON.parse(fs.readFileSync(summary, 'utf8')).status, 'PASS');
+    } else {
+      // Even a prewritten passing XML cannot turn a failed/timed-out process green.
+      assert.equal(fs.existsSync(summary), false);
+      assert.match(run.result.stderr, new RegExp(`exit ${status}`));
+    }
+  });
+}
+
 test('Android prebuild and Gradle use bounded, distinct deadlines', (t) => {
   for (const [label, expected] of [
     ['Debug CNG prebuild', '600'], ['Release CNG prebuild', '600'],

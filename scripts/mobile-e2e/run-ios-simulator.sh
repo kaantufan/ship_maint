@@ -211,10 +211,15 @@ export MAESTRO_E2E_METER_READING='101'
 
 run_maestro() {
   local stage="$1" flow="$2" expected_flow="$3"
-  maestro test --udid "$simulator_udid" --no-ansi --format JUNIT \
+  if run_ios_logged_step "Maestro $stage" 900 "$native_dir/maestro-$stage.raw.log" \
+    maestro test --udid "$simulator_udid" --no-ansi --format JUNIT \
     --output "$native_dir/maestro-$stage.xml" \
     --debug-output "$native_dir/maestro-debug/$stage" --flatten-debug-output \
-    "$repository_root/mobile/e2e/maestro/$flow" >"$native_dir/maestro-$stage.raw.log" 2>&1
+    "$repository_root/mobile/e2e/maestro/$flow"; then
+    :
+  else
+    return "$?"
+  fi
   node "$script_dir/evidence-receipt.mjs" maestro-junit \
     --input "$native_dir/maestro-$stage.xml" --output "$native_dir/maestro-$stage-summary.json" \
     --expected-flow "$expected_flow"
