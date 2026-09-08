@@ -237,7 +237,7 @@ test('native Maestro recovery flows scroll receipt and conflict attention into t
         attentionStateIndex > attention.waitEnd,
         `${recovery.file} must retain the exact rendered sync-attention state assertion`,
       );
-      const conflictCorrectionAssertion = '- assertVisible: "(?i)conflict|correction"';
+      const conflictCorrectionAssertion = '- assertVisible:\n    id: "sync-attention-state-.*"\n    text: "^(Conflict|Çakışma)$"';
       const conflictCorrectionIndex = source.indexOf(
         conflictCorrectionAssertion,
         attentionStateIndex + attentionStateAssertion.length,

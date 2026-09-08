@@ -115,10 +115,13 @@ name: P1 multipart relaunch and conflict recovery
         id: secure-unlock-evidence-retry
     label: "At most two typed evidence retries"
     commands:
-      - assertVisible: "Evidence pending"
+      - assertVisible:
+          text: "^(Evidence pending|Kanıt bekliyor)$"
+          above:
+            id: secure-unlock-evidence-retry
       - assertVisible:
           id: secure-unlock-action
-          text: "Retry"
+          text: "^(Retry|Yeniden dene)$"
           enabled: true
       - tapOn:
           id: secure-unlock-action
@@ -144,4 +147,6 @@ name: P1 multipart relaunch and conflict recovery
     timeout: 240000
 - assertVisible:
     id: "sync-attention-state-.*"
-- assertVisible: "(?i)conflict|correction"
+- assertVisible:
+    id: "sync-attention-state-.*"
+    text: "^(Conflict|Çakışma)$"

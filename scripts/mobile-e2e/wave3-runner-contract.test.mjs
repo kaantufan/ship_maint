@@ -371,6 +371,33 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 });
 
 
+test('native receipt assertions bind English and Turkish labels to their rendered state', () => {
+  const reconnect = read('mobile/e2e/maestro/03-reconnect-applied.yaml');
+  const recovery = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
+  const locales = ['en', 'tr'].map((locale) => JSON.parse(read(`mobile/src/i18n/locales/${locale}.json`)));
+  const cases = [
+    [reconnect, /id: receipt-applied-work\n {4}text: "([^"]+)"/, (locale) => locale.workExecution.receipts.APPLIED.label],
+    [recovery, /text: "([^"]+)"\n {10}above:\n {12}id: secure-unlock-evidence-retry/, (locale) => locale.workExecution.receipts.PENDING_EVIDENCE.label],
+    [recovery, /id: secure-unlock-action\n {10}text: "([^"]+)"\n {10}enabled: true/, (locale) => locale.actions.retry],
+    [recovery, /id: "sync-attention-state-\.\*"\n {4}text: "([^"]+)"/, (locale) => locale.workExecution.receipts.CONFLICT.label],
+  ];
+  for (const [source, selector, label] of cases) {
+    const matched = source.match(selector);
+    assert.ok(matched, 'localized assertion must remain bound to its semantic ID');
+    const expectedLabels = locales.map(label);
+    assert.equal(matched[1], `^(${expectedLabels.join('|')})$`);
+    const accepted = new RegExp(matched[1]);
+    for (const value of expectedLabels) assert.ok(accepted.test(value));
+    for (const value of ['Accepted', 'Sunucu teslim aldı', 'Rejected', 'Reddedildi', 'Queued', 'Sırada']) {
+      assert.equal(accepted.test(value), false, 'nonterminal or unrelated states must not satisfy the assertion');
+    }
+  }
+  const gate = read('mobile/src/components/SecureUnlockGate.tsx');
+  assert.match(gate, /evidenceRetry \? 'actions.retry'/);
+  assert.match(gate, /const titleKey = evidenceRetry\s*\? 'workExecution.receipts.PENDING_EVIDENCE.label'/);
+  assert.match(renderedSources.syncCenter, /label=\{t\(`workExecution.receipts.\$\{item.state\}.label`\)\}/);
+});
+
 test('multipart relaunch retries only the typed evidence state at most twice before mandatory conflict assertions', () => {
   const flow = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
   const gate = read('mobile/src/components/SecureUnlockGate.tsx');
@@ -380,8 +407,8 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(online, /id: "tab-label-more\|secure-unlock-evidence-retry"/);
   assert.equal((repeat.match(/times: 2/g) ?? []).length, 1);
   assert.match(repeat, /while:\n {6}visible:\n {8}id: secure-unlock-evidence-retry/);
-  assert.match(repeat, /assertVisible: "Evidence pending"/);
-  assert.match(repeat, /assertVisible:\n {10}id: secure-unlock-action\n {10}text: "Retry"\n {10}enabled: true/);
+  assert.ok(repeat.includes('assertVisible:\n          text: "^(Evidence pending|Kanıt bekliyor)$"\n          above:\n            id: secure-unlock-evidence-retry'));
+  assert.match(repeat, /assertVisible:\n {10}id: secure-unlock-action\n {10}text: "\^\(Retry\|Yeniden dene\)\$"\n {10}enabled: true/);
   assert.equal((repeat.match(/- tapOn:/g) ?? []).length, 1);
   assert.match(repeat, /label: "Retry typed pending evidence"/);
   assert.match(repeat, /extendedWaitUntil:[\s\S]*id: "tab-label-more\|secure-unlock-evidence-retry"/);
@@ -392,7 +419,7 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(mandatory, /^- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000\n- tapOn:\n {4}id: tab-label-more/);
   assert.match(mandatory, /scrollUntilVisible:[\s\S]*id: "sync-attention-\.\*"[\s\S]*timeout: 240000/);
   assert.match(mandatory, /assertVisible:\n {4}id: "sync-attention-state-\.\*"/);
-  assert.match(mandatory, /assertVisible: "\(\?i\)conflict\|correction"/);
+  assert.ok(mandatory.includes('assertVisible:\n    id: "sync-attention-state-.*"\n    text: "^(Conflict|Çakışma)$"'));
 });
 
 
