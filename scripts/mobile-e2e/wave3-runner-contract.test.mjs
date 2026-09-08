@@ -8,6 +8,7 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
 const iosLinkConfirmation = '- runFlow:\n    when:\n      platform: iOS\n      visible:\n        text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n    commands:\n      - tapOn:\n          text: \'^(Aç|Open)$\'\n          enabled: true\n          below:\n            text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n      - assertNotVisible:\n          text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n';
+const iosUnmatchedRecovery = "- runFlow:\n    when:\n      platform: iOS\n      visible:\n        id: expo-router-unmatched\n    commands:\n      - tapOn:\n          text: '^Go back$'\n          enabled: true\n          below:\n            text: '^Unmatched Route$'\n      - assertNotVisible:\n          id: expo-router-unmatched\n";
 
 const renderedSources = Object.freeze({
   assignedWorkList: read('mobile/src/components/AssignedWorkList.tsx'),
@@ -385,7 +386,8 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(repeat, /label: "Retry typed pending evidence"/);
   assert.match(repeat, /extendedWaitUntil:[\s\S]*id: "tab-label-more\|secure-unlock-evidence-retry"/);
   assert.ok(online.includes(iosLinkConfirmation));
-  assert.doesNotMatch(online.replace(iosLinkConfirmation, ''), /optional:|clearState:|launchApp:|runFlow:|keyUnavailable|KEY_UNAVAILABLE|GENERATION_STALE/);
+  assert.ok(online.includes(iosUnmatchedRecovery));
+  assert.doesNotMatch(online.replace(iosLinkConfirmation, '').replace(iosUnmatchedRecovery, ''), /optional:|clearState:|launchApp:|runFlow:|keyUnavailable|KEY_UNAVAILABLE|GENERATION_STALE/);
   const mandatory = online.slice(online.indexOf('- extendedWaitUntil:\n    visible:\n      id: tab-label-more'));
   assert.match(mandatory, /^- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000\n- tapOn:\n {4}id: tab-label-more/);
   assert.match(mandatory, /scrollUntilVisible:[\s\S]*id: "sync-attention-\.\*"[\s\S]*timeout: 240000/);

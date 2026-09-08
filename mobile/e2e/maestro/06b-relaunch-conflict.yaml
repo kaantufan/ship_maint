@@ -29,6 +29,19 @@ name: P1 multipart relaunch and conflict recovery
       - assertNotVisible:
           text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - back
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: expo-router-unmatched
+    commands:
+      - tapOn:
+          text: '^Go back$'
+          enabled: true
+          below:
+            text: '^Unmatched Route$'
+      - assertNotVisible:
+          id: expo-router-unmatched
 - launchApp:
     clearState: false
 - extendedWaitUntil:
@@ -70,6 +83,19 @@ name: P1 multipart relaunch and conflict recovery
       - assertNotVisible:
           text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - back
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: expo-router-unmatched
+    commands:
+      - tapOn:
+          text: '^Go back$'
+          enabled: true
+          below:
+            text: '^Unmatched Route$'
+      - assertNotVisible:
+          id: expo-router-unmatched
 - extendedWaitUntil:
     visible:
       id: secure-unlock-action

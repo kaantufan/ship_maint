@@ -11,6 +11,7 @@ const repository = path.resolve(directory, '../..');
 const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf8');
 const iosLinkPrompt = String.raw`(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)`;
 const iosLinkConfirmation = '- runFlow:\n    when:\n      platform: iOS\n      visible:\n        text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n    commands:\n      - tapOn:\n          text: \'^(Aç|Open)$\'\n          enabled: true\n          below:\n            text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n      - assertNotVisible:\n          text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n';
+const iosUnmatchedRecovery = "- runFlow:\n    when:\n      platform: iOS\n      visible:\n        id: expo-router-unmatched\n    commands:\n      - tapOn:\n          text: '^Go back$'\n          enabled: true\n          below:\n            text: '^Unmatched Route$'\n      - assertNotVisible:\n          id: expo-router-unmatched\n";
 
 test('native runner keeps secrets out of argv and binds the persistent fault stages', () => {
   const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
@@ -30,12 +31,12 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
   assert.match(flows, /state=online/);
   assert.match(flows, /receipt-applied-work/);
   assert.match(
-    offlineFlow.replaceAll(iosLinkConfirmation, ''),
+    offlineFlow.replaceAll(iosLinkConfirmation, '').replaceAll(iosUnmatchedRecovery, ''),
     /state=offline[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- assertVisible:[\s\S]*?id: offline-cached-work-label/,
     'the offline control link must return from Expo Router and reopen the background-locked vault before checking runtime state',
   );
   assert.match(
-    read('mobile/e2e/maestro/03-reconnect-applied.yaml').replaceAll(iosLinkConfirmation, ''),
+    read('mobile/e2e/maestro/03-reconnect-applied.yaml').replaceAll(iosLinkConfirmation, '').replaceAll(iosUnmatchedRecovery, ''),
     /state=online[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: secure-unlock-action[\s\S]*?- tapOn:[\s\S]*?id: secure-unlock-action[\s\S]*?- extendedWaitUntil:[\s\S]*?id: receipt-applied-work/,
     'the online control link must return from Expo Router and reopen the background-locked vault before checking the applied receipt',
   );
@@ -1165,4 +1166,38 @@ test('iOS links confirm only the named application prompt before continuing stri
   assert.ok(titleRegex.test('Open in “Neryth CMMS”?'));
   assert.ok(!titleRegex.test('“Another App” ile Açılsın mı?'));
   assert.ok(!titleRegex.test('Neryth CMMS'));
+});
+
+
+test('iOS transport links leave only the observed unmatched page before mandatory runtime recovery', () => {
+  const expected = new Map([
+    ['01-offline-submit.yaml', 1], ['03-reconnect-applied.yaml', 1],
+    ['06a-multipart-checkpoint.yaml', 1], ['06b-relaunch-conflict.yaml', 2],
+  ]);
+  let total = 0;
+  for (const file of fs.readdirSync(path.join(repository, 'mobile/e2e/maestro')).filter((name) => name.endsWith('.yaml'))) {
+    const source = read(`mobile/e2e/maestro/${file}`);
+    const links = [...source.matchAll(/^- openLink:\n    link: "neryth:\/\/e2e\/transport\?state=(offline|online)&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"\n/gm)];
+    assert.equal(links.length, expected.get(file) ?? 0, `${file} transport control inventory must remain explicit`);
+    assert.equal(source.split(iosUnmatchedRecovery).length - 1, links.length,
+      `${file} recovery must be limited to transport links`);
+    for (const link of links) {
+      const end = link.index + link[0].length;
+      const expectedRecovery = iosLinkConfirmation + '- back\n' + iosUnmatchedRecovery;
+      assert.equal(source.slice(end, end + expectedRecovery.length), expectedRecovery,
+        `${file} must retain Android back and use only the visible iOS unmatched page control`);
+      const next = source.slice(end + expectedRecovery.length);
+      if (file === '06b-relaunch-conflict.yaml' && link[1] === 'offline') {
+        assert.ok(next.startsWith('- launchApp:\n    clearState: false\n'),
+          'the existing offline cold relaunch must preserve persisted evidence');
+      } else {
+        assert.ok(next.startsWith('- extendedWaitUntil:\n    visible:\n      id: secure-unlock-action\n    timeout: 60000\n- tapOn:\n    id: secure-unlock-action\n'),
+          'leaving the unmatched page must not replace mandatory vault recovery');
+      }
+      total += 1;
+    }
+  }
+  assert.equal(total, 5);
+  assert.doesNotMatch(read('mobile/e2e/maestro/08-device-deep-link-push.yaml'), /expo-router-unmatched|\^Go back\$/,
+    'business deep links are outside the transport-only recovery change');
 });
