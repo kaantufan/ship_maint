@@ -1,4 +1,5 @@
-const STAGES = ['SCHEDULE', 'TIMER', 'DRAIN', 'RECEIPT', 'NEXT_DUE', 'LOAD_BATCH', 'SUBMIT', 'POLL', 'APPLY_RECEIPT', 'CONVERGE'] as const;
+const STAGES = ['SCHEDULE', 'TIMER', 'DRAIN', 'RECEIPT', 'NEXT_DUE', 'LOAD_BATCH', 'SUBMIT', 'POLL', 'APPLY_RECEIPT', 'CONVERGE',
+  'API_REQUEST', 'API_FETCH', 'API_TIMEOUT', 'API_ABORT', 'API_SESSION', 'API_REFRESH', 'API_CONTRACT', 'API_JSON', 'API_HTTP', 'API_PROTOCOL'] as const;
 const STATUSES = ['START', 'PASS', 'FAIL', 'SKIP', 'WAIT', 'REARM', 'STOP', 'IDLE'] as const;
 const STATES = ['UNKNOWN', 'QUEUED', 'ACCEPTED', 'RETRYABLE', 'TERMINAL', 'QUARANTINED', 'FROZEN'] as const;
 export type SyncProgressPoint = Readonly<{ stage: typeof STAGES[number]; status: typeof STATUSES[number]; state: typeof STATES[number] }>;

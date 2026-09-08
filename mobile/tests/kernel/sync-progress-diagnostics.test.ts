@@ -61,3 +61,27 @@ it('records pending drain and receipt awaits without changing progress or exposi
   runtime.scheduleSyncProgress();
   expect(runtime.syncProgressTimer).toBeNull();
 });
+
+it('wires API diagnostics only when enabled and projects current runtime state', () => {
+  const events: SyncProgressDiagnostic[] = [];
+  const api = {};
+  const createApi = jest.fn(() => api);
+  const session = {};
+  const runtime = Object.create(ProductionMobileRuntime.prototype);
+  Object.assign(runtime, {
+    dependencies: { createApi }, foreground: true, onlineFlight: null,
+    syncProgressFlight: null, syncProgressTimer: null, syncProgressGeneration: 0,
+    snapshot: { online: true, writeAuthority: 'FULL', accountAccess: { mode: 'FULL' } },
+  });
+  expect(runtime.createSessionApi(session)).toBe(api);
+  expect(createApi).toHaveBeenLastCalledWith(session);
+  runtime.dependencies.syncProgressDiagnostic = (event: SyncProgressDiagnostic) => events.push(event);
+  expect(runtime.createSessionApi(session)).toBe(api);
+  const diagnostic = (createApi.mock.calls.at(-1) as unknown as [unknown, (point: unknown) => void])[1];
+  diagnostic({ stage: 'POLL', status: 'FAIL', state: 'ACCEPTED' });
+  expect(events).toEqual([{ ...sample, status: 'FAIL', engineCurrent: false,
+    engineGuardChecked: false, progressFlight: false }]);
+  runtime.foreground = false;
+  diagnostic({ stage: 'POLL', status: 'START', state: 'ACCEPTED' });
+  expect(events.at(-1)?.foreground).toBe(false);
+});

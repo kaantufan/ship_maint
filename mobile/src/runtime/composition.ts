@@ -405,7 +405,7 @@ export type MobileRuntimeDependencies = {
     vaultOpeningAuthority?: VaultOpeningAuthority;
   }): Promise<PrincipalVaultSession>;
   biometricVault?: BiometricVaultController;
-  createApi(session: MemoryAccessSession): MobileApiClient;
+  createApi(session: MemoryAccessSession, diagnostic?: (point: SyncProgressPoint) => void): MobileApiClient;
   createAttachmentTransport?(api: MobileApiClient): HttpAttachmentTransport;
   platform: 'IOS' | 'ANDROID';
   deviceName: string;
@@ -8224,7 +8224,7 @@ export class ProductionMobileRuntime {
         // Bind the restored session without dispatching or refreshing offline.
         // A later online unlock configures its cached vault before the normal
         // authority reconciliation, which requires this session's API client.
-        this.api = this.dependencies.createApi(session);
+        this.api = this.createSessionApi(session);
         this.publish({
           phase: 'LOCKED_OFFLINE',
           online: false,
@@ -8755,7 +8755,7 @@ export class ProductionMobileRuntime {
         ACTIVE_REFRESH_TOKEN_KEY,
         this.credentialPublicationCoordinator,
       );
-      loginApi = this.dependencies.createApi(loginSession);
+      loginApi = this.createSessionApi(loginSession);
       previousSessionToClose = this.session;
       previousVaultToClose = this.vault;
       previousVaultClosed = previousVaultToClose === null;
@@ -9139,7 +9139,7 @@ export class ProductionMobileRuntime {
     if (!this.session) throw new Error('SIGN_IN_REQUIRED');
     const session = this.session;
     const vault = this.vault;
-    const api = apiOverride ?? this.dependencies.createApi(session);
+    const api = apiOverride ?? this.createSessionApi(session);
     if (!api || typeof api.me !== 'function' || typeof api.bootstrap !== 'function') {
       throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
     }
@@ -14239,6 +14239,11 @@ export class ProductionMobileRuntime {
     return flight;
   }
 
+  private createSessionApi(session: MemoryAccessSession): MobileApiClient {
+    if (!this.dependencies.syncProgressDiagnostic) return this.dependencies.createApi(session);
+    return this.dependencies.createApi(session, (point) => this.recordSyncProgress(point));
+  }
+
   private recordSyncProgress(point: SyncProgressPoint, generation = this.syncProgressGeneration, engineCurrent?: boolean): void {
     if (!this.dependencies.syncProgressDiagnostic) return;
     try {
@@ -16834,7 +16839,7 @@ export function createProductionMobileRuntime(input: {
     }),
     biometricVault,
     vaultOpeningAuthority,
-    createApi: (session) => new MobileApiClient(input.apiOrigin!, session, input.fetcher),
+    createApi: (session, diagnostic) => new MobileApiClient(input.apiOrigin!, session, input.fetcher, undefined, undefined, diagnostic),
     createAttachmentTransport: (api) => new HttpAttachmentTransport(api, input.fetcher),
     sweepEvidencePlaintext: sweepOwnedEvidenceTransients,
     secretStore: biometricVault,

@@ -56,6 +56,7 @@ import {
   type MobileWorkOrderCommand,
 } from '@neryth/shared/mobile';
 import type { MemoryAccessSession } from '@/auth/session';
+import { emitSyncProgress, type SyncProgressPoint } from '@/sync/progressDiagnostics';
 
 export { MobileMeResponseSchema } from '@neryth/shared/mobile';
 
@@ -218,6 +219,7 @@ export class MobileApiClient {
     private readonly fetcher: typeof fetch = fetch,
     private readonly requestTimeoutMs = MOBILE_DEFAULT_REQUEST_TIMEOUT_MS,
     private readonly protocolVersion = MOBILE_CURRENT_PROTOCOL_VERSION,
+    private readonly diagnostic?: (point: SyncProgressPoint) => void,
   ) {
     const url = new URL(baseUrl);
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/'
@@ -231,28 +233,41 @@ export class MobileApiClient {
     }
   }
 
+  private recordDiagnostic(stage: SyncProgressPoint['stage'], status: SyncProgressPoint['status']): void {
+    emitSyncProgress(this.diagnostic, { stage, status, state: 'UNKNOWN' });
+  }
+
   private async withDeadline<T>(callerSignal: AbortSignal | undefined, task: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (callerSignal?.aborted) throw new MobileRequestAbortedError();
+    this.recordDiagnostic('API_REQUEST', 'START');
+    if (callerSignal?.aborted) {
+      this.recordDiagnostic('API_ABORT', 'FAIL');
+      throw new MobileRequestAbortedError();
+    }
     const controller = new AbortController();
     let boundaryError: MobileRequestAbortedError | MobileTransportError | null = null;
     let rejectBoundary!: (reason: Error) => void;
     const cancellationBoundary = new Promise<never>((_resolve, reject) => { rejectBoundary = reject; });
-    const failBoundary = (error: MobileRequestAbortedError | MobileTransportError) => {
+    const failBoundary = (error: MobileRequestAbortedError | MobileTransportError, stage: 'API_ABORT' | 'API_TIMEOUT') => {
       if (boundaryError) return;
       boundaryError = error;
+      this.recordDiagnostic(stage, 'FAIL');
       controller.abort(error);
       rejectBoundary(error);
     };
-    const abortFromCaller = () => failBoundary(new MobileRequestAbortedError());
+    const abortFromCaller = () => failBoundary(new MobileRequestAbortedError(), 'API_ABORT');
     callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeout = setTimeout(
-      () => failBoundary(new MobileTransportError()),
+      () => failBoundary(new MobileTransportError(), 'API_TIMEOUT'),
       this.requestTimeoutMs,
     );
     try {
-      return await Promise.race([task(controller.signal), cancellationBoundary]);
+      const result = await Promise.race([task(controller.signal), cancellationBoundary]);
+      this.recordDiagnostic('API_REQUEST', 'PASS');
+      return result;
     } catch (error) {
+      this.recordDiagnostic('API_REQUEST', 'FAIL');
       if (boundaryError) throw boundaryError;
+      if (error instanceof MobileProtocolError) this.recordDiagnostic('API_PROTOCOL', 'FAIL');
       throw error;
     } finally {
       clearTimeout(timeout);
@@ -269,9 +284,13 @@ export class MobileApiClient {
     accessTokenOverride?: string,
   ): Promise<{ body: unknown; response: Response }> {
     const accessToken = accessTokenOverride ?? this.session.currentAccessToken();
-    if (!accessToken) throw new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in is required', null);
+    if (!accessToken) {
+      this.recordDiagnostic('API_SESSION', 'FAIL');
+      throw new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in is required', null);
+    }
     let response: Response;
     try {
+      this.recordDiagnostic('API_FETCH', 'START');
       response = await this.fetcher(`${this.baseUrl}${path}`, {
         ...init,
         signal,
@@ -284,24 +303,41 @@ export class MobileApiClient {
           Authorization: `Bearer ${accessToken}`,
         },
       });
+      if (!signal.aborted) this.recordDiagnostic('API_FETCH', 'PASS');
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
+      this.recordDiagnostic('API_FETCH', 'FAIL');
       throw new MobileTransportError();
     }
-    assertCurrentMobileContract(response);
+    try { assertCurrentMobileContract(response); } catch (error) {
+      if (!signal.aborted) this.recordDiagnostic('API_CONTRACT', 'FAIL');
+      throw error;
+    }
     if (response.status === 401 && retry) {
-      const replacement = await this.session.accessTokenAfterUnauthorized(accessToken);
+      let replacement: string;
+      try {
+        this.recordDiagnostic('API_REFRESH', 'START');
+        replacement = await this.session.accessTokenAfterUnauthorized(accessToken);
+        if (!signal.aborted) this.recordDiagnostic('API_REFRESH', 'PASS');
+      } catch (error) {
+        if (!signal.aborted) this.recordDiagnostic('API_REFRESH', 'FAIL');
+        throw error;
+      }
       if (signal.aborted) throw signal.reason;
       return this.request(path, init, signal, false, requestProtocolVersion, replacement);
     }
     let body: unknown;
     try {
+      if (!signal.aborted) this.recordDiagnostic('API_JSON', 'START');
       body = await response.json();
+      if (!signal.aborted) this.recordDiagnostic('API_JSON', 'PASS');
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
+      this.recordDiagnostic('API_JSON', 'FAIL');
       throw new MobileApiError(response.status, 'MOBILE_RESPONSE_INVALID', 'Mobile API returned invalid JSON', null);
     }
     if (!response.ok) {
+      if (!signal.aborted) this.recordDiagnostic('API_HTTP', 'FAIL');
       const parsed = CanonicalApiErrorSchema.safeParse(body);
       if (!parsed.success) throw new MobileApiError(response.status, 'MOBILE_RESPONSE_INVALID', 'Mobile API returned an invalid error', null);
       throw new MobileApiError(response.status, parsed.data.error.code, parsed.data.error.message, response.headers.get('Retry-After'));
