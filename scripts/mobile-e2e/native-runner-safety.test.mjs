@@ -183,13 +183,15 @@ test('native Maestro recovery flows scroll receipt and conflict attention into t
       file: '06b-relaunch-conflict.yaml',
       receiptId: 'receipt-pending-evidence',
       receiptTimeout: 60000,
-      attentionId: '"sync-attention-.*"',
+      attentionId: '"sync-attention-state-.*"',
+      attentionText: '"^(Conflict|Çakışma)$"',
       attentionTimeout: 240000,
     },
   ];
-  const requireScrolledBeforeWait = (source, id, timeout, message, afterIndex = -1) => {
-    const scrollBlock = `- scrollUntilVisible:\n    element:\n      id: ${id}\n    direction: DOWN\n    timeout: ${timeout}`;
-    const waitBlock = `- extendedWaitUntil:\n    visible:\n      id: ${id}\n    timeout: ${timeout}`;
+  const requireScrolledBeforeWait = (source, id, timeout, message, afterIndex = -1, text = null) => {
+    const label = text ? `      text: ${text}\n` : '';
+    const scrollBlock = `- scrollUntilVisible:\n    element:\n      id: ${id}\n${label}    direction: DOWN\n    timeout: ${timeout}`;
+    const waitBlock = `- extendedWaitUntil:\n    visible:\n      id: ${id}\n${label}    timeout: ${timeout}`;
     const scrollIndex = source.indexOf(scrollBlock, afterIndex + 1);
     const waitIndex = source.indexOf(waitBlock, scrollIndex + scrollBlock.length);
     assert.ok(scrollIndex > afterIndex, `${message} must scroll its target into the viewport after its prerequisite`);
@@ -226,6 +228,7 @@ test('native Maestro recovery flows scroll receipt and conflict attention into t
         recovery.attentionTimeout,
         `${recovery.file} sync attention`,
         moreNavigationIndex,
+        recovery.attentionText,
       );
       assert.ok(
         attention.scrollIndex > moreNavigationIndex,

@@ -445,11 +445,26 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.doesNotMatch(online.replace(iosLinkConfirmation, '').replace(iosUnmatchedRecovery, ''), /optional:|clearState:|launchApp:|runFlow:|keyUnavailable|KEY_UNAVAILABLE|GENERATION_STALE/);
   const mandatory = online.slice(online.indexOf('- extendedWaitUntil:\n    visible:\n      id: tab-label-more'));
   assert.match(mandatory, /^- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000\n- tapOn:\n {4}id: tab-label-more/);
-  assert.match(mandatory, /scrollUntilVisible:[\s\S]*id: "sync-attention-\.\*"[\s\S]*timeout: 240000/);
+  assert.match(mandatory, /scrollUntilVisible:[\s\S]*id: "sync-attention-state-\.\*"[\s\S]*timeout: 240000/);
   assert.match(mandatory, /assertVisible:\n {4}id: "sync-attention-state-\.\*"/);
   assert.ok(mandatory.includes('assertVisible:\n    id: "sync-attention-state-.*"\n    text: "^(Conflict|Çakışma)$"'));
 });
 
+
+test('conflict recovery scrolls past unrelated attention and filter labels', () => {
+  const source = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
+  const target = '      id: "sync-attention-state-.*"\n      text: "^(Conflict|Çakışma)$"';
+  assert.ok(source.includes(`- scrollUntilVisible:\n    element:\n${target}\n    direction: DOWN\n    timeout: 240000`));
+  assert.ok(source.includes(`- extendedWaitUntil:\n    visible:\n${target}\n    timeout: 240000`));
+  assert.doesNotMatch(source, /id: "sync-attention-\.\*"/);
+  const matches = (id, text) => /^sync-attention-state-.*$/.test(id) && /^(Conflict|Çakışma)$/.test(text);
+  assert.equal(matches('sync-attention-state-fixture', 'Rejected'), false);
+  assert.equal(matches('sync-attention-state-fixture', 'Reddedildi'), false);
+  assert.equal(matches('sync-filter-review-conflict', 'Conflict'), false);
+  assert.equal(matches('sync-attention-fixture', 'Conflict'), false);
+  assert.equal(matches('sync-attention-state-fixture', 'Conflict'), true);
+  assert.equal(matches('sync-attention-state-fixture', 'Çakışma'), true);
+});
 
 test('supervisor approval centers exact work and approval targets before strict assertions and taps', () => {
   const source = read('mobile/e2e/maestro/07-supervisor-approval.yaml');
