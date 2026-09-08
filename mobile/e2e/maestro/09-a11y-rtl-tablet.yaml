@@ -24,18 +24,118 @@ name: P1 accessibility RTL and responsive layout
     timeout: 30000
 - tapOn:
     id: settings-locale-en
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-en
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-en
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
 - tapOn:
     id: settings-theme-light
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-light
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-light
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
 - assertVisible:
     id: tab-label-my-work
 - tapOn:
     id: settings-locale-tr
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-tr
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-tr
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
 - tapOn:
     id: settings-theme-dark
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-dark
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-dark
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
 - assertVisible:
     id: tab-label-work
 - tapOn:
     id: settings-locale-ar
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-ar
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-ar
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
 - assertVisible:
     id: tab-label-more
 - assertVisible:

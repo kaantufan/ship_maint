@@ -371,6 +371,34 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 });
 
 
+test('settings smoke waits for each committed native radio choice rather than visible controls alone', () => {
+  const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
+  const card = read('mobile/src/components/AccountSettingsCard.tsx');
+  assert.match(card, /accessibilityRole="radio"/);
+  assert.match(card, /accessibilityState=\{\{ checked: selected, disabled \}\}/);
+  assert.match(card, /selected=\{i18n.language.startsWith\(locale\)\}/);
+  assert.match(card, /selected=\{themePreference === value\}/);
+  const choices = ['settings-locale-en', 'settings-theme-light', 'settings-locale-tr', 'settings-theme-dark', 'settings-locale-ar'];
+  let previous = -1;
+  for (const id of choices) {
+    const tap = `- tapOn:\n    id: ${id}\n`;
+    const index = flow.indexOf(tap);
+    assert.ok(index > previous);
+    let expected = tap;
+    for (const [platform, state] of [['Android', 'checked: true'], ['iOS', 'text: "^radio button, checked$"']]) {
+      expected += `- runFlow:\n    when:\n      platform: ${platform}\n    commands:\n      - extendedWaitUntil:\n          visible:\n            id: ${id}\n            ${state}\n            enabled: true\n          timeout: 10000\n`;
+    }
+    assert.ok(flow.slice(index).startsWith(expected), `${id} must finish its selected/enabled readback before the next action`);
+    previous = index + expected.length - 1;
+  }
+  assert.equal((flow.match(/timeout: 10000/g) ?? []).length, 10);
+  assert.doesNotMatch(flow, /optional:|clearState:|launchApp:|selected: true/);
+  for (const id of ['tab-layout-phone', 'tab-layout-tablet', 'tab-label-my-work', 'tab-label-work', 'tab-label-more']) {
+    assert.ok(flow.includes(`id: ${id}`), 'existing layout/navigation checks must remain');
+  }
+  assert.ok(flow.endsWith('- assertVisible:\n    id: settings-theme-dark\n'));
+});
+
 test('native receipt assertions bind English and Turkish labels to their rendered state', () => {
   const reconnect = read('mobile/e2e/maestro/03-reconnect-applied.yaml');
   const recovery = read('mobile/e2e/maestro/06b-relaunch-conflict.yaml');
