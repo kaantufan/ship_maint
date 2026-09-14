@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 76581)
-Total output lines: 7130
-
 <!DOCTYPE html>
 <html lang="tr"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -2131,7 +2128,2536 @@ model TelemetrySecret {
 <p>Üç seviyeli yetkilendirme — <strong>hiçbiri yeni tablo gerektirmez</strong>:</p>
 <pre><code>SEVİYE 1  Ticari yetki (ne satın alındı)     →  Company.features JSON  (MEVCUT ALAN)
 SEVİYE 2  Sektör uygunluğu (mantıklı mı)     →  sectorPresets.ts       (MEVCUT DOSYA)
-SEVİYE 3  Tesis aktivasyonu (kullanılıyor mu) →  TelemetrySource.isActive (F2 tablosu…26581 tokens truncated…          │
+SEVİYE 3  Tesis aktivasyonu (kullanılıyor mu) →  TelemetrySource.isActive (F2 tablosu)
+</code></pre>
+<h4 id="admlar_3">Adımlar</h4>
+<p><strong>F4.1 — Telemetri modül kataloğu</strong></p>
+<pre><code class="language-typescript">// backend/src/config/telemetryModules.ts
+
+export type TelemetryModule =
+  | 'TELEMETRY_DERIVED'        // A1 — türetilmiş zeka
+  | 'TELEMETRY_VISION'         // A2 — OCR gösterge okuma
+  | 'TELEMETRY_INGEST'         // A3 — REST/MQTT push
+  | 'TELEMETRY_CONNECTOR'      // A4 — yazılım connector
+  | 'TELEMETRY_OEM'            // A5 — OEM telematik
+  | 'TELEMETRY_MARITIME'       // A6 — Signal K / NMEA
+  | 'TELEMETRY_EDGE_DEVICE'    // B1 — donanım agent
+  | 'TELEMETRY_PREDICTIVE';    // B5 — kestirimci katman
+
+export interface TelemetryModuleDef {
+  code: TelemetryModule;
+  name: string;
+  description: string;
+  /// Bu modülün anlamlı olduğu sektörler; boş = tümü
+  sectors: Sector[] | 'ALL';
+  /// Bağımlı olduğu diğer modüller
+  requires: TelemetryModule[];
+  /// Donanım gerektiriyor mu (UI'da rozet)
+  requiresHardware: boolean;
+  /// Varsayılan olarak açık mı (yeni tenant'ta)
+  defaultEnabled: boolean;
+}
+
+export const TELEMETRY_MODULES: Record&lt;TelemetryModule, TelemetryModuleDef&gt; = {
+  TELEMETRY_DERIVED: {
+    code: 'TELEMETRY_DERIVED',
+    name: 'Türetilmiş Zeka',
+    description: 'Mevcut bakım verinizden MTBF, arıza deseni ve kritiklik analizi. Entegrasyon gerekmez.',
+    sectors: 'ALL',
+    requires: [],
+    requiresHardware: false,
+    defaultEnabled: true,      // ← tek varsayılan açık modül
+  },
+  TELEMETRY_VISION: { /* ... */ requires: [], requiresHardware: false, defaultEnabled: false },
+  TELEMETRY_INGEST: { /* ... */ requires: [], requiresHardware: false, defaultEnabled: false },
+  TELEMETRY_CONNECTOR: { /* ... */ requires: ['TELEMETRY_INGEST'], requiresHardware: false, defaultEnabled: false },
+  TELEMETRY_OEM: { /* ... */ sectors: ['CONSTRUCTION','AGRICULTURE','TRANSPORTATION'], requires: ['TELEMETRY_INGEST'], requiresHardware: false, defaultEnabled: false },
+  TELEMETRY_MARITIME: { /* ... */ sectors: ['MARITIME'], requires: ['TELEMETRY_CONNECTOR'], requiresHardware: false, defaultEnabled: false },
+  TELEMETRY_EDGE_DEVICE: { /* ... */ sectors: 'ALL', requires: ['TELEMETRY_CONNECTOR'], requiresHardware: true, defaultEnabled: false },
+  TELEMETRY_PREDICTIVE: { /* ... */ sectors: 'ALL', requires: ['TELEMETRY_INGEST'], requiresHardware: false, defaultEnabled: false },
+};
+</code></pre>
+<p><strong>F4.2 — Company.features JSON şeması</strong></p>
+<pre><code class="language-json">{
+  &quot;customDomain&quot;: true,
+  &quot;apiAccess&quot;: false,
+  &quot;telemetry&quot;: {
+    &quot;TELEMETRY_DERIVED&quot;: true,
+    &quot;TELEMETRY_VISION&quot;: true,
+    &quot;TELEMETRY_INGEST&quot;: true,
+    &quot;TELEMETRY_CONNECTOR&quot;: false,
+    &quot;TELEMETRY_OEM&quot;: false,
+    &quot;TELEMETRY_MARITIME&quot;: false,
+    &quot;TELEMETRY_EDGE_DEVICE&quot;: false,
+    &quot;TELEMETRY_PREDICTIVE&quot;: false
+  }
+}
+</code></pre>
+<blockquote>
+<p>Mevcut <code>features</code> alanı kullanıldığı için <strong>migration gerekmez</strong>. Eksik anahtar = kapalı (fail-closed).</p>
+</blockquote>
+<p><strong>F4.3 — Backend middleware</strong></p>
+<pre><code class="language-typescript">// backend/src/middleware/checkTelemetryModule.ts
+
+/**
+ * KC-8: Satın alınmamış modülün endpoint'i 403 döner.
+ * Fail-closed: features JSON'unda anahtar yoksa KAPALI kabul edilir.
+ */
+export function checkTelemetryModule(module: TelemetryModule) {
+  return (req: Request, res: Response, next: NextFunction): void =&gt; {
+    const def = TELEMETRY_MODULES[module];
+
+    // 1) Ticari yetki
+    const enabled = req.company?.features?.telemetry?.[module] === true;
+    if (!enabled) {
+      res.status(403).json({
+        error: { code: 'MODULE_NOT_ENABLED',
+                 message: `Telemetry module &quot;${def.name}&quot; is not enabled for this company.` },
+      });
+      return;
+    }
+
+    // 2) Bağımlılık kontrolü
+    for (const dep of def.requires) {
+      if (req.company?.features?.telemetry?.[dep] !== true) {
+        res.status(403).json({
+          error: { code: 'MODULE_DEPENDENCY_MISSING',
+                   message: `Module &quot;${def.name}&quot; requires &quot;${TELEMETRY_MODULES[dep].name}&quot;.` },
+        });
+        return;
+      }
+    }
+
+    // 3) Sektör uygunluğu (tesis bağlamı varsa)
+    if (def.sectors !== 'ALL' &amp;&amp; req.facility &amp;&amp;
+        !def.sectors.includes(req.facility.sector)) {
+      res.status(403).json({
+        error: { code: 'MODULE_SECTOR_MISMATCH',
+                 message: `Module &quot;${def.name}&quot; is not applicable to sector ${req.facility.sector}.` },
+      });
+      return;
+    }
+
+    next();
+  };
+}
+</code></pre>
+<p>Middleware zinciri (mevcut zincire eklenerek):</p>
+<pre><code>rateLimiter → helmet → cors → authenticate → tenantResolver
+→ facilityResolver → checkTelemetryModule → checkFacilityFeature → requireRole
+→ validateInput → handler → auditLog
+</code></pre>
+<p><strong>F4.4 — Frontend hook ve koşullu render</strong></p>
+<pre><code class="language-typescript">// frontend/src/hooks/useTelemetryModules.ts
+
+export function useTelemetryModules() {
+  const { company } = useAuthStore();
+  const { facility } = useFacilityStore();
+
+  const isEnabled = useCallback((m: TelemetryModule): boolean =&gt; {
+    const def = TELEMETRY_MODULES[m];
+    if (company?.features?.telemetry?.[m] !== true) return false;
+    if (def.requires.some(d =&gt; company?.features?.telemetry?.[d] !== true)) return false;
+    if (def.sectors !== 'ALL' &amp;&amp; facility &amp;&amp; !def.sectors.includes(facility.sector)) return false;
+    return true;
+  }, [company, facility]);
+
+  /// Hiçbir telemetri modülü açık değilse tüm telemetri navigasyonu gizlenir
+  const anyEnabled = useMemo(
+    () =&gt; (Object.keys(TELEMETRY_MODULES) as TelemetryModule[]).some(isEnabled),
+    [isEnabled]
+  );
+
+  return { isEnabled, anyEnabled };
+}
+</code></pre>
+<p><strong>UI kuralı — "ignore" davranışının kesin tanımı:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Durum</th>
+<th>Navigasyon</th>
+<th>Sayfa</th>
+<th>Widget</th>
+<th>API</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Modül kapalı</td>
+<td><strong>Görünmez</strong> (disabled değil, hiç yok)</td>
+<td>Route kayıtlı değil → 404</td>
+<td>Render edilmez</td>
+<td>403</td>
+</tr>
+<tr>
+<td>Modül açık, veri yok</td>
+<td>Görünür</td>
+<td>Boş durum (empty state) + kurulum CTA</td>
+<td>"Henüz veri yok"</td>
+<td>200, boş dizi</td>
+</tr>
+<tr>
+<td>Modül açık, sektör uyumsuz</td>
+<td><strong>Görünmez</strong></td>
+<td>404</td>
+<td>Render edilmez</td>
+<td>403</td>
+</tr>
+</tbody>
+</table>
+<blockquote class="callout"><p><strong>Kritik UX kararı:</strong> Kapalı modül <strong>"Yükselt" pazarlama ekranı olarak gösterilmez.</strong> Kullanıcı olmayan bir şeyi aramaz. Satış, ürün içi reklamla değil, ayrı bir "Yetenekler" sayfasından yapılır (yalnızca ADMIN görür).</p>
+</blockquote>
+<p><strong>F4.5 — Platform admin (god-dashboard) tarafı</strong></p>
+<blockquote>
+<p><code>god-dashboard/</code> <strong>ajan-izole</strong> bir ağaç (CLAUDE.md). Bu faz için gereken değişiklik ayrı bir görev olarak Kaan'a devredilir; Layer 0–2 ajanları bu ağaca dokunamaz.</p>
+</blockquote>
+<p>Gerekli: tenant başına telemetri modüllerini açıp kapatan bir arayüz (<code>Company.features.telemetry</code> düzenleme).</p>
+<h4 id="veritaban-degisiklikleri_3">Veritabanı değişiklikleri</h4>
+<p><strong>Yok.</strong> Mevcut <code>Company.features</code> JSON alanı kullanılıyor.</p>
+<h4 id="test-modulleri_3">Test modülleri</h4>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-F4-01</code></td>
+<td>Birim</td>
+<td><code>features</code> JSON'unda anahtar yoksa modül kapalı sayılır (fail-closed)</td>
+<td>Kapalı</td>
+</tr>
+<tr>
+<td><code>T-F4-02</code></td>
+<td>Entegrasyon</td>
+<td>Kapalı modülün her endpoint'i 403 döner</td>
+<td>Tüm endpoint'ler</td>
+</tr>
+<tr>
+<td><code>T-F4-03</code></td>
+<td>Birim</td>
+<td>Bağımlılık zinciri — CONNECTOR açık ama INGEST kapalıysa 403</td>
+<td>403</td>
+</tr>
+<tr>
+<td><code>T-F4-04</code></td>
+<td>Birim</td>
+<td>Sektör uyumsuzluğu — MARITIME modülü MANUFACTURING tesiste 403</td>
+<td>403</td>
+</tr>
+<tr>
+<td><code>T-F4-05</code></td>
+<td>Bileşen (React)</td>
+<td>Kapalı modülün navigasyon öğesi DOM'da yok</td>
+<td><code>queryByText</code> null</td>
+</tr>
+<tr>
+<td><code>T-F4-06</code></td>
+<td>e2e</td>
+<td>Kapalı modülün route'una doğrudan gidince 404</td>
+<td>404 sayfası</td>
+</tr>
+<tr>
+<td><code>T-F4-07</code></td>
+<td>Birim</td>
+<td>Hiçbir modül açık değilse <code>anyEnabled === false</code>, telemetri menüsü yok</td>
+<td>Menü yok</td>
+</tr>
+<tr>
+<td><code>T-F4-08</code></td>
+<td>Entegrasyon</td>
+<td>Modül kapatılınca mevcut <code>TelemetrySource</code> veri toplamayı durdurur</td>
+<td><code>isActive</code> false'a çekilir, ingest 403</td>
+</tr>
+<tr>
+<td><code>T-F4-09</code></td>
+<td>Entegrasyon</td>
+<td>Modül kapatılınca <strong>veri silinmez</strong> (yeniden açılınca geri gelir)</td>
+<td>Satır sayısı sabit</td>
+</tr>
+</tbody>
+</table>
+<h4 id="dogruluk-kontrolu_3">Doğruluk kontrolü</h4>
+<p>Kapalı bir modülden veri akmaya devam ederse hem faturalandırma hem doğruluk raporu bozulur. <code>T-F4-08</code> bunu engeller.</p>
+<h4 id="arastrma-notlar_3">Araştırma notları</h4>
+<blockquote class="research"><p><strong>🔬 R-09 — Company.features JSON'unun mevcut kullanımı</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code> (Explore)<br />
+<strong>Soru:</strong> <code>Company.features</code> alanını okuyan/yazan tüm kodu bul. Şu an hangi anahtarlar kullanılıyor? İç içe obje (<code>telemetry: {...}</code>) desteği var mı yoksa düz anahtar mı bekliyor? Frontend'de nasıl tüketiliyor? Tip güvenliği var mı?<br />
+<strong>Çıktı:</strong> Mevcut anahtar listesi + iç içe obje eklemenin güvenli olup olmadığı.<br />
+<strong>Bloklar:</strong> F4.2</p>
+<p><strong>🔬 R-10 — Route bazlı kod bölme (code splitting) ile modül gizleme</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Vite + React Router'da, kapalı bir modülün JS bundle'ının hiç indirilmemesi nasıl sağlanır? Sadece route'u kaydetmemek yeterli mi, yoksa lazy import ile ayrı chunk'a almak mı gerekir? Bundle analizi ile kapalı modül kodunun sızmadığı nasıl doğrulanır?<br />
+<strong>Çıktı:</strong> Uygulama deseni + doğrulama testi.<br />
+<strong>Bloklar:</strong> F4.4, A8</p>
+</blockquote>
+<h4 id="kabul-kriterleri-dod_3">Kabul kriterleri (DoD)</h4>
+<ul>
+<li class="cb">8 modül tanımlandı, bağımlılık grafiği döngüsüz</li>
+<li class="cb"><code>checkTelemetryModule</code> middleware zincirde doğru sırada</li>
+<li class="cb">T-F4-01…T-F4-09 tamamı yeşil</li>
+<li class="cb">Kapalı modülün JS chunk'ı bundle'da indirilmiyor (R-10)</li>
+<li class="cb">god-dashboard tarafı için görev Kaan'a devredildi</li>
+<li class="cb">A4 gate geçti</li>
+</ul>
+<h4 id="riskler_3">Riskler</h4>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>features</code> JSON'u tip güvensiz — yazım hatası sessizce modülü kapatır</td>
+<td>Zod şeması ile doğrulama + <code>T-F4-01</code></td>
+</tr>
+<tr>
+<td>Kapalı modülün kodu bundle'da sızar</td>
+<td>R-10 + bundle analiz testi</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h3 id="f5-dogruluk-guvence-sistemi-das-995">F5 — Doğruluk Güvence Sistemi (DAS) — %99.5</h3>
+<p><strong>Amaç:</strong> "Makine verilerini %99.5 doğrulukla okuma" iddiasını <strong>ölçülebilir, denetlenebilir, otomatik raporlanan</strong> bir SLO'ya dönüştür.<br />
+<strong>Ön koşul:</strong> F2<br />
+<strong>Donanım:</strong> Yok<br />
+<strong>Süre:</strong> 1 hafta (iskelet) + her fazda artımlı<br />
+<strong>Sorumlu ajan:</strong> A1 (tasarım) + A2 (uygulama) + A5 (<code>neryth-tester</code>, doğrulama)</p>
+<blockquote class="callout"><p><strong>Bu faz planın en önemli parçasıdır.</strong> %99.5 hedefi tanımlanmadan ve ölçülmeden söylenirse pazarlama sloganıdır; tanımlanıp ölçülünce ürün özelliğidir.</p>
+</blockquote>
+<h4 id="f51-995in-kesin-tanm">F5.1 — %99.5'in kesin tanımı</h4>
+<p>Doğruluk <strong>tek bir sayı değildir.</strong> Üç boyutta ayrı ölçülür ve <strong>en kötüsü</strong> bileşik skoru belirler.</p>
+<pre><code>Bileşik Skor = min(Completeness, Correctness, Freshness)
+SLO: Bileşik Skor ≥ 0.995  (nokta başına, günlük)
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Boyut</th>
+<th>Tanım</th>
+<th>Formül</th>
+<th>Hedef</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Completeness</strong> (Bütünlük)</td>
+<td>Beklenen örneklerin kaçı alındı</td>
+<td><code>receivedSamples / expectedSamples</code></td>
+<td>≥ 0.995</td>
+</tr>
+<tr>
+<td><strong>Correctness</strong> (Doğruluk)</td>
+<td>Alınan örneklerin kaçı doğru değeri taşıyor</td>
+<td><code>(receivedSamples − badSamples − failedReferenceChecks) / receivedSamples</code></td>
+<td>≥ 0.995</td>
+</tr>
+<tr>
+<td><strong>Freshness</strong> (Tazelik)</td>
+<td>Örneklerin kaçı zamanında geldi</td>
+<td><code>samplesWithinFreshnessWindow / receivedSamples</code></td>
+<td>≥ 0.995</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>expectedSamples</code> nasıl hesaplanır:</strong></p>
+<pre><code>expectedSamples = 86400 / MeasurementPoint.expectedIntervalSec
+</code></pre>
+<p><code>expectedIntervalSec</code> null ise nokta <strong>INSUFFICIENT</strong> verdict alır — skorlanamaz, SLO'ya dahil edilmez ve UI'da "yapılandırılmamış" olarak işaretlenir.</p>
+<p><strong>Correctness'ın "doğru değer" tanımı:</strong> Bir örnek şu durumlarda <strong>yanlış</strong> sayılır:<br />
+1. <code>quality = BAD</code><br />
+2. Plausibility ihlali (<code>plausibleMin</code>/<code>plausibleMax</code> dışı)<br />
+3. Rate-of-change ihlali (<code>maxRateOfChange</code> aşımı)<br />
+4. Frozen value (N ardışık örnek bit-bazında aynı — sensör donmuş)<br />
+5. Referans kontrolünde manuel okumadan <strong>±%1</strong> dışında sapma<br />
+6. <code>TOTAL_INCREASING</code> noktada açıklanamayan geri gidiş</p>
+<h4 id="f52-bes-katmanl-dogruluk-mimarisi">F5.2 — Beş katmanlı doğruluk mimarisi</h4>
+<pre><code>KATMAN 1  DEVREYE ALMA DOĞRULAMASI     Kurulumda kanıt — teknisyen fiziksel göstergeyi
+          (Commissioning validation)    okur, sistemle karşılaştırır, imzalar.
+                                        → MeasurementPoint.commissionedAt
+
+KATMAN 2  SÜREKLİ MANTIKSALLIK          Her okumada otomatik: aralık, değişim hızı,
+          (Plausibility)                donmuş değer, sayaç geri gidişi
+                                        → quality alanına yazar
+
+KATMAN 3  KALİTE BAYRAK YAYILIMI        BAD/UNCERTAIN veri sessizce iyi gibi
+          (Quality propagation)         gösterilmez; dashboard, alarm, rollup ve
+                                        kestirimci katman bayrağa saygı duyar
+
+KATMAN 4  MUTABAKAT (Reconciliation)    Periyodik manuel spot okuma vs telemetri
+                                        karşılaştırması. Sapma → drift alarmı
+                                        → TelemetryQualityReport.referenceChecks
+
+KATMAN 5  SKORLU RAPORLAMA              Günlük TelemetryQualityReport, nokta bazında.
+                                        SLO altına düşerse otomatik iş emri.
+</code></pre>
+<h4 id="f53-katman-1-devreye-alma-dogrulamas">F5.3 — Katman 1: Devreye alma doğrulaması</h4>
+<p>Bir ölçüm noktası <strong>doğrulanmadan</strong> üretime alınamaz. Akış:</p>
+<pre><code>1. Nokta oluşturuldu (manuel veya AI önerisiyle)
+2. Sistem canlı ham + dönüştürülmüş değeri yan yana gösterir
+3. Teknisyene sorulur: &quot;Fiziksel göstergede ne yazıyor?&quot;
+4. Teknisyen değeri girer
+5. Sistem karşılaştırır:
+   |telemetri − manuel| / manuel ≤ %1  →  GEÇTİ
+   aksi                                →  KALDI, öneri: &quot;wordOrder veya scaling yanlış olabilir&quot;
+6. En az 3 farklı çalışma noktasında tekrarlanır (düşük/orta/yüksek)
+7. Üçü de geçerse commissionedAt yazılır → nokta AKTİF
+</code></pre>
+<blockquote class="callout"><p><strong>Bu adım atlanamaz.</strong> <code>commissionedAt = null</code> olan nokta:<br />
+- Dashboard'da "doğrulanmamış" rozetiyle gösterilir<br />
+- Alarm üretmez<br />
+- Kestirimci katmana veri vermez<br />
+- SLO hesabına dahil edilmez</p>
+</blockquote>
+<p><strong>Neden 3 nokta:</strong> Tek noktada doğrulama, ölçek hatasını (<code>factor</code>) yakalayamaz — offset hatası ile ölçek hatası tek ölçümde ayırt edilemez. Üç nokta lineer dönüşümü tam belirler.</p>
+<h4 id="f54-katman-2-surekli-mantksallk-kontrolleri">F5.4 — Katman 2: Sürekli mantıksallık kontrolleri</h4>
+<p>Her okumada, <code>canonicalize()</code> içinde, <strong>depolamadan önce</strong>:</p>
+<pre><code class="language-typescript">export function assessQuality(
+  value: number,
+  point: MeasurementPoint,
+  prev: PreviousSample | null,
+  timestamps: { source: Date; gateway: Date; server: Date }
+): { quality: ReadingQuality; subStatus: string | null } {
+
+  // 1) Aralık kontrolü
+  if (point.plausibleMin != null &amp;&amp; value &lt; point.plausibleMin) return bad('OutOfRange');
+  if (point.plausibleMax != null &amp;&amp; value &gt; point.plausibleMax) return bad('OutOfRange');
+
+  // 2) Değişim hızı
+  if (prev &amp;&amp; point.maxRateOfChange != null) {
+    const dt = (timestamps.source.getTime() - prev.timestamp.getTime()) / 1000;
+    if (dt &gt; 0 &amp;&amp; Math.abs(value - prev.value) / dt &gt; point.maxRateOfChange)
+      return uncertain('RateOfChangeExceeded');
+  }
+
+  // 3) Donmuş değer — N ardışık bit-özdeş örnek
+  if (prev &amp;&amp; prev.identicalStreak &gt;= FROZEN_THRESHOLD &amp;&amp; value === prev.value)
+    return uncertain('Frozen');
+
+  // 4) Sayaç geri gidişi (TOTAL_INCREASING)
+  if (point.valueKind === 'TOTAL_INCREASING' &amp;&amp; prev &amp;&amp; value &lt; prev.value) {
+    // Taşma mı gerçek geri gidiş mi?
+    if (!isPlausibleCounterWrap(prev.value, value, point))
+      return uncertain('CounterRegression');
+  }
+
+  // 5) Saat kayması
+  const skewMs = Math.abs(+timestamps.gateway - +timestamps.source);
+  if (skewMs &gt; CLOCK_SKEW_LIMIT_MS) return uncertain('ClockSkew');
+
+  return { quality: 'GOOD', subStatus: null };
+}
+</code></pre>
+<blockquote>
+<p><strong>Kural: veri asla atılmaz.</strong> Şüpheli veri <code>UNCERTAIN</code>/<code>BAD</code> bayrağıyla <strong>saklanır</strong>. Silmek, sorunu gizlemektir; bayraklamak, sorunu ölçülebilir kılar.</p>
+</blockquote>
+<h4 id="f55-katman-3-kalite-bayrag-yaylm">F5.5 — Katman 3: Kalite bayrağı yayılımı</h4>
+<table>
+<thead>
+<tr>
+<th>Tüketici</th>
+<th><code>GOOD</code></th>
+<th><code>UNCERTAIN</code></th>
+<th><code>BAD</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dashboard grafiği</td>
+<td>Normal çizgi</td>
+<td>Kesikli çizgi + uyarı ikonu</td>
+<td>Boşluk (çizilmez)</td>
+</tr>
+<tr>
+<td>Rollup ortalaması</td>
+<td>Dahil</td>
+<td>Dahil, <code>uncertainCount</code> artar</td>
+<td><strong>Hariç</strong>, <code>badCount</code> artar</td>
+</tr>
+<tr>
+<td>Alarm değerlendirmesi</td>
+<td>Değerlendirilir</td>
+<td>Değerlendirilir ama alarm <code>SUPPRESSED</code> olur</td>
+<td>Değerlendirilmez</td>
+</tr>
+<tr>
+<td>Çalışma saati güncellemesi</td>
+<td>Yazılır</td>
+<td>Yazılmaz</td>
+<td>Yazılmaz</td>
+</tr>
+<tr>
+<td>Kestirimci katman (B5)</td>
+<td>Eğitim + çıkarım</td>
+<td>Yalnızca çıkarım, eğitime girmez</td>
+<td>Hariç</td>
+</tr>
+<tr>
+<td>Kalite raporu</td>
+<td><code>goodSamples</code></td>
+<td><code>uncertainSamples</code></td>
+<td><code>badSamples</code></td>
+</tr>
+</tbody>
+</table>
+<h4 id="f56-katman-4-mutabakat-drift-tespiti">F5.6 — Katman 4: Mutabakat (drift tespiti)</h4>
+<p>Teknisyen zaten sahada dolaşıyor. Bu turu bir doğrulama fırsatına çevir:</p>
+<ul>
+<li>Sistem periyodik olarak (varsayılan 30 gün) bir "spot okuma görevi" oluşturur</li>
+<li>Teknisyene mobilde: <em>"Pompa-3 soğutma suyu sıcaklığını göstergeden okuyup girin"</em></li>
+<li>Sistem o andaki telemetri değeriyle karşılaştırır</li>
+<li>Sapma &gt; %1 → <code>TelemetryQualityReport.referenceFailures</code> artar</li>
+<li>Sapma &gt; %5 → nokta otomatik <code>commissionedAt = null</code> yapılır ve yeniden doğrulama istenir</li>
+</ul>
+<p>Bu, <strong>kalibrasyon kaymasını</strong> (sensör yaşlanması, gevşemiş kelepçe, değişen proses) yakalayan tek mekanizmadır.</p>
+<h4 id="f57-katman-5-skorlu-raporlama-ve-otomatik-mudahale">F5.7 — Katman 5: Skorlu raporlama ve otomatik müdahale</h4>
+<p>Günlük BullMQ job (<code>telemetry-quality-report</code>):</p>
+<pre><code>Her aktif MeasurementPoint için:
+  1. Dünkü okumaları oku
+  2. expectedSamples hesapla
+  3. Üç boyutu hesapla
+  4. compositeScore = min(...)
+  5. verdict ata:
+       ≥ 0.995            → PASS
+       0.95 – 0.995       → DEGRADED
+       &lt; 0.95             → FAIL
+       expectedIntervalSec null veya örnek &lt; 10 → INSUFFICIENT
+  6. TelemetryQualityReport satırı yaz
+  7. Müdahale:
+       DEGRADED  → dashboard uyarısı + günlük özet e-postasına ekle
+       FAIL      → otomatik İŞ EMRİ (&quot;Telemetri noktası doğrulaması gerekiyor&quot;)
+                   + nokta alarm üretmeyi durdurur
+       3 gün üst üste FAIL → kaynak (source) otomatik DISABLED
+</code></pre>
+<p><strong>Tesis seviyesi SLO göstergesi:</strong></p>
+<pre><code>Tesis Doğruluk Skoru = (PASS verdict alan nokta) / (INSUFFICIENT olmayan toplam nokta)
+</code></pre>
+<p>Bu sayı A8 dashboard'unun en üstünde gösterilir. Müşteriye verilen taahhüt budur.</p>
+<h4 id="f58-dogrulugu-bozan-bilinen-10-neden-ve-kars-onlem">F5.8 — Doğruluğu bozan bilinen 10 neden ve karşı önlem</h4>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Neden</th>
+<th>Katman</th>
+<th>Karşı önlem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Modbus float32 kelime sırası yanlış (ABCD/BADC/CDAB/DCBA)</td>
+<td>1</td>
+<td>Devreye alma doğrulaması 4 sırayı da dener, eşleşeni önerir</td>
+</tr>
+<tr>
+<td>2</td>
+<td>int16 signed/unsigned karışıklığı</td>
+<td>1</td>
+<td>Negatif değer bekleniyorsa test sinyaliyle doğrulanır</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Ölçek/offset hatası</td>
+<td>1</td>
+<td>3 noktalı doğrulama lineer dönüşümü tam belirler</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Birim uyumsuzluğu (kPa vs bar)</td>
+<td>1+2</td>
+<td>UCUM zorunlu; plausibleMin/Max birim hatasını yakalar</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Bayat değer taze sanılıyor</td>
+<td>2</td>
+<td>Frozen detection + freshness boyutu</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Saat kayması</td>
+<td>2</td>
+<td>Üç zaman damgası + ClockSkew bayrağı + NTP zorunluluğu</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Örnek kaybı (ağ)</td>
+<td>5</td>
+<td>Completeness boyutu + store-and-forward</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Çift yazım</td>
+<td>2</td>
+<td><code>ingestId</code> tekilliği</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Sayaç taşması yanlış yorumlanıyor</td>
+<td>2</td>
+<td><code>isPlausibleCounterWrap</code> + CounterRegression bayrağı</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Kalibrasyon kayması</td>
+<td>4</td>
+<td>Periyodik mutabakat görevi</td>
+</tr>
+</tbody>
+</table>
+<h4 id="veritaban-degisiklikleri_4">Veritabanı değişiklikleri</h4>
+<p>Yok — F2'de tanımlanan <code>TelemetryQualityReport</code> ve <code>MeasurementPoint</code> alanları kullanılır.</p>
+<h4 id="test-modulleri_4">Test modülleri</h4>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-F5-01</code></td>
+<td>Birim</td>
+<td><code>assessQuality</code> — 10 bozulma senaryosunun her biri doğru bayrağı üretir</td>
+<td>10/10</td>
+</tr>
+<tr>
+<td><code>T-F5-02</code></td>
+<td>Birim</td>
+<td>Bileşik skor = min(üç boyut)</td>
+<td>Formül doğru</td>
+</tr>
+<tr>
+<td><code>T-F5-03</code></td>
+<td>Birim</td>
+<td><code>expectedIntervalSec</code> null → INSUFFICIENT</td>
+<td>Verdict doğru</td>
+</tr>
+<tr>
+<td><code>T-F5-04</code></td>
+<td>Birim</td>
+<td>Sayaç taşması vs gerçek geri gidiş ayrımı</td>
+<td>Her iki senaryo doğru</td>
+</tr>
+<tr>
+<td><code>T-F5-05</code></td>
+<td>Entegrasyon</td>
+<td>3 noktalı devreye alma — yanlış wordOrder reddedilir</td>
+<td>Kalır + doğru öneri</td>
+</tr>
+<tr>
+<td><code>T-F5-06</code></td>
+<td>Entegrasyon</td>
+<td><code>commissionedAt = null</code> nokta alarm üretmiyor</td>
+<td>0 alarm</td>
+</tr>
+<tr>
+<td><code>T-F5-07</code></td>
+<td>Entegrasyon</td>
+<td><code>BAD</code> okuma rollup ortalamasına dahil edilmiyor</td>
+<td>Ortalama etkilenmiyor</td>
+</tr>
+<tr>
+<td><code>T-F5-08</code></td>
+<td>Entegrasyon</td>
+<td>Günlük rapor job'ı doğru verdict atıyor</td>
+<td>4 verdict senaryosu</td>
+</tr>
+<tr>
+<td><code>T-F5-09</code></td>
+<td>Entegrasyon</td>
+<td>FAIL verdict otomatik iş emri açıyor</td>
+<td>WO oluştu</td>
+</tr>
+<tr>
+<td><code>T-F5-10</code></td>
+<td>Entegrasyon</td>
+<td>3 gün üst üste FAIL → kaynak DISABLED</td>
+<td>Durum değişti</td>
+</tr>
+<tr>
+<td><code>T-F5-11</code></td>
+<td>Simülasyon</td>
+<td><strong>Sentetik veri seti</strong> — bilinen doğru değerlere karşı 100k örnek</td>
+<td>Ölçülen doğruluk ≥ %99.5</td>
+</tr>
+<tr>
+<td><code>T-F5-12</code></td>
+<td>Simülasyon</td>
+<td>Kasıtlı %2 hata enjekte edilmiş veri seti</td>
+<td>Sistem FAIL raporluyor (yanlış PASS vermiyor)</td>
+</tr>
+<tr>
+<td><code>T-F5-13</code></td>
+<td>e2e</td>
+<td>Devreye alma sihirbazı baştan sona</td>
+<td>Nokta AKTİF</td>
+</tr>
+<tr>
+<td><code>T-F5-14</code></td>
+<td>Yük</td>
+<td>1M okuma/gün altında kalite hesabı zamanında bitiyor</td>
+<td>&lt; 10 dk</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong><code>T-F5-11</code> ve <code>T-F5-12</code> planın en kritik testleridir.</strong> Bunlar %99.5 iddiasının kanıtıdır. Bir "altın veri seti" (golden dataset) üretilir: bilinen gerçek değerlere sahip sentetik Modbus/OPC UA yanıtları + bilinerek bozulmuş varyantları. Sistem doğru olanı PASS, bozuk olanı FAIL raporlamalıdır.</p>
+</blockquote>
+<h4 id="arastrma-notlar_4">Araştırma notları</h4>
+<blockquote class="research"><p><strong>🔬 R-11 — Sektörde telemetri doğruluk SLO'ları nasıl tanımlanıyor?</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Endüstriyel historian ve IIoT platformları (PI System/AVEVA, Ignition, MachineMetrics, Augury) veri doğruluğunu nasıl tanımlıyor ve raporluyor? "Data quality score" için standart bir formül var mı? ISO/IEC 25012 (veri kalitesi modeli) veya ISA-95 içinde tanım var mı? Completeness/Correctness/Freshness ayrımı sektörde kabul görüyor mu?<br />
+<strong>Çıktı:</strong> Sektör standardı formüller + Neryth'in tanımının savunulabilirliği.<br />
+<strong>Bloklar:</strong> F5.1 — tanımın dışarıya karşı savunulabilir olması için</p>
+<p><strong>🔬 R-12 — Modbus kelime sırası otomatik tespiti mümkün mü?</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Bir Modbus float32 register çiftinden, 4 olası kelime sırasını deneyip hangisinin "makul" değer ürettiğini otomatik seçen bir heuristic uygulanabilir mi? Mevcut açık kaynak araçlarda (Node-RED, Telegraf, modbus-serial) böyle bir özellik var mı? Yanlış tahmin riski nedir?<br />
+<strong>Çıktı:</strong> Uygulanabilir algoritma + risk değerlendirmesi + insan onayı gerekli mi.<br />
+<strong>Bloklar:</strong> F5.3, A4, A7</p>
+<p><strong>🔬 R-13 — Frozen value tespiti için doğru eşik</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Kaç ardışık özdeş örnek "sensör donmuş" demektir? Bu, ölçüm sınıfına göre değişir (bir tank seviyesi saatlerce sabit kalabilir; bir titreşim sensörü kalamaz). Sınıf bazlı eşik tablosu için sektör pratiği nedir?<br />
+<strong>Çıktı:</strong> <code>MeasurementClass</code> başına önerilen <code>FROZEN_THRESHOLD</code> tablosu.<br />
+<strong>Bloklar:</strong> F5.4</p>
+<p><strong>🔬 R-14 — Altın veri seti (golden dataset) nasıl üretilir</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> <code>T-F5-11</code> için gerçekçi sentetik endüstriyel telemetri verisi üreten açık kaynak araç veya veri seti var mı? (NASA C-MAPSS, CWRU bearing dataset, MIMII gibi.) Modbus/OPC UA yanıtlarını simüle eden test sunucuları (ModbusPal, open62541 test server, <code>node-opcua</code> sample server) hangileri?<br />
+<strong>Çıktı:</strong> Kullanılabilecek araç/veri seti listesi + test harness tasarımı.<br />
+<strong>Bloklar:</strong> T-F5-11, T-F5-12</p>
+</blockquote>
+<h4 id="kabul-kriterleri-dod_4">Kabul kriterleri (DoD)</h4>
+<ul>
+<li class="cb">%99.5 tanımı üç boyutlu formülle yazılı ve A0 onaylı</li>
+<li class="cb"><code>assessQuality</code> 10 bozulma senaryosunu doğru bayraklıyor</li>
+<li class="cb">3 noktalı devreye alma sihirbazı çalışıyor</li>
+<li class="cb">Günlük kalite raporu job'ı üretimde çalışıyor</li>
+<li class="cb"><code>T-F5-11</code> altın veri setinde ≥%99.5 ölçüldü</li>
+<li class="cb"><code>T-F5-12</code> bozuk veri setinde FAIL raporlandı (yanlış pozitif yok)</li>
+<li class="cb">A5 (<code>neryth-tester</code>) doğrulama raporu yayımlandı</li>
+</ul>
+<h4 id="riskler_4">Riskler</h4>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Olasılık</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>%99.5 gerçekçi olmayan bir hedef çıkar</td>
+<td>Orta</td>
+<td><code>T-F5-11</code> erken çalıştırılır; hedef gerçekçi değilse <strong>hedef değil, mimari</strong> düzeltilir; son çare olarak SLO ölçüm sınıfı bazında farklılaştırılır (belge güncellenir)</td>
+</tr>
+<tr>
+<td>Devreye alma sihirbazı teknisyene ağır gelir</td>
+<td>Orta</td>
+<td>3 nokta yerine 2 nokta + otomatik wordOrder denemesi (R-12); mobil UX A6'ya devredilir</td>
+</tr>
+<tr>
+<td>Mutabakat görevleri alarm yorgunluğu yaratır</td>
+<td>Düşük</td>
+<td>30 günde bir, mevcut bakım turuna gömülü</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1 id="track-a-donanimsiz-oncelik">TRACK A — DONANIMSIZ (ÖNCELİK)</h1>
+<blockquote class="callout"><p><strong>Track A kuralı:</strong> Bu track'teki hiçbir faz, müşterinin yeni donanım satın almasını gerektirmez. Bir faz tasarımı sırasında "burada bir sensör lazım" noktasına gelinirse, o parça <strong>Track B'ye taşınır</strong> — Track A'da donanım varsayımı yapılmaz.</p>
+</blockquote>
+<hr />
+<h2 id="a1-turetilmis-zeka-sfr-entegrasyon">A1 — Türetilmiş Zeka (Sıfır Entegrasyon)</h2>
+<p><strong>Amaç:</strong> Neryth'in <strong>zaten sahip olduğu</strong> verilerden (iş emri, bakım kaydı, arıza geçmişi, stok hareketi) güvenilirlik zekâsı üret. Hiçbir entegrasyon, hiçbir sensör, hiçbir kurulum yok.<br />
+<strong>Ön koşul:</strong> F1–F5<br />
+<strong>Donanım:</strong> Yok<br />
+<strong>Süre:</strong> 2 hafta<br />
+<strong>Sorumlu ajan:</strong> A2 (<code>neryth-fixer</code>) + A1 (metrik tanımları) → gate A4</p>
+<blockquote>
+<p><strong>Neden bu faz ilk:</strong> Her müşteride, kurulum günü, sıfır sürtünmeyle çalışır. Satış demosunda "sisteminizi bağlayalım" demeden değer gösterir. Ayrıca telemetri dashboard'unun (A8) boş durumda bile dolu görünmesini sağlar.</p>
+</blockquote>
+<h3 id="admlar_4">Adımlar</h3>
+<p><strong>A1.1 — Güvenilirlik metrik motoru</strong></p>
+<p>Hesaplanacak metrikler ve formülleri:</p>
+<table>
+<thead>
+<tr>
+<th>Metrik</th>
+<th>Formül</th>
+<th>Kaynak tablolar</th>
+<th>Yenileme</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>MTBF</strong> (Arızalar arası ortalama süre)</td>
+<td><code>Σ(çalışma süresi) / arıza sayısı</code></td>
+<td><code>WorkOrder</code> (type=CORRECTIVE), <code>Part</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>MTTR</strong> (Ortalama onarım süresi)</td>
+<td><code>Σ(kapanma − başlama) / arıza sayısı</code></td>
+<td><code>WorkOrder</code>, <code>TimeEntry</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>Arıza yoğunluğu</strong></td>
+<td>Son 90 gün arıza sayısı / parça</td>
+<td><code>WorkOrder</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>PM uyum oranı</strong></td>
+<td><code>zamanında tamamlanan PM / planlanan PM</code></td>
+<td><code>WorkOrder</code> (type=PREVENTIVE)</td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>Geciken PM oranı</strong></td>
+<td><code>nextMaintenanceDate &lt; now olan parça / toplam</code></td>
+<td><code>Part</code></td>
+<td>Saatlik</td>
+</tr>
+<tr>
+<td><strong>Bad actor skoru</strong></td>
+<td><code>arıza sayısı × ort. onarım maliyeti × kritiklik ağırlığı</code></td>
+<td><code>WorkOrder</code>, <code>WorkOrderMaterialLine</code>, <code>Part.criticality</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>Tekrarlayan arıza</strong></td>
+<td>Aynı parçada 90 günde ≥3 aynı tip WO</td>
+<td><code>WorkOrder</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>İş emri yaşlanması</strong></td>
+<td>Açık WO'ların yaş dağılımı (p50, p90)</td>
+<td><code>WorkOrder</code></td>
+<td>Saatlik</td>
+</tr>
+<tr>
+<td><strong>SLA ihlal oranı</strong></td>
+<td><code>ihlal edilen / toplam SLA'lı WO</code></td>
+<td><code>WorkOrderSLA</code></td>
+<td>Saatlik</td>
+</tr>
+<tr>
+<td><strong>Yedek parça tüketim hızı</strong></td>
+<td>Son 90 gün çıkış / gün</td>
+<td><code>StockMovement</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>Stok tükenme tahmini</strong></td>
+<td><code>mevcut stok / tüketim hızı</code></td>
+<td><code>InventoryItem</code>, <code>StockMovement</code></td>
+<td>Günlük</td>
+</tr>
+<tr>
+<td><strong>Çalışma saati sapması</strong></td>
+<td>Manuel okuma aralıklarındaki tutarsızlık</td>
+<td><code>RunningHoursLog</code></td>
+<td>Günlük</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A1.2 — Pareto / Bad Actor analizi</strong></p>
+<pre><code>Duruş süresinin %80'ini üreten parçaları bul (Pareto ilkesi).
+Çıktı: sıralı liste + kümülatif yüzde eğrisi.
+Aksiyon önerisi: &quot;Bu 6 parça toplam duruşun %78'ini üretiyor — kök neden analizi önerilir.&quot;
+</code></pre>
+<p><strong>A1.3 — Tekrarlayan arıza deseni tespiti</strong></p>
+<pre><code>Aynı Part + aynı MaintenanceType kombinasyonu son 90 günde ≥3 kez
+→ &quot;Tekrarlayan arıza&quot; bayrağı
+→ Öneri: &quot;Bu bir semptom tedavisi olabilir. Kök neden analizi (RCA) iş emri açılsın mı?&quot;
+</code></pre>
+<p><strong>A1.4 — ISO 14224 arıza modu sözlüğü (opsiyonel zenginleştirme)</strong></p>
+<p>Mevcut <code>MaintenanceType</code> kayıtlarını ISO 14224 arıza modlarıyla eşleyen bir referans tablosu (kod içi sabit, veritabanı değil). Bu, ileride sektörler arası karşılaştırma sağlar.</p>
+<p><strong>A1.5 — Depolama stratejisi</strong></p>
+<p>Metrikler <strong>hesaplanıp saklanır</strong>, her istekte yeniden hesaplanmaz:</p>
+<pre><code>TelemetrySource(kind = DERIVED, protocol = INTERNAL_DERIVED) — tesis başına 1 kayıt, otomatik oluşur
+  └── MeasurementPoint(measurementClass = OTHER, canonicalName = &quot;reliability.mtbf.&lt;partId&gt;&quot;)
+        └── TelemetryReadingRollup(bucketSize = &quot;1d&quot;)
+</code></pre>
+<blockquote>
+<p><strong>Zarif çözüm:</strong> Türetilmiş metrikler de aynı <code>MeasurementPoint</code>/<code>Rollup</code> yapısını kullanır. Böylece A8 dashboard'u tek bir veri modeliyle hem türetilmiş hem gerçek telemetriyi gösterir — ikinci bir görselleştirme yolu yazılmaz.</p>
+</blockquote>
+<p><strong>A1.6 — BullMQ job zamanlaması</strong></p>
+<pre><code class="language-typescript">// backend/src/jobs/telemetry/derivedMetrics.job.ts
+// Günlük: 03:00 UTC (düşük yük saati)
+// Saatlik: her saat :05
+// Tesis bazında paralel, kiracı bazında sıralı (DB yükü kontrolü)
+</code></pre>
+<h3 id="veritaban-degisiklikleri_5">Veritabanı değişiklikleri</h3>
+<p>Yok — F2'de tanımlanan tablolar kullanılır. Yalnızca seed: her tesis için bir <code>TelemetrySource(kind=DERIVED)</code> kaydı oluşturan idempotent migration script'i.</p>
+<h3 id="test-modulleri_5">Test modülleri</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-A1-01</code></td>
+<td>Birim</td>
+<td>MTBF formülü — bilinen veri setinde elle hesaplanan değerle eşleşir</td>
+<td>Tam eşleşme</td>
+</tr>
+<tr>
+<td><code>T-A1-02</code></td>
+<td>Birim</td>
+<td>MTTR — açık WO'lar hesaba dahil edilmiyor</td>
+<td>Yalnızca kapalı WO</td>
+</tr>
+<tr>
+<td><code>T-A1-03</code></td>
+<td>Birim</td>
+<td>Pareto — %80 eşiği doğru kesiliyor</td>
+<td>Kümülatif doğru</td>
+</tr>
+<tr>
+<td><code>T-A1-04</code></td>
+<td>Birim</td>
+<td>Tekrarlayan arıza — 90 gün penceresi kayan pencere olarak doğru</td>
+<td>Sınır durumları</td>
+</tr>
+<tr>
+<td><code>T-A1-05</code></td>
+<td>Birim</td>
+<td>Sıfıra bölme — arıza sayısı 0 olan parça MTBF = null (Infinity değil)</td>
+<td>null</td>
+</tr>
+<tr>
+<td><code>T-A1-06</code></td>
+<td>Entegrasyon</td>
+<td>Job tüm tesisler için çalışıyor, kiracı izolasyonu bozulmuyor</td>
+<td>0 çapraz</td>
+</tr>
+<tr>
+<td><code>T-A1-07</code></td>
+<td>Entegrasyon</td>
+<td>Yeni tesis oluşunca DERIVED source otomatik oluşuyor</td>
+<td>1 kayıt</td>
+</tr>
+<tr>
+<td><code>T-A1-08</code></td>
+<td>Performans</td>
+<td>500 parça × 10 metrik hesabı</td>
+<td>&lt; 30 sn</td>
+</tr>
+<tr>
+<td><code>T-A1-09</code></td>
+<td>Entegrasyon</td>
+<td>Modül kapalıysa job çalışmıyor</td>
+<td>0 satır</td>
+</tr>
+<tr>
+<td><code>T-A1-10</code></td>
+<td>e2e</td>
+<td>Dashboard'da MTBF ve bad actor listesi görünüyor</td>
+<td>Görsel doğrulama</td>
+</tr>
+</tbody>
+</table>
+<h3 id="dogruluk-kontrolu_4">Doğruluk kontrolü</h3>
+<p>Türetilmiş metrikler için doğruluk = <strong>formül doğruluğu</strong>, sensör doğruluğu değil. <code>T-A1-01…05</code> elle hesaplanmış referans veri setiyle karşılaştırır. Bu noktalar DAS'ta <code>expectedIntervalSec = 86400</code> ile takip edilir (günde 1 örnek beklenir).</p>
+<h3 id="arastrma-notlar_5">Araştırma notları</h3>
+<blockquote class="research"><p><strong>🔬 R-15 — MTBF hesabında "çalışma süresi" nasıl tanımlanmalı?</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> CMMS'te sensör verisi yokken MTBF nasıl hesaplanır? Takvim süresi mi, tahmini çalışma süresi mi, <code>RunningHoursLog</code> verisi mi? ISO 14224 ve SMRP (Society for Maintenance &amp; Reliability Professionals) standart tanımları neler? Rakipler (Fiix, Limble, Maximo) hangi tanımı kullanıyor?<br />
+<strong>Çıktı:</strong> Savunulabilir formül + varsayımların açık listesi (UI'da gösterilecek).<br />
+<strong>Bloklar:</strong> A1.1 — yanlış formül tüm güvenilirlik modülünü değersizleştirir</p>
+<p><strong>🔬 R-16 — Bad actor skorlama ağırlıkları</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Arıza sıklığı × maliyet × kritiklik formülünde ağırlıklar nasıl belirlenmeli? Sektörde standart bir "criticality-weighted failure score" var mı? RCM (Reliability Centered Maintenance) literatüründe karşılığı?<br />
+<strong>Çıktı:</strong> Ağırlık önerisi + kullanıcının ayarlayabileceği parametreler.</p>
+</blockquote>
+<h3 id="kabul-kriterleri-dod_5">Kabul kriterleri (DoD)</h3>
+<ul>
+<li class="cb">12 metrik hesaplanıyor ve saklanıyor</li>
+<li class="cb"><code>T-A1-01…10</code> tamamı yeşil</li>
+<li class="cb">R-15 sonucu uygulandı; varsayımlar UI'da "Bu nasıl hesaplanıyor?" bağlantısıyla açıklanıyor</li>
+<li class="cb">Boş veri (yeni tenant) durumunda job hata vermiyor</li>
+<li class="cb">A4 gate geçti</li>
+</ul>
+<h3 id="riskler_5">Riskler</h3>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Az veriyle anlamsız metrik (yeni müşteri)</td>
+<td>Minimum örnek eşiği: &lt;5 arıza varsa "yeterli veri yok" gösterilir, sayı gösterilmez</td>
+</tr>
+<tr>
+<td>Yanlış MTBF tanımı güveni zedeler</td>
+<td>R-15 + UI'da formül şeffaflığı</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a2-goruntuocr-ile-gosterge-okuma">A2 — Görüntü/OCR ile Gösterge Okuma</h2>
+<p><strong>Amaç:</strong> Teknisyenin telefonuyla çektiği gösterge fotoğrafından değeri otomatik oku. Manuel giriş hatasını ve süresini ortadan kaldır.<br />
+<strong>Ön koşul:</strong> F1–F5, A1<br />
+<strong>Donanım:</strong> Yok (teknisyenin mevcut telefonu)<br />
+<strong>Süre:</strong> 2 hafta<br />
+<strong>Sorumlu ajan:</strong> A7 (<code>neryth-ai</code>) + A6 (<code>neryth-ux</code>) → gate A4 + A3</p>
+<blockquote class="callout"><p><strong>Bu, Neryth'in asıl problemini doğrudan vuran fazdır.</strong> Müşteri Excel'den kurtulmak için geldi; bu faz manuel girişi tamamen kaldırmasa da hatasını ve süresini büyük ölçüde azaltır.</p>
+</blockquote>
+<h3 id="admlar_5">Adımlar</h3>
+<p><strong>A2.1 — Desteklenen gösterge tipleri</strong></p>
+<table>
+<thead>
+<tr>
+<th>Tip</th>
+<th>Örnek</th>
+<th>Zorluk</th>
+<th>Faz</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dijital LCD/LED ekran</td>
+<td>Jeneratör paneli, enerji sayacı</td>
+<td>Düşük</td>
+<td>A2 v1</td>
+</tr>
+<tr>
+<td>Mekanik sayaç (odometre tarzı)</td>
+<td>Çalışma saati sayacı</td>
+<td>Düşük-Orta</td>
+<td>A2 v1</td>
+</tr>
+<tr>
+<td>Analog kadran (tek ibre)</td>
+<td>Manometre, termometre</td>
+<td>Orta</td>
+<td>A2 v1</td>
+</tr>
+<tr>
+<td>Analog kadran (çift ibre)</td>
+<td>Bazı basınç göstergeleri</td>
+<td>Yüksek</td>
+<td>A2 v2 (ertelenebilir)</td>
+</tr>
+<tr>
+<td>Seviye camı</td>
+<td>Yağ/su seviye göstergesi</td>
+<td>Yüksek</td>
+<td>A2 v2</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A2.2 — Okuma akışı</strong></p>
+<pre><code>1. Teknisyen mobilde: Parça → &quot;Okuma ekle&quot; → Kamera
+2. Fotoğraf çekilir (mevcut Photo altyapısı kullanılır)
+3. Backend: OpenAI vision → yapılandırılmış çıktı
+   { value: 78.4, unit: &quot;Cel&quot;, confidence: 0.93, gaugeType: &quot;ANALOG_DIAL&quot;,
+     boundingBox: {...}, warnings: [&quot;glare_detected&quot;] }
+4. UI: okunan değeri BÜYÜK gösterir + fotoğrafın üzerinde işaretler
+5. Teknisyen ONAYLAR veya DÜZELTİR   ← KC-5 deseninin aynısı: otomatik kabul YOK
+6. Onaylanan değer TelemetryReading olarak yazılır (kind=VISION_OCR)
+   + geriye uyum için SensorReading (source=TELEMETRY) da yazılır
+</code></pre>
+<p><strong>A2.3 — Doğruluk mekanizmaları</strong></p>
+<table>
+<thead>
+<tr>
+<th>Mekanizma</th>
+<th>Nasıl</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Güven eşiği</strong></td>
+<td><code>confidence &lt; 0.85</code> → değer önerilmez, manuel giriş istenir</td>
+</tr>
+<tr>
+<td><strong>Aralık kontrolü</strong></td>
+<td>Okunan değer <code>plausibleMin/Max</code> dışındaysa uyarı + onay zorunlu</td>
+</tr>
+<tr>
+<td><strong>Önceki okumayla karşılaştırma</strong></td>
+<td>Ani sıçrama varsa "Emin misiniz? Önceki okuma 76.2 idi"</td>
+</tr>
+<tr>
+<td><strong>Sayaç monotonluğu</strong></td>
+<td><code>TOTAL_INCREASING</code> noktada azalma → uyarı</td>
+</tr>
+<tr>
+<td><strong>Fotoğraf saklanır</strong></td>
+<td>Denetim izi — değer sorgulanırsa fotoğrafa dönülür</td>
+</tr>
+<tr>
+<td><strong>Düzeltme geri beslemesi</strong></td>
+<td>Teknisyen düzeltirse, düzeltme kaydedilir → model prompt'u iyileştirme verisi</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A2.4 — Maliyet kontrolü</strong></p>
+<ul>
+<li>Fotoğraf çözünürlüğü istemcide düşürülür (gösterge bölgesi kırpılır)</li>
+<li>Mevcut <code>AiCostLog</code> ve <code>AiUsageQuota</code> tabloları kullanılır — yeni tablo yok</li>
+<li>Kiracı bazında aylık OCR kotası; aşılırsa manuel girişe düşer (özellik kapanmaz, sadece OCR devre dışı)</li>
+</ul>
+<p><strong>A2.5 — Offline çalışma</strong></p>
+<p>Gemide/sahada internet olmayabilir:<br />
+- Fotoğraf ve manuel değer yerel kuyruğa alınır<br />
+- Bağlantı gelince yüklenir, OCR o zaman çalışır<br />
+- Teknisyen zaten değeri elle girmişse OCR yalnızca <strong>doğrulama</strong> amaçlı çalışır</p>
+<h3 id="veritaban-degisiklikleri_6">Veritabanı değişiklikleri</h3>
+<p>Yok — mevcut <code>Photo</code> tablosu + F2 telemetri tabloları.</p>
+<h3 id="test-modulleri_6">Test modülleri</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-A2-01</code></td>
+<td>Birim</td>
+<td>Güven &lt; 0.85 → değer önerilmiyor</td>
+<td>Öneri yok</td>
+</tr>
+<tr>
+<td><code>T-A2-02</code></td>
+<td>Birim</td>
+<td>Aralık dışı değer → uyarı bayrağı</td>
+<td>Uyarı var</td>
+</tr>
+<tr>
+<td><code>T-A2-03</code></td>
+<td>Birim</td>
+<td>Sayaç azalması → uyarı</td>
+<td>Uyarı var</td>
+</tr>
+<tr>
+<td><code>T-A2-04</code></td>
+<td>Entegrasyon</td>
+<td>Onaylanmadan veri yazılmıyor</td>
+<td>0 satır</td>
+</tr>
+<tr>
+<td><code>T-A2-05</code></td>
+<td>Entegrasyon</td>
+<td>Kota aşımında manuel girişe düşüyor, hata vermiyor</td>
+<td>Akış devam ediyor</td>
+</tr>
+<tr>
+<td><code>T-A2-06</code></td>
+<td><strong>Doğruluk</strong></td>
+<td><strong>50 gerçek gösterge fotoğrafından oluşan test seti</strong></td>
+<td>≥ %95 doğru okuma (±%1)</td>
+</tr>
+<tr>
+<td><code>T-A2-07</code></td>
+<td>Doğruluk</td>
+<td>Zorlu koşullar seti (parlama, açı, kir, düşük ışık)</td>
+<td>≥ %85 veya güven düşük işaretli</td>
+</tr>
+<tr>
+<td><code>T-A2-08</code></td>
+<td>Entegrasyon</td>
+<td>Offline kuyruk — bağlantı gelince işleniyor</td>
+<td>Tüm kayıtlar işlendi</td>
+</tr>
+<tr>
+<td><code>T-A2-09</code></td>
+<td>Güvenlik</td>
+<td>Fotoğraf başka kiracı tarafından erişilemiyor</td>
+<td>403</td>
+</tr>
+<tr>
+<td><code>T-A2-10</code></td>
+<td>e2e (mobil)</td>
+<td>Baştan sona okuma akışı</td>
+<td>Değer kaydedildi</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong><code>T-A2-06</code> kritik:</strong> Gerçek saha fotoğrafından oluşan bir test seti oluşturulmalı. Pilot müşteriden 50+ gösterge fotoğrafı toplanır, gerçek değerleri elle etiketlenir, regresyon testi olarak repoya konur.</p>
+</blockquote>
+<h3 id="dogruluk-kontrolu_5">Doğruluk kontrolü</h3>
+<p>OCR için hedef <strong>%95</strong> (±%1 tolerans), %99.5 değil. Gerekçe: OCR insan onayından geçiyor, ham telemetri geçmiyor. DAS'ta VISION_OCR kaynaklı noktalar ayrı bir SLO sınıfında raporlanır ve tesis skoruna <strong>%95 eşiğiyle</strong> dahil edilir.</p>
+<blockquote class="callout"><p><strong>Bu, planın tek yerinde %99.5'ten sapılan noktadır ve gerekçesi açıkça yazılmıştır:</strong> insan onayı zincirde olduğu için sistem doğruluğu değil, öneri doğruluğu ölçülür.</p>
+</blockquote>
+<h3 id="arastrma-notlar_6">Araştırma notları</h3>
+<blockquote class="research"><p><strong>🔬 R-17 — Analog kadran okumada vision modeli performansı</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> GPT-4o / GPT-4o-mini analog manometre/termometre ibresini okuyabiliyor mu? Hangi prompt stratejisi en iyi sonuç veriyor (doğrudan sor / önce kadran aralığını sor / bounding box iste)? Alternatif: özel eğitilmiş küçük model (YOLO + ibre açısı geometrisi) mı daha doğru? Açık kaynak "analog gauge reading" projeleri neler?<br />
+<strong>Çıktı:</strong> Model seçimi + prompt şablonu + beklenen doğruluk aralığı + maliyet/okuma.<br />
+<strong>Bloklar:</strong> A2.1 — <strong>YÜKSEK ÖNCELİK</strong>, bu fazın uygulanabilirliğini belirler</p>
+<p><strong>🔬 R-18 — 7-segment / LCD ekran OCR'ı</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Dijital ekranlar için vision LLM mi, klasik OCR (Tesseract + 7-segment eğitimi) mi, yoksa özel kütüphane mi (ssocr) daha doğru ve ucuz? Maliyet karşılaştırması.<br />
+<strong>Çıktı:</strong> Öneri + hibrit strateji (basit ekranlar klasik OCR, karmaşık olanlar LLM).</p>
+<p><strong>🔬 R-19 — Mobil kamera ön işleme</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> İstemci tarafında (React Native / PWA) perspektif düzeltme, parlama azaltma, otomatik kırpma yapılabilir mi? OpenCV.js veya benzeri kütüphanelerle mobilde makul performans alınır mı? Bu ön işleme OCR doğruluğunu ne kadar artırır?<br />
+<strong>Çıktı:</strong> Ön işleme hattı önerisi + performans beklentisi.</p>
+</blockquote>
+<h3 id="kabul-kriterleri-dod_6">Kabul kriterleri (DoD)</h3>
+<ul>
+<li class="cb">Dijital ekran, mekanik sayaç ve tek ibreli analog kadran destekleniyor</li>
+<li class="cb">50 fotoğraflık gerçek test setinde ≥%95 doğruluk</li>
+<li class="cb">İnsan onayı olmadan hiçbir değer yazılmıyor</li>
+<li class="cb">Kota aşımında akış bozulmuyor</li>
+<li class="cb">Offline kuyruk çalışıyor</li>
+<li class="cb">A3 (<code>neryth-cybersec</code>) OWASP LLM denetimi geçti (prompt injection, fotoğraf üzerinden veri sızıntısı)</li>
+<li class="cb">A4 gate geçti</li>
+</ul>
+<h3 id="riskler_6">Riskler</h3>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Olasılık</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Analog kadran doğruluğu yetersiz çıkar</td>
+<td><strong>Orta-Yüksek</strong></td>
+<td>R-17 erken yapılır; yetersizse A2 v1 kapsamı yalnızca dijital ekran + mekanik sayaçla sınırlanır (bunlar zaten daha yaygın)</td>
+</tr>
+<tr>
+<td>OCR maliyeti kontrolsüz büyür</td>
+<td>Düşük</td>
+<td>Kota + istemci tarafı kırpma + hibrit strateji (R-18)</td>
+</tr>
+<tr>
+<td>Prompt injection (fotoğrafa yazı yazarak)</td>
+<td>Düşük</td>
+<td>Yapılandırılmış çıktı zorunlu, serbest metin yorumlanmaz</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a3-ingest-sozlesmesi-rest-mqtt">A3 — Ingest Sözleşmesi (REST + MQTT)</h2>
+<p><strong>Amaç:</strong> Müşterinin <strong>mevcut</strong> SCADA/Ignition/historian/PLC ağının Neryth'e veri itebileceği açık, belgelenmiş bir sözleşme yayımla. Neryth tarafında hiçbir sürücü yazılmaz.<br />
+<strong>Ön koşul:</strong> F1–F5<br />
+<strong>Donanım:</strong> Yok<br />
+<strong>Süre:</strong> 2.5 hafta<br />
+<strong>Sorumlu ajan:</strong> A2 (<code>neryth-fixer</code>) + A3 (<code>neryth-cybersec</code>) → gate A4 + A5</p>
+<blockquote class="callout"><p><strong>Bu, Track A'nın omurgasıdır.</strong> A4, A5, A6 ve tüm Track B fazları bu sözleşmenin <strong>istemcisidir</strong>. Bu yüzden edge agent'tan (A4) önce gelir — aksi hâlde agent'a özel, genelleşmeyen bir API tasarlanır.</p>
+</blockquote>
+<h3 id="admlar_6">Adımlar</h3>
+<p><strong>A3.1 — REST ingest endpoint'i</strong></p>
+<pre><code>POST /api/v1/telemetry/ingest
+Authorization: Bearer nry_dev_&lt;token&gt;
+Content-Type: application/json
+</code></pre>
+<pre><code class="language-jsonc">{
+  &quot;schemaVersion&quot;: &quot;1.0&quot;,
+  &quot;gatewayTimestamp&quot;: &quot;2026-08-10T10:15:03.400Z&quot;,
+  &quot;samples&quot;: [
+    {
+      &quot;point&quot;: &quot;engine.coolant.temperature&quot;,   // canonicalName VEYA
+      &quot;pointId&quot;: &quot;uuid&quot;,                        // doğrudan id (öncelikli)
+      &quot;alias&quot;: 1042,                            // VEYA kompakt alias
+      &quot;t&quot;: &quot;2026-08-10T10:15:03.201Z&quot;,          // sourceTimestamp
+      &quot;v&quot;: 78.4,                                // sayısal değer
+      &quot;q&quot;: &quot;GOOD&quot;,                              // opsiyonel, varsayılan GOOD
+      &quot;h&quot;: false                                // isHistorical, varsayılan false
+    }
+  ]
+}
+</code></pre>
+<p><strong>Yanıt:</strong></p>
+<pre><code class="language-jsonc">{
+  &quot;accepted&quot;: 148,
+  &quot;duplicates&quot;: 2,
+  &quot;rejected&quot;: [
+    { &quot;index&quot;: 12, &quot;reason&quot;: &quot;UNKNOWN_POINT&quot;, &quot;detail&quot;: &quot;engine.oil.temp&quot; }
+  ],
+  &quot;nextBackoffMs&quot;: 0
+}
+</code></pre>
+<p><strong>Kurallar:</strong><br />
+- Batch başına en fazla <strong>5.000</strong> örnek<br />
+- Kısmi başarı desteklenir — bir hatalı örnek tüm batch'i düşürmez<br />
+- Reddedilenler dead-letter'a yazılır, <strong>sessizce kaybolmaz</strong><br />
+- <code>companyId</code>/<code>facilityId</code> <strong>istekte yok</strong> — token'dan gelir (F3.6)</p>
+<p><strong>A3.2 — MQTT ingest</strong></p>
+<pre><code>Broker:  mqtts://ingest.neryth.io:8883
+Kimlik:  username = credential prefix, password = token
+Topic:   neryth/v1/{companyId}/{facilityId}/{sourceId}/data
+QoS:     1 (en az bir kez) — Sparkplug'ın QoS 0 sorunundan kaçınmak için
+Payload: REST ile aynı JSON şeması
+LWT:     neryth/v1/.../status  →  {&quot;status&quot;:&quot;offline&quot;}
+</code></pre>
+<blockquote>
+<p><strong>Sparkplug B uyumluluğu:</strong> Ayrı bir topic ağacı (<code>spBv1.0/#</code>) dinlenir ve protobuf çözülür. Sparkplug konuşan müşteri hiçbir şey değiştirmeden bağlanabilir. Ama <strong>Neryth'in kendi istemcileri (A4, A6, B1) düz JSON + QoS 1 kullanır.</strong></p>
+</blockquote>
+<p><strong>A3.3 — Nokta otomatik oluşturma (auto-provisioning)</strong></p>
+<p>Müşteri her noktayı elle tanımlamak zorunda kalmamalı:</p>
+<pre><code>Bilinmeyen canonicalName geldiğinde:
+  Kaynak ayarı &quot;autoCreatePoints&quot; açıksa:
+    → MeasurementPoint TASLAK olarak oluşturulur
+      (isActive = false, commissionedAt = null)
+    → Kullanıcıya bildirim: &quot;3 yeni ölçüm noktası bulundu, incelemeniz gerekiyor&quot;
+    → Veri kabul edilir ve saklanır ama alarm/dashboard'a girmez
+  Kapalıysa:
+    → dead-letter (reason: UNKNOWN_POINT)
+</code></pre>
+<blockquote>
+<p>Bu, "müşteri en az uğraşsın" ilkesinin doğrudan uygulaması: bağlan, veri gönder, sistem noktaları keşfetsin, sen sadece onayla.</p>
+</blockquote>
+<p><strong>A3.4 — Şema doğrulama ve sürümleme</strong></p>
+<ul>
+<li>Zod ile katı doğrulama; bilinmeyen alan → reddedilir (fail-closed)</li>
+<li><code>schemaVersion</code> zorunlu; geriye uyum kuralı: <strong>yalnızca opsiyonel alan eklenir</strong>, alan silinmez/anlamı değişmez</li>
+<li>Şema JSON Schema olarak yayımlanır: <code>GET /api/v1/telemetry/schema</code></li>
+</ul>
+<p><strong>A3.5 — Hız sınırlama ve geri basınç</strong></p>
+<table>
+<thead>
+<tr>
+<th>Katman</th>
+<th>Sınır</th>
+<th>Aşımda</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Credential başına</td>
+<td>600 istek/dk (yapılandırılabilir)</td>
+<td>429 + <code>Retry-After</code></td>
+</tr>
+<tr>
+<td>Kiracı başına</td>
+<td>Plan bazlı (basic/pro/enterprise)</td>
+<td>429</td>
+</tr>
+<tr>
+<td>Global</td>
+<td>Sunucu kapasitesi</td>
+<td>503 + <code>nextBackoffMs</code></td>
+</tr>
+</tbody>
+</table>
+<p>İstemcilere <code>nextBackoffMs</code> alanıyla <strong>açık geri basınç sinyali</strong> verilir — istemci kör retry yapmaz.</p>
+<p><strong>A3.6 — Kuyruk ve yazma hattı</strong></p>
+<pre><code>HTTP/MQTT alım
+  → Zod doğrulama (senkron, hızlı reddet)
+  → Redis SET NX ingestId (dedup, 24 saat TTL)
+  → BullMQ kuyruk (telemetry-ingest)
+      → toplu yazma (batch INSERT ... ON CONFLICT DO NOTHING)
+      → assessQuality() (F5.4)
+      → rollup güncelleme tetikleyici
+      → alarm değerlendirme tetikleyici
+</code></pre>
+<p><strong>A3.7 — Genel dokümantasyon</strong></p>
+<p><code>docs/integration/TELEMETRY_INGEST_CONTRACT.md</code> — müşteri entegratörünün okuyacağı doküman:<br />
+- Kimlik alma adımları<br />
+- REST ve MQTT örnekleri (curl, Python, Node, Ignition script)<br />
+- Şema referansı<br />
+- Hata kodları<br />
+- Hız sınırları<br />
+- Store-and-forward önerileri</p>
+<h3 id="veritaban-degisiklikleri_7">Veritabanı değişiklikleri</h3>
+<p>Yok — F2 tabloları. Yalnızca partition yönetimi cron'u devreye alınır.</p>
+<h3 id="test-modulleri_7">Test modülleri</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-A3-01</code></td>
+<td>Birim</td>
+<td>Zod şeması — geçersiz payload reddediliyor</td>
+<td>400</td>
+</tr>
+<tr>
+<td><code>T-A3-02</code></td>
+<td>Birim</td>
+<td>Bilinmeyen alan reddediliyor (fail-closed)</td>
+<td>400</td>
+</tr>
+<tr>
+<td><code>T-A3-03</code></td>
+<td>Entegrasyon</td>
+<td>Kısmi başarı — 1 hatalı örnek diğerlerini düşürmüyor</td>
+<td>149 kabul, 1 red</td>
+</tr>
+<tr>
+<td><code>T-A3-04</code></td>
+<td>Entegrasyon</td>
+<td>Reddedilen örnek dead-letter'a yazılıyor</td>
+<td>1 kayıt</td>
+</tr>
+<tr>
+<td><code>T-A3-05</code></td>
+<td>Entegrasyon</td>
+<td>Aynı <code>ingestId</code> ikinci kez yazılmıyor</td>
+<td>duplicates: 1</td>
+</tr>
+<tr>
+<td><code>T-A3-06</code></td>
+<td>Entegrasyon</td>
+<td>Token'daki facilityId ile payload uyumsuzluğu reddediliyor</td>
+<td>403 + dead-letter</td>
+</tr>
+<tr>
+<td><code>T-A3-07</code></td>
+<td>Entegrasyon</td>
+<td>Auto-provisioning taslak nokta oluşturuyor, aktif etmiyor</td>
+<td>isActive=false</td>
+</tr>
+<tr>
+<td><code>T-A3-08</code></td>
+<td>Entegrasyon</td>
+<td>MQTT QoS 1 — bağlantı kopunca mesaj kaybolmuyor</td>
+<td>Tüm mesajlar</td>
+</tr>
+<tr>
+<td><code>T-A3-09</code></td>
+<td>Entegrasyon</td>
+<td>Sparkplug B protobuf payload'ı doğru çözülüyor</td>
+<td>Değerler eşleşiyor</td>
+</tr>
+<tr>
+<td><code>T-A3-10</code></td>
+<td>Entegrasyon</td>
+<td>Hız sınırı aşımında 429 + Retry-After</td>
+<td>Başlık var</td>
+</tr>
+<tr>
+<td><code>T-A3-11</code></td>
+<td><strong>Yük (k6)</strong></td>
+<td><strong>1.000 örnek/sn, 10 dakika sürekli</strong></td>
+<td>p95 &lt; 200ms, 0 kayıp</td>
+</tr>
+<tr>
+<td><code>T-A3-12</code></td>
+<td>Yük</td>
+<td>50 eşzamanlı kaynak, her biri 20 örnek/sn</td>
+<td>0 çapraz sızıntı</td>
+</tr>
+<tr>
+<td><code>T-A3-13</code></td>
+<td>Dayanıklılık</td>
+<td>Ingest sırasında DB yeniden başlar</td>
+<td>Kuyruk tutuyor, veri kaybı yok</td>
+</tr>
+<tr>
+<td><code>T-A3-14</code></td>
+<td><strong>Doğruluk</strong></td>
+<td>Gönderilen 100.000 örnek = saklanan 100.000 örnek</td>
+<td><strong>%100 completeness</strong></td>
+</tr>
+<tr>
+<td><code>T-A3-15</code></td>
+<td>Doğruluk</td>
+<td>Sıra dışı gelen örnekler doğru sıralanıyor</td>
+<td>Sorgu sırası doğru</td>
+</tr>
+<tr>
+<td><code>T-A3-16</code></td>
+<td>Güvenlik</td>
+<td>İptal edilmiş token 401</td>
+<td>401</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong><code>T-A3-14</code> DAS'ın temel taşıdır:</strong> ingest katmanı %100 completeness sağlamalıdır. %99.5 bütçesi ağ ve cihaz kaybı içindir; Neryth'in kendi hattında kayıp <strong>kabul edilemez</strong>.</p>
+</blockquote>
+<h3 id="dogruluk-kontrolu_6">Doğruluk kontrolü</h3>
+<p>Bu faz completeness boyutunun <strong>Neryth tarafındaki</strong> garantisini kurar: alınan her geçerli örnek saklanır, hiçbiri sessizce düşmez. Reddedilenler dead-letter'da sayılır ve rapora yansır.</p>
+<h3 id="arastrma-notlar_7">Araştırma notları</h3>
+<blockquote class="research"><p><strong>🔬 R-20 — MQTT broker seçimi ve dağıtımı</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Mosquitto'yu mevcut Docker Compose / Caddy altyapısına nasıl entegre ederiz? TLS sertifikası Caddy'den mi alınır? Kimlik doğrulaması için Mosquitto'nun hangi auth eklentisi kullanılmalı (mosquitto-go-auth, HTTP backend)? Neryth'in <code>DeviceCredential</code> tablosuna karşı doğrulama nasıl yapılır? Alternatif: MQTT'yi tamamen atlayıp yalnızca REST + WebSocket ile başlamak mantıklı mı?<br />
+<strong>Çıktı:</strong> Broker dağıtım mimarisi + auth entegrasyonu + "MQTT gerçekten v1'de gerekli mi" değerlendirmesi.<br />
+<strong>Bloklar:</strong> A3.2 — <strong>YÜKSEK ÖNCELİK</strong></p>
+<p><strong>🔬 R-21 — Sparkplug B protobuf çözümü Node'da</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Node.js'te Sparkplug B payload'ı çözen olgun kütüphane var mı (<code>sparkplug-payload</code> npm)? Bakımı sürüyor mu? Birth/death/rebirth durum makinesini biz mi yönetmeliyiz? Alias çözümü nasıl yapılır (NBIRTH'te gelen alias tablosu saklanmalı)?<br />
+<strong>Çıktı:</strong> Kütüphane önerisi + durum makinesi tasarımı + saklama gereksinimi.<br />
+<strong>Bloklar:</strong> A3.2</p>
+<p><strong>🔬 R-22 — Ignition/SCADA tarafından Neryth'e veri itme örnekleri</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Ignition'da (Inductive Automation) bir Gateway script'i ile harici REST API'ye periyodik veri gönderme nasıl yapılır? MQTT Transmission modülü ile harici broker'a bağlanma adımları? WinCC, Wonderware, FactoryTalk için karşılıkları? Bu adımları müşteri entegratörü için dokümana koyacağız.<br />
+<strong>Çıktı:</strong> Platform başına adım adım entegrasyon tarifi (dokümantasyona doğrudan girecek).<br />
+<strong>Bloklar:</strong> A3.7</p>
+<p><strong>🔬 R-23 — BullMQ ile yüksek hacimli batch yazma deseni</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> BullMQ ile saniyede 1000+ örnek işlemek için doğru desen nedir? Her örnek bir job mı, batch mi? Job başına 5000 örnek makul mü? Redis bellek kullanımı? <code>bulkCreate</code> vs raw <code>COPY</code> performans farkı Postgres'te?<br />
+<strong>Çıktı:</strong> Kuyruk tasarımı + benchmark hedefleri.<br />
+<strong>Bloklar:</strong> A3.6, T-A3-11</p>
+</blockquote>
+<h3 id="kabul-kriterleri-dod_7">Kabul kriterleri (DoD)</h3>
+<ul>
+<li class="cb">REST ve MQTT ingest çalışıyor</li>
+<li class="cb">Sparkplug B giriş adaptörü çalışıyor</li>
+<li class="cb">Auto-provisioning taslak nokta üretiyor</li>
+<li class="cb">Dead-letter kuyruğu ve UI'ı çalışıyor</li>
+<li class="cb"><code>T-A3-01…16</code> tamamı yeşil</li>
+<li class="cb"><code>T-A3-11</code> k6 yük testi geçti (1000 örnek/sn, p95 &lt; 200ms)</li>
+<li class="cb"><code>T-A3-14</code> %100 completeness kanıtlandı</li>
+<li class="cb">Genel entegrasyon dokümanı yayımlandı</li>
+<li class="cb">A3 güvenlik denetimi + A5 production gate geçti</li>
+</ul>
+<h3 id="riskler_7">Riskler</h3>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Olasılık</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MQTT broker operasyonel yük getirir</td>
+<td>Orta</td>
+<td>R-20 — v1'de yalnızca REST ile başlanabilir; MQTT A4 ile birlikte gelir</td>
+</tr>
+<tr>
+<td>1000 örnek/sn hedefine ulaşılamaz</td>
+<td>Düşük</td>
+<td>R-23 + <code>COPY</code> tabanlı toplu yazma; hedef gerçekçi (CMMS hacimleri düşük)</td>
+</tr>
+<tr>
+<td>Sparkplug durum makinesi karmaşıklığı</td>
+<td>Orta</td>
+<td>v1'de yalnızca DDATA/NDATA işlenir; birth/death sonraki iterasyona bırakılır</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a4-yazlm-connector-mevcut-agdaki-cihazlar">A4 — Yazılım Connector (Mevcut Ağdaki Cihazlar)</h2>
+<p><strong>Amaç:</strong> Müşterinin <strong>mevcut</strong> bir bilgisayarında çalışan, ağdaki cihazlardan (PLC, enerji sayacı, sürücü) veri okuyup A3 sözleşmesine ileten bir yazılım agent'ı.<br />
+<strong>Ön koşul:</strong> A3<br />
+<strong>Donanım:</strong> Yok — müşterinin mevcut Windows/Linux PC'si veya sunucusu<br />
+<strong>Süre:</strong> 4 hafta<br />
+<strong>Sorumlu ajan:</strong> A2 (<code>neryth-fixer</code>) + A3 (<code>neryth-cybersec</code>) → gate A4 + A5</p>
+<blockquote>
+<p><strong>Track sınırı hatırlatması:</strong> Bu faz Track A'dadır çünkü <strong>yeni donanım satın alınmaz</strong>. Aynı yazılım Track B'de (B1) bir Neryth kutusunda paketlenir — kod aynı, dağıtım farklı.</p>
+</blockquote>
+<h3 id="admlar_7">Adımlar</h3>
+<p><strong>A4.1 — Agent mimarisi</strong></p>
+<pre><code>neryth-agent (Node.js 22, tek çalıştırılabilir)
+├── core/
+│   ├── config.ts          — yerel yapılandırma (claim code, sunucu adresi)
+│   ├── claim.ts           — eşleştirme akışı
+│   ├── buffer.ts          — SQLite store-and-forward
+│   ├── uplink.ts          — A3 sözleşmesi istemcisi (REST + MQTT)
+│   └── health.ts          — heartbeat, tanılama
+├── adapters/
+│   ├── types.ts           — TelemetryAdapter arayüzü
+│   ├── modbusTcp.ts       — modbus-serial
+│   ├── modbusRtu.ts       — modbus-serial (seri)
+│   └── opcUa.ts           — node-opcua
+├── discovery/
+│   ├── networkScan.ts     — port taraması
+│   ├── opcUaBrowse.ts     — OPC UA adres uzayı gezme
+│   └── profileMatch.ts    — DeviceProfile eşleştirme
+└── canonicalize.ts        — F5.4 kalite değerlendirmesi dahil
+</code></pre>
+<p><strong>A4.2 — Adaptör arayüzü</strong></p>
+<pre><code class="language-typescript">export interface TelemetryAdapter {
+  readonly protocol: TelemetryProtocol;
+
+  /** Bağlan. Idempotent. */
+  connect(cfg: AdapterConfig, secrets: ResolvedSecrets): Promise&lt;void&gt;;
+
+  /** Keşif — cihazdaki okunabilir tüm noktaları listele. */
+  discover(): Promise&lt;RawTagDescriptor[]&gt;;
+
+  /** Sürekli okuma. Pull (poll) veya push (subscribe) — adaptör bilir. */
+  subscribe(bindings: PointBinding[], onSample: (s: RawSample) =&gt; void): Promise&lt;void&gt;;
+
+  disconnect(): Promise&lt;void&gt;;
+  health(): AdapterHealth;
+}
+
+/** SALT OKUNUR — KC-7. Yazma metodu arayüzde YOK ve olmayacak. */
+</code></pre>
+<p><strong>A4.3 — Salt-okunur zorlaması (KC-7)</strong></p>
+<p>Üç katmanlı:<br />
+1. <strong>Arayüz seviyesi:</strong> <code>TelemetryAdapter</code>'da hiçbir yazma metodu yok<br />
+2. <strong>Kütüphane seviyesi:</strong> <code>modbus-serial</code> yalnızca <code>readHoldingRegisters</code> / <code>readInputRegisters</code> sarmalayıcılarıyla kullanılır; <code>writeRegister</code> çağrıları bir ESLint kuralıyla yasaklanır<br />
+3. <strong>Derleme seviyesi:</strong> Build script'i, çıktı bundle'ında yasaklı sembolleri arar (<code>writeRegister</code>, <code>writeCoil</code>, OPC UA <code>write</code>); bulursa <strong>build başarısız olur</strong></p>
+<pre><code class="language-javascript">// scripts/assert-readonly-build.js — CI'da zorunlu
+const FORBIDDEN = ['writeRegister', 'writeCoil', 'writeSingleRegister', 'writeMultipleRegisters', '.write('];
+// bundle içinde arar, bulursa exit(1)
+</code></pre>
+<p><strong>A4.4 — Store-and-forward tamponu</strong></p>
+<pre><code>SQLite yerel dosya (agent yanında)
+  ├── pending_samples  (id, point_id, source_ts, value, quality, ingest_id)
+  └── meta             (last_ack_id, buffer_size, oldest_ts)
+
+Kurallar:
+  · Varsayılan tampon: 7 gün veya 500 MB (hangisi önce dolarsa)
+  · Dolduğunda: EN ESKİ veri atılır (yeni veri daha değerli) + uyarı gönderilir
+  · Bağlantı gelince: kronolojik sırayla, batch hâlinde, isHistorical=true ile gönderilir
+  · Sunucu ACK'lamadan yerel kayıt SİLİNMEZ
+</code></pre>
+<p><strong>A4.5 — Kurulum yolları</strong></p>
+<table>
+<thead>
+<tr>
+<th>Ortam</th>
+<th>Yöntem</th>
+<th>Komut</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linux (mevcut sunucu)</td>
+<td>Tek satır kurulum</td>
+<td><code>curl -sSL https://get.neryth.io/agent \| sh -s -- --claim ABC-123</code></td>
+</tr>
+<tr>
+<td>Docker (mevcut host)</td>
+<td>Container</td>
+<td><code>docker run -d --network host -e NERYTH_CLAIM=ABC-123 neryth/agent:1</code></td>
+</tr>
+<tr>
+<td>Windows (fabrika PC)</td>
+<td>İmzalı MSI</td>
+<td>Sihirbaz: sunucu adresi + claim code</td>
+</tr>
+<tr>
+<td>Windows servis</td>
+<td>NSSM/sc</td>
+<td>Otomatik başlatma, çökme kurtarma</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A4.6 — Eşleştirme (claim) akışı</strong></p>
+<pre><code>1. Neryth UI: Tesis → Telemetri → &quot;Kaynak ekle&quot; → tür seç
+2. Sistem 6 haneli claim code üretir (15 dk geçerli)
+   → TelemetrySource(status=PENDING_CLAIM) + DeviceCredential(claimCode=...)
+3. Kullanıcı agent'ı kurar, kodu girer
+4. Agent: POST /api/v1/telemetry/claim  { claimCode, agentInfo }
+5. Sunucu: kodu doğrular → kalıcı token üretir → tek seferlik döner
+   → status = ONLINE, claimCode = null
+6. Agent token'ı yerel olarak şifreli saklar (OS keychain / dosya izni 600)
+</code></pre>
+<blockquote>
+<p><strong>Kullanıcı hiçbir zaman IP, port, sertifika veya firewall kuralı girmez.</strong> Agent daima <strong>dışa</strong> bağlanır (443/8883).</p>
+</blockquote>
+<p><strong>A4.7 — Otomatik keşif</strong></p>
+<pre><code>Agent claim sonrası otomatik tarama yapar:
+  · Modbus TCP: yerel /24 subnet'te :502 port taraması (paralel, 2 sn timeout)
+  · OPC UA: :4840 + LDS (Local Discovery Server) sorgusu
+  · BACnet: Who-Is broadcast (A8+ fazında)
+  · mDNS/SSDP: kendini tanıtan cihazlar
+  · MAC OUI: üretici tahmini
+
+Sonuç Neryth'e gönderilir → UI'da &quot;3 cihaz bulundu&quot; listesi
+</code></pre>
+<p><strong>A4.8 — Kaynak yapılandırması</strong></p>
+<p>Agent, sunucudan yapılandırmayı <strong>çeker</strong> (push değil):</p>
+<pre><code>GET /api/v1/telemetry/agent/config
+→ { points: [...], pollIntervalSec, deadbandConfig, secretsRef }
+</code></pre>
+<ul>
+<li>Yapılandırma değişince agent bir sonraki poll'da alır (≤60 sn)</li>
+<li>Sırlar ayrı, kısa ömürlü bir endpoint'ten çekilir ve <strong>diske yazılmaz</strong></li>
+</ul>
+<h3 id="veritaban-degisiklikleri_8">Veritabanı değişiklikleri</h3>
+<p>Yok — F2 tabloları.</p>
+<h3 id="test-modulleri_8">Test modülleri</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-A4-01</code></td>
+<td>Birim</td>
+<td>Modbus int16 signed/unsigned dönüşümü</td>
+<td>8 senaryo doğru</td>
+</tr>
+<tr>
+<td><code>T-A4-02</code></td>
+<td>Birim</td>
+<td>Modbus float32 — 4 kelime sırası (ABCD/BADC/CDAB/DCBA)</td>
+<td>4/4 doğru</td>
+</tr>
+<tr>
+<td><code>T-A4-03</code></td>
+<td>Birim</td>
+<td>Ölçek/offset uygulaması scaling ÖNCE deadband SONRA</td>
+<td>Sıra doğru</td>
+</tr>
+<tr>
+<td><code>T-A4-04</code></td>
+<td>Birim</td>
+<td>Bit-paketli durum kelimesi açma</td>
+<td>16 bit doğru</td>
+</tr>
+<tr>
+<td><code>T-A4-05</code></td>
+<td><strong>Derleme</strong></td>
+<td><strong>Bundle'da yazma sembolü yok (KC-7)</strong></td>
+<td>Build geçer</td>
+</tr>
+<tr>
+<td><code>T-A4-06</code></td>
+<td>Entegrasyon</td>
+<td>Modbus simülatörüne karşı okuma</td>
+<td>Değerler eşleşiyor</td>
+</tr>
+<tr>
+<td><code>T-A4-07</code></td>
+<td>Entegrasyon</td>
+<td>OPC UA test sunucusuna karşı okuma + browse</td>
+<td>Node'lar listeleniyor</td>
+</tr>
+<tr>
+<td><code>T-A4-08</code></td>
+<td>Entegrasyon</td>
+<td>Bağlantı koptu → SQLite tampona yazıyor</td>
+<td>Kayıp yok</td>
+</tr>
+<tr>
+<td><code>T-A4-09</code></td>
+<td>Entegrasyon</td>
+<td>Bağlantı geldi → kronolojik replay, isHistorical=true</td>
+<td>Sıra doğru</td>
+</tr>
+<tr>
+<td><code>T-A4-10</code></td>
+<td>Entegrasyon</td>
+<td>Tampon dolunca en eski atılıyor + uyarı</td>
+<td>Uyarı var</td>
+</tr>
+<tr>
+<td><code>T-A4-11</code></td>
+<td>Entegrasyon</td>
+<td>ACK gelmeden yerel kayıt silinmiyor</td>
+<td>Kayıt duruyor</td>
+</tr>
+<tr>
+<td><code>T-A4-12</code></td>
+<td>Entegrasyon</td>
+<td>Claim akışı — süresi dolmuş kod reddediliyor</td>
+<td>400</td>
+</tr>
+<tr>
+<td><code>T-A4-13</code></td>
+<td>Entegrasyon</td>
+<td>Ağ taraması cihazları buluyor</td>
+<td>≥1 cihaz</td>
+</tr>
+<tr>
+<td><code>T-A4-14</code></td>
+<td>Entegrasyon</td>
+<td>DeviceProfile eşleşmesi noktaları otomatik oluşturuyor</td>
+<td>Noktalar taslak</td>
+</tr>
+<tr>
+<td><code>T-A4-15</code></td>
+<td><strong>Doğruluk</strong></td>
+<td><strong>72 saat sürekli çalışma, bilinen simülatör değerleriyle</strong></td>
+<td><strong>≥%99.5 completeness + correctness</strong></td>
+</tr>
+<tr>
+<td><code>T-A4-16</code></td>
+<td>Dayanıklılık</td>
+<td>Agent çökünce servis yeniden başlıyor, tampon korunuyor</td>
+<td>Veri kaybı yok</td>
+</tr>
+<tr>
+<td><code>T-A4-17</code></td>
+<td>Güvenlik</td>
+<td>Token diske düz metin yazılmıyor</td>
+<td>Şifreli/izinli</td>
+</tr>
+<tr>
+<td><code>T-A4-18</code></td>
+<td>Güvenlik</td>
+<td>Agent yalnızca dışa bağlanıyor (dinleyen port yok)</td>
+<td>0 açık port</td>
+</tr>
+<tr>
+<td><code>T-A4-19</code></td>
+<td>Performans</td>
+<td>500 nokta, 1 sn poll aralığı</td>
+<td>CPU &lt; %20, RAM &lt; 300MB</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong><code>T-A4-15</code> bu fazın en kritik testidir.</strong> 72 saatlik dayanıklılık testi, bilinen değerler üreten bir Modbus/OPC UA simülatörüne karşı çalıştırılır ve her örnek doğrulanır. %99.5 hedefinin gerçek kanıtı budur.</p>
+</blockquote>
+<h3 id="dogruluk-kontrolu_7">Doğruluk kontrolü</h3>
+<p>Bu faz doğruluk zincirinin <strong>en kırılgan halkasıdır</strong> — ham bayt dönüşümü burada yapılır. F5'in 10 bozulma nedeninden 6'sı (kelime sırası, signed/unsigned, ölçek, birim, donmuş değer, saat kayması) bu fazda önlenir.</p>
+<h3 id="arastrma-notlar_8">Araştırma notları</h3>
+<blockquote class="research"><p><strong>🔬 R-24 — Node.js agent'ı tek çalıştırılabilir dosyaya paketleme</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Node 22 agent'ını Windows/Linux için tek dosya olarak paketlemenin en iyi yolu? <code>pkg</code> (bakımı durdu?), Node SEA (Single Executable Applications, Node 20+ deneysel), <code>nexe</code>, Bun/Deno derleme? Native bağımlılık (<code>serialport</code>) olan bir projede hangisi çalışır? Kod imzalama (Windows Authenticode) nasıl yapılır?<br />
+<strong>Çıktı:</strong> Paketleme stratejisi + native modül uyumluluğu + imzalama adımları.<br />
+<strong>Bloklar:</strong> A4.5 — <strong>YÜKSEK ÖNCELİK</strong></p>
+<p><strong>🔬 R-25 — Modbus/OPC UA test simülatörleri</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> CI'da çalıştırılabilecek, Docker'da koşan Modbus TCP ve OPC UA sunucu simülatörleri hangileri? (ModbusPal, diagslave, <code>node-opcua</code> sample server, open62541 örnekleri, Prosys OPC UA Simulation Server.) Lisansları CI kullanımına uygun mu? Bilinen değerler üretecek şekilde yapılandırılabilir mi?<br />
+<strong>Çıktı:</strong> CI'ya eklenebilecek Docker imajları + yapılandırma.<br />
+<strong>Bloklar:</strong> T-A4-06, T-A4-07, T-A4-15</p>
+<p><strong>🔬 R-26 — Ağ taramasının güvenlik/etik sınırları</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code> + A3 danışma<br />
+<strong>Soru:</strong> Müşteri ağında otomatik port taraması yapmak hangi risklere yol açar? Bazı OT cihazları taramada kilitlenir mi (eski PLC'ler agresif taramaya kötü tepki verir)? Güvenli tarama pratiği nedir (yavaş, sıralı, yalnızca bilinen portlar)? IDS/IPS alarmı üretir mi? Müşteriden açık onay alınmalı mı?<br />
+<strong>Çıktı:</strong> Güvenli tarama profili + onay akışı + "asla tarama" listesi.<br />
+<strong>Bloklar:</strong> A4.7 — <strong>YÜKSEK ÖNCELİK</strong>, yanlış yapılırsa müşteri üretimini durdurabilir</p>
+<p><strong>🔬 R-27 — OPC UA sertifika güveni ilk bağlantıda</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> OPC UA sunucusuna ilk bağlanışta sertifika güven ilişkisi nasıl kurulur? Kullanıcıdan ne isteniyor? "Trust on first use" güvenli mi? Sunucu tarafında agent'ın sertifikasını onaylamak gerekiyorsa bu adım müşteriye nasıl anlatılır (bizim "müşteri hiçbir şey yapılandırmaz" ilkemizle çelişiyor)?<br />
+<strong>Çıktı:</strong> Sertifika akışı + UX önerisi.<br />
+<strong>Bloklar:</strong> A4.2, A7</p>
+</blockquote>
+<h3 id="kabul-kriterleri-dod_8">Kabul kriterleri (DoD)</h3>
+<ul>
+<li class="cb">Modbus TCP/RTU ve OPC UA adaptörleri çalışıyor</li>
+<li class="cb">Linux tek satır + Windows MSI kurulumu çalışıyor</li>
+<li class="cb">Claim akışı çalışıyor, kullanıcı IP/port/sertifika girmiyor</li>
+<li class="cb">Store-and-forward 7 gün kesintide veri kaybetmiyor</li>
+<li class="cb">KC-7 build-time assertion aktif ve CI'da zorunlu</li>
+<li class="cb"><code>T-A4-01…19</code> tamamı yeşil</li>
+<li class="cb"><code>T-A4-15</code> 72 saatlik testte ≥%99.5</li>
+<li class="cb">R-26 güvenli tarama profili uygulandı</li>
+<li class="cb">A3 güvenlik denetimi + A5 production gate geçti</li>
+</ul>
+<h3 id="riskler_8">Riskler</h3>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Olasılık</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ağ taraması müşteri OT cihazını bozar</td>
+<td><strong>Orta — yüksek etki</strong></td>
+<td>R-26; varsayılan olarak tarama <strong>KAPALI</strong>, kullanıcı açık onayıyla başlatılır; yavaş/sıralı profil</td>
+</tr>
+<tr>
+<td>Native modül (serialport) paketleme sorunu</td>
+<td>Orta</td>
+<td>R-24; Modbus RTU (seri) v1 kapsamından çıkarılabilir — TCP çoğu senaryoyu karşılar</td>
+</tr>
+<tr>
+<td>OPC UA sertifika akışı müşteriyi zorlar</td>
+<td>Orta</td>
+<td>R-27; anonim/kullanıcı-şifre bağlantı önce denenir</td>
+</tr>
+<tr>
+<td>Müşteri PC'si kapanır/uyur</td>
+<td>Orta</td>
+<td>Kurulumda güç ayarı kontrolü + "agent çevrimdışı" alarmı</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a5-oem-telematik-api-aemp-iso-15143-3">A5 — OEM Telematik API (AEMP / ISO 15143-3)</h2>
+<p><strong>Amaç:</strong> Cat, Komatsu, John Deere, Volvo CE, Hitachi gibi üreticilerin bulut API'lerinden telemetri çek. Sahada <strong>hiçbir şey kurulmaz</strong>.<br />
+<strong>Ön koşul:</strong> A3<br />
+<strong>Donanım:</strong> Yok<br />
+<strong>Süre:</strong> 1.5 hafta<br />
+<strong>Sorumlu ajan:</strong> A2 (<code>neryth-fixer</code>) → gate A4</p>
+<blockquote>
+<p><strong>En düşük efor / en hızlı demo oranına sahip faz.</strong> İnşaat, Tarım ve Ulaştırma sektörlerinde müşteri sadece OEM portalından bir API anahtarı verir ve veri akmaya başlar.</p>
+</blockquote>
+<h3 id="admlar_8">Adımlar</h3>
+<p><strong>A5.1 — ISO 15143-3 standart alanları</strong></p>
+<table>
+<thead>
+<tr>
+<th>Alan</th>
+<th>MeasurementClass</th>
+<th>ValueKind</th>
+<th>Not</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CumulativeOperatingHours</code></td>
+<td>RUNNING_HOURS</td>
+<td>TOTAL_INCREASING</td>
+<td><strong>En değerli alan</strong> — PM tetikleyicisini otomatikleştirir</td>
+</tr>
+<tr>
+<td><code>CumulativeIdleHours</code></td>
+<td>RUNNING_HOURS</td>
+<td>TOTAL_INCREASING</td>
+<td>Rölanti oranı analizi</td>
+</tr>
+<tr>
+<td><code>Location</code> (lat/lon/alt)</td>
+<td>POSITION_GEO</td>
+<td>MEASUREMENT</td>
+<td>Filo takibi</td>
+</tr>
+<tr>
+<td><code>FuelUsed</code> (kümülatif)</td>
+<td>FUEL_RATE</td>
+<td>TOTAL_INCREASING</td>
+<td></td>
+</tr>
+<tr>
+<td><code>FuelRemaining</code> (%)</td>
+<td>FUEL_LEVEL</td>
+<td>MEASUREMENT</td>
+<td></td>
+</tr>
+<tr>
+<td><code>DEFRemaining</code> (%)</td>
+<td>LEVEL</td>
+<td>MEASUREMENT</td>
+<td></td>
+</tr>
+<tr>
+<td><code>EngineStatus</code> (on/off)</td>
+<td>MACHINE_STATE</td>
+<td>STATE</td>
+<td></td>
+</tr>
+<tr>
+<td><code>Distance</code> / odometer</td>
+<td>OTHER</td>
+<td>TOTAL_INCREASING</td>
+<td></td>
+</tr>
+<tr>
+<td><code>FaultCodes</code> (SPN/FMI)</td>
+<td>FAULT_CODE</td>
+<td>EVENT</td>
+<td><strong>Otomatik iş emri tetikleyicisi</strong></td>
+</tr>
+<tr>
+<td><code>AverageFuelUsedPerHour</code></td>
+<td>FUEL_RATE</td>
+<td>MEASUREMENT</td>
+<td></td>
+</tr>
+<tr>
+<td><code>MaxSpeed</code>, <code>PTO hours</code>, <code>Payload</code></td>
+<td>OTHER</td>
+<td>çeşitli</td>
+<td>Üreticiye göre değişir</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A5.2 — Poller mimarisi</strong></p>
+<pre><code>BullMQ tekrarlayan job (kaynak başına)
+  → OEM API'sine kimlikli istek (OAuth2 veya API key)
+  → ISO 15143-3 yanıtını ayrıştır
+  → Ekipman seri no ↔ Neryth Part eşlemesi
+  → Kanonik örneklere dönüştür
+  → A3 ingest hattına iç çağrı (HTTP değil, doğrudan servis)
+  → Son çekilen zaman damgası kaydedilir (artımlı çekme)
+</code></pre>
+<p><strong>Çekme sıklığı:</strong> OEM'ler genelde günde 1–4 kez günceller. Varsayılan <strong>4 saatte bir</strong>; API hız sınırlarına saygı.</p>
+<p><strong>A5.3 — Ekipman eşleme</strong></p>
+<p>En kritik adım: OEM'in "Equipment ID / seri no"su ile Neryth'in <code>Part</code> kaydını eşlemek.</p>
+<pre><code>1. İlk çekimde OEM filo listesi alınır
+2. UI: &quot;OEM'de 23 ekipman bulundu. Neryth'teki parçalarla eşleştirin.&quot;
+3. Otomatik öneri: seri no / model adı benzerliği (fuzzy + embedding)
+4. Kullanıcı onaylar  ← KC-5 deseni
+5. Eşleşmeyen ekipman için &quot;Neryth'te yeni parça oluştur&quot; seçeneği
+</code></pre>
+<p><strong>A5.4 — Sayaç taşması ve geri gidiş</strong></p>
+<p><code>CumulativeOperatingHours</code> gibi TOTAL_INCREASING alanlarda:<br />
+- OEM bazen sıfırlanmış değer döndürebilir (ECU değişimi)<br />
+- <code>assessQuality</code> CounterRegression bayrağı koyar<br />
+- Kullanıcıya sorulur: "Sayaç sıfırlandı mı, yoksa veri hatası mı?"</p>
+<p><strong>A5.5 — Çalışma saati köprüsü</strong></p>
+<p><code>RUNNING_HOURS</code> sınıfı bir nokta güncellendiğinde:</p>
+<pre><code>→ RunningHoursLog satırı yazılır (notes: &quot;Otomatik — OEM telematik&quot;)
+→ Part.currentRunningHours güncellenir
+→ Mevcut PM tetikleyici mantığı çalışır (değiştirilmez)
+</code></pre>
+<h3 id="veritaban-degisiklikleri_9">Veritabanı değişiklikleri</h3>
+<p>Yok.</p>
+<h3 id="test-modulleri_9">Test modülleri</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-A5-01</code></td>
+<td>Birim</td>
+<td>ISO 15143-3 yanıt ayrıştırma (fixture'lar)</td>
+<td>20 alan doğru</td>
+</tr>
+<tr>
+<td><code>T-A5-02</code></td>
+<td>Birim</td>
+<td>Eksik/opsiyonel alanlar hata üretmiyor</td>
+<td>Graceful</td>
+</tr>
+<tr>
+<td><code>T-A5-03</code></td>
+<td>Birim</td>
+<td>Sayaç geri gidişi CounterRegression bayrağı alıyor</td>
+<td>Bayrak var</td>
+</tr>
+<tr>
+<td><code>T-A5-04</code></td>
+<td>Entegrasyon</td>
+<td>Artımlı çekme — aynı veri iki kez yazılmıyor</td>
+<td>duplicates</td>
+</tr>
+<tr>
+<td><code>T-A5-05</code></td>
+<td>Entegrasyon</td>
+<td>Ekipman eşlemesi onaysız bağlanmıyor</td>
+<td>Taslak</td>
+</tr>
+<tr>
+<td><code>T-A5-06</code></td>
+<td>Entegrasyon</td>
+<td>Çalışma saati köprüsü <code>Part.currentRunningHours</code> güncelliyor</td>
+<td>Değer doğru</td>
+</tr>
+<tr>
+<td><code>T-A5-07</code></td>
+<td>Entegrasyon</td>
+<td>Arıza kodu (SPN/FMI) alarm/WO tetikliyor</td>
+<td>WO oluştu</td>
+</tr>
+<tr>
+<td><code>T-A5-08</code></td>
+<td>Entegrasyon</td>
+<td>API hatası → kaynak ERROR, uyarı, veri kaybı yok</td>
+<td>Durum doğru</td>
+</tr>
+<tr>
+<td><code>T-A5-09</code></td>
+<td>Entegrasyon</td>
+<td>Sektör uyumsuzsa modül kapalı (F4)</td>
+<td>403</td>
+</tr>
+<tr>
+<td><code>T-A5-10</code></td>
+<td>Güvenlik</td>
+<td>OEM API anahtarı <code>TelemetrySecret</code>'te şifreli</td>
+<td>Düz metin yok</td>
+</tr>
+</tbody>
+</table>
+<h3 id="dogruluk-kontrolu_8">Doğruluk kontrolü</h3>
+<p>OEM verisi zaten üretici tarafından doğrulanmış geliyor — Neryth'in sorumluluğu <strong>completeness</strong> (her çekim döngüsünde eksiksiz alma) ve <strong>doğru eşleme</strong> (yanlış parçaya yazmama). <code>expectedIntervalSec</code> OEM güncelleme sıklığına göre ayarlanır.</p>
+<h3 id="arastrma-notlar_9">Araştırma notları</h3>
+<blockquote class="research"><p><strong>🔬 R-28 — OEM API erişim koşulları ve gerçek şemalar</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Cat (VisionLink), Komatsu (My Komatsu), John Deere (Operations Center), Volvo CE, Hitachi için ISO 15143-3 API erişimi nasıl alınır? Ücretli mi? Geliştirici hesabı gerekiyor mu? Gerçek yanıt şemaları (JSON/XML) nasıl görünüyor — standarda ne kadar uyuyorlar? Sandbox/test ortamı var mı?<br />
+<strong>Çıktı:</strong> Üretici başına erişim adımları + gerçek örnek yanıtlar + sapma listesi.<br />
+<strong>Bloklar:</strong> A5 — <strong>bu fazın uygulanabilirliğini belirler</strong></p>
+<p><strong>🔬 R-29 — Üreticiler standarttan ne kadar sapıyor?</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> ISO 15143-3'ün "19-20 standart alan"ı pratikte her üreticide aynı mı? Hangi üretici hangi alanı atlıyor veya farklı adlandırıyor? Alan bazında uyumluluk matrisi çıkarılabilir mi?<br />
+<strong>Çıktı:</strong> Üretici × alan uyumluluk matrisi → adaptör tasarımını belirler.</p>
+</blockquote>
+<h3 id="kabul-kriterleri-dod_9">Kabul kriterleri (DoD)</h3>
+<ul>
+<li class="cb">En az 1 OEM (tercihen Cat veya John Deere) ile canlı bağlantı kuruldu</li>
+<li class="cb">Ekipman eşleme UI'ı çalışıyor, onaysız bağlanmıyor</li>
+<li class="cb">Çalışma saati köprüsü PM tetikleyicisini besliyor</li>
+<li class="cb"><code>T-A5-01…10</code> tamamı yeşil</li>
+<li class="cb">R-28 sonucu: hangi üreticilerin desteklendiği dokümante edildi</li>
+<li class="cb">A4 gate geçti</li>
+</ul>
+<h3 id="riskler_9">Riskler</h3>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Olasılık</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OEM API erişimi ücretli/zor</td>
+<td><strong>Orta-Yüksek</strong></td>
+<td>R-28 erken; erişim zorsa faz ertelenir (A6'ya öncelik verilir) — Track A'nın diğer fazlarını bloklamaz</td>
+</tr>
+<tr>
+<td>Üreticiler standarttan çok sapıyor</td>
+<td>Orta</td>
+<td>R-29 + üretici başına ince adaptör katmanı</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a6-maritime-yazlm-yolu-signal-k-nmea-ams">A6 — Maritime Yazılım Yolu (Signal K / NMEA / AMS)</h2>
+<p><strong>Amaç:</strong> Gemide <strong>zaten var olan</strong> NMEA 2000 hattı, Signal K sunucusu veya alarm/izleme sistemi (AMS) üzerinden makine verisi al. Yeni donanım yok.<br />
+<strong>Ön koşul:</strong> A3, A4<br />
+<strong>Donanım:</strong> Yok — mevcut gemi PC'si / mevcut Signal K kutusu<br />
+<strong>Süre:</strong> 2.5 hafta<br />
+<strong>Sorumlu ajan:</strong> A2 (<code>neryth-fixer</code>) + A1 (denizcilik standartları) → gate A4 + A5</p>
+<blockquote class="callout"><p><strong>Track A sınırı:</strong> Gemide çalıştırılabilecek bir PC yoksa veya NMEA hattına fiziksel tap gerekiyorsa, o kısım <strong>B4'e</strong> taşınır. Bu faz yalnızca mevcut altyapıyı kullanır.</p>
+</blockquote>
+<h3 id="admlar_9">Adımlar</h3>
+<p><strong>A6.1 — Üç giriş yolu</strong></p>
+<table>
+<thead>
+<tr>
+<th>Yol</th>
+<th>Ön koşul</th>
+<th>Ne alınır</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Signal K sunucusu</strong> (varsa)</td>
+<td>Gemide Signal K kurulu</td>
+<td>REST/WebSocket delta akışı — en kolay yol</td>
+</tr>
+<tr>
+<td><strong>NMEA 2000 doğrudan</strong></td>
+<td>Mevcut PC'de CAN arayüzü var</td>
+<td><code>canboatjs</code> ile PGN çözümleme</td>
+</tr>
+<tr>
+<td><strong>AMS / Modbus</strong></td>
+<td>Alarm-izleme sistemi Modbus sunuyor</td>
+<td>A4 Modbus adaptörü kullanılır (yeni kod yok)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A6.2 — Signal K adaptörü</strong></p>
+<pre><code class="language-typescript">// Signal K delta akışı → kanonik örnekler
+// WebSocket: ws://signalk-host:3000/signalk/v1/stream?subscribe=all
+// Delta formatı: { context, updates: [{ source, timestamp, values: [{path, value}] }] }
+
+const SIGNALK_PATH_MAP: Record&lt;string, { class: MeasurementClass; unit: string }&gt; = {
+  'propulsion.main.revolutions':        { class: 'SPEED_RPM',      unit: 'Hz' },   // SK Hz verir!
+  'propulsion.main.runTime':            { class: 'RUNNING_HOURS',  unit: 's' },    // SK saniye verir!
+  'propulsion.main.coolantTemperature': { class: 'TEMPERATURE',    unit: 'K' },    // SK Kelvin verir!
+  'propulsion.main.oilPressure':        { class: 'PRESSURE',       unit: 'Pa' },   // SK Pascal verir!
+  'propulsion.main.fuel.rate':          { class: 'FUEL_RATE',      unit: 'm3/s' },
+  'tanks.fuel.*.currentLevel':          { class: 'FUEL_LEVEL',     unit: '1' },    // 0..1 oran
+  'electrical.batteries.*.voltage':     { class: 'VOLTAGE',        unit: 'V' },
+  'navigation.position':                { class: 'POSITION_GEO',   unit: 'deg' },
+};
+</code></pre>
+<blockquote class="callout"><p><strong>Kritik doğruluk tuzağı:</strong> Signal K <strong>daima SI birimlerini</strong> kullanır — Kelvin, Pascal, Hz, saniye, m³/s. Kullanıcı °C, bar, RPM, saat bekler. UCUM dönüşümü <strong>zorunludur</strong> ve F5'in "birim uyumsuzluğu" bozulma nedeninin en olası kaynağıdır. Bu eşleme tablosu <code>T-A6-02</code> ile birim birim test edilir.</p>
+</blockquote>
+<p><strong>A6.3 — NMEA 2000 PGN eşlemesi</strong></p>
+<table>
+<thead>
+<tr>
+<th>PGN</th>
+<th>İçerik</th>
+<th>Neryth eşlemesi</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>127488</td>
+<td>Engine Parameters, Rapid</td>
+<td>RPM, boost, tilt/trim</td>
+</tr>
+<tr>
+<td>127489</td>
+<td>Engine Parameters, Dynamic</td>
+<td>Yağ basıncı/sıcaklığı, soğutma suyu sıcaklığı, alternatör gerilimi, yakıt debisi, <strong>motor çalışma saati</strong>, yük %, tork %</td>
+</tr>
+<tr>
+<td>127493</td>
+<td>Transmission Parameters</td>
+<td>Şanzıman yağ basıncı/sıcaklığı</td>
+</tr>
+<tr>
+<td>127505</td>
+<td>Fluid Level</td>
+<td>Tank seviyeleri</td>
+</tr>
+<tr>
+<td>127508</td>
+<td>Battery Status</td>
+<td>Akü gerilimi, akım, sıcaklık</td>
+</tr>
+<tr>
+<td>129029</td>
+<td>GNSS Position Data</td>
+<td>Konum</td>
+</tr>
+<tr>
+<td>130306</td>
+<td>Wind Data</td>
+<td>Rüzgâr</td>
+</tr>
+<tr>
+<td>128267</td>
+<td>Water Depth</td>
+<td>Derinlik</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A6.4 — ISO 19848 / DNV VIS adlandırma</strong></p>
+<p>Maritime tesislerde <code>MeasurementPoint.canonicalName</code> ISO 19848 LocalID formatına uyumlu üretilir:</p>
+<pre><code>Genel format:   /dnv-v2/vis-3-4a/&lt;primary-item&gt;/meta/qty-&lt;quantity&gt;/pos-&lt;position&gt;
+Örnek:          /dnv-v2/vis-3-4a/411.1/C101.663i/meta/qty-temperature/pos-inlet
+</code></pre>
+<p>Bu, Neryth'in dahili <code>canonicalName</code>'ine <strong>ek</strong> bir alan olarak tutulur (<code>MeasurementPoint.scaling</code> JSON'unda değil — ayrı <code>externalIds</code> alanı gerekiyorsa F2'ye eklenir).</p>
+<blockquote class="callout"><p><strong>Basitleştirme kararı:</strong> v1'de LocalID <strong>üretilmez</strong>, yalnızca Signal K tarzı nokta yolu kullanılır. ISO 19848 uyumu bir sonraki iterasyona (V8.1) bırakılır — çünkü DNV Vista SDK Node portu yok (R-30).</p>
+</blockquote>
+<p><strong>A6.5 — Bant genişliği uyarlaması</strong></p>
+<pre><code>Bağlantı profili tespit edilir (agent ölçer):
+  · Yüksek bant (Starlink)  →  deadband gevşek, 1–5 sn örnekleme
+  · Düşük bant (VSAT)       →  deadband sıkı, 60 sn örnekleme, agresif toplu gönderim
+  · Bağlantı yok            →  store-and-forward, limanda toplu gönderim
+</code></pre>
+<p><strong>A6.6 — Noon report ön-doldurma</strong></p>
+<p>Mürettebat kabulünün anahtarı:</p>
+<pre><code>Telemetriden otomatik doldurulur:
+  · Ana makine çalışma saati (dönem farkı)
+  · Yakıt tüketimi (dönem farkı)
+  · Ortalama devir
+  · Kat edilen mesafe (GPS)
+  · Jeneratör çalışma saatleri
+
+Mürettebat yalnızca ONAYLAR veya düzeltir.
+</code></pre>
+<blockquote class="callout"><p><strong>Bu özellik, "mürettebat sensör kurulumuna direnir mi" riskinin doğrudan panzehiridir:</strong> sistem iş yükü <strong>ekleyen</strong> değil <strong>azaltan</strong> bir şey olarak konumlanır.</p>
+</blockquote>
+<h3 id="veritaban-degisiklikleri_10">Veritabanı değişiklikleri</h3>
+<p>Yok. (ISO 19848 LocalID için ileride <code>MeasurementPoint.externalIds Json?</code> alanı gerekebilir — V8.1'e ertelendi.)</p>
+<h3 id="test-modulleri_10">Test modülleri</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Tip</th>
+<th>Ne test eder</th>
+<th>Başarı kriteri</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T-A6-01</code></td>
+<td>Birim</td>
+<td>Signal K delta ayrıştırma</td>
+<td>Fixture'lar doğru</td>
+</tr>
+<tr>
+<td><code>T-A6-02</code></td>
+<td><strong>Birim</strong></td>
+<td><strong>Signal K SI birim dönüşümü: K→°C, Pa→bar, Hz→RPM, s→saat, oran→%</strong></td>
+<td><strong>Tüm dönüşümler ±0.01 doğru</strong></td>
+</tr>
+<tr>
+<td><code>T-A6-03</code></td>
+<td>Birim</td>
+<td>NMEA 2000 PGN 127489 çözümleme</td>
+<td>10 alan doğru</td>
+</tr>
+<tr>
+<td><code>T-A6-04</code></td>
+<td>Birim</td>
+<td>Motor çalışma saati PGN'den doğru çıkarılıyor</td>
+<td>Değer doğru</td>
+</tr>
+<tr>
+<td><code>T-A6-05</code></td>
+<td>Entegrasyon</td>
+<td>Signal K test sunucusuna karşı canlı akış</td>
+<td>Örnekler geliyor</td>
+</tr>
+<tr>
+<td><code>T-A6-06</code></td>
+<td>Entegrasyon</td>
+<td>Bağlantı profili değişimi deadband'ı ayarlıyor</td>
+<td>Ayar değişti</td>
+</tr>
+<tr>
+<td><code>T-A6-07</code></td>
+<td>Entegrasyon</td>
+<td>Uzun kesinti (7 gün) sonrası replay</td>
+<td>Veri kaybı yok</td>
+</tr>
+<tr>
+<td><code>T-A6-08</code></td>
+<td>Entegrasyon</td>
+<td>Noon report ön-doldurma doğru değerler üretiyor</td>
+<td>Manuel hesapla eşleşiyor</td>
+</tr>
+<tr>
+<td><code>T-A6-09</code></td>
+<td>Entegrasyon</td>
+<td>MARITIME modülü kapalıysa 403</td>
+<td>403</td>
+</tr>
+<tr>
+<td><code>T-A6-10</code></td>
+<td><strong>Doğruluk</strong></td>
+<td>72 saat Signal K simülasyonu, bilinen değerler</td>
+<td>≥%99.5</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong><code>T-A6-02</code> bu fazın en riskli testidir.</strong> Birim dönüşüm hatası sessizdir ve felakettir: 353 K sıcaklığı 353 °C olarak göstermek alarm sistemini anlamsızlaştırır.</p>
+</blockquote>
+<h3 id="dogruluk-kontrolu_9">Doğruluk kontrolü</h3>
+<p>Maritime yolunda birincil doğruluk riski <strong>birim dönüşümü</strong>dür (F5 bozulma nedeni #4). İkincil risk <strong>completeness</strong> — uydu kesintileri. Store-and-forward ikincisini çözer; <code>T-A6-02</code> birincisini.</p>
+<h3 id="arastrma-notlar_10">Araştırma notları</h3>
+<blockquote class="research"><p><strong>🔬 R-30 — DNV Vista SDK ve ISO 19848 Node desteği</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> <code>dnv-opensource/vista-sdk</code> C#/Java/Python sunuyor — TypeScript/Node portu var mı veya planlanıyor mu? LocalID üretimi bir REST servisi olarak sunuluyor mu? Neryth v1'de ISO 19848 uyumu olmadan maritime müşteriye satış yapılabilir mi, yoksa klas kuruluşu bunu şart koşuyor mu?<br />
+<strong>Çıktı:</strong> Node desteği durumu + v1'de gerekli mi kararı.<br />
+<strong>Bloklar:</strong> A6.4</p>
+<p><strong>🔬 R-31 — Signal K birim sistemi tam referansı</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Signal K spesifikasyonunun tam birim tablosunu çıkar — hangi path hangi SI biriminde? Özellikle: <code>propulsion.*.runTime</code>, <code>revolutions</code>, <code>coolantTemperature</code>, <code>fuel.rate</code>, <code>tanks.*.currentLevel</code>. Sapmalar/istisnalar var mı? Signal K sunucu eklentileri birimi değiştirebilir mi?<br />
+<strong>Çıktı:</strong> Tam path→birim tablosu (koda doğrudan girecek).<br />
+<strong>Bloklar:</strong> A6.2, T-A6-02 — <strong>YÜKSEK ÖNCELİK</strong></p>
+<p><strong>🔬 R-32 — Gemide mevcut PC ve Signal K yaygınlığı</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code> + saha görüşmesi<br />
+<strong>Soru:</strong> Ticari gemilerde (yat değil) Signal K ne kadar yaygın? Çoğu ticari gemide köprüde/makine dairesinde agent kurulabilecek bir Windows PC var mı? AMS (alarm-izleme sistemi) genelde Modbus dışa açıyor mu? Bu, A6'nın gerçekten "donanımsız" olup olmadığını belirler.<br />
+<strong>Çıktı:</strong> Gerçekçilik değerlendirmesi. Eğer çoğu gemide PC yoksa A6'nın büyük kısmı B4'e taşınır.<br />
+<strong>Bloklar:</strong> A6 kapsamı — <strong>YÜKSEK ÖNCELİK</strong></p>
+<p><strong>🔬 R-33 — NMEA 2000 hattına salt-okunur bağlanma</strong><br />
+<strong>Ajan:</strong> <code>general-purpose</code><br />
+<strong>Soru:</strong> Mevcut bir NMEA 2000 ağına dinleyici olarak bağlanmak için ne gerekir? USB-CAN adaptörü donanım sayılır mı (~$150 — Track B'ye mi girer)? Bazı gemi PC'lerinde zaten CAN arayüzü olur mu? Ağa cihaz eklemek NMEA 2000 adres çakışması yaratır mı?<br />
+<strong>Çıktı:</strong> Donanım gerekliliği kararı → A6 mı B4 mü.</p>
+</blockquote>
+<h3 id="kabul-kriterleri-dod_10">Kabul kriterleri (DoD)</h3>
+<ul>
+<li class="cb">Signal K adaptörü çalışıyor, birim dönüşümleri doğrulandı</li>
+<li class="cb"><code>T-A6-02</code> tüm birim dönüşümlerinde geçti</li>
+<li class="cb">Bant genişliği uyarlaması çalışıyor</li>
+<li class="cb">Noon report ön-doldurma çalışıyor</li>
+<li class="cb">R-32 sonucuna göre A6 kapsamı netleştirildi (donanım gerekiyorsa ilgili kısım B4'e taşındı)</li>
+<li class="cb"><code>T-A6-01…10</code> tamamı yeşil</li>
+<li class="cb">A4 + A5 gate geçti</li>
+</ul>
+<h3 id="riskler_10">Riskler</h3>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Olasılık</th>
+<th>Azaltma</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ticari gemilerde Signal K yaygın değil</td>
+<td><strong>Yüksek</strong></td>
+<td>R-32; Modbus/AMS yolu birincil, Signal K ikincil olabilir</td>
+</tr>
+<tr>
+<td>Birim dönüşüm hatası sessizce yanlış veri üretir</td>
+<td>Orta</td>
+<td><code>T-A6-02</code> + plausibleMin/Max ile ikinci savunma (353 °C makul aralık dışı)</td>
+</tr>
+<tr>
+<td>CAN adaptörü donanım gerektirir</td>
+<td>Orta</td>
+<td>R-33; gerekiyorsa o kısım B4'e taşınır, A6 Modbus/SignalK ile sınırlanır</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="a7-devreye-alma-deneyimi-ve-otomatik-kesif">A7 — Devreye Alma Deneyimi ve Otomatik Keşif</h2>
+<p><strong>Amaç:</strong> Müşterinin <strong>en az uğraşacağı</strong> ve <strong>en yüksek doğrulukla bağlanacağı</strong> kurulum akışını inşa et. Bu faz, %99.5 hedefinin insan tarafındaki garantisidir.<br />
+<strong>Ön koşul:</strong> A3, A4<br />
+<strong>Donanım:</strong> Yok<br />
+<strong>Süre:</strong> 3 hafta<br />
+<strong>Sorumlu ajan:</strong> A6 (<code>neryth-ux</code>) + A7 (<code>neryth-ai</code>) + A2 → gate A4 + A3</p>
+<blockquote class="callout"><p><strong>Bu faz ürünün satılabilirliğini belirler.</strong> Teknik mimari mükemmel olsa bile kurulum zorsa ürün rafta kalır.</p>
+</blockquote>
+<h3 id="admlar_10">Adımlar</h3>
+<p><strong>A7.1 — Saha Anketi Sihirbazı (kurulumdan önce)</strong></p>
+<pre><code>Adım 1  Tesis profili
+        &quot;Bu tesiste kaç makine var?&quot; · &quot;Hangi sektör?&quot;
+
+Adım 2  Kontrol paneli fotoğrafı           ← AI kullanımı
+        Kullanıcı panel fotoğrafı yükler
+        → Vision modeli: marka/model/protokol tahmini
+        → &quot;Bu bir Siemens S7-1200 gibi görünüyor. OPC UA veya
+           Modbus TCP ile bağlanabilir.&quot;
+
+Adım 3  Ağ ve port durumu
+        &quot;Bu makineler bir ağa bağlı mı?&quot; (Evet / Hayır / Bilmiyorum)
+        &quot;Tesiste sürekli açık bir bilgisayar var mı?&quot;
+        &quot;Panelde ne tür port görüyorsunuz?&quot;
+          [ RJ45 Ethernet ] [ 9 pinli seri ] [ Yeşil/mor Siemens konnektör ]
+          [ Hiçbiri / bilmiyorum ]        ← görselli seçim, teknik bilgi gerekmez
+
+Adım 4  ERİŞİLEBİLİRLİK SINIFI ataması        ← Bölüm 3.4
+        Her makineye 1–6 arası basamak atanır:
+          fotoğraf AI tahmini + port cevabı + otomatik keşif (varsa)
+        → MachineAccessAssessment kaydı oluşur
+        → Basamak 6 çıkarsa KC-9 tetiklenir:
+          &quot;Bu makine için PLC kartı gerekiyor gibi görünüyor.
+           Ama sadece çalışma saati takibi istiyorsanız, $120'lık bir
+           akım kelepçesi PLC'ye hiç dokunmadan bunu çözer.
+           Hangisi ihtiyacınızı karşılar?&quot;
+          → cevap tier5Considered / tier5RejectedReason olarak kaydedilir
+
+Adım 5  Sonuç — Bağlantı Planı
+        → Tesis erişilebilirlik profili (Bölüm 3.4.5)
+        → Makine başına: basamak, çözüm, tahmini maliyet
+        → Hangi yol (A3 push / A4 agent / A5 OEM / B0 gateway)
+        → Aşamalı öneri: &quot;Bugün $0 ile 12 makineyle başlayın&quot;
+        → Tahmini kurulum süresi
+        → PDF olarak indirilebilir (satış aracı)
+        → Donanım gerekiyorsa: BOM + partner yönlendirme (Neryth SATMAZ, KC-10)
+</code></pre>
+<p><strong>A7.2 — Otomatik keşif ve cihaz tanıma</strong></p>
+<pre><code>Agent taraması sonucu → Neryth UI
+
+┌─────────────────────────────────────────────────────────┐
+│  3 cihaz bulundu                                        │
+├─────────────────────────────────────────────────────────┤
+│  ☑ Schneider PM5560 · Enerji sayacı   192.168.1.40:502  │
+│     ✓ Profil eşleşti — 14 ölçüm noktası hazır           │
+│  ☑ ABB ACS580 · Sürücü                192.168.1.55:502  │
+│     ✓ Profil eşleşti — 9 ölçüm noktası hazır            │
+│  ☐ Bilinmeyen cihaz                   192.168.1.10:4840 │
+│     ⚠ OPC UA sunucusu — noktalar taranacak              │
+└─────────────────────────────────────────────────────────┘
+                    [ Seçilenleri Ekle ]
+</code></pre>
+<p><strong>A7.3 — Cihaz Profil Kütüphanesi</strong></p>
+<blockquote>
+<p><strong>Kurulum süresini 10× kısaltan tek özellik budur.</strong></p>
+</blockquote>
+<p><strong>v1 için hedef: 50 profil</strong></p>
+<table>
+<thead>
+<tr>
+<th>Kategori</th>
+<th>Örnek modeller</th>
+<th>Adet</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Enerji sayaçları</td>
+<td>Schneider PM5xxx, Siemens PAC, Carlo Gavazzi EM, Janitza UMG</td>
+<td>12</td>
+</tr>
+<tr>
+<td>Sürücüler (VFD)</td>
+<td>ABB ACS580/880, Danfoss FC, Yaskawa A1000, Schneider ATV</td>
+<td>10</td>
+</tr>
+<tr>
+<td>PLC'ler</td>
+<td>Siemens S7-1200/1500, Beckhoff CX, Allen-Bradley CompactLogix</td>
+<td>8</td>
+</tr>
+<tr>
+<td>Jeneratör kontrolörleri</td>
+<td>DSE 7320/8610, ComAp InteliLite, Woodward easYgen</td>
+<td>6</td>
+</tr>
+<tr>
+<td>Marine motor (J1939)</td>
+<td>Standart PGN seti — üreticiden bağımsız</td>
+<td>4</td>
+</tr>
+<tr>
+<td>UPS / güç</td>
+<td>APC, Eaton, Riello (Modbus)</td>
+<td>4</td>
+</tr>
+<tr>
+<td>HVAC / BMS</td>
+<td>Yaygın BACnet cihazları</td>
+<td>6</td>
+</tr>
+</tbody>
+</table>
+<p>Profil şeması (<code>DeviceProfile.pointTemplates</code>):</p>
+<pre><code class="language-jsonc">[
+  {
+    &quot;canonicalName&quot;: &quot;motor.speed&quot;,
+    &quot;displayName&quot;: &quot;Motor Hızı&quot;,
+    &quot;measurementClass&quot;: &quot;SPEED_RPM&quot;,
+    &quot;canonicalUnit&quot;: &quot;/min&quot;,
+    &quot;valueKind&quot;: &quot;MEASUREMENT&quot;,
+    &quot;rawTag&quot;: &quot;40001&quot;,
+    &quot;dataType&quot;: &quot;INT16&quot;,
+    &quot;scaling&quot;: { &quot;factor&quot;: 1, &quot;offset&quot;: 0, &quot;signed&quot;: true },
+    &quot;expectedIntervalSec&quot;: 5,
+    &quot;plausibleMin&quot;: 0, &quot;plausibleMax&quot;: 3600, &quot;maxRateOfChange&quot;: 500
+  }
+]
+</code></pre>
+<blockquote>
+<p><strong>Profil doğrulama kuralı:</strong> Bir profil, gerçek bir cihazda test edilip <code>verifiedAt</code> işaretlenmeden "önerilen" olarak gösterilmez; doğrulanmamış profiller "topluluk katkısı — doğrulanmadı" etiketiyle sunulur.</p>
+</blockquote>
+<p><strong>A7.4 — AI destekli tag eşleme (bilinmeyen cihazlar için)</strong></p>
+<pre><code>1. OPC UA Browse / Modbus register map import → ham tag listesi
+2. Her tag için bağlam toplanır:
+   { rawTag, opcUaDisplayName, opcUaDescription, plcComment,
+     dataType, currentValue, engineeringUnit }
+3. Embedding: text-embedding-3-small (1536-dim)
+4. pgvector ANN araması — kanonik örnek kütüphanesine karşı
+   FİLTRE: companyId + facilityId  ← TM-4 savunması, atlanabilir DEĞİL
+5. Öneri: canonicalName + measurementClass + unit + scaling + güven
+6. TagMappingSuggestion satırı yazılır (denetim izi)
+7. UI: öneri gösterilir, kullanıcı ONAYLAR / DÜZELTİR / REDDEDER
+8. Onaylanınca MeasurementPoint oluşur (isActive=false, commissionedAt=null)
+</code></pre>
+<p><strong>Güven eşiği:</strong> <code>confidence &lt; 0.70</code> → öneri gösterilmez, manuel eşleme akışına düşülür.</p>
+<p><strong>A7.5 — Devreye alma doğrulaması (DAS Katman 1 uygulaması)</strong></p>
+<pre><code>┌──────────────────────────────────────────────────────────┐
+│  Nokta Doğrulama · Soğutma Suyu Sıcaklığı                │
+├──────────────────────────────────────────────────────────┤
+│  Ham değer (register 40012):   784                        │
+│  Dönüştürülmüş:                78.4 °C                    │
+│                                                           │
 │  Fiziksel göstergede ne yazıyor?                          │
 │  [  78.5  ] °C                                            │
 │                                                           │

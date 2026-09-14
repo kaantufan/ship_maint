@@ -1,7 +1,7 @@
 # Plan ve Rapor Sınıflandırma Kuralları
 
 **Snapshot tarihi:** 2026-08-19
-**Kanonik snapshot:** `codex/program-closure-20260819@1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
+**Repo snapshotı:** `server_switch@a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054`
 **Canlı production:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` (2026-08-19 SSH readback)
 
 ## Otorite sırası
@@ -27,7 +27,7 @@ Bir alt katmandaki `PASS`, üst katmandaki güncel `BLOCKED` veya eksik kanıtı
 - **Release/production:** deploy, exact SHA, final gate, release evidence ve production verdict.
 - **Security:** tenant/facility izolasyonu, auth, secret, dependency, raw SQL, privacy ve provider güvenliği.
 - **Quality/testing:** test, coverage, smoke, QA, bug ve kullanıcı doğrulaması.
-- **Product/UX:** ürün gereksinimleri, SRS/SDD, landing, UI/UX, tasarım, erişilebilirlik ve ürün kapsamı.
+- **Product/UX:** landing, UI/UX, tasarım, erişilebilirlik, ürün kapsamı.
 - **Market/commercial:** fiyatlandırma, pazar, rekabet, satış sunumu.
 - **Operations/incidents:** backup, email deliverability, runtime, storage, origin, retention ve operasyon vakaları.
 - **Historical:** arşiv altındaki eski sürüm kanıtları.
@@ -37,5 +37,5 @@ Bir alt katmandaki `PASS`, üst katmandaki güncel `BLOCKED` veya eksik kanıtı
 - Kanonik corpus: ana repo root belgeleri, `docs/`, `.superpowers/sdd/`, `reports/` ve `scripts/landing/preview-lab/PLAN.md`.
 - Plan-benzeri dosya adları rapor kelimesi de taşısa önce plan kataloğuna girer; aynı kaynak plan ve rapor indekslerinde birlikte yer alamaz.
 - Nested worktree'lerdeki aynı yollar tekrar kataloglanmaz; worktree registry'sinde kaynak olarak tutulur.
-- Production OpenAI planı canlı release worktree'sinden kanonik çalışma hattına alınmış ve normal repo kaynağı olarak kataloglanmıştır.
+- Ayrı ve daha yeni tek dış kaynak olan production OpenAI planı ayrıca kataloglanır.
 - Bu düzen fiziksel taşıma yapmaz. Fiziksel taşıma ancak temiz docs branch, referans taraması ve link gate sonrasında kalan-iş planındaki görevle yapılabilir.

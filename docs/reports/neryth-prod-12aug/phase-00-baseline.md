@@ -150,3 +150,5 @@ d242d07 fix(mobile): bound Android evidence inventory
 ## Task 1 checkpoint kararı
 
 **BLOCKED_FOR_NEXT_TASK / APPROVAL_REQUIRED.** Plan Task 1, baseline ve kapsamın insan tarafından onaylanmasından önce Task 2 worktree/branch oluşturmayı yasaklıyor. Ayrıca plan metninde “excluded altı özellik” denirken Global Constraints listesinde yedi ayrı dış kapsam maddesi var; bu sayım çelişkisi implementation başlamadan netleştirilmeli. Mevcut baseline raporu ve exact base SHA için onay gelmeden branch, scope guard veya feature kodu oluşturulmayacak.
+
+
