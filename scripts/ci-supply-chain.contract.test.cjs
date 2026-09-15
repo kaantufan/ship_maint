@@ -10,6 +10,16 @@ const workflowPath = path.join(root, '.github', 'workflows', 'ci.yml');
 const dependabotPath = path.join(root, '.github', 'dependabot.yml');
 const workflow = fs.readFileSync(workflowPath, 'utf8');
 
+function getJobSource(jobName) {
+    const marker = `  ${jobName}:\n`;
+    const start = workflow.indexOf(marker);
+    assert.notEqual(start, -1, `missing CI job: ${jobName}`);
+
+    const remaining = workflow.slice(start + marker.length);
+    const nextJob = remaining.search(/^  [a-zA-Z0-9_-]+:\n/m);
+    return nextJob === -1 ? remaining : remaining.slice(0, nextJob);
+}
+
 test('CI grants read-only repository permissions and pins every action and service image', () => {
     assert.match(workflow, /\npermissions:\n {2}contents: read\n/);
     const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#.*)?$/gm)]
@@ -41,6 +51,34 @@ test('CI executes the reconciliation lease contract on its own disposable databa
     assert.match(workflow, /neryth_mobile_attachment_trigger_reconcile_ci/);
     assert.match(workflow, /RUN_DOCUMENT_MALWARE_RECONCILIATION_POSTGRES:\s*['"]?1['"]?/);
     assert.match(workflow, /NERYTH_DOCUMENT_MALWARE_RECONCILIATION_TEST_DATABASE_URL:/);
+});
+
+test('every backend CI install restores the shared dependency graph first', () => {
+    const backendJobs = [
+        'lint-and-typecheck',
+        'test-backend',
+        'build',
+        'security-scan',
+    ];
+
+    for (const jobName of backendJobs) {
+        const job = getJobSource(jobName);
+        assert.match(
+            job,
+            /cache-dependency-path:\s*\|[\s\S]*?shared\/package-lock\.json/,
+            `${jobName} must include the shared lockfile in its npm cache key`,
+        );
+
+        const sharedDirectory = job.indexOf('working-directory: shared');
+        const sharedInstall = job.indexOf('run: npm ci', sharedDirectory);
+        const backendDirectory = job.indexOf('working-directory: backend');
+        const backendInstall = job.indexOf('npm ci', backendDirectory);
+
+        assert.ok(sharedDirectory >= 0, `${jobName} must install shared dependencies`);
+        assert.ok(sharedInstall > sharedDirectory, `${jobName} must run npm ci in shared`);
+        assert.ok(backendDirectory > sharedInstall, `${jobName} must prepare shared before backend`);
+        assert.ok(backendInstall > backendDirectory, `${jobName} must run npm ci in backend`);
+    }
 });
 
 test('Dependabot tracks immutable GitHub Action updates', () => {

@@ -86,7 +86,12 @@ describe('API key lifecycle', () => {
     }));
     const req = {
       user: { companyId },
-      body: { name: 'Zapier', permissions: ['read:facilities'], facilityIds: [facilityId], expiresAt: '2026-09-01T00:00:00Z' },
+      body: {
+        name: 'Zapier',
+        permissions: ['read:facilities'],
+        facilityIds: [facilityId],
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      },
     };
     const res = response();
 
