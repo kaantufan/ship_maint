@@ -15,6 +15,7 @@ if (!source) {
 
 const validator = join(root, 'scripts/mobile-security/validate-sbom.mjs');
 const generator = join(root, 'scripts/mobile-security/generate-sbom.sh');
+const normalizer = join(root, 'scripts/mobile-security/normalize-sbom.mjs');
 const temporary = mkdtempSync(join(tmpdir(), 'neryth-sbom-test-'));
 const validPath = join(temporary, 'valid.cdx.json');
 copyFileSync(resolve(source), validPath);
@@ -31,6 +32,29 @@ function expectRejected(name, document, pattern) {
 try {
   const valid = spawnSync('node', [validator, validPath], { cwd: root, encoding: 'utf8' });
   assert.equal(valid.status, 0, valid.stderr || valid.stdout);
+
+  const canonicalComponent = original.components.find((component) => component['bom-ref'] === 'metro@0.84.4');
+  const canonicalDependency = original.dependencies.find((dependency) => dependency.ref === canonicalComponent?.['bom-ref']);
+  assert.ok(canonicalComponent && canonicalDependency, 'fixture must contain the reviewed Metro component and dependency');
+  const duplicatePath = join(temporary, 'duplicate-input.cdx.json');
+  writeFileSync(duplicatePath, JSON.stringify({
+    ...original,
+    components: [...original.components, { ...canonicalComponent, name: 'metro-alias' }],
+    dependencies: [...original.dependencies, { ...canonicalDependency }],
+  }));
+  const normalized = spawnSync('node', [normalizer, duplicatePath], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 100 * 1024 * 1024,
+  });
+  assert.equal(normalized.status, 0, normalized.stderr || normalized.stdout);
+  const normalizedDocument = JSON.parse(normalized.stdout);
+  assert.equal(normalizedDocument.components.length, original.components.length);
+  assert.equal(normalizedDocument.dependencies.length, original.dependencies.length);
+  const normalizedPath = join(temporary, 'normalized.cdx.json');
+  writeFileSync(normalizedPath, normalized.stdout, { mode: 0o600 });
+  const normalizedValidation = spawnSync('node', [validator, normalizedPath], { cwd: root, encoding: 'utf8' });
+  assert.equal(normalizedValidation.status, 0, normalizedValidation.stderr || normalizedValidation.stdout);
 
   const removed = original.components[0];
   expectRejected('missing-lock-component', {
