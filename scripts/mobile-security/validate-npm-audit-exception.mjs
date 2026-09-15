@@ -13,8 +13,8 @@ const lockPath = resolve(repositoryRoot, 'mobile/package-lock.json');
 const provenancePath = resolve(repositoryRoot, 'mobile/vendor/image-size/PROVENANCE.json');
 const expectedAdvisories = ['GHSA-w3rx-r6r6-pgpr', 'GHSA-5p2g-fcmc-qvqq'];
 const expectedChain = [
-  ['node_modules/expo', '57.0.14'],
-  ['node_modules/@expo/metro', '56.0.0'],
+  ['node_modules/react-native', '0.86.3'],
+  ['node_modules/@react-native/community-cli-plugin', '0.86.3'],
   ['node_modules/metro', '0.84.4'],
   ['vendor/image-size', '2.0.3-neryth.0'],
 ];
@@ -67,8 +67,8 @@ export function validateAuditRemediation({ policy, packageManifest, lockRaw, loc
     if (remediation?.resolvedChain?.[index]?.path !== path || remediation?.resolvedChain?.[index]?.version !== version) errors.push(`dependency remediation chain drifted at ${path}`);
     if (lock.packages?.[path]?.version !== version) errors.push(`mobile lock resolved ${path} at ${lock.packages?.[path]?.version ?? 'missing'}, expected ${version}`);
   }
-  if (lock.packages?.['node_modules/expo']?.dependencies?.['@expo/metro'] !== '~56.0.0') errors.push('Expo to @expo/metro dependency edge drifted');
-  if (lock.packages?.['node_modules/@expo/metro']?.dependencies?.metro !== '0.84.4') errors.push('@expo/metro to Metro dependency edge drifted');
+  if (lock.packages?.['node_modules/react-native']?.dependencies?.['@react-native/community-cli-plugin'] !== '0.86.3') errors.push('React Native to community CLI plugin dependency edge drifted');
+  if (lock.packages?.['node_modules/@react-native/community-cli-plugin']?.dependencies?.metro !== '^0.84.3') errors.push('community CLI plugin to Metro dependency edge drifted');
   if (lock.packages?.['node_modules/metro']?.dependencies?.['image-size'] !== '^1.0.2') errors.push('Metro image-size compatibility edge drifted');
   if (lock.packages?.['vendor/image-size']?.license !== 'MIT' || lock.packages?.['vendor/image-size']?.dependencies?.queue !== '6.0.2') errors.push('vendored image-size runtime package metadata drifted');
   if (lock.packages?.['node_modules/uuid']?.version !== '11.1.1') errors.push('mobile uuid override must resolve exactly 11.1.1');

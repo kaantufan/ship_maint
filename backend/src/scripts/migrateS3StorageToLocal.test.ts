@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -9,7 +10,7 @@ import {
 const roots: string[] = [];
 
 function root(): { uploads: string; state: string } {
-    const base = fs.mkdtempSync('/private/tmp/neryth-s3-local-migration-');
+    const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'neryth-s3-local-migration-'));
     roots.push(base);
     const uploads = path.join(base, 'uploads');
     const state = path.join(base, 'state');
