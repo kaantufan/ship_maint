@@ -21,3 +21,4 @@ Arşiv altındaki eski sürüm raporları.
 | [docs/archive/v71/NERYTH_V71_AUDIT_REPORT.md](../../../archive/v71/NERYTH_V71_AUDIT_REPORT.md) | Neryth V7.1 — Sektör-Bağlı Terminoloji Audit Raporu | Durum sinyali yok; bağlamla okunmalı. |
 | [docs/archive/v71/NERYTH_V71_SMOKE_REPORT.md](../../../archive/v71/NERYTH_V71_SMOKE_REPORT.md) | Neryth V7.1 — E2E Smoke Test Raporu | PASS 4 / open-blocked-fail 0 |
 | [docs/archive/v72/NERYTH_V72_SPRINT_SUMMARY.md](../../../archive/v72/NERYTH_V72_SPRINT_SUMMARY.md) | v7.2 Security Hardening Sprint — Özet (7 Mayıs 2026) | Durum sinyali yok; bağlamla okunmalı. |
+

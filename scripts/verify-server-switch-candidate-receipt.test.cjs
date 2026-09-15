@@ -24,6 +24,21 @@ if [ "$1" = "-G" ]; then
 fi
 printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-sample","releaseSha":"${sha}","images":{"backend":"sha256:${'b'.repeat(64)}","frontend":"sha256:${'c'.repeat(64)}","worker":"sha256:${'d'.repeat(64)}"}}'
 `, { mode: 0o700 });
+  fs.writeFileSync(path.join(bin, 'stat'), `#!/bin/sh
+if [ "$1" = "-f" ]; then
+  printf '700 999\n'
+  exit 1
+fi
+if [ "$1" = "-c" ]; then
+  "$STAT_NODE" -e '
+const fs = require("node:fs");
+const stat = fs.lstatSync(process.argv[1]);
+process.stdout.write((stat.mode & 0o777).toString(8) + " " + String(stat.uid) + "\\n");
+' "$3"
+  exit 0
+fi
+exit 64
+`, { mode: 0o700 });
   const receipt = path.join(dir, 'receipt.json');
   const signature = path.join(dir, 'receipt.json.asc');
   const createdAt = overrides.createdAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -64,6 +79,7 @@ function run(item, targetIp = '203.0.113.44') {
       ...process.env,
       PATH: `${item.bin}:${process.env.PATH}`,
       RELEASE_EVIDENCE_SIGNING_FINGERPRINT: fingerprint,
+      STAT_NODE: process.execPath,
     },
   });
 }

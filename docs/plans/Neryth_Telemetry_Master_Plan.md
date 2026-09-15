@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 56048)
-Total output lines: 4426
-
 # Neryth_Telemetry_Master_Plan
 
 > **Sürüm:** 1.1 · **Tarih:** 10 Ağustos 2026 · **Sahip:** Kaan
@@ -2138,7 +2135,464 @@ Türetilmiş metrikler için doğruluk = **formül doğruluğu**, sensör doğru
 |---|---|
 | **Güven eşiği** | `confidence < 0.85` → değer önerilmez, manuel giriş istenir |
 | **Aralık kontrolü** | Okunan değer `plausibleMin/Max` dışındaysa uyarı + onay zorunlu |
-| **Önceki o…6048 tokens truncated…nedir (yavaş, sıralı, yalnızca bilinen portlar)? IDS/IPS alarmı üretir mi? Müşteriden açık onay alınmalı mı?
+| **Önceki okumayla karşılaştırma** | Ani sıçrama varsa "Emin misiniz? Önceki okuma 76.2 idi" |
+| **Sayaç monotonluğu** | `TOTAL_INCREASING` noktada azalma → uyarı |
+| **Fotoğraf saklanır** | Denetim izi — değer sorgulanırsa fotoğrafa dönülür |
+| **Düzeltme geri beslemesi** | Teknisyen düzeltirse, düzeltme kaydedilir → model prompt'u iyileştirme verisi |
+
+**A2.4 — Maliyet kontrolü**
+
+- Fotoğraf çözünürlüğü istemcide düşürülür (gösterge bölgesi kırpılır)
+- Mevcut `AiCostLog` ve `AiUsageQuota` tabloları kullanılır — yeni tablo yok
+- Kiracı bazında aylık OCR kotası; aşılırsa manuel girişe düşer (özellik kapanmaz, sadece OCR devre dışı)
+
+**A2.5 — Offline çalışma**
+
+Gemide/sahada internet olmayabilir:
+- Fotoğraf ve manuel değer yerel kuyruğa alınır
+- Bağlantı gelince yüklenir, OCR o zaman çalışır
+- Teknisyen zaten değeri elle girmişse OCR yalnızca **doğrulama** amaçlı çalışır
+
+### Veritabanı değişiklikleri
+Yok — mevcut `Photo` tablosu + F2 telemetri tabloları.
+
+### Test modülleri
+
+| ID | Tip | Ne test eder | Başarı kriteri |
+|---|---|---|---|
+| `T-A2-01` | Birim | Güven < 0.85 → değer önerilmiyor | Öneri yok |
+| `T-A2-02` | Birim | Aralık dışı değer → uyarı bayrağı | Uyarı var |
+| `T-A2-03` | Birim | Sayaç azalması → uyarı | Uyarı var |
+| `T-A2-04` | Entegrasyon | Onaylanmadan veri yazılmıyor | 0 satır |
+| `T-A2-05` | Entegrasyon | Kota aşımında manuel girişe düşüyor, hata vermiyor | Akış devam ediyor |
+| `T-A2-06` | **Doğruluk** | **50 gerçek gösterge fotoğrafından oluşan test seti** | ≥ %95 doğru okuma (±%1) |
+| `T-A2-07` | Doğruluk | Zorlu koşullar seti (parlama, açı, kir, düşük ışık) | ≥ %85 veya güven düşük işaretli |
+| `T-A2-08` | Entegrasyon | Offline kuyruk — bağlantı gelince işleniyor | Tüm kayıtlar işlendi |
+| `T-A2-09` | Güvenlik | Fotoğraf başka kiracı tarafından erişilemiyor | 403 |
+| `T-A2-10` | e2e (mobil) | Baştan sona okuma akışı | Değer kaydedildi |
+
+> **`T-A2-06` kritik:** Gerçek saha fotoğrafından oluşan bir test seti oluşturulmalı. Pilot müşteriden 50+ gösterge fotoğrafı toplanır, gerçek değerleri elle etiketlenir, regresyon testi olarak repoya konur.
+
+### Doğruluk kontrolü
+OCR için hedef **%95** (±%1 tolerans), %99.5 değil. Gerekçe: OCR insan onayından geçiyor, ham telemetri geçmiyor. DAS'ta VISION_OCR kaynaklı noktalar ayrı bir SLO sınıfında raporlanır ve tesis skoruna **%95 eşiğiyle** dahil edilir.
+
+> **Bu, planın tek yerinde %99.5'ten sapılan noktadır ve gerekçesi açıkça yazılmıştır:** insan onayı zincirde olduğu için sistem doğruluğu değil, öneri doğruluğu ölçülür.
+
+### Araştırma notları
+
+> **🔬 R-17 — Analog kadran okumada vision modeli performansı**
+> **Ajan:** `general-purpose`
+> **Soru:** GPT-4o / GPT-4o-mini analog manometre/termometre ibresini okuyabiliyor mu? Hangi prompt stratejisi en iyi sonuç veriyor (doğrudan sor / önce kadran aralığını sor / bounding box iste)? Alternatif: özel eğitilmiş küçük model (YOLO + ibre açısı geometrisi) mı daha doğru? Açık kaynak "analog gauge reading" projeleri neler?
+> **Çıktı:** Model seçimi + prompt şablonu + beklenen doğruluk aralığı + maliyet/okuma.
+> **Bloklar:** A2.1 — **YÜKSEK ÖNCELİK**, bu fazın uygulanabilirliğini belirler
+
+> **🔬 R-18 — 7-segment / LCD ekran OCR'ı**
+> **Ajan:** `general-purpose`
+> **Soru:** Dijital ekranlar için vision LLM mi, klasik OCR (Tesseract + 7-segment eğitimi) mi, yoksa özel kütüphane mi (ssocr) daha doğru ve ucuz? Maliyet karşılaştırması.
+> **Çıktı:** Öneri + hibrit strateji (basit ekranlar klasik OCR, karmaşık olanlar LLM).
+
+> **🔬 R-19 — Mobil kamera ön işleme**
+> **Ajan:** `general-purpose`
+> **Soru:** İstemci tarafında (React Native / PWA) perspektif düzeltme, parlama azaltma, otomatik kırpma yapılabilir mi? OpenCV.js veya benzeri kütüphanelerle mobilde makul performans alınır mı? Bu ön işleme OCR doğruluğunu ne kadar artırır?
+> **Çıktı:** Ön işleme hattı önerisi + performans beklentisi.
+
+### Kabul kriterleri (DoD)
+- [ ] Dijital ekran, mekanik sayaç ve tek ibreli analog kadran destekleniyor
+- [ ] 50 fotoğraflık gerçek test setinde ≥%95 doğruluk
+- [ ] İnsan onayı olmadan hiçbir değer yazılmıyor
+- [ ] Kota aşımında akış bozulmuyor
+- [ ] Offline kuyruk çalışıyor
+- [ ] A3 (`neryth-cybersec`) OWASP LLM denetimi geçti (prompt injection, fotoğraf üzerinden veri sızıntısı)
+- [ ] A4 gate geçti
+
+### Riskler
+| Risk | Olasılık | Azaltma |
+|---|---|---|
+| Analog kadran doğruluğu yetersiz çıkar | **Orta-Yüksek** | R-17 erken yapılır; yetersizse A2 v1 kapsamı yalnızca dijital ekran + mekanik sayaçla sınırlanır (bunlar zaten daha yaygın) |
+| OCR maliyeti kontrolsüz büyür | Düşük | Kota + istemci tarafı kırpma + hibrit strateji (R-18) |
+| Prompt injection (fotoğrafa yazı yazarak) | Düşük | Yapılandırılmış çıktı zorunlu, serbest metin yorumlanmaz |
+
+---
+
+## A3 — Ingest Sözleşmesi (REST + MQTT)
+
+**Amaç:** Müşterinin **mevcut** SCADA/Ignition/historian/PLC ağının Neryth'e veri itebileceği açık, belgelenmiş bir sözleşme yayımla. Neryth tarafında hiçbir sürücü yazılmaz.
+**Ön koşul:** F1–F5
+**Donanım:** Yok
+**Süre:** 2.5 hafta
+**Sorumlu ajan:** A2 (`neryth-fixer`) + A3 (`neryth-cybersec`) → gate A4 + A5
+
+> **Bu, Track A'nın omurgasıdır.** A4, A5, A6 ve tüm Track B fazları bu sözleşmenin **istemcisidir**. Bu yüzden edge agent'tan (A4) önce gelir — aksi hâlde agent'a özel, genelleşmeyen bir API tasarlanır.
+
+### Adımlar
+
+**A3.1 — REST ingest endpoint'i**
+
+```
+POST /api/v1/telemetry/ingest
+Authorization: Bearer nry_dev_<token>
+Content-Type: application/json
+```
+
+```jsonc
+{
+  "schemaVersion": "1.0",
+  "gatewayTimestamp": "2026-08-10T10:15:03.400Z",
+  "samples": [
+    {
+      "point": "engine.coolant.temperature",   // canonicalName VEYA
+      "pointId": "uuid",                        // doğrudan id (öncelikli)
+      "alias": 1042,                            // VEYA kompakt alias
+      "t": "2026-08-10T10:15:03.201Z",          // sourceTimestamp
+      "v": 78.4,                                // sayısal değer
+      "q": "GOOD",                              // opsiyonel, varsayılan GOOD
+      "h": false                                // isHistorical, varsayılan false
+    }
+  ]
+}
+```
+
+**Yanıt:**
+```jsonc
+{
+  "accepted": 148,
+  "duplicates": 2,
+  "rejected": [
+    { "index": 12, "reason": "UNKNOWN_POINT", "detail": "engine.oil.temp" }
+  ],
+  "nextBackoffMs": 0
+}
+```
+
+**Kurallar:**
+- Batch başına en fazla **5.000** örnek
+- Kısmi başarı desteklenir — bir hatalı örnek tüm batch'i düşürmez
+- Reddedilenler dead-letter'a yazılır, **sessizce kaybolmaz**
+- `companyId`/`facilityId` **istekte yok** — token'dan gelir (F3.6)
+
+**A3.2 — MQTT ingest**
+
+```
+Broker:  mqtts://ingest.neryth.io:8883
+Kimlik:  username = credential prefix, password = token
+Topic:   neryth/v1/{companyId}/{facilityId}/{sourceId}/data
+QoS:     1 (en az bir kez) — Sparkplug'ın QoS 0 sorunundan kaçınmak için
+Payload: REST ile aynı JSON şeması
+LWT:     neryth/v1/.../status  →  {"status":"offline"}
+```
+
+> **Sparkplug B uyumluluğu:** Ayrı bir topic ağacı (`spBv1.0/#`) dinlenir ve protobuf çözülür. Sparkplug konuşan müşteri hiçbir şey değiştirmeden bağlanabilir. Ama **Neryth'in kendi istemcileri (A4, A6, B1) düz JSON + QoS 1 kullanır.**
+
+**A3.3 — Nokta otomatik oluşturma (auto-provisioning)**
+
+Müşteri her noktayı elle tanımlamak zorunda kalmamalı:
+
+```
+Bilinmeyen canonicalName geldiğinde:
+  Kaynak ayarı "autoCreatePoints" açıksa:
+    → MeasurementPoint TASLAK olarak oluşturulur
+      (isActive = false, commissionedAt = null)
+    → Kullanıcıya bildirim: "3 yeni ölçüm noktası bulundu, incelemeniz gerekiyor"
+    → Veri kabul edilir ve saklanır ama alarm/dashboard'a girmez
+  Kapalıysa:
+    → dead-letter (reason: UNKNOWN_POINT)
+```
+
+> Bu, "müşteri en az uğraşsın" ilkesinin doğrudan uygulaması: bağlan, veri gönder, sistem noktaları keşfetsin, sen sadece onayla.
+
+**A3.4 — Şema doğrulama ve sürümleme**
+
+- Zod ile katı doğrulama; bilinmeyen alan → reddedilir (fail-closed)
+- `schemaVersion` zorunlu; geriye uyum kuralı: **yalnızca opsiyonel alan eklenir**, alan silinmez/anlamı değişmez
+- Şema JSON Schema olarak yayımlanır: `GET /api/v1/telemetry/schema`
+
+**A3.5 — Hız sınırlama ve geri basınç**
+
+| Katman | Sınır | Aşımda |
+|---|---|---|
+| Credential başına | 600 istek/dk (yapılandırılabilir) | 429 + `Retry-After` |
+| Kiracı başına | Plan bazlı (basic/pro/enterprise) | 429 |
+| Global | Sunucu kapasitesi | 503 + `nextBackoffMs` |
+
+İstemcilere `nextBackoffMs` alanıyla **açık geri basınç sinyali** verilir — istemci kör retry yapmaz.
+
+**A3.6 — Kuyruk ve yazma hattı**
+
+```
+HTTP/MQTT alım
+  → Zod doğrulama (senkron, hızlı reddet)
+  → Redis SET NX ingestId (dedup, 24 saat TTL)
+  → BullMQ kuyruk (telemetry-ingest)
+      → toplu yazma (batch INSERT ... ON CONFLICT DO NOTHING)
+      → assessQuality() (F5.4)
+      → rollup güncelleme tetikleyici
+      → alarm değerlendirme tetikleyici
+```
+
+**A3.7 — Genel dokümantasyon**
+
+`docs/integration/TELEMETRY_INGEST_CONTRACT.md` — müşteri entegratörünün okuyacağı doküman:
+- Kimlik alma adımları
+- REST ve MQTT örnekleri (curl, Python, Node, Ignition script)
+- Şema referansı
+- Hata kodları
+- Hız sınırları
+- Store-and-forward önerileri
+
+### Veritabanı değişiklikleri
+Yok — F2 tabloları. Yalnızca partition yönetimi cron'u devreye alınır.
+
+### Test modülleri
+
+| ID | Tip | Ne test eder | Başarı kriteri |
+|---|---|---|---|
+| `T-A3-01` | Birim | Zod şeması — geçersiz payload reddediliyor | 400 |
+| `T-A3-02` | Birim | Bilinmeyen alan reddediliyor (fail-closed) | 400 |
+| `T-A3-03` | Entegrasyon | Kısmi başarı — 1 hatalı örnek diğerlerini düşürmüyor | 149 kabul, 1 red |
+| `T-A3-04` | Entegrasyon | Reddedilen örnek dead-letter'a yazılıyor | 1 kayıt |
+| `T-A3-05` | Entegrasyon | Aynı `ingestId` ikinci kez yazılmıyor | duplicates: 1 |
+| `T-A3-06` | Entegrasyon | Token'daki facilityId ile payload uyumsuzluğu reddediliyor | 403 + dead-letter |
+| `T-A3-07` | Entegrasyon | Auto-provisioning taslak nokta oluşturuyor, aktif etmiyor | isActive=false |
+| `T-A3-08` | Entegrasyon | MQTT QoS 1 — bağlantı kopunca mesaj kaybolmuyor | Tüm mesajlar |
+| `T-A3-09` | Entegrasyon | Sparkplug B protobuf payload'ı doğru çözülüyor | Değerler eşleşiyor |
+| `T-A3-10` | Entegrasyon | Hız sınırı aşımında 429 + Retry-After | Başlık var |
+| `T-A3-11` | **Yük (k6)** | **1.000 örnek/sn, 10 dakika sürekli** | p95 < 200ms, 0 kayıp |
+| `T-A3-12` | Yük | 50 eşzamanlı kaynak, her biri 20 örnek/sn | 0 çapraz sızıntı |
+| `T-A3-13` | Dayanıklılık | Ingest sırasında DB yeniden başlar | Kuyruk tutuyor, veri kaybı yok |
+| `T-A3-14` | **Doğruluk** | Gönderilen 100.000 örnek = saklanan 100.000 örnek | **%100 completeness** |
+| `T-A3-15` | Doğruluk | Sıra dışı gelen örnekler doğru sıralanıyor | Sorgu sırası doğru |
+| `T-A3-16` | Güvenlik | İptal edilmiş token 401 | 401 |
+
+> **`T-A3-14` DAS'ın temel taşıdır:** ingest katmanı %100 completeness sağlamalıdır. %99.5 bütçesi ağ ve cihaz kaybı içindir; Neryth'in kendi hattında kayıp **kabul edilemez**.
+
+### Doğruluk kontrolü
+Bu faz completeness boyutunun **Neryth tarafındaki** garantisini kurar: alınan her geçerli örnek saklanır, hiçbiri sessizce düşmez. Reddedilenler dead-letter'da sayılır ve rapora yansır.
+
+### Araştırma notları
+
+> **🔬 R-20 — MQTT broker seçimi ve dağıtımı**
+> **Ajan:** `general-purpose`
+> **Soru:** Mosquitto'yu mevcut Docker Compose / Caddy altyapısına nasıl entegre ederiz? TLS sertifikası Caddy'den mi alınır? Kimlik doğrulaması için Mosquitto'nun hangi auth eklentisi kullanılmalı (mosquitto-go-auth, HTTP backend)? Neryth'in `DeviceCredential` tablosuna karşı doğrulama nasıl yapılır? Alternatif: MQTT'yi tamamen atlayıp yalnızca REST + WebSocket ile başlamak mantıklı mı?
+> **Çıktı:** Broker dağıtım mimarisi + auth entegrasyonu + "MQTT gerçekten v1'de gerekli mi" değerlendirmesi.
+> **Bloklar:** A3.2 — **YÜKSEK ÖNCELİK**
+
+> **🔬 R-21 — Sparkplug B protobuf çözümü Node'da**
+> **Ajan:** `general-purpose`
+> **Soru:** Node.js'te Sparkplug B payload'ı çözen olgun kütüphane var mı (`sparkplug-payload` npm)? Bakımı sürüyor mu? Birth/death/rebirth durum makinesini biz mi yönetmeliyiz? Alias çözümü nasıl yapılır (NBIRTH'te gelen alias tablosu saklanmalı)?
+> **Çıktı:** Kütüphane önerisi + durum makinesi tasarımı + saklama gereksinimi.
+> **Bloklar:** A3.2
+
+> **🔬 R-22 — Ignition/SCADA tarafından Neryth'e veri itme örnekleri**
+> **Ajan:** `general-purpose`
+> **Soru:** Ignition'da (Inductive Automation) bir Gateway script'i ile harici REST API'ye periyodik veri gönderme nasıl yapılır? MQTT Transmission modülü ile harici broker'a bağlanma adımları? WinCC, Wonderware, FactoryTalk için karşılıkları? Bu adımları müşteri entegratörü için dokümana koyacağız.
+> **Çıktı:** Platform başına adım adım entegrasyon tarifi (dokümantasyona doğrudan girecek).
+> **Bloklar:** A3.7
+
+> **🔬 R-23 — BullMQ ile yüksek hacimli batch yazma deseni**
+> **Ajan:** `general-purpose`
+> **Soru:** BullMQ ile saniyede 1000+ örnek işlemek için doğru desen nedir? Her örnek bir job mı, batch mi? Job başına 5000 örnek makul mü? Redis bellek kullanımı? `bulkCreate` vs raw `COPY` performans farkı Postgres'te?
+> **Çıktı:** Kuyruk tasarımı + benchmark hedefleri.
+> **Bloklar:** A3.6, T-A3-11
+
+### Kabul kriterleri (DoD)
+- [ ] REST ve MQTT ingest çalışıyor
+- [ ] Sparkplug B giriş adaptörü çalışıyor
+- [ ] Auto-provisioning taslak nokta üretiyor
+- [ ] Dead-letter kuyruğu ve UI'ı çalışıyor
+- [ ] `T-A3-01…16` tamamı yeşil
+- [ ] `T-A3-11` k6 yük testi geçti (1000 örnek/sn, p95 < 200ms)
+- [ ] `T-A3-14` %100 completeness kanıtlandı
+- [ ] Genel entegrasyon dokümanı yayımlandı
+- [ ] A3 güvenlik denetimi + A5 production gate geçti
+
+### Riskler
+| Risk | Olasılık | Azaltma |
+|---|---|---|
+| MQTT broker operasyonel yük getirir | Orta | R-20 — v1'de yalnızca REST ile başlanabilir; MQTT A4 ile birlikte gelir |
+| 1000 örnek/sn hedefine ulaşılamaz | Düşük | R-23 + `COPY` tabanlı toplu yazma; hedef gerçekçi (CMMS hacimleri düşük) |
+| Sparkplug durum makinesi karmaşıklığı | Orta | v1'de yalnızca DDATA/NDATA işlenir; birth/death sonraki iterasyona bırakılır |
+
+---
+
+## A4 — Yazılım Connector (Mevcut Ağdaki Cihazlar)
+
+**Amaç:** Müşterinin **mevcut** bir bilgisayarında çalışan, ağdaki cihazlardan (PLC, enerji sayacı, sürücü) veri okuyup A3 sözleşmesine ileten bir yazılım agent'ı.
+**Ön koşul:** A3
+**Donanım:** Yok — müşterinin mevcut Windows/Linux PC'si veya sunucusu
+**Süre:** 4 hafta
+**Sorumlu ajan:** A2 (`neryth-fixer`) + A3 (`neryth-cybersec`) → gate A4 + A5
+
+> **Track sınırı hatırlatması:** Bu faz Track A'dadır çünkü **yeni donanım satın alınmaz**. Aynı yazılım Track B'de (B1) bir Neryth kutusunda paketlenir — kod aynı, dağıtım farklı.
+
+### Adımlar
+
+**A4.1 — Agent mimarisi**
+
+```
+neryth-agent (Node.js 22, tek çalıştırılabilir)
+├── core/
+│   ├── config.ts          — yerel yapılandırma (claim code, sunucu adresi)
+│   ├── claim.ts           — eşleştirme akışı
+│   ├── buffer.ts          — SQLite store-and-forward
+│   ├── uplink.ts          — A3 sözleşmesi istemcisi (REST + MQTT)
+│   └── health.ts          — heartbeat, tanılama
+├── adapters/
+│   ├── types.ts           — TelemetryAdapter arayüzü
+│   ├── modbusTcp.ts       — modbus-serial
+│   ├── modbusRtu.ts       — modbus-serial (seri)
+│   └── opcUa.ts           — node-opcua
+├── discovery/
+│   ├── networkScan.ts     — port taraması
+│   ├── opcUaBrowse.ts     — OPC UA adres uzayı gezme
+│   └── profileMatch.ts    — DeviceProfile eşleştirme
+└── canonicalize.ts        — F5.4 kalite değerlendirmesi dahil
+```
+
+**A4.2 — Adaptör arayüzü**
+
+```typescript
+export interface TelemetryAdapter {
+  readonly protocol: TelemetryProtocol;
+
+  /** Bağlan. Idempotent. */
+  connect(cfg: AdapterConfig, secrets: ResolvedSecrets): Promise<void>;
+
+  /** Keşif — cihazdaki okunabilir tüm noktaları listele. */
+  discover(): Promise<RawTagDescriptor[]>;
+
+  /** Sürekli okuma. Pull (poll) veya push (subscribe) — adaptör bilir. */
+  subscribe(bindings: PointBinding[], onSample: (s: RawSample) => void): Promise<void>;
+
+  disconnect(): Promise<void>;
+  health(): AdapterHealth;
+}
+
+/** SALT OKUNUR — KC-7. Yazma metodu arayüzde YOK ve olmayacak. */
+```
+
+**A4.3 — Salt-okunur zorlaması (KC-7)**
+
+Üç katmanlı:
+1. **Arayüz seviyesi:** `TelemetryAdapter`'da hiçbir yazma metodu yok
+2. **Kütüphane seviyesi:** `modbus-serial` yalnızca `readHoldingRegisters` / `readInputRegisters` sarmalayıcılarıyla kullanılır; `writeRegister` çağrıları bir ESLint kuralıyla yasaklanır
+3. **Derleme seviyesi:** Build script'i, çıktı bundle'ında yasaklı sembolleri arar (`writeRegister`, `writeCoil`, OPC UA `write`); bulursa **build başarısız olur**
+
+```javascript
+// scripts/assert-readonly-build.js — CI'da zorunlu
+const FORBIDDEN = ['writeRegister', 'writeCoil', 'writeSingleRegister', 'writeMultipleRegisters', '.write('];
+// bundle içinde arar, bulursa exit(1)
+```
+
+**A4.4 — Store-and-forward tamponu**
+
+```
+SQLite yerel dosya (agent yanında)
+  ├── pending_samples  (id, point_id, source_ts, value, quality, ingest_id)
+  └── meta             (last_ack_id, buffer_size, oldest_ts)
+
+Kurallar:
+  · Varsayılan tampon: 7 gün veya 500 MB (hangisi önce dolarsa)
+  · Dolduğunda: EN ESKİ veri atılır (yeni veri daha değerli) + uyarı gönderilir
+  · Bağlantı gelince: kronolojik sırayla, batch hâlinde, isHistorical=true ile gönderilir
+  · Sunucu ACK'lamadan yerel kayıt SİLİNMEZ
+```
+
+**A4.5 — Kurulum yolları**
+
+| Ortam | Yöntem | Komut |
+|---|---|---|
+| Linux (mevcut sunucu) | Tek satır kurulum | `curl -sSL https://get.neryth.io/agent \| sh -s -- --claim ABC-123` |
+| Docker (mevcut host) | Container | `docker run -d --network host -e NERYTH_CLAIM=ABC-123 neryth/agent:1` |
+| Windows (fabrika PC) | İmzalı MSI | Sihirbaz: sunucu adresi + claim code |
+| Windows servis | NSSM/sc | Otomatik başlatma, çökme kurtarma |
+
+**A4.6 — Eşleştirme (claim) akışı**
+
+```
+1. Neryth UI: Tesis → Telemetri → "Kaynak ekle" → tür seç
+2. Sistem 6 haneli claim code üretir (15 dk geçerli)
+   → TelemetrySource(status=PENDING_CLAIM) + DeviceCredential(claimCode=...)
+3. Kullanıcı agent'ı kurar, kodu girer
+4. Agent: POST /api/v1/telemetry/claim  { claimCode, agentInfo }
+5. Sunucu: kodu doğrular → kalıcı token üretir → tek seferlik döner
+   → status = ONLINE, claimCode = null
+6. Agent token'ı yerel olarak şifreli saklar (OS keychain / dosya izni 600)
+```
+
+> **Kullanıcı hiçbir zaman IP, port, sertifika veya firewall kuralı girmez.** Agent daima **dışa** bağlanır (443/8883).
+
+**A4.7 — Otomatik keşif**
+
+```
+Agent claim sonrası otomatik tarama yapar:
+  · Modbus TCP: yerel /24 subnet'te :502 port taraması (paralel, 2 sn timeout)
+  · OPC UA: :4840 + LDS (Local Discovery Server) sorgusu
+  · BACnet: Who-Is broadcast (A8+ fazında)
+  · mDNS/SSDP: kendini tanıtan cihazlar
+  · MAC OUI: üretici tahmini
+
+Sonuç Neryth'e gönderilir → UI'da "3 cihaz bulundu" listesi
+```
+
+**A4.8 — Kaynak yapılandırması**
+
+Agent, sunucudan yapılandırmayı **çeker** (push değil):
+```
+GET /api/v1/telemetry/agent/config
+→ { points: [...], pollIntervalSec, deadbandConfig, secretsRef }
+```
+- Yapılandırma değişince agent bir sonraki poll'da alır (≤60 sn)
+- Sırlar ayrı, kısa ömürlü bir endpoint'ten çekilir ve **diske yazılmaz**
+
+### Veritabanı değişiklikleri
+Yok — F2 tabloları.
+
+### Test modülleri
+
+| ID | Tip | Ne test eder | Başarı kriteri |
+|---|---|---|---|
+| `T-A4-01` | Birim | Modbus int16 signed/unsigned dönüşümü | 8 senaryo doğru |
+| `T-A4-02` | Birim | Modbus float32 — 4 kelime sırası (ABCD/BADC/CDAB/DCBA) | 4/4 doğru |
+| `T-A4-03` | Birim | Ölçek/offset uygulaması scaling ÖNCE deadband SONRA | Sıra doğru |
+| `T-A4-04` | Birim | Bit-paketli durum kelimesi açma | 16 bit doğru |
+| `T-A4-05` | **Derleme** | **Bundle'da yazma sembolü yok (KC-7)** | Build geçer |
+| `T-A4-06` | Entegrasyon | Modbus simülatörüne karşı okuma | Değerler eşleşiyor |
+| `T-A4-07` | Entegrasyon | OPC UA test sunucusuna karşı okuma + browse | Node'lar listeleniyor |
+| `T-A4-08` | Entegrasyon | Bağlantı koptu → SQLite tampona yazıyor | Kayıp yok |
+| `T-A4-09` | Entegrasyon | Bağlantı geldi → kronolojik replay, isHistorical=true | Sıra doğru |
+| `T-A4-10` | Entegrasyon | Tampon dolunca en eski atılıyor + uyarı | Uyarı var |
+| `T-A4-11` | Entegrasyon | ACK gelmeden yerel kayıt silinmiyor | Kayıt duruyor |
+| `T-A4-12` | Entegrasyon | Claim akışı — süresi dolmuş kod reddediliyor | 400 |
+| `T-A4-13` | Entegrasyon | Ağ taraması cihazları buluyor | ≥1 cihaz |
+| `T-A4-14` | Entegrasyon | DeviceProfile eşleşmesi noktaları otomatik oluşturuyor | Noktalar taslak |
+| `T-A4-15` | **Doğruluk** | **72 saat sürekli çalışma, bilinen simülatör değerleriyle** | **≥%99.5 completeness + correctness** |
+| `T-A4-16` | Dayanıklılık | Agent çökünce servis yeniden başlıyor, tampon korunuyor | Veri kaybı yok |
+| `T-A4-17` | Güvenlik | Token diske düz metin yazılmıyor | Şifreli/izinli |
+| `T-A4-18` | Güvenlik | Agent yalnızca dışa bağlanıyor (dinleyen port yok) | 0 açık port |
+| `T-A4-19` | Performans | 500 nokta, 1 sn poll aralığı | CPU < %20, RAM < 300MB |
+
+> **`T-A4-15` bu fazın en kritik testidir.** 72 saatlik dayanıklılık testi, bilinen değerler üreten bir Modbus/OPC UA simülatörüne karşı çalıştırılır ve her örnek doğrulanır. %99.5 hedefinin gerçek kanıtı budur.
+
+### Doğruluk kontrolü
+Bu faz doğruluk zincirinin **en kırılgan halkasıdır** — ham bayt dönüşümü burada yapılır. F5'in 10 bozulma nedeninden 6'sı (kelime sırası, signed/unsigned, ölçek, birim, donmuş değer, saat kayması) bu fazda önlenir.
+
+### Araştırma notları
+
+> **🔬 R-24 — Node.js agent'ı tek çalıştırılabilir dosyaya paketleme**
+> **Ajan:** `general-purpose`
+> **Soru:** Node 22 agent'ını Windows/Linux için tek dosya olarak paketlemenin en iyi yolu? `pkg` (bakımı durdu?), Node SEA (Single Executable Applications, Node 20+ deneysel), `nexe`, Bun/Deno derleme? Native bağımlılık (`serialport`) olan bir projede hangisi çalışır? Kod imzalama (Windows Authenticode) nasıl yapılır?
+> **Çıktı:** Paketleme stratejisi + native modül uyumluluğu + imzalama adımları.
+> **Bloklar:** A4.5 — **YÜKSEK ÖNCELİK**
+
+> **🔬 R-25 — Modbus/OPC UA test simülatörleri**
+> **Ajan:** `general-purpose`
+> **Soru:** CI'da çalıştırılabilecek, Docker'da koşan Modbus TCP ve OPC UA sunucu simülatörleri hangileri? (ModbusPal, diagslave, `node-opcua` sample server, open62541 örnekleri, Prosys OPC UA Simulation Server.) Lisansları CI kullanımına uygun mu? Bilinen değerler üretecek şekilde yapılandırılabilir mi?
+> **Çıktı:** CI'ya eklenebilecek Docker imajları + yapılandırma.
+> **Bloklar:** T-A4-06, T-A4-07, T-A4-15
+
+> **🔬 R-26 — Ağ taramasının güvenlik/etik sınırları**
+> **Ajan:** `general-purpose` + A3 danışma
+> **Soru:** Müşteri ağında otomatik port taraması yapmak hangi risklere yol açar? Bazı OT cihazları taramada kilitlenir mi (eski PLC'ler agresif taramaya kötü tepki verir)? Güvenli tarama pratiği nedir (yavaş, sıralı, yalnızca bilinen portlar)? IDS/IPS alarmı üretir mi? Müşteriden açık onay alınmalı mı?
 > **Çıktı:** Güvenli tarama profili + onay akışı + "asla tarama" listesi.
 > **Bloklar:** A4.7 — **YÜKSEK ÖNCELİK**, yanlış yapılırsa müşteri üretimini durdurabilir
 
@@ -3968,3 +4422,5 @@ Bölüm 3.3'teki 4 koşul.
 
 *Doküman: `docs/plans/Neryth_Telemetry_Master_Plan.md` · Sürüm 1.1 · 10 Ağustos 2026*
 *İlgili: `docs/plans/NERYTH_TELEMETRY_MASTER_PLAN_V8.html` (araştırma raporu, 160+ kaynak)*
+
+

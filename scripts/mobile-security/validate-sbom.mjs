@@ -102,7 +102,7 @@ async function expectedLockContract() {
       if (value?.link === true || path.startsWith('../')) continue;
       const sourceIdentity = path === '' ? rootIdentity : packageIdentity(path, value);
       if (!sourceIdentity) continue;
-      const sourceEdges = edges.get(sourceIdentity) ?? new Set();
+      const sourceEdges = new Set();
       for (const [dependencyName, kind] of dependencyDeclarations(value, path === '')) {
         const resolved = resolvePackageEntry(lock, path, dependencyName);
         const mayBeAbsent = kind === 'optional' || kind === 'peer-optional';
@@ -124,7 +124,16 @@ async function expectedLockContract() {
         }
         sourceEdges.add(targetIdentity);
       }
-      edges.set(sourceIdentity, sourceEdges);
+      const existing = edges.get(sourceIdentity);
+      if (!existing) {
+        edges.set(sourceIdentity, {
+          required: new Set(sourceEdges),
+          allowed: new Set(sourceEdges),
+        });
+      } else {
+        existing.required = new Set([...existing.required].filter((identity) => sourceEdges.has(identity)));
+        for (const identity of sourceEdges) existing.allowed.add(identity);
+      }
     }
   }
   return { required, allowed, edges };
@@ -200,11 +209,12 @@ export async function validateMobileSbom(path) {
     if (unexpected.length > 0) errors.push(`CycloneDX contains ${unexpected.length} component(s) absent from the mobile/shared lockfiles; first unexpected: ${unexpected.slice(0, 3).join(', ')}`);
     for (const [sourceRef, declaredTargets] of edges) {
       if (!actual.has(sourceRef)) continue;
-      const expectedTargets = new Set([...declaredTargets].filter((identity) => actual.has(identity)));
+      const requiredTargets = new Set([...declaredTargets.required].filter((identity) => actual.has(identity)));
+      const allowedTargets = new Set([...declaredTargets.allowed].filter((identity) => actual.has(identity)));
       const entry = dependencyEntries.find((dependency) => dependency?.ref === sourceRef);
       const actualDirect = new Set(entry?.dependsOn ?? []);
-      const missingDirect = [...expectedTargets].filter((identity) => !actualDirect.has(identity));
-      const unexpectedDirect = [...actualDirect].filter((identity) => !expectedTargets.has(identity));
+      const missingDirect = [...requiredTargets].filter((identity) => !actualDirect.has(identity));
+      const unexpectedDirect = [...actualDirect].filter((identity) => !allowedTargets.has(identity));
       if (missingDirect.length > 0 || unexpectedDirect.length > 0) {
         const edgeKind = sourceRef === root?.['bom-ref'] || sourceRef === '@neryth/shared@1.0.0' ? 'direct' : 'transitive';
         errors.push(`CycloneDX ${edgeKind} dependency graph drift for ${sourceRef}; missing ${missingDirect.slice(0, 3).join(', ') || 'none'}; unexpected ${unexpectedDirect.slice(0, 3).join(', ') || 'none'}`);

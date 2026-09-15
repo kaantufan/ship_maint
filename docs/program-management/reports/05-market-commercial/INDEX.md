@@ -16,3 +16,4 @@ Pazar, rekabet, fiyatlandırma ve ticari materyaller.
 | [docs/reports/Neryth_Fiyatlandirma_v3.docx](../../../reports/Neryth_Fiyatlandirma_v3.docx) | Neryth Fiyatlandirma v3 | Durum sinyali yok; bağlamla okunmalı. |
 | [docs/reports/Neryth_Market_Research_Report.docx](../../../reports/Neryth_Market_Research_Report.docx) | Neryth Market Research Report | Durum sinyali yok; bağlamla okunmalı. |
 | [docs/reports/Neryth_Pazar_Arastirmasi_v2.docx](../../../reports/Neryth_Pazar_Arastirmasi_v2.docx) | Neryth Pazar Arastirmasi v2 | Durum sinyali yok; bağlamla okunmalı. |
+

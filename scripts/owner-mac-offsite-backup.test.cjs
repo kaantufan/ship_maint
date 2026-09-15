@@ -322,6 +322,21 @@ if [[ " $* " == *" --verify "* ]]; then
 fi
 exit 93
 `);
+    writeExecutable(path.join(fakeBin, 'stat'), `#!/bin/bash
+set -euo pipefail
+if [ "$#" -ne 3 ] || [ "$1" != "-f" ]; then
+  printf 'unexpected stat argv: %s\n' "$*" >&2
+  exit 64
+fi
+"$FAKE_NODE" -e '
+const fs = require("node:fs");
+const format = process.argv[1];
+const stat = fs.lstatSync(process.argv[2]);
+const values = { "%u": stat.uid, "%Lp": (stat.mode & 0o777).toString(8), "%l": stat.nlink };
+if (!(format in values)) process.exit(65);
+process.stdout.write(String(values[format]));
+' "$2" "$3"
+`);
 
     const invoke = () => spawnSync('bash', [path.join(scripts, 'pull-encrypted-backup.sh')], {
       encoding: 'utf8',
@@ -329,6 +344,7 @@ exit 93
         ...process.env,
         FAKE_ACK_COUNT: ackCount,
         FAKE_METADATA: metadata,
+        FAKE_NODE: process.execPath,
         FAKE_REMOTE: remote,
         FAKE_SCP_COUNT: scpCount,
         HOME: project,

@@ -13,12 +13,15 @@ if [[ -e "$OUTPUT" || -L "$OUTPUT" ]]; then
   exit 2
 fi
 mkdir -p "$(dirname "$OUTPUT")"
+SBOM_RAW_TEMP="$(mktemp "$(dirname "$OUTPUT")/.mobile-sbom-raw.XXXXXX")"
 SBOM_TEMP="$(mktemp "$(dirname "$OUTPUT")/.mobile-sbom.XXXXXX")"
-trap 'rm -f "$SBOM_TEMP"' EXIT
+trap 'rm -f "$SBOM_RAW_TEMP" "$SBOM_TEMP"' EXIT
 
-npm --prefix "$REPO_ROOT/mobile" sbom --sbom-format cyclonedx >"$SBOM_TEMP"
+npm --prefix "$REPO_ROOT/mobile" sbom --sbom-format cyclonedx >"$SBOM_RAW_TEMP"
+node "$SCRIPT_DIR/normalize-sbom.mjs" "$SBOM_RAW_TEMP" >"$SBOM_TEMP"
 node "$SCRIPT_DIR/validate-sbom.mjs" "$SBOM_TEMP"
 mv "$SBOM_TEMP" "$OUTPUT"
+rm -f "$SBOM_RAW_TEMP"
 trap - EXIT
 chmod 600 "$OUTPUT"
 echo "WROTE CycloneDX SBOM: $OUTPUT"

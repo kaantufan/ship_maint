@@ -208,7 +208,8 @@
       [
         "./plugins/withNerythDefaultAndroidStrings.cjs",
         {}
-      ]
+      ],
+      "expo-localization"
     ],
     "experiments": {
       "typedRoutes": true

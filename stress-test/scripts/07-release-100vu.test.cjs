@@ -80,6 +80,8 @@ test('owner-injected threshold fault exits through k6 without relaxing the produ
 });
 
 test('installed k6 accepts the locked profile with an exact external identity set', (t) => {
+  const probe = spawnSync('k6', ['version'], { encoding: 'utf8' });
+  if (probe.status !== 0) return t.skip('k6 is not installed');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-release-k6-contract-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   fs.chmodSync(directory, 0o700);

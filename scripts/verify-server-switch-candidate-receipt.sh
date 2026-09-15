@@ -34,7 +34,12 @@ done
 node -e 'process.exit(require("node:net").isIP(process.argv[1]) ? 0 : 1)' "$TARGET_IP" || fail 'Target IP is invalid.'
 for input in "$RECEIPT" "$SIGNATURE"; do
     [[ "$input" == /* ]] && [ -f "$input" ] && [ ! -L "$input" ] || fail 'Receipt and signature must be absolute regular files.'
-    read -r mode owner < <(stat -f '%Lp %u' "$input" 2>/dev/null || stat -c '%a %u' "$input")
+    if stat_identity="$(stat -f '%Lp %u' "$input" 2>/dev/null)"; then
+        :
+    else
+        stat_identity="$(stat -c '%a %u' "$input")"
+    fi
+    read -r mode owner <<<"$stat_identity"
     [ "$owner" = "$(id -u)" ] || fail 'Receipt and signature must be owned by the current user.'
     (( (8#$mode & 8#077) == 0 )) || fail 'Receipt and signature must not grant group or other permissions.'
 done

@@ -3,9 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({
-    root: `/private/tmp/neryth-local-storage-prod-${process.pid}`,
-}));
+const state = vi.hoisted(() => {
+    const temporaryRoot = process.env.TMPDIR ?? process.env.TEMP ?? process.env.TMP ?? '/tmp';
+    const canonicalTemporaryRoot = process.platform === 'darwin' && !temporaryRoot.startsWith('/private/')
+        ? `/private${temporaryRoot}`
+        : temporaryRoot;
+    return {
+        root: `${canonicalTemporaryRoot.replace(/[\\/]+$/, '')}/neryth-local-storage-prod-${process.pid}`,
+    };
+});
 
 vi.mock('../config', () => ({
     config: {

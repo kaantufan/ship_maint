@@ -2,11 +2,12 @@
 
 Uygulaması başlamamış veya onay bekleyen planlar.
 
-**Belge sayısı:** 19
+**Belge sayısı:** 18
 
 | Kaynak | Başlık | Checkbox | Kanıt |
 |---|---|---:|---|
 | [DEPLOYMENT_CHECKLIST.md](../../../../DEPLOYMENT_CHECKLIST.md) | V6 Deployment Checklist — Neryth CMMS | 0/40 | 0/40 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
+| [docs/plans/Neryth_Telemetry_Master_Plan.md](../../../plans/Neryth_Telemetry_Master_Plan.md) | Neryth_Telemetry_Master_Plan | 0/148 | Açıkça kod/branch başlamadı; software-only sınırı için ürün kararı gerekli. |
 | [docs/specs/NERYTH_IMPLEMENTATION_PLAN.md](../../../specs/NERYTH_IMPLEMENTATION_PLAN.md) | NERYTH — Comprehensive Implementation Plan | 0/49 | 0/49 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
 | [docs/superpowers/plans/2026-07-13-maintenance-inventory-procurement-access.md](../../../superpowers/plans/2026-07-13-maintenance-inventory-procurement-access.md) | Maintenance, Inventory, Procurement and Access Implementation Plan | 0/115 | 0/115 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
 | [docs/superpowers/plans/2026-07-14-claude-design-v6-restoration-modernization.md](../../../superpowers/plans/2026-07-14-claude-design-v6-restoration-modernization.md) | Neryth V6 Landing — Claude Design Restoration & Modernization Plan | 0/86 | 0/86 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
@@ -20,8 +21,7 @@ Uygulaması başlamamış veya onay bekleyen planlar.
 | [docs/superpowers/plans/2026-07-17-neryth-v8-maritime-program-master-plan.md](../../../superpowers/plans/2026-07-17-neryth-v8-maritime-program-master-plan.md) | Neryth V8 Maritime Program Planning Plan | 0/183 | V8 state planningOnly=true ve G0_REAUDIT_REQUIRED. |
 | [docs/superpowers/plans/2026-07-17-v8-known-gaps-implementation-plan.md](../../../superpowers/plans/2026-07-17-v8-known-gaps-implementation-plan.md) | Neryth V8 Known Gaps Implementation Plan | 0/0 | V8 implementationAuthorized=false. |
 | [docs/superpowers/plans/2026-07-28-live-critical-workflow-remediation.md](../../../superpowers/plans/2026-07-28-live-critical-workflow-remediation.md) | Neryth Live Critical Workflow Remediation Implementation Plan | 0/65 | 0/65 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
-| [docs/superpowers/plans/2026-08-13-final-release-blocker-closure.md](../../../superpowers/plans/2026-08-13-final-release-blocker-closure.md) | Neryth Final Release Blocker Closure Implementation Plan | 0/70 | 0/70 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
 | [docs/TODO.md](../../../TODO.md) | Neryth — Master TODO | 0/626 | 0/626 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
 | [MANUAL_STEPS_CHECKLIST.md](../../../../MANUAL_STEPS_CHECKLIST.md) | Neryth — Canlıya Çıkış Rehberi (Adım Adım) | 0/135 | 0/135 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
-| [docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md](../../../superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md) | Neryth Mobile V1 Implementation Plan | 0/0 | Mobile ayrı release sınırı; gerçek cihaz/provider/store kanıtı olmadan başlamış sayılmaz. |
-| [docs/v8/known-issues/01-facility-local-assets-scope-plan.md](../../../v8/known-issues/01-facility-local-assets-scope-plan.md) | GAP-V8-001 — Facility-Local Assets Scope Plan | 0/0 | V8 state `G0_REAUDIT_REQUIRED`; implementation yetkisi yok. |
+| [reports/conductor/feature/SHIFT_TRACKING_PLAN.md](../../../../reports/conductor/feature/SHIFT_TRACKING_PLAN.md) | Vardiya Takibi (Shift Tracking) — Master Plan | 0/0 | Spec ready; onay ve uygulama başlamamış. |
+
