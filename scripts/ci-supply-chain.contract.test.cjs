@@ -81,6 +81,18 @@ test('every backend CI install restores the shared dependency graph first', () =
     }
 });
 
+test('Trivy scans the product tree while excluding only isolated tooling surfaces', () => {
+    const securityJob = getJobSource('security-scan');
+    const trivyStep = securityJob.slice(securityJob.indexOf('- name: Trivy filesystem scan'));
+
+    assert.match(trivyStep, /scan-type:\s*['"]fs['"]/);
+    assert.match(trivyStep, /scan-ref:\s*['"]\.['"]/);
+    assert.match(trivyStep, /severity:\s*['"]HIGH,CRITICAL['"]/);
+    assert.match(trivyStep, /exit-code:\s*['"]1['"]/);
+    assert.match(trivyStep, /skip-dirs:\s*['"]\.kilo,god-dashboard['"]/);
+    assert.doesNotMatch(trivyStep, /skip-dirs:[^\n]*(backend|frontend|mobile|shared|zapier-integration)/);
+});
+
 test('Dependabot tracks immutable GitHub Action updates', () => {
     const dependabot = fs.readFileSync(dependabotPath, 'utf8');
     assert.match(dependabot, /package-ecosystem:\s*["']github-actions["']/);

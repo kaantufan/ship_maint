@@ -363,6 +363,9 @@ jobs:
           exit-code: '1'
           format: 'table'
           ignore-unfixed: true
+          # These are isolated developer-tool surfaces, not shipped Neryth applications.
+          # god-dashboard is governed independently and is explicitly out of scope here.
+          skip-dirs: '.kilo,god-dashboard'
 
   i18n-parity:
     name: i18n Parity Check (strict)
