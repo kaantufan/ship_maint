@@ -47,4 +47,4 @@ name: P0 reconnect to immutable applied receipt
     timeout: 240000
 - assertVisible:
     id: receipt-applied-work
-    text: "^(Applied|Uygulandı)$"
+    text: "^(Saved to server|Sunucuya kaydedildi)$"
