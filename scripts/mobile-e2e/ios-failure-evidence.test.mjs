@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
+
+test('iOS Maestro failure keeps its exit verdict and writes bounded allowlisted stage metadata', (t) => {
+  const source = read('scripts/mobile-e2e/run-ios-simulator.sh');
+  const start = source.indexOf('run_maestro() {');
+  const end = source.indexOf('\n\nrun_maestro offline', start);
+  assert.ok(start >= 0 && end > start);
+  const runMaestro = source.slice(start, end);
+  const temp = fs.mkdtempSync('/private/tmp/neryth-ios-failure-contract-');
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const native = path.join(temp, 'native');
+  fs.mkdirSync(path.join(native, 'maestro-debug'), { recursive: true, mode: 0o700 });
+  const script = path.join(temp, 'harness.sh');
+  fs.writeFileSync(script, `#!/bin/bash
+set -euo pipefail
+native_dir="$1/native"
+repository_root="$2"
+script_dir="$2/scripts/mobile-e2e"
+simulator_udid='AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE'
+ios_sign_in_verified=0
+run_ios_logged_step() { return 23; }
+maestro() { return 0; }
+${runMaestro}
+run_maestro offline 01-offline-submit.yaml 'P0 offline submit'
+`, { mode: 0o700 });
+  const result = spawnSync('/bin/bash', [script, temp, root], { encoding: 'utf8' });
+  assert.equal(result.status, 23, `${result.stderr}${result.stdout}`);
+  const stage = JSON.parse(fs.readFileSync(path.join(native, 'maestro-ios-failure-stage.json'), 'utf8'));
+  assert.deepEqual(stage, { schemaVersion: 1, stage: 'offline', exitCode: 23 });
+  assert.ok(fs.statSync(path.join(native, 'maestro-ios-failure-stage.json')).size <= 1024);
+  assert.equal(fs.existsSync(path.join(native, 'maestro-ios-failure.png')), false,
+    'a failing sign-in flow must not retain an unverified screen');
+  assert.doesNotMatch(JSON.stringify(stage), /password|secret|fixture|\n/);
+});
+
+test('parent only retains bounded non-symlink iOS failure artifacts before private-root cleanup', () => {
+  const parent = read('scripts/mobile-e2e/run-local.sh');
+  const stage = parent.indexOf('maestro-ios-failure-stage.json:maestro-failure-stage.json');
+  const screenshot = parent.indexOf('local failure_screenshot=');
+  const removal = parent.indexOf('mobile_e2e_remove_run_root');
+  assert.ok(stage > 0 && screenshot > stage && removal > screenshot);
+  assert.match(parent, /-f "\$source_file" && ! -L "\$source_file" && "\$\(stat -f '%z' "\$source_file"\)" -le 1024/);
+  assert.match(parent, /"\$\(stat -f '%z' "\$failure_screenshot"\)" -le 8388608/);
+  assert.match(parent, /redact-evidence\.mjs" --input "\$source_file" --output "\$artifact_dir\/\$target_name"/);
+  assert.match(parent, /cp "\$failure_screenshot" "\$artifact_dir\/maestro-failure\.png"/);
+});
+
+test('meter checkpoint is run-owned, post-input, and preserves the exact value assertion', () => {
+  const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
+  const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
+  const parent = read('scripts/mobile-e2e/run-local.sh');
+  assert.ok(runner.includes('export MAESTRO_E2E_CAPTURE_ROOT="$native_dir"'));
+  const input = flow.indexOf('- inputText: ${MAESTRO_E2E_METER_READING}');
+  const capture = flow.indexOf('takeScreenshot: "${MAESTRO_E2E_CAPTURE_ROOT}/ios-meter-checkpoint"');
+  const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"');
+  assert.ok(input > 0 && capture > input && assertion > capture);
+  assert.match(parent, /-f "\$meter_screenshot" && ! -L "\$meter_screenshot"/);
+  assert.ok(parent.includes('"$(stat -f \'%z\' "$meter_screenshot")" -le 8388608'));
+});

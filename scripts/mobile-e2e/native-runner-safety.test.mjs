@@ -395,7 +395,7 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   );
   assert.equal(
     runner.split('"${redactor_secret_args[@]+"${redactor_secret_args[@]}"}"').length - 1,
-    9,
+    10,
   );
   const emptyArray = spawnSync('/bin/bash', [
     '-c',
@@ -1117,7 +1117,7 @@ for (const [name, questionCount, evidenceAction] of [
       cursor = answerIndex + answer.length + forward.length;
     }
     const meterReadback = name === '01-offline-submit.yaml'
-      ? '- assertVisible:\n    id: meter-input\n    text: "^${MAESTRO_E2E_METER_READING}$"\n'
+      ? '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - takeScreenshot: "${MAESTRO_E2E_CAPTURE_ROOT}/ios-meter-checkpoint"\n- assertVisible:\n    id: meter-input\n    text: "^${MAESTRO_E2E_METER_READING}$"\n'
       : '';
     const meter = '- inputText: ${MAESTRO_E2E_METER_READING}\n' + meterReadback + '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
     const meterIndex = flow.indexOf(meter, cursor);

@@ -191,6 +191,11 @@ name: P0 offline submit
     id: meter-input
 - eraseText
 - inputText: ${MAESTRO_E2E_METER_READING}
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - takeScreenshot: "${MAESTRO_E2E_CAPTURE_ROOT}/ios-meter-checkpoint"
 - assertVisible:
     id: meter-input
     text: "^${MAESTRO_E2E_METER_READING}$"
@@ -231,6 +236,13 @@ name: P0 offline submit
     id: add-evidence
 - assertVisible:
     id: e2e-camera-fixture
+- scrollUntilVisible:
+    element:
+      id: camera-capture-action
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: camera-capture-action
 - extendedWaitUntil:

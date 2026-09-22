@@ -207,10 +207,12 @@ source "$maestro_environment"
 password="$(<"$NERYTH_MOBILE_E2E_RUN_ROOT/secrets/audit_password")"
 export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
+# Only the post-sign-in meter checkpoint may write this fixed diagnostic image.
+export MAESTRO_E2E_CAPTURE_ROOT="$native_dir"
 [[ "$(maestro --version)" == '2.8.0' ]] || mobile_e2e_die 'Maestro version is not the probed 2.8.0'
 
 run_maestro() {
-  local stage="$1" flow="$2" expected_flow="$3"
+  local stage="$1" flow="$2" expected_flow="$3" status
   if run_ios_logged_step "Maestro $stage" 900 "$native_dir/maestro-$stage.raw.log" \
     maestro test --udid "$simulator_udid" --no-ansi --format JUNIT \
     --output "$native_dir/maestro-$stage.xml" \
@@ -218,8 +220,23 @@ run_maestro() {
     "$repository_root/mobile/e2e/maestro/$flow"; then
     :
   else
-    return "$?"
+    status="$?"
+    # Failure metadata is allowlisted and contains no Maestro output.
+    node - "$native_dir/maestro-ios-failure-stage.json" "$stage" "$status" <<'NODE' || true
+const fs = require('node:fs');
+const stages = ['offline', 'relaunch', 'reconnect', 'account', 'multi-work', 'multipart-checkpoint', 'multipart-conflict', 'approval', 'device-delivery', 'accessibility'];
+const [, , output, stage, exitCode] = process.argv;
+if (!stages.includes(stage) || !/^[0-9]{1,3}$/.test(exitCode)) process.exit(2);
+fs.writeFileSync(output, `${JSON.stringify({ schemaVersion: 1, stage, exitCode: Number(exitCode) })}\n`, { mode: 0o600, flag: 'wx' });
+NODE
+    # The offline flow performs sign-in; do not screenshot that flow on failure.
+    if [[ "${ios_sign_in_verified:-0}" == 1 && -n "$simulator_udid" ]]; then
+      run_ios_logged_step 'failure screenshot' 30 "$native_dir/maestro-ios-failure-screenshot.log" \
+        xcrun simctl io "$simulator_udid" screenshot "$native_dir/maestro-ios-failure.png" >/dev/null || true
+    fi
+    return "$status"
   fi
+  [[ "$stage" != 'offline' ]] || ios_sign_in_verified=1
   node "$script_dir/evidence-receipt.mjs" maestro-junit \
     --input "$native_dir/maestro-$stage.xml" --output "$native_dir/maestro-$stage-summary.json" \
     --expected-flow "$expected_flow"

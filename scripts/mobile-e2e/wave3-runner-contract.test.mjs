@@ -107,11 +107,14 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
     renderedSources.workExecutionRunner,
     /testID=\{`checklist-\$\{index\}-\$\{CHECKLIST_ANSWER_PRESENTATION_IDS\[answer\]\}`\}/,
   );
-  assert.match(renderedSources.syncCenter, /PENDING_EVIDENCE:\s*'pending-evidence'/);
-  assert.match(renderedSources.syncCenter, /APPLIED:\s*'applied-work'/);
+  const recordStatus = read('mobile/src/components/RecordStatus.tsx');
+  assert.match(recordStatus, /PENDING_EVIDENCE:\s*\{ id: 'pending-evidence'/);
+  assert.match(recordStatus, /APPLIED:\s*\{ id: 'applied-work'/);
+  assert.match(renderedSources.syncCenter, /import \{ RecordStatus, receiptPresentation \} from '.\/RecordStatus'/);
+  assert.match(recordStatus, /<StatusLabel label=\{label\} tone=\{receiptPresentation\(state\).tone\} testID=\{testID\}/);
   assert.match(
     renderedSources.syncCenter,
-    /testID=\{`receipt-\$\{RECEIPT_PRESENTATION_IDS\[state\]\}`\}/,
+    /testID=\{`receipt-\$\{receiptPresentation\(state\).id\}`\}/,
   );
   assert.match(
     renderedSources.deviceRecoveryPanel,
@@ -490,7 +493,7 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(online, /id: "tab-label-more\|secure-unlock-evidence-retry"/);
   assert.equal((repeat.match(/times: 2/g) ?? []).length, 1);
   assert.match(repeat, /while:\n {6}visible:\n {8}id: secure-unlock-evidence-retry/);
-  assert.ok(repeat.includes('assertVisible:\n          text: "^(Evidence pending|Kanıt bekliyor)$"\n          above:\n            id: secure-unlock-evidence-retry'));
+  assert.ok(repeat.includes('assertVisible:\n          text: "^(Evidence upload pending|Kanıt aktarımı bekleniyor)$"\n          above:\n            id: secure-unlock-evidence-retry'));
   assert.match(repeat, /assertVisible:\n {10}id: secure-unlock-action\n {10}text: "\^\(Retry\|Yeniden dene\)\$"\n {10}enabled: true/);
   assert.equal((repeat.match(/- tapOn:/g) ?? []).length, 1);
   assert.match(repeat, /label: "Retry typed pending evidence"/);

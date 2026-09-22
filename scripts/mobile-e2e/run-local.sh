@@ -331,6 +331,26 @@ cleanup() {
           artifact_status=1
         fi
       done
+      for copy_spec in \
+        "$native_dir/maestro-ios-failure-stage.json:maestro-failure-stage.json"; do
+        local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
+        if [[ -f "$source_file" && ! -L "$source_file" && "$(stat -f '%z' "$source_file")" -le 1024 ]]; then
+          node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
+            || redaction_status=1
+        fi
+      done
+      local failure_screenshot="$native_dir/maestro-ios-failure.png"
+      if [[ -f "$failure_screenshot" && ! -L "$failure_screenshot" \
+          && "$(stat -f '%z' "$failure_screenshot")" -le 8388608 ]]; then
+        cp "$failure_screenshot" "$artifact_dir/maestro-failure.png" || artifact_status=1
+        chmod 600 "$artifact_dir/maestro-failure.png" || artifact_status=1
+      fi
+      local meter_screenshot="$native_dir/ios-meter-checkpoint.png"
+      if [[ -f "$meter_screenshot" && ! -L "$meter_screenshot" \
+          && "$(stat -f '%z' "$meter_screenshot")" -le 8388608 ]]; then
+        cp "$meter_screenshot" "$artifact_dir/ios-meter-checkpoint.png" || artifact_status=1
+        chmod 600 "$artifact_dir/ios-meter-checkpoint.png" || artifact_status=1
+      fi
     elif [[ "$native_platform" == 'ANDROID_EMULATOR' ]]; then
       for copy_spec in \
         "$native_summary:native-summary.json" "$native_db_verification:native-db-verification.json" \
