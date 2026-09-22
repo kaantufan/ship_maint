@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 
 const mocks = vi.hoisted(() => ({
@@ -73,10 +73,16 @@ const facilityId = '22222222-2222-4222-8222-222222222222';
 
 describe('API key lifecycle', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-12T10:00:00Z'));
     vi.clearAllMocks();
     mocks.hash.mockResolvedValue('bcrypt-hash-only');
     mocks.db.apiKey.count.mockResolvedValue(0);
     mocks.db.facility.findMany.mockResolvedValue([{ id: facilityId }]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('creates a one-time-reveal key with a versioned least-privilege facility scope', async () => {
