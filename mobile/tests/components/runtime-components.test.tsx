@@ -967,7 +967,7 @@ test.each([
 
   expect(view.getByTestId('sync-center')).toBeOnTheScreen();
   expect(view.getByTestId('receipt-applied-work')).toBeOnTheScreen();
-  expect(view.getByText('Applied')).toBeOnTheScreen();
+  expect(view.getByText('Saved to server')).toBeOnTheScreen();
   expect(view.queryByTestId('assigned-work-list')).toBeNull();
   expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
   expect(view.queryByTestId('assigned-work-list-stale')).toBeNull();

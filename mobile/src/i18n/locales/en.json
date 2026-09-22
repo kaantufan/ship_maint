@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Local draft",
+        "label": "Saved on this device",
         "description": "Saved only in this encrypted device vault."
       },
       "PENDING_EVIDENCE": {
-        "label": "Evidence pending",
+        "label": "Evidence upload pending",
         "description": "Saved on this device; evidence must upload before a server operation can be queued."
       },
       "QUEUED": {
-        "label": "Queued",
+        "label": "Waiting to send",
         "description": "Durably saved on this device; the server has not received it."
       },
       "SYNCING": {
-        "label": "Syncing",
+        "label": "Sending",
         "description": "Transfer is in progress. This does not mean the change was applied."
       },
       "ACCEPTED": {
-        "label": "Server received",
+        "label": "Server is processing",
         "description": "The server durably accepted the operation and is still processing it."
       },
       "APPLIED": {
-        "label": "Applied",
-        "description": "The server applied the operation and the local view converged."
+        "label": "Saved to server",
+        "description": "The server recorded the change. Operational approval and equipment safety must be checked separately."
       },
       "RETRYABLE": {
         "label": "Retry scheduled",
@@ -389,7 +389,7 @@
       "details": "Work details",
       "evidence": "Evidence",
       "review": "Review",
-      "continue": "Continue",
+      "continue": "Next step",
       "previous": "Previous step",
       "editAnswers": "Edit answers",
       "saveFailed": "Your changes could not be saved. Try again.",

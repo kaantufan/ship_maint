@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "本地草稿",
+        "label": "已保存在此设备",
         "description": "仅保存在此设备的加密保险库中。"
       },
       "PENDING_EVIDENCE": {
-        "label": "等待证据",
+        "label": "等待上传证据",
         "description": "已保存到设备；服务器操作前必须上传证据。"
       },
       "QUEUED": {
-        "label": "已排队",
+        "label": "等待发送",
         "description": "已持久保存到设备，服务器尚未收到。"
       },
       "SYNCING": {
-        "label": "同步中",
+        "label": "正在发送",
         "description": "正在传输，但不表示已应用更改。"
       },
       "ACCEPTED": {
-        "label": "服务器已接收",
+        "label": "服务器正在处理",
         "description": "服务器已持久接收该操作。"
       },
       "APPLIED": {
-        "label": "已应用",
-        "description": "服务器已应用操作并完成本地收敛。"
+        "label": "已保存到服务器",
+        "description": "服务器已记录此更改。运营批准和设备安全必须另行检查。"
       },
       "RETRYABLE": {
         "label": "已安排重试",
@@ -389,7 +389,7 @@
       "details": "任务详情",
       "evidence": "凭证",
       "review": "核对",
-      "continue": "继续",
+      "continue": "下一步",
       "previous": "上一步",
       "editAnswers": "修改答案",
       "saveFailed": "无法保存更改，请重试。",

@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { MobileApiError } from '@/api/client';
@@ -20,6 +20,7 @@ import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { RequestComposer } from './RequestComposer';
+import { MotionPressable } from './motion';
 
 function QueryState({ online, pending, error, empty, retry }: {
   online: boolean; pending: boolean; error: boolean; empty: boolean; retry(): void;
@@ -217,7 +218,7 @@ function Action({ label, onPress, busy, disabled = false, testID }: {
   label: string; onPress(): void; busy: boolean; disabled?: boolean; testID: string;
 }) {
   const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled }} disabled={busy || disabled} onPress={onPress} style={[styles.button, { backgroundColor: palette.action, minHeight: tokens.size.minimumTouchTarget, opacity: busy || disabled ? 0.55 : 1 }]} testID={testID}><Text style={{ color: palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
+  return <MotionPressable accessibilityRole="button" accessibilityState={{ busy, disabled }} busy={busy} disabled={disabled} onPress={onPress} style={[styles.button, { backgroundColor: palette.action, minHeight: Math.max(56, tokens.size.minimumOperationalRow), opacity: busy || disabled ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontWeight: '800' }}>{label}</Text></MotionPressable>;
 }
 
 export function WorkBoard() {
@@ -320,7 +321,7 @@ export function WorkBoard() {
 
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
+  button: { alignItems: 'center', borderRadius: 24, justifyContent: 'center', paddingHorizontal: 16 },
   input: { borderRadius: 10, borderWidth: 1, fontSize: 16, minHeight: 96, padding: 12, textAlign: 'auto', textAlignVertical: 'top', writingDirection: 'auto' },
   label: { fontSize: 15, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },

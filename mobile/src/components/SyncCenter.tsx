@@ -11,29 +11,12 @@ import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
 import { StatusLabel } from './StatusLabel';
+import { RecordStatus, receiptPresentation } from './RecordStatus';
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 type SyncFilter = 'ALL' | SyncAttentionItem['state'] | 'RECOVERED';
 
-const tone = (state: WorkExecutionReceiptState) => {
-  if (state === 'APPLIED') return 'success' as const;
-  if (state === 'SYNCING' || state === 'ACCEPTED') return 'active' as const;
-  if (state === 'LOCAL_DRAFT' || state === 'PENDING_EVIDENCE' || state === 'QUEUED') return 'warning' as const;
-  return 'critical' as const;
-};
-
-const RECEIPT_PRESENTATION_IDS: Readonly<Record<WorkExecutionReceiptState, string>> = {
-  LOCAL_DRAFT: 'local-draft',
-  PENDING_EVIDENCE: 'pending-evidence',
-  QUEUED: 'queued-work',
-  SYNCING: 'syncing-work',
-  ACCEPTED: 'server-received',
-  APPLIED: 'applied-work',
-  RETRYABLE: 'retry-required',
-  CONFLICT: 'review-conflict',
-  REJECTED: 'rejected-work',
-  QUARANTINED: 'quarantined-work',
-};
+const tone = (state: WorkExecutionReceiptState) => receiptPresentation(state).tone;
 
 const FILTERS: readonly SyncFilter[] = [
   'ALL', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED', 'RECOVERED',
@@ -42,7 +25,7 @@ const FILTERS: readonly SyncFilter[] = [
 function filterPresentationId(filter: SyncFilter): string {
   if (filter === 'ALL') return 'all';
   if (filter === 'RECOVERED') return 'recovered';
-  return RECEIPT_PRESENTATION_IDS[filter];
+  return receiptPresentation(filter).id;
 }
 
 export function SyncCenter({
@@ -73,38 +56,33 @@ export function SyncCenter({
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
         {t('workExecution.sync.title')}
       </Text>
-      {state ? (
-        <>
-          <StatusLabel label={t(`workExecution.receipts.${state}.label`)} tone={tone(state)} testID={`receipt-${RECEIPT_PRESENTATION_IDS[state]}`} />
-          <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="receipt-description">
-            {t(`workExecution.receipts.${state}.description`)}
-          </Text>
-        </>
+      {state ? <RecordStatus state={state} testID={`receipt-${receiptPresentation(state).id}`} /> : null}
+      {attentions.length > 0 || recoveredReceipts.length > 0 ? (
+        <View accessibilityRole="radiogroup" style={styles.filters}>
+          {FILTERS.map((candidate) => {
+            const selected = filter === candidate;
+            return (
+              <Pressable
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                key={candidate}
+                onPress={() => setFilter(candidate)}
+                style={[styles.filter, {
+                  backgroundColor: selected ? palette.action : palette.surface,
+                  borderColor: selected ? palette.focus : palette.border,
+                  borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 1,
+                  minHeight: tokens.size.minimumTouchTarget,
+                }]}
+                testID={`sync-filter-${filterPresentationId(candidate)}`}
+              >
+                <Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>
+                  {t(`workExecution.sync.filters.${candidate}`)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       ) : null}
-      <View accessibilityRole="radiogroup" style={styles.filters}>
-        {FILTERS.map((candidate) => {
-          const selected = filter === candidate;
-          return (
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              key={candidate}
-              onPress={() => setFilter(candidate)}
-              style={[styles.filter, {
-                backgroundColor: selected ? palette.action : palette.surface,
-                borderColor: selected ? palette.focus : palette.border,
-                borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 1,
-                minHeight: tokens.size.minimumTouchTarget,
-              }]}
-              testID={`sync-filter-${filterPresentationId(candidate)}`}
-            >
-              <Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>
-                {t(`workExecution.sync.filters.${candidate}`)}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
       {visibleAttentions.length > 0 ? (
         <View accessibilityRole="list" style={styles.stack}>
           {visibleAttentions.map((item) => (

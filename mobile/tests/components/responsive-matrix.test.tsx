@@ -9,6 +9,7 @@ import { resolveCaptureFrame, resolveResponsiveLayout } from '@/design/responsiv
 import '@/i18n';
 
 const viewports = [
+  { width: 280, height: 400 },
   { width: 360, height: 800 },
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
@@ -31,6 +32,27 @@ test.each(viewports.flatMap((viewport) => [1, 2].map((fontScale) => ({ ...viewpo
     if (metrics.fontScale === 2) expect(layout.columns).toBe(1);
   },
 );
+
+test('accepts finite compact viewports and never returns negative capture bounds', () => {
+  const metrics = { width: 280, height: 400, fontScale: 1 } as const;
+  const layout = resolveResponsiveLayout(metrics);
+  const photo = resolveCaptureFrame(metrics, 'photo');
+  const qr = resolveCaptureFrame(metrics, 'qr');
+
+  expect(layout.contentWidth).toBeGreaterThanOrEqual(0);
+  expect(photo.width).toBeGreaterThanOrEqual(0);
+  expect(photo.height).toBeGreaterThanOrEqual(0);
+  expect(qr.width).toBeGreaterThanOrEqual(0);
+  expect(qr.height).toBeGreaterThanOrEqual(0);
+});
+
+test.each([
+  { width: 0, height: 480, fontScale: 1 },
+  { width: 320, height: 0, fontScale: 1 },
+  { width: Number.NaN, height: 480, fontScale: 1 },
+])('rejects invalid non-positive or non-finite viewport dimensions', (metrics) => {
+  expect(() => resolveResponsiveLayout(metrics)).toThrow(TypeError);
+});
 
 test('evidence camera consumes the resolved capture frame instead of percentage aspect ratio', () => {
   const view = render(

@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "ローカル下書き",
+        "label": "この端末に保存済み",
         "description": "この端末の暗号化保管庫だけに保存されています。"
       },
       "PENDING_EVIDENCE": {
-        "label": "証跡待ち",
+        "label": "証跡のアップロード待ち",
         "description": "端末に保存済み。サーバー処理の前に証跡をアップロードします。"
       },
       "QUEUED": {
-        "label": "待機中",
+        "label": "送信待ち",
         "description": "端末に永続保存済みですが、サーバー未受信です。"
       },
       "SYNCING": {
-        "label": "同期中",
+        "label": "送信中",
         "description": "転送中であり、適用済みを意味しません。"
       },
       "ACCEPTED": {
-        "label": "サーバー受信済み",
+        "label": "サーバーで処理中",
         "description": "サーバーが処理を永続的に受理しました。"
       },
       "APPLIED": {
-        "label": "適用済み",
-        "description": "サーバーで適用されローカル表示も収束しました。"
+        "label": "サーバーに保存済み",
+        "description": "サーバーが変更を記録しました。運用上の承認と機器の安全性は別途確認してください。"
       },
       "RETRYABLE": {
         "label": "再試行予定",
@@ -389,7 +389,7 @@
       "details": "作業の詳細",
       "evidence": "証拠",
       "review": "確認",
-      "continue": "次へ",
+      "continue": "次のステップ",
       "previous": "前の手順",
       "editAnswers": "回答を編集",
       "saveFailed": "変更を保存できませんでした。再試行してください。",

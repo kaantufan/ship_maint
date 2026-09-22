@@ -22,6 +22,7 @@ export function RuntimeScaffold({ children, titleKey, subtitleKey }: PropsWithCh
         identityName: snapshot.principal?.displayName ?? null,
         connection: snapshot.online ? 'online' : 'offline',
         lastSuccessfulSync: snapshot.lastSuccessfulSync,
+        recordState: draft?.status ?? null,
         saveState: draft?.status === 'APPLIED' ? 'saved'
           : draft?.status === 'CONFLICT' || draft?.status === 'REJECTED' || draft?.status === 'QUARANTINED'
             ? 'needsAction'

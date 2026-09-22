@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { StatusLabel } from './StatusLabel';
 import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
+import type { WorkExecutionReceiptState } from '@/features/work-execution';
+import { RecordStatus } from './RecordStatus';
 
 export type ConnectionState = 'unknown' | 'online' | 'offline';
 export type SaveState = 'saved' | 'pending' | 'syncing' | 'needsAction';
@@ -17,6 +19,7 @@ export interface OperationalContextSnapshot {
   connection: ConnectionState;
   lastSuccessfulSync: string | null;
   saveState: SaveState | null;
+  recordState?: WorkExecutionReceiptState | null;
 }
 
 export const EMPTY_OPERATIONAL_CONTEXT: OperationalContextSnapshot = {
@@ -113,7 +116,8 @@ export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: Oper
             {connectionLabel}
           </Text>
         </View>
-        {context.saveState ? <StatusLabel label={saveStateLabel} tone={saveStateTone} testID="save-state-context" /> : null}
+        {context.recordState ? <RecordStatus state={context.recordState} compact testID="save-state-context" />
+          : context.saveState ? <StatusLabel label={saveStateLabel} tone={saveStateTone} testID="save-state-context" /> : null}
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
         accessibilityLabel={t('context.details')}
         onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} onPress={() => setExpanded(!expanded)}
@@ -132,7 +136,7 @@ export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: Oper
       {expanded ? <View style={[styles.details, { borderColor: palette.border }]}>
         <ContextCell label={t('context.identity')} value={context.identityName ?? t('context.notSignedIn')} testID="identity-context" />
         <ContextCell label={t('context.lastSync')} value={lastSyncLabel} testID="last-sync-context" />
-        {!context.saveState ? <StatusLabel label={saveStateLabel} tone={saveStateTone} testID="save-state-context" /> : null}
+        {!context.saveState && !context.recordState ? <StatusLabel label={saveStateLabel} tone={saveStateTone} testID="save-state-context" /> : null}
       </View> : null}
     </View>
   );

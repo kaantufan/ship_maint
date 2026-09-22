@@ -33,8 +33,8 @@ function assertViewport(metrics: ViewportMetrics): void {
   if (!Number.isFinite(metrics.width)
     || !Number.isFinite(metrics.height)
     || !Number.isFinite(metrics.fontScale)
-    || metrics.width < RESPONSIVE_LIMITS.minimumWidth
-    || metrics.height < RESPONSIVE_LIMITS.minimumHeight
+    || metrics.width <= 0
+    || metrics.height <= 0
     || metrics.fontScale <= 0) {
     throw new TypeError('Invalid viewport metrics');
   }
@@ -49,10 +49,10 @@ export function resolveResponsiveLayout(metrics: ViewportMetrics): ResponsiveLay
   const horizontalPadding = layout === 'phone' || scaledText
     ? RESPONSIVE_LIMITS.phoneHorizontalPadding
     : RESPONSIVE_LIMITS.regularHorizontalPadding;
-  const contentWidth = Math.floor(Math.min(
+  const contentWidth = Math.max(0, Math.floor(Math.min(
     metrics.width - horizontalPadding * 2,
     RESPONSIVE_LIMITS.contentMaximum,
-  ));
+  )));
   const columns: 1 | 2 | 3 = scaledText || layout === 'phone'
     ? 1
     : layout === 'wide' ? 3 : 2;
@@ -67,9 +67,9 @@ export function resolveCaptureFrame(
   if (kind !== 'photo' && kind !== 'qr') throw new TypeError('Invalid capture kind');
   const { contentWidth } = resolveResponsiveLayout(metrics);
   const boundedFontScale = Math.min(Math.max(metrics.fontScale, 1), 2);
-  const availableHeight = Math.floor(
+  const availableHeight = Math.max(0, Math.floor(
     metrics.height - CAPTURE_LIMITS.minimumVerticalChrome * boundedFontScale,
-  );
+  ));
   if (kind === 'qr') {
     const width = Math.floor(Math.min(
       contentWidth,

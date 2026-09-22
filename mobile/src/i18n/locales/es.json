@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Borrador local",
+        "label": "Guardado en este dispositivo",
         "description": "Guardado solo en la bóveda cifrada del dispositivo."
       },
       "PENDING_EVIDENCE": {
-        "label": "Evidencia pendiente",
+        "label": "Pendiente de subir la evidencia",
         "description": "Guardado en el dispositivo; la evidencia debe subirse antes de enviar la operación."
       },
       "QUEUED": {
-        "label": "En cola",
+        "label": "Esperando para enviarse",
         "description": "Guardado localmente; el servidor aún no lo recibió."
       },
       "SYNCING": {
-        "label": "Sincronizando",
+        "label": "Enviando",
         "description": "La transferencia no implica que el cambio se haya aplicado."
       },
       "ACCEPTED": {
-        "label": "Recibido por el servidor",
+        "label": "El servidor lo está procesando",
         "description": "El servidor aceptó la operación de forma duradera."
       },
       "APPLIED": {
-        "label": "Aplicado",
-        "description": "El servidor aplicó la operación y convergió la vista local."
+        "label": "Guardado en el servidor",
+        "description": "El servidor registró el cambio. La aprobación operativa y la seguridad del equipo deben comprobarse por separado."
       },
       "RETRYABLE": {
         "label": "Reintento programado",
@@ -389,7 +389,7 @@
       "details": "Detalles del trabajo",
       "evidence": "Evidencias",
       "review": "Revisar",
-      "continue": "Continuar",
+      "continue": "Siguiente paso",
       "previous": "Paso anterior",
       "editAnswers": "Editar respuestas",
       "saveFailed": "No se pudieron guardar los cambios. Inténtalo de nuevo.",

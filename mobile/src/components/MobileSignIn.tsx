@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { Pressable, StyleSheet, Text, TextInput, View, type Text as NativeText } from 'react-native';
+import { StyleSheet, Text, TextInput, View, type Text as NativeText } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
 import { safeErrorTranslationKey } from '@/presentation/errorPresentation';
 import { useMobileRuntime } from '@/runtime/context';
+import { MotionPressable } from './motion';
 
 const SignInSchema = z.object({
   workspace: z.string().trim().min(2).max(255),
@@ -125,7 +126,7 @@ export function MobileSignIn({
                 value={value}
               />
               {name === 'password' ? (
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   accessibilityLabel={t(passwordVisible ? 'runtime.signIn.hidePassword' : 'runtime.signIn.showPassword')}
                   accessibilityState={{ disabled: busy, expanded: passwordVisible }}
@@ -137,7 +138,7 @@ export function MobileSignIn({
                   <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>
                     {t(passwordVisible ? 'runtime.signIn.hidePassword' : 'runtime.signIn.showPassword')}
                   </Text>
-                </Pressable>
+                </MotionPressable>
               ) : null}
               {invalid ? (
                 <Text
@@ -177,7 +178,7 @@ export function MobileSignIn({
             : safeErrorTranslationKey('signInFailed'))}
         </Text>
       ) : null}
-      <Pressable
+      <MotionPressable
         accessibilityRole="button"
         accessibilityState={{ busy, disabled: busy }}
         disabled={busy}
@@ -196,15 +197,15 @@ export function MobileSignIn({
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>
           {t(busy ? 'runtime.signIn.working' : 'runtime.signIn.action')}
         </Text>
-      </Pressable>
+      </MotionPressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', paddingVertical: 16, borderRadius: 14, justifyContent: 'center', paddingHorizontal: 16 },
+  action: { alignItems: 'center', paddingVertical: 16, borderRadius: 24, justifyContent: 'center', paddingHorizontal: 16 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 20, borderWidth: 1, gap: 20, padding: 20 },
+  card: { borderRadius: 24, borderWidth: 1, gap: 20, padding: 20 },
   passwordAction: { alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 4 },
   field: { gap: 8 },
   fieldError: { fontSize: 14, fontWeight: '700', lineHeight: 21, textAlign: 'auto', writingDirection: 'auto' },

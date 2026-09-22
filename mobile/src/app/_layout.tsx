@@ -14,6 +14,7 @@ import { AccountStateGate } from '@/components/AccountStateGate';
 import { LogoutRecoveryGate } from '@/components/LogoutRecoveryGate';
 import { ScreenProtectionBoundary } from '@/components/ScreenProtectionBoundary';
 import { useUIStore } from '@/store/uiStore';
+import { MotionProvider } from '@/components/motion';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({
@@ -33,26 +34,28 @@ export default function RootLayout() {
       <ScreenProtectionBoundary>
         <QueryClientProvider client={queryClient}>
           <MobileRuntimeProvider>
-            <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-            <LogoutRecoveryGate>
-              <AccountStateGate>
-                <DeliveryBridge />
-                <Stack
-                  screenOptions={{
-                    headerShown: false,
-                    // RN 0.86 + Fabric can crash in the native mounting
-                    // transaction when Android native-stack transitions are
-                    // enabled alongside Reanimated. Keep platform transitions
-                    // on iOS while failing closed to an instantaneous route
-                    // mount on Android.
-                    animation: Platform.OS === 'android' ? 'none' : 'default',
-                  }}
-                >
-                  <Stack.Screen name="sign-in" />
-                  <Stack.Screen name="(tabs)" />
-                </Stack>
-              </AccountStateGate>
-            </LogoutRecoveryGate>
+            <MotionProvider>
+                <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+                <LogoutRecoveryGate>
+                  <AccountStateGate>
+                    <DeliveryBridge />
+                    <Stack
+                      screenOptions={{
+                        headerShown: false,
+                        // RN 0.86 + Fabric can crash in the native mounting
+                        // transaction when Android native-stack transitions are
+                        // enabled alongside Reanimated. Keep platform transitions
+                        // on iOS while failing closed to an instantaneous route
+                        // mount on Android.
+                        animation: Platform.OS === 'android' ? 'none' : 'default',
+                      }}
+                    >
+                      <Stack.Screen name="sign-in" />
+                      <Stack.Screen name="(tabs)" />
+                    </Stack>
+                  </AccountStateGate>
+                </LogoutRecoveryGate>
+            </MotionProvider>
           </MobileRuntimeProvider>
         </QueryClientProvider>
       </ScreenProtectionBoundary>

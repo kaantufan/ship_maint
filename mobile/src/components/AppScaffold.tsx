@@ -59,8 +59,8 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 24 : 12 }]}>
-          <View style={styles.brandRow}>
+        <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
+          {!operationalContext ? <View style={styles.brandRow}>
             <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
               <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
               <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
@@ -84,7 +84,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
             >
               <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
             </Pressable>
-          </View>
+          </View> : null}
           {operationalContext ? <OperationalContext context={operationalContext} /> : null}
           {showHeading && titleKey !== 'runtime.signIn.title' ? (
             <View style={styles.headingCopy}>
@@ -134,13 +134,13 @@ const styles = StyleSheet.create({
   },
   content: {
     alignSelf: 'center',
-    gap: 24,
+    gap: 16,
     width: '100%',
   },
   headingCopy: {
     flex: 1,
     gap: 4,
-    minWidth: 180,
+    minWidth: 0,
   },
   brand: { alignItems: 'center', flexDirection: 'row', flex: 1, gap: 10, minWidth: 0 },
   brandIcon: { width: 34, height: 34, borderRadius: 7 },
@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   title: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: '800',
     lineHeight: 40,
     textAlign: 'auto',

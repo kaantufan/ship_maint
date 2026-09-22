@@ -1,54 +1,63 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import './i18n';
 import { AppScaffold } from '../src/components/AppScaffold';
 import { AssignedWorkList } from '../src/components/AssignedWorkList';
 import { WorkExecutionRunner } from '../src/components/WorkExecutionRunner';
-import { MobileSignIn } from '../src/components/MobileSignIn';
 import { startDraft } from '../src/features/work-execution/types';
+import { MobileSignIn } from '../src/components/MobileSignIn';
+import { RecordStatus } from '../src/components/RecordStatus';
+import { LocalizedTabLabel, TabSelectionIndicator } from '../src/components/NavigationTab';
+import { MotionProvider, MotionPressable } from '../src/components/motion';
 import { useAppTheme } from '../src/design/theme';
-import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout } from '../src/components/NavigationTab';
 import routes from '../src/navigation/routes.json';
-const work = {
-  companyId: '00000000-0000-4000-8000-000000000101', principalId: '00000000-0000-4000-8000-000000000102',
-  facilityId: '00000000-0000-4000-8000-000000000103', localId: '00000000-0000-4000-8000-000000000104',
-  workOrderId: '00000000-0000-4000-8000-000000000105', authzVersion: 1, baseVersion: '1',
-  title: 'Pompa haftalık bakımı', assetName: 'Pompa · P-102', updatedAt: '2026-09-05T09:00:00.000Z',
-  checklistItems: [
-    { id: 'check-1', description: 'Pompa çevresinde sızıntı var mı?', expectedCompleted: false },
-    { id: 'check-2', description: 'Bağlantılar sağlam mı?', expectedCompleted: true },
-    { id: 'check-3', description: 'Çalışma sesi normal mi?', expectedCompleted: true },
-  ], meteredPartId: null, meterExpectedVersion: null,
-};
+import { useUIStore } from '@/store/uiStore';
+
+const work = { companyId: '00000000-0000-4000-8000-000000000101', principalId: '00000000-0000-4000-8000-000000000102', facilityId: '00000000-0000-4000-8000-000000000103', localId: 'work-1', workOrderId: '00000000-0000-4000-8000-000000000105', authzVersion: 1, baseVersion: '1', title: 'Pompa haftalık bakımı', assetName: 'Pompa · P-102', updatedAt: '2026-09-05T09:00:00.000Z', checklistItems: [{ id: 'check-1', description: 'Pompa çevresinde sızıntı var mı?', expectedCompleted: false }, { id: 'check-2', description: 'Bağlantılar sağlam mı?', expectedCompleted: true }, { id: 'check-3', description: 'Çalışma sesi normal mi?', expectedCompleted: true }], meteredPartId: null, meterExpectedVersion: null };
 const items = [work, { ...work, localId: 'work-2', workOrderId: 'work-2', title: 'Yağ seviyesi kontrolü', assetName: 'Kompresör · K-201' }, { ...work, localId: 'work-3', workOrderId: 'work-3', title: 'Filtre temizliği', assetName: 'Havalandırma · H-03' }];
-function Preview() {
-  const { t } = useTranslation(); const { palette } = useAppTheme();
-  const [route, setRoute] = useState(new URLSearchParams(location.search).get('screen') || 'home');
-  const [selected, setSelected] = useState(route === 'guided' ? work.localId : null); const [draft, setDraft] = useState(() => route === 'guided' ? startDraft(work, new Date().toISOString()) : null);
+const copy = { en: { A: 'Readable stack', B: 'Focused next step', C: 'Compact master-detail', selected: 'Selected', primary: 'Continue to next question', context: 'Keep context visible', disclosure: 'Presentation-only study · synthetic work data', web: 'Web-only control', reduce: 'Reduce motion', scale: 'Text scale', simulated: 'Simulated review', disabled: 'Disabled in preview' }, tr: { A: 'Okunabilir yığın', B: 'Odaklı sonraki adım', C: 'Kompakt ana-detay', selected: 'Seçili', primary: 'Sonraki soruya geç', context: 'Bağlamı görünür tut', disclosure: 'Yalnızca sunum çalışması · sentetik iş verisi', web: 'Yalnızca web kontrolü', reduce: 'Hareketi azalt', scale: 'Metin ölçeği', simulated: 'Simüle edilmiş inceleme', disabled: 'Önizlemede devre dışı' }, ar: { A: 'قائمة واضحة', B: 'الخطوة التالية المركزة', C: 'رئيسي وتفاصيل مضغوطة', selected: 'محدد', primary: 'المتابعة إلى السؤال التالي', context: 'إبقاء السياق ظاهراً', disclosure: 'دراسة عرض فقط · بيانات عمل اصطناعية', web: 'تحكم للويب فقط', reduce: 'تقليل الحركة', scale: 'مقياس النص', simulated: 'مراجعة محاكاة', disabled: 'معطل في المعاينة' }, de: { A: 'Lesbare Liste', B: 'Nächster fokussierter Schritt', C: 'Kompakt Master-Detail', selected: 'Ausgewählt', primary: 'Weiter zur nächsten Frage', context: 'Kontext sichtbar halten', disclosure: 'Nur Präsentationsstudie · synthetische Arbeitsdaten', web: 'Nur Web-Steuerung', reduce: 'Bewegung reduzieren', scale: 'Textgröße', simulated: 'Simulierte Prüfung', disabled: 'In der Vorschau deaktiviert' } };
+const label = (palette, children, style) => <Text style={[styles.body, { color: palette.mutedText }, style]}>{children}</Text>;
+
+function TaskMeta({ item, palette }) { return <View style={styles.meta}><Text style={[styles.body, { color: palette.mutedText }]}>{item.assetName}</Text><Text style={[styles.body, { color: palette.mutedText }]}>·</Text><Text style={[styles.body, { color: palette.mutedText }]}>{item.checklistItems.length} checks</Text></View>; }
+function TaskRow({ item, selected, onSelect, palette, compact }) { return <MotionPressable accessibilityRole="button" accessibilityState={{ selected }} onPress={() => onSelect(item.localId)} style={[styles.row, compact && styles.compactRow, { backgroundColor: selected ? palette.background : palette.surface, borderColor: selected ? palette.action : palette.border }]}><View style={styles.taskCopy}><Text style={[styles.taskTitle, { color: palette.text }]}>{item.title}</Text><TaskMeta item={item} palette={palette} /></View><Text style={[styles.chevron, { color: palette.action }]}>{selected ? '✓' : '›'}</Text></MotionPressable>; }
+function Question({ item, palette, words, scenario }) { return <View style={[styles.question, { backgroundColor: palette.surface, borderColor: palette.border }]}>{label(palette, `${words.selected} · ${scenario === 'checklist' ? '1 / 3' : 'assigned'}`, styles.eyebrow)}<Text style={[styles.questionTitle, { color: palette.text }]}>{item.checklistItems[0].description}</Text><TaskMeta item={item} palette={palette}/><MotionPressable disabled accessibilityState={{ disabled: true }} style={[styles.primary, { backgroundColor: palette.action, opacity: 0.55 }]}><Text style={{ color: palette.onAction, fontWeight: '800' }}>{words.primary}</Text></MotionPressable><Text style={[styles.body, { color: palette.mutedText }]}>{words.context}</Text></View>; }
+function NativePreview({ screen }) {
+  const { t } = useTranslation();
+  const { palette } = useAppTheme();
+  const [selected, setSelected] = useState(screen === 'guided' ? work.localId : null);
+  const [draft, setDraft] = useState(() => screen === 'guided' ? startDraft(work, new Date().toISOString()) : null);
   const current = items.find((item) => item.localId === selected) || work;
-  return <View style={{ flex: 1, height: '100%' }}>
-    <AppScaffold showHeading={!selected} titleKey={route === 'signin' ? 'runtime.signIn.title' : 'screens.myWorkTitle'} subtitleKey={route === 'signin' ? 'runtime.signIn.description' : 'screens.myWorkSubtitle'}
-      operationalContext={route === 'signin' ? undefined : { facilityName: 'Merkez Tesis', identityName: 'Örnek Kullanıcı', connection: 'online', lastSuccessfulSync: '2026-09-05T09:00:00.000Z', saveState: draft ? 'pending' : null }}>
-      {route === 'signin' ? <MobileSignIn /> : <>
-        {!selected ? <AssignedWorkList showSelectionHint={false} workItems={items} selectedWorkLocalId={null} onSelect={(id) => { setSelected(id); setDraft(null); }} /> : <>
-          <Pressable accessibilityRole="button" testID="preview-back" onPress={() => { setSelected(null); setDraft(null); }} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={{ color: palette.action, fontSize: 16 }}>{t('assignedWorkList.title')}</Text></Pressable>
-          <WorkExecutionRunner initiallyOpened cachedWork={current} initialDraft={draft} role="TECHNICIAN" onDraftChange={(next) => setDraft(next)} onDiscardEvidence={async () => undefined}
-            onCaptureCleanupFailure={async () => undefined} onProtectPhoto={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
-            onQueue={async (next) => ({ ...next, status: 'PENDING_EVIDENCE', updatedAt: new Date().toISOString() })} />
+  return <View style={{ flex: 1, height: '100%', backgroundColor: palette.background }}>
+    <AppScaffold showHeading={!selected} titleKey={screen === 'signin' ? 'runtime.signIn.title' : 'screens.myWorkTitle'}
+      subtitleKey={screen === 'signin' ? 'runtime.signIn.description' : 'screens.myWorkSubtitle'}
+      operationalContext={screen === 'signin' ? undefined : { facilityName: 'Merkez Tesis', identityName: 'Örnek Kullanıcı', connection: 'online', lastSuccessfulSync: null, saveState: null, recordState: draft?.status ?? null }}>
+      <Text accessibilityRole="alert" style={{ color: palette.warning, fontSize: 14 }}>{t('workExecution.preview.disclaimer')}</Text>
+      {screen === 'signin' ? <MobileSignIn /> : !selected
+        ? <AssignedWorkList showSelectionHint={false} workItems={items} selectedWorkLocalId={null} onSelect={(id) => { setSelected(id); setDraft(null); }} />
+        : <>
+          <MotionPressable onPress={() => { setSelected(null); setDraft(null); }} testID="preview-back"><Text style={{ color: palette.action, fontSize: 16 }}>{t('assignedWorkList.backToList')}</Text></MotionPressable>
+          <WorkExecutionRunner initiallyOpened cachedWork={current} initialDraft={draft} role="TECHNICIAN"
+            onDraftChange={setDraft} onDiscardEvidence={async () => undefined}
+            onCaptureCleanupFailure={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
+            onProtectPhoto={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
+            onQueue={async () => { throw new Error('PRESENTATION_ONLY_NO_SUBMIT'); }} />
         </>}
-      </>}
     </AppScaffold>
-    {route !== 'signin' ? <View style={{ flexDirection: 'row', backgroundColor: palette.surface, borderTopColor: palette.border, borderTopWidth: 1, ...resolveTabBarLayout({width:innerWidth,height:innerHeight,fontScale:1}) }}>
-      {routes.tabs.map((item) => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={t(item.accessibilityLabelKey)} accessibilityState={{disabled:item.id !== 'my-work',selected:item.id === 'my-work'}} disabled={item.id !== 'my-work'} onPress={() => {setRoute('home');setSelected(null);setDraft(null);}} style={{ flex: 1, minHeight: 48, alignItems: 'center', paddingVertical:5 }}>
-        <TabSelectionIndicator selected={item.id === 'my-work'} routeId={item.id} testID={`preview-tab-${item.id}`} />
-        <LocalizedTabLabel color={item.id === 'my-work' ? palette.focus : palette.mutedText} labelKey={item.labelKey} testID={`preview-tab-label-${item.id}`} />
-      </Pressable>)}
-    </View> : null}
   </View>;
 }
-const previewRoot = import.meta.hot?.data.previewRoot || createRoot(document.getElementById('root'));
-if (import.meta.hot) import.meta.hot.data.previewRoot = previewRoot;
-previewRoot.render(<SafeAreaProvider initialMetrics={{ frame: { x:0,y:0,width:innerWidth,height:innerHeight }, insets: {top:0,left:0,right:0,bottom:0} }}><Preview /></SafeAreaProvider>);
+
+function Preview() {
+  const { t, i18n } = useTranslation(); const { mode, palette } = useAppTheme();
+  const setThemePreference = useUIStore((s) => s.setThemePreference); const motion = useUIStore((s) => s.motionPreference); const setMotion = useUIStore((s) => s.setMotionPreference);
+  const params = useMemo(() => new URLSearchParams(location.search), []); const study = params.get('study') === '1'; const screen = params.get('screen');
+  const words = copy[i18n.language] || copy.en; const [direction, setDirection] = useState(params.get('direction') || 'A'); const [scenario, setScenario] = useState(params.get('scenario') || 'assigned'); const [selected, setSelected] = useState('work-1'); const [scale, setScale] = useState(1); const current = items.find((item) => item.localId === selected) || work;
+  if (!study) return <MotionProvider><NativePreview screen={screen || 'home'} /></MotionProvider>;
+  const renderStudy = () => { if (scenario === 'queued') return <View style={[styles.state, { backgroundColor: palette.surface, borderColor: palette.border }]}><RecordStatus state="QUEUED" testID="preview-queued-status"/><Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.sync.title')}</Text></View>; if (scenario === 'review') return <View style={[styles.state, { backgroundColor: palette.surface, borderColor: palette.border }]}><Text style={[styles.title, { color: palette.text }]}>{words.simulated}</Text>{label(palette, t('field.work.reviewComment'))}{label(palette, words.disabled)}<MotionPressable disabled accessibilityState={{ disabled: true }} style={[styles.primary, { backgroundColor: palette.action, opacity: .45 }]}><Text style={{ color: palette.onAction, fontWeight: '800' }}>{t('field.work.approve')}</Text></MotionPressable></View>; if (direction === 'A') return <View style={styles.stack}>{items.map((item) => <TaskRow key={item.localId} item={item} selected={item.localId === selected} onSelect={setSelected} palette={palette}/>)}<Question item={current} palette={palette} words={words} scenario={scenario}/></View>; if (direction === 'B') return <View style={styles.focus}><Question item={current} palette={palette} words={words} scenario={scenario}/><View style={styles.context}>{items.map((item) => <TaskRow key={item.localId} item={item} selected={item.localId === selected} onSelect={setSelected} palette={palette} compact/>)}</View></View>; return <View style={styles.master}><View style={styles.masterList}>{items.map((item) => <TaskRow key={item.localId} item={item} selected={item.localId === selected} onSelect={setSelected} palette={palette} compact/>)}</View><Question item={current} palette={palette} words={words} scenario={scenario}/></View>; };
+  return <MotionProvider><View style={[styles.root, { backgroundColor: palette.background }]}><View style={[styles.header, { borderBottomColor: palette.border }]}><Text style={[styles.title, { color: palette.text }]}>{t('screens.myWorkTitle')}</Text>{label(palette, words.disclosure)}{label(palette, t('workExecution.preview.disclaimer'), styles.disclaimer)}<View style={styles.controls}>{['A','B','C'].map((d) => <Pressable key={d} onPress={() => setDirection(d)} style={[styles.selector, { backgroundColor: direction === d ? palette.action : palette.surface, borderColor: palette.border }]}><Text style={{ color: direction === d ? palette.onAction : palette.text, fontWeight: '800' }}>{d} · {words[d]}</Text></Pressable>)}<Pressable onPress={() => setThemePreference(mode === 'dark' ? 'light' : 'dark')} style={[styles.selector, { backgroundColor: palette.surface, borderColor: palette.border }]}><Text style={{ color: palette.text }}>Theme: {mode}</Text></Pressable>{['tr','en','ar','de'].map((lang) => <Pressable key={lang} onPress={() => void i18n.changeLanguage(lang)} style={[styles.selector, { backgroundColor: i18n.language === lang ? palette.action : palette.surface, borderColor: palette.border }]}><Text style={{ color: i18n.language === lang ? palette.onAction : palette.text }}>{lang.toUpperCase()}</Text></Pressable>)}</View><View style={styles.controls}>{['assigned','checklist','queued','review'].map((s) => <Pressable key={s} onPress={() => setScenario(s)} style={[styles.selector, { backgroundColor: scenario === s ? palette.background : palette.surface, borderColor: palette.border }]}><Text style={{ color: palette.text }}>{s === 'assigned' ? t('screens.myWorkTitle') : s === 'checklist' ? t('workExecution.guided.title') : s === 'queued' ? t('workExecution.receipts.QUEUED.label') : t('field.work.approve')}</Text></Pressable>)}</View><View style={styles.controls}><Pressable onPress={() => setMotion(motion === 'reduce' ? 'system' : 'reduce')} style={[styles.utility, { borderColor: palette.border }]}><Text style={{ color: palette.text }}>{words.web}: {words.reduce} · {motion}</Text></Pressable><Pressable onPress={() => setScale((value) => value >= 1.2 ? 1 : value + .1)} style={[styles.utility, { borderColor: palette.border }]}><Text style={{ color: palette.text }}>{words.scale}: {Math.round(scale * 100)}%</Text></Pressable></View></View><View style={{ transform: [{ scale }], transformOrigin: 'top left' }}><AppScaffold showHeading={false} titleKey="screens.myWorkTitle" subtitleKey="screens.myWorkSubtitle" operationalContext={{ facilityName: 'Merkez Tesis', identityName: 'Örnek Kullanıcı', connection: 'online' }}>{renderStudy()}</AppScaffold></View><View style={[styles.tabs, { backgroundColor: palette.surface, borderTopColor: palette.border }]}>{routes.tabs.map((item) => <Pressable key={item.id} disabled style={styles.tab}><TabSelectionIndicator selected={item.id === 'my-work'} routeId={item.id}/><LocalizedTabLabel color={item.id === 'my-work' ? palette.focus : palette.mutedText} labelKey={item.labelKey}/></Pressable>)}</View></View></MotionProvider>;
+}
+
+const styles = StyleSheet.create({ root: { flex: 1, minHeight: '100%' }, native: { flex: 1, minHeight: '100%', padding: 16 }, header: { gap: 8, padding: 16, borderBottomWidth: 1 }, title: { fontSize: 24, fontWeight: '800' }, body: { fontSize: 16, lineHeight: 24 }, disclaimer: { fontSize: 14 }, controls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, selector: { borderRadius: 16, borderWidth: 1, justifyContent: 'center', minHeight: 44, paddingHorizontal: 12 }, utility: { borderRadius: 12, borderWidth: 1, justifyContent: 'center', minHeight: 44, paddingHorizontal: 12 }, stack: { gap: 12, padding: 16 }, row: { alignItems: 'center', borderRadius: 16, borderWidth: 1, flexDirection: 'row', gap: 12, minHeight: 72, padding: 14 }, compactRow: { minHeight: 56, padding: 10 }, taskCopy: { flex: 1, gap: 4 }, taskTitle: { fontSize: 17, fontWeight: '800' }, chevron: { fontSize: 28, fontWeight: '800' }, meta: { alignItems: 'center', flexDirection: 'row', gap: 6 }, question: { gap: 12, borderRadius: 20, borderWidth: 1, padding: 20 }, eyebrow: { fontSize: 13, fontWeight: '800', textTransform: 'uppercase' }, questionTitle: { fontSize: 24, fontWeight: '800', lineHeight: 32 }, primary: { alignItems: 'center', borderRadius: 24, justifyContent: 'center', minHeight: 56, paddingHorizontal: 16 }, focus: { gap: 16, padding: 16 }, context: { gap: 8 }, master: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, padding: 16 }, masterList: { flex: 1, gap: 8, minWidth: 260 }, state: { gap: 12, margin: 16, borderRadius: 20, borderWidth: 1, padding: 20 }, tabs: { flexDirection: 'row', borderTopWidth: 1 }, tab: { alignItems: 'center', flex: 1, minHeight: 48, paddingVertical: 5 } });
+const previewRoot = import.meta.hot?.data.previewRoot || createRoot(document.getElementById('root')); if (import.meta.hot) import.meta.hot.data.previewRoot = previewRoot; previewRoot.render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: innerWidth, height: innerHeight }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}><Preview /></SafeAreaProvider>);

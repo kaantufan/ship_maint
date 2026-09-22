@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Yerel taslak",
+        "label": "Bu cihazda kaydedildi",
         "description": "Yalnızca bu cihazın şifreli kasasına kaydedildi."
       },
       "PENDING_EVIDENCE": {
-        "label": "Kanıt bekliyor",
+        "label": "Kanıt aktarımı bekleniyor",
         "description": "Bu cihaza kaydedildi; sunucu işlemi sıraya alınmadan önce kanıt yüklenmeli."
       },
       "QUEUED": {
-        "label": "Sırada",
+        "label": "Gönderilmeyi bekliyor",
         "description": "Bu cihaza kalıcı kaydedildi; sunucu henüz teslim almadı."
       },
       "SYNCING": {
-        "label": "Eşitleniyor",
+        "label": "Gönderiliyor",
         "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez."
       },
       "ACCEPTED": {
-        "label": "Sunucu teslim aldı",
+        "label": "Sunucu işliyor",
         "description": "Sunucu işlemi kalıcı olarak kabul etti ve hâlâ işliyor."
       },
       "APPLIED": {
-        "label": "Uygulandı",
-        "description": "Sunucu işlemi uyguladı ve yerel görünüm yakınsadı."
+        "label": "Sunucuya kaydedildi",
+        "description": "Sunucu değişikliği kaydetti. Operasyonel onay ve ekipman güvenliği ayrıca kontrol edilmelidir."
       },
       "RETRYABLE": {
         "label": "Yeniden deneme planlandı",
@@ -389,7 +389,7 @@
       "details": "İş ayrıntıları",
       "evidence": "Kanıt",
       "review": "İncele",
-      "continue": "Devam et",
+      "continue": "Sonraki adım",
       "previous": "Önceki adım",
       "editAnswers": "Yanıtları düzenle",
       "saveFailed": "Değişiklikler kaydedilemedi. Yeniden dene.",

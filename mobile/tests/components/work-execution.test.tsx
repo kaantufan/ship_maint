@@ -216,7 +216,7 @@ test('pending authority evidence offers an explicit retry without revealing work
     .mockResolvedValueOnce(session);
   const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
   fireEvent.press(view.getByTestId('secure-unlock-action'));
-  await waitFor(() => expect(view.getByText('Evidence pending')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Evidence upload pending')).toBeOnTheScreen());
   expect(view.queryByText('Secret work')).toBeNull();
   expect(view.queryByText('Evidence key unavailable')).toBeNull();
   expect(view.getByTestId('secure-unlock-evidence-retry')).toBeOnTheScreen();
@@ -235,7 +235,7 @@ test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'
     fireEvent.press(view.getByTestId('secure-unlock-action'));
     await waitFor(() => expect(view.getByText('Evidence key unavailable')).toBeOnTheScreen());
     expect(view.queryByText('Secret work')).toBeNull();
-    expect(view.queryByText('Evidence pending')).toBeNull();
+    expect(view.queryByText('Evidence upload pending')).toBeNull();
     expect(view.queryByTestId('secure-unlock-evidence-retry')).toBeNull();
     expect(view.queryByTestId('secure-unlock-action')).toBeNull();
   },
@@ -880,8 +880,8 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server received');
-  expect(receipt.queryByText('Applied')).toBeNull();
+  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server is processing');
+  expect(receipt.queryByText('Saved to server')).toBeNull();
 });
 
 test('sync receipt uses reviewed presentation IDs and has no diagnostic-code surface', () => {

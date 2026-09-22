@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Brouillon local",
+        "label": "Enregistré sur cet appareil",
         "description": "Enregistré uniquement dans le coffre chiffré de l’appareil."
       },
       "PENDING_EVIDENCE": {
-        "label": "Preuve en attente",
+        "label": "Envoi de la preuve en attente",
         "description": "Enregistré sur l’appareil; la preuve doit être transférée avant l’envoi au serveur."
       },
       "QUEUED": {
-        "label": "En file",
+        "label": "En attente d’envoi",
         "description": "Enregistré localement ; pas encore reçu par le serveur."
       },
       "SYNCING": {
-        "label": "Synchronisation",
+        "label": "Envoi en cours",
         "description": "Le transfert ne signifie pas que le changement est appliqué."
       },
       "ACCEPTED": {
-        "label": "Reçu par le serveur",
+        "label": "Le serveur traite la demande",
         "description": "Le serveur a durablement accepté l’opération."
       },
       "APPLIED": {
-        "label": "Appliqué",
-        "description": "Le serveur a appliqué l’opération et convergé."
+        "label": "Enregistré sur le serveur",
+        "description": "Le serveur a enregistré la modification. L’approbation opérationnelle et la sécurité de l’équipement doivent être vérifiées séparément."
       },
       "RETRYABLE": {
         "label": "Nouvelle tentative prévue",
@@ -389,7 +389,7 @@
       "details": "Détails de la tâche",
       "evidence": "Justificatifs",
       "review": "Vérifier",
-      "continue": "Continuer",
+      "continue": "Étape suivante",
       "previous": "Étape précédente",
       "editAnswers": "Modifier les réponses",
       "saveFailed": "Vos modifications n’ont pas pu être enregistrées. Réessayez.",

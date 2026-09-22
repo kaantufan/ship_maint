@@ -13,6 +13,7 @@ import { AssignedWorkList } from './AssignedWorkList';
 import { FieldStatePanel } from './FieldStatePanel';
 import { SyncCenter } from './SyncCenter';
 import { canExecuteAssignedWork } from '@/features/work-execution';
+import { ContainerTransition } from './motion';
 
 const ONLINE_SYNC_STATES = ['IDLE', 'RUNNING', 'COMPLETE', 'FAILED', 'BLOCKED', 'CANCELLED_STALE'] as const;
 const ONLINE_SYNC_STAGES = [
@@ -250,7 +251,13 @@ export function ProductionMyWork() {
     </>
   ) : null;
   const workNavigationSurface = (
-    <>
+    <ContainerTransition
+      identity={`${snapshot.principal?.companyId}:${snapshot.principal?.principalId}:${snapshot.principal?.authzVersion}:${snapshot.activeFacility?.id}`}
+      stateKey={browsingAssignedWork ? 'list' : `detail:${selectedWork?.localId}`}
+      radius={browsingAssignedWork ? 16 : 24}
+      style={{ backgroundColor: palette.background }}
+      testID="work-navigation-surface"
+    >
       <View accessibilityElementsHidden={!browsingAssignedWork}
         importantForAccessibility={browsingAssignedWork ? 'auto' : 'no-hide-descendants'}
         style={!browsingAssignedWork ? styles.hidden : undefined}>
@@ -280,7 +287,7 @@ export function ProductionMyWork() {
         </Pressable> : null}
         {selectedWorkRunner}
       </View>
-    </>
+    </ContainerTransition>
   );
   const retainedWorkSurface = !requester && snapshot.workItems.length > 0 ? (
     <>

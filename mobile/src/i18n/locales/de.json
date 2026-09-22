@@ -334,28 +334,28 @@
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Lokaler Entwurf",
+        "label": "Auf diesem Gerät gespeichert",
         "description": "Nur im verschlüsselten Gerätesafe gespeichert."
       },
       "PENDING_EVIDENCE": {
-        "label": "Nachweis ausstehend",
+        "label": "Upload des Nachweises ausstehend",
         "description": "Auf dem Gerät gespeichert; der Nachweis muss vor dem Servervorgang hochgeladen werden."
       },
       "QUEUED": {
-        "label": "Eingereiht",
+        "label": "Warten auf den Versand",
         "description": "Dauerhaft lokal gespeichert; der Server hat es noch nicht erhalten."
       },
       "SYNCING": {
-        "label": "Synchronisierung",
+        "label": "Wird gesendet",
         "description": "Übertragung läuft; die Änderung ist noch nicht angewendet."
       },
       "ACCEPTED": {
-        "label": "Server hat empfangen",
+        "label": "Server verarbeitet",
         "description": "Der Server hat den Vorgang dauerhaft angenommen."
       },
       "APPLIED": {
-        "label": "Angewendet",
-        "description": "Der Server hat den Vorgang angewendet und abgeglichen."
+        "label": "Auf dem Server gespeichert",
+        "description": "Der Server hat die Änderung erfasst. Die betriebliche Freigabe und die Gerätesicherheit müssen separat geprüft werden."
       },
       "RETRYABLE": {
         "label": "Wiederholung geplant",
@@ -389,7 +389,7 @@
       "details": "Auftragsdetails",
       "evidence": "Nachweise",
       "review": "Prüfen",
-      "continue": "Weiter",
+      "continue": "Nächster Schritt",
       "previous": "Vorheriger Schritt",
       "editAnswers": "Antworten bearbeiten",
       "saveFailed": "Deine Änderungen konnten nicht gespeichert werden. Versuche es erneut.",

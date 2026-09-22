@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
+import { ActionDock } from './ActionDock';
+import { ContainerTransition } from './motion';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
 import { firstRequiredWorkStep, workDetailsComplete, workReadyForReview } from '@/design/workSteps';
@@ -324,7 +326,7 @@ function WorkExecutionRunnerSession({
   };
 
   if (!cachedWork && !draft) {
-    return (
+  return (
       <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="offline-no-cache">
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('states.offlineNoCache.title')}</Text>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('states.offlineNoCache.description')}</Text>
@@ -452,24 +454,21 @@ function WorkExecutionRunnerSession({
           }} />
         </View>)}
         {saveError}
-        <PrimaryAction
-          busy={busy}
-          disabled={evidenceBusy || !workReadyForReview(draft)}
-          label={t('workExecution.actions.submit')}
-          onPress={() => { void queueLatestDraft().catch(() => undefined); }}
-          testID="offline-submit"
-        />
-        <SecondaryAction
-          busy={busy}
-          disabled={evidenceBusy}
-          label={t('actions.back')}
-          onPress={() => {
+        <ActionDock
+          primaryBusy={busy}
+          primaryDisabled={evidenceBusy || !workReadyForReview(draft)}
+          primaryLabel={t('workExecution.actions.submit')}
+          onPrimaryPress={() => { void queueLatestDraft().catch(() => undefined); }}
+          primaryTestID="offline-submit"
+          secondaryDisabled={evidenceBusy || busy}
+          secondaryLabel={t('actions.back')}
+          onSecondaryPress={() => {
             if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) {
               setSaveFailed(false);
               setReviewing(false);
             }
           }}
-          testID="review-back"
+          secondaryTestID="review-back"
         />
       </View>
     );
@@ -480,9 +479,17 @@ function WorkExecutionRunnerSession({
   const evidenceStep = step >= questionCount + 1;
   const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft);
   const navigationBlocked = saving || evidenceBusy || busy || saveFailed;
+  const activeStage = evidenceStep ? 'evidence' : detailsStep ? 'details' : 'checks';
 
   return (
-    <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-runner">
+    <ContainerTransition
+      identity={`${visible.companyId}:${visible.principalId}:${visible.authzVersion}:${visible.facilityId}:${visible.localId}`}
+      radius={evidenceStep ? 24 : 16}
+      kind="step"
+      stateKey={`${draft.status}:${step}:${reviewing ? 'review' : 'guided'}`}
+      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+      testID="work-runner"
+    >
       <View style={[styles.header, useHorizontalHeader && styles.tabletHeader]}>
         <View style={styles.grow}>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.title')}</Text>
@@ -495,19 +502,10 @@ function WorkExecutionRunnerSession({
           testID="pause-resume"
         />
       </View>
-      <View style={styles.stages} testID="guided-stages">
-        {(['checks', 'details', 'evidence'] as const).filter((stage) => stage !== 'checks' || questionCount > 0).map((stage) => {
-          const active = stage === (evidenceStep ? 'evidence' : detailsStep ? 'details' : 'checks');
-          return <View key={stage} style={[styles.stage, { borderColor: active ? palette.action : palette.border }]}>
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityState={{ selected: active }} style={[styles.label, { color: active ? palette.action : palette.mutedText }]}>{t(`workExecution.guided.${stage}`)}</Text>
-          </View>;
-        })}
-      </View>
       <View style={styles.progressRow}>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">
-          {t('workExecution.guided.progress', { current: Math.min(step + 1, questionCount + 2), total: questionCount + 3 })}
+          {t('workExecution.guided.progress', { current: Math.min(step + 1, questionCount + 2), total: questionCount + 3 })} · {t(`workExecution.guided.${activeStage}`)}
         </Text>
-        {step < questionCount ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.questionProgress', { current: step + 1, total: questionCount })}</Text> : null}
       </View>
       {step < questionCount ? <View style={styles.stack} testID="guided-checks">
         {draft.checklist.map((item, index) => index === step ? (
@@ -727,30 +725,37 @@ function WorkExecutionRunnerSession({
       ) : null}
       {evidenceItems.length === 0 ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.evidenceRequired')}</Text> : null}
       {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
-      <PrimaryAction
-        disabled={navigationBlocked || !workReadyForReview(draft)}
-        label={t('workExecution.actions.review')}
-        onPress={() => {
+      </View> : null}
+      {saveError}
+      {!saving && !saveFailed ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="guided-saved">{t('workExecution.guided.savedLocally')}</Text> : null}
+      {evidenceStep ? <ActionDock
+        primaryDisabled={navigationBlocked || !workReadyForReview(draft)}
+        primaryLabel={t('workExecution.actions.review')}
+        onPrimaryPress={() => {
           const current = draftRef.current;
           if (!queueTransitionLocked.current && evidenceBusyCount.current === 0 && pendingMutations.current === 0
             && !saveFailed && current && workReadyForReview(current)) setReviewing(true);
         }}
-        testID="review-completion"
-      />
-      </View> : <PrimaryAction
-        disabled={navigationBlocked || !stepComplete}
-        label={t('workExecution.guided.continue')}
-        testID="guided-continue"
-        onPress={() => {
+        primaryTestID="review-completion"
+        secondaryDisabled={saving || evidenceBusy || busy}
+        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
+        onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
+        secondaryTestID={step > 0 ? 'guided-previous' : undefined}
+      /> : <ActionDock
+        primaryDisabled={navigationBlocked || !stepComplete}
+        primaryLabel={t('workExecution.guided.continue')}
+        onPrimaryPress={() => {
           const current = draftRef.current;
           if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current))) return;
           navigateStep(step + 1);
         }}
+        primaryTestID="guided-continue"
+        secondaryDisabled={saving || evidenceBusy || busy}
+        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
+        onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
+        secondaryTestID={step > 0 ? 'guided-previous' : undefined}
       />}
-      {step > 0 ? <SecondaryAction disabled={saving || evidenceBusy || busy} label={t('workExecution.guided.previous')} testID="guided-previous" onPress={() => navigateStep(step - 1)} /> : null}
-      {saveError}
-      {!saving && !saveFailed ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="guided-saved">{t('workExecution.guided.savedLocally')}</Text> : null}
-    </View>
+    </ContainerTransition>
   );
 }
 
