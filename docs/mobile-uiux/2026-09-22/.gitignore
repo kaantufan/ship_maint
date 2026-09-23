@@ -1,0 +1,6 @@
+# Preserve local run evidence without committing raw process logs or build artifacts.
+*.log
+*.xml
+*.png
+*.jpg
+*.mp4

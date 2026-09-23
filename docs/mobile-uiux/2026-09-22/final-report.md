@@ -1,0 +1,37 @@
+# Implementation checkpoint — PARTIAL / release NO-GO
+
+The original T00–T12 plan is **not complete**. Actual native presentation code, source tests, review/fix cycles and12 canonical native runs were performed; a web mockup is not being delivered as a finished native application.
+
+## Source and changed surfaces
+Candidate: `/Users/kaantufan/Desktop/Projects/Neryth/00-source/mobile-uiux-20260922`, branch `codex/mobile-uiux-20260922`. Latest code/native-tested commit: `e85e6ad0b6688a5b55325abef0e3c0eab073451b`. Mobile application sources remain byte-identical to presentation commit a8a8e8f; later commits add regression tests and test-only native diagnostics, not backend application or schema changes. Main's initially31 staged user files and protected recovery source were not edited. A late main-repo status read failed on a too-short packfile; no repair/reset was attempted, and final full main status is not claimed verified.
+
+| Plan task | Implemented files / behavior | Remaining scope |
+|---|---|---|
+| T03/T04 | `design/responsive.ts`, `motionPolicy.ts`, `components/motion/index.tsx`, root provider; compact positive viewports, fail-closed live preferences, stable child lifecycle and cancellation | Physical motion/performance, tiny capture ergonomics, measured geometric morph |
+| T05 | `AppScaffold`, `OperationalContext`, `RuntimeScaffold`, MyWork route, `MobileSignIn`; compact facility-first header and exact record state, shared accessible controls | Complete role-aware IA/account redesign, native sign-in matrix |
+| T06 | `AssignedWorkList`, `ProductionMyWork`; no first-row implied priority, same mounted list/runner, selected shape feedback | Scroll retention, pagination/500-row profiling, full card geometry transition |
+| T07 | `WorkExecutionRunner`, `ActionDock`; one progress expression, in-flow56pt CTA and nearby local-save/error state | Native iOS input failure, full evidence/device matrix; not a sticky keyboard dock |
+| T08 | `RecordStatus`, `SyncCenter`, `StatusLabel`,11 locale files; exhaustive10 states, safe unknowns, wrapped labels, explicit local/server meaning, redundant filters hidden | Full record/panel morph, final DB receipt/hash acceptance |
+| T09 | `AssetsBoard`, `RequestComposer`, `WorkBoard`; shared press/target treatment, original online/role/capture guards retained | Comprehensive field redesign, result panel motion and onboarding |
+| T10/T12 | Component/contract tests, Maestro copy/scroll fixes, bounded iOS checkpoint/failure evidence, harness tests | See native-runs.md and test-matrix.md; physical/pilot/store gates remain open |
+
+No runtime authority, backend application, production query, schema, migration definition, priority/dueDate, offline requester/QR, encrypted-preview or T13 capability was added. A test-only, fully scoped JSONB readback diagnoses the failed hash gate without changing its verdict. User later explicitly authorized **only** canonical isolated test migrations/fixtures and owner-verified cleanup; those ran without production/shared data access.
+
+## Validation actually run
+- Node22.13.0, `npm run quality:mobile`, exact source43ca9ae, only docs untracked: typecheck/lint clean; **6 unit +1,375 kernel +443 component +182 contract passed**. Log `quality-43ca9ae.log`.
+- `node --test scripts/mobile-e2e/*.test.mjs` under the pinned Node binary: **347/347 passed**; shell syntax and diff checks passed. Log `harness-source-final.log`. Earlier failing source checks retained separately.
+- `npm run build:mobile:contracts`; mobile `verify:assets`, `verify:e2e-release-boundary`, `verify:release-config`, `build:design-preview`: exit0. The last command is browser compilation only; release config without commissioned store inputs is not signing/store acceptance.
+- Backend full Node22 tests at e85e6ad: **6,119 passed,139 skipped** (341 files passed,23 skipped); targeted fixture diagnostics24/24, project lint/typecheck/build checks passed. No database integration PASS inferred. The previous expired-fixture failure and worker timeout remain in old logs, not in the new full run.
+- Frontend: **2,785 passed,1 skipped**, lint/build passed. i18n parity/leak and raw-SQL/upsert scope checks passed. Full web E2E/load/security/CI deployment gates were not run.
+- **Android emulator tablet:10/10 UI flows passed repeatedly through e85e6ad**, including offline/relaunch/reconnect, account privacy, facility isolation, multipart conflict, supervisor approval, device/deep-link and large-text/RTL settings. Final PostgreSQL verification narrowed to **OPERATION_PAYLOAD_HASH_MISMATCH:WORK_ORDER_COMPLETION_SUBMIT:STORED_PAYLOAD_MISMATCH**. The actual stored JSONB text also fails the hash comparison; root write/serialization cause is not yet proven. Overall native: **NO-GO**, not PASS.
+- Android phone3643859:6/10 UI flows, then relaunch returned launcher instead of unlock; insufficient crash attribution. iOS phone3643859: valid simulator build/ad-hoc identity, then exact101 meter input failure. Later iOS phone dependency TLS/toolchain, strict Maestro-version setup and tablet phone-only AutoFill failures block continuation. See all12 closed runs, exact receipts and cleanup in native-runs.md.
+
+## Expert buyer/user review improvements
+Removed misleading first-item emphasis; reduced redundant branding above the selected facility; replaced generic “Applied” with “Saved to server” plus a separate operational-safety warning in11 languages; kept source/data ownership independent of animation; moved save/error feedback next to the next action; preserved explicit theme settings rather than another operational header control. Reviewer-found busy-state loss, replay on preference resolution, missing translation fallback and mixed animation-driver error were corrected and regression-tested. These are expert observations, not customer approval or participant research.
+
+## Evidence limits and next safe step
+Current motion is bounded radius+opacity, not measured card-to-detail geometry. No successful workflow video or physical VoiceOver/TalkBack/performance record was obtained. Android screen protection intentionally makes screenshots black; protection was not disabled. The readable unsigned iOS screenshot proves only the fail-closed recovery render. Browser studies and actual-component previews remain explicitly synthetic; preview submission/camera cannot fake successful server work.
+
+All12 canonical runs owned by this task ended with source/redaction verification and cleanup status0; no run of this task remains active. Other pre-existing/unknown labelled containers were observed and were not touched. Retain all worktrees/evidence. Next: a synthetic completion-number JSONB roundtrip to locate the confirmed persistence mismatch, a valid pinned iOS toolchain and exact meter checkpoint, then evidence-backed tablet AutoFill support and complete native re-runs. Do not weaken hash, scope, signing, TLS or ownership gates. The final independent document-audit delegation failed due to its tool TLS error; it is not claimed as a passed review.
+
+Rollback has **not** been rehearsed on a signed device. Because runtime/draft/queue schemas were unchanged, a presentation-only revert on the same safe runtime is the proposed path, not a verified downgrade. Never erase pending data or use logout/reset as a rollback shortcut. Physical tests, real participants/two-week pilot, provider/signing/store verification and explicit release authority are still required.

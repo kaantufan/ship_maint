@@ -1,0 +1,37 @@
+# Canonical native runs — all closed, overall NO-GO
+
+Run root prefix for retained **redacted** evidence: `/private/tmp/neryth-mobile-e2e-reports/<sourceSha>/<runNonce>/`. Do not inspect private credential manifests. Every row below has a retained failed `receipt.json`, `run-metadata.json`, source verification, redaction verification and complete cleanup with all status codes0. A passing UI stage is not DB/receipt or physical-device evidence.
+
+| Source SHA prefix | Run nonce | Profile | Observed outcome |
+|---|---|---|---|
+| a8a8e8f | 57c7b9bb5a08fad73410af2a976c6d3b | Android emulator phone | Offline+relaunch2/10 passed; reconnect reached applied receipt ID but old copy assertion failed. Fixed exact copy, not weakened identity. |
+| 3643859 | 1b6adf682556a39e35549a97f4a88619 | Android emulator phone | Offline/relaunch/reconnect/account/multi-work/multipart-checkpoint6/10 passed. Multipart relaunch first unlock assertion failed; launcher-only hierarchy, PID-unbound diagnostics. Cause unknown. |
+| 3643859 | e393cbf4851e48541cfa5b4ed7cf3668 | iOS simulator phone, Desktop | CodeSign rejected ExpoModulesJSI framework resource-fork/Finder metadata; no native scenarios. No metadata clearing attempted. |
+| 3643859 | d1dd6c9f0f97e2c1126a516c33ff90a5 | iOS simulator phone, temporary checkout | Build succeeded, AD_HOC simulator app identifier verified. Offline flow failed exact101 meter input assertion. Failure-time screenshot was not retained by the old harness. |
+| 3643859 | 466943defc4d7c7fde62bff1588dbff5 | Android emulator tablet | Camera fixture reached; capture action absent from visible hierarchy. Added bounded scroll to exact action, no camera/security bypass. |
+| 43ca9ae | 8b8d8ee91b71e09a386aa6e30cdeacd7 | iOS simulator phone | Diagnostic retry blocked by CocoaPods/Hermes: TLS self-signed chain and source fallback missing cmake. No101 diagnostic screenshot produced; TLS verification retained. |
+| 43ca9ae | 0d7cace17aede2eb98afe9faf04e41cf | Android emulator tablet | **10/10 UI stages passed** including supervisor, device/deep-link, large-text/RTL settings. Final native DB verification failed `OPERATION_PAYLOAD_HASH`; no overall PASS. |
+| 43ca9ae | 5ee89750dd4e7d6be04f85475d1e624c | iOS simulator tablet | `IOS_AUTOFILL_SETUP_REJECTED:ownership`; setup deliberately supports only the probed phone/runtime layout (`ios-autofill-setup.mjs:19–30`). No ownership guard relaxed. |
+| 8c21000 | 98bc22eb338af6b0862e03a80bba542e | Android emulator tablet |10/10 UI; hash diagnosis distinguishes actual mismatch from malformed hash/canonicalization failure. Overall failed. |
+| 8c21000 | d5d904796f4ca022af49fba82898ac50 | iOS simulator phone | Strict AutoFill `maestro-version` preflight rejected. Direct later normal/sanitized `maestro --version` both returned2.8.0; failure-context cause unproven, no version guard relaxed. |
+| 5627b8f | 0349d22703e0d4935643617d2e6c6f73 | Android emulator tablet |10/10 UI; exact hash mismatch isolated to `WORK_ORDER_COMPLETION_SUBMIT`. |
+| e85e6ad | f3fd620175fc90de90f1107a85be03ec | Android emulator tablet |10/10 UI; raw stored JSONB text also mismatches the hash (`STORED_PAYLOAD_MISMATCH`). Read-projection-only explanation ruled out; overall NO-GO. |
+
+Full source identifiers: `a8a8e8f9034efe26abd7c3128cb9c54fdafeb36d`, `364385901dfae74edf97e8702abd841cebdafaec`, `43ca9ae3ed3790fc40dc2a764a602f0a5cf8d0b6`, `8c21000c6b79638f28710aae6b93e34b8988e311`, `5627b8ff24d7a95108421c85feb8d487554c5896`, `e85e6ad0b6688a5b55325abef0e3c0eab073451b`.
+
+Commands, run sequentially from clean detached worktrees:
+```bash
+scripts/mobile-e2e/run-local.sh --android-emulator --device-profile phone
+JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone
+scripts/mobile-e2e/run-local.sh --android-emulator --device-profile tablet
+JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile tablet
+```
+
+## Expert review and limits
+- All12 canonical runs have ended with verified cleanup; no run from this task is active. Unrelated existing containers were not touched.
+- The last iOS phone attempt supplied RN's existing test-only local-tarball hooks (`RCT_TESTONLY_RNCORE_TARBALL_PATH`, `RCT_USE_LOCAL_RN_DEP`, `HERMES_ENGINE_TARBALL_PATH`) pointing to the pre-existing pinned debug cache. It stopped before CocoaPods, so this attempt does not prove that workaround. TLS verification was never disabled. Cache SHA256: RNCore0.86.3 `95283572f0d46919c8e208811d7470eca174d47b6152505f205d805867f99e1f`; RNDependencies0.86.3 `fa019419384f6f859655fec80b2d20736bb0441bb911cb1944b91719322ae512`; Hermes250829098.0.17 `01ff9328903b2d8e4184b6efd9003eb33959ba1c1913c13258fefc42e16c20c2`.
+- Tablet camera failure reproduced a missing visible action; the exact-scroll follow-up let the entire UI suite finish. This is automation/visibility evidence, not proof of optimal one-handed ergonomics.
+- Android captures are black under the existing privacy protection. Protection was not disabled; these images cannot validate layout or animation.
+- A separate unsigned iOS Release screenshot shows the real fail-closed recovery screen only. It is not authenticated-work or store-signing proof.
+- No successful native workflow video, physical VoiceOver/TalkBack session or release profiler trace was obtained. No such evidence is claimed.
+- PostgreSQL accepted/applied UI state does not substitute for the failing exact operation hash assertion. The verifier recomputes canonical payload hashes; root cause remains unresolved. No payload/hash/security check was weakened.
