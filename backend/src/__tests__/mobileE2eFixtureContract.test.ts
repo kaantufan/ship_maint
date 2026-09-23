@@ -338,6 +338,17 @@ describe('mobile E2E fixture environment contract', () => {
         expect(result.stderr).not.toContain('Can\'t reach database server');
     });
 
+    it('loads the real persistence helper with the probe CLI ambient declarations enabled', () => {
+        const result = spawnSync(process.execPath, ['node_modules/ts-node/dist/bin.js', '--files', '-e',
+            'import("./src/services/mobileSyncPersistence").then(() => { console.log("PERSISTENCE_LOADED"); process.exit(0); }).catch(() => process.exit(1));'], {
+            cwd: path.resolve(__dirname, '../..'),
+            env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test' },
+            encoding: 'utf8', timeout: 15_000,
+        });
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain('PERSISTENCE_LOADED');
+    });
+
     it('rejects exact persistence probe before database access without mutation credentials and bounds failures', () => {
         const result = executeMode('verify-exact-persistence', { AUDIT_USER_PASSWORD: '' });
         expect(result.status).not.toBe(0);

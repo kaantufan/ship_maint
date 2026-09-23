@@ -132,7 +132,7 @@ mkdir -m 700 "$run_root/secrets" "$run_root/storage"
 umask 077
 : > "$manifest_path"
 : > "$backend_log"
-: > "$gateway_log"
+printf 'Mobile E2E gateway lifecycle initialized; process not started\n' > "$gateway_log"
 : > "$verification_log"
 : > "$cleanup_log"
 printf '{"schemaVersion":1,"status":"NOT_REQUESTED"}\n' >"$sync_state"
@@ -773,7 +773,7 @@ NODE
 npm --prefix backend run --silent mobile:e2e:fixture:prove-foreign-cleanup-rejection >>"$backend_log" 2>&1
 phase='fixture-hostile-cleanup-verified'
 npm --prefix backend run --silent mobile:e2e:fixture:scope-state >"$scope_before"
-(cd "$repository_root/backend" && npx ts-node prisma/mobile-e2e-fixture.ts verify-exact-persistence) >>"$backend_log" 2>&1
+(cd "$repository_root/backend" && npx ts-node --files prisma/mobile-e2e-fixture.ts verify-exact-persistence) >>"$backend_log" 2>&1
 printf 'rollback-only actual-schema exact JSON persistence probe: PASS\n' >>"$backend_log"
 phase='fixture-exact-persistence-verified'
 mobile_e2e_failpoint after-fixture
