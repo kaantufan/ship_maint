@@ -7,6 +7,25 @@ import { fileURLToPath } from 'node:url';
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
+test('device recovery reveals the exact footer after revocation without weakening either assertion', () => {
+  const flow = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
+  const expected = [
+    '- assertNotVisible:',
+    '    id: device-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}',
+    '- scrollUntilVisible:',
+    '    element:',
+    '      id: device-recovery-sign-out',
+    '    direction: DOWN',
+    '    timeout: 30000',
+    '    visibilityPercentage: 100',
+    '    centerElement: true',
+    '- assertVisible:',
+    '    id: device-recovery-sign-out',
+  ].join('\n');
+  assert.ok(flow.includes(expected), 'the recovery footer must be brought into the viewport after target removal');
+  assert.ok(flow.indexOf('id: confirm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}') < flow.indexOf(expected));
+  assert.match(read('mobile/src/components/DeviceRecoveryPanel.tsx'), /testID="device-recovery-sign-out"/);
+});
 const iosLinkConfirmation = '- runFlow:\n    when:\n      platform: iOS\n      visible:\n        text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n    commands:\n      - tapOn:\n          text: \'^(Aç|Open)$\'\n          enabled: true\n          below:\n            text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n      - assertNotVisible:\n          text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n';
 const iosUnmatchedRecovery = "- runFlow:\n    when:\n      platform: iOS\n      visible:\n        id: expo-router-unmatched\n    commands:\n      - tapOn:\n          text: '^Go back$'\n          enabled: true\n          below:\n            text: '^Unmatched Route$'\n      - assertNotVisible:\n          id: expo-router-unmatched\n";
 
@@ -193,7 +212,8 @@ test('Maestro selectors bind rendered native testIDs and reject legacy enum sele
   );
   assert.ok(targetDeviceWaitIndex >= 0 && targetDeviceWaitIndex < armTargetIndex,
     'device flow must wait for the rendered target card before arming revoke');
-  assert.ok(deviceDelivery.includes('- tapOn:\n    id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- tapOn:\n    id: confirm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- assertNotVisible:\n    id: device-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- assertVisible:\n    id: device-recovery-sign-out'),
+  const recoveryFooterScroll = '- scrollUntilVisible:\n    element:\n      id: device-recovery-sign-out\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n';
+  assert.ok(deviceDelivery.replace(recoveryFooterScroll, '').includes('- tapOn:\n    id: arm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- tapOn:\n    id: confirm-device-revoke-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- assertNotVisible:\n    id: device-${MAESTRO_E2E_REVOKE_TARGET_DEVICE_ID}\n- assertVisible:\n    id: device-recovery-sign-out'),
     'the exact arm, confirmation, target removal and sign-out assertions remain mandatory');
   assert.doesNotMatch(deviceDelivery, /id: device-list-ready/);
 });

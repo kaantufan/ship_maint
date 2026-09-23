@@ -82,6 +82,20 @@ test('labels lastSeenAt as last verification and remotely revokes only after con
   await waitFor(() => expect(mockRuntime.revokeDevice).toHaveBeenCalledWith(remoteDevice.deviceId));
 });
 
+test('retains an enabled sign-out action after the confirmed remote device is removed from the list', async () => {
+  const view = render(<DeviceRecoveryPanel />);
+  fireEvent.press(view.getByTestId(`arm-device-revoke-${remoteDevice.deviceId}`));
+  await waitFor(() => expect(view.getByTestId(`confirm-device-revoke-${remoteDevice.deviceId}`)).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId(`confirm-device-revoke-${remoteDevice.deviceId}`));
+  await waitFor(() => expect(mockRuntime.revokeDevice).toHaveBeenCalledWith(remoteDevice.deviceId));
+  mockSnapshot = { ...mockSnapshot, devices: [currentDevice], deviceActionDeviceId: null, deviceListState: 'READY' };
+  view.rerender(<DeviceRecoveryPanel />);
+  expect(view.queryByTestId(`device-${remoteDevice.deviceId}`)).toBeNull();
+  expect(view.getByTestId(`device-${currentDevice.deviceId}`)).toBeOnTheScreen();
+  expect(view.getByTestId('device-recovery-sign-out')).toBeEnabled();
+  expect(mockRuntime.logout).not.toHaveBeenCalled();
+});
+
 test('current-device confirmation names full local closure and stays online-only', async () => {
   const view = render(<DeviceRecoveryPanel />);
   const current = within(view.getByTestId(`device-${currentDevice.deviceId}`));
