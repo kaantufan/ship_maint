@@ -1,6 +1,6 @@
-# Canonical native runs — all closed, overall NO-GO
+# Canonical native runs — Android tablet integration PASS, overall release NO-GO
 
-Run root prefix for retained **redacted** evidence: `/private/tmp/neryth-mobile-e2e-reports/<sourceSha>/<runNonce>/`. Do not inspect private credential manifests. Every row below has a retained failed `receipt.json`, `run-metadata.json`, source verification, redaction verification and complete cleanup with all status codes0. A passing UI stage is not DB/receipt or physical-device evidence.
+Run root prefix for retained **redacted** evidence: `/private/tmp/neryth-mobile-e2e-reports/<sourceSha>/<runNonce>/`. Do not inspect private credential manifests. Every historical row in the table below has a retained failed `receipt.json`, `run-metadata.json`, source verification, redaction verification and complete cleanup with all status codes0. A passing UI stage is not DB/receipt or physical-device evidence. The later exact-JSON continuation is recorded separately at the end.
 
 | Source SHA prefix | Run nonce | Profile | Observed outcome |
 |---|---|---|---|
@@ -34,4 +34,8 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts
 - Android captures are black under the existing privacy protection. Protection was not disabled; these images cannot validate layout or animation.
 - A separate unsigned iOS Release screenshot shows the real fail-closed recovery screen only. It is not authenticated-work or store-signing proof.
 - No successful native workflow video, physical VoiceOver/TalkBack session or release profiler trace was obtained. No such evidence is claimed.
-- PostgreSQL accepted/applied UI state does not substitute for the failing exact operation hash assertion. The verifier recomputes canonical payload hashes; root cause remains unresolved. No payload/hash/security check was weakened.
+- PostgreSQL accepted/applied UI state did not substitute for the historical exact operation hash failures. The verifier recomputes canonical payload hashes; the later exact-JSON integration below closes this blocker without weakening payload/hash/security checks.
+
+## Exact-JSON integration continuation — 2026-09-23
+
+Five additional canonical attempts are documented in [the exact-JSON validation report](exact-json-integration-validation.md), including early probe/receipt failures and their retained limitations. Final source `45c8871a3ff520c179713f7430ce2e30ee26e675`, run `93bbd12c1dd75dfc8bdd39b51932cb94`, produced a full **Android emulator tablet PASS**: actual migrated-schema probe9types/3negative/4rollback, UI10/10, native DB/hash/audit, PostgreSQL push6/6, source/redaction verification and cleanup. `receipt.json` was independently validated with `--require-pass`. This is not iOS, physical-device, signing, store or production approval.

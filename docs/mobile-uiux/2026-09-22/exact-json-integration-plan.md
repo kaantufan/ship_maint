@@ -36,5 +36,9 @@ The user explicitly approved local commits on this isolated branch and continuat
 - [x] Add `verify-exact-persistence` in `backend/prisma/mobile-e2e-fixture.ts`, using its existing fingerprint, manifest, company ownership and mutation-credential gates. Create synthetic rows only inside transactions that always roll back. Probe all nine types and separate unique/FK/immutable negative controls; check no probe rows survive.
 - [x] Wire the probe into `scripts/mobile-e2e/run-local.sh` after fixture validation and before backend/native startup; retain bounded diagnostics in the existing redacted backend log.
 - [x] Reproduce fixture/source tests, scope checks and all 347 JavaScript harness tests. These do not execute the new database probe.
-- [ ] Freeze only intended files into a local candidate commit after final review and source checks.
-- [ ] Run the canonical Android tablet command and inspect exact-source actual-schema/native/cleanup evidence. Report any new blocker rather than relaxing a verifier.
+- [x] Freeze only intended files into a local candidate commit after final review and source checks.
+- [x] Run the canonical Android tablet command and inspect exact-source actual-schema/native/cleanup evidence. Report any new blocker rather than relaxing a verifier.
+
+## Completion
+
+All scoped acceptance steps above were completed on `45c8871a3ff520c179713f7430ce2e30ee26e675`, run `93bbd12c1dd75dfc8bdd39b51932cb94`: actual-schema persistence probe, Android tablet10/10, native DB/hash/audit, push6/6, exact receipt and cleanup passed. See the validation report for the independently rerun `--require-pass` command and failed predecessor attempts. Source totals: backend6142 passed /139 skipped, harness349 passed. Publication remains NO-GO outside this proven local lane.
