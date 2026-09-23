@@ -457,6 +457,14 @@ describe('mobile E2E fixture environment contract', () => {
         ]) expect(() => validateNativeAttachmentHash(input)).toThrow(/not pinned|does not match/);
     });
 
+    it('never exposes arbitrary operation categories in hash diagnostics', async () => {
+        const { nativeHashOperationCategory } = await import(FIXTURE_MODULE_PATH);
+        expect(nativeHashOperationCategory('WORK_ORDER_COMPLETION_SUBMIT')).toBe('WORK_ORDER_COMPLETION_SUBMIT');
+        for (const value of ['private-value-must-never-appear', 'constructor', '__proto__', '']) {
+            expect(nativeHashOperationCategory(value)).toBe('OTHER');
+        }
+    });
+
     it('rejects native batch evidence with scope, hash, order, protocol, completion, or extra-run drift', async () => {
         const { assertExactNativeBatchEvidence: assertFixtureNativeBatchEvidence } = await import(FIXTURE_MODULE_PATH);
         const expectation = {
@@ -518,7 +526,7 @@ describe('mobile E2E fixture environment contract', () => {
             { reason: 'OPERATION_BATCH', operations: [{ ...operation, batchId: privateValue }], batches: [batch] },
             { reason: 'OPERATION_PAYLOAD_HASH_FORMAT', operations: [{ ...operation, payloadHash: privateValue }], batches: [batch] },
             { reason: 'OPERATION_PAYLOAD_HASH_FORMAT', operations: [{ ...operation, payloadHash: '0'.repeat(64) }], batches: [batch] },
-            { reason: 'OPERATION_PAYLOAD_HASH_MISMATCH', operations: [{ ...operation, payload: { secret: privateValue } }], batches: [batch] },
+            { reason: 'OPERATION_PAYLOAD_HASH_MISMATCH:WORK_ORDER_START', operations: [{ ...operation, payload: { secret: privateValue } }], batches: [batch] },
             { reason: 'OPERATION_PAYLOAD_HASH_CANONICALIZATION', operations: [{ ...operation, payload: { secret: undefined } }], batches: [batch] },
             { reason: 'OPERATION_PAYLOAD_HASH_CANONICALIZATION', operations: [{ ...operation, payload: { get secret() { throw new Error(privateValue); } } }], batches: [batch] },
             { reason: 'BATCH_IDENTITY', operations: [{ ...operation, batchId: privateValue }], batches: [{ ...batch, id: privateValue }] },

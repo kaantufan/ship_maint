@@ -1347,7 +1347,11 @@ export function assertExactNativeBatchEvidence(
         let payloadHash = '';
         try { payloadHash = computeFixtureCanonicalPayloadHash(operation.payload as CanonicalJsonValue); }
         catch { fail('OPERATION_PAYLOAD_HASH_CANONICALIZATION'); }
-        if (payloadHash !== operation.payloadHash) fail('OPERATION_PAYLOAD_HASH_MISMATCH');
+        if (payloadHash !== operation.payloadHash) {
+            // Only a static operation category leaves this test-only boundary.
+            // Never emit identifiers, payload keys/values, hashes or raw exceptions.
+            throw new Error(`Native batch evidence is not exact: OPERATION_PAYLOAD_HASH_MISMATCH:${nativeHashOperationCategory(operation.operationType)}`);
+        }
     }
     for (const batch of batches) {
         const batchOperations = operations.filter((operation) => operation.batchId === batch.id)
@@ -1367,6 +1371,15 @@ export function assertExactNativeBatchEvidence(
         if (!Array.isArray(batch.operationOrder)
             || JSON.stringify(batch.operationOrder) !== JSON.stringify(orderedOpIds)) fail('BATCH_WIRE_ORDER');
     }
+}
+
+export function nativeHashOperationCategory(operationType: string): string {
+    const categories = [
+        'WORK_ORDER_START', 'WORK_ORDER_PAUSE', 'WORK_ORDER_COMPLETION_SUBMIT', 'CHECKLIST_ITEM_CAS',
+        'MEASUREMENT_APPEND', 'TIME_ENTRY_APPEND', 'COMMENT_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND',
+        'INVENTORY_CONSUMPTION_APPEND',
+    ];
+    return categories.includes(operationType) ? operationType : 'OTHER';
 }
 
 type NativeApprovalScenario = {
