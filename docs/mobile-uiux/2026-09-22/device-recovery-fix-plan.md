@@ -21,8 +21,8 @@ The original canonical phone command failed in device-delivery on source2a895a9,
 
 ## Steps
 
-- [ ] Add a component regression in `mobile/tests/components/device-delivery-recovery.test.tsx`: confirm the remote target, resolve revoke, rerender the current-device-only list, assert the removed target is absent and `device-recovery-sign-out` remains enabled.
-- [ ] Add a failing source-contract test in `scripts/mobile-e2e/wave3-runner-contract.test.mjs` requiring this exact bounded sequence after the unchanged target-absence assertion:
+- [x] Add a component regression in `mobile/tests/components/device-delivery-recovery.test.tsx`: confirm the remote target, resolve revoke, rerender the current-device-only list, assert the removed target is absent and `device-recovery-sign-out` remains enabled.
+- [x] Add a failing source-contract test in `scripts/mobile-e2e/wave3-runner-contract.test.mjs` requiring this exact bounded sequence after the unchanged target-absence assertion:
 
 ```yaml
 - scrollUntilVisible:
@@ -36,12 +36,16 @@ The original canonical phone command failed in device-delivery on source2a895a9,
     id: device-recovery-sign-out
 ```
 
-- [ ] Run `node --test --test-name-pattern="device recovery" scripts/mobile-e2e/wave3-runner-contract.test.mjs` before changing the flow; expect failure for the missing scroll. This is a flow-contract regression, not native geometry proof.
-- [ ] Insert that sequence in `mobile/e2e/maestro/08-device-deep-link-push.yaml`; rerun the focused contract and component tests, mobile typecheck/lint, and complete harness tests.
-- [ ] Review and locally commit only intended files; run `scripts/mobile-e2e/run-local.sh --android-emulator --device-profile phone` and independently validate its receipt/cleanup. A later unrelated stage failure is not full acceptance.
-- [ ] Only afterwards rerun `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone`; retain the truthful preflight or later failure, without a version/ownership bypass.
-- [ ] Record exact tested commits, outcomes and residual limits. Physical devices remain unavailable and outside this task.
+- [x] Run `node --test --test-name-pattern="device recovery" scripts/mobile-e2e/wave3-runner-contract.test.mjs` before changing the flow; expect failure for the missing scroll. This is a flow-contract regression, not native geometry proof.
+- [x] Insert that sequence in `mobile/e2e/maestro/08-device-deep-link-push.yaml`; rerun the focused contract and component tests, mobile typecheck/lint, and complete harness tests.
+- [x] Review and locally commit only intended files; run `scripts/mobile-e2e/run-local.sh --android-emulator --device-profile phone` and independently validate its receipt/cleanup. A later unrelated stage failure is not full acceptance.
+- [x] Only afterwards rerun `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone`; retain the truthful preflight or later failure, without a version/ownership bypass.
+- [x] Record exact tested commits, outcomes and residual limits. Physical devices remain unavailable and outside this task.
 
 ## Source checkpoint
 
 The new flow-contract test failed before the scroll change and passed afterwards. The post-revoke component test passed without production changes (focused12/12, full component444/444). Mobile typecheck/lint, all182 mobile contract tests and all350 harness tests passed on Node22.13.0. The pre-existing contiguous arm/confirm/absence/sign-out contract now excludes only the exact newly tested bounded scroll before checking the unchanged mandatory sequence. Native viewport proof is still pending at this checkpoint.
+
+## Completion
+
+The scoped steps above are complete on source `6d3a27cac86504b17adc422c4b8d516a0c792d19`: Android phone run `c820be7c056a707f02327110a6618d37` passed all10 UI and DB/receipt/cleanup gates, independently verified with `--require-pass`. The subsequent iOS run `7f9705b654edd4d5dec1e675143171a2` verified Maestro/AutoFill setup but failed later at screenshot-path handling and receipt platform classification. See [the result report](device-recovery-fix-results.md); full iOS acceptance remains unproven.

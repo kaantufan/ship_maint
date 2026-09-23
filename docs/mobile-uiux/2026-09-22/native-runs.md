@@ -1,4 +1,4 @@
-# Canonical native runs — Android tablet integration PASS, overall release NO-GO
+# Canonical native runs — Android phone/tablet evidence, overall release NO-GO
 
 Run root prefix for retained **redacted** evidence: `/private/tmp/neryth-mobile-e2e-reports/<sourceSha>/<runNonce>/`. Do not inspect private credential manifests. Every historical row in the table below has a retained failed `receipt.json`, `run-metadata.json`, source verification, redaction verification and complete cleanup with all status codes0. A passing UI stage is not DB/receipt or physical-device evidence. The later exact-JSON continuation is recorded separately at the end.
 
@@ -48,3 +48,10 @@ See [integration review and sequential acceptance](sequential-acceptance-2026-09
 - iOS phone `76717d314cf02ce0755005c1d1402eef`: stopped before application build at `IOS_AUTOFILL_SETUP_REJECTED:maestro-version`, despite direct CLI version2.8.0.
 
 Both actual-schema persistence probes passed and both failed receipts were independently validated; cleanup completed with all13 status codes zero. Neither is platform acceptance. The owner confirmed that no physical test device is ready, so that stage is BLOCKED and was not run. No acceptance guard was weakened.
+
+## Android recovery fix and iOS preflight rerun — 2026-09-24
+
+[Diagnosis and results](device-recovery-fix-results.md) bind source `6d3a27cac86504b17adc422c4b8d516a0c792d19` to:
+
+- Android phone run `c820be7c056a707f02327110a6618d37`: full canonical **PASS**, including device-delivery, all10 UI stages, DB/hash/audit, push6/6, receipt and cleanup. The only behavioral change was a bounded exact-selector scroll to the existing recovery footer; production/session code was unchanged.
+- iOS phone run `7f9705b654edd4d5dec1e675143171a2`: Maestro/AutoFill setup **VERIFIED**, followed by a later offline-flow screenshot-path failure and failure-receipt platform-classification rejection. No valid final receipt, full iOS acceptance or permanent resolution of the intermittent version check is claimed. Cleanup metadata is all-zero and retained separately from receipt validity.
