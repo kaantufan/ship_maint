@@ -23,6 +23,7 @@
 - T02 includes browser A/B/C presentation studies, not native research or participant research.
 
 ## Latest diagnostic continuation
+- **2026-09-23:** isolated roundtrip task completed at probe commit `b9c65f32eb20ea99383b69244d74aceefdc077a4`. Four separate synthetic-only PostgreSQL containers were created and cleaned; no migration or production data accessed. Final two repetitions:10 cases/3 reproducible mismatches, all controls and cleanup verified. The first observed change is native engine JSON-object input → emitted SQL parameter, not PostgreSQL normalization/readback/hook. See jsonb-roundtrip-report.md; production persistence remains unfixed.
 - Native mismatch is now proven to concern `WORK_ORDER_COMPLETION_SUBMIT` and the actual stored JSONB text, not merely the ORM read projection. See payload-hash-investigation.md. The precise write/serialization cause remains unproven; hash/signature/receipt invariants were not changed.
 - Targeted fixture diagnostics24/24; full backend at e85e6ad6,119 passed/139 skipped. Astra independently reran frontend under Node22:2,785 passed/1 skipped. Final independent document-review delegation failed on a TLS certificate error and is not claimed as a passed review.
 - Local RN cache hooks were attempted for iOS without changing versions or TLS policy; strict Maestro-version setup failed before CocoaPods. Direct version probes still returned2.8.0. Keep the environment failure separate from application behavior.
@@ -46,7 +47,7 @@
 
 ## Resume protocol
 1. Inspect current Git states before resuming. Do not reset main/recovery or delete any of the retained worktrees, simulator, logs or data. No canonical run is currently active.
-2. Reproduce the confirmed stored completion-payload mismatch with a synthetic JSONB roundtrip under isolated fixture authority; do not spend another full UI run merely rediscovering the same failure. Inspect request serialization versus storage without printing payloads. Preserve full canonical hash equality; no hash-shape/rounding workaround.
+2. The synthetic JSONB roundtrip is now complete; do not repeat the full UI suite to rediscover it. Evaluate a supported engine or exact-JSON initial-persistence correction in a separate candidate, preserving tenant/facility/transaction/immutability and hash/signature contracts. Re-run the strict probe and native DB gate after the fix. No hash-shape, post-write rehash, implicit string conversion or rounding workaround.
 3. Restore a valid pinned iOS dependency toolchain without disabling TLS verification. Run the exact meter checkpoint diagnostic on a clean source cut; distinguish entry/keyboard/accessibility from persistence before modifying runtime.
 4. Provide native evidence before extending the phone-only AutoFill setup to iPad. No blanket ownership exception, no disabled assertions. Re-run Android phone after resolving the unbound relaunch failure. Required physical/a11y/performance/pilot gates remain separate.
 5. Resume unfinished presentation tasks in the ledger (full geometric card morph, panels, focused navigation, field surfaces, measured lists) independently when safe. Do not claim T00–T12 complete from this checkpoint. Rollback is presentation-only on the existing runtime, never a data wipe/downgrade shortcut.

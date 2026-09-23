@@ -2,6 +2,8 @@
 
 The original T00–T12 plan is **not complete**. Actual native presentation code, source tests, review/fix cycles and12 canonical native runs were performed; a web mockup is not being delivered as a finished native application.
 
+> Follow-up2026-09-23: the requested isolated JSONB roundtrip diagnosis is complete at probe commit `b9c65f32eb20ea99383b69244d74aceefdc077a4`. It confirms a numeric change inside the pinned native Prisma engine's JSON-field write boundary, before PostgreSQL. Two fresh-container repetitions and independent controls agree; no production fix was applied. See [jsonb-roundtrip-report.md](jsonb-roundtrip-report.md). The historical UI/native checkpoint below remains NO-GO, not superseded by a release PASS.
+
 ## Source and changed surfaces
 Candidate: `/Users/kaantufan/Desktop/Projects/Neryth/00-source/mobile-uiux-20260922`, branch `codex/mobile-uiux-20260922`. Latest code/native-tested commit: `e85e6ad0b6688a5b55325abef0e3c0eab073451b`. Mobile application sources remain byte-identical to presentation commit a8a8e8f; later commits add regression tests and test-only native diagnostics, not backend application or schema changes. Main's initially31 staged user files and protected recovery source were not edited. A late main-repo status read failed on a too-short packfile; no repair/reset was attempted, and final full main status is not claimed verified.
 

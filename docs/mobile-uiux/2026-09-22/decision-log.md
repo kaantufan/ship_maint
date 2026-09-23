@@ -59,3 +59,9 @@
 - Impact: an attractive UI would otherwise conceal an unresolved audit/data-integrity discrepancy.
 - Decision: retain full canonical hash comparison. Do not treat the separate full-wire batch digest limitation as justification to remove operation hashing.
 - Validation: verifier and backend canonicalization algorithms were read; operation payload/hash are persisted together. Value-free diagnostics now identify actual stored JSONB mismatch in completion submissions, not only ORM read projection. Precise write/serialization cause remains unknown; no production data-model fix was guessed. See payload-hash-investigation.md. Overall decision remains NO-GO.
+
+## D11 — Isolate JSON numeric conversion without changing production
+- Problem: the native gate shows a stored-payload hash mismatch, but repeating full UI flows cannot localize the persistence transformation.
+- User impact: a rounding/data-fidelity issue could be hidden by changing hash expectations instead of preserving the accepted record.
+- Decision: use fresh owned tmpfs PostgreSQL with the actual generated Prisma model and synthetic scalar-table mirror. Observe unchanged native-engine input, engine SQL parameters, independent psql readback, an unhooked transaction, and exact JSON-text controls. No app/schema/hash change.
+- Validation: initial8-vector probe2 mismatches; expanded10-vector probe3 mismatches; two repetitions at committed probe b9c65f3 reproduce exactly samples5/7/8. Every control preserves the expected boundary, both6-test evidence runs pass, all4 containers cleaned. Confirmed observed cause: pinned native engine JSON-field numeric write conversion, not PostgreSQL normalization or readback. Internal Rust instruction and historical exact row values are not claimed. Integrity remains failed; release NO-GO.

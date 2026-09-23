@@ -6,9 +6,9 @@
   "protectedRecoverySha": "ef0b2b5a4fbbf19f3a3ded49337e2e0b1b49de29",
   "presentationSourceSha": "a8a8e8f9034efe26abd7c3128cb9c54fdafeb36d",
   "presentationSourceTree": "9fa71f681c52b2637c856e1e15b5f7bbf174c6b7",
-  "latestSourceSha": "e85e6ad0b6688a5b55325abef0e3c0eab073451b",
+  "latestSourceSha": "b9c65f32eb20ea99383b69244d74aceefdc077a4",
   "latestNativeTestedSha": "e85e6ad0b6688a5b55325abef0e3c0eab073451b",
-  "latestSourceChanges": "Test-only safe hash classification and scoped raw-JSONB diagnostic; original hash gate still fails. Mobile application sources unchanged since a8a8e8f.",
+  "latestSourceChanges": "Isolated synthetic JSONB probe and safety/evidence tests. Confirmed numeric write-boundary drift; no production fix or hash-gate relaxation. Mobile application sources unchanged since a8a8e8f.",
   "precommitBinarySourceIdentity": "dirty/unbound; no exact SHA asserted",
   "gatesWorktree": "/var/folders/d9/0g3636pj6wg3ttjg31qwvxbm0000gn/T/opencode/neryth-uiux-native-gates-3643859",
   "releaseDecision": "NO-GO",
@@ -137,6 +137,28 @@
     {"path":"backend-e85e6ad-final.log","sha256":"0ac28f22cdc0d20486816f0aedc21f59ab891331ee267faf44723e72e424637f","command":"npm test","node":"22.13.0","cwd":"backend","sanitizedEnvironment":true,"result":"6119passed139skipped;341filespassed23skipped;exit0","sourceIdentity":"e85e6ad0b6688a5b55325abef0e3c0eab073451b; docs untracked only"},
     {"path":"frontend-node22-final.log","sha256":"dbe72174b41a018ca26c00e9b169c0542c26334cb65c19a04e7af484a1332c93","command":"npm test","node":"22.13.0","cwd":"frontend","result":"2785passed1skipped;159filespassed;exit0","sourceIdentity":"b124f40412aff8b4b023b4739cd76be0f2babd77; frontend unchanged through e85e6ad"}
   ],
+  "jsonbRoundtripDiagnosis": {
+    "date": "2026-09-23",
+    "status": "CONFIRMED_FOR_TESTED_STACK",
+    "integrityStatus": "MISMATCH_UNFIXED",
+    "sourceSha": "b9c65f32eb20ea99383b69244d74aceefdc077a4",
+    "scriptSha256": "f4bf1b59034830a03f16a25a1f2a2a48f94cd43b8edd7bfd9c64086fcc460409",
+    "testSha256": "29891b61c5fc5a2237832d31b852405830943d9b108d26f2ca8894c3931db701",
+    "report": "jsonb-roundtrip-report.md",
+    "scope": "Synthetic scalar-table mirror using actual generated MobileSyncOperation; no production schema/data/migration change",
+    "boundary": "Native engine JSON-object input retains number; emitted SQL parameter and stored JSONB change it",
+    "witness": {"input": "0.013333333333333334", "sqlParameterAndStored": "0.01333333333333333"},
+    "versions": {"node":"22.13.0","prismaClient":"5.22.0","engine":"605197351a3c8bdd595af2d2a9bc3025bca48ea2","host":"darwin/arm64","postgres":"16.14"},
+    "runs": [
+      {"path":"jsonb-roundtrip-initial.json","sha256":"3c506631bffaf50e36bb5adca251e9206949961db580cb6e5eb3f3293ab7f98e","cases":8,"mismatches":2,"exitCode":1,"cleanup":"VERIFIED","sourceBinding":"precommit probe; embedded script hash"},
+      {"path":"jsonb-roundtrip-controls.json","sha256":"521cf3d37805c4e7ac8dfdf5d2f19cf18c8827b0b720c5ac389256bce35c9d2c","cases":10,"mismatches":3,"exitCode":1,"cleanup":"VERIFIED","sourceBinding":"precommit probe; embedded script hash"},
+      {"path":"jsonb-roundtrip-confirmation-1.json","sha256":"307058c04b07419021ad9e3590a7e2d65220002f3cdf5e0140202527d56ddbd5","cases":10,"mismatches":3,"exitCode":1,"cleanup":"VERIFIED","sourceBinding":"b9c65f32eb20ea99383b69244d74aceefdc077a4; only evidence untracked"},
+      {"path":"jsonb-roundtrip-confirmation-2.json","sha256":"1e31313ed262be7fd298580a8e86a9339d7d62dd529b3aada77f529ee013b82c","cases":10,"mismatches":3,"exitCode":1,"cleanup":"VERIFIED","sourceBinding":"b9c65f32eb20ea99383b69244d74aceefdc077a4; only evidence untracked"}
+    ],
+    "validation": "Two independent final live runs deliberately fail --require-exact; each report passes6/6 diagnostic safety/evidence tests with0 skipped",
+    "controls": ["Direct psql JSONB preserves input", "Prisma text parameter preserves input", "Unhooked interactive transaction reproduces drift", "Prisma read of direct SQL write preserves input", "Single numeric field reproduces; string-type control preserves"],
+    "limits": ["Not a production fix or release PASS", "No exact historical native payload read", "No full HTTP/RBAC/FK/trigger path test", "First internal Rust instruction and universal precision rule not claimed", "Uncertain cleanup ownership fails closed; actual4 runs all cleaned"]
+  },
   "limits": [
     "Backend local source suite passed after fixture-clock correction;139 integration tests skipped",
     "Android tablet10 UI flows passed repeatedly but stored completion JSONB differs from its canonical hash; no full native acceptance",

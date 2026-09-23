@@ -1,6 +1,6 @@
 # Release decision: NO-GO
 
-Latest tested code: `e85e6ad0b6688a5b55325abef0e3c0eab073451b`. This is a local candidate, not a deployment or store submission.
+Native-tested application checkpoint: `e85e6ad0b6688a5b55325abef0e3c0eab073451b`. The later diagnostic probe `b9c65f32eb20ea99383b69244d74aceefdc077a4` confirms the synthetic JSON-number write drift but does not fix production persistence. This is a local candidate, not a deployment or store submission.
 
 1. Source validation is positive with documented integration skips. It does not override the final native DB failure.
 2. Confirmed blocker: stored completion-operation JSONB does not match its immutable canonical payload hash. Full comparison remains enforced; no fix to production persistence or data model was guessed.
