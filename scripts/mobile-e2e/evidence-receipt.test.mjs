@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { redactEvidenceFile, redactEvidence } from './redact-evidence.mjs';
 
 import {
   assertCleanRepository,
@@ -195,6 +196,46 @@ function nativeDatabase(status = 'PASS', digest = 'd'.repeat(64)) {
     },
   };
 }
+
+test('real UUID audit sets survive file redaction and strict receipt creation', () => {
+  const state = fixture();
+  const rawRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-raw-audit-test-'));
+  try {
+    addNativeEvidence(state);
+    const database = nativeDatabase();
+    const ids = Array.from({ length: 7 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    Object.assign(database.scenarios.baseline.audit, {
+      expectedOperationIds: ids, observedOperationIds: [...ids],
+      multiplicities: Object.fromEntries(ids.map((id) => [id, 3])),
+    });
+    database.orderedIds = [...ids];
+    const unsorted = JSON.parse(redactEvidence(JSON.stringify(database))).scenarios.baseline.audit.expectedOperationIds;
+    assert.notDeepEqual(unsorted, [...unsorted].sort(), 'pseudonyms must reproduce the real ordering failure');
+    const input = path.join(rawRoot, 'native-db-verification.json');
+    const output = path.join(state.root, 'native-db-verification.json');
+    fs.writeFileSync(input, JSON.stringify(database), { mode: 0o600 });
+    fs.unlinkSync(output);
+    redactEvidenceFile(input, output);
+    assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')).orderedIds, unsorted);
+    assert.equal(createReceipt(state.metadata, state.root, state.receipt).status, 'PASS');
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).status, 'PASS');
+    for (const mutate of [
+      (audit) => { audit.observedOperationIds[0] = audit.observedOperationIds[1]; },
+      (audit) => { audit.multiplicities[ids[0]] = 2; },
+      (audit) => { delete audit.multiplicities[ids[0]]; },
+    ]) {
+      const hostile = structuredClone(database);
+      mutate(hostile.scenarios.baseline.audit);
+      fs.writeFileSync(input, JSON.stringify(hostile));
+      fs.unlinkSync(output);
+      redactEvidenceFile(input, output);
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /scenario verification is not exact/);
+    }
+  } finally {
+    fs.rmSync(rawRoot, { recursive: true, force: true });
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-receipt-'));

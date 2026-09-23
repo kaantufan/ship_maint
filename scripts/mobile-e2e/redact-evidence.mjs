@@ -2750,6 +2750,43 @@ export function validateRedactedEvidence(output, knownSecrets = [], safeReposito
   }
 }
 
+function canonicalizeRedactedNativeAuditSets(input, output, artifactName) {
+  if (artifactName !== 'native-db-verification.json') return output;
+  let original;
+  let value;
+  try { original = JSON.parse(input); value = JSON.parse(output); } catch { return output; }
+  const source = original?.scenarios?.baseline?.audit;
+  const audit = value?.scenarios?.baseline?.audit;
+  const ids = source?.expectedOperationIds;
+  const observed = source?.observedOperationIds;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  // Do not repair malformed source evidence. Only re-sort an already canonical
+  // exact UUID set whose pseudonyms changed its lexical order during redaction.
+  if (original.schemaVersion !== 2 || !Array.isArray(ids) || ids.length === 0
+      || ids.some((id) => typeof id !== 'string' || !uuid.test(id))
+      || new Set(ids).size !== ids.length || !Array.isArray(observed)
+      || JSON.stringify(ids) !== JSON.stringify([...ids].sort())
+      || JSON.stringify(observed) !== JSON.stringify(ids)
+      || source.applied !== ids.length || source.distinctChangeOperationIds !== ids.length
+      || source.changeEvents !== ids.length * 3
+      || !source.multiplicities || Array.isArray(source.multiplicities)
+      || JSON.stringify(Object.keys(source.multiplicities).sort()) !== JSON.stringify(ids)
+      || Object.values(source.multiplicities).some((count) => count !== 3)) return output;
+  const expected = audit?.expectedOperationIds;
+  const actual = audit?.observedOperationIds;
+  const marker = /^\[REDACTED_ID:[0-9a-f]{12}\]$/;
+  if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length !== ids.length
+      || new Set(expected).size !== ids.length || expected.some((id) => !marker.test(id))
+      || JSON.stringify(expected) !== JSON.stringify(actual)
+      || !audit.multiplicities || Array.isArray(audit.multiplicities)
+      || JSON.stringify(Object.keys(audit.multiplicities).sort()) !== JSON.stringify([...expected].sort())
+      || Object.values(audit.multiplicities).some((count) => count !== 3)) return output;
+  expected.sort();
+  actual.sort();
+  audit.multiplicities = Object.fromEntries(expected.map((id) => [id, audit.multiplicities[id]]));
+  return `${JSON.stringify(value)}\n`;
+}
+
 export function redactEvidenceFile(inputPath, outputPath, secretFiles = []) {
   const inputStat = fs.lstatSync(inputPath);
   if (!inputStat.isFile() || inputStat.isSymbolicLink() || inputStat.size > MAX_INPUT_BYTES) {
@@ -2762,7 +2799,8 @@ export function redactEvidenceFile(inputPath, outputPath, secretFiles = []) {
   const artifact = validatedArtifactContext(inputPath, input);
   const redacted = path.basename(inputPath) === 'manifest.json'
     ? redactFixtureManifestV2(input)
-    : redactEvidence(input, secrets, artifact.paths, artifact.identifiers);
+    : canonicalizeRedactedNativeAuditSets(input,
+      redactEvidence(input, secrets, artifact.paths, artifact.identifiers), path.basename(inputPath));
   validateRedactedEvidence(redacted, secrets, artifact.paths, artifact.identifiers);
   const descriptor = fs.openSync(outputPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   try {
