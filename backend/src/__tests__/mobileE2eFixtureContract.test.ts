@@ -465,6 +465,18 @@ describe('mobile E2E fixture environment contract', () => {
         }
     });
 
+    it('distinguishes stored JSON from a changed driver projection without exposing values', async () => {
+        const { classifyNativePayloadReadback } = await import(FIXTURE_MODULE_PATH);
+        const payload = { actualHours: 0.013333333333333334, notes: 'private-value-must-never-appear' };
+        const hash = computeCanonicalPayloadHash(payload);
+        const raw = JSON.stringify(payload);
+        expect(classifyNativePayloadReadback(hash, payload, raw)).toBe('EXACT');
+        expect(classifyNativePayloadReadback(hash, { ...payload, actualHours: 0.013333333333333332 }, raw)).toBe('READ_PROJECTION_CHANGED');
+        expect(classifyNativePayloadReadback(hash, payload, JSON.stringify({ ...payload, actualHours: 1 }))).toBe('STORED_PAYLOAD_MISMATCH');
+        expect(classifyNativePayloadReadback(hash, payload, '{')).toBe('READBACK_UNAVAILABLE');
+        expect(classifyNativePayloadReadback(hash, payload, 'x'.repeat(1_048_577))).toBe('READBACK_UNAVAILABLE');
+    });
+
     it('rejects native batch evidence with scope, hash, order, protocol, completion, or extra-run drift', async () => {
         const { assertExactNativeBatchEvidence: assertFixtureNativeBatchEvidence } = await import(FIXTURE_MODULE_PATH);
         const expectation = {

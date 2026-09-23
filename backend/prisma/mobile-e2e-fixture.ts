@@ -1382,6 +1382,22 @@ export function nativeHashOperationCategory(operationType: string): string {
     return categories.includes(operationType) ? operationType : 'OTHER';
 }
 
+export function classifyNativePayloadReadback(
+    storedHash: string,
+    projectedPayload: unknown,
+    rawPayload: unknown,
+): 'EXACT' | 'READ_PROJECTION_CHANGED' | 'STORED_PAYLOAD_MISMATCH' | 'READBACK_UNAVAILABLE' {
+    if (typeof rawPayload !== 'string' || rawPayload.length > 1_048_576) return 'READBACK_UNAVAILABLE';
+    try {
+        const rawHash = computeFixtureCanonicalPayloadHash(JSON.parse(rawPayload) as CanonicalJsonValue);
+        if (rawHash !== storedHash) return 'STORED_PAYLOAD_MISMATCH';
+        return computeFixtureCanonicalPayloadHash(projectedPayload as CanonicalJsonValue) === storedHash
+            ? 'EXACT' : 'READ_PROJECTION_CHANGED';
+    } catch {
+        return 'READBACK_UNAVAILABLE';
+    }
+}
+
 type NativeApprovalScenario = {
     companyId?: string;
     principalId?: string;
@@ -1618,7 +1634,35 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         ...expectation,
         deviceId: runDevice.id,
     };
-    assertExactNativeBatchEvidence(operations, batches, runExpectation);
+    try {
+        assertExactNativeBatchEvidence(operations, batches, runExpectation);
+    } catch (error) {
+        if (error instanceof Error && error.message.startsWith('Native batch evidence is not exact: OPERATION_PAYLOAD_HASH_MISMATCH:')) {
+            let classification: ReturnType<typeof classifyNativePayloadReadback> = 'READBACK_UNAVAILABLE';
+            try {
+                const affected = operations.find((operation) =>
+                    computeFixtureCanonicalPayloadHash(operation.payload as CanonicalJsonValue) !== operation.payloadHash);
+                if (affected) {
+                    const rows = await prisma.$queryRaw<Array<{ payloadText: string }>>(Prisma.sql`
+                        SELECT "payload"::text AS "payloadText"
+                        FROM "mobile_sync_operations"
+                        WHERE "companyId" = ${config.companyId}
+                          AND "facilityId" = ${expectation.facilityId}
+                          AND "userId" = ${expectation.principalId}
+                          AND "deviceId" = ${runExpectation.deviceId}
+                          AND "id" = ${affected.id}
+                    `);
+                    if (rows.length === 1) classification = classifyNativePayloadReadback(
+                        affected.payloadHash, affected.payload, rows[0]!.payloadText,
+                    );
+                }
+            } catch {
+                // This diagnostic must never expose SQL errors or turn a failed gate green.
+            }
+            throw new Error(`${error.message}:${classification}`);
+        }
+        throw error;
+    }
     assertNativeScenarioEvidence(
         operations.map(({ entityId, operationType, status, errorCode }) => ({ entityId, operationType, status, errorCode })),
         recoveryReceipts,
