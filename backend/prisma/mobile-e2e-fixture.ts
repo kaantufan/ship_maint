@@ -1327,7 +1327,8 @@ export function assertExactNativeBatchEvidence(
     }));
     // Fixed categories localize a failed gate without logging row values or exceptions.
     const fail = (reason: 'BATCH_COUNT' | 'OPERATION_COUNT' | 'OPERATION_SET'
-        | 'OPERATION_IDENTITY' | 'OPERATION_SCOPE' | 'OPERATION_BATCH' | 'OPERATION_PAYLOAD_HASH'
+        | 'OPERATION_IDENTITY' | 'OPERATION_SCOPE' | 'OPERATION_BATCH'
+        | 'OPERATION_PAYLOAD_HASH_FORMAT' | 'OPERATION_PAYLOAD_HASH_CANONICALIZATION' | 'OPERATION_PAYLOAD_HASH_MISMATCH'
         | 'BATCH_IDENTITY' | 'BATCH_SCOPE' | 'BATCH_PROTOCOL' | 'BATCH_PAYLOAD_HASH'
         | 'BATCH_COMPLETION' | 'BATCH_EXECUTION_ORDER' | 'BATCH_WIRE_ORDER'): never => {
         throw new Error(`Native batch evidence is not exact: ${reason}`);
@@ -1342,11 +1343,11 @@ export function assertExactNativeBatchEvidence(
         if (operation.companyId !== expectation.companyId || operation.facilityId !== expectation.facilityId
             || operation.userId !== expectation.principalId || operation.deviceId !== expectation.deviceId) fail('OPERATION_SCOPE');
         if (!batchIds.has(operation.batchId)) fail('OPERATION_BATCH');
-        if (!SHA256_PATTERN.test(operation.payloadHash) || operation.payloadHash === '0'.repeat(64)) fail('OPERATION_PAYLOAD_HASH');
+        if (!SHA256_PATTERN.test(operation.payloadHash) || operation.payloadHash === '0'.repeat(64)) fail('OPERATION_PAYLOAD_HASH_FORMAT');
         let payloadHash = '';
         try { payloadHash = computeFixtureCanonicalPayloadHash(operation.payload as CanonicalJsonValue); }
-        catch { fail('OPERATION_PAYLOAD_HASH'); }
-        if (payloadHash !== operation.payloadHash) fail('OPERATION_PAYLOAD_HASH');
+        catch { fail('OPERATION_PAYLOAD_HASH_CANONICALIZATION'); }
+        if (payloadHash !== operation.payloadHash) fail('OPERATION_PAYLOAD_HASH_MISMATCH');
     }
     for (const batch of batches) {
         const batchOperations = operations.filter((operation) => operation.batchId === batch.id)
