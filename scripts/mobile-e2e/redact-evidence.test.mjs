@@ -1587,6 +1587,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
   try {
     const trusted = crypto.randomBytes(32).toString('hex');
     const debugPackageScan = crypto.randomBytes(32).toString('hex');
+    const templateProvenance = crypto.randomBytes(32).toString('hex');
     const spoofed = crypto.randomBytes(32).toString('hex');
     const zero = '0'.repeat(64);
     const runNonce = crypto.randomBytes(16).toString('hex');
@@ -1609,7 +1610,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
         name: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`, port,
         api: 36, abi: 'arm64-v8a', owned: true, deviceProfile: 'phone', configSha256: trusted,
       },
-      toolchain: { androidSdkInventorySha256: trusted },
+      toolchain: { androidSdkInventorySha256: trusted, androidTemplateProvenanceSha256: templateProvenance },
       debugTrust: { runCaResourceSha256: trusted, runCaFingerprintSha256: trusted },
       releaseBoundary: {
         manifestSha256: trusted, networkSecurityConfigSha256: trusted,
@@ -1628,6 +1629,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     const redactedSummary = fs.readFileSync(summaryOutput, 'utf8');
     assert.match(redactedSummary, new RegExp(trusted));
     assert.match(redactedSummary, new RegExp(debugPackageScan));
+    assert.equal(JSON.parse(redactedSummary).toolchain.androidTemplateProvenanceSha256, templateProvenance);
     assert.doesNotMatch(redactedSummary, new RegExp(spoofed));
 
     for (const nativeAbis of [undefined, null, [], ['x86_64'], ['arm64-v8a', 'x86_64']]) {
