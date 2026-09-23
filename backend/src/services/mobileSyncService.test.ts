@@ -232,6 +232,8 @@ function database(publicKey: string, options: {
     failCreate?: boolean;
     originalOperation?: Record<string, unknown> | null;
     correctionIntent?: boolean;
+    operationInsertError?: unknown;
+    authoritySqlError?: unknown;
 } = {}) {
     const batches: StoredBatch[] = [];
     const operations: StoredOperation[] = [];
@@ -260,12 +262,7 @@ function database(publicKey: string, options: {
             if (Array.isArray(opIdFilter)) return operations.filter((operation) => opIdFilter.includes(operation.opId));
             return operations.filter((operation) => operation.batchId === where.batchId);
         }),
-        create: vi.fn(async (input: unknown) => {
-            const data = record(record(input).data);
-            const row: StoredOperation = { ...data, id: crypto.randomUUID(), status: 'ACCEPTED', createdAt: NOW };
-            operations.push(row);
-            return row;
-        }),
+        create: vi.fn(async () => { throw new Error('Operation model JSON writes must not be used'); }),
     };
     Object.assign(db, {
         company: { findFirst: vi.fn().mockResolvedValue({ id: ids.company, features: {} }) },
@@ -285,9 +282,33 @@ function database(publicKey: string, options: {
         activityLog: { create: audit },
     });
     db.$queryRaw = vi.fn(async (query: unknown) => {
+        const queryRecord = record(query);
+        const queryTextParts = queryRecord.strings;
+        const queryText = Array.isArray(queryTextParts) ? queryTextParts.join(' ') : '';
+        if (queryText.includes('INSERT INTO "mobile_sync_operations"')) {
+            if (options.operationInsertError) throw options.operationInsertError;
+            const values = Array.isArray(queryRecord.values) ? queryRecord.values : [];
+            const [id, opId, batchId, companyId, facilityId, userId, deviceId, idempotencyKey, payloadHash,
+                operationType, entityType, entityId, correctionForOperationId, baseVersion, batchOrder,
+                dependencyText, payloadText, clientTimestamp, updatedAt] = values;
+            const row: StoredOperation = {
+                id, opId, batchId, companyId, facilityId, userId, deviceId, idempotencyKey, payloadHash,
+                operationType, entityType, entityId, correctionForOperationId, baseVersion, batchOrder,
+                dependencyIds: dependencyText, payload: payloadText, clientTimestamp, status: 'ACCEPTED',
+                attemptCount: 0, availableAt: NOW, lockedAt: null, lockToken: null, processedAt: null,
+                retryAfterSeconds: null, serverVersion: null, errorCode: null, errorMessage: null,
+                createdAt: NOW, updatedAt,
+            };
+            const dbRow = { ...row, dependencyIds: String(dependencyText), payload: String(payloadText) };
+            operations.push({ ...row, dependencyIds: JSON.parse(String(dependencyText)), payload: JSON.parse(String(payloadText)) });
+            return [dbRow];
+        }
         const sql = record(query).strings;
         const text = Array.isArray(sql) ? sql.join(' ') : '';
-        if (text.includes('mobile_devices')) return [{ id: ids.device }];
+        if (text.includes('mobile_devices')) {
+            if (options.authoritySqlError) throw options.authoritySqlError;
+            return [{ id: ids.device }];
+        }
         if (text.includes('facility_assignments')) return options.assigned === false ? [] : [{ id: 'assigned' }];
         if (text.includes('facilities')) return [{ id: ids.facility, sector: 'MARITIME', slaEnabled: true }];
         if (text.includes('mobile_sync_operations') && options.originalOperation) {
@@ -395,6 +416,42 @@ function changesDatabase(options: {
 }
 
 describe('mobile durable-sync batch acceptance', () => {
+    it('persists signed fractional completion through the exact text path and returns a complete accepted receipt', async () => {
+        const fixture = buildBatch();
+        const operation = fixture.batch.operations[0] as MobileSyncBatchRequest['operations'][number];
+        operation.operationType = 'WORK_ORDER_COMPLETION_SUBMIT';
+        operation.payload = { expectedVersion: 1, actualHours: 48 / 3600, workDescription: 'Synthetic completion' };
+        operation.payloadHash = computeCanonicalPayloadHash(operation.payload as never);
+        operation.deviceSignature = crypto.sign(null, mobileOperationSigningBytes(operation as unknown as Record<string, unknown>), fixture.privateKey).toString('base64url');
+        const state = database(fixture.publicKey);
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        const accepted = await service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' });
+        expect(state.operationModel.create).not.toHaveBeenCalled();
+        expect(state.operations).toHaveLength(1);
+        expect(state.operations[0]).toMatchObject({ payload: operation.payload, payloadHash: operation.payloadHash, status: 'ACCEPTED' });
+        expect(accepted.operations[0]).toMatchObject({ opId: operation.opId, receiptId: state.operations[0]!.id,
+            state: 'ACCEPTED', processedAt: NOW.toISOString() });
+    });
+
+    it('maps an operation INSERT raw unique violation to409 without translating unrelated authority SQL', async () => {
+        const fixture = buildBatch();
+        const error = { code: 'P2010', meta: { code: '23505' } };
+        const state = database(fixture.publicKey, { operationInsertError: error });
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
+            .rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_MISMATCH' });
+        expect(state.operations).toHaveLength(0);
+        expect(state.audit).not.toHaveBeenCalled();
+        const authority = database(fixture.publicKey, { authoritySqlError: error });
+        const authorityService = createMobileSyncService({ tenantDb: () => authority.db, tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(authorityService.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' })).rejects.toBe(error);
+        expect(authority.batchModel.create).not.toHaveBeenCalled();
+        expect(authority.operations).toHaveLength(0);
+    });
+
     it('accepts a signed successor only with exact terminal lineage and a prior correction intent', async () => {
         const originalOperationId = '00000000-0000-4000-8000-000000000030';
         const fixture = buildBatch();
@@ -431,9 +488,7 @@ describe('mobile durable-sync batch acceptance', () => {
 
         await expect(service.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
             .resolves.toMatchObject({ replayed: false });
-        expect(state.operationModel.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ correctionForOperationId: originalOperationId }),
-        }));
+        expect(state.operations[0]).toMatchObject({ correctionForOperationId: originalOperationId });
 
         const missingIntent = database(fixture.publicKey, { originalOperation: original, correctionIntent: false });
         const denied = createMobileSyncService({
@@ -445,7 +500,7 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(denied.acceptBatch(context(), fixture.batch, { ipAddress: '127.0.0.1' }))
             .rejects.toMatchObject({ code: 'MOBILE_CORRECTION_INTENT_REQUIRED' });
         expect(missingIntent.batchModel.create).not.toHaveBeenCalled();
-        expect(missingIntent.operationModel.create).not.toHaveBeenCalled();
+        expect(missingIntent.operations).toHaveLength(0);
     });
 
     it('locks live FULL account authority before any replay, device, lease, facility or ledger access', async () => {

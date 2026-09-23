@@ -692,10 +692,27 @@ export function verifySourceInventory(options) {
 
 export function writePostgresRaceSummary(input, output) {
   const report = JSON.parse(fs.readFileSync(input, 'utf8'));
-  if (report.success !== true || report.numTotalTests !== 2 || report.numPassedTests !== 2 || report.numFailedTests !== 0) {
-    throw new Error('Authoritative PostgreSQL push revocation result is not exactly 2/2');
+  const expectedNames = [
+    'lists only safe current-principal devices and hides foreign principal or tenant targets as not found',
+    'leaves no active token when revocation races after registration acquires the device row lock',
+    'rejects registration after revocation commits first and never recreates an active token',
+    'serializes live authority revocation before device effects and leaves the target untouched',
+    'serializes opposite-device revocations without deadlock and emits one audit',
+    'rolls back device and push revocation when the audit sink fails',
+  ];
+  const results = report.testResults?.flatMap((file) => file.assertionResults ?? []) ?? [];
+  const observedNames = results.map((test) => test.fullName);
+  const expectedFullNames = expectedNames.map((name) => `mobile push registration and revocation serialization on PostgreSQL ${name}`);
+  if (report.success !== true || report.numTotalTests !== expectedNames.length
+      || report.numPassedTests !== expectedNames.length || report.numFailedTests !== 0
+      || results.length !== expectedNames.length
+      || new Set(observedNames).size !== expectedNames.length
+      || observedNames.some((name) => typeof name !== 'string')
+      || expectedFullNames.some((name) => !observedNames.includes(name))
+      || results.some((test) => test.status !== 'passed' || test.pending === true || test.todo === true)) {
+    throw new Error('Authoritative PostgreSQL push revocation result is not the exact six-test PASS set');
   }
-  const summary = { schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS' };
+  const summary = { schemaVersion: 1, passed: expectedNames.length, total: expectedNames.length, failed: 0, status: 'PASS' };
   writePrivateJson(output, summary);
   return summary;
 }
@@ -1184,8 +1201,8 @@ function validateAndroidCameraHashDiagnostic(receipt, artifactDirectory) {
     && JSON.stringify(Object.keys(treeCleanup).sort())
       === JSON.stringify(['relativePath', 'runNonce', 'status']);
   const postgresExact = postgresRace.schemaVersion === 1 && postgresRace.status === 'PASS'
-    && postgresRace.passed === 2 && postgresRace.total === 2 && postgresRace.failed === 0
-    && receipt.postgresRace?.passed === 2 && receipt.postgresRace?.total === 2
+    && postgresRace.passed === 6 && postgresRace.total === 6 && postgresRace.failed === 0
+    && receipt.postgresRace?.passed === 6 && receipt.postgresRace?.total === 6
     && receipt.postgresRace?.failed === 0;
   if (receipt.status !== 'FAILED' || receipt.primaryPhase !== 'native-camera-hash-unpinned'
       || receipt.native.requested !== true || receipt.native.platform !== 'ANDROID_EMULATOR'
@@ -1557,7 +1574,7 @@ export function createReceipt(metadataPath, artifactDirectory, outputPath) {
   if (body.status === 'PASS') {
     if (body.primaryPhase !== 'complete' || body.cleanupPhase !== 'complete'
         || body.sourceVerified !== true || body.redactionValidated !== true
-        || body.postgresRace?.passed !== 2 || body.postgresRace?.total !== 2 || body.postgresRace?.failed !== 0
+        || body.postgresRace?.passed !== 6 || body.postgresRace?.total !== 6 || body.postgresRace?.failed !== 0
         || body.fixtureCleanup.cleanup !== 'PASS' || body.fixtureCleanup.verifyZero !== 'PASS'
         || Object.values(body.cleanupStatuses || {}).some((value) => value !== 0)) {
       throw new Error('PASS receipt metadata does not satisfy the authoritative release contract');
@@ -1595,7 +1612,7 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
   if (receipt.status === 'PASS') {
     if (receipt.primaryPhase !== 'complete' || receipt.cleanupPhase !== 'complete'
         || receipt.sourceVerified !== true || receipt.redactionValidated !== true
-        || receipt.postgresRace?.passed !== 2 || receipt.postgresRace?.total !== 2 || receipt.postgresRace?.failed !== 0
+        || receipt.postgresRace?.passed !== 6 || receipt.postgresRace?.total !== 6 || receipt.postgresRace?.failed !== 0
         || receipt.fixtureCleanup?.cleanup !== 'PASS' || receipt.fixtureCleanup?.verifyZero !== 'PASS'
         || Object.values(receipt.cleanupStatuses || {}).some((value) => value !== 0)) {
       throw new Error('PASS receipt violates the authoritative release contract');
@@ -1697,10 +1714,10 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   const postgresRacePath = path.join(artifactDirectory, 'postgres-race.json');
   if (fs.existsSync(postgresRacePath)) {
     const postgresRace = JSON.parse(fs.readFileSync(postgresRacePath, 'utf8'));
-    if (postgresRace.status !== 'PASS' || postgresRace.passed !== 2
-        || postgresRace.total !== 2 || postgresRace.failed !== 0
-        || receipt.postgresRace?.passed !== 2 || receipt.postgresRace?.total !== 2 || receipt.postgresRace?.failed !== 0) {
-      throw new Error('Receipt PostgreSQL proof is not the authoritative exact 2/2 result');
+    if (postgresRace.status !== 'PASS' || postgresRace.passed !== 6
+        || postgresRace.total !== 6 || postgresRace.failed !== 0
+        || receipt.postgresRace?.passed !== 6 || receipt.postgresRace?.total !== 6 || receipt.postgresRace?.failed !== 0) {
+      throw new Error('Receipt PostgreSQL proof is not the authoritative exact 6/6 result');
     }
   }
   if (receipt.native?.requested === true && (receipt.native.status === 'PASS' || receipt.status === 'PASS')) {

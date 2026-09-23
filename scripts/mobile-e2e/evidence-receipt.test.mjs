@@ -217,7 +217,7 @@ function fixture() {
     schemaVersion: 1, ...sourceIdentity, sourceSha256,
   }), { mode: 0o600 });
   fs.writeFileSync(path.join(root, 'postgres-race.json'), JSON.stringify({
-    schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS',
+    schemaVersion: 1, passed: 6, total: 6, failed: 0, status: 'PASS',
   }), { mode: 0o600 });
   fs.writeFileSync(path.join(root, 'scope-before.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
   fs.writeFileSync(path.join(root, 'scope-after.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
@@ -231,7 +231,7 @@ function fixture() {
     scopeDigestSha256: sha256(fs.readFileSync(path.join(root, 'scope-before.json'))),
     pgImage, redisImage, sourceVerified: true,
     native: { requested: false, platform: null, deviceProfile: null, status: 'NOT_REQUESTED' },
-    redactionValidated: true, postgresRace: { passed: 2, total: 2, failed: 0 },
+    redactionValidated: true, postgresRace: { passed: 6, total: 6, failed: 0 },
     cleanupStatuses: Object.fromEntries(CLEANUP_STATUS_KEYS.map((key) => [key, 0])),
   }), { mode: 0o600 });
   return { root, metadata, receipt: path.join(root, 'receipt.json') };
@@ -1095,13 +1095,13 @@ test('native receipt rejects incomplete or duplicate operation-to-change-event c
   }
 });
 
-test('receipt refuses PASS without exact PostgreSQL 2/2 and rejects a dirty metadata mutation', () => {
+test('receipt refuses PASS without exact PostgreSQL 6/6 and rejects a dirty metadata mutation', () => {
   const state = fixture();
   try {
     const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
-    metadata.postgresRace = { passed: 1, total: 2, failed: 1 };
+    metadata.postgresRace = { passed: 1, total: 6, failed: 5 };
     fs.writeFileSync(state.metadata, JSON.stringify(metadata));
-    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /release contract|authoritative exact 2\/2/);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /release contract|authoritative exact 6\/6/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
@@ -1220,16 +1220,38 @@ test('receipt binds a redacted fixture manifest through its retained raw source 
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
-test('PostgreSQL summary accepts exactly 2/2 and fails closed otherwise', () => {
+test('PostgreSQL summary accepts exact six named PASS results and fails closed otherwise', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-pg-receipt-'));
   try {
     const input = path.join(root, 'vitest.json');
-    fs.writeFileSync(input, JSON.stringify({ success: true, numTotalTests: 2, numPassedTests: 2, numFailedTests: 0 }));
+    const names = [
+      'lists only safe current-principal devices and hides foreign principal or tenant targets as not found',
+      'leaves no active token when revocation races after registration acquires the device row lock',
+      'rejects registration after revocation commits first and never recreates an active token',
+      'serializes live authority revocation before device effects and leaves the target untouched',
+      'serializes opposite-device revocations without deadlock and emits one audit',
+      'rolls back device and push revocation when the audit sink fails',
+    ];
+    const inputReport = (assertionResults = names.map((name) => ({ fullName: `mobile push registration and revocation serialization on PostgreSQL ${name}`, status: 'passed' }))) => ({
+      success: true, numTotalTests: 6, numPassedTests: 6, numFailedTests: 0,
+      testResults: [{ assertionResults }],
+    });
+    fs.writeFileSync(input, JSON.stringify(inputReport()));
     const output = path.join(root, 'summary.json');
-    assert.equal(writePostgresRaceSummary(input, output).passed, 2);
+    assert.deepEqual(writePostgresRaceSummary(input, output), {
+      schemaVersion: 1, passed: 6, total: 6, failed: 0, status: 'PASS',
+    });
     const failed = path.join(root, 'failed.json');
-    fs.writeFileSync(failed, JSON.stringify({ success: true, numTotalTests: 1, numPassedTests: 1, numFailedTests: 0 }));
-    assert.throws(() => writePostgresRaceSummary(failed, path.join(root, 'bad.json')), /exactly 2\/2/);
+    for (const hostile of [
+      { ...inputReport(), numTotalTests: 5 },
+      { ...inputReport(), testResults: [{ assertionResults: inputReport().testResults[0].assertionResults.slice(1) }] },
+      { ...inputReport(), testResults: [{ assertionResults: [...inputReport().testResults[0].assertionResults, inputReport().testResults[0].assertionResults[0]] }] },
+      { ...inputReport(), testResults: [{ assertionResults: inputReport().testResults[0].assertionResults.map((item, index) => index ? item : { ...item, status: 'skipped', pending: true }) }] },
+      { ...inputReport(), testResults: [{ assertionResults: inputReport().testResults[0].assertionResults.map((item, index) => index ? item : { ...item, fullName: 'unexpected test' }) }] },
+    ]) {
+      fs.writeFileSync(failed, JSON.stringify(hostile));
+      assert.throws(() => writePostgresRaceSummary(failed, path.join(root, 'bad.json')), /exact six-test PASS set/);
+    }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -338,6 +338,22 @@ describe('mobile E2E fixture environment contract', () => {
         expect(result.stderr).not.toContain('Can\'t reach database server');
     });
 
+    it('rejects exact persistence probe before database access without mutation credentials and bounds failures', () => {
+        const result = executeMode('verify-exact-persistence', { AUDIT_USER_PASSWORD: '' });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('mobile persistence probe unavailable');
+        expect(result.stderr).not.toContain('Can\'t reach database server');
+        expect(result.stderr.length).toBeLessThan(512);
+        const source = fs.readFileSync(path.resolve(__dirname, '../../prisma/mobile-e2e-fixture.ts'), 'utf8');
+        expect(source).toContain("mode === 'verify-exact-persistence'");
+        expect(source).toContain('mobile persistence probe unavailable');
+        expect(source).toContain('EXACT_PERSISTENCE_PROBE_ROLLBACK');
+        expect(source).toContain('assertExactOwnedCompanies(config, await tx.company.findMany');
+        expect(source).toContain('actualHours: 48 / 3600');
+        expect(source).toContain("await import('../src/services/mobileSyncPersistence')");
+        expect(source).toContain('if (deviceCount !== 0 || batchCount !== 0 || operationCount !== 0');
+    });
+
     it.each([
         ['production', { NODE_ENV: 'production' }, 'sentinels'],
         ['sentinel', { ALLOW_AUDIT_FIXTURE: 'yes' }, 'sentinels'],

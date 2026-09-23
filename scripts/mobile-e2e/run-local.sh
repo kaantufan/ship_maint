@@ -772,6 +772,9 @@ if (manifest.schemaVersion !== 2 || manifest.runNonce !== process.env.NERYTH_MOB
 NODE
 npm --prefix backend run --silent mobile:e2e:fixture:prove-foreign-cleanup-rejection >>"$backend_log" 2>&1
 phase='fixture-hostile-cleanup-verified'
+(cd "$repository_root/backend" && npx ts-node prisma/mobile-e2e-fixture.ts verify-exact-persistence) >>"$backend_log" 2>&1
+printf 'rollback-only actual-schema exact JSON persistence probe: PASS\n' >>"$backend_log"
+phase='fixture-exact-persistence-verified'
 npm --prefix backend run --silent mobile:e2e:fixture:scope-state >"$scope_before"
 mobile_e2e_failpoint after-fixture
 

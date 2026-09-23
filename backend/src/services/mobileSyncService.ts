@@ -25,6 +25,7 @@ import {
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
 import { processDurableMobileBatch } from '../workers/mobileSyncWorker';
+import { insertMobileSyncOperation } from './mobileSyncPersistence';
 import {
     buildUserAuthorizationVersion,
     type UserAuthorizationState,
@@ -747,27 +748,13 @@ export function createMobileSyncService(dependencies: {
                 });
                 const createdOperations = [];
                 for (const [batchOrder, operation] of orderedOperations.entries()) {
-                    createdOperations.push(await tx.mobileSyncOperation.create({
-                        data: {
-                            opId: operation.opId,
-                            batchId: batch.batchId,
-                            companyId: currentAuth.user.companyId,
-                            facilityId: batch.facilityId,
-                            userId: currentAuth.user.id,
-                            deviceId: currentAuth.device.id,
-                            idempotencyKey: operation.idempotencyKey,
-                            payloadHash: operation.payloadHash,
-                            operationType: operation.operationType,
-                            entityType: operation.entityType,
-                            entityId: operation.entityId,
-                            correctionForOperationId: operation.correctionForOperationId ?? null,
-                            baseVersion: operation.baseVersion,
-                            batchOrder,
-                            dependencyIds: operation.dependencyIds,
-                            payload: operation.payload,
-                            clientTimestamp: new Date(operation.clientTimestamp),
-                        },
-                    }));
+                    createdOperations.push(await insertMobileSyncOperation(tx, {
+                        companyId: currentAuth.user.companyId,
+                        facilityId: batch.facilityId,
+                        userId: currentAuth.user.id,
+                        deviceId: currentAuth.device.id,
+                        batchId: batch.batchId,
+                    }, operation, batchOrder));
                 }
                 await tx.activityLog.create({
                     data: {
