@@ -39,3 +39,12 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts
 ## Exact-JSON integration continuation — 2026-09-23
 
 Five additional canonical attempts are documented in [the exact-JSON validation report](exact-json-integration-validation.md), including early probe/receipt failures and their retained limitations. Final source `45c8871a3ff520c179713f7430ce2e30ee26e675`, run `93bbd12c1dd75dfc8bdd39b51932cb94`, produced a full **Android emulator tablet PASS**: actual migrated-schema probe9types/3negative/4rollback, UI10/10, native DB/hash/audit, PostgreSQL push6/6, source/redaction verification and cleanup. `receipt.json` was independently validated with `--require-pass`. This is not iOS, physical-device, signing, store or production approval.
+
+## Sequential platform acceptance — 2026-09-24
+
+See [integration review and sequential acceptance](sequential-acceptance-2026-09-24.md) for two additional runs on `2a895a93d434706109f1865c75966399e465f0d4` (only documentation differs from the passed tablet source):
+
+- Android phone `7f5f9cc836c195db3399a3533b3faeb1`: eight UI stages passed; `device-delivery` failed the `device-recovery-sign-out` visibility assertion. Crash attribution is ambiguous, not confirmed.
+- iOS phone `76717d314cf02ce0755005c1d1402eef`: stopped before application build at `IOS_AUTOFILL_SETUP_REJECTED:maestro-version`, despite direct CLI version2.8.0.
+
+Both actual-schema persistence probes passed and both failed receipts were independently validated; cleanup completed with all13 status codes zero. Neither is platform acceptance. The owner confirmed that no physical test device is ready, so that stage is BLOCKED and was not run. No acceptance guard was weakened.
