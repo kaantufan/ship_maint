@@ -9,6 +9,15 @@ import test from 'node:test';
 const directory = path.dirname(new URL(import.meta.url).pathname);
 const repository = path.resolve(directory, '../..');
 const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf8');
+test('persistence probe failures retain the pre-probe scope baseline and stop before backend startup', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  const baseline = runner.indexOf('mobile:e2e:fixture:scope-state >"$scope_before"');
+  const probe = runner.indexOf('npx ts-node prisma/mobile-e2e-fixture.ts verify-exact-persistence');
+  const started = runner.indexOf('node dist/index.js');
+  assert.ok(baseline >= 0 && probe > baseline && started > probe);
+  assert.match(runner.slice(probe, started), /phase='fixture-exact-persistence-verified'/);
+  assert.doesNotMatch(runner.slice(probe, started), /\|\| true/);
+});
 const iosLinkPrompt = String.raw`(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)`;
 const iosLinkConfirmation = '- runFlow:\n    when:\n      platform: iOS\n      visible:\n        text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n    commands:\n      - tapOn:\n          text: \'^(Aç|Open)$\'\n          enabled: true\n          below:\n            text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n      - assertNotVisible:\n          text: \'(?:“Neryth CMMS” ile Açılsın[ \\u00a0]+mı\\?|Open in ["“]Neryth CMMS["”]\\??)\'\n';
 const iosUnmatchedRecovery = "- runFlow:\n    when:\n      platform: iOS\n      visible:\n        id: expo-router-unmatched\n    commands:\n      - tapOn:\n          text: '^Go back$'\n          enabled: true\n          below:\n            text: '^Unmatched Route$'\n      - assertNotVisible:\n          id: expo-router-unmatched\n";

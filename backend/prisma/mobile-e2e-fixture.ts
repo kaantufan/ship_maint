@@ -1233,6 +1233,8 @@ async function injectVersionConflict(config: FixtureEnvironment) {
 }
 
 async function verifyExactPersistence(config: FixtureEnvironment): Promise<Record<string, unknown>> {
+    let stage = 'manifest';
+    try {
     const manifest = readOwnedManifestV2(config);
     const facilityId = deterministicMobileE2eUuid(config.runNonce, 'facility');
     const userId = deterministicMobileE2eUuid(config.runNonce, 'technician');
@@ -1243,6 +1245,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
         || manifest.fixture?.principalIds?.technician !== userId) {
         throw new Error('Exact persistence probe manifest scope is incomplete');
     }
+    stage = 'load-helper';
     const { insertMobileSyncOperation } = await import('../src/services/mobileSyncPersistence');
     const types = [
         'WORK_ORDER_START', 'WORK_ORDER_PAUSE', 'WORK_ORDER_COMPLETION_SUBMIT', 'CHECKLIST_ITEM_CAS',
@@ -1259,6 +1262,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
     const operationIds: string[] = [];
     try {
         await prisma.$transaction(async (tx) => {
+            stage = `${scenario}:ownership`;
             await tx.$executeRaw(Prisma.sql`LOCK TABLE "companies" IN SHARE MODE`);
             const [identity] = await tx.$queryRaw<Array<{
                 database: string; username: string; serverAddress: string | null; serverPort: number | null;
@@ -1271,6 +1275,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
             const owner = await tx.user.findFirst({ where: { id: userId, companyId: config.companyId }, select: { id: true } });
             const facility = await tx.facility.findFirst({ where: { id: facilityId, companyId: config.companyId }, select: { id: true } });
             if (!owner || !facility) throw new Error('Exact persistence probe owner scope is unavailable');
+            stage = `${scenario}:fixture`;
             await tx.mobileDevice.create({ data: {
                 id: deviceId, companyId: config.companyId, userId, installationId: `exact-${config.runNonce.slice(0, 12)}`,
                 deviceName: 'Disposable exact JSON probe', platform: 'ANDROID', sessionId: deviceSessionId,
@@ -1285,6 +1290,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
             } });
             const scope = { companyId: config.companyId, facilityId, userId, deviceId, batchId };
             for (const [index, operationType] of types.entries()) {
+                stage = `${scenario}:insert`;
                 const operation = await insertMobileSyncOperation(tx, scope, {
                     opId: deterministicMobileE2eUuid(config.runNonce, `exact-persistence-op-${index}`),
                     batchId, companyId: config.companyId, facilityId, principalId: userId, deviceId,
@@ -1294,6 +1300,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
                     clientTimestamp: timestamp,
                 } as never, index);
                 operationIds.push(operation.id);
+                stage = `${scenario}:readback`;
                 const raw = await tx.$queryRaw<Array<{ payload: string; payloadHash: string; status: string; attemptCount: number }>>
                     (Prisma.sql`SELECT "payload"::text AS "payload", "payloadHash", "status"::text AS "status", "attemptCount"
                         FROM "mobile_sync_operations" WHERE "id" = ${operation.id} AND "companyId" = ${config.companyId}
@@ -1306,6 +1313,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
                 }
             }
             if (scenario !== 'roundtrip') {
+                stage = `${scenario}:negative-control`;
                 let rejected = false;
                 try {
                     if (scenario === 'immutable') {
@@ -1334,6 +1342,7 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
                 }
                 if (!rejected) throw new Error('Exact persistence probe guard did not reject its negative control');
             }
+            stage = `${scenario}:rollback`;
             throw rollback;
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15_000 });
     } catch (error) {
@@ -1349,6 +1358,14 @@ async function verifyExactPersistence(config: FixtureEnvironment): Promise<Recor
     }
     }
     return { schemaVersion: 1, status: 'PASS', payloadTypes: types.length, negativeControls: 3, rolledBackTransactions: 4 };
+    } catch (error) {
+        const failure = error as { code?: unknown };
+        const allowed = ['P2010', 'P2002', 'P2003', 'P2028', 'MODULE_NOT_FOUND', 'ERR_REQUIRE_ESM',
+            'MOBILE_PERSISTENCE_INVALID', 'IDEMPOTENCY_MISMATCH'];
+        const code = typeof failure?.code === 'string' && allowed.includes(failure.code) ? failure.code : 'OTHER';
+        // Only locally selected stages and allowlisted codes may leave this boundary.
+        throw new Error(`mobile persistence probe unavailable (${stage}:${code})`);
+    }
 }
 
 async function scopeState(config: FixtureEnvironment) {
@@ -1975,7 +1992,9 @@ if (require.main === module) {
     main().catch((error) => {
         const mode = process.argv[2];
         const bounded = mode === 'sync-state' ? 'sync diagnostic unavailable'
-            : mode === 'verify-exact-persistence' ? 'mobile persistence probe unavailable'
+            : mode === 'verify-exact-persistence' ? (error instanceof Error
+                && /^mobile persistence probe unavailable \([a-z:-]+:[A-Z0-9_]+\)$/.test(error.message)
+                ? error.message : 'mobile persistence probe unavailable')
                 : error instanceof Error ? error.message : 'unknown error';
         process.stderr.write(`mobile E2E fixture failed: ${bounded}\n`);
         process.exitCode = 1;
