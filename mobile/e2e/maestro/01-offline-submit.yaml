@@ -195,7 +195,7 @@ name: P0 offline submit
     when:
       platform: iOS
     commands:
-      - takeScreenshot: "${MAESTRO_E2E_CAPTURE_ROOT}/ios-meter-checkpoint"
+      - takeScreenshot: ios-meter-checkpoint
 - assertVisible:
     id: meter-input
     text: "^${MAESTRO_E2E_METER_READING}$"

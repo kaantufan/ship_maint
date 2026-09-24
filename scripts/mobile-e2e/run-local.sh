@@ -345,7 +345,7 @@ cleanup() {
         cp "$failure_screenshot" "$artifact_dir/maestro-failure.png" || artifact_status=1
         chmod 600 "$artifact_dir/maestro-failure.png" || artifact_status=1
       fi
-      local meter_screenshot="$native_dir/ios-meter-checkpoint.png"
+      local meter_screenshot="$native_dir/maestro-debug/offline/takeScreenshot/ios-meter-checkpoint.png"
       if [[ -f "$meter_screenshot" && ! -L "$meter_screenshot" \
           && "$(stat -f '%z' "$meter_screenshot")" -le 8388608 ]]; then
         cp "$meter_screenshot" "$artifact_dir/ios-meter-checkpoint.png" || artifact_status=1

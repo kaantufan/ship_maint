@@ -1090,16 +1090,28 @@ function receiptCrashAttestation(receipt, artifactDirectory) {
     if (crashArtifacts.length > 0) throw new Error('Android crash evidence is orphaned without a failed Maestro stage');
     return null;
   }
-  if (receipt.native?.platform !== 'ANDROID_EMULATOR') {
+  const ios = receipt.native?.platform === 'IOS_SIMULATOR';
+  if (!ios && receipt.native?.platform !== 'ANDROID_EMULATOR') {
     throw new Error('Android crash attestation is forbidden outside the Android native lane');
   }
   const stat = fs.lstatSync(stagePath);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 4096) {
-    throw new Error('Android Maestro failure stage artifact is unsafe');
+    throw new Error('Maestro failure stage artifact is unsafe');
   }
   let stage;
   try { stage = JSON.parse(fs.readFileSync(stagePath, 'utf8')); } catch {
-    throw new Error('Android Maestro failure stage artifact is not valid JSON');
+    throw new Error('Maestro failure stage artifact is not valid JSON');
+  }
+  if (ios) {
+    if (crashArtifacts.length > 0) throw new Error('Android crash evidence is forbidden in an iOS receipt');
+    assertExactObjectKeys(stage, ['exitCode', 'schemaVersion', 'stage'], 'iOS Maestro failure stage schema is invalid');
+    if (stat.size > 1024 || stage.schemaVersion !== 1
+        || !NATIVE_MAESTRO_STAGES.some(([candidate]) => candidate === stage.stage)
+        || !Number.isSafeInteger(stage.exitCode) || stage.exitCode < 1 || stage.exitCode > 255
+        || receipt.status !== 'FAILED' || receipt.native.requested !== true || receipt.native.status !== 'FAILED') {
+      throw new Error('iOS Maestro failure stage requires bounded failure metadata and a FAILED native receipt');
+    }
+    return null;
   }
   assertExactObjectKeys(stage, ['crashAttestation', 'schemaVersion', 'stage'], 'Android Maestro failure stage schema is invalid');
   if (stage.schemaVersion !== 1 || !NATIVE_MAESTRO_STAGES.some(([candidate]) => candidate === stage.stage)) {

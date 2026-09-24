@@ -1035,6 +1035,50 @@ test('Android crash receipt rejects captured evidence without exact PID attribut
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
+test('FAILED iOS receipt retains its bounded Maestro stage without Android crash attestation', () => {
+  const state = fixture();
+  try {
+    addNativeEvidence(state);
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    Object.assign(metadata, { status: 'FAILED', primaryPhase: 'native-device' });
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    fs.rmSync(path.join(state.root, 'native-summary.json'));
+    fs.rmSync(path.join(state.root, 'native-db-verification.json'));
+    const stagePath = path.join(state.root, 'maestro-failure-stage.json');
+    const valid = { schemaVersion: 1, stage: 'offline', exitCode: 1 };
+    fs.writeFileSync(stagePath, JSON.stringify(valid));
+    const created = createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(created.status, 'FAILED');
+    assert.equal(created.crashAttestation, null);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40)).status, 'FAILED');
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /not PASS/);
+
+    for (const hostile of [
+      { ...valid, schemaVersion: 2 }, { ...valid, stage: 'unknown' },
+      ...[0, -1, 256, 1.5, '1', null].map((exitCode) => ({ ...valid, exitCode })),
+      { ...valid, extra: true }, { ...valid, crashAttestation: null },
+    ]) {
+      fs.writeFileSync(stagePath, JSON.stringify(hostile));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /iOS Maestro failure stage/);
+    }
+    fs.writeFileSync(stagePath, JSON.stringify(valid));
+    fs.writeFileSync(path.join(state.root, 'android-failure-logcat.redacted.log'), 'Unavailable\n');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /Android crash/);
+    fs.rmSync(path.join(state.root, 'android-failure-logcat.redacted.log'));
+    fs.writeFileSync(stagePath, `${JSON.stringify(valid)}${' '.repeat(1024)}`);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /iOS Maestro failure stage/);
+    fs.writeFileSync(stagePath, JSON.stringify(valid));
+    fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify(nativeDatabase()));
+    for (const nativeStatus of ['PASS', 'FAILED']) {
+      metadata.status = nativeStatus === 'PASS' ? 'FAILED' : 'PASS';
+      metadata.native.status = nativeStatus;
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /iOS Maestro failure stage/);
+    }
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
 test('PASS receipts reject orphaned Android crash attestation artifacts', () => {
   const state = fixture();
   try {

@@ -207,8 +207,6 @@ source "$maestro_environment"
 password="$(<"$NERYTH_MOBILE_E2E_RUN_ROOT/secrets/audit_password")"
 export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
-# Only the post-sign-in meter checkpoint may write this fixed diagnostic image.
-export MAESTRO_E2E_CAPTURE_ROOT="$native_dir"
 [[ "$(maestro --version)" == '2.8.0' ]] || mobile_e2e_die 'Maestro version is not the probed 2.8.0'
 
 run_maestro() {
@@ -216,6 +214,7 @@ run_maestro() {
   if run_ios_logged_step "Maestro $stage" 900 "$native_dir/maestro-$stage.raw.log" \
     maestro test --udid "$simulator_udid" --no-ansi --format JUNIT \
     --output "$native_dir/maestro-$stage.xml" \
+    --test-output-dir "$native_dir/maestro-debug/$stage" \
     --debug-output "$native_dir/maestro-debug/$stage" --flatten-debug-output \
     "$repository_root/mobile/e2e/maestro/$flow"; then
     :

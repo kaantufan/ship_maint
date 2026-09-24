@@ -56,11 +56,59 @@ test('meter checkpoint is run-owned, post-input, and preserves the exact value a
   const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
   const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
   const parent = read('scripts/mobile-e2e/run-local.sh');
-  assert.ok(runner.includes('export MAESTRO_E2E_CAPTURE_ROOT="$native_dir"'));
+  assert.ok(runner.includes('--test-output-dir "$native_dir/maestro-debug/$stage"'));
   const input = flow.indexOf('- inputText: ${MAESTRO_E2E_METER_READING}');
-  const capture = flow.indexOf('takeScreenshot: "${MAESTRO_E2E_CAPTURE_ROOT}/ios-meter-checkpoint"');
+  const capture = flow.indexOf('takeScreenshot: ios-meter-checkpoint');
   const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"');
   assert.ok(input > 0 && capture > input && assertion > capture);
   assert.match(parent, /-f "\$meter_screenshot" && ! -L "\$meter_screenshot"/);
   assert.ok(parent.includes('"$(stat -f \'%z\' "$meter_screenshot")" -le 8388608'));
 });
+
+test('iOS meter screenshots use a relative filename under the explicit stage output directory', () => {
+  const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
+  const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
+  const parent = read('scripts/mobile-e2e/run-local.sh');
+  assert.ok(flow.includes('takeScreenshot: ios-meter-checkpoint\n'));
+  assert.doesNotMatch(flow, /takeScreenshot:.*\$\{|takeScreenshot:.*\//);
+  assert.ok(runner.includes('--test-output-dir "$native_dir/maestro-debug/$stage"'));
+  assert.ok(parent.includes('local meter_screenshot="$native_dir/maestro-debug/offline/takeScreenshot/ios-meter-checkpoint.png"'));
+});
+
+for (const stageName of ['offline', 'relaunch']) {
+  test(`iOS ${stageName} invocation binds its screenshot output to the private stage directory`, (t) => {
+    const source = read('scripts/mobile-e2e/run-ios-simulator.sh');
+    const start = source.indexOf('run_maestro() {');
+    const end = source.indexOf('\n\nrun_maestro offline', start);
+    assert.ok(start >= 0 && end > start);
+    const temp = fs.mkdtempSync('/private/tmp/neryth-ios-screenshot-argv-');
+    t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+    const native = path.join(temp, 'native with spaces');
+    fs.mkdirSync(native, { mode: 0o700 });
+    const script = path.join(temp, 'harness.sh');
+    fs.writeFileSync(script, `#!/bin/bash
+set -euo pipefail
+native_dir="$1/native with spaces"
+repository_root="$2"
+script_dir="$2/scripts/mobile-e2e"
+simulator_udid='AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE'
+ios_sign_in_verified=0
+export MAESTRO_ARGS_FILE="$1/arguments.json"
+run_ios_logged_step() { shift 3; "$@"; }
+maestro() {
+  node -e 'require("node:fs").writeFileSync(process.env.MAESTRO_ARGS_FILE, JSON.stringify(process.argv.slice(1)))' "$@"
+  return 23
+}
+${source.slice(start, end)}
+run_maestro "$3" example.yaml 'Example flow'
+`, { mode: 0o700 });
+    const result = spawnSync('/bin/bash', [script, temp, root, stageName], { encoding: 'utf8' });
+    assert.equal(result.status, 23, `${result.stderr}${result.stdout}`);
+    const args = JSON.parse(fs.readFileSync(path.join(temp, 'arguments.json'), 'utf8'));
+    assert.equal(args.filter((arg) => arg === '--test-output-dir').length, 1);
+    assert.equal(args[args.indexOf('--test-output-dir') + 1], path.join(native, 'maestro-debug', stageName));
+    assert.equal(args[args.indexOf('--output') + 1], path.join(native, `maestro-${stageName}.xml`));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(native, 'maestro-ios-failure-stage.json'), 'utf8')),
+      { schemaVersion: 1, stage: stageName, exitCode: 23 });
+  });
+}
