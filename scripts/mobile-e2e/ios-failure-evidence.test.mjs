@@ -72,8 +72,54 @@ test('iOS meter screenshots use a relative filename under the explicit stage out
   assert.ok(flow.includes('takeScreenshot: ios-meter-checkpoint\n'));
   assert.doesNotMatch(flow, /takeScreenshot:.*\$\{|takeScreenshot:.*\//);
   assert.ok(runner.includes('--test-output-dir "$native_dir/maestro-debug/$stage"'));
-  assert.ok(parent.includes('local meter_screenshot="$native_dir/maestro-debug/offline/takeScreenshot/ios-meter-checkpoint.png"'));
+  assert.ok(parent.includes('local meter_screenshot="$native_dir/maestro-debug/offline/P0 offline submit/takeScreenshot/ios-meter-checkpoint.png"'));
 });
+
+for (const kind of ['present', 'symlink', 'oversized', 'wrong-flow']) {
+  test(`iOS checkpoint retention is fixed-path and bounded for ${kind}`, (t) => {
+    const source = read('scripts/mobile-e2e/run-local.sh');
+    const start = source.indexOf('      local meter_screenshot=');
+    const end = source.indexOf('\n    elif [[ "$native_platform"', start);
+    assert.ok(start >= 0 && end > start);
+    const temp = fs.mkdtempSync('/private/tmp/neryth-ios-meter-retention-');
+    t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+    const capture = path.join(temp, 'native/maestro-debug/offline/P0 offline submit/takeScreenshot/ios-meter-checkpoint.png');
+    const artifacts = path.join(temp, 'artifacts');
+    fs.mkdirSync(path.dirname(capture), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(artifacts, { mode: 0o700 });
+    if (kind === 'symlink') {
+      const target = path.join(temp, 'unrelated.png');
+      fs.writeFileSync(target, 'unrelated');
+      fs.symlinkSync(target, capture);
+    } else if (kind === 'oversized') {
+      fs.writeFileSync(capture, '');
+      fs.truncateSync(capture, 8388609);
+    } else if (kind === 'wrong-flow') {
+      fs.writeFileSync(path.join(temp, 'native/ios-meter-checkpoint.png'), 'wrong flow');
+    } else fs.writeFileSync(capture, 'synthetic image');
+    const script = path.join(temp, 'harness.sh');
+    fs.writeFileSync(script, `#!/bin/bash
+set -euo pipefail
+native_dir="$1/native"
+artifact_dir="$1/artifacts"
+artifact_status=0
+retain_checkpoint() {
+${source.slice(start, end)}
+}
+retain_checkpoint
+exit "$artifact_status"
+`, { mode: 0o700 });
+    const result = spawnSync('/bin/bash', [script, temp], { encoding: 'utf8' });
+    assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
+    const retained = path.join(artifacts, 'ios-meter-checkpoint.png');
+    assert.equal(fs.existsSync(retained), kind === 'present');
+    if (kind === 'present') {
+      assert.equal(fs.readFileSync(retained, 'utf8'), 'synthetic image');
+      assert.equal(fs.statSync(retained).mode & 0o777, 0o600);
+    }
+    if (kind === 'symlink') assert.equal(fs.readFileSync(path.join(temp, 'unrelated.png'), 'utf8'), 'unrelated');
+  });
+}
 
 for (const stageName of ['offline', 'relaunch']) {
   test(`iOS ${stageName} invocation binds its screenshot output to the private stage directory`, (t) => {
