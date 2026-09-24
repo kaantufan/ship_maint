@@ -55,3 +55,7 @@ Both actual-schema persistence probes passed and both failed receipts were indep
 
 - Android phone run `c820be7c056a707f02327110a6618d37`: full canonical **PASS**, including device-delivery, all10 UI stages, DB/hash/audit, push6/6, receipt and cleanup. The only behavioral change was a bounded exact-selector scroll to the existing recovery footer; production/session code was unchanged.
 - iOS phone run `7f9705b654edd4d5dec1e675143171a2`: Maestro/AutoFill setup **VERIFIED**, followed by a later offline-flow screenshot-path failure and failure-receipt platform-classification rejection. No valid final receipt, full iOS acceptance or permanent resolution of the intermittent version check is claimed. Cleanup metadata is all-zero and retained separately from receipt validity.
+
+## iOS screenshot and failure-receipt correction — 2026-09-25
+
+[Correction results](ios-evidence-fix-results.md) record three additional immutable attempts. Final source `834af18d455d12e9e08da65fece8740e0744e012`, run `9c732b750cf97524baffc4765aaaeb6e`, now retains the meter checkpoint and produces an independently validated **FAILED** iOS receipt without the Android platform-classification error. Offline and relaunch passed; reconnect failed at `receipt-applied-work`. Cleanup completed with all13 codes zero. The captured baseline contains only one APPLIED `WORK_ORDER_START`; root cause of the remaining reconnect failure is unproven. Screenshot protection remains enabled, so the retained image is not layout/meter-value proof. Overall iOS and release acceptance remain NO-GO.
