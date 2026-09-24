@@ -111,7 +111,7 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'ios-autofill-setup.redacted.log', 'ios-autofill-setup.json',
   'ios-autofill-before.json', 'ios-autofill-after.json',
   'ios-autofill-after-reopen.json', 'ios-autofill-after-reopen.png',
-  'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
+  'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png', 'ios-meter-checkpoint.png',
   'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
   'android-build-template-provenance.json', 'android-sdk-inventory.json',
   'android-debug-manifest.xml', 'android-native-libs-sha256.json',
@@ -909,7 +909,9 @@ function artifactHashes(directory, receiptName) {
           ? 192 * 1024 * 1024
           : entry.name === 'index.android.bundle'
             ? 32 * 1024 * 1024
-        : 16 * 1024 * 1024;
+            : entry.name === 'ios-meter-checkpoint.png'
+              ? 8 * 1024 * 1024
+              : 16 * 1024 * 1024;
     if (stat.size === 0 || stat.size > maximumBytes) throw new Error('Receipt artifact exceeds bounded size');
     if (releasePackage) releasePackageBytes += stat.size;
     if (entry.name === 'neryth-debug.apk') debugPackageBytes += stat.size;
@@ -1634,6 +1636,10 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
 }
 
 function validateBoundArtifacts(receipt, artifactDirectory) {
+  if (fs.existsSync(path.join(artifactDirectory, 'ios-meter-checkpoint.png'))
+      && (receipt.native?.requested !== true || receipt.native?.platform !== 'IOS_SIMULATOR')) {
+    throw new Error('iOS meter checkpoint is forbidden outside the iOS native lane');
+  }
   const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json'];
   if (receipt.status === 'PASS') required.push('verification.json', 'postgres-race.json');
   for (const name of required) {

@@ -1048,6 +1048,7 @@ test('FAILED iOS receipt retains its bounded Maestro stage without Android crash
     const stagePath = path.join(state.root, 'maestro-failure-stage.json');
     const valid = { schemaVersion: 1, stage: 'offline', exitCode: 1 };
     fs.writeFileSync(stagePath, JSON.stringify(valid));
+    fs.writeFileSync(path.join(state.root, 'ios-meter-checkpoint.png'), 'png\n');
     const created = createReceipt(state.metadata, state.root, state.receipt);
     assert.equal(created.status, 'FAILED');
     assert.equal(created.crashAttestation, null);
@@ -1076,6 +1077,23 @@ test('FAILED iOS receipt retains its bounded Maestro stage without Android crash
       fs.writeFileSync(state.metadata, JSON.stringify(metadata));
       assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /iOS Maestro failure stage/);
     }
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('iOS meter checkpoint artifacts are lane-bound, size-bounded and never symlinks', () => {
+  const state = fixture();
+  try {
+    const image = path.join(state.root, 'ios-meter-checkpoint.png');
+    fs.writeFileSync(image, 'png\n');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /iOS meter checkpoint/);
+    addNativeEvidence(state);
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).status, 'PASS');
+    fs.truncateSync(image, 8388609);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
+    fs.rmSync(image);
+    fs.symlinkSync(path.join(state.root, 'missing-image.png'), image);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /unsafe/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
