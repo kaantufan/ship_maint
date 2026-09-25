@@ -11,7 +11,12 @@ const MAX_DEPTH = 64;
 const IDS = new Set(['production-sign-in', 'sign-in-workspace', 'secure-unlock-gate',
   'secure-unlock-action', 'secure-unlock-evidence-retry', 'secure-unlock-password-fallback',
   'facility-selection-confirm', 'account-access-panel', 'read-only-access-banner',
-  'tab-label-more', 'privacy-exit-action', 'meter-input', 'dismiss-keyboard']);
+  'tab-label-more', 'privacy-exit-action', 'meter-input', 'dismiss-keyboard',
+  'screen-protection-retry', 'screen-protection-content', 'screen-protection-shield']);
+const PUBLIC_LABEL_STATES = new Map([
+  ['Load embedded bundle', 'public-label:embedded-bundle'],
+  ['Log in to view updates', 'public-label:expo-updates-sign-in'],
+]);
 const SETTINGS_IDS = new Set(['settings-locale-en', 'settings-locale-tr', 'settings-locale-ar',
   'settings-theme-light', 'settings-theme-dark']);
 const CHECKED_TEXT = 'radio button, checked';
@@ -51,6 +56,10 @@ export function projectHierarchy(bytes) {
         || Array.isArray(node) || !Array.isArray(node.children)) throw new Error('invalid');
     const attributes = node.attributes;
     if (attributes !== undefined && (!attributes || typeof attributes !== 'object' || Array.isArray(attributes))) throw new Error('invalid');
+    for (const field of VALUE_FIELDS) {
+      const state = PUBLIC_LABEL_STATES.get(attributes?.[field]);
+      if (state) states.add(state);
+    }
     const id = attributes?.['resource-id'];
     if (id !== undefined) {
       if (typeof id !== 'string') throw new Error('invalid');

@@ -159,6 +159,33 @@ run_ios_logged_step 'Simulator signing verification' 45 "$native_dir/simulator-s
 xcrun simctl install "$simulator_udid" "$app_path"
 phase_failpoint after-app-install
 
+# Diagnose cold embedded startup before any fixture credentials reach the UI.
+# Both attempts at each size are mandatory; this is not retry-until-success.
+for startup_font in large accessibility-extra-extra-extra-large; do
+  xcrun simctl ui "$simulator_udid" content_size "$startup_font"
+  [[ "$(xcrun simctl ui "$simulator_udid" content_size)" == "$startup_font" ]] \
+    || mobile_e2e_die 'owned simulator content size did not match the startup probe'
+  if run_ios_logged_step 'public embedded startup probe' 300 "$native_dir/ios-startup-$startup_font.log" \
+    maestro --device "$simulator_udid" test --no-ansi --format JUNIT \
+      --output "$native_dir/ios-startup-$startup_font.xml" \
+      --test-output-dir "$native_dir/ios-startup-probe-$startup_font" \
+      "$repository_root/mobile/e2e/maestro/00-ios-startup-probe.yaml"; then
+    node "$script_dir/evidence-receipt.mjs" maestro-junit \
+      --input "$native_dir/ios-startup-$startup_font.xml" \
+      --output "$native_dir/ios-startup-$startup_font-summary.json" \
+      --expected-flow 'P0 public iOS embedded startup probe'
+    printf 'public startup probe font=%s status=PASS launches=2\n' "$startup_font" >>"$native_dir/ios-startup-probe.log"
+  else
+    printf 'public startup probe font=%s status=FAILED\n' "$startup_font" >>"$native_dir/ios-startup-probe.log"
+    node "$script_dir/ios-ui-state.mjs" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+      >>"$native_dir/ios-startup-probe.log" 2>/dev/null || true
+    mobile_e2e_die 'public embedded startup probe failed before credential input'
+  fi
+done
+xcrun simctl ui "$simulator_udid" content_size large
+[[ "$(xcrun simctl ui "$simulator_udid" content_size)" == large ]] \
+  || mobile_e2e_die 'owned simulator baseline content size did not restore'
+
 maestro_environment="$native_dir/maestro-environment"
 node - "$NERYTH_MOBILE_E2E_MANIFEST" "$maestro_environment" <<'NODE'
 const crypto = require('node:crypto');

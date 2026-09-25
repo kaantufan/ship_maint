@@ -109,6 +109,8 @@ const RECEIPT_ARTIFACT_NAMES = new Set([
   'xcode-build-settings.redacted.log', 'xcode-package-resolution.redacted.log', 'xcodebuild-tail.redacted.log',
   'simulator-signing.redacted.log',
   'ios-autofill-setup.redacted.log', 'ios-autofill-setup.json',
+  'ios-startup-probe.redacted.log',
+  'ios-startup-large.redacted.log', 'ios-startup-accessibility.redacted.log',
   'ios-autofill-before.json', 'ios-autofill-after.json',
   'ios-autofill-after-reopen.json', 'ios-autofill-after-reopen.png',
   'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png', 'ios-meter-checkpoint.png',

@@ -296,6 +296,9 @@ cleanup() {
         "$native_dir/xcodebuild-tail.log:xcodebuild-tail.redacted.log" \
         "$native_dir/simulator-signing.log:simulator-signing.redacted.log" \
         "$native_dir/autofill-setup.log:ios-autofill-setup.redacted.log" \
+        "$native_dir/ios-startup-probe.log:ios-startup-probe.redacted.log" \
+        "$native_dir/ios-startup-large.log:ios-startup-large.redacted.log" \
+        "$native_dir/ios-startup-accessibility-extra-extra-extra-large.log:ios-startup-accessibility.redacted.log" \
         "$native_dir/autofill-setup/result.json:ios-autofill-setup.json" \
         "$native_dir/autofill-setup/before.json:ios-autofill-before.json" \
         "$native_dir/autofill-setup/after.json:ios-autofill-after.json" \

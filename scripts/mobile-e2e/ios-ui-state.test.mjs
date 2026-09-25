@@ -9,6 +9,17 @@ test('projects only known resource IDs and never UI payload', () => {
     ['account-access-panel', 'tab-label-more']);
 });
 
+test('startup projection records only exact public launcher labels and protection state IDs', () => {
+  const input = tree('screen-protection-retry', [
+    { attributes: { text: 'Load embedded bundle', value: 'PRIVATE_SENTINEL' }, children: [] },
+    { attributes: { accessibilityText: 'Log in to view updates' }, children: [] },
+    { attributes: { text: 'PRIVATE_SENTINEL Load embedded bundle' }, children: [] },
+  ]);
+  const output = projectHierarchy(Buffer.from(JSON.stringify(input)));
+  assert.deepEqual(output, ['public-label:embedded-bundle', 'public-label:expo-updates-sign-in', 'screen-protection-retry']);
+  assert.doesNotMatch(JSON.stringify(output), /PRIVATE_SENTINEL|secret text|secret value/);
+});
+
 test('adds finite value-safe meter diagnostics and treats duplicate targets as ambiguous', () => {
   const sentinel = 'DO_NOT_SERIALIZE_malicious-secret';
   const input = tree('meter-input'); input.attributes.value = '101';
