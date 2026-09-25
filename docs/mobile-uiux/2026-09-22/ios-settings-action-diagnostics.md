@@ -19,3 +19,9 @@ On native failure, the collector independently verifies private run-root identit
 - Native evidence remains pending. MOUNT without subsequent action events is a diagnostic lead, not absolute proof that no callback ran, because optional diagnostic I/O can fail. A recorded PRESS/START/FAILED or APPLIED sequence distinguishes additional paths without disclosing data.
 
 No Maestro acceptance checks, source fixture values, session/tenant/lease/hash/privacy guards, or production settings storage semantics were relaxed.
+
+## Native delivery result and next targeting experiment
+
+Source `3d6f4ef3`, run `4f0a239ee935cd9120a45820deca79f7`, passed all four startup transitions and the first nine scenarios, including the fixed meter. English still remained unchecked. The scoped collector captured exactly `[MOUNT]`, with no locale PRESS/START/FAILED event. This supports missed action delivery rather than a recorded persistence failure; optional I/O remains a stated limitation.
+
+Primary inspected installed Maestro2.8.0 `Orchestra.tapOnElement` bytecode using the JDK17 `javap` binary. A selector with `point` calls the coordinate-only `Maestro.tap(IIZZ...)` overload; without `point` it passes the matched `UiElement`, hierarchy, and app context to `tap-HgV9Ck0`. The next experiment removes only the five settings point overrides, restoring the element-aware path while retaining enabled targets, full visibility, animation bounds, re-centering and every selected-state assertion. It adds no retries or alternative auth/navigation path. The embedded-launcher point override remains separately scoped to its already-successful public probe.

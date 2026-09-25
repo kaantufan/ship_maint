@@ -98,7 +98,6 @@ name: P1 accessibility RTL and responsive layout
 - tapOn:
     id: settings-locale-en
     enabled: true
-    point: "50%,20%"
 - runFlow:
     when:
       platform: Android
@@ -139,7 +138,6 @@ name: P1 accessibility RTL and responsive layout
 - tapOn:
     id: settings-theme-light
     enabled: true
-    point: "50%,20%"
 - runFlow:
     when:
       platform: Android
@@ -182,7 +180,6 @@ name: P1 accessibility RTL and responsive layout
 - tapOn:
     id: settings-locale-tr
     enabled: true
-    point: "50%,20%"
 - runFlow:
     when:
       platform: Android
@@ -223,7 +220,6 @@ name: P1 accessibility RTL and responsive layout
 - tapOn:
     id: settings-theme-dark
     enabled: true
-    point: "50%,20%"
 - runFlow:
     when:
       platform: Android
@@ -266,7 +262,6 @@ name: P1 accessibility RTL and responsive layout
 - tapOn:
     id: settings-locale-ar
     enabled: true
-    point: "50%,20%"
 - runFlow:
     when:
       platform: Android

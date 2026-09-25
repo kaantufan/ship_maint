@@ -471,7 +471,7 @@ test('settings smoke targets every radio at large text rather than assuming a wh
   assert.doesNotMatch(flow, /element:\n {6}id: account-settings-card/);
   for (const [id, direction] of [['settings-locale-en','DOWN'], ['settings-theme-light','DOWN'],
     ['settings-locale-tr','UP'], ['settings-theme-dark','DOWN'], ['settings-locale-ar','UP']]) {
-    const scroll = `- scrollUntilVisible:\n    element:\n      id: ${id}\n    direction: ${direction}\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- waitForAnimationToEnd:\n    timeout: 2000\n- tapOn:\n    id: ${id}\n    enabled: true\n    point: "50%,20%"\n`;
+    const scroll = `- scrollUntilVisible:\n    element:\n      id: ${id}\n    direction: ${direction}\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- waitForAnimationToEnd:\n    timeout: 2000\n- tapOn:\n    id: ${id}\n    enabled: true\n`;
     assert.ok(flow.includes(scroll), `${id} must be fully visible before tapping`);
   }
   assert.ok(flow.endsWith('- scrollUntilVisible:\n    element:\n      id: settings-theme-dark\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- assertVisible:\n    id: settings-theme-dark\n'));
@@ -505,7 +505,7 @@ test('settings smoke waits for each committed native radio choice rather than vi
   const choices = ['settings-locale-en', 'settings-theme-light', 'settings-locale-tr', 'settings-theme-dark', 'settings-locale-ar'];
   let previous = -1;
   for (const id of choices) {
-    const tap = `- tapOn:\n    id: ${id}\n    enabled: true\n    point: "50%,20%"\n`;
+    const tap = `- tapOn:\n    id: ${id}\n    enabled: true\n`;
     const index = flow.indexOf(tap);
     assert.ok(index > previous);
     let expected = tap;
