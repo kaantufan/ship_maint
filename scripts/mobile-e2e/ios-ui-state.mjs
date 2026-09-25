@@ -12,7 +12,16 @@ const IDS = new Set(['production-sign-in', 'sign-in-workspace', 'secure-unlock-g
   'secure-unlock-action', 'secure-unlock-evidence-retry', 'secure-unlock-password-fallback',
   'facility-selection-confirm', 'account-access-panel', 'read-only-access-banner',
   'tab-label-more', 'privacy-exit-action', 'meter-input', 'dismiss-keyboard']);
+const SETTINGS_IDS = new Set(['settings-locale-en', 'settings-locale-tr', 'settings-locale-ar',
+  'settings-theme-light', 'settings-theme-dark']);
+const CHECKED_TEXT = 'radio button, checked';
+const VALUE_FIELDS = ['text', 'value', 'accessibilityText'];
 const empty = () => ({ schemaVersion: 1, event: 'ios_ui_state', status: 'UNAVAILABLE', states: [] });
+
+function textState(value, expected) {
+  return value === undefined ? 'ABSENT' : typeof value !== 'string' ? 'INVALID'
+    : value.length === 0 ? 'EMPTY' : value === expected ? (expected === '101' ? 'EXACT_PUBLIC_FIXTURE' : 'CHECKED') : 'OTHER';
+}
 
 function privatePath(file, directory, io = fs) {
   const stat = io.lstatSync(file);
@@ -28,6 +37,7 @@ export function projectHierarchy(bytes) {
   try { root = JSON.parse(bytes.toString('utf8')); } catch { throw new Error('invalid'); }
   const pending = [{ node: root, depth: 0 }];
   const states = new Set(); let count = 0;
+  const targets = new Map();
   while (pending.length) {
     const { node, depth } = pending.pop();
     if (++count > MAX_NODES || depth > MAX_DEPTH || !node || typeof node !== 'object'
@@ -38,8 +48,38 @@ export function projectHierarchy(bytes) {
     if (id !== undefined) {
       if (typeof id !== 'string') throw new Error('invalid');
       if (IDS.has(id)) states.add(id);
+      if (id === 'meter-input' || SETTINGS_IDS.has(id)) {
+        const entries = targets.get(id) ?? [];
+        entries.push(node);
+        targets.set(id, entries);
+      }
     }
     for (const child of node.children) pending.push({ node: child, depth: depth + 1 });
+  }
+  for (const [id, entries] of targets) {
+    if (entries.length !== 1) {
+      states.add(`${id}:AMBIGUOUS`);
+      continue;
+    }
+    const node = entries[0];
+    const attributes = node.attributes;
+    if (id === 'meter-input') {
+      for (const field of VALUE_FIELDS) states.add(`${id}:${field.toUpperCase()}_${textState(
+        Object.hasOwn(attributes, field) ? attributes[field] : undefined, '101')}`);
+    } else {
+      for (const field of VALUE_FIELDS) states.add(`${id}:${field.toUpperCase()}_${textState(
+        Object.hasOwn(attributes, field) ? attributes[field] : undefined, CHECKED_TEXT)}`);
+      for (const field of ['enabled', 'checked']) {
+        const attr = Object.hasOwn(attributes, field) ? attributes[field] : undefined;
+        const value = Object.hasOwn(node, field) ? node[field] : undefined;
+        const attrState = attr === undefined ? 'ABSENT' : attr === 'true' ? 'TRUE'
+          : attr === 'false' ? 'FALSE' : 'INVALID';
+        const nodeState = value === undefined ? 'ABSENT' : value === true ? 'TRUE'
+          : value === false ? 'FALSE' : 'INVALID';
+        states.add(`${id}:ATTR_${field.toUpperCase()}_${attrState}`);
+        states.add(`${id}:NODE_${field.toUpperCase()}_${nodeState}`);
+      }
+    }
   }
   return [...states].sort();
 }

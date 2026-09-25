@@ -1,0 +1,5 @@
+# iOS UI-state failure diagnostics
+
+The offline Maestro flow fixes `MAESTRO_E2E_METER_READING` to public synthetic value `101` (`scripts/mobile-e2e/run-ios-simulator.sh`); its exact-input assertion remains unchanged in `mobile/e2e/maestro/01-offline-submit.yaml`. The settings flow's five locale/theme IDs and checked accessibility assertion remain unchanged in `mobile/e2e/maestro/09-a11y-rtl-tablet.yaml`.
+
+`projectHierarchy` appends only fixed diagnostic enums to the existing `states` array. Each meter text/value/accessibilityText field independently reports ABSENT, EMPTY, EXACT_PUBLIC_FIXTURE, OTHER, or INVALID. Each settings text/value/accessibilityText field independently reports ABSENT, EMPTY, CHECKED, OTHER, or INVALID. Settings enabled/checked attribute strings (`true`/`false`) and node booleans are reported independently as TRUE/FALSE, ABSENT, or INVALID. Duplicate target IDs yield AMBIGUOUS only, with no field diagnostics. Raw text, values, arbitrary attributes, and unknown IDs never enter output. This is diagnostic only; it does not change acceptance criteria or native flows.
