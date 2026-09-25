@@ -16,9 +16,10 @@ The screenshot supports loss of target visibility at failure; it does not prove 
 
 Files: `mobile/e2e/maestro/09-a11y-rtl-tablet.yaml`, `scripts/mobile-e2e/wave3-runner-contract.test.mjs`.
 
-- [ ] Change the readback contract test to require an iOS-only `scrollUntilVisible` before each unchanged `extendedWaitUntil`: exact target ID, `enabled: true`, DOWN, timeout 30000, visibility 100%, center true. Confirm the test fails against the previous flow.
-- [ ] Add that same bounded navigation to the five iOS radio readbacks; no additional taps, retries, optional assertions, session resets, or checked-state changes.
-- [ ] Run `node --test scripts/mobile-e2e/wave3-runner-contract.test.mjs` and `node --test --test-reporter=dot scripts/mobile-e2e/*.test.mjs`, inspect diff, and commit the isolated candidate.
-- [ ] Rerun the canonical iOS phone command. Only ten successful UI flows plus authoritative verification and independent `validate-receipt --require-pass` establish acceptance.
+- [x] Change the readback contract test to require an iOS-only `scrollUntilVisible` before each unchanged `extendedWaitUntil`: exact target ID, `enabled: true`, DOWN, timeout 30000, visibility 100%, center true. Previous flow failed the selected/enabled ordering assertion (19 passed, 1 failed).
+- [x] Add that same bounded navigation to the five iOS radio readbacks; no additional taps, retries, optional assertions, session resets, or checked-state changes.
+- [x] Run `node --test scripts/mobile-e2e/wave3-runner-contract.test.mjs` (20 passed) and `node --test --test-reporter=dot scripts/mobile-e2e/*.test.mjs` (376 passing dots, exit 0), inspect diff, and commit candidate `1d67093df36530d8e30c55a9cda554cf5bc0c542`.
+- [x] Rerun the canonical iOS phone command: run `bc2ad814f37bf3d1004c52bf10134eb1` passed AutoFill setup but failed the first flow's unchanged exact101 meter assertion. Settings change was not exercised. Independent FAILED-receipt validation exited 0; all 13 cleanup codes were zero.
+- [ ] Establish native acceptance. Only ten successful UI flows plus authoritative verification and independent `validate-receipt --require-pass` establish acceptance.
 
 History recovery and secret review remain separate publishing gates. No push until all required gates are complete.

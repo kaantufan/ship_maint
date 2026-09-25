@@ -2,6 +2,44 @@
 
 Date: 2026-09-25
 
+## Latest continuation checkpoint
+
+**PARTIAL / native acceptance NO-GO / publication BLOCKED.** The sections below this checkpoint retain historical evidence and are not current verdicts for newer commits.
+
+Latest native-tested source: `1d67093df36530d8e30c55a9cda554cf5bc0c542`. Subsequent documentation-only commits are not native-tested source.
+
+Changes in this continuation:
+
+- `749649d8`: disable optional Maestro analytics in the disposable iOS runner and AutoFill helper's allowlisted child environment. No persistent tooling configuration or timeouts changed. The installed 2.8.0 method confirms the supported environment switch. Real bounded CLI ABBA timings were 4566/2227/2178/3395 ms (analytics disabled in the middle two); all returned exact 2.8.0. This small sample does not prove the earlier 180-second timeout's cause.
+- `1d67093d`: after iOS settings choices, re-center the exact enabled control before retaining the existing checked-text assertion. Android flow and production application code are unchanged. This remains native-unproven: its run failed before reaching settings.
+- Focused tests went red before each change, then passed: AutoFill 25/25, Wave3 contract 20/20. `node --test --test-reporter=dot scripts/mobile-e2e/*.test.mjs` on pinned Node22.13.0 produced 376 passing dots and exit0 on each candidate. Shell syntax and `git diff --check` exited0. These are harness/source checks, not full application or native acceptance.
+
+Canonical command, with pinned Node22.13.0 on PATH:
+
+```sh
+npm_config_offline=true JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home \
+  scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone
+```
+
+| Source | Run | Actual result |
+|---|---|---|
+| `749649d826bfa50f2e2bf760de3a045933d51b28` | `50eed7346ef97de204acce3db4d9dba4` | AutoFill setup and first9 UI flows passed. Accessibility reached settings, proving the earlier Devices-to-More return progressed. Failed English selected-state assertion; screenshot shows content above the settings controls. This does not prove the native checked-text representation. |
+| `1d67093df36530d8e30c55a9cda554cf5bc0c542` | `bc2ad814f37bf3d1004c52bf10134eb1` | AutoFill setup passed; first offline flow failed exact101 meter readback. Settings candidate was not exercised. Privacy-black checkpoint image cannot establish the actual field value. |
+
+Both FAILED receipts independently validated with `node scripts/mobile-e2e/evidence-receipt.mjs validate-receipt --receipt <report>/receipt.json --artifact-dir <report> --expected-commit <source>` (exit0, no `--require-pass`); both recorded all13 cleanup status codes zero and `cleanupPhase: complete`. Authoritative final acceptance/push-race gates were not reached. No failure was converted into a PASS.
+
+### Corrected history and publication status
+
+The boundary's real parent was subsequently found in the original checkout's loose object store. Under explicit owner approval, only objects required by raw HEAD-ancestry traversal are being requested from iCloud; original working files/refs are untouched. Object type, decompression bounds, lengths and original SHA1 are checked. This supersedes the older missing-source diagnosis below.
+
+The latest bounded read-only closure probe found **1091 verified materialized source objects**,189 reachable commits so far, and17 currently missing DATALESS objects. Further objects may be revealed after hydration. This is incomplete ancestry, not seventeen guaranteed remaining objects. No recovery-copy mode, shallow-boundary removal, synthetic history or force push was performed; the integration repository is still shallow.
+
+Inherited secret review is also incomplete. The 68 redacted findings are not 68 confirmed secrets; the value-safe classifier now leaves five unclassified candidates, while its other categories remain audit leads rather than publication clearance. No blanket allowlist was introduced. Recovered full outbound history must be scanned/reviewed before push.
+
+Next actions: obtain bounded, value-safe evidence for intermittent exact101 readback; exercise the settings readback candidate without weakening checked-state validation; finish authorized object hydration/closure and secret review. No remote branch write, production deployment, store action or physical-device claim was made.
+
+## Historical checkpoint (preserved)
+
 ## Result
 
 **PARTIAL / native acceptance NO-GO / push BLOCKED.** Local changes are committed and source-tested. Full iOS acceptance is not established. No push, main merge, force push, history rewrite, production deployment, store operation or physical-device action was performed.

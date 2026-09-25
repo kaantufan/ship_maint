@@ -22,8 +22,8 @@ Files: `scripts/mobile-e2e/ios-autofill-setup.mjs`, `ios-autofill-setup.test.mjs
 - [x] Run `node --test scripts/mobile-e2e/ios-autofill-setup.test.mjs`; new test failed with `undefined !== '1'` (24 passed, 1 failed).
 - [x] Add `MAESTRO_CLI_NO_ANALYTICS: '1'` to the explicit helper environment and `export MAESTRO_CLI_NO_ANALYTICS=1` to the runner before setup.
 - [x] Rerun focused tests (25/25), `bash -n scripts/mobile-e2e/run-ios-simulator.sh` (exit 0), and `node --test --test-reporter=dot scripts/mobile-e2e/*.test.mjs` (376 passing dots, exit 0). `git diff --check` also exited 0.
-- [ ] Inspect intended diff and commit the candidate under the existing authorization. Do not push.
-- [ ] Run `npm_config_offline=true JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone` with pinned Node on PATH.
-- [ ] Independently validate the new receipt and cleanup. Record failure honestly; only `--require-pass` success counts as full native acceptance.
+- [x] Inspect intended diff and commit the candidate under the existing authorization: `749649d826bfa50f2e2bf760de3a045933d51b28`. No push.
+- [x] Run `npm_config_offline=true JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone` with pinned Node on PATH: run `50eed7346ef97de204acce3db4d9dba4`.
+- [x] Independently validate the new FAILED receipt (exit 0 without `--require-pass`) and all 13 zero cleanup codes. AutoFill setup and nine UI flows passed; the final accessibility flow failed at the English checked-state assertion. Full native acceptance remains unestablished.
 
 Full Git-history closure and outbound secret review remain separate unresolved publishing gates.
