@@ -14,12 +14,12 @@ Two retained iOS gateway logs (`834af18`/`9c732b750cf97524baffc4765aaaeb6e` and 
 
 ## Bounded implementation and acceptance
 
-- [ ] Add a real loopback TLS upgrade regression in `scripts/mobile-e2e/https-gateway.test.mjs`: invalid upgrade, inject the observed ECONNRESET on the actual server TLSSocket after the handler, then verify a subsequent HTTPS request succeeds. Preserve certificate verification and assert no rejected upgrade reaches upstream.
-- [ ] Reproduce red before implementation. Add accepted-upgrade control proving bidirectional data and paired cleanup on reset.
-- [ ] Attach an error handler to the upgraded client socket before any rejection return in `https-gateway.mjs`; destroy only the affected connection, retaining existing allowed-tunnel upstream cleanup. Never install a process-level uncaught-exception handler or relax the path allowlist.
-- [ ] Run focused gateway tests, the complete harness suite, and diff/syntax checks. Review and freeze the intended local candidate.
-- [ ] Run canonical iOS phone acceptance; verify gateway survival, upload/queue convergence, exact DB/hash/audit/receipt and cleanup. If another blocker remains, retain truthful failed evidence rather than claiming a full PASS.
-- [ ] Record exact source and run outcomes; do not modify earlier evidence.
+- [x] Add a real loopback TLS upgrade regression in `scripts/mobile-e2e/https-gateway.test.mjs`: invalid upgrade, inject the observed ECONNRESET on the actual server TLSSocket after the handler, then verify a subsequent HTTPS request succeeds. Preserve certificate verification and assert no rejected upgrade reaches upstream.
+- [x] Reproduce red before implementation. Add accepted-upgrade control proving bidirectional data and paired cleanup on reset.
+- [x] Attach an error handler to the upgraded client socket before any rejection return in `https-gateway.mjs`; destroy only the affected connection, retaining existing allowed-tunnel upstream cleanup. Never install a process-level uncaught-exception handler or relax the path allowlist.
+- [x] Run focused gateway tests, the complete harness suite, and diff/syntax checks. Review and freeze the intended local candidate.
+- [x] Run canonical iOS phone acceptance; verify gateway survival and upload/queue convergence, then inspect DB/receipt/cleanup outcomes. A subsequent account-stage blocker prevented final whole-suite hash/audit gates; retain truthful failed evidence rather than claiming a full PASS.
+- [x] Record exact source and run outcomes; do not modify earlier evidence.
 
 ## Red checkpoint
 
@@ -32,3 +32,7 @@ After the three-line gateway change (comment plus early connection-local handler
 ## Native prerequisite obstruction
 
 Two attempts on616d2f03b93be45d561189fa1ad70571d27a18be stopped before reconnect at the pre-existing exact101 input assertion (runs332f63a2b2b20f2df4b2f2594d684820 and7caa0832073a70523753e3e4ab681c8e). They cannot prove gateway recovery. Instead of repeating until green, the iOS baseline fixture now enters the same value via the existing clipboard/paste mechanism, immediately clearing the clipboard; Android input and the mandatory exact101 assertion remain unchanged. This is a narrow automation prerequisite, not a claimed production text-input fix. The new source-contract test failed before that change.
+
+## Completion
+
+Source75d285878f50a4c92e2735167a4f4d4cd2453625, run5e47a8d24c557c21e4cea95c2b42e579 passed offline/relaunch/reconnect. Baseline DB:3 COMPLETED batches,7 APPLIED operations including evidence and completion. Overall run FAILED at the subsequent account sign-in selector, with a validated failed receipt and all13 cleanup codes zero. Source gates:25 gateway/362 harness/182 mobile-contract tests passed. See [results](ios-reconnect-fix-results.md) for exact evidence and limits.
