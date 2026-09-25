@@ -441,7 +441,7 @@ test('More routes facility choices through the atomic switch receipt and fences 
   const panel = () => <QueryClientProvider client={client}><MorePanel /></QueryClientProvider>;
   const view = render(panel());
   await act(async () => {
-    fireEvent.press(view.getByText('Vessel A · Maritime'));
+    fireEvent.press(view.getByTestId(`facility-switch-option-${facilityId}`));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   await waitFor(() => expect(mockRuntime.switchFacility).toHaveBeenCalledWith(facilityId));
@@ -455,6 +455,7 @@ test('More routes facility choices through the atomic switch receipt and fences 
   };
   view.rerender(panel());
   expect(view.getByRole('radio', { name: 'Vessel A · Maritime' })).toBeDisabled();
+  expect(view.getByTestId(`facility-switch-option-${facilityId}`)).toBeDisabled();
   view.unmount();
   client.clear();
 });

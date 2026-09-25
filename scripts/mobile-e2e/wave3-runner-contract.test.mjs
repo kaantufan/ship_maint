@@ -7,6 +7,22 @@ import { fileURLToPath } from 'node:url';
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
+test('restored iOS facilities use the supported atomic switch without dropping scope assertions', () => {
+  const more = read('mobile/src/components/MorePanel.tsx');
+  assert.ok(more.includes('testID={`facility-switch-option-${facility.id}`}'));
+  assert.ok(more.includes('await runtime.switchFacility(facility.id)'));
+  for (const [file, target] of [['05-multi-work-facility.yaml', 'SECONDARY'], ['08-device-deep-link-push.yaml', 'BASELINE']]) {
+    const flow = read(`mobile/e2e/maestro/${file}`);
+    assert.ok(flow.includes(`id: facility-switch-option-\${MAESTRO_E2E_${target}_FACILITY_ID}`));
+    assert.ok(flow.includes(`id: facility-selection-option-\${MAESTRO_E2E_${target}_FACILITY_ID}`));
+    assert.ok(flow.indexOf('id: facility-switch-option-') < flow.indexOf('when:\n      visible:\n        id: facility-selection-confirm'));
+    assert.doesNotMatch(flow, /optional:/);
+  }
+  const work = read('mobile/e2e/maestro/05-multi-work-facility.yaml');
+  for (const denied of ['UNAUTHORIZED', 'OTHER_PRINCIPAL', 'DECOY', 'BASELINE']) {
+    assert.ok(work.includes(`- assertNotVisible:\n    id: assigned-work-item-\${MAESTRO_E2E_${denied}_WORK_ORDER_ID}`));
+  }
+});
 test('privacy actor exit completes supported logout before the next native launch', () => {
   const flow = read('mobile/e2e/maestro/04-account-read-only-privacy.yaml');
   assert.ok(flow.endsWith('- tapOn:\n    id: privacy-exit-action\n- extendedWaitUntil:\n    visible:\n      id: sign-in-workspace\n      enabled: true\n    timeout: 30000\n'));

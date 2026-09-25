@@ -97,14 +97,46 @@ name: P1 multi work and facility isolation
     id: secure-unlock-action
 - extendedWaitUntil:
     visible:
-      id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+      id: '^(facility-selection-confirm|tab-label-more)$'
     timeout: 60000
-- assertNotVisible:
-    id: facility-selection-option-${MAESTRO_E2E_UNAUTHORIZED_FACILITY_ID}
-- tapOn:
-    id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
-- tapOn:
-    id: facility-selection-confirm
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: tab-label-more
+    commands:
+      - tapOn:
+          id: tab-label-more
+      - scrollUntilVisible:
+          element:
+            id: facility-switch-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - assertNotVisible:
+          id: facility-switch-option-${MAESTRO_E2E_UNAUTHORIZED_FACILITY_ID}
+      - tapOn:
+          id: facility-switch-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+          enabled: true
+      - extendedWaitUntil:
+          visible:
+            id: facility-switch-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+            enabled: true
+          timeout: 60000
+      - tapOn:
+          id: tab-label-my-work
+- runFlow:
+    when:
+      visible:
+        id: facility-selection-confirm
+    commands:
+      - assertNotVisible:
+          id: facility-selection-option-${MAESTRO_E2E_UNAUTHORIZED_FACILITY_ID}
+      - tapOn:
+          id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+      - tapOn:
+          id: facility-selection-confirm
 - extendedWaitUntil:
     visible:
       id: assigned-work-item-${MAESTRO_E2E_MULTI_WORK_ORDER_1_ID}

@@ -89,6 +89,7 @@ export function MorePanel() {
           {facilities.map((facility) => (
             <Choice
               key={facility.id}
+              testID={`facility-switch-option-${facility.id}`}
               label={`${facility.name} · ${t(sectorTranslationKey(facility.manifest.sector))}`}
               selected={facility.id === snapshot.activeFacility?.id}
               disabled={facilityBusy}
@@ -167,12 +168,12 @@ export function MorePanel() {
   );
 }
 
-function Choice({ label, selected, onPress, onError, disabled = false }: {
-  label: string; selected: boolean; onPress(): void | Promise<unknown>; onError?(): void; disabled?: boolean;
+function Choice({ label, selected, onPress, onError, testID, disabled = false }: {
+  label: string; selected: boolean; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean;
 }) {
   const { palette, tokens } = useAppTheme();
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => {
+  return <Pressable testID={testID} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
   }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.choice, {
     backgroundColor: selected ? palette.action : palette.surface,

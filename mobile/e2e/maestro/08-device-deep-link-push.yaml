@@ -97,12 +97,42 @@ name: P1 device deep link and push recovery
     id: secure-unlock-action
 - extendedWaitUntil:
     visible:
-      id: facility-selection-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+      id: '^(facility-selection-confirm|tab-label-more)$'
     timeout: 60000
-- tapOn:
-    id: facility-selection-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
-- tapOn:
-    id: facility-selection-confirm
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: tab-label-more
+    commands:
+      - tapOn:
+          id: tab-label-more
+      - scrollUntilVisible:
+          element:
+            id: facility-switch-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: facility-switch-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+          enabled: true
+      - extendedWaitUntil:
+          visible:
+            id: facility-switch-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+            enabled: true
+          timeout: 60000
+      - tapOn:
+          id: tab-label-my-work
+- runFlow:
+    when:
+      visible:
+        id: facility-selection-confirm
+    commands:
+      - tapOn:
+          id: facility-selection-option-${MAESTRO_E2E_BASELINE_FACILITY_ID}
+      - tapOn:
+          id: facility-selection-confirm
 - openLink:
     link: neryth://work/${MAESTRO_E2E_BASELINE_WORK_ORDER_ID}
 - runFlow:

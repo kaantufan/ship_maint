@@ -23,3 +23,7 @@ Add a dedicated `exitPrivacyStatus()` used only by the privacy screen. A proven 
 The original production-shaped gateway regression failed with ordinary privacy logout ending SERVER_REVOKE_UNCONFIRMED. The dedicated exit now passes, including a foreign refresh publication that stays intact/owned, stale callback protection, pending-cleanup fallback matrix and synchronous listener reentry. Normal logout implementation is unchanged. Full Node22.13.0 validation:1377 kernel tests,444 component tests,182 contract tests, clean typecheck/lint, and372 harness tests passed. Independent read-only review found no confirmed blocker; native acceptance is still required.
 
 The harness's mocked Maestro success/failure cases also received startup headroom (5s rather than1s) after repeated artificial timeouts under load. The dedicated timeout witness stays1s and asserts124; the asserted production Maestro deadline remains900s. No production deadline was widened.
+
+## Native checkpoint
+
+Source4a823c75b6e86da92903e705cef50c10f0a9b935, rundb5016354e9c60aa95b20969ba3ecb40: offline/relaunch/reconnect and the entire read-only/privacy account scenario (including enabled sign-in after privacy exit) passed. The next multi-work stage failed because an authorized prior facility selection was restored instead of displaying the first-run picker. Full iOS acceptance is not claimed. The next flow correction uses the existing atomic More-panel facility switch for the restored iOS case, retains the original picker path, and preserves all common target-work and foreign-scope assertions.
