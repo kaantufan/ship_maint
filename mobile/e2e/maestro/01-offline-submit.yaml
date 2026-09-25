@@ -187,8 +187,16 @@ name: P0 offline submit
       id: meter-input
     direction: DOWN
     timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: meter-input
+      enabled: true
+    timeout: 20000
 - tapOn:
     id: meter-input
+    enabled: true
 - eraseText
 - runFlow:
     when:
@@ -196,6 +204,12 @@ name: P0 offline submit
     commands:
       - setClipboard: "${MAESTRO_E2E_METER_READING}"
       - pasteText
+      - extendedWaitUntil:
+          visible:
+            id: meter-input
+            text: "^${MAESTRO_E2E_METER_READING}$"
+            enabled: true
+          timeout: 10000
       - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
 - runFlow:
     when:

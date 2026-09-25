@@ -43,6 +43,21 @@ test('meter distinguishes exact fixture, other, empty, and absent native attribu
   }
 });
 
+test('meter diagnostics allowlist only the cleared public marker and bounded numeric OTHER', () => {
+  for (const [value, expected] of [
+    ['NERYTH_E2E_CLIPBOARD_CLEARED', 'CLIPBOARD_CLEARED'],
+    ['12.5', 'NUMERIC_OTHER'],
+    ['METER_PRIVATE_SENTINEL', 'OTHER'],
+    ['1'.repeat(100), 'OTHER'],
+  ]) {
+    const output = JSON.stringify(projectHierarchy(Buffer.from(JSON.stringify({
+      attributes: { 'resource-id': 'meter-input', value }, children: [],
+    }))));
+    assert.ok(output.includes(`meter-input:VALUE_${expected}`));
+    assert.equal(output.includes(value), false, 'diagnostics must never serialize actual input');
+  }
+});
+
 test('diagnoses each meter field independently and marks wrong types invalid without serializing payload', () => {
   const sentinel = 'METER_PRIVATE_SENTINEL';
   const attributes = { 'resource-id': 'meter-input', text: '101', value: 'ordinary label',

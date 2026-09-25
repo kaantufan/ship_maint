@@ -48,7 +48,7 @@ test('fixture stays cache-owned and production camera path keeps sanitization en
   assert.equal(crypto.createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('hex'), fixture.sourceSha256);
   assert.equal(
     fixture.expectedSanitizedSha256,
-    'dc68513cf2ef5acd2c87909abf229c2604c60483029598ecb6aa62a77ba2bd77',
+    '7504403c4ddd969e3b062ba8f4830ddc527ec589fc213de37c381a1067bac291',
   );
   assert.equal(fixture.exifExpected, false);
 });

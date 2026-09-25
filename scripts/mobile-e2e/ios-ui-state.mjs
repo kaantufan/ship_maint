@@ -23,6 +23,13 @@ function textState(value, expected) {
     : value.length === 0 ? 'EMPTY' : value === expected ? (expected === '101' ? 'EXACT_PUBLIC_FIXTURE' : 'CHECKED') : 'OTHER';
 }
 
+function meterTextState(value) {
+  if (value === 'NERYTH_E2E_CLIPBOARD_CLEARED') return 'CLIPBOARD_CLEARED';
+  if (typeof value === 'string' && /^\d{1,10}(?:\.\d{1,3})?$/.test(value) && value !== '101')
+    return 'NUMERIC_OTHER';
+  return textState(value, '101');
+}
+
 function privatePath(file, directory, io = fs) {
   const stat = io.lstatSync(file);
   if (stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile())
@@ -64,8 +71,8 @@ export function projectHierarchy(bytes) {
     const node = entries[0];
     const attributes = node.attributes;
     if (id === 'meter-input') {
-      for (const field of VALUE_FIELDS) states.add(`${id}:${field.toUpperCase()}_${textState(
-        Object.hasOwn(attributes, field) ? attributes[field] : undefined, '101')}`);
+      for (const field of VALUE_FIELDS) states.add(`${id}:${field.toUpperCase()}_${meterTextState(
+        Object.hasOwn(attributes, field) ? attributes[field] : undefined)}`);
     } else {
       for (const field of VALUE_FIELDS) states.add(`${id}:${field.toUpperCase()}_${textState(
         Object.hasOwn(attributes, field) ? attributes[field] : undefined, CHECKED_TEXT)}`);

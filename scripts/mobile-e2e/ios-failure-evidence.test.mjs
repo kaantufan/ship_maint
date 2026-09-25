@@ -59,18 +59,20 @@ test('meter checkpoint is run-owned, post-input, and preserves the exact value a
   assert.ok(runner.includes('--test-output-dir "$native_dir/maestro-debug/$stage"'));
   const input = flow.indexOf('- setClipboard: "${MAESTRO_E2E_METER_READING}"');
   const capture = flow.indexOf('takeScreenshot: ios-meter-checkpoint');
-  const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"');
+  const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"', capture);
   assert.ok(input > 0 && capture > input && assertion > capture);
   assert.match(parent, /-f "\$meter_screenshot" && ! -L "\$meter_screenshot"/);
   assert.ok(parent.includes('"$(stat -f \'%z\' "$meter_screenshot")" -le 8388608'));
 });
 
-test('iOS meter fixture pastes one complete value and clears the clipboard before exact readback', () => {
+test('iOS meter fixture confirms consumed paste before clearing only the public clipboard', () => {
   const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
-  const paste = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - setClipboard: "${MAESTRO_E2E_METER_READING}"\n      - pasteText\n      - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n';
+  const paste = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - setClipboard: "${MAESTRO_E2E_METER_READING}"\n      - pasteText\n';
   const position = flow.indexOf(paste);
   assert.ok(position > flow.indexOf('- eraseText\n'), 'iOS must paste the exact fixture after clearing the field');
-  assert.ok(flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"', position) > position);
+  const consumed = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"\n            enabled: true\n          timeout: 10000', position);
+  const clear = flow.indexOf('- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"', position + paste.length);
+  assert.ok(consumed > position && clear > consumed, 'iOS must observe the complete enabled value before clearing the public fixture');
   assert.ok(flow.includes('- runFlow:\n    when:\n      platform: Android\n    commands:\n      - inputText: ${MAESTRO_E2E_METER_READING}\n'));
 });
 
@@ -80,8 +82,10 @@ test('iOS exact meter readback follows keyboard dismissal and bounded field visi
   const capture = flow.indexOf('takeScreenshot: ios-meter-checkpoint', input);
   const dismissal = flow.indexOf('id: dismiss-keyboard', input);
   const visibleField = flow.indexOf('id: meter-input', dismissal);
-  const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"', input);
-  assert.ok(input < dismissal && dismissal < visibleField && visibleField < capture && capture < assertion);
+  const assertions = [...flow.matchAll(/- assertVisible:\n    id: meter-input\n    text: "\^\$\{MAESTRO_E2E_METER_READING\}\$"/g)].map((match) => match.index);
+  assert.equal(assertions.length, 1, 'the final exact-value assertion must remain unique');
+  assert.ok(input < dismissal && dismissal < visibleField && visibleField < capture && capture < assertions[0],
+    'the post-dismissal exact assertion and screenshot must remain after the synchronization checkpoint');
 });
 
 test('iOS meter screenshots use a relative filename under the explicit stage output directory', () => {

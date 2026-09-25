@@ -70,6 +70,11 @@ test('native runner keeps secrets out of argv and binds the persistent fault sta
     /id: meter-input[\s\S]*?inputText: \$\{MAESTRO_E2E_METER_READING\}[\s\S]*?- hideKeyboard[\s\S]*?id: add-evidence/,
     'the numeric keyboard must be dismissed before Maestro scrolls to photo evidence',
   );
+  const meterScroll = offlineFlow.indexOf('id: meter-input\n    direction: DOWN\n    timeout: 20000\n    visibilityPercentage: 100\n    centerElement: true');
+  const meterEnabledWait = offlineFlow.indexOf('visible:\n      id: meter-input\n      enabled: true\n    timeout: 20000', meterScroll);
+  const meterTap = offlineFlow.indexOf('- tapOn:\n    id: meter-input', meterEnabledWait);
+  assert.ok(meterScroll > 0 && meterEnabledWait > meterScroll && meterTap > meterEnabledWait,
+    'meter input must be fully visible, centered, enabled, and ready before tapping');
   assert.match(
     offlineFlow,
     /id: camera-use-photo[\s\S]*?- scrollUntilVisible:[\s\S]*?id: evidence-ready[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000[\s\S]*?- openLink:/,
@@ -1130,7 +1135,7 @@ for (const [name, questionCount, evidenceAction] of [
       ? '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n      - scrollUntilVisible:\n          element:\n            id: meter-input\n          direction: DOWN\n          timeout: 20000\n          visibilityPercentage: 100\n          centerElement: true\n      - takeScreenshot: ios-meter-checkpoint\n- assertVisible:\n    id: meter-input\n    text: "^${MAESTRO_E2E_METER_READING}$"\n'
       : '';
     const meterInput = name === '01-offline-submit.yaml'
-      ? '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - setClipboard: "${MAESTRO_E2E_METER_READING}"\n      - pasteText\n      - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - inputText: ${MAESTRO_E2E_METER_READING}\n'
+      ? '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - setClipboard: "${MAESTRO_E2E_METER_READING}"\n      - pasteText\n      - extendedWaitUntil:\n          visible:\n            id: meter-input\n            text: "^${MAESTRO_E2E_METER_READING}$"\n            enabled: true\n          timeout: 10000\n      - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - inputText: ${MAESTRO_E2E_METER_READING}\n'
       : '- inputText: ${MAESTRO_E2E_METER_READING}\n';
     const iosDismissal = name === '01-offline-submit.yaml' ? '' : '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n';
     const meter = meterInput + meterReadback + iosDismissal + '- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
