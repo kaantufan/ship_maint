@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
-const iosSettingsRelaunch = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - stopApp\n      - launchApp:\n          clearState: false\n      - extendedWaitUntil:\n          visible:\n            text: Load embedded bundle\n          timeout: 30000\n      - tapOn:\n          text: Load embedded bundle\n';
+const iosSettingsRelaunch = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - stopApp\n      - launchApp:\n          clearState: false\n      - extendedWaitUntil:\n          visible:\n            text: Load embedded bundle\n          timeout: 30000\n      - scrollUntilVisible:\n          element:\n            text: Load embedded bundle\n          direction: DOWN\n          timeout: 30000\n          visibilityPercentage: 100\n          centerElement: true\n      - tapOn:\n          text: Load embedded bundle\n          enabled: true\n          point: "50%,20%"\n';
 test('account logout centers the exact enabled action before its mandatory sign-in proof', () => {
   const flow = read('mobile/e2e/maestro/04-account-read-only-privacy.yaml');
   assert.ok(flow.includes('- scrollUntilVisible:\n    element:\n      id: sign-out\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- tapOn:\n    id: sign-out\n    enabled: true\n- extendedWaitUntil:\n    visible:\n      id: production-sign-in'));
