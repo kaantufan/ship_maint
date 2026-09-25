@@ -184,6 +184,16 @@ test('already OFF is a no-op but still requires immediate and reopened readback'
   assert.equal(value.calls.filter((c) => c.args.includes('hierarchy')).length, 3);
 });
 
+test('cold Maestro version startup has a bounded allowance without relaxing exact version matching', (t) => {
+  const value = fixture(t, false);
+  value.execute();
+  const version = value.calls.find((call) => call.args.includes('--version'));
+  assert.equal(version.options.timeoutSeconds, 60);
+  const wrong = fixture(t, false, 'version');
+  assert.throws(wrong.execute, /IOS_AUTOFILL_SETUP_REJECTED:maestro-version/);
+  assert.equal(wrong.calls.some((call) => call.args.includes('test')), false);
+});
+
 test('command failure, ineffective tap and state reverting on reopen cannot emit VERIFIED', (t) => {
   for (const failure of ['command', 'unchanged', 'reopened-on']) {
     const value = fixture(t, true, failure);

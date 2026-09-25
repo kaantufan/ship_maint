@@ -185,7 +185,7 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     verifyAutoFillIdentity(runRoot, nonce, identity,
       parse(execute('xcrun', ['simctl', 'list', 'devices', '-j'], 15)));
     stage = 'maestro-version';
-    if (execute('maestro', ['--version'], 30).toString('utf8').trim() !== '2.8.0') fail();
+    if (execute('maestro', ['--version'], 60).toString('utf8').trim() !== '2.8.0') fail();
     const flow = (name) => {
       stage = `flow-${name}`;
       const stageOutput = path.join(output, name); io.mkdirSync(stageOutput, { mode: 0o700 });
