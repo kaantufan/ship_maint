@@ -10380,7 +10380,13 @@ export class ProductionMobileRuntime {
       }
       // This intentionally logs only a bounded classification. Native and
       // SQLCipher errors may contain key material or full PRAGMA statements.
-      console.error('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', code);
+      if (code === 'MOBILE_AUTHORITY_EVIDENCE_PENDING' && !candidateAuthorizationTerminal) {
+        // This is the guarded retry UI's expected result, not a fatal vault
+        // failure. An error-level log would cover that UI with native LogBox.
+        console.warn('NERYTH_MOBILE_EVIDENCE_RECOVERY_PENDING');
+      } else {
+        console.error('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', code);
+      }
       if (requiresPasswordReauthentication && errorCode(error) === 'MOBILE_PASSWORD_REAUTH_REQUIRED') {
         throw new Error('REAUTHENTICATION_REQUIRED', { cause: error });
       }

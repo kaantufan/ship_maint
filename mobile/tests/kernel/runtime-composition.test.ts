@@ -6940,6 +6940,7 @@ describe('production mobile runtime cold start', () => {
       .mockReturnValue(engine as never);
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     let multipartDatabase: RealSqliteRuntimeDatabase | null = null;
+    const recoveryLogs = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const multipartDatabaseSpies: jest.SpyInstance[] = [];
     const uploadedParts: number[] = [];
     const internals = candidate.runtime as unknown as {
@@ -7048,6 +7049,8 @@ describe('production mobile runtime cold start', () => {
         // no durable retry timestamp, so return a bounded recoverable result.
         await expect(unlock).rejects.toThrow('MOBILE_AUTHORITY_EVIDENCE_PENDING');
         expect(uploadedParts).toEqual([1, 2]);
+        expect(errors).not.toHaveBeenCalledWith('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', 'MOBILE_AUTHORITY_EVIDENCE_PENDING');
+        expect(recoveryLogs).toHaveBeenCalledWith('NERYTH_MOBILE_EVIDENCE_RECOVERY_PENDING');
         expect(candidate.runtime.getSnapshot()).toMatchObject({
           phase: 'LOCKED', writeAuthority: 'FROZEN', leaseState: 'NO_LEASE', onlineSyncState: 'FAILED',
         });
@@ -7110,6 +7113,7 @@ describe('production mobile runtime cold start', () => {
       await stopOnlineTestRuntime(candidate.runtime);
       await candidate.runtime.lockVault().catch(() => undefined);
       engineSpy.mockRestore(); errors.mockRestore(); readProtected.mockReset(); upload.mockReset();
+      recoveryLogs.mockRestore();
       for (const spy of multipartDatabaseSpies) spy.mockRestore();
       await multipartDatabase?.closeAsync();
       jest.useRealTimers();
