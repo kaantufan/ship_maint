@@ -228,10 +228,8 @@ const [, , output, stage, exitCode] = process.argv;
 if (!stages.includes(stage) || !/^[0-9]{1,3}$/.test(exitCode)) process.exit(2);
 fs.writeFileSync(output, `${JSON.stringify({ schemaVersion: 1, stage, exitCode: Number(exitCode) })}\n`, { mode: 0o600, flag: 'wx' });
 NODE
-    if [[ "$stage" == 'account' ]]; then
-      node "$script_dir/ios-ui-state.mjs" "${NERYTH_MOBILE_E2E_RUN_ROOT:-}" "${NERYTH_MOBILE_E2E_RUN_NONCE:-}" \
-        >>"$native_dir/maestro-$stage.raw.log" 2>/dev/null || true
-    fi
+    node "$script_dir/ios-ui-state.mjs" "${NERYTH_MOBILE_E2E_RUN_ROOT:-}" "${NERYTH_MOBILE_E2E_RUN_NONCE:-}" \
+      >>"$native_dir/maestro-$stage.raw.log" 2>/dev/null || true
     # The offline flow performs sign-in; do not screenshot that flow on failure.
     if [[ "${ios_sign_in_verified:-0}" == 1 && -n "$simulator_udid" ]]; then
       run_ios_logged_step 'failure screenshot' 30 "$native_dir/maestro-ios-failure-screenshot.log" \

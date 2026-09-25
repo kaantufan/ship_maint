@@ -74,6 +74,16 @@ test('iOS meter fixture pastes one complete value and clears the clipboard befor
   assert.ok(flow.includes('- runFlow:\n    when:\n      platform: Android\n    commands:\n      - inputText: ${MAESTRO_E2E_METER_READING}\n'));
 });
 
+test('iOS exact meter readback follows keyboard dismissal and bounded field visibility', () => {
+  const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
+  const input = flow.indexOf('- eraseText\n');
+  const capture = flow.indexOf('takeScreenshot: ios-meter-checkpoint', input);
+  const dismissal = flow.indexOf('id: dismiss-keyboard', input);
+  const visibleField = flow.indexOf('id: meter-input', dismissal);
+  const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"', input);
+  assert.ok(input < dismissal && dismissal < visibleField && visibleField < capture && capture < assertion);
+});
+
 test('iOS meter screenshots use a relative filename under the explicit stage output directory', () => {
   const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
   const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');

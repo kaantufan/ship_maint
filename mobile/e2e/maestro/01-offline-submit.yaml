@@ -206,18 +206,21 @@ name: P0 offline submit
     when:
       platform: iOS
     commands:
-      - takeScreenshot: ios-meter-checkpoint
-- assertVisible:
-    id: meter-input
-    text: "^${MAESTRO_E2E_METER_READING}$"
-- runFlow:
-    when:
-      platform: iOS
-    commands:
       - tapOn:
           id: dismiss-keyboard
       - assertNotVisible:
           id: dismiss-keyboard
+      - scrollUntilVisible:
+          element:
+            id: meter-input
+          direction: DOWN
+          timeout: 20000
+          visibilityPercentage: 100
+          centerElement: true
+      - takeScreenshot: ios-meter-checkpoint
+- assertVisible:
+    id: meter-input
+    text: "^${MAESTRO_E2E_METER_READING}$"
 - runFlow:
     when:
       platform: Android

@@ -11,7 +11,7 @@ const MAX_DEPTH = 64;
 const IDS = new Set(['production-sign-in', 'sign-in-workspace', 'secure-unlock-gate',
   'secure-unlock-action', 'secure-unlock-evidence-retry', 'secure-unlock-password-fallback',
   'facility-selection-confirm', 'account-access-panel', 'read-only-access-banner',
-  'tab-label-more', 'privacy-exit-action']);
+  'tab-label-more', 'privacy-exit-action', 'meter-input', 'dismiss-keyboard']);
 const empty = () => ({ schemaVersion: 1, event: 'ios_ui_state', status: 'UNAVAILABLE', states: [] });
 
 function privatePath(file, directory, io = fs) {
