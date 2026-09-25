@@ -20,3 +20,7 @@ Use supported UI logout after completed iOS scenarios03,05,06b and07, before the
 - [ ] Reproduce current source gates and independent exact receipt/cleanup checks.
 - [ ] Resolve shallow-history publication and classify every outbound secret-scan candidate without logging values. If either remains unresolved, report push BLOCKED rather than upload potentially sensitive or incomplete history.
 - [ ] Push only the approved test branch and read back its exact remote commit. No main merge, deployment, force push or secret allowlist blanket.
+
+## Checkpoint
+
+Local changes reached source-tested candidate22e01f0b5c49c314f16e10958b209fe38d206f41. Full iOS acceptance remains unproven because the latest two attempts stopped in setup/embedded launch; push remains BLOCKED by missing shallow ancestry and incomplete boundary secret-candidate triage. Recent85-commit scan is clean, but does not clear the boundary snapshot. See [the exact results and required inputs](ios-final-acceptance-results.md). No push occurred.

@@ -63,3 +63,7 @@ Both actual-schema persistence probes passed and both failed receipts were indep
 ## iOS reconnect correction — 2026-09-25
 
 [Reconnect results](ios-reconnect-fix-results.md) identify the previously unhandled TLS reset that terminated the disposable gateway, add connection-local containment and preserve the rejected-upgrade policy. After two retained meter-input prerequisite failures, source `75d285878f50a4c92e2735167a4f4d4cd2453625`, run `5e47a8d24c557c21e4cea95c2b42e579`, passed offline/relaunch/reconnect with3 COMPLETED baseline batches and7 APPLIED operations, including evidence and completion. The later account flow failed at `sign-in-workspace`; its FAILED receipt independently validated and all13 cleanup codes are zero. Reconnect is verified for this run, not full iOS or release acceptance.
+
+## Remaining acceptance / push hold — 2026-09-25
+
+[Latest checkpoint](ios-final-acceptance-results.md) records five further FAILED runs and source-tested iOS actor/vault-pair preservation. The original missing sign-in field advanced to an integrity failure; the latest preservation candidate22e01f0b has not reached that account stage because setup/embedded launch failed. All retained failure receipts independently validated. No full iOS PASS or push is claimed; incomplete shallow history and inherited secret-scan candidate review are publication blockers.
