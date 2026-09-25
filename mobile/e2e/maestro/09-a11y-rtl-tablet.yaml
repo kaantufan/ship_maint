@@ -87,6 +87,14 @@ name: P1 accessibility RTL and responsive layout
     when:
       platform: iOS
     commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-en
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - extendedWaitUntil:
           visible:
             id: settings-locale-en
@@ -116,6 +124,14 @@ name: P1 accessibility RTL and responsive layout
     when:
       platform: iOS
     commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-theme-light
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - extendedWaitUntil:
           visible:
             id: settings-theme-light
@@ -147,6 +163,14 @@ name: P1 accessibility RTL and responsive layout
     when:
       platform: iOS
     commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-tr
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - extendedWaitUntil:
           visible:
             id: settings-locale-tr
@@ -176,6 +200,14 @@ name: P1 accessibility RTL and responsive layout
     when:
       platform: iOS
     commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-theme-dark
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - extendedWaitUntil:
           visible:
             id: settings-theme-dark
@@ -207,6 +239,14 @@ name: P1 accessibility RTL and responsive layout
     when:
       platform: iOS
     commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-ar
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - extendedWaitUntil:
           visible:
             id: settings-locale-ar
