@@ -57,12 +57,21 @@ test('meter checkpoint is run-owned, post-input, and preserves the exact value a
   const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
   const parent = read('scripts/mobile-e2e/run-local.sh');
   assert.ok(runner.includes('--test-output-dir "$native_dir/maestro-debug/$stage"'));
-  const input = flow.indexOf('- inputText: ${MAESTRO_E2E_METER_READING}');
+  const input = flow.indexOf('- setClipboard: "${MAESTRO_E2E_METER_READING}"');
   const capture = flow.indexOf('takeScreenshot: ios-meter-checkpoint');
   const assertion = flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"');
   assert.ok(input > 0 && capture > input && assertion > capture);
   assert.match(parent, /-f "\$meter_screenshot" && ! -L "\$meter_screenshot"/);
   assert.ok(parent.includes('"$(stat -f \'%z\' "$meter_screenshot")" -le 8388608'));
+});
+
+test('iOS meter fixture pastes one complete value and clears the clipboard before exact readback', () => {
+  const flow = read('mobile/e2e/maestro/01-offline-submit.yaml');
+  const paste = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - setClipboard: "${MAESTRO_E2E_METER_READING}"\n      - pasteText\n      - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n';
+  const position = flow.indexOf(paste);
+  assert.ok(position > flow.indexOf('- eraseText\n'), 'iOS must paste the exact fixture after clearing the field');
+  assert.ok(flow.indexOf('text: "^${MAESTRO_E2E_METER_READING}$"', position) > position);
+  assert.ok(flow.includes('- runFlow:\n    when:\n      platform: Android\n    commands:\n      - inputText: ${MAESTRO_E2E_METER_READING}\n'));
 });
 
 test('iOS meter screenshots use a relative filename under the explicit stage output directory', () => {

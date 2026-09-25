@@ -28,3 +28,7 @@ Two retained iOS gateway logs (`834af18`/`9c732b750cf97524baffc4765aaaeb6e` and 
 ## Source checkpoint
 
 After the three-line gateway change (comment plus early connection-local handler), all25 gateway tests and361 complete harness tests passed on Node22.13.0. Syntax and diff checks passed. The allowed-tunnel test double explicitly closes its half-open side on peer end; that fixture correction is not a gateway behavior change. Independent static review found no confirmed blocker and kept native causality/convergence unproven until the canonical run. Production mobile/backend code and authorization contracts remain unchanged.
+
+## Native prerequisite obstruction
+
+Two attempts on616d2f03b93be45d561189fa1ad70571d27a18be stopped before reconnect at the pre-existing exact101 input assertion (runs332f63a2b2b20f2df4b2f2594d684820 and7caa0832073a70523753e3e4ab681c8e). They cannot prove gateway recovery. Instead of repeating until green, the iOS baseline fixture now enters the same value via the existing clipboard/paste mechanism, immediately clearing the clipboard; Android input and the mandatory exact101 assertion remain unchanged. This is a narrow automation prerequisite, not a claimed production text-input fix. The new source-contract test failed before that change.

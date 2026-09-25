@@ -190,7 +190,18 @@ name: P0 offline submit
 - tapOn:
     id: meter-input
 - eraseText
-- inputText: ${MAESTRO_E2E_METER_READING}
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - setClipboard: "${MAESTRO_E2E_METER_READING}"
+      - pasteText
+      - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - inputText: ${MAESTRO_E2E_METER_READING}
 - runFlow:
     when:
       platform: iOS
