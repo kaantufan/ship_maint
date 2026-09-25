@@ -5,6 +5,7 @@ import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import tls from 'node:tls';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -848,6 +849,102 @@ test('proxy ledger bounds callback-error Writable cleanup when no error event fo
   } finally {
     process.removeListener('warning', warningHandler);
     output.destroy();
+  }
+});
+
+test('rejected WSS client reset stays connection-local and the HTTPS gateway keeps serving', { timeout: 10000 }, async () => {
+  const root = fs.mkdtempSync('/tmp/neryth-mobile-e2e.gateway-reset-test-');
+  fs.chmodSync(root, 0o700);
+  let upstream;
+  let gateway;
+  let client;
+  let upgradedSocket;
+  let upstreamRequests = 0;
+  const hostname = 'neryth-gateway-reset-test.local';
+  try {
+    execFileSync(path.join(scriptDirectory, 'generate-certs.sh'), [root, hostname], { stdio: 'ignore' });
+    upstream = http.createServer((_request, response) => { upstreamRequests += 1; response.end('available'); });
+    const backendPort = await listen(upstream);
+    gateway = startGateway({
+      certFile: path.join(root, 'tls', 'leaf.cert.pem'), keyFile: path.join(root, 'tls', 'leaf.key.pem'),
+      hostname, port: 0, backendPort, uploadOrigin: `https://${hostname}:0/`,
+    }, { output: { write() { return true; } } });
+    await once(gateway, 'listening');
+    const upgraded = new Promise((resolve) => gateway.once('upgrade', (_request, socket) => resolve(socket)));
+    const ca = fs.readFileSync(path.join(root, 'tls', 'ca.cert.pem'));
+    client = tls.connect({ host: '127.0.0.1', port: gateway.address().port, ca, rejectUnauthorized: true });
+    client.on('error', () => {});
+    client.resume();
+    await once(client, 'secureConnect');
+    client.write('GET /not-an-allowed-upgrade HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    upgradedSocket = await upgraded;
+    assert.equal(upgradedSocket.encrypted, true);
+    assert.equal(upgradedSocket.writableEnded, true);
+    assert.equal(upstreamRequests, 0, 'rejected upgrades must never reach the backend');
+    // Inject the observed error on the actual server TLSSocket after its upgrade handler ran.
+    assert.doesNotThrow(() => upgradedSocket.emit('error', Object.assign(new Error('synthetic reset'), { code: 'ECONNRESET' })));
+    assert.equal(upgradedSocket.destroyed, true);
+    const healthy = await gatewayRequest({ port: gateway.address().port, ca, requestPath: '/health-after-reset' });
+    assert.equal(healthy.statusCode, 200);
+    assert.equal(healthy.body, 'available');
+  } finally {
+    client?.destroy();
+    upgradedSocket?.destroy();
+    await close(gateway);
+    await close(upstream);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('allowed WSS tunnel still forwards data and closes both sockets after a client reset', { timeout: 10000 }, async () => {
+  const root = fs.mkdtempSync('/tmp/neryth-mobile-e2e.gateway-wss-control-');
+  fs.chmodSync(root, 0o700);
+  let upstream;
+  let gateway;
+  let client;
+  let upgradedSocket;
+  let upstreamSocket;
+  const hostname = 'neryth-gateway-wss-control.local';
+  try {
+    execFileSync(path.join(scriptDirectory, 'generate-certs.sh'), [root, hostname], { stdio: 'ignore' });
+    upstream = http.createServer((_request, response) => response.end('available'));
+    upstream.on('upgrade', (_request, socket) => {
+      upstreamSocket = socket;
+      socket.on('error', () => socket.destroy());
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+      socket.on('data', (bytes) => socket.write(bytes));
+      socket.on('end', () => socket.end());
+    });
+    const backendPort = await listen(upstream);
+    gateway = startGateway({
+      certFile: path.join(root, 'tls', 'leaf.cert.pem'), keyFile: path.join(root, 'tls', 'leaf.key.pem'),
+      hostname, port: 0, backendPort, uploadOrigin: `https://${hostname}:0/`,
+    }, { output: { write() { return true; } } });
+    await once(gateway, 'listening');
+    gateway.once('upgrade', (_request, socket) => { upgradedSocket = socket; });
+    const ca = fs.readFileSync(path.join(root, 'tls', 'ca.cert.pem'));
+    client = tls.connect({ host: '127.0.0.1', port: gateway.address().port, ca, rejectUnauthorized: true });
+    client.on('error', () => {});
+    await once(client, 'secureConnect');
+    const handshake = once(client, 'data');
+    client.write('GET /ws/?EIO=4&transport=websocket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    assert.match((await handshake)[0].toString('utf8'), /^HTTP\/1\.1 101 /);
+    const echo = once(client, 'data');
+    client.write('bounded tunnel control');
+    assert.equal((await echo)[0].toString('utf8'), 'bounded tunnel control');
+    const closed = once(upstreamSocket, 'close');
+    assert.doesNotThrow(() => upgradedSocket.emit('error', Object.assign(new Error('synthetic reset'), { code: 'ECONNRESET' })));
+    assert.equal(upgradedSocket.destroyed, true);
+    assert.equal(await Promise.race([closed.then(() => 'CLOSED'), delay(1000, 'TIMEOUT')]), 'CLOSED');
+    const healthy = await gatewayRequest({ port: gateway.address().port, ca, requestPath: '/health-after-reset' });
+    assert.equal(healthy.statusCode, 200);
+  } finally {
+    client?.destroy();
+    upgradedSocket?.destroy();
+    upstreamSocket?.destroy();
+    await close(gateway);
+    await close(upstream);
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

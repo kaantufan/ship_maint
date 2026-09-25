@@ -1006,6 +1006,9 @@ function proxyHttp(request, response, config, recordProxyRequest) {
 }
 
 function proxyUpgrade(request, socket, head, config) {
+  // Node hands upgraded sockets to us without HTTP's error handling. Even a
+  // rejected upgrade can reset while its response is closing; contain that reset.
+  socket.on('error', () => socket.destroy());
   if (!isAllowedUpgradePath(request.url || '') || head.length > MAX_HEADER_BYTES) {
     socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     return;
