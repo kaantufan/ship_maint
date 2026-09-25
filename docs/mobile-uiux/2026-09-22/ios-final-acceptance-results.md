@@ -4,6 +4,43 @@ Date: 2026-09-25
 
 ## Latest continuation checkpoint
 
+**PARTIAL: the complete session goal remains open.** Latest native-tested candidate: `45987eb67c67cc8d0b3c75da99d47a0d6487b0a4`. No remote write or deployment occurred.
+
+### Confirmed progress
+
+- Source `000ab751` completed all10UI scenarios, including English/Turkish/Arabic, light/dark selected-state assertions, device recovery and account flows. The subsequent authoritative verifier rejected the old pinned camera hash; this was not a full native PASS.
+- Independent iOS26.5 UIKit/Expo byte reproduction established a current post-strip camera hash, rather than accepting whatever the failing app produced. Two fresh owned simulators with two encodes each produced the same642-byte result. See [camera pin provenance](ios-camera-pin-provenance.md). The pin was updated in `2dbfc799`; native uploaded-object equality against this new pin has **not yet been reached**, so it remains unproven end-to-end.
+- Failure-only hierarchy diagnostics now classify known fields individually using finite enums; actual text, input values and unknown IDs are never emitted. Tests distinguish native attribute strings from node booleans, malformed values and duplicate IDs.
+- Meter targeting now requires full visibility and enabled state. Its public synthetic paste must be consumed before clipboard clearing, and the final post-dismissal exact101 assertion is still mandatory. Credential clipboard clearing remains immediate. `8894bd50` passed this meter flow; deterministic reliability is not claimed.
+- Large-text UI failures exposed clipped frames and unintended native-tab navigation. Coordinate stabilization alone did not establish a fix. The current candidate attempts cold launch at the configured large text size while preserving session/files/Keychain and all recovery guards. It does not prove live font-transition behavior; that possible production defect remains open.
+
+### Exact native attempts in this continuation
+
+All used pinned Node22.13.0 and the canonical command documented below. Reports remain under `/private/tmp/neryth-mobile-e2e-reports/<full-source>/<run>/`.
+
+| Source | Run | Confirmed outcome |
+|---|---|---|
+| `000ab751` | `8bc8a707e5b76b9af321bd0cae756016` |10/10UI passed; final old camera-pin mismatch.|
+| `2dbfc799` | `d54b85c7fa09f1ca534505040df07eaa` |9/10UI passed; Turkish readback missing; screenshot shows unintended Inbox navigation.|
+| `dfd50329` | `d943d0dbac67d8624d32ac2a11152f62` |9/10UI passed; English remained unchecked, Turkish checked; large glyphs clipped into compact frames.|
+| `34ebd48a` | `6989ad9da216505decdf23b0c2a2d4f4` |Offline exact101 readback failed; safe diagnostics reported OTHER, not the actual value.|
+| `8894bd50` | `fe41561a1bcf93487baa5f4ccd09c032` |9/10UI passed; large-text relaunch missed embedded-bundle control and entered Expo Updates.|
+| `45987eb6` | `23257245a3bc49488039ac40a1c9d927` |Offline startup failed waiting for Load embedded bundle, before the new accessibility startup was exercised.|
+
+Each FAILED receipt independently revalidated against its full source SHA with `evidence-receipt.mjs validate-receipt` (exit0 without `--require-pass`). Metadata/source/redaction were verified and all13 cleanup status codes were zero for all six runs. The scoped helper `T/opencode/neryth-continuation-evidence.mjs` reproduced these results. None is a full native PASS.
+
+### Source validation and remaining gates
+
+- `npm_config_offline=true npm run quality:mobile`: typecheck/lint,6 unit,1377 kernel and445 component tests succeeded; initially failed one contract still asserting the previous camera hash (181/182). That stale exact expectation was updated to the independently reproduced pin. `node --test --test-reporter=dot mobile/tests/contracts/*.test.cjs` then passed182/182. The entire compound command was not rerun after that final contract-only edit.
+- `node --test --test-reporter=dot scripts/mobile-e2e/*.test.mjs`:382 passing dots, exit0 on the latest candidate. Focused meter/diagnostic/native-safety tests:61 passed. Source contracts are not native geometry evidence. Jest emitted existing React Icon `act(...)` warnings; they were not suppressed or declared fixed.
+- History hydration reached1408 verified materialized source objects in the latest bounded round, with12 current DATALESS dependencies. Further ancestry can reveal more; the integration repository remains shallow. A refreshed probe at an earlier1108-object checkpoint found none of its31 then-missing OIDs in7 materialized pack indexes. No unrelated pack hydration, recovery-copy mode, shallow-boundary removal or original worktree/ref mutation was performed.
+- Inherited secret classification is still incomplete; five candidates remain unclassified and heuristic categories do not constitute clearance. No blanket exclusions were added. Full recovered outbound history still needs scanning/review.
+- Latest host check:66% memory free,43GiB disk free; load averages3.10/8.89/16.32. These observations do not prove a cause for startup or interaction failures; no host cleanup/configuration changes were made.
+
+Next: get a tight startup/large-text native failure loop without weakening guards; finish the current camera expectation's actual app→upload→stored-object proof; validate live font-transition behavior separately, rerun Android interaction regressions, complete ancestry/secret review, then perform the authorized test-branch push and remote-SHA readback. The objective has not been reduced to UI-only or source-only success.
+
+## Previous continuation checkpoint (preserved)
+
 **PARTIAL / native acceptance NO-GO / publication BLOCKED.** The sections below this checkpoint retain historical evidence and are not current verdicts for newer commits.
 
 Latest native-tested source: `1d67093df36530d8e30c55a9cda554cf5bc0c542`. Subsequent documentation-only commits are not native-tested source.

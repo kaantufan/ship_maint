@@ -26,9 +26,9 @@ Local reproducible probe artifacts are preserved under the approved `T/opencode`
 
 ## Implementation and validation plan
 
-- [ ] Add `scripts/mobile-e2e/ios-camera-fixture.test.mjs` to bind the unchanged source and independently obtained post-strip pin; reproduce failure on the old manifest.
-- [ ] Change only `mobile/e2e/fixtures/ios-camera-v1.json`'s expected sanitized hash to the independently reproduced output above.
-- [ ] Run the focused test and complete mobile-E2E harness tests; inspect and commit the candidate.
+- [x] Add `scripts/mobile-e2e/ios-camera-fixture.test.mjs` to bind the unchanged source and independently obtained post-strip pin; reproduced failure on the old manifest.
+- [x] Change only `mobile/e2e/fixtures/ios-camera-v1.json`'s expected sanitized hash to the independently reproduced output above. A stale mobile contract expectation was subsequently updated to the same independently measured hash; metadata/camera guards remain unchanged.
+- [x] Run the focused test (1 passed) and complete mobile-E2E harness tests (381 at the pin commit); inspect and commit candidate `2dbfc799c77f2d88be04e74c9ddd7227b86a7b76`.
 - [ ] Start a new clean canonical iOS run. Require all10UI flows, the unchanged authoritative attachment/hash/audit verifier, push-race tests and independent PASS-receipt validation. If the app's actual output differs from the oracle, retain failure and investigate the divergence rather than blindly repinning again.
 
 The source fixture and Android expectations remain unchanged. Publishing still requires complete ancestry and secret review.
