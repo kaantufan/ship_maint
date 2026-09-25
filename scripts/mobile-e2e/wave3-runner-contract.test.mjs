@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
+test('account logout centers the exact enabled action before its mandatory sign-in proof', () => {
+  const flow = read('mobile/e2e/maestro/04-account-read-only-privacy.yaml');
+  assert.ok(flow.includes('- scrollUntilVisible:\n    element:\n      id: sign-out\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- tapOn:\n    id: sign-out\n    enabled: true\n- extendedWaitUntil:\n    visible:\n      id: production-sign-in'));
+});
 test('restored iOS facilities use the supported atomic switch without dropping scope assertions', () => {
   const more = read('mobile/src/components/MorePanel.tsx');
   assert.ok(more.includes('testID={`facility-switch-option-${facility.id}`}'));
