@@ -2,8 +2,18 @@ appId: com.neryth.cmms
 name: P1 account read-only privacy recovery
 ---
 - stopApp
-- launchApp:
-    clearState: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          clearState: true
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          clearState: false
 - extendedWaitUntil:
     visible:
       text: Load embedded bundle

@@ -11,7 +11,7 @@ User approved the GitHub KaanTufan/ship_maint test-branch target and separately 
 
 The sign-in component renders its container and disabled fields during STARTING, then redirects when a session is restored. The account flow relies on clearState between signed-in actors; iOS Keychain persistence makes this an unsafe test-isolation assumption. Existing gateway evidence shows bootstrap requests before the missing-field failure, but does not expose a step index or original account payload.
 
-Use supported UI logout after completed iOS scenarios03,05,06b,07 and08, before the next flow clears app state and signs in a different actor. Preserve all original work/receipt/conflict assertions, the same-actor offline/relaunch chain, Android behavior and application security code. Require enabled sign-in-workspace after logout. No arbitrary Keychain wipe, direct credential deletion, or optional authentication assertions.
+Use supported UI logout after completed iOS scenarios03,05,06b and07, before the next flow signs in a different actor. Preserve all original work/receipt/conflict assertions, the same-actor offline/relaunch and08–09 chains, Android behavior and application security code. Require enabled sign-in-workspace after logout. iOS actor launches must not clear paired encrypted vault files while Keychain keys remain; Android retains clearState. No arbitrary Keychain wipe, direct credential deletion, integrity bypass or optional authentication assertions.
 
 ## Acceptance sequence
 

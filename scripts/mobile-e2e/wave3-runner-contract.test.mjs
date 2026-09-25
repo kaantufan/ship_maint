@@ -14,7 +14,16 @@ test('iOS actor boundaries use supported logout before the following fresh-login
     assert.ok(read(`mobile/e2e/maestro/${name}`).endsWith(logout), `${name} must close the previous iOS session through the supported UI`);
   }
   const devices = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
-  assert.ok(devices.endsWith('- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: device-recovery-sign-out\n      - extendedWaitUntil:\n          visible:\n            id: sign-in-workspace\n            enabled: true\n          timeout: 30000\n'));
+  assert.ok(devices.endsWith('- assertVisible:\n    id: device-recovery-sign-out\n'), 'device recovery must retain its authenticated session for the following settings scenario');
+});
+test('iOS actor launches preserve paired vault files and Keychain while Android keeps clean-state launch', () => {
+  const launch = '- runFlow:\n    when:\n      platform: Android\n    commands:\n      - launchApp:\n          clearState: true\n- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - launchApp:\n          clearState: false\n';
+  for (const file of ['04-account-read-only-privacy.yaml', '05-multi-work-facility.yaml',
+    '06a-multipart-checkpoint.yaml', '07-supervisor-approval.yaml', '08-device-deep-link-push.yaml']) {
+    const flow = read(`mobile/e2e/maestro/${file}`);
+    assert.ok(flow.includes(launch), `${file} must not orphan iOS Keychain keys by deleting paired vault files`);
+    assert.equal((flow.match(/clearState: true/g) ?? []).length, 1);
+  }
 });
 test('device recovery reveals the exact footer after revocation without weakening either assertion', () => {
   const flow = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
@@ -306,10 +315,11 @@ test('expanded flows exercise only bounded development controls and truthful UI 
   assert.match(account, /MAESTRO_E2E_READ_ONLY_/);
   assert.match(account, /MAESTRO_E2E_PRIVACY_/);
   const stopAppIndex = account.indexOf('- stopApp');
-  const launchIndex = account.indexOf('- launchApp:\n    clearState: true');
+  const launchIndex = account.indexOf('- launchApp:\n          clearState: true');
+  const iosLaunchIndex = account.indexOf('- launchApp:\n          clearState: false');
   assert.ok(
-    stopAppIndex >= 0 && stopAppIndex < launchIndex,
-    'account flow must stop the previous native process before clearState launch',
+    stopAppIndex >= 0 && stopAppIndex < launchIndex && stopAppIndex < iosLaunchIndex,
+    'account flow must stop the previous native process before either platform launch',
   );
   assert.match(account, /id: secure-unlock-action/);
   assert.match(account, /id: tab-label-more/);
