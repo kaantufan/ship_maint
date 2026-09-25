@@ -1,6 +1,19 @@
 appId: com.neryth.cmms
 name: P1 accessibility RTL and responsive layout
 ---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - stopApp
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible:
+            text: Load embedded bundle
+          timeout: 30000
+      - tapOn:
+          text: Load embedded bundle
 - extendedWaitUntil:
     visible:
       id: '^(secure-unlock-gate|device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
+const iosSettingsRelaunch = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - stopApp\n      - launchApp:\n          clearState: false\n      - extendedWaitUntil:\n          visible:\n            text: Load embedded bundle\n          timeout: 30000\n      - tapOn:\n          text: Load embedded bundle\n';
 test('account logout centers the exact enabled action before its mandatory sign-in proof', () => {
   const flow = read('mobile/e2e/maestro/04-account-read-only-privacy.yaml');
   assert.ok(flow.includes('- scrollUntilVisible:\n    element:\n      id: sign-out\n    direction: DOWN\n    timeout: 30000\n    visibilityPercentage: 100\n    centerElement: true\n- tapOn:\n    id: sign-out\n    enabled: true\n- extendedWaitUntil:\n    visible:\n      id: production-sign-in'));
@@ -447,6 +448,8 @@ test('expanded flows exercise only bounded development controls and truthful UI 
 
 test('settings smoke recovers only authorized lifecycle states and never signs in around a lost session', () => {
   const flow = read('mobile/e2e/maestro/09-a11y-rtl-tablet.yaml');
+  assert.equal(flow.split(iosSettingsRelaunch).length - 1, 1);
+  assert.ok(flow.includes(`---\n${iosSettingsRelaunch}- extendedWaitUntil:`));
   const prefix = flow.slice(0, flow.indexOf('- tapOn:\n    id: tab-label-more\n'));
   const allowed = "id: '^(secure-unlock-gate|device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'";
   assert.ok(prefix.includes(allowed), 'font-scale recreation must await a real authorized screen');
@@ -457,7 +460,7 @@ test('settings smoke recovers only authorized lifecycle states and never signs i
   assert.match(prefix, /element:\n {12}id: device-recovery-back\n {10}direction: UP\n {10}timeout: 30000\n {10}visibilityPercentage: 100\n {10}centerElement: true/);
   assert.match(prefix, /- tapOn:\n {10}id: device-recovery-back\n {10}enabled: true/);
   assert.match(prefix, /- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000/);
-  assert.doesNotMatch(flow, /production-sign-in|sign-in-|clearState|launchApp|optional:|password-fallback|openLink|\$\{MAESTRO_E2E_(?:PASSWORD|IDENTIFIER|WORKSPACE)/);
+  assert.doesNotMatch(flow.replace(iosSettingsRelaunch, ''), /production-sign-in|sign-in-|clearState|launchApp|stopApp|optional:|password-fallback|openLink|\$\{MAESTRO_E2E_(?:PASSWORD|IDENTIFIER|WORKSPACE)/);
   assert.ok(prefix.indexOf('id: tab-label-more\n    timeout: 60000') < prefix.indexOf('id: tab-layout-phone'));
 });
 
@@ -517,7 +520,7 @@ test('settings smoke waits for each committed native radio choice rather than vi
     previous = index + expected.length - 1;
   }
   assert.equal((flow.match(/timeout: 10000/g) ?? []).length, 10);
-  assert.doesNotMatch(flow, /optional:|clearState:|launchApp:|selected: true/);
+  assert.doesNotMatch(flow.replace(iosSettingsRelaunch, ''), /optional:|clearState:|launchApp:|selected: true/);
   for (const id of ['tab-layout-phone', '^tab-layout-(tablet|wide)$', 'tab-label-my-work', 'tab-label-work', 'tab-label-more']) {
     assert.ok(flow.includes(`id: ${id}`), 'existing layout/navigation checks must remain');
   }
