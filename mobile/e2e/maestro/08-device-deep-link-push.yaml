@@ -185,3 +185,14 @@ name: P1 device deep link and push recovery
     centerElement: true
 - assertVisible:
     id: device-recovery-sign-out
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: device-recovery-sign-out
+      - extendedWaitUntil:
+          visible:
+            id: sign-in-workspace
+            enabled: true
+          timeout: 30000

@@ -152,3 +152,21 @@ name: P1 multipart relaunch and conflict recovery
 - assertVisible:
     id: "sync-attention-state-.*"
     text: "^(Conflict|Çakışma)$"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: tab-label-more
+      - scrollUntilVisible:
+          element:
+            id: sign-out
+          direction: DOWN
+          timeout: 30000
+      - tapOn:
+          id: sign-out
+      - extendedWaitUntil:
+          visible:
+            id: sign-in-workspace
+            enabled: true
+          timeout: 30000

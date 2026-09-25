@@ -7,6 +7,15 @@ import { fileURLToPath } from 'node:url';
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scriptDirectory, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(repository, relativePath), 'utf8');
+const iosActorLogout = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: tab-label-more\n      - scrollUntilVisible:\n          element:\n            id: sign-out\n          direction: DOWN\n          timeout: 30000\n      - tapOn:\n          id: sign-out\n      - extendedWaitUntil:\n          visible:\n            id: sign-in-workspace\n            enabled: true\n          timeout: 30000\n';
+test('iOS actor boundaries use supported logout before the following fresh-login scenario', () => {
+  const logout = iosActorLogout;
+  for (const name of ['03-reconnect-applied.yaml', '05-multi-work-facility.yaml', '06b-relaunch-conflict.yaml', '07-supervisor-approval.yaml']) {
+    assert.ok(read(`mobile/e2e/maestro/${name}`).endsWith(logout), `${name} must close the previous iOS session through the supported UI`);
+  }
+  const devices = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
+  assert.ok(devices.endsWith('- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: device-recovery-sign-out\n      - extendedWaitUntil:\n          visible:\n            id: sign-in-workspace\n            enabled: true\n          timeout: 30000\n'));
+});
 test('device recovery reveals the exact footer after revocation without weakening either assertion', () => {
   const flow = read('mobile/e2e/maestro/08-device-deep-link-push.yaml');
   const expected = [
@@ -520,7 +529,7 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(repeat, /extendedWaitUntil:[\s\S]*id: "tab-label-more\|secure-unlock-evidence-retry"/);
   assert.ok(online.includes(iosLinkConfirmation));
   assert.ok(online.includes(iosUnmatchedRecovery));
-  assert.doesNotMatch(online.replace(iosLinkConfirmation, '').replace(iosUnmatchedRecovery, ''), /optional:|clearState:|launchApp:|runFlow:|keyUnavailable|KEY_UNAVAILABLE|GENERATION_STALE/);
+  assert.doesNotMatch(online.replace(iosLinkConfirmation, '').replace(iosUnmatchedRecovery, '').replace(iosActorLogout, ''), /optional:|clearState:|launchApp:|runFlow:|keyUnavailable|KEY_UNAVAILABLE|GENERATION_STALE/);
   const mandatory = online.slice(online.indexOf('- extendedWaitUntil:\n    visible:\n      id: tab-label-more'));
   assert.match(mandatory, /^- extendedWaitUntil:\n {4}visible:\n {6}id: tab-label-more\n {4}timeout: 60000\n- tapOn:\n {4}id: tab-label-more/);
   assert.match(mandatory, /scrollUntilVisible:[\s\S]*id: "sync-attention-state-\.\*"[\s\S]*timeout: 240000/);
