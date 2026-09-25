@@ -5,6 +5,36 @@ import path from 'node:path';
 const ZERO_SHA256 = '0'.repeat(64);
 const ANDROID_CAMERA_HASH_DISCOVERY = 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY';
 
+export type NativeDeviceIdentityDiagnostic = 'DEVICE_SET_EMPTY' | 'DEVICE_SET_MULTIPLE' | 'PLATFORM_UNSUPPORTED'
+    | 'DEVICE_NOT_FOUND' | 'PLATFORM_MISMATCH' | 'DEVICE_LOGGED_OUT' | 'DEVICE_INACTIVE'
+    | 'DEVICE_REVOKED' | 'DEVICE_STATE_INCONSISTENT';
+
+export function classifyNativeDeviceIdentity(input: {
+    observedDeviceCount: number;
+    expectedPlatform: unknown;
+    runDevice: { platform: unknown; isActive: unknown; revokedAt: unknown; revokeReason?: unknown } | null;
+}): NativeDeviceIdentityDiagnostic | null {
+    if (!Number.isSafeInteger(input.observedDeviceCount) || input.observedDeviceCount < 0) return 'DEVICE_STATE_INCONSISTENT';
+    if (input.observedDeviceCount === 0) return 'DEVICE_SET_EMPTY';
+    if (input.observedDeviceCount !== 1) return 'DEVICE_SET_MULTIPLE';
+    if (input.expectedPlatform !== 'IOS' && input.expectedPlatform !== 'ANDROID') return 'PLATFORM_UNSUPPORTED';
+    if (!input.runDevice) return 'DEVICE_NOT_FOUND';
+    if (input.runDevice.platform !== input.expectedPlatform) return 'PLATFORM_MISMATCH';
+    if (input.runDevice.revokedAt !== null
+        && (!(input.runDevice.revokedAt instanceof Date) || !Number.isFinite(input.runDevice.revokedAt.getTime()))) {
+        return 'DEVICE_STATE_INCONSISTENT';
+    }
+    if (input.runDevice.isActive === false && input.runDevice.revokedAt != null && input.runDevice.revokeReason === 'LOGOUT') {
+        return 'DEVICE_LOGGED_OUT';
+    }
+    if (input.runDevice.isActive !== true && input.runDevice.isActive !== false) return 'DEVICE_STATE_INCONSISTENT';
+    if (input.runDevice.isActive === false && input.runDevice.revokedAt == null) return 'DEVICE_INACTIVE';
+    if (input.runDevice.isActive === true && input.runDevice.revokedAt != null) return 'DEVICE_STATE_INCONSISTENT';
+    if (input.runDevice.isActive === false) return 'DEVICE_REVOKED';
+    if (input.runDevice.revokedAt != null) return 'DEVICE_REVOKED';
+    return null;
+}
+
 export function validateNativeAttachmentHash(input: {
     expectedSha256: string;
     observedSha256: string;

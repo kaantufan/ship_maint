@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { Prisma, PrismaClient, Sector, UserRole, UserStatus } from '@prisma/client';
 import {
     assertNativeChangeEventOperationIds,
+    classifyNativeDeviceIdentity,
     readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
     validateNativeAttachmentHash,
@@ -1760,11 +1761,17 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             userId: expectation.principalId,
             createdAt: { gte: startedAt },
         },
-        select: { id: true, platform: true, isActive: true, revokedAt: true },
+        select: { id: true, platform: true, isActive: true, revokedAt: true, revokeReason: true },
     }) : null;
     if (!expectedPlatform || !runDevice || runDevice.platform !== expectedPlatform
         || runDevice.isActive !== true || runDevice.revokedAt !== null) {
-        throw new Error('Native run device identity is not exact');
+        const classification = classifyNativeDeviceIdentity({
+            observedDeviceCount: observedDeviceIds.size,
+            expectedPlatform,
+            runDevice,
+        }) ?? 'DEVICE_STATE_INCONSISTENT';
+        const scenario = ['baseline', 'multipartConflict', 'approval'].includes(scenarioName) ? scenarioName : 'UNKNOWN';
+        throw new Error(`Native run device identity is not exact scenario=${scenario} verifier=${classification}`);
     }
     const runExpectation: NativeRunScenarioExpectation = {
         ...expectation,

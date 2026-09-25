@@ -858,9 +858,16 @@ if [[ "$native_mode" == 1 ]]; then
   fi
   phase='native-ui-applied'
   for native_scenario in baseline multipartConflict approval; do
-    NERYTH_MOBILE_E2E_NATIVE_SCENARIO="$native_scenario" \
+    printf 'native scenario=%s verifier=START\n' "$native_scenario" >>"$backend_log"
+    if NERYTH_MOBILE_E2E_NATIVE_SCENARIO="$native_scenario" \
       npm --prefix backend run --silent mobile:e2e:fixture:verify-native \
-      >"$native_dir/native-db-$native_scenario.json"
+      >"$native_dir/native-db-$native_scenario.json"; then
+      printf 'native scenario=%s verifier=PASS\n' "$native_scenario" >>"$backend_log"
+    else
+      verifier_status="$?"
+      printf 'native scenario=%s verifier=FAILED\n' "$native_scenario" >>"$backend_log"
+      exit "$verifier_status"
+    fi
   done
   node "$script_dir/evidence-receipt.mjs" native-scenarios \
     --manifest "$manifest_path" \

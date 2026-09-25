@@ -11,6 +11,7 @@ import {
 } from '../services/mobileAccountAccessService';
 import {
     assertNativeChangeEventOperationIds,
+    classifyNativeDeviceIdentity,
     readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
     validateNativeAttachmentHash,
@@ -200,6 +201,37 @@ function parsePaidAccountContract(stdout: string, expectedCompanyId: string): Pa
 }
 
 describe('mobile E2E fixture environment contract', () => {
+    it('never classifies malformed device metadata as a valid identity or a proven logout', () => {
+        const base = { observedDeviceCount: 1, expectedPlatform: 'IOS', runDevice: { platform: 'IOS', isActive: true, revokedAt: null } };
+        for (const count of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+            expect(classifyNativeDeviceIdentity({ ...base, observedDeviceCount: count })).toBe('DEVICE_STATE_INCONSISTENT');
+        }
+        for (const revokedAt of [undefined, 'private-value', true, new Date(Number.NaN)]) {
+            expect(classifyNativeDeviceIdentity({ ...base, runDevice: { ...base.runDevice, revokedAt } })).toBe('DEVICE_STATE_INCONSISTENT');
+            expect(classifyNativeDeviceIdentity({ ...base, runDevice: { ...base.runDevice, isActive: false, revokedAt, revokeReason: 'LOGOUT' } })).toBe('DEVICE_STATE_INCONSISTENT');
+        }
+    });
+    it('classifies native device identity failures using closed enums only', () => {
+        const base = { observedDeviceCount: 1, expectedPlatform: 'IOS', runDevice: { platform: 'IOS', isActive: true, revokedAt: null } };
+        expect(classifyNativeDeviceIdentity(base)).toBeNull();
+        const cases: Array<[Parameters<typeof classifyNativeDeviceIdentity>[0], string]> = [
+            [{ ...base, observedDeviceCount: 0 }, 'DEVICE_SET_EMPTY'],
+            [{ ...base, observedDeviceCount: 2 }, 'DEVICE_SET_MULTIPLE'],
+            [{ ...base, expectedPlatform: 'secret-platform' }, 'PLATFORM_UNSUPPORTED'],
+            [{ ...base, runDevice: null }, 'DEVICE_NOT_FOUND'],
+            [{ ...base, runDevice: { ...base.runDevice, platform: 'secret-platform' } }, 'PLATFORM_MISMATCH'],
+            [{ ...base, runDevice: { ...base.runDevice, isActive: false, revokedAt: new Date(), revokeReason: 'LOGOUT' } }, 'DEVICE_LOGGED_OUT'],
+            [{ ...base, runDevice: { ...base.runDevice, isActive: false } }, 'DEVICE_INACTIVE'],
+            [{ ...base, runDevice: { ...base.runDevice, isActive: false, revokedAt: new Date(), revokeReason: 'SECRET_REASON' } }, 'DEVICE_REVOKED'],
+            [{ ...base, runDevice: { ...base.runDevice, revokedAt: new Date() } }, 'DEVICE_STATE_INCONSISTENT'],
+        ];
+        for (const [input, expected] of cases) {
+            const result = classifyNativeDeviceIdentity(input);
+            expect(result).toBe(expected);
+            expect(JSON.stringify(result)).not.toMatch(/secret|private|LOGOUT/i);
+        }
+        expect(classifyNativeDeviceIdentity({ ...base, expectedPlatform: 'hostile private-value' })).toBe('PLATFORM_UNSUPPORTED');
+    });
     it('builds a deterministic paid account graph that the mobile authority classifies as FULL', () => {
         const runNonce = 'a'.repeat(32);
         const companyId = uuid(runNonce);
