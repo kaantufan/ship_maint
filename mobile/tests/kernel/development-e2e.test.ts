@@ -4,6 +4,7 @@ import {
   recordDevelopmentE2eEvidenceDiagnostic,
   recordDevelopmentE2eSyncProgress,
   recordDevelopmentE2eFetchDiagnostic,
+  recordDevelopmentE2eSettingsDiagnostic,
   createDevelopmentE2ePdfDocumentFixture,
   probeDevelopmentE2eApi,
   isDisposableMobileE2eEnabled,
@@ -294,6 +295,43 @@ describe('private disposable evidence diagnostics', () => {
     const journal = JSON.parse(new TextDecoder().decode(before));
     expect(journal.events).toHaveLength(32);
     expect(journal.events.every((event: unknown) => JSON.stringify(event) === '{"stage":"READ","status":"START","code":null}')).toBe(true);
+  });
+});
+
+describe('private disposable settings diagnostics', () => {
+  const previousMode = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+  afterEach(() => {
+    if (previousMode === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = previousMode;
+    mockFiles.clear();
+  });
+  it('does not write outside disposable mode, caps at 32, and excludes invalid payloads', () => {
+    delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    recordDevelopmentE2eSettingsDiagnostic({ event: 'MOUNT' });
+    expect(mockFiles.size).toBe(0);
+
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+    for (let i = 0; i < 40; i++) recordDevelopmentE2eSettingsDiagnostic({ event: 'LOCALE_PRESS' });
+    const file = '/cache/neryth-disposable-settings-diagnostics-v1.json';
+    const before = mockFiles.get(file);
+    recordDevelopmentE2eSettingsDiagnostic({ event: 'PRIVATE_EVENT', payload: 'private' });
+    recordDevelopmentE2eSettingsDiagnostic({ get event() { throw new Error('private payload'); } });
+    expect(mockFiles.get(file)).toEqual(before);
+    const journal = JSON.parse(new TextDecoder().decode(before));
+    expect(journal.events).toHaveLength(32);
+    expect(journal.events.every((event: unknown) => JSON.stringify(event) === '{"event":"LOCALE_PRESS"}')).toBe(true);
+  });
+  it('swallows a settings diagnostic filesystem write failure', () => {
+    process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+    const write = jest.spyOn(File.prototype, 'write').mockImplementation(() => { throw new Error('private payload'); });
+    try { expect(recordDevelopmentE2eSettingsDiagnostic({ event: 'MOUNT' })).toBeUndefined(); }
+    finally { write.mockRestore(); }
+  });
+  it('production no-op stub does not touch filesystem state', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const stub = require('@/e2e/developmentE2e.disabled') as typeof import('@/e2e/developmentE2e.disabled');
+    stub.recordDevelopmentE2eSettingsDiagnostic({ event: 'MOUNT', payload: 'private' });
+    expect(mockFiles.size).toBe(0);
   });
 });
 

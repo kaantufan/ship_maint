@@ -47,6 +47,19 @@ test('settings UI binds durable theme and motion preferences to accessible radio
   assert.match(source, /minimumTouchTarget/);
 });
 
+test('settings diagnostics are fixed-event best effort around unchanged settings commands', () => {
+  const source = read('src/components/AccountSettingsCard.tsx');
+  const diagnostics = read('src/e2e/settingsDiagnostics.ts');
+  assert.match(source, /try \{ recordDevelopmentE2eSettingsDiagnostic\(\{ event \}\); \} catch/);
+  assert.match(source, /await changeAppLocale\(locale\);\s*diagnostic\('LOCALE_APPLIED'\)/);
+  assert.match(source, /catch \{\s*diagnostic\('LOCALE_FAILED'\)/);
+  assert.match(source, /localeFlight\.current = true;\s*setLocaleBusy\(true\);\s*setWriteFailed\(false\);\s*diagnostic\('LOCALE_START'\)/);
+  assert.match(source, /diagnostic\('MOUNT'\)/);
+  assert.match(diagnostics, /'MOUNT'.*'LOCALE_PRESS'.*'LOCALE_IGNORED_BUSY'.*'LOCALE_START'.*'LOCALE_APPLIED'.*'LOCALE_FAILED'.*'THEME_PRESS'.*'THEME_APPLIED'.*'THEME_FAILED'/s);
+  assert.match(diagnostics, /Object\.freeze\(\{ event: event as SettingsDiagnosticEvent \}\)/);
+  assert.match(diagnostics, /Readonly<\{ event: SettingsDiagnosticEvent \}>/);
+});
+
 test('privacy recovery state is never presented as no deletion request', () => {
   const source = read('src/components/PrivacyStatusCard.tsx');
   const runtimeTypes = read('src/runtime/types.ts');

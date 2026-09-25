@@ -10,6 +10,7 @@ import { MobileTransportError } from '@/api/client';
 import type { OwnedPdfDocument } from '@/evidence/document';
 import { inspectExactPdf } from '@/evidence/pdf';
 import type { SecureSecretStore } from '@/security/secureStore';
+import { sanitizeSettingsDiagnostic, type SettingsDiagnostic } from './settingsDiagnostics';
 
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
 const UNLOCK_SENTINEL = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
@@ -407,4 +408,17 @@ export function recordDevelopmentE2eFetchDiagnostic(value: unknown): void {
     new File(Paths.cache, 'neryth-disposable-fetch-diagnostics-v1.json')
       .write(JSON.stringify({ version: 1, events: fetchDiagnosticJournal }));
   }).catch(() => { /* Optional diagnostic storage never changes the fetch result. */ });
+}
+
+const settingsDiagnosticJournal: SettingsDiagnostic[] = [];
+export function recordDevelopmentE2eSettingsDiagnostic(value: unknown): void {
+  try {
+    if (!isDisposableMobileE2eEnabled()) return;
+    const event = sanitizeSettingsDiagnostic(value);
+    if (!event) return;
+    settingsDiagnosticJournal.push(event);
+    if (settingsDiagnosticJournal.length > 32) settingsDiagnosticJournal.shift();
+    new File(Paths.cache, 'neryth-disposable-settings-diagnostics-v1.json')
+      .write(JSON.stringify({ version: 1, events: settingsDiagnosticJournal }));
+  } catch { /* Diagnostics are best effort; never affect settings commands. */ }
 }

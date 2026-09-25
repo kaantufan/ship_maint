@@ -54,3 +54,5 @@ export async function createDevelopmentE2ePdfDocumentFixture(): Promise<OwnedPdf
 export function recordDevelopmentE2eEvidenceDiagnostic(_value: unknown): void {}
 
 export function recordDevelopmentE2eSyncProgress(_value: unknown): void {}
+
+export function recordDevelopmentE2eSettingsDiagnostic(_value: unknown): void {}
