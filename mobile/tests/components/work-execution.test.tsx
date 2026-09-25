@@ -614,6 +614,190 @@ test('normalizes a locale decimal comma before persisting inventory consumption'
   await waitFor(() => expect(drafts.at(-1)?.inventoryConsumptions[0]?.quantity).toBe('1.5'));
 });
 
+test('meter input keeps the latest controlled text visible while serialized persistence is deferred', async () => {
+  const persisted: WorkExecutionDraft[] = [];
+  const releases: (() => void)[] = [];
+  const initial = { ...readyForEvidence(), meter: { ...startForTest().meter!, value: '' } };
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={initial}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={(draft) => {
+      persisted.push(draft);
+      if (persisted.length === 1) return new Promise<void>((resolve) => { releases.push(resolve); });
+    }}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+
+  const input = view.getByTestId('meter-input');
+  expect(input).toBeOnTheScreen();
+  fireEvent.changeText(input, '1');
+  await waitFor(() => expect(persisted).toHaveLength(1));
+  fireEvent.changeText(view.getByTestId('meter-input'), '10');
+  fireEvent.changeText(view.getByTestId('meter-input'), '101');
+
+  // Assert the component's controlled prop only; this does not model native IME behavior.
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  expect(persisted.map((draft) => draft.meter?.value)).toEqual(['1']);
+
+  await act(async () => { releases[0]!(); });
+  await waitFor(() => expect(persisted).toHaveLength(3));
+  expect(persisted.map((draft) => draft.meter?.value)).toEqual(['1', '10', '101']);
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  fireEvent.changeText(view.getByTestId('meter-input'), '');
+  await waitFor(() => expect(persisted).toHaveLength(4));
+  expect(persisted[3]?.meter?.value).toBe('');
+  expect(view.getByTestId('meter-input').props.value).toBe('');
+});
+
+test('an older meter write failure cannot roll back a newer value while its write remains pending', async () => {
+  const persisted: WorkExecutionDraft[] = [];
+  let rejectFirst!: (error: Error) => void;
+  let releaseSecond!: () => void;
+  let releaseThird!: () => void;
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...readyForEvidence(), meter: { ...startForTest().meter!, value: '' } }}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={(draft) => {
+      persisted.push(draft);
+      if (persisted.length === 1) return new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
+      if (persisted.length === 2) return new Promise<void>((resolve) => { releaseSecond = resolve; });
+      if (persisted.length === 3) return new Promise<void>((resolve) => { releaseThird = resolve; });
+    }}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+  const input = view.getByTestId('meter-input');
+  fireEvent.changeText(input, '1');
+  await waitFor(() => expect(persisted).toHaveLength(1));
+  fireEvent.changeText(view.getByTestId('meter-input'), '10');
+  fireEvent.changeText(view.getByTestId('meter-input'), '101');
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+
+  await act(async () => { rejectFirst(new Error('DISK_WRITE_FAILED')); });
+  await waitFor(() => expect(persisted).toHaveLength(2));
+  expect(persisted.map((draft) => draft.meter?.value)).toEqual(['1', '10']);
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  await act(async () => { releaseSecond(); });
+  await waitFor(() => expect(persisted).toHaveLength(3));
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  await act(async () => { releaseThird(); });
+  expect(persisted.map((draft) => draft.meter?.value)).toEqual(['1', '10', '101']);
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+});
+
+test('latest meter persistence failure rolls the display back and exposes the save error', async () => {
+  let rejectSave!: (error: Error) => void;
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...readyForEvidence(), meter: { ...startForTest().meter!, value: '' } }}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={() => new Promise<void>((_resolve, reject) => { rejectSave = reject; })}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+  fireEvent.changeText(view.getByTestId('meter-input'), '101');
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  await waitFor(() => expect(rejectSave).toEqual(expect.any(Function)));
+  await act(async () => { rejectSave(new Error('DISK_WRITE_FAILED')); });
+  expect(view.getByTestId('meter-input').props.value).toBe('');
+  expect(view.getByTestId('work-save-error')).toBeOnTheScreen();
+});
+
+test('meter overlay masks same-scope snapshots while pending, then yields to newer authoritative revisions', async () => {
+  let release!: () => void;
+  const initial = { ...readyForEvidence(), meter: { ...startForTest().meter!, value: '' } };
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={initial}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={() => new Promise<void>((resolve) => { release = resolve; })}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+  fireEvent.changeText(view.getByTestId('meter-input'), '101');
+  await waitFor(() => expect(release).toEqual(expect.any(Function)));
+  const stale = { ...initial, meter: { ...initial.meter!, value: '7' }, updatedAt: '2026-08-04T00:00:00.000Z' };
+  view.rerender(<WorkExecutionRunner cachedWork={work} initialDraft={stale} onCaptureCleanupFailure={jest.fn()} onDiscardEvidence={jest.fn()} onDraftChange={() => new Promise<void>((resolve) => { release = resolve; })} onProtectPhoto={async () => evidence} onQueue={jest.fn()} role="TECHNICIAN" />);
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  const inFlightSnapshot = { ...initial, meter: { ...initial.meter!, value: '202' }, updatedAt: '9998-08-07T00:00:00.000Z' };
+  view.rerender(<WorkExecutionRunner cachedWork={work} initialDraft={inFlightSnapshot} onCaptureCleanupFailure={jest.fn()} onDiscardEvidence={jest.fn()} onDraftChange={() => new Promise<void>((resolve) => { release = resolve; })} onProtectPhoto={async () => evidence} onQueue={jest.fn()} role="TECHNICIAN" />);
+  expect(view.getByTestId('meter-input').props.value).toBe('101');
+  await act(async () => { release(); });
+  expect(view.getByTestId('meter-input').props.value).toBe('202');
+
+  const authoritative = { ...initial, meter: { ...initial.meter!, value: '303' }, updatedAt: '9999-08-08T00:00:00.000Z' };
+  view.rerender(<WorkExecutionRunner cachedWork={work} initialDraft={authoritative} onCaptureCleanupFailure={jest.fn()} onDiscardEvidence={jest.fn()} onDraftChange={jest.fn()} onProtectPhoto={async () => evidence} onQueue={jest.fn()} role="TECHNICIAN" />);
+  expect(view.getByTestId('meter-input').props.value).toBe('303');
+});
+
+test('scope replacement drops the old overlay and ignores its later persistence settlement', async () => {
+  let releaseOld!: () => void;
+  const oldDraft = { ...readyForEvidence(), meter: { ...startForTest().meter!, value: '' } };
+  const oldProps = { cachedWork: work, initialDraft: oldDraft, onCaptureCleanupFailure: jest.fn(), onDiscardEvidence: jest.fn(), onDraftChange: () => new Promise<void>((resolve) => { releaseOld = resolve; }), onProtectPhoto: async () => evidence, onQueue: jest.fn(), role: 'TECHNICIAN' as const };
+  const view = render(<WorkExecutionRunner {...oldProps} />);
+  fireEvent.changeText(view.getByTestId('meter-input'), '101');
+  await waitFor(() => expect(releaseOld).toEqual(expect.any(Function)));
+  const newWork = { ...work, workOrderId: '00000000-0000-4000-8000-000000000088' };
+  const newDraft = { ...oldDraft, workOrderId: newWork.workOrderId, meter: { ...oldDraft.meter!, value: '' } };
+  view.rerender(<WorkExecutionRunner {...oldProps} cachedWork={newWork} initialDraft={newDraft} onDraftChange={jest.fn()} />);
+  expect(view.getByTestId('meter-input').props.value).toBe('');
+  await act(async () => { releaseOld(); });
+  expect(view.getByTestId('meter-input').props.value).toBe('');
+});
+
+test('comment and inventory quantity overlays render rapid edits while preserving every normalized write', async () => {
+  const inventoryId = '00000000-0000-4000-8000-000000000032';
+  const persisted: WorkExecutionDraft[] = [];
+  const releases: (() => void)[] = [];
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={{ ...readyForEvidence(), meter: { ...startForTest().meter!, value: '' } }}
+    inventoryItems={[{ id: inventoryId, name: 'Seal kit', currentStock: '4', version: 6, unit: 'ea' }]}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={(draft) => {
+      persisted.push(draft);
+      if (persisted.length === 1 || persisted.length === 4) return new Promise<void>((resolve) => { releases.push(resolve); });
+    }}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+
+  fireEvent.changeText(view.getByTestId('work-comment'), 'a');
+  await waitFor(() => expect(persisted).toHaveLength(1));
+  fireEvent.changeText(view.getByTestId('work-comment'), 'ab');
+  fireEvent.changeText(view.getByTestId('work-comment'), 'abc');
+  expect(view.getByTestId('work-comment').props.value).toBe('abc');
+  await act(async () => { releases[0]!(); });
+  await waitFor(() => expect(persisted).toHaveLength(3));
+  expect(persisted.slice(0, 3).map((draft) => draft.comment)).toEqual(['a', 'ab', 'abc']);
+
+  fireEvent.press(view.getByTestId(`inventory-toggle-${inventoryId}`));
+  await waitFor(() => expect(view.getByTestId(`inventory-quantity-${inventoryId}`)).toBeOnTheScreen());
+  await waitFor(() => expect(persisted).toHaveLength(4));
+  const quantity = view.getByTestId(`inventory-quantity-${inventoryId}`);
+  fireEvent.changeText(quantity, '1,5');
+  await waitFor(() => expect(releases).toHaveLength(2));
+  fireEvent.changeText(view.getByTestId(`inventory-quantity-${inventoryId}`), '2,5');
+  expect(view.getByTestId(`inventory-quantity-${inventoryId}`).props.value).toBe('2,5');
+  await act(async () => { releases[1]!(); });
+  await waitFor(() => expect(persisted).toHaveLength(6));
+  expect(persisted.slice(4).map((draft) => draft.inventoryConsumptions[0]?.quantity)).toEqual(['1.5', '2.5']);
+  expect(view.getByTestId(`inventory-quantity-${inventoryId}`).props.value).toBe('2.5');
+});
+
 test('appends multiple READY evidence items and discards only an explicitly removed ciphertext', async () => {
   const oldEvidence = evidence;
   const replacement = {
@@ -830,6 +1014,7 @@ test('queue transition synchronously blocks Review Back and stale ordinary draft
 
   fireEvent.press(view.getByTestId('guided-previous'));
   const staleCaptureTime = pressCallbackIgnoringDisabled(view.getByTestId('capture-time-entry'));
+  const staleMeterChange = view.getByTestId('meter-input').props.onChangeText as (value: string) => void;
   fireEvent.press(view.getByTestId('guided-continue'));
   fireEvent.press(view.getByTestId('review-completion'));
   fireEvent.press(view.getByTestId('offline-submit'));
@@ -840,8 +1025,10 @@ test('queue transition synchronously blocks Review Back and stale ordinary draft
   act(() => {
     pressHandlerIgnoringDisabled(back);
     staleCaptureTime();
+    staleMeterChange('999');
   });
   expect(view.getByTestId('completion-review')).toBeOnTheScreen();
+  expect(view.queryByTestId('meter-input')).toBeNull();
   expect(onDraftChange).not.toHaveBeenCalled();
 
   releaseQueue({

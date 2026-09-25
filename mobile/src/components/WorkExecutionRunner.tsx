@@ -87,7 +87,7 @@ type WorkExecutionRunnerProps = {
 export function WorkExecutionRunner(props: WorkExecutionRunnerProps) {
   const work = props.initialDraft ?? props.cachedWork;
   const executionKey = work
-    ? `${work.companyId}:${work.principalId}:${work.authzVersion}:${work.facilityId}:${work.localId}`
+    ? `${work.companyId}:${work.principalId}:${work.authzVersion}:${work.facilityId}:${work.localId}:${work.workOrderId}`
     : 'no-selected-work';
   return <WorkExecutionRunnerSession key={executionKey} {...props} />;
 }
@@ -124,6 +124,8 @@ function WorkExecutionRunnerSession({
   const stepRef = useRef(step);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [textOverlays, setTextOverlays] = useState<Record<string, { ticket: number; value: string }>>({});
+  const textTicket = useRef(0);
   const pendingMutations = useRef(0);
   const [busy, setBusy] = useState(false);
   const [evidenceBusy, setEvidenceBusy] = useState(false);
@@ -135,6 +137,27 @@ function WorkExecutionRunnerSession({
   const responsive = resolveResponsiveLayout({ width, height, fontScale });
   const useHorizontalHeader = (width >= 360 && fontScale <= 1.3) || responsive.columns > 1;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
+
+  const updateTextOverlay = (field: string, value: string, mutation: (current: WorkExecutionDraft, now: string) => WorkExecutionDraft) => {
+    if (queueTransitionLocked.current || denied || !writeEnabled) return;
+    const ticket = ++textTicket.current;
+    setTextOverlays((current) => ({ ...current, [field]: { ticket, value } }));
+    void mutateLocalDraft(mutation).then(() => {
+      setTextOverlays((current) => {
+        if (current[field]?.ticket !== ticket) return current;
+        const next = { ...current };
+        delete next[field];
+        return next;
+      });
+    }, () => {
+      setTextOverlays((current) => {
+        if (current[field]?.ticket !== ticket) return current;
+        const next = { ...current };
+        delete next[field];
+        return next;
+      });
+    });
+  };
 
   const draft = initialDraft && (!localDraft || initialDraft.updatedAt >= localDraft.updatedAt)
     ? initialDraft
@@ -551,16 +574,16 @@ function WorkExecutionRunnerSession({
             accessibilityLabel={t('workExecution.meter.label')}
             editable={!busy}
             keyboardType="decimal-pad"
-            onChangeText={(value) => { void mutateLocalDraft((current, now) => ({
+            onChangeText={(value) => { updateTextOverlay('meter', value, (current, now) => ({
               ...current,
               meter: current.meter ? { ...current.meter, value } : null,
               updatedAt: now,
-            })).catch(() => undefined); }}
+            })); }}
             placeholder={t('workExecution.meter.placeholder')}
             placeholderTextColor={palette.mutedText}
             style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
             testID="meter-input"
-            value={meter.value}
+            value={textOverlays.meter?.value ?? meter.value}
           />
         </>
       ) : null}
@@ -589,16 +612,16 @@ function WorkExecutionRunnerSession({
         editable={!busy}
         maxLength={10_000}
         multiline
-        onChangeText={(comment) => { void mutateLocalDraft((current, now) => ({
+        onChangeText={(comment) => { updateTextOverlay('comment', comment, (current, now) => ({
           ...current,
           comment,
           updatedAt: now,
-        })).catch(() => undefined); }}
+        })); }}
         placeholder={t('workExecution.comment.placeholder')}
         placeholderTextColor={palette.mutedText}
         style={[styles.input, styles.comment, { borderColor: palette.border, color: palette.text }]}
         testID="work-comment"
-        value={draft.comment}
+        value={textOverlays.comment?.value ?? draft.comment}
       />
       {inventoryItems.length > 0 ? (
         <View style={styles.stack} testID="inventory-consumption">
@@ -637,18 +660,18 @@ function WorkExecutionRunnerSession({
                     accessibilityLabel={t('workExecution.inventory.quantity', { name: item.name })}
                     editable={!busy}
                     keyboardType="decimal-pad"
-                    onChangeText={(quantity) => { void mutateLocalDraft((current, now) => ({
+                    onChangeText={(quantity) => { updateTextOverlay(`quantity:${item.id}`, quantity, (current, now) => ({
                       ...current,
                       inventoryConsumptions: current.inventoryConsumptions.map((entry) => (
                         entry.inventoryItemId === item.id ? { ...entry, quantity: quantity.replace(',', '.') } : entry
                       )),
                       updatedAt: now,
-                    })).catch(() => undefined); }}
+                    })); }}
                     placeholder={t('workExecution.inventory.quantityPlaceholder')}
                     placeholderTextColor={palette.mutedText}
                     style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
                     testID={`inventory-quantity-${item.id}`}
-                    value={selected.quantity}
+                    value={textOverlays[`quantity:${item.id}`]?.value ?? selected.quantity}
                   />
                 ) : null}
               </View>
