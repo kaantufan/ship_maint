@@ -7,7 +7,7 @@ export default function DevicesRoute() {
   const router = useRouter();
   return (
     <RuntimeScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
-      <DeviceRecoveryPanel onBack={() => router.back()} />
+      <DeviceRecoveryPanel onBack={() => router.replace('/(tabs)/more')} />
     </RuntimeScaffold>
   );
 }
