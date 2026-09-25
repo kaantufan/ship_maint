@@ -154,7 +154,8 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     io.mkdirSync(output, { mode: 0o700 }); // Exclusive; never reuse/clobber earlier setup.
     if (!environment.PATH || !environment.JAVA_HOME || !environment.HOME) fail();
     const env = { PATH: environment.PATH, JAVA_HOME: environment.JAVA_HOME,
-      HOME: environment.HOME, TMPDIR: `${output}/`, LANG: 'tr_TR.UTF-8', LC_ALL: 'tr_TR.UTF-8' };
+      HOME: environment.HOME, TMPDIR: `${output}/`, LANG: 'tr_TR.UTF-8', LC_ALL: 'tr_TR.UTF-8',
+      MAESTRO_CLI_NO_ANALYTICS: '1' };
     const execute = (command, args, timeoutSeconds = 90) => {
       let recorded = false;
       const bytes = run(command, args, {

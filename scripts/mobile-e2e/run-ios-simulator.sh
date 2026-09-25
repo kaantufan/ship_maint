@@ -96,6 +96,8 @@ phase_failpoint after-simulator-cert
 java_prefix="$(brew --prefix openjdk@17)"
 export JAVA_HOME="$java_prefix/libexec/openjdk.jdk/Contents/Home"
 export PATH="$java_prefix/bin:$PATH"
+# Disable optional CLI telemetry only in this disposable runner and its children.
+export MAESTRO_CLI_NO_ANALYTICS=1
 run_ios_logged_step 'AutoFillOFF device setup' 720 "$native_dir/autofill-setup.log" \
   node "$script_dir/ios-autofill-setup.mjs" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE"
 

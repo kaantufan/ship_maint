@@ -194,6 +194,22 @@ test('cold Maestro version startup has a bounded allowance without relaxing exac
   assert.equal(wrong.calls.some((call) => call.args.includes('test')), false);
 });
 
+test('disposable Maestro commands disable analytics without forwarding fixture credentials or update overrides', (t) => {
+  const value = fixture(t);
+  value.execute();
+  const commands = value.calls.filter((call) => call.command === 'maestro');
+  assert.equal(commands.length, 7);
+  for (const call of commands) {
+    assert.equal(call.options.env.MAESTRO_CLI_NO_ANALYTICS, '1');
+    assert.equal(call.options.env.MAESTRO_DISABLE_UPDATE_CHECK, undefined);
+    assert.equal(call.options.env.MAESTRO_E2E_PASSWORD, undefined);
+  }
+  const runner = fs.readFileSync(path.join(directory, 'run-ios-simulator.sh'), 'utf8');
+  const optOut = runner.indexOf('export MAESTRO_CLI_NO_ANALYTICS=1\n');
+  assert.ok(optOut >= 0);
+  assert.ok(optOut < runner.indexOf("run_ios_logged_step 'AutoFillOFF device setup'"));
+});
+
 test('command failure, ineffective tap and state reverting on reopen cannot emit VERIFIED', (t) => {
   for (const failure of ['command', 'unchanged', 'reopened-on']) {
     const value = fixture(t, true, failure);
