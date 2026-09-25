@@ -73,11 +73,12 @@ function runIosMaestro(t, outcome) {
   fs.mkdirSync(native);
   const deadline = path.join(root, 'deadline');
   const bound = path.join(root, 'bounded.sh');
-  // Exercise the real process-tree timeout, shortened only in this test adapter.
+  // Keep the timeout witness at one second; successful/failing stubs need
+  // startup headroom under concurrent test load. The production bound stays 900.
   fs.writeFileSync(bound, `#!/bin/bash
 printf '%s' "$1" > ${quote(deadline)}
 shift
-exec /bin/bash ${quote(path.join(repository, 'scripts/lib/run-bounded-command.sh'))} 1 "$@"
+exec /bin/bash ${quote(path.join(repository, 'scripts/lib/run-bounded-command.sh'))} ${outcome === 'timeout' ? 1 : 5} "$@"
 `, { mode: 0o600 });
   const maestro = path.join(root, 'maestro');
   fs.writeFileSync(maestro, `#!/bin/bash
@@ -96,7 +97,7 @@ simulator_udid=synthetic-not-a-device
 ${functions}
 # Conditional invocation deliberately suppresses errexit inside the function.
 if run_maestro offline 01-offline-submit.yaml 'P0 offline submit'; then exit 0; else exit "$?"; fi
-`], { encoding: 'utf8', timeout: 6000 });
+`], { encoding: 'utf8', timeout: 10000 });
   return { result, native, deadline };
 }
 

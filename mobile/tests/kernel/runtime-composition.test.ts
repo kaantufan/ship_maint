@@ -4983,6 +4983,112 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.writes.some(({ value }) => value.includes(token))).toBe(false);
   });
 
+  it.each([false, true])('exits a privacy-only credential without normal-session mutation (foreign publication: %s)', async (foreignPublication) => {
+    let loginCount = 0;
+    let logoutCount = 0;
+    const fetcher = jest.fn(async (inputUrl: string | URL | Request) => {
+      const pathname = new URL(inputUrl.toString()).pathname;
+      switch (pathname) {
+        case '/api/v1/mobile/auth/workspace':
+          return mobileResponse({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' });
+        case '/api/v1/mobile/auth/challenge':
+          return mobileResponse({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' });
+        case '/api/v1/mobile/auth/login':
+          loginCount += 1;
+          return mobileResponse(loginCount === 1 ? {
+            outcome: 'SESSION', accessToken: 'ordinary-access-token', refreshToken: 'ordinary-refresh-token',
+            tokenType: 'Bearer', expiresInSeconds: 900, deviceId: ids.deviceId,
+            deviceSessionId: '00000000-0000-4000-8000-000000000006', integrityVerification: 'METADATA_ONLY',
+            accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+          } : {
+            outcome: 'PRIVACY_ONLY', privacyStatusToken: 'privacy-status-token', tokenType: 'Bearer',
+            expiresInSeconds: 300, access: 'PRIVACY_STATUS_ONLY',
+          });
+        case '/api/v1/mobile/me': return mobileResponse(me);
+        case '/api/v1/mobile/bootstrap': return mobileResponse(bootstrap);
+        case '/api/v1/mobile/auth/logout': logoutCount += 1; return mobileResponse({ revoked: true });
+        default: throw new Error('UNEXPECTED_TEST_AUTH_PATH');
+      }
+    });
+    const authGateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as unknown as typeof fetch);
+    const fixture = dependencies({ secrets: new Map() });
+    const normalServerLogout = jest.fn(async () => undefined);
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway,
+      createApi: () => ({ me: async () => me, bootstrap: async () => bootstrap, logout: normalServerLogout }) as never,
+    });
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'ordinary@example.com', password: 'synthetic-password' });
+    const ordinaryPhase = runtime.getSnapshot().phase;
+    await runtime.exitPrivacyStatus();
+    expect(runtime.getSnapshot().phase).toBe(ordinaryPhase);
+    expect(logoutCount).toBe(0);
+    await runtime.logout();
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(logoutCount).toBe(1);
+    await runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'synthetic-password' });
+    expect(runtime.getSnapshot().phase).toBe('PRIVACY_STATUS_ONLY');
+
+    // Every pending normal/durable cleanup state must retain the ordinary path.
+    const internal = runtime as unknown as Record<string, unknown>;
+    const fallback = jest.spyOn(runtime, 'logout').mockResolvedValue(undefined);
+    for (const field of ['session', 'api', 'vault', 'bootstrap', 'signer', 'authorization', 'syncEngine',
+      'pendingSessionLogin', 'privacyStatusDurableBinding', 'pendingVaultLock', 'pendingQueryScopeCleanup',
+      'logoutFenced', 'logoutFlight', 'logoutRecoveryFlight', 'logoutRecoveryHandle', 'logoutFencedAuthority',
+      'pendingDurableLogoutContinuation', 'pendingLogoutClosure', 'logoutClosureMarker', 'logoutClosureMarkerRequired',
+      'logoutIntentAttempt', 'logoutIntentReadAttempt', 'logoutIntentClearAttempt', 'logoutPendingAuthorityMutation',
+      'logoutPendingAuthorityMutationConflict', 'logoutOperation', 'logoutPendingAuthorityFenceToken',
+      'pendingDeletionRecoveryFlight', 'deletionClosureMarker', 'deletionClosureRecoveryBlocked',
+      'terminalSecurityTransitionInProgress', 'authoritativeTransitionOwner']) {
+      const original = internal[field];
+      internal[field] = {};
+      fallback.mockClear();
+      await runtime.exitPrivacyStatus();
+      expect(fallback).toHaveBeenCalledTimes(1);
+      internal[field] = original;
+    }
+    fallback.mockRestore();
+    // A different owner's durable material is not this ephemeral exit's property.
+    await fixture.dependencies.secretStore.set('unrelated-fixture-key', 'unrelated-fixture-value');
+    const credentialState = runtime as unknown as {
+      credentialPublicationCoordinator: ActiveRefreshCredentialCoordinator;
+      credentialSecretStore: Parameters<ActiveRefreshCredentialCoordinator['publish']>[1];
+    };
+    const foreignOwner = foreignPublication ? credentialState.credentialPublicationCoordinator.createOwner() : null;
+    if (foreignOwner) {
+      await credentialState.credentialPublicationCoordinator.publish(foreignOwner,
+        credentialState.credentialSecretStore, 'foreign-actor-refresh', () => true, ACTIVE_REFRESH_TOKEN_KEY);
+    }
+    const writesBeforeExit = fixture.writes.length;
+    let reentered = false;
+    const unsubscribe = runtime.subscribe(() => {
+      if (!reentered && runtime.getSnapshot().phase === 'SIGNED_OUT') {
+        reentered = true;
+        void runtime.exitPrivacyStatus();
+      }
+    });
+    await runtime.exitPrivacyStatus();
+    unsubscribe();
+
+    expect(reentered).toBe(true);
+    expect(logoutCount).toBe(1);
+    expect(fixture.writes).toHaveLength(writesBeforeExit);
+    expect(await fixture.dependencies.secretStore.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN'))
+      .toBe(foreignPublication ? 'foreign-actor-refresh' : null);
+    if (foreignOwner) {
+      expect(await credentialState.credentialPublicationCoordinator.removeIfOwner(foreignOwner,
+        credentialState.credentialSecretStore)).toBe(true);
+    }
+    expect(await fixture.dependencies.secretStore.get('unrelated-fixture-key')).toBe('unrelated-fixture-value');
+    expect(normalServerLogout).not.toHaveBeenCalled();
+    expect((runtime as unknown as { session: unknown; api: unknown; vault: unknown }).session).toBeNull();
+    expect((runtime as unknown as { session: unknown; api: unknown; vault: unknown }).api).toBeNull();
+    expect((runtime as unknown as { session: unknown; api: unknown; vault: unknown }).vault).toBeNull();
+    expect((runtime as unknown as { privacyStatusToken: string | null }).privacyStatusToken).toBeNull();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
+  });
+
   it('expires unbound privacy metadata as ephemeral after a retryable transport failure', async () => {
     let wallNow = Date.parse('2026-08-26T12:00:00.000Z');
     let monotonicNow = 1_000;

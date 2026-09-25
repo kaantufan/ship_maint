@@ -47,6 +47,7 @@ const dates = { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null };
 const support = { email: null, url: null };
 const mockRuntime = {
   logout: jest.fn(async () => undefined),
+  exitPrivacyStatus: jest.fn(async () => undefined),
   refreshPrivacyStatus: jest.fn(async () => undefined),
   signIn: jest.fn(async () => undefined),
 };
@@ -286,7 +287,8 @@ test('privacy status transport failure exposes accessible retry and exit without
   fireEvent.press(view.getByTestId('privacy-retry-action'));
   await waitFor(() => expect(mockRuntime.refreshPrivacyStatus).toHaveBeenCalledTimes(1));
   fireEvent.press(view.getByTestId('privacy-exit-action'));
-  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mockRuntime.exitPrivacyStatus).toHaveBeenCalledTimes(1));
+  expect(mockRuntime.logout).not.toHaveBeenCalled();
 });
 
 test('privacy status recovery shows the stale verified receipt and never falls through to no request', () => {

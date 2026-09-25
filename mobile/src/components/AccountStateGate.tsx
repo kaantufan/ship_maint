@@ -50,7 +50,7 @@ export function AccountStateGate({ children }: PropsWithChildren) {
     return (
       <AppScaffold titleKey="accountAccess.shell.title" subtitleKey="accountAccess.shell.description">
         <PrivacyStatusCard
-          onExit={() => runtime.logout()}
+          onExit={() => runtime.exitPrivacyStatus()}
           onRetry={() => runtime.refreshPrivacyStatus()}
           status={snapshot.privacyStatus}
         />

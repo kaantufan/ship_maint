@@ -15651,6 +15651,36 @@ export class ProductionMobileRuntime {
     return settled;
   }
 
+  exitPrivacyStatus(): Promise<void> {
+    // A stale privacy-screen callback must not log out a replacement account.
+    if (this.snapshot.phase !== 'PRIVACY_STATUS_ONLY') {
+      return this.logoutFlight ?? this.logoutRecoveryFlight ?? Promise.resolve();
+    }
+    const status = this.snapshot.privacyStatus;
+    const ephemeralOnly = status?.receiptSource === 'EPHEMERAL'
+      && ['READY', 'LOADING', 'RETRYABLE_ERROR'].includes(status.requestState)
+      && this.snapshot.writeAuthority === 'FROZEN'
+      && !this.session && !this.api && !this.vault && !this.bootstrap && !this.signer
+      && !this.authorization && !this.syncEngine && !this.pendingSessionLogin
+      && !this.privacyStatusDurableBinding && !this.pendingVaultLock && !this.pendingQueryScopeCleanup
+      && !this.logoutFenced && !this.logoutFlight && !this.logoutRecoveryFlight && !this.logoutRecoveryHandle
+      && !this.logoutFencedAuthority && !this.pendingDurableLogoutContinuation && !this.pendingLogoutClosure
+      && !this.logoutClosureMarker && !this.logoutClosureMarkerRequired && !this.logoutIntentAttempt
+      && !this.logoutIntentReadAttempt && !this.logoutIntentClearAttempt && !this.logoutPendingAuthorityMutation
+      && !this.logoutPendingAuthorityMutationConflict && !this.logoutOperation && !this.logoutPendingAuthorityFenceToken
+      && this.sparseLogoutSteps.size === 0 && !this.pendingDeletionRecoveryFlight
+      && !this.deletionClosureMarker && !this.deletionClosureRecoveryBlocked
+      && !this.terminalSecurityTransitionInProgress && !this.authoritativeTransitionOwner;
+    if (!ephemeralOnly) return this.logout();
+    // Like expiry, exiting an ephemeral status cancels only this runtime's
+    // volatile privacy capability. It neither owns nor mutates normal refresh
+    // credentials, native logout intents, vault files or durable deletion state.
+    const online = this.snapshot.online;
+    this.fenceWriteRuntime(false);
+    this.publish({ ...INITIAL_SNAPSHOT, phase: 'SIGNED_OUT', online, writeAuthority: 'FROZEN' });
+    return Promise.resolve();
+  }
+
   logout(): Promise<void> {
     if (this.logoutFlight) return this.logoutFlight;
     if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
