@@ -199,3 +199,8 @@ name: P1 account read-only privacy recovery
     id: privacy-status-error
 - tapOn:
     id: privacy-exit-action
+- extendedWaitUntil:
+    visible:
+      id: sign-in-workspace
+      enabled: true
+    timeout: 30000
