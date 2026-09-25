@@ -93,6 +93,7 @@ function fixture(t, initial = true, failure = '', processResult = null, processS
     return actual.startsWith(root) ? runRoot + actual.slice(root.length) : actual;
   };
   const calls = [];
+  const published = [];
   let on = initial;
   const run = (command, args, options) => {
     calls.push({ command, args, options });
@@ -140,10 +141,24 @@ function fixture(t, initial = true, failure = '', processResult = null, processS
         return { status: 0, signal: null, stdout: run(command, args, options), stderr: Buffer.from('private stream sentinel') };
       },
     }),
+    onCommandDiagnostic: (record) => published.push(record),
     environment: { PATH: '/usr/bin:/bin', JAVA_HOME: '/known/java17', HOME: '/preserved-user-home',
       MAESTRO_E2E_PASSWORD: 'must-not-pass' } });
-  return { root, io, calls, execute };
+  return { root, io, calls, execute, published };
 }
+
+test('CLI diagnostics preserve a version timeout with fixed metadata and no command streams', (t) => {
+  const value = fixture(t, true, '', { status: 124, signal: null,
+    stdout: Buffer.from('private output'), stderr: Buffer.from('private error') }, 'maestro-version');
+  assert.throws(value.execute, /IOS_AUTOFILL_SETUP_REJECTED:maestro-version/);
+  const record = value.published.at(-1);
+  assert.equal(record.event, 'ios_setup_command');
+  assert.equal(record.stage, 'maestro-version');
+  assert.equal(record.status, 124);
+  assert.deepEqual(Object.keys(record).sort(), ['event', 'schemaVersion', 'stage', 'status', 'signal',
+    'errorCode', 'elapsedMilliseconds', 'metadataValid'].sort());
+  assert.doesNotMatch(JSON.stringify(value.published), /private output|private error|must-not-pass|AAAA/);
+});
 
 test('observed ON dispatches one bounded disable flow and requires reopened OFF', (t) => {
   const value = fixture(t); const result = value.execute();

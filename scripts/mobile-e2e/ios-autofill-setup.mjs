@@ -140,7 +140,8 @@ export function boundedRun(command, args, { env, timeoutSeconds, stage, onDiagno
   return result.stdout;
 }
 
-export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, environment = process.env } = {}) {
+export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, environment = process.env,
+  onCommandDiagnostic = () => {} } = {}) {
   let stage = 'ownership';
   try {
     if (!/^[0-9a-f]{32,64}$/.test(nonce ?? '') || runRoot !== `/private/tmp/neryth-mobile-e2e.${nonce}`) fail();
@@ -172,6 +173,7 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
             errorCode: diagnostic.errorCode, elapsedMilliseconds: diagnostic.elapsedMilliseconds, metadataValid: diagnostic.metadataValid };
           io.writeFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' });
           privatePath(io, file, false);
+          onCommandDiagnostic({ event: 'ios_setup_command', ...record });
           recorded = true;
           if (!diagnostic.metadataValid || diagnostic.elapsedMilliseconds === null || diagnostic.status !== 0 || diagnostic.signal !== null || diagnostic.errorCode !== null) fail();
         },
@@ -248,7 +250,9 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
     if (process.argv.length !== 4) fail();
-    setupIosAutoFill(...process.argv.slice(2));
+    setupIosAutoFill(...process.argv.slice(2), {
+      onCommandDiagnostic: (record) => process.stdout.write(`${JSON.stringify(record)}\n`),
+    });
     process.stdout.write('AutoFillOFF setup VERIFIED; PasswordManagerON_UNVERIFIED\n');
   } catch (error) {
     process.stderr.write(`${error.message}\n`); process.exitCode = 1;
