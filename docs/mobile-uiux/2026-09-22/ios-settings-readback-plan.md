@@ -23,3 +23,9 @@ Files: `mobile/e2e/maestro/09-a11y-rtl-tablet.yaml`, `scripts/mobile-e2e/wave3-r
 - [ ] Establish native acceptance. Only ten successful UI flows plus authoritative verification and independent `validate-receipt --require-pass` establish acceptance.
 
 History recovery and secret review remain separate publishing gates. No push until all required gates are complete.
+
+## Follow-up: native tab overlap
+
+Run `000ab751/8bc8a707e5b76b9af321bd0cae756016` passed all10UI flows, including the unchanged checked-text assertions. A later run `2dbfc799/d54b85c7fa09f1ca534505040df07eaa` passed English/light readbacks but failed reacquiring the enabled Turkish control. Its screenshot shows the Inbox tab active while English remains selected, not merely a settings control below the viewport. This establishes unintended navigation; the precise touch/layout race remains inferred.
+
+Next bounded experiment: after each existing full-visibility radio scroll, wait for animation completion at most2000ms, require the exact control enabled, and tap its upper interior point (`50%,20%`) rather than its center near native tab chrome. Both platforms keep the same mandatory selected-state readbacks; Android interaction coordinates change and need native regression validation. No retries, optional assertions, session reset, or automatic navigation recovery is added. Source contract tests first failed for the missing targeting/stability requirements. Native proof remains required.
