@@ -29,7 +29,7 @@ done
 [[ ! -e "$repository_root/mobile/android" && ! -L "$repository_root/mobile/android" ]] \
   || mobile_e2e_die 'Android E2E requires an absent generated mobile/android tree'
 
-fixture_path="$repository_root/mobile/e2e/fixtures/ios-camera-v1.json"
+fixture_path="$repository_root/mobile/e2e/fixtures/android-camera-v1.json"
 # shellcheck disable=SC2016
 fixture_expected_sha="$(node -e '
 const value=require(process.argv[1]);

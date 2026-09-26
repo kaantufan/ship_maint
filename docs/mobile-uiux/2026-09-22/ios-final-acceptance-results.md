@@ -4,6 +4,24 @@ Date: 2026-09-25
 
 ## Latest continuation checkpoint
 
+### Confirmed canonical iOS phone acceptance
+
+**Native run PASS**, source `d9444fc5f0d71588d2a6048cb4c94b3b42caa45e`, run `894114eddb6f5c0fe6a79e7ea8fe975e`. This is a scoped native acceptance result, not publication or production readiness.
+
+The exact canonical command used pinned Node22.13.0 with `npm_config_offline=true JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone`. All10UI scenarios, four public startup transitions, baseline/conflict/approval authoritative database checks, and all six PostgreSQL race cases passed. All13 cleanup status codes were zero, source/redaction verified, and both primary/cleanup phases completed.
+
+Primary independently ran `node scripts/mobile-e2e/evidence-receipt.mjs validate-receipt --receipt <report>/receipt.json --artifact-dir <report> --expected-commit d9444fc5f0d71588d2a6048cb4c94b3b42caa45e --require-pass` against `/private/tmp/neryth-mobile-e2e-reports/d9444fc5f0d71588d2a6048cb4c94b3b42caa45e/894114eddb6f5c0fe6a79e7ea8fe975e`: exit0.
+
+The final blocker was confirmed as multipartConflict's intentional LOGOUT. Verification now requires the exact post-scenario logout proof only for iOS conflict/approval, including chronology, full-identity audit and cleared credential/push state; baseline and Android remain active-device gated. See [lifecycle proof](native-post-logout-verification-plan.md). The current642-byte iOS camera pin is also proven against actual application upload and stored-object bytes. Earlier failed reports remain unchanged.
+
+Limits: large-text acceptance uses a retained-session cold launch, not proof that the earlier live OS-font-change clipping is resolved. Physical-device, provider/store and production release evidence remain outside this run. Later executable changes need applicable regression evidence; the source SHA above is the tested cut.
+
+### Publication remains incomplete
+
+The integration checkout is a linked worktree whose Git object store is shared with the recovery repository. A proposed direct-copy mode refused that non-private target before writing. Recovery now stages only hash-verified original objects in a separate private bare repository, without writing source refs or shallow metadata. The private pool held7009 objects at the latest staging checkpoint but still lacked full ancestry; it has no publication ref yet. Unresolved secret review and current-source Android regressions still block push. No push or deploy occurred.
+
+## Earlier continuation checkpoint (preserved)
+
 **PARTIAL: the complete session goal remains open.** Latest native-tested candidate: `45987eb67c67cc8d0b3c75da99d47a0d6487b0a4`. No remote write or deployment occurred.
 
 ### Confirmed progress

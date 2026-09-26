@@ -27,3 +27,7 @@ Publication still requires complete Git ancestry, secret review and final regres
 ## Pre-native validation
 
 Primary reran on Node22.13.0:31 fixture-contract tests, backend typecheck/lint,392 harness tests, raw-SQL scope and upsert scope checks all succeeded. An independent read-only review found no blanket inactive-device allowance or scope bypass. Refresh proof uses counts only (current hash, previous hash and expiry), never selecting credential values; the audit query is limited to two timestamp-only rows so duplicates fail. Native validation of the new lifecycle expectation is still pending.
+
+## Native result
+
+Fresh candidate `d9444fc5f0d71588d2a6048cb4c94b3b42caa45e`, run `894114eddb6f5c0fe6a79e7ea8fe975e`: baseline, multipartConflict and approval verifiers all passed, as did10UI scenarios, four public startup transitions and6/6PostgreSQL races. Independent `validate-receipt --require-pass` exited0. All13 cleanup status codes were zero. The full session goal remains open for history/security and remaining regression/publication gates.

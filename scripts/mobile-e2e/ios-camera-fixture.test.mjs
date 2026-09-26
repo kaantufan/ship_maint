@@ -22,3 +22,21 @@ test('iOS camera pin binds the unchanged public source and independently observe
   assert.match(read('mobile/src/evidence/native.ts'), /manipulateAsync\(uri, \[\], \{\s*base64: false,\s*compress: 0\.9,\s*format: SaveFormat.JPEG,/);
   assert.match(read('mobile/src/evidence/pipeline.ts'), /stripReencodedJpegMetadata\(preparedBytes\)/);
 });
+
+test('native camera pins are platform-specific while retaining the same synthetic source', () => {
+  const ios = JSON.parse(read('mobile/e2e/fixtures/ios-camera-v1.json'));
+  const android = JSON.parse(read('mobile/e2e/fixtures/android-camera-v1.json'));
+  assert.equal(android.schemaVersion, 1);
+  assert.equal(android.sourceSha256, ios.sourceSha256);
+  assert.equal(android.exifExpected, false);
+  assert.equal(android.expectedSanitizedSha256, 'dc68513cf2ef5acd2c87909abf229c2604c60483029598ecb6aa62a77ba2bd77');
+  assert.notEqual(android.expectedSanitizedSha256, ios.expectedSanitizedSha256);
+  const parent = read('scripts/mobile-e2e/run-local.sh');
+  assert.match(parent, /case "\$native_platform" in\n\s+IOS_SIMULATOR\) camera_fixture_name='ios-camera-v1.json' ;;/);
+  assert.match(parent, /ANDROID_EMULATOR\) camera_fixture_name='android-camera-v1.json' ;;/);
+  assert.match(parent, /\*\) mobile_e2e_die 'native camera fixture platform is unsupported' ;;/);
+  assert.ok(parent.includes('"$repository_root/mobile/e2e/fixtures/$camera_fixture_name"'));
+  const runner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  assert.ok(runner.includes('fixture_path="$repository_root/mobile/e2e/fixtures/android-camera-v1.json"'));
+  assert.ok(runner.includes('[[ "$fixture_expected_sha" == "$NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256" ]]'));
+});

@@ -843,7 +843,12 @@ if [[ "$native_mode" == 1 ]]; then
   export NERYTH_MOBILE_E2E_RUN_ROOT="$run_root"
   export NERYTH_MOBILE_E2E_NATIVE_STARTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%S.000Z')"
   export NERYTH_MOBILE_E2E_EXPECTED_READING=101
-  export NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256="$(node -e 'const v=require(process.argv[1]);if(v.schemaVersion!==1||!/^[0-9a-f]{64}$/.test(v.expectedSanitizedSha256)||v.exifExpected!==false)process.exit(2);process.stdout.write(v.expectedSanitizedSha256)' "$repository_root/mobile/e2e/fixtures/ios-camera-v1.json")"
+  case "$native_platform" in
+    IOS_SIMULATOR) camera_fixture_name='ios-camera-v1.json' ;;
+    ANDROID_EMULATOR) camera_fixture_name='android-camera-v1.json' ;;
+    *) mobile_e2e_die 'native camera fixture platform is unsupported' ;;
+  esac
+  export NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256="$(node -e 'const v=require(process.argv[1]);if(v.schemaVersion!==1||!/^[0-9a-f]{64}$/.test(v.expectedSanitizedSha256)||v.exifExpected!==false)process.exit(2);process.stdout.write(v.expectedSanitizedSha256)' "$repository_root/mobile/e2e/fixtures/$camera_fixture_name")"
   if [[ "$native_platform" == 'ANDROID_EMULATOR' \
       && "$NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256" == '0000000000000000000000000000000000000000000000000000000000000000' ]]; then
     export NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY='NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY'
