@@ -35,6 +35,95 @@ export function classifyNativeDeviceIdentity(input: {
     return null;
 }
 
+export type NativeLogoutAuditTimestamp = { createdAt: Date };
+
+export function assertNativePostScenarioLogout(input: {
+    nativePlatform: unknown;
+    scenarioName: string;
+    startedAt: Date;
+    now: Date;
+    device: { platform: unknown; createdAt: Date; isActive: unknown; revokedAt: Date | null; revokeReason: unknown };
+    evidenceTimes: readonly unknown[];
+    activePushTokenCount: number;
+    residualRefreshStateCount: number;
+    auditRows: readonly NativeLogoutAuditTimestamp[];
+}): void {
+    const fail = (code: 'POLICY' | 'DEVICE_STATE' | 'REFRESH_STATE' | 'PUSH_STATE'
+        | 'EVIDENCE_TIME' | 'AUDIT_COUNT' | 'AUDIT_TIME' | 'REVOCATION_TIME') => {
+        throw new Error(`Native post-scenario logout proof is not exact: ${code}`);
+    };
+    if (input.nativePlatform !== 'IOS_SIMULATOR'
+        || !['multipartConflict', 'approval'].includes(input.scenarioName)) fail('POLICY');
+    const started = input.startedAt instanceof Date ? input.startedAt.getTime() : NaN;
+    const now = input.now instanceof Date ? input.now.getTime() : NaN;
+    const created = input.device?.createdAt instanceof Date ? input.device.createdAt.getTime() : NaN;
+    const revoked = input.device?.revokedAt instanceof Date ? input.device.revokedAt.getTime() : NaN;
+    const evidence = input.evidenceTimes.map((value) => value instanceof Date ? value.getTime() : NaN);
+    if (input.device.platform !== 'IOS' || input.device.isActive !== false || input.device.revokeReason !== 'LOGOUT') {
+        fail('DEVICE_STATE');
+    }
+    if (!Number.isSafeInteger(input.residualRefreshStateCount) || input.residualRefreshStateCount !== 0) fail('REFRESH_STATE');
+    if (!Number.isSafeInteger(input.activePushTokenCount) || input.activePushTokenCount !== 0) fail('PUSH_STATE');
+    if (!Number.isFinite(started) || !Number.isFinite(now) || now < started || !Number.isFinite(created)
+        || created < started || created > now || evidence.length === 0
+        || evidence.some((time) => !Number.isFinite(time) || time < started || time < created || time > now)) {
+        fail('EVIDENCE_TIME');
+    }
+    if (input.auditRows.length !== 1) fail('AUDIT_COUNT');
+    const latestEvidence = Math.max(...evidence);
+    const auditAt = input.auditRows[0]?.createdAt instanceof Date ? input.auditRows[0].createdAt.getTime() : NaN;
+    if (!Number.isFinite(revoked) || revoked < created || revoked < latestEvidence || revoked > now) fail('REVOCATION_TIME');
+    if (!Number.isFinite(auditAt) || auditAt < created || auditAt < latestEvidence || auditAt > now) fail('AUDIT_TIME');
+}
+
+export async function readNativeLogoutAuditForRun(reader: {
+    activityLog: { findMany(input: unknown): Promise<NativeLogoutAuditTimestamp[]> };
+}, scope: { companyId: string; principalId: string; deviceId: string; startedAt: Date }): Promise<NativeLogoutAuditTimestamp[]> {
+    if (!scope.companyId || !scope.principalId || !scope.deviceId
+        || !(scope.startedAt instanceof Date) || !Number.isFinite(scope.startedAt.getTime())) {
+        throw new Error('Native logout audit scope is invalid');
+    }
+    return reader.activityLog.findMany({
+        where: {
+            companyId: scope.companyId, userId: scope.principalId, entityId: scope.deviceId,
+            action: 'LOGOUT', entityType: 'MobileDevice', eventCode: 'MOBILE_LOGOUT',
+            category: 'USER_SESSION', outcome: 'SUCCESS', createdAt: { gte: scope.startedAt },
+        },
+        select: { createdAt: true },
+        take: 2,
+    });
+}
+
+export async function readNativeLogoutProofForRun(reader: {
+    mobileDevice: { count(input: unknown): Promise<number> };
+    mobilePushToken: { count(input: unknown): Promise<number> };
+    activityLog: { findMany(input: unknown): Promise<NativeLogoutAuditTimestamp[]> };
+}, scope: { companyId: string; principalId: string; deviceId: string; startedAt: Date }): Promise<{
+    residualRefreshStateCount: number;
+    activePushTokenCount: number;
+    auditRows: NativeLogoutAuditTimestamp[];
+}> {
+    if (!scope.companyId || !scope.principalId || !scope.deviceId
+        || !(scope.startedAt instanceof Date) || !Number.isFinite(scope.startedAt.getTime())) {
+        throw new Error('Native logout audit scope is invalid');
+    }
+    const [residualRefreshStateCount, activePushTokenCount, auditRows] = await Promise.all([
+        reader.mobileDevice.count({ where: {
+            id: scope.deviceId, companyId: scope.companyId, userId: scope.principalId,
+            OR: [
+                { refreshTokenHash: { not: null } },
+                { previousRefreshTokenHash: { not: null } },
+                { refreshExpiresAt: { not: null } },
+            ],
+        } }),
+        reader.mobilePushToken.count({ where: {
+            companyId: scope.companyId, userId: scope.principalId, deviceId: scope.deviceId, revokedAt: null,
+        } }),
+        readNativeLogoutAuditForRun(reader, scope),
+    ]);
+    return { residualRefreshStateCount, activePushTokenCount, auditRows };
+}
+
 export function validateNativeAttachmentHash(input: {
     expectedSha256: string;
     observedSha256: string;

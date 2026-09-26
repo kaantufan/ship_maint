@@ -12,6 +12,9 @@ import {
 import {
     assertNativeChangeEventOperationIds,
     classifyNativeDeviceIdentity,
+    assertNativePostScenarioLogout,
+    readNativeLogoutAuditForRun,
+    readNativeLogoutProofForRun,
     readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
     validateNativeAttachmentHash,
@@ -201,6 +204,107 @@ function parsePaidAccountContract(stdout: string, expectedCompanyId: string): Pa
 }
 
 describe('mobile E2E fixture environment contract', () => {
+    it('accepts only explicitly expected iOS logout after complete scenario evidence', () => {
+        const startedAt = new Date('2026-08-27T12:00:00.000Z');
+        const evidenceAt = new Date('2026-08-27T12:01:00.000Z');
+        const revokedAt = new Date('2026-08-27T12:02:00.000Z');
+        const now = new Date('2026-08-27T12:03:00.000Z');
+        const device = { platform: 'IOS', createdAt: new Date('2026-08-27T12:00:00.000Z'), isActive: false,
+            revokedAt, revokeReason: 'LOGOUT' };
+        const audit = { createdAt: new Date('2026-08-27T12:02:01.000Z') };
+        const input = { nativePlatform: 'IOS_SIMULATOR', scenarioName: 'multipartConflict', startedAt, now, device,
+            evidenceTimes: [evidenceAt], activePushTokenCount: 0, residualRefreshStateCount: 0, auditRows: [audit] };
+        expect(() => assertNativePostScenarioLogout(input)).not.toThrow();
+        expect(() => assertNativePostScenarioLogout({ ...input, scenarioName: 'approval' })).not.toThrow();
+        expect(() => assertNativePostScenarioLogout({ ...input, scenarioName: 'baseline' })).toThrow();
+        expect(() => assertNativePostScenarioLogout({ ...input, nativePlatform: 'ANDROID_EMULATOR' })).toThrow();
+        expect(() => assertNativePostScenarioLogout({ ...input, scenarioName: 'unknown' })).toThrow();
+        for (const candidate of [
+            { ...input, device: { ...device, isActive: true } },
+            { ...input, device: { ...device, revokeReason: 'ADMIN' } },
+            { ...input, device: { ...device, revokeReason: 'USER_REVOKED' } },
+            { ...input, device: { ...device, platform: 'ANDROID' } },
+            { ...input, activePushTokenCount: 1 },
+            { ...input, activePushTokenCount: 0.5 },
+            { ...input, residualRefreshStateCount: 1 },
+            { ...input, residualRefreshStateCount: Number.NaN },
+            { ...input, auditRows: [] },
+            { ...input, auditRows: [audit, audit] },
+            { ...input, auditRows: [{ createdAt: new Date('2026-08-27T12:00:59.000Z') }] },
+            { ...input, evidenceTimes: [] },
+            { ...input, evidenceTimes: [new Date('2026-08-27T11:59:59.000Z')] },
+            { ...input, evidenceTimes: [new Date('2026-08-27T12:00:59.000Z')], startedAt: new Date('2026-08-27T12:01:00.000Z') },
+            { ...input, evidenceTimes: [new Date('2026-08-27T12:02:01.000Z')] },
+            { ...input, evidenceTimes: [new Date('invalid')] },
+            { ...input, evidenceTimes: [null] },
+            { ...input, device: { ...device, revokedAt: null } },
+            { ...input, device: { ...device, revokedAt: new Date(Number.NaN) } },
+            { ...input, auditRows: [{ createdAt: null as unknown as Date }] },
+            { ...input, auditRows: [{ createdAt: new Date(Number.NaN) }] },
+            { ...input, now: new Date('invalid') },
+            { ...input, now: new Date('2026-08-27T12:02:00.000Z') },
+            { ...input, startedAt: new Date('invalid') },
+            { ...input, device: { ...device, createdAt: new Date('2026-08-27T12:04:00.000Z') } },
+        ]) expect(() => assertNativePostScenarioLogout(candidate)).toThrow();
+    });
+
+    it('queries logout proof by the full fixture identity and projects only its timestamp', async () => {
+        const findMany = vi.fn(async (input: unknown) => {
+            expect(input).toEqual({ where: {
+                companyId: 'company', userId: 'principal', entityId: 'device', action: 'LOGOUT',
+                entityType: 'MobileDevice', eventCode: 'MOBILE_LOGOUT', category: 'USER_SESSION',
+                outcome: 'SUCCESS', createdAt: { gte: new Date(0) },
+            }, select: { createdAt: true }, take: 2 });
+            return [{ createdAt: new Date(1) }];
+        });
+        await expect(readNativeLogoutAuditForRun({ activityLog: { findMany } }, {
+            companyId: 'company', principalId: 'principal', deviceId: 'device', startedAt: new Date(0),
+        })).resolves.toEqual([{ createdAt: new Date(1) }]);
+        expect(findMany).toHaveBeenCalledTimes(1);
+        await expect(readNativeLogoutAuditForRun({ activityLog: { findMany } }, {
+            companyId: '', principalId: 'principal', deviceId: 'device', startedAt: new Date(0),
+        })).rejects.toThrow('scope is invalid');
+        const foreignOnly = vi.fn(async (input: unknown) => {
+            expect(input).toMatchObject({ where: {
+                companyId: 'company', userId: 'principal', entityId: 'device', action: 'LOGOUT',
+                entityType: 'MobileDevice', eventCode: 'MOBILE_LOGOUT', category: 'USER_SESSION', outcome: 'SUCCESS',
+            } });
+            // A foreign-identity audit is excluded by the database scope; it cannot prove this device's logout.
+            return [];
+        });
+        const foreignScopedRows = await readNativeLogoutAuditForRun({ activityLog: { findMany: foreignOnly } }, {
+            companyId: 'company', principalId: 'principal', deviceId: 'device', startedAt: new Date(0),
+        });
+        expect(() => assertNativePostScenarioLogout({
+            nativePlatform: 'IOS_SIMULATOR', scenarioName: 'approval', startedAt: new Date(0), now: new Date(10),
+            device: { platform: 'IOS', createdAt: new Date(0), isActive: false, revokedAt: new Date(5),
+                revokeReason: 'LOGOUT' },
+            evidenceTimes: [new Date(4)], activePushTokenCount: 0, residualRefreshStateCount: 0, auditRows: foreignScopedRows,
+        })).toThrow();
+    });
+
+    it('binds refresh, push, and bounded audit proof queries to the exact device identity', async () => {
+        const calls: unknown[] = [];
+        const reader = {
+            mobileDevice: { count: vi.fn(async (input: unknown) => { calls.push(['refresh', input]); return 0; }) },
+            mobilePushToken: { count: vi.fn(async (input: unknown) => { calls.push(['push', input]); return 0; }) },
+            activityLog: { findMany: vi.fn(async (input: unknown) => { calls.push(['audit', input]); return [{ createdAt: new Date(1) }]; }) },
+        };
+        await expect(readNativeLogoutProofForRun(reader, {
+            companyId: 'company', principalId: 'principal', deviceId: 'device', startedAt: new Date(0),
+        })).resolves.toMatchObject({ residualRefreshStateCount: 0, activePushTokenCount: 0, auditRows: [{ createdAt: new Date(1) }] });
+        expect(calls).toEqual([
+            ['refresh', { where: { id: 'device', companyId: 'company', userId: 'principal', OR: [
+                { refreshTokenHash: { not: null } }, { previousRefreshTokenHash: { not: null } }, { refreshExpiresAt: { not: null } },
+            ] } }],
+            ['push', { where: { companyId: 'company', userId: 'principal', deviceId: 'device', revokedAt: null } }],
+            ['audit', { where: {
+                companyId: 'company', userId: 'principal', entityId: 'device', action: 'LOGOUT', entityType: 'MobileDevice',
+                eventCode: 'MOBILE_LOGOUT', category: 'USER_SESSION', outcome: 'SUCCESS', createdAt: { gte: new Date(0) },
+            }, select: { createdAt: true }, take: 2 }],
+        ]);
+    });
+
     it('never classifies malformed device metadata as a valid identity or a proven logout', () => {
         const base = { observedDeviceCount: 1, expectedPlatform: 'IOS', runDevice: { platform: 'IOS', isActive: true, revokedAt: null } };
         for (const count of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {

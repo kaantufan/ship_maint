@@ -6,8 +6,10 @@ import bcrypt from 'bcryptjs';
 import { Prisma, PrismaClient, Sector, UserRole, UserStatus } from '@prisma/client';
 import {
     assertNativeChangeEventOperationIds,
+    assertNativePostScenarioLogout,
     classifyNativeDeviceIdentity,
     readNativeChangeEventsForRun,
+    readNativeLogoutProofForRun,
     resolveNativeAttachmentObjectPath,
     validateNativeAttachmentHash,
 } from '../src/services/mobileE2eVerification';
@@ -1732,6 +1734,7 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             },
             select: {
                 originalOperationId: true, successorOperationId: true, action: true, outcome: true,
+                createdAt: true,
             },
         }),
         prisma.mobileWorkOrderReviewReceipt.findMany({
@@ -1761,10 +1764,13 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             userId: expectation.principalId,
             createdAt: { gte: startedAt },
         },
-        select: { id: true, platform: true, isActive: true, revokedAt: true, revokeReason: true },
+        select: { id: true, platform: true, isActive: true, revokedAt: true, revokeReason: true,
+            createdAt: true },
     }) : null;
+    const expectsPostLogout = config.nativePlatform === 'IOS_SIMULATOR'
+        && ['multipartConflict', 'approval'].includes(scenarioName);
     if (!expectedPlatform || !runDevice || runDevice.platform !== expectedPlatform
-        || runDevice.isActive !== true || runDevice.revokedAt !== null) {
+        || (!expectsPostLogout && (runDevice.isActive !== true || runDevice.revokedAt !== null))) {
         const classification = classifyNativeDeviceIdentity({
             observedDeviceCount: observedDeviceIds.size,
             expectedPlatform,
@@ -1808,7 +1814,7 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
     }
     assertNativeScenarioEvidence(
         operations.map(({ entityId, operationType, status, errorCode }) => ({ entityId, operationType, status, errorCode })),
-        recoveryReceipts,
+        recoveryReceipts.map(({ originalOperationId, successorOperationId, action, outcome }) => ({ originalOperationId, successorOperationId, action, outcome })),
         reviewReceipts.map((receipt) => ({
             workOrderId: receipt.workOrderId,
             maintenanceRecordId: receipt.maintenanceRecordId,
@@ -1819,6 +1825,19 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         batches.length,
         expectation,
     );
+    if (expectsPostLogout && runDevice) {
+        const { residualRefreshStateCount, activePushTokenCount, auditRows } = await readNativeLogoutProofForRun(prisma, {
+            companyId: config.companyId, principalId: expectation.principalId, deviceId: runDevice.id, startedAt,
+        });
+        const evidenceTimes = [
+            ...operations.flatMap(({ createdAt, processedAt, updatedAt }) => [createdAt, processedAt, updatedAt]),
+            ...batches.flatMap(({ acceptedAt, completedAt, updatedAt }) => [acceptedAt, completedAt, updatedAt]),
+            ...recoveryReceipts.map(({ createdAt }) => createdAt),
+            ...reviewReceipts.map(({ createdAt }) => createdAt),
+        ];
+        assertNativePostScenarioLogout({ nativePlatform: config.nativePlatform, scenarioName, startedAt,
+            now: new Date(), device: runDevice, evidenceTimes, activePushTokenCount, residualRefreshStateCount, auditRows });
+    }
     if (scenarioName !== 'baseline') {
         if (scenarioName === 'multipartConflict') {
             const conflict = fixture.scenarios?.multipartConflict;
