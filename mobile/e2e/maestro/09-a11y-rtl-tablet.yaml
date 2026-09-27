@@ -266,6 +266,14 @@ name: P1 accessibility RTL and responsive layout
     when:
       platform: Android
     commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-ar
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - extendedWaitUntil:
           visible:
             id: settings-locale-ar

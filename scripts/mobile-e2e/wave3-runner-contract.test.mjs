@@ -511,7 +511,7 @@ test('settings smoke waits for each committed native radio choice rather than vi
     let expected = tap;
     for (const [platform, state] of [['Android', 'checked: true'], ['iOS', 'text: "^radio button, checked$"']]) {
       expected += `- runFlow:\n    when:\n      platform: ${platform}\n    commands:\n`;
-      if (platform === 'iOS') {
+      if (platform === 'iOS' || id === 'settings-locale-ar') {
         expected += `      - scrollUntilVisible:\n          element:\n            id: ${id}\n            enabled: true\n          direction: DOWN\n          timeout: 30000\n          visibilityPercentage: 100\n          centerElement: true\n`;
       }
       expected += `      - extendedWaitUntil:\n          visible:\n            id: ${id}\n            ${state}\n            enabled: true\n          timeout: 10000\n`;
