@@ -59,8 +59,11 @@ name: P0 reconnect to immutable applied receipt
             id: sign-out
           direction: DOWN
           timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
       - tapOn:
           id: sign-out
+          enabled: true
       - extendedWaitUntil:
           visible:
             id: sign-in-workspace

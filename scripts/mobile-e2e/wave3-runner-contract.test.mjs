@@ -32,7 +32,7 @@ test('privacy actor exit completes supported logout before the next native launc
   const flow = read('mobile/e2e/maestro/04-account-read-only-privacy.yaml');
   assert.ok(flow.endsWith('- tapOn:\n    id: privacy-exit-action\n- extendedWaitUntil:\n    visible:\n      id: sign-in-workspace\n      enabled: true\n    timeout: 30000\n'));
 });
-const iosActorLogout = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: tab-label-more\n      - scrollUntilVisible:\n          element:\n            id: sign-out\n          direction: DOWN\n          timeout: 30000\n      - tapOn:\n          id: sign-out\n      - extendedWaitUntil:\n          visible:\n            id: sign-in-workspace\n            enabled: true\n          timeout: 30000\n';
+const iosActorLogout = '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: tab-label-more\n      - scrollUntilVisible:\n          element:\n            id: sign-out\n          direction: DOWN\n          timeout: 30000\n          visibilityPercentage: 100\n          centerElement: true\n      - tapOn:\n          id: sign-out\n          enabled: true\n      - extendedWaitUntil:\n          visible:\n            id: sign-in-workspace\n            enabled: true\n          timeout: 30000\n';
 test('iOS actor boundaries use supported logout before the following fresh-login scenario', () => {
   const logout = iosActorLogout;
   for (const name of ['03-reconnect-applied.yaml', '05-multi-work-facility.yaml', '06b-relaunch-conflict.yaml', '07-supervisor-approval.yaml']) {
