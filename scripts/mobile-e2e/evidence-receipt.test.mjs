@@ -25,7 +25,29 @@ import {
   ANDROID_PACKAGE_PROVENANCE,
   captureAndroidPackageProvenance,
   verifyAndroidPackageProvenance,
+  validateAndroidTemplateProvenance,
 } from './evidence-receipt.mjs';
+
+test('current locked CNG producer round-trips through redaction and receipt validation', () => {
+  const repository = fs.realpathSync(new URL('../..', import.meta.url));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-cng-roundtrip-'));
+  try {
+    const produced = execFileSync(process.execPath, [
+      path.join(repository, 'scripts/mobile-e2e/android-build-template-provenance.mjs'), repository,
+    ]);
+    const raw = path.join(root, 'android-build-template-provenance.json');
+    const redacted = path.join(root, 'redacted.json');
+    fs.writeFileSync(raw, produced, { flag: 'wx', mode: 0o600 });
+    assert.doesNotThrow(() => redactEvidenceFile(raw, redacted));
+    assert.deepEqual(validateAndroidTemplateProvenance(redacted), JSON.parse(produced));
+    const stale = { ...JSON.parse(produced), expoVersion: '57.0.19' };
+    fs.writeFileSync(raw, JSON.stringify(stale));
+    assert.throws(() => redactEvidenceFile(raw, path.join(root, 'stale.json')), /exact locked CNG boundary/u);
+    assert.throws(() => validateAndroidTemplateProvenance(raw), /exact locked CNG result/u);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('source registry covers complete Task8C inputs and excludes generated or secret-bearing trees', () => {
   for (const required of [
@@ -367,7 +389,7 @@ function addAndroidNativeEvidence(state) {
   });
   write('android-build-template-provenance.json', {
     schemaVersion: 1,
-    expoVersion: '57.0.19',
+    expoVersion: '57.0.25',
     unmodifiedBytes: 8192,
     unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
     patchedBytes: 8265,

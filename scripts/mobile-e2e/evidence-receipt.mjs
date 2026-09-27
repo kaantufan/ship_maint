@@ -138,7 +138,7 @@ const MAX_RELEASE_PACKAGE_BYTES = MAX_RELEASE_APK_BYTES + MAX_RELEASE_AAB_BYTES;
 
 const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
   schemaVersion: 1,
-  expoVersion: '57.0.19',
+  expoVersion: '57.0.25',
   unmodifiedBytes: 8192,
   unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
   patchedBytes: 8265,
@@ -998,7 +998,7 @@ function requireNativeArtifacts(artifactDirectory, names) {
   }
 }
 
-function validateAndroidTemplateProvenance(file) {
+export function validateAndroidTemplateProvenance(file) {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 16 * 1024 * 1024) {
     throw new Error('Android template provenance artifact is unsafe');

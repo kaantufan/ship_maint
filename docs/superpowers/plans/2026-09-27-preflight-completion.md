@@ -38,3 +38,11 @@
 - [ ] Verify final source/receipt consistency and report every remaining publication blocker. GitHub-signed artifact/SBOM provenance requires an authorized published CI artifact and cannot be manufactured locally.
 
 **Publication decision remains NO-GO until the two historical credential questions and required external proof are resolved.** Local testing can continue without clearing those findings.
+
+## Native checkpoint and CNG consumer correction
+
+Candidate `ad0589b354fd4d1c08c3150d656da4b22713e862` was committed after the authorized local checks. iOS phone run `a7cdecf6fbd175097a86dad5c0354979` passed, including independent receipt validation with `--require-pass`.
+
+Android phone run `82586dfcb2e228746ae4339a747bd908` completed its native scenario summary but failed final evidence redaction/receipt production. Both fixed CNG consumer records in `redact-evidence.mjs` and `evidence-receipt.mjs` still expected Expo 57.0.19, although the independently bound template producer correctly emitted 57.0.25. Its fixture repeated the old value, masking the integration gap.
+
+The new `current locked CNG producer round-trips through redaction and receipt validation` regression test ran red on the exact native failure. The correction changes only the two Expo version expectations and the current receipt fixture. The unmodified/patched byte counts and SHA-256 bounds remain unchanged. The regression also requires rejection of the stale 57.0.19 record. The failed run and its existing evidence are not rewritten or reclassified as PASS. All three native profiles must use the resulting new commit before claiming same-source acceptance.
