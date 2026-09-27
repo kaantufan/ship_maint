@@ -12,7 +12,7 @@ const IDS = new Set(['production-sign-in', 'sign-in-workspace', 'secure-unlock-g
   'secure-unlock-action', 'secure-unlock-evidence-retry', 'secure-unlock-password-fallback',
   'facility-selection-confirm', 'account-access-panel', 'read-only-access-banner',
   'tab-label-more', 'privacy-exit-action', 'meter-input', 'dismiss-keyboard',
-  'screen-protection-retry', 'screen-protection-content', 'screen-protection-shield']);
+  'screen-protection-retry', 'screen-protection-content', 'screen-protection-shield', 'more-action-error', 'sign-out']);
 const PUBLIC_LABEL_STATES = new Map([
   ['Load embedded bundle', 'public-label:embedded-bundle'],
   ['Log in to view updates', 'public-label:expo-updates-sign-in'],

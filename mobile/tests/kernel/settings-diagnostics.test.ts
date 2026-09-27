@@ -11,3 +11,11 @@ test('settings diagnostics snapshots the event once before validation and serial
   expect(sanitizeSettingsDiagnostic(value)).toEqual({ event: 'MOUNT' });
   expect(reads).toBe(1);
 });
+
+test('logout diagnostics accept only the new fixed event enums and project no private fields', () => {
+  for (const event of ['LOGOUT_PRESS_IN', 'LOGOUT_PRESS', 'LOGOUT_INVOKED', 'LOGOUT_RESOLVED', 'LOGOUT_REJECTED']) {
+    expect(sanitizeSettingsDiagnostic({ event, detail: 'private' })).toEqual({ event });
+  }
+  expect(sanitizeSettingsDiagnostic({ event: 'LOGOUT_REJECTED', error: 'private', sessionId: 'private' }))
+    .toEqual({ event: 'LOGOUT_REJECTED' });
+});

@@ -9,7 +9,7 @@ const FILE = 'neryth-disposable-settings-diagnostics-v1.json';
 const MAX_BYTES = 8 * 1024;
 const MAX_IDENTITY_BYTES = 4 * 1024;
 const MAX_INVENTORY_BYTES = 1024 * 1024;
-const EVENTS = new Set(['MOUNT', 'LOCALE_PRESS', 'LOCALE_IGNORED_BUSY', 'LOCALE_START', 'LOCALE_APPLIED', 'LOCALE_FAILED', 'THEME_PRESS', 'THEME_APPLIED', 'THEME_FAILED']);
+const EVENTS = new Set(['MOUNT', 'LOCALE_PRESS', 'LOCALE_IGNORED_BUSY', 'LOCALE_START', 'LOCALE_APPLIED', 'LOCALE_FAILED', 'THEME_PRESS', 'THEME_APPLIED', 'THEME_FAILED', 'LOGOUT_PRESS_IN', 'LOGOUT_PRESS', 'LOGOUT_INVOKED', 'LOGOUT_RESOLVED', 'LOGOUT_REJECTED']);
 const unavailable = () => ({ schemaVersion: 1, event: 'ios_settings_state', status: 'UNAVAILABLE', events: [] });
 const currentUid = () => typeof process.getuid === 'function' ? process.getuid() : null;
 

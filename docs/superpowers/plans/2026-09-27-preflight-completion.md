@@ -60,3 +60,11 @@ The user separately authorized fixing the 73 preexisting candidate-wide explicit
 - `npm run test:postgres-major-upgrade:docker` then passed its real PG15 SIGKILL recovery, isolated PG16 migration, and PG15 rollback test (1/1, zero skips). Metadata evidence: `neryth-isolated-pg15-KGGPv0/result.json` outside the checkout. The new profile was stopped afterward; existing Docker networks and the shared default context were preserved.
 
 These additional changes need a new reviewed local commit and fresh final-SHA preflight/native evidence. The earlier `1db01d17` native receipts remain valid only for their own source.
+
+## Logout delivery diagnostic checkpoint
+
+`3b194f7f8460264188fca06168118cb308b11ea1` passed all 29 local quality commands, including the coverage/type ratchets and the isolated real PG15→16 test. Its first iOS run `7c99f0d77e2ed33e5a1e025e66cb26e5` failed while the upstream Hermes podspec selected its source-build fallback and could not locate CMake. Official debug/release artifact HEAD probes subsequently returned HTTP 200. No source-build override or package/hash change was made.
+
+The next clean run `1a5e5d0df4988c0a08a32058fba4e29c` built successfully but failed the account flow's sign-in assertion after the read-only login. Sanitized gateway metadata shows the login/bootstrap requests and no later logout request; it does not prove whether the UI tap was cancelled or logout stalled locally. Both failed reports remain intact.
+
+The diagnostic-only change adds five fixed enums at the sign-out press-in, delivered press, invocation, resolution, and rejection boundaries. It uses the existing bounded private E2E journal and catches diagnostic errors. Production and every uninstrumented action retain the original promise path; the diagnostic callback is supplied only when disposable E2E is enabled. The production-disabled regression ran red before that guard was added. No actor reset, logout bypass, tap coordinate, retry-until-pass, or deadline change was added. A new canonical probe is required; instrumentation itself is not a root-cause fix or native acceptance.

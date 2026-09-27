@@ -9,6 +9,12 @@ test('projects only known resource IDs and never UI payload', () => {
     ['account-access-panel', 'tab-label-more']);
 });
 
+test('projects only the closed sign-out action IDs without UI payload', () => {
+  assert.deepEqual(projectHierarchy(Buffer.from(JSON.stringify(tree('sign-out', [tree('more-action-error')])))),
+    ['more-action-error', 'sign-out']);
+  assert.deepEqual(projectHierarchy(Buffer.from(JSON.stringify(tree('sign-out-private')))), []);
+});
+
 test('startup projection records only exact public launcher labels and protection state IDs', () => {
   const input = tree('screen-protection-retry', [
     { attributes: { text: 'Load embedded bundle', value: 'PRIVATE_SENTINEL' }, children: [] },

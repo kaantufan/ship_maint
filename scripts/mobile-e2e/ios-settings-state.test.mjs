@@ -79,6 +79,12 @@ test('projects only the exact bounded fixed-event journal schema', () => {
   ]) assert.throws(() => projectSettingsJournal(bytes));
 });
 
+test('accepts logout enums and rejects private extras with the closed schema', () => {
+  const events = ['LOGOUT_PRESS_IN', 'LOGOUT_PRESS', 'LOGOUT_INVOKED', 'LOGOUT_RESOLVED', 'LOGOUT_REJECTED'];
+  assert.deepEqual(projectSettingsJournal(Buffer.from(JSON.stringify({ version: 1, events: events.map((event) => ({ event })) }))), events);
+  assert.throws(() => projectSettingsJournal(Buffer.from(JSON.stringify({ version: 1, events: [{ event: 'LOGOUT_REJECTED', error: 'private' }] }))));
+});
+
 test('full collector validates inventory then captures exact owned settings state without Maestro', () => {
   const f = fixture();
   assert.deepEqual(f.run(), { schemaVersion: 1, event: 'ios_settings_state', status: 'CAPTURED', events: ['MOUNT', 'LOCALE_PRESS'] }, JSON.stringify(f.calls));

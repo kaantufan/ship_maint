@@ -22,6 +22,7 @@ import {
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from '@/runtime/fieldOperations';
 import { useUIStore } from '@/store/uiStore';
+import * as developmentE2e from '@/e2e/developmentE2e';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn() };
 const mockAssetTransport = {
@@ -499,6 +500,71 @@ test('More shows authoritative low-storage guidance and contains rejected action
   fireEvent.press(view.getByTestId('sync-now'));
   await waitFor(() => expect(view.getByTestId('more-action-error')).toBeOnTheScreen());
   expect(view.getByTestId('more-action-error')).not.toHaveTextContent('hostile native detail');
+});
+
+test('sign-out distinguishes press-in from delivered press and records one successful logout in order', async () => {
+  const enabled = jest.spyOn(developmentE2e, 'isDisposableMobileE2eEnabled').mockReturnValue(true);
+  const diagnostic = jest.spyOn(developmentE2e, 'recordDevelopmentE2eSettingsDiagnostic').mockImplementation(() => undefined);
+  const view = renderWithQuery(<MorePanel />);
+  diagnostic.mockClear();
+  fireEvent(view.getByTestId('sign-out'), 'pressIn');
+  expect(diagnostic.mock.calls.map(([entry]) => (entry as { event: string }).event)).toEqual(['LOGOUT_PRESS_IN']);
+  expect(mockRuntime.logout).not.toHaveBeenCalled();
+
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(diagnostic.mock.calls.map(([entry]) => (entry as { event: string }).event)).toEqual([
+    'LOGOUT_PRESS_IN', 'LOGOUT_PRESS', 'LOGOUT_INVOKED', 'LOGOUT_RESOLVED',
+  ]));
+  expect(mockRuntime.logout).toHaveBeenCalledTimes(1);
+  diagnostic.mockRestore();
+  enabled.mockRestore();
+  view.unmount();
+});
+
+test('sign-out rejection records a fixed event and preserves the existing action error', async () => {
+  const enabled = jest.spyOn(developmentE2e, 'isDisposableMobileE2eEnabled').mockReturnValue(true);
+  const diagnostic = jest.spyOn(developmentE2e, 'recordDevelopmentE2eSettingsDiagnostic').mockImplementation(() => undefined);
+  mockRuntime.logout.mockRejectedValueOnce(new Error('private runtime detail'));
+  const view = renderWithQuery(<MorePanel />);
+  diagnostic.mockClear();
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(view.getByTestId('more-action-error')).toBeOnTheScreen());
+  expect(diagnostic.mock.calls.map(([entry]) => (entry as { event: string }).event)).toEqual([
+    'LOGOUT_PRESS', 'LOGOUT_INVOKED', 'LOGOUT_REJECTED',
+  ]);
+  expect(mockRuntime.logout).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('more-action-error')).not.toHaveTextContent('private runtime detail');
+  diagnostic.mockRestore();
+  enabled.mockRestore();
+  view.unmount();
+});
+
+test('throwing sign-out diagnostics cannot prevent logout delivery or alter rejection handling', async () => {
+  const enabled = jest.spyOn(developmentE2e, 'isDisposableMobileE2eEnabled').mockReturnValue(true);
+  const diagnostic = jest.spyOn(developmentE2e, 'recordDevelopmentE2eSettingsDiagnostic').mockImplementation(() => {
+    throw new Error('private diagnostic failure');
+  });
+  mockRuntime.logout.mockRejectedValueOnce(new Error('private runtime detail'));
+  const view = renderWithQuery(<MorePanel />);
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(view.getByTestId('more-action-error')).toBeOnTheScreen());
+  expect(mockRuntime.logout).toHaveBeenCalledTimes(1);
+  diagnostic.mockRestore();
+  enabled.mockRestore();
+  view.unmount();
+});
+
+test('sign-out diagnostics stay disabled outside disposable E2E while logout still runs', async () => {
+  const enabled = jest.spyOn(developmentE2e, 'isDisposableMobileE2eEnabled').mockReturnValue(false);
+  const diagnostic = jest.spyOn(developmentE2e, 'recordDevelopmentE2eSettingsDiagnostic').mockImplementation(() => undefined);
+  const view = renderWithQuery(<MorePanel />);
+  diagnostic.mockClear();
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
+  expect(diagnostic).not.toHaveBeenCalled();
+  diagnostic.mockRestore();
+  enabled.mockRestore();
+  view.unmount();
 });
 
 test('Sync Center renders and filters every attention item with retry timing and recovered receipts', async () => {

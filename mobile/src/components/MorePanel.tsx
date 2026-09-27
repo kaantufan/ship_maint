@@ -19,6 +19,16 @@ import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
 import { SyncCenter } from './SyncCenter';
 import { useInbox, useSyncRecoveryReceipts } from '@/field/queries';
 import { workDraftEvidenceItems } from '@/features/work-execution';
+import { isDisposableMobileE2eEnabled, recordDevelopmentE2eSettingsDiagnostic } from '@/e2e/developmentE2e';
+import type { SettingsDiagnosticEvent } from '@/e2e/settingsDiagnostics';
+
+function safeSettingsDiagnostic(event: SettingsDiagnosticEvent): void {
+  try { recordDevelopmentE2eSettingsDiagnostic({ event }); } catch { /* Diagnostics never affect actions. */ }
+}
+
+function logoutDiagnostic(): typeof safeSettingsDiagnostic | undefined {
+  try { return isDisposableMobileE2eEnabled() ? safeSettingsDiagnostic : undefined; } catch { return undefined; }
+}
 
 function safeExternalUrl(value: string | undefined): string | null {
   if (!value) return null;
@@ -40,6 +50,7 @@ export function MorePanel() {
   const [actionError, setActionError] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricError, setBiometricError] = useState(false);
+  const signOutDiagnostic = logoutDiagnostic();
   const facilities = runtime.availableFacilities();
   const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
     || snapshot.facilitySelection.status === 'VERIFYING';
@@ -163,7 +174,7 @@ export function MorePanel() {
         <AccountPrivacyControls online={snapshot.online} onRequestDeletion={(currentPassword, reason) => runtime.requestAccountDeletion(currentPassword, reason)} />
       </FieldRecordCard>
       {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}
-      <Action label={t('field.more.signOut')} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out" />
+      <Action label={t('field.more.signOut')} {...(signOutDiagnostic ? { diagnostic: signOutDiagnostic } : {})} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out" />
     </View>
   );
 }
@@ -184,13 +195,27 @@ function Choice({ label, selected, onPress, onError, testID, disabled = false }:
   }]}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-function Action({ label, onPress, onError, testID, disabled = false, tone = 'action' }: {
+function Action({ label, onPress, onError, diagnostic, testID, disabled = false, tone = 'action' }: {
   label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; tone?: 'action' | 'critical';
+  diagnostic?: (event: SettingsDiagnosticEvent) => void;
 }) {
   const { palette, tokens } = useAppTheme();
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => {
-    void Promise.resolve().then(onPress).catch(() => onError?.());
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
+    if (!diagnostic) {
+      void Promise.resolve().then(onPress).catch(() => onError?.());
+      return;
+    }
+    if (diagnostic) diagnostic('LOGOUT_PRESS');
+    void Promise.resolve().then(() => {
+      if (diagnostic) diagnostic('LOGOUT_INVOKED');
+      return onPress();
+    }).then(() => {
+      if (diagnostic) diagnostic('LOGOUT_RESOLVED');
+    }).catch(() => {
+      if (diagnostic) diagnostic('LOGOUT_REJECTED');
+      onError?.();
+    });
   }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.button, {
     backgroundColor: tone === 'critical' ? palette.critical : palette.action,
     borderColor: focused ? palette.focus : tone === 'critical' ? palette.critical : palette.action,
