@@ -380,7 +380,25 @@ function evaluationErrorMessage(code: string): string {
     return messages[code] ?? 'The evaluation operation failed.';
 }
 
-function evaluationDto(result: any) {
+type EvaluationLifecycleResult = {
+    enrollment: {
+        id: string;
+        status: string;
+        reviewedAt: Date | null;
+        reviewedByAdminId: string | null;
+        decisionReason: string | null;
+        approvedTrialDays: number | null;
+    };
+    subscription: {
+        id: string;
+        status: SubscriptionStatus;
+        trialStartedAt: Date | null;
+        trialEndsAt: Date | null;
+    };
+    replayed?: boolean;
+};
+
+function evaluationDto(result: EvaluationLifecycleResult) {
     const iso = (value: Date | null | undefined) => value?.toISOString?.() ?? value ?? null;
     return {
         registration: {
@@ -413,8 +431,8 @@ async function handleEvaluationFailure(
     }
     const code = error instanceof SubscriptionLifecycleError
         ? error.code
-        : (error && typeof error === 'object' && typeof (error as any).code === 'string'
-            ? (error as any).code
+        : (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
             : 'EVALUATION_OPERATION_FAILED');
     if (!await auditCoreAdminFailure(req, { action, targetId: req.params.id }, code)) {
         respondAdminAuditUnavailable(res);
@@ -602,7 +620,7 @@ router.patch('/tenants/:id/users/:userId/access',
                     after: changed.after,
                     metadata: { accessAction: changed.action, reason: changed.reason },
                     result: { outcome: 'success' },
-                }, tx as any);
+                }, tx);
             });
             res.json({ success: true, data: result.user });
         } catch (error) {
@@ -612,8 +630,8 @@ router.patch('/tenants/:id/users/:userId/access',
             }
             const code = error instanceof AdminTenantUserError
                 ? error.code
-                : (error && typeof error === 'object' && typeof (error as any).code === 'string'
-                    ? (error as any).code
+                : (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+                    ? error.code
                     : 'TENANT_USER_ACCESS_FAILED');
             if (!await auditCoreAdminFailure(req, {
                 action: 'TENANT_USER_ACCESS', companyId: req.params.id, userId: req.params.userId, targetId: req.params.userId,

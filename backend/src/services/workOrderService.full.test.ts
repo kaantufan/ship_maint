@@ -34,7 +34,7 @@ vi.mock('../utils/notifications', () => ({
     createNotification: vi.fn().mockResolvedValue(undefined),
 }));
 
-function buildWorkOrder(overrides: Record<string, any> = {}) {
+function buildWorkOrder(overrides: Record<string, unknown> = {}) {
     return { ...buildWorkOrderFixture(overrides), deletedAt: null };
 }
 

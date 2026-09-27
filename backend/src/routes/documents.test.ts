@@ -1,5 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Readable } from 'node:stream';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const deviceAuthMocks = vi.hoisted(() => ({
@@ -467,13 +468,20 @@ describe('Documents Routes', () => {
             ));
             const req = createMockReq({
                 user: createMockUser(),
-                params: { maintenanceRecordId: 'mr-1' },
-            } as any);
-            (req as any).file = {
+            });
+            req.params = { maintenanceRecordId: 'mr-1' };
+            const buffer = Buffer.from('%PDF-1.4');
+            req.file = {
+                fieldname: 'file',
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('%PDF-1.4'),
+                encoding: '7bit',
+                destination: '',
+                filename: 'report.pdf',
+                path: '',
+                stream: Readable.from(buffer),
+                buffer,
             };
             const res = createMockRes();
 

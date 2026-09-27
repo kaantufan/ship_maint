@@ -294,7 +294,7 @@ describe('notification outbox processor', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     });
-    tenant.$transaction = vi.fn(async (callback: any) => callback(tenant));
+    tenant.$transaction = vi.fn(async (callback: (tx: typeof tenant) => unknown) => callback(tenant));
 
     await expect(replayNotificationOutbox(tenant, 'company-1', 'outbox-1')).resolves.toBe(true);
     expect(tenant.user.findFirst).not.toHaveBeenCalled();

@@ -253,7 +253,7 @@ describe('Admin Routes', () => {
             subscription: { id: 'subscription-1', status: 'TRIALING', trialEndsAt: new Date('2026-09-07T12:00:00.000Z') },
         });
         listTenantUsersMock.mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 25, totalPages: 1 });
-        changeTenantUserAccessMock.mockImplementation(async (_db: any, input: any, onChanged: any) => {
+        changeTenantUserAccessMock.mockImplementation(async (_db: unknown, input: { userId: string; action: string }, onChanged: ((db: typeof mockPrisma, result: { userId: string; action: string; before: { isActive: boolean }; after: { isActive: boolean }; user: { id: string; isActive: boolean } }) => unknown) | undefined) => {
             const result = {
                 ...input, before: { isActive: true }, after: { isActive: false },
                 user: { id: input.userId, isActive: input.action === 'REACTIVATE' },

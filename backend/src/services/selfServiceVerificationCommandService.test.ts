@@ -58,7 +58,7 @@ describe('self-service verification command worker', () => {
         vi.clearAllMocks();
         process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
         mocks.prisma.selfServiceVerificationCommand.findMany.mockResolvedValue([command()]);
-        mocks.prisma.selfServiceVerificationCommand.updateMany.mockImplementation(async (args: any) => ({
+        mocks.prisma.selfServiceVerificationCommand.updateMany.mockImplementation(async (args: { data?: { status?: string } }) => ({
             count: args?.data?.status === 'FAILED' ? 0 : 1,
         }));
         mocks.prisma.selfServiceVerificationCommand.deleteMany.mockResolvedValue({ count: 0 });

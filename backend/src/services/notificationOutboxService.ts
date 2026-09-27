@@ -86,8 +86,8 @@ async function resolveRecipientScope(
   lockRows = false,
 ): Promise<RecipientScopeResult> {
   if (!row.recipientId) return { allowed: false, reason: 'NOTIFICATION_RECIPIENT_MISSING' };
-  if (lockRows && typeof (db as any).$queryRaw === 'function') {
-    await (db as any).$queryRaw(Prisma.sql`
+  if (lockRows && '$queryRaw' in db && typeof db.$queryRaw === 'function') {
+    await db.$queryRaw(Prisma.sql`
       SELECT "id"
         FROM "users"
        WHERE "id" = ${row.recipientId}
@@ -945,8 +945,8 @@ export async function replayNotificationOutbox(
   outboxId: string,
 ): Promise<boolean> {
   const run = async (tx: TenantPrismaClient): Promise<boolean> => {
-    if (typeof (tx as any).$queryRaw === 'function') {
-      await (tx as any).$queryRaw(Prisma.sql`
+    if ('$queryRaw' in tx && typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw(Prisma.sql`
         SELECT "id"
           FROM "notification_outbox"
          WHERE "id" = ${outboxId}
@@ -954,8 +954,8 @@ export async function replayNotificationOutbox(
          FOR UPDATE
       `);
     }
-    if (typeof (tx as any).notificationOutbox?.findFirst !== 'function') return false;
-    const candidate = await (tx as any).notificationOutbox.findFirst({
+    if (!tx.notificationOutbox || typeof tx.notificationOutbox.findFirst !== 'function') return false;
+    const candidate = await tx.notificationOutbox.findFirst({
       where: {
         id: outboxId,
         companyId,
@@ -976,9 +976,9 @@ export async function replayNotificationOutbox(
       },
     });
     if (!candidate) return false;
-    const isEvaluationReviewRequest = (candidate as any).eventType === EVALUATION_REVIEW_REQUEST_EVENT
+    const isEvaluationReviewRequest = candidate.eventType === EVALUATION_REVIEW_REQUEST_EVENT
       && candidate.recipientId === null
-      && (candidate as any).recipientEmailSnapshot === EVALUATION_REVIEW_RECIPIENT;
+      && candidate.recipientEmailSnapshot === EVALUATION_REVIEW_RECIPIENT;
     const scope = isEvaluationReviewRequest
       ? { allowed: true as const, recipient: null }
       : await resolveRecipientScope(tx, candidate, true);

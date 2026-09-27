@@ -24,7 +24,31 @@ export interface PlanUsage {
     gracePeriodEndsAt: Date | null;
 }
 
-type PlanDb = Prisma.TransactionClient | typeof prisma;
+type EffectiveLimitCompanySelect = {
+    plan: true,
+    maxUsers: true,
+    maxFacilities: true,
+    features: true,
+    subscriptionEndDate: true,
+    trialEndsAt: true,
+    status: true,
+};
+
+type EffectiveLimitCompany = Prisma.CompanyGetPayload<{
+    select: EffectiveLimitCompanySelect;
+}>;
+
+/** Minimal database capability required to read the company plan limits. */
+export interface EffectiveLimitDb {
+    company: {
+        findUnique(args: {
+            where: { id: string };
+            select: EffectiveLimitCompanySelect;
+        }): Promise<EffectiveLimitCompany | null>;
+    };
+}
+
+type PlanDb = EffectiveLimitDb | Prisma.TransactionClient | typeof prisma;
 
 
 /**
@@ -47,7 +71,7 @@ export class PlanService {
                 subscriptionEndDate: true,
                 trialEndsAt: true,
                 status: true,
-            },
+            } satisfies EffectiveLimitCompanySelect,
         });
 
         if (!company) throw new Error('Company not found');

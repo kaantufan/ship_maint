@@ -509,7 +509,7 @@ describe('ensureActiveAdminRemains', () => {
             isActive: false,
             deletedAt: new Date('2026-08-23T00:00:00.000Z'),
         };
-        const findMany = vi.fn(async (args: any) => (
+        const findMany = vi.fn(async (args: { where?: { _includeDeleted?: boolean } }) => (
             args.where?._includeDeleted === true ? [deletedTarget] : []
         ));
         const db = {
@@ -521,7 +521,7 @@ describe('ensureActiveAdminRemains', () => {
         };
 
         await expect(ensureActiveAdminRemains(
-            db as any,
+            db as Parameters<typeof ensureActiveAdminRemains>[0],
             'company-1',
             ['viewer-1'],
             { isActive: true, deletedAt: null },

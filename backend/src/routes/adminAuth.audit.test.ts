@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AdminAuthLevel } from '@prisma/client';
+import { AdminAuthLevel, Prisma } from '@prisma/client';
 
 const mocks = vi.hoisted(() => {
     const tx = {
@@ -139,7 +139,7 @@ describe('admin auth security mutation audit', () => {
         });
         mocks.tx.adminUser.updateMany.mockResolvedValue({ count: 1 });
         mocks.tx.adminUser.update.mockResolvedValue({ id: 'admin-1' });
-        mocks.tx.adminTrustedDevice.create.mockImplementation(async ({ data }: any) => ({
+        mocks.tx.adminTrustedDevice.create.mockImplementation(async ({ data }: Prisma.AdminTrustedDeviceCreateArgs) => ({
             id: 'trusted-device-1',
             revokedAt: null,
             revokeReason: null,

@@ -25,6 +25,7 @@ import {
 import { createMobileAttachmentRuntime } from './mobileAttachmentRuntime';
 import { MobileMultipartCompletionConflictError } from './mobileAttachmentProviderErrors';
 import { lockAndCheckTenantStorageQuota } from './tenantQuotaService';
+import type { StorageQuotaDb } from './tenantQuotaService';
 
 type RequestContext = { ipAddress: string; requestId?: string };
 
@@ -96,20 +97,14 @@ export type MobileMalwareScanner = {
 type MobileAttachmentFacility = { id: string; sector: unknown; slaEnabled: boolean };
 
 /** The tenant-scoped database surface used by mobile attachment workflows. */
-export interface MobileAttachmentStore {
+export interface MobileAttachmentStore extends StorageQuotaDb {
     $queryRaw(query: Prisma.Sql): Promise<unknown>;
     $executeRaw?(query: Prisma.Sql): Promise<number>;
-    company?: { findUnique(args: unknown): Promise<unknown> };
-    document?: { aggregate(args: unknown): Promise<unknown> };
-    photo?: { aggregate(args: unknown): Promise<unknown> };
     mobileAttachmentUpload: {
         findFirst(args: Prisma.MobileAttachmentUploadFindFirstArgs): Promise<MobileAttachmentUpload | null>;
         findMany(args: Prisma.MobileAttachmentUploadFindManyArgs): Promise<MobileAttachmentUpload[]>;
         count(args: Prisma.MobileAttachmentUploadCountArgs): Promise<number>;
-        aggregate(args: {
-            where?: Prisma.MobileAttachmentUploadWhereInput;
-            _sum: { byteSize: true };
-        }): Promise<{ _sum: { byteSize: bigint | null } }>;
+        aggregate: StorageQuotaDb['mobileAttachmentUpload']['aggregate'];
         create(args: Prisma.MobileAttachmentUploadCreateArgs): Promise<MobileAttachmentUpload>;
         updateMany(args: Prisma.MobileAttachmentUploadUpdateManyArgs): Promise<{ count: number }>;
     };
@@ -2077,6 +2072,19 @@ function mobileAttachmentTenantDb(companyId: string): MobileAttachmentDataClient
     return {
         $queryRaw: async (query) => db.$queryRaw(query),
         $executeRaw: async (query) => db.$executeRaw(query),
+        company: {
+            findUnique: async (args) => db.company.findUnique(args),
+            findFirst: async (args) => db.company.findFirst(args),
+        },
+        document: { aggregate: async (args) => db.document.aggregate(args) },
+        photo: {
+            aggregate: async (args) => db.photo.aggregate(args),
+            count: async (args) => db.photo.count(args),
+        },
+        storageDeletionOutbox: {
+            aggregate: async (args) => db.storageDeletionOutbox.aggregate(args),
+            count: async (args) => db.storageDeletionOutbox.count(args),
+        },
         $transaction: async (callback, options) => db.$transaction(
             async (tx) => callback(mobileAttachmentStore(tx)),
             options,

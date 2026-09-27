@@ -16,7 +16,7 @@ const { mockPrisma, mockPlanService } = vi.hoisted(() => ({
         storageDeletionOutbox: { aggregate: vi.fn(), count: vi.fn() },
         usageMeteringBucket: { aggregate: vi.fn(), groupBy: vi.fn() },
         subscriptionUsageSnapshot: { upsert: vi.fn() },
-    } as any,
+    },
     mockPlanService: { getEffectiveLimits: vi.fn() },
 }));
 
@@ -36,7 +36,7 @@ describe('subscriptionUsageService', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockPrisma.$queryRaw.mockResolvedValue([{ id: 'company-1' }]);
-        mockPrisma.$transaction.mockImplementation(async (callback: any) => callback(mockPrisma));
+        mockPrisma.$transaction.mockImplementation(async (callback: (tx: typeof mockPrisma) => unknown) => callback(mockPrisma));
         mockPrisma.company.findUnique.mockResolvedValue({ id: 'company-1' });
         mockPrisma.company.findFirst.mockResolvedValue({
             logoUrl: null,
@@ -73,7 +73,7 @@ describe('subscriptionUsageService', () => {
             { userId: 'user-1' },
             { userId: 'user-2' },
         ]);
-        mockPrisma.subscriptionUsageSnapshot.upsert.mockImplementation(({ create }: any) => create);
+        mockPrisma.subscriptionUsageSnapshot.upsert.mockImplementation(({ create }: { create: Record<string, unknown> }) => create);
         mockPlanService.getEffectiveLimits.mockResolvedValue({
             plan: 'evaluation',
             maxUsers: 2,

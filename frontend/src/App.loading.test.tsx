@@ -19,7 +19,18 @@ vi.mock('./services/sessionRefresh', () => ({
 }));
 
 import { PageLoader, ProtectedRoute } from './App';
-import { useAuthStore } from './store/authStore';
+import { useAuthStore, type User } from './store/authStore';
+
+function fixtureUser(name: string): User {
+    return {
+        id: 'user-1',
+        email: 'reloaded@example.invalid',
+        name,
+        role: 'ADMIN',
+        companyId: 'company-1',
+        companyName: 'Test Company',
+    };
+}
 
 describe('PageLoader', () => {
     beforeEach(() => {
@@ -55,12 +66,7 @@ describe('PageLoader', () => {
         useAuthStore.setState({
             token: null,
             refreshToken: null,
-            user: {
-                id: 'user-1',
-                name: 'Reloaded User',
-                role: 'ADMIN',
-                companyId: 'company-1',
-            } as any,
+            user: fixtureUser('Reloaded User'),
             isAuthenticated: true,
             sessionEpoch: 7,
         });
@@ -112,12 +118,7 @@ describe('PageLoader', () => {
             useAuthStore.setState({
                 token: 'persisted-session-access-token',
                 refreshToken: null,
-                user: {
-                    id: 'user-1',
-                    name: 'Reloaded User',
-                    role: 'ADMIN',
-                    companyId: 'company-1',
-                } as any,
+                user: fixtureUser('Reloaded User'),
                 isAuthenticated: true,
                 sessionEpoch: 9,
             });
@@ -133,12 +134,7 @@ describe('PageLoader', () => {
         let finishBootstrap!: () => void;
         bootstrapSession.mockReturnValue(new Promise<string>((resolve) => {
             finishBootstrap = () => {
-                useAuthStore.getState().login('cookie-access-token', {
-                    id: 'user-1',
-                    name: 'Cookie User',
-                    role: 'ADMIN',
-                    companyId: 'company-1',
-                } as any);
+                useAuthStore.getState().login('cookie-access-token', fixtureUser('Cookie User'));
                 resolve('cookie-access-token');
             };
         }));
@@ -188,12 +184,7 @@ describe('PageLoader', () => {
         useAuthStore.setState({
             token: null,
             refreshToken: null,
-            user: {
-                id: 'user-1',
-                name: 'Stale User',
-                role: 'ADMIN',
-                companyId: 'company-1',
-            } as any,
+            user: fixtureUser('Stale User'),
             isAuthenticated: true,
             sessionEpoch: 8,
         });

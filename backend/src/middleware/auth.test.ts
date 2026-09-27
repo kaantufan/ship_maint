@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import jwt from 'jsonwebtoken';
 import express, { type Response } from 'express';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
+import type { MockResponse } from '../__tests__/helpers/mockExpress';
+
+function createMiddlewareResponse(): Response & MockResponse {
+    return Object.assign(Object.create(express.response), createMockRes());
+}
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
 const {
@@ -156,7 +161,7 @@ describe('authenticate middleware', () => {
 
     it('returns 401 when no token provided', async () => {
         const req = createMockReq({ headers: {}, cookies: {} });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         await authenticate(req, res as never, next);
@@ -172,7 +177,7 @@ describe('authenticate middleware', () => {
             headers: { authorization: `Bearer ${token}` },
             cookies: {},
         });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         mockPrisma.user.findFirst.mockResolvedValue(current);
@@ -457,10 +462,10 @@ describe('authenticateAdmin middleware', () => {
 
     it('returns 401 when no Bearer token', async () => {
         const req = createMockReq({ headers: {} });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
-        await authenticateAdmin(req, res as any, next);
+        await authenticateAdmin(req, res, next);
 
         expect(res.statusCode).toBe(401);
     });
@@ -472,10 +477,10 @@ describe('authenticateAdmin middleware', () => {
             { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
-        await authenticateAdmin(req, res as any, next);
+        await authenticateAdmin(req, res, next);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toContain('Invalid token type');
@@ -509,7 +514,7 @@ describe('authenticateAdmin middleware', () => {
             { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
         const stepUpAt = new Date();
 
@@ -521,7 +526,7 @@ describe('authenticateAdmin middleware', () => {
             idleExpiresAt: new Date(Date.now() + 60_000), absoluteExpiresAt: new Date(Date.now() + 60_000),
         });
 
-        await authenticateAdmin(req, res as any, next);
+        await authenticateAdmin(req, res, next);
 
         expect(next).toHaveBeenCalledOnce();
         expect(req.adminAuthLevel).toBe('PASSWORD');

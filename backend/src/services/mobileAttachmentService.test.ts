@@ -211,6 +211,19 @@ function database() {
     const store: MobileAttachmentStore = {
         $queryRaw: async (query) => databaseWithRuntime.$queryRaw(query),
         $executeRaw: async (query) => databaseWithRuntime.$executeRaw(query),
+        company: {
+            findUnique: async () => null,
+            findFirst: async () => null,
+        },
+        document: { aggregate: async () => ({ _sum: { fileSize: null } }) },
+        photo: {
+            aggregate: async () => ({ _sum: { fileSize: null } }),
+            count: async () => 0,
+        },
+        storageDeletionOutbox: {
+            aggregate: async () => ({ _sum: { byteSize: null } }),
+            count: async () => 0,
+        },
         mobileAttachmentUpload: {
             findFirst: async (args) => {
                 const row = await databaseWithRuntime.mobileAttachmentUpload.findFirst(args);

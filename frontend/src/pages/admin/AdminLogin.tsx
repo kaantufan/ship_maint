@@ -74,7 +74,7 @@ export default function AdminLogin() {
                 recoveryRestricted: Boolean(result.mfaSetupRequired),
             });
             navigate(result.mfaSetupRequired ? '/admin/security' : '/admin');
-        } catch (loginError: any) {
+        } catch (loginError: unknown) {
             setError(getErrorMessage(loginError, t('admin.login.errors.passwordStepFailed')));
             resetTurnstile();
         } finally {
@@ -90,7 +90,7 @@ export default function AdminLogin() {
             const result = await adminAuthAPI.verifyTotp(challengeToken, totpCode, rememberDevice);
             adminLogin(result.accessToken, result.user, { authLevel: result.authLevel ?? 'PASSWORD_TOTP', recoveryRestricted: false });
             navigate('/admin');
-        } catch (loginError: any) {
+        } catch (loginError: unknown) {
             setError(getErrorMessage(loginError, t('admin.login.errors.authenticatorFailed')));
         } finally {
             setLoading(false);
@@ -105,7 +105,7 @@ export default function AdminLogin() {
             const result = await adminAuthAPI.verifyRecoveryChallenge(challengeToken, recoveryCode);
             adminLogin(result.accessToken, result.user, { authLevel: 'RECOVERY', recoveryRestricted: true });
             navigate('/admin/security');
-        } catch (loginError: any) {
+        } catch (loginError: unknown) {
             setError(getErrorMessage(loginError, t('admin.login.errors.recoveryFailed')));
         } finally {
             setLoading(false);

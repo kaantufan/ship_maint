@@ -4,7 +4,7 @@ import { createMockReq, createMockRes, createMockUser, createMockPersonnel } fro
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
+const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -63,6 +63,7 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
         $queryRaw: vi.fn().mockResolvedValue([]),
         $transaction: vi.fn(),
     };
+    const mockGetTenantPrisma = vi.fn<(companyId: string) => unknown>(() => mockPrisma);
     mockPrisma.$transaction.mockImplementation((callback: (tx: any) => unknown) => callback(mockPrisma));
 
     const mockAuthService = {
@@ -116,6 +117,7 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
 
     return {
         mockPrisma,
+        mockGetTenantPrisma,
         mockAuthService,
         mockWorkspaceLoginService,
         mockBcrypt,
@@ -138,7 +140,7 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma}));
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(() => mockPrisma),
+    getTenantPrisma: mockGetTenantPrisma,
 }));
 
 vi.mock('../config', () => ({
@@ -297,11 +299,9 @@ async function runRouteStack(method: string, path: string, req: any, res: any): 
 // ============================================
 // Helper: build a mock Response with cookie/clearCookie support
 // ============================================
-function buildRes(): any {
+function buildRes() {
     const res = createMockRes();
-    (res as any).cookie = vi.fn();
-    (res as any).clearCookie = vi.fn();
-    return res;
+    return Object.assign(res, { cookie: vi.fn(), clearCookie: vi.fn() });
 }
 
 // ============================================
@@ -692,7 +692,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(401);
             expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
             expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
-            expect((res as any).cookie).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
         });
 
         it('should login successfully with email + tenant and return tokens', async () => {
@@ -2206,7 +2206,7 @@ describe('Auth Routes', () => {
                 emailVerificationExpires: null,
                 emailVerificationInvitationId: null,
             };
-            const tenantDb: any = {
+            const tenantDb = {
                 ...mockPrisma,
                 user: {
                     ...mockPrisma.user,
@@ -2258,8 +2258,8 @@ describe('Auth Routes', () => {
                 },
                 $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
             };
-            tenantDb.$transaction = vi.fn((callback: (tx: any) => unknown) => callback(tenantDb));
-            vi.mocked(getTenantPrisma).mockReturnValueOnce(tenantDb);
+            tenantDb.$transaction = vi.fn((callback: (tx: typeof tenantDb) => unknown) => callback(tenantDb));
+            mockGetTenantPrisma.mockReturnValueOnce(tenantDb);
             mockPrisma.user.findFirst.mockResolvedValueOnce({
                 id: current.id,
                 companyId: current.companyId,

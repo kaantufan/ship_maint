@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { planService } from './planService';
+import type { EffectiveLimitDb } from './planService';
 
 export type TenantQuotaResource = 'user' | 'facility';
 
@@ -21,6 +22,47 @@ export const LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES = 10n * BYTES_PER_MIB;
 export const LEGACY_PENDING_STORAGE_RESERVATION_BYTES = 25n * BYTES_PER_MIB;
 export const LEGACY_BRANDING_ASSET_RESERVATION_BYTES = 5n * BYTES_PER_MIB;
 
+export interface QuotaBoundaryDb {
+    $queryRaw(query: Prisma.Sql): Promise<unknown>;
+}
+
+interface UserQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
+    user: { count(args: Prisma.UserCountArgs): Promise<number> };
+}
+
+interface FacilityQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
+    facility: { count(args: Prisma.FacilityCountArgs): Promise<number> };
+}
+
+export interface StorageQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
+    document: {
+        aggregate(args: { where: { companyId: string }; _sum: { fileSize: true } }): Promise<Prisma.GetDocumentAggregateType<{ _sum: { fileSize: true } }>>;
+    };
+    mobileAttachmentUpload: {
+        aggregate(args: { where: Prisma.MobileAttachmentUploadWhereInput; _sum: { byteSize: true } }): Promise<Prisma.GetMobileAttachmentUploadAggregateType<{ _sum: { byteSize: true } }>>;
+    };
+    photo: {
+        aggregate(args: { where: { companyId: string }; _sum: { fileSize: true } }): Promise<Prisma.GetPhotoAggregateType<{ _sum: { fileSize: true } }>>;
+        count(args: Prisma.PhotoCountArgs): Promise<number>;
+    };
+    storageDeletionOutbox: {
+        aggregate(args: { where: { companyId: string }; _sum: { byteSize: true } }): Promise<Prisma.GetStorageDeletionOutboxAggregateType<{ _sum: { byteSize: true } }>>;
+        count(args: Prisma.StorageDeletionOutboxCountArgs): Promise<number>;
+    };
+    company: EffectiveLimitDb['company'] & {
+        findFirst(args: Prisma.CompanyFindFirstArgs): Promise<{
+            logoUrl: string | null;
+            logoFileSize: bigint | null;
+            faviconUrl: string | null;
+            faviconFileSize: bigint | null;
+            loginBgImage: string | null;
+            loginBgImageFileSize: bigint | null;
+            emailLogoUrl: string | null;
+            emailLogoFileSize: bigint | null;
+        } | null>;
+    };
+}
+
 function quotaBytes(value: number | bigint | null | undefined): bigint {
     if (typeof value === 'bigint') return value > 0n ? value : 0n;
     const normalized = Number(value ?? 0);
@@ -39,7 +81,7 @@ function brandingBytes(
     return measured > 0n ? measured : LEGACY_BRANDING_ASSET_RESERVATION_BYTES;
 }
 
-export async function lockTenantQuotaBoundary(tx: any, companyId: string): Promise<void> {
+export async function lockTenantQuotaBoundary(tx: QuotaBoundaryDb, companyId: string): Promise<void> {
     await tx.$queryRaw(Prisma.sql`
         SELECT "id"
         FROM "companies"
@@ -53,8 +95,17 @@ export async function lockTenantQuotaBoundary(tx: any, companyId: string): Promi
  * the caller's transaction. Middleware checks remain a fast UX guard, but
  * this is the authoritative commit-time invariant.
  */
+export function lockAndCheckTenantQuota(
+    tx: UserQuotaDb, companyId: string, resource: 'user',
+): Promise<TenantQuotaCheck>;
+export function lockAndCheckTenantQuota(
+    tx: FacilityQuotaDb, companyId: string, resource: 'facility',
+): Promise<TenantQuotaCheck>;
+export function lockAndCheckTenantQuota(
+    tx: UserQuotaDb & FacilityQuotaDb, companyId: string, resource: TenantQuotaResource,
+): Promise<TenantQuotaCheck>;
 export async function lockAndCheckTenantQuota(
-    tx: any,
+    tx: UserQuotaDb | FacilityQuotaDb,
     companyId: string,
     resource: TenantQuotaResource,
 ): Promise<TenantQuotaCheck> {
@@ -62,14 +113,14 @@ export async function lockAndCheckTenantQuota(
     const limits = await planService.getEffectiveLimits(companyId, tx);
     if (resource === 'user') {
         const max = limits.maxUsers;
-        const current = await tx.user.count({
+        const current = await (tx as UserQuotaDb).user.count({
             where: { companyId, isActive: true, deletedAt: null },
         });
         return { allowed: current < max, current, max };
     }
 
     const max = limits.maxFacilities;
-    const current = await tx.facility.count({
+    const current = await (tx as FacilityQuotaDb).facility.count({
         where: { companyId, isActive: true, deletedAt: null },
     });
     return { allowed: current < max, current, max };
@@ -81,7 +132,7 @@ export async function lockAndCheckTenantQuota(
  * confirmed, preventing retry/concurrency paths from oversubscribing storage.
  */
 export async function lockAndCheckTenantStorageQuota(
-    tx: any,
+    tx: StorageQuotaDb,
     companyId: string,
     requestedBytes: bigint,
 ): Promise<TenantStorageQuotaCheck> {

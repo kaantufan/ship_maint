@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { Prisma, PrismaClient } from '@prisma/client';
 import {
     approveEvaluationRequest,
     createPendingEvaluation,
@@ -21,7 +22,7 @@ const REQUEST_FINGERPRINT = 'c'.repeat(64);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function createTx() {
-    return {
+    return Object.assign(new PrismaClient(), {
         company: {
             findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -62,7 +63,7 @@ function createTx() {
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         $queryRaw: vi.fn().mockResolvedValue([{ id: ENROLLMENT_ID }]),
-    } as any;
+    });
 }
 
 function pendingInput(overrides: Record<string, unknown> = {}) {
@@ -668,8 +669,8 @@ describe('transitionSubscription', () => {
             companyId: COMPANY_ID,
             subscriptionId: SUBSCRIPTION_ID,
             expectedVersion: 2,
-            toStatus: 'TRIALING' as any,
-            actorType: 'ADMIN' as any,
+            toStatus: 'TRIALING',
+            actorType: 'ADMIN',
             reasonCode: 'BYPASS_MANUAL_APPROVAL',
             eventDedupeKey: 'bypass-manual-approval',
             occurredAt: new Date('2026-08-24T09:00:00.000Z'),
@@ -690,8 +691,8 @@ describe('transitionSubscription', () => {
             companyId: COMPANY_ID,
             subscriptionId: SUBSCRIPTION_ID,
             expectedVersion: 1,
-            toStatus: 'PENDING_ADMIN_APPROVAL' as any,
-            actorType: 'SYSTEM' as any,
+            toStatus: 'PENDING_ADMIN_APPROVAL',
+            actorType: 'SYSTEM',
             reasonCode: 'EMAIL_VERIFIED',
             eventDedupeKey: 'pending-admin-sync',
             occurredAt: new Date('2026-08-24T09:00:00.000Z'),
@@ -715,8 +716,8 @@ describe('transitionSubscription', () => {
             companyId: COMPANY_ID,
             subscriptionId: SUBSCRIPTION_ID,
             expectedVersion: 2,
-            toStatus: 'EXPIRED' as any,
-            actorType: 'SYSTEM' as any,
+            toStatus: 'EXPIRED',
+            actorType: 'SYSTEM',
             reasonCode: 'TRIAL_ENDED',
             eventDedupeKey: 'trial-ended:subscription-1',
             occurredAt: new Date('2026-09-22T12:30:00.000Z'),
@@ -761,8 +762,8 @@ describe('transitionSubscription', () => {
             companyId: COMPANY_ID,
             subscriptionId: SUBSCRIPTION_ID,
             expectedVersion: 4,
-            toStatus: 'TRIALING' as any,
-            actorType: 'ADMIN' as any,
+            toStatus: 'TRIALING',
+            actorType: 'ADMIN',
             reasonCode: 'REPLAY_TRIAL',
             eventDedupeKey: 'bad-edge',
             occurredAt: new Date(),
@@ -773,8 +774,8 @@ describe('transitionSubscription', () => {
             companyId: COMPANY_ID,
             subscriptionId: 'foreign-subscription',
             expectedVersion: 1,
-            toStatus: 'SUSPENDED' as any,
-            actorType: 'ADMIN' as any,
+            toStatus: 'SUSPENDED',
+            actorType: 'ADMIN',
             reasonCode: 'MANUAL',
             eventDedupeKey: 'foreign',
             occurredAt: new Date(),
@@ -795,8 +796,8 @@ describe('transitionSubscription', () => {
             companyId: COMPANY_ID,
             subscriptionId: SUBSCRIPTION_ID,
             expectedVersion: 7,
-            toStatus: 'PAST_DUE' as any,
-            actorType: 'PROVIDER' as any,
+            toStatus: 'PAST_DUE',
+            actorType: 'PROVIDER',
             reasonCode: 'PAYMENT_FAILED',
             eventDedupeKey: 'paddle:event-1',
             occurredAt: new Date(),
@@ -836,7 +837,7 @@ describe('reconcileSubscriptionLifecycles', () => {
             startedAt: new Date('2026-08-01T00:00:00.000Z'),
             trialEndsAt: new Date('2026-08-23T00:00:00.000Z'),
         });
-        const db = {
+        const db = Object.assign(new PrismaClient(), {
             subscription: {
                 findMany: vi.fn().mockResolvedValue([{
                     id: SUBSCRIPTION_ID,
@@ -846,8 +847,8 @@ describe('reconcileSubscriptionLifecycles', () => {
                 }]),
             },
             selfServiceEnrollment: { findMany: vi.fn().mockResolvedValue([]) },
-            $transaction: vi.fn((operation: any) => operation(tx)),
-        } as any;
+            $transaction: vi.fn((operation: (transaction: Prisma.TransactionClient) => unknown) => operation(tx)),
+        });
 
         const result = await reconcileSubscriptionLifecycles(
             new Date('2026-08-23T00:00:00.000Z'),
@@ -884,7 +885,7 @@ describe('reconcileSubscriptionLifecycles', () => {
             status: 'PENDING_EMAIL_VERIFICATION',
             version: 1,
         });
-        const db = {
+        const db = Object.assign(new PrismaClient(), {
             subscription: { findMany: vi.fn().mockResolvedValue([]) },
             selfServiceEnrollment: {
                 findMany: vi.fn().mockResolvedValue([{
@@ -895,8 +896,8 @@ describe('reconcileSubscriptionLifecycles', () => {
                     expiresAt,
                 }]),
             },
-            $transaction: vi.fn((operation: any) => operation(tx)),
-        } as any;
+            $transaction: vi.fn((operation: (transaction: Prisma.TransactionClient) => unknown) => operation(tx)),
+        });
 
         const result = await reconcileSubscriptionLifecycles(
             new Date('2026-08-23T01:00:00.000Z'),

@@ -1,20 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AdminTrustedDeviceDatabase, AdminTrustedDeviceRecord } from './adminTrustedDeviceService';
 
 const NOW = new Date('2026-08-25T06:30:00.000Z');
 
 function database() {
-    const rows = new Map<string, any>();
-    const db = {
+    const rows = new Map<string, AdminTrustedDeviceRecord>();
+    const db: AdminTrustedDeviceDatabase = {
         adminTrustedDevice: {
-            create: vi.fn(async ({ data }: any) => {
-                const row = { id: `device-${rows.size + 1}`, revokedAt: null, createdAt: NOW, updatedAt: NOW, ...data };
+            create: vi.fn(async ({ data }: Parameters<AdminTrustedDeviceDatabase['adminTrustedDevice']['create']>[0]) => {
+                const row: AdminTrustedDeviceRecord = { id: `device-${rows.size + 1}`, revokeReason: null, revokedAt: null, createdAt: NOW, updatedAt: NOW, ...data };
                 rows.set(row.id, row);
                 return structuredClone(row);
             }),
-            findUnique: vi.fn(async ({ where }: any) => {
+            findUnique: vi.fn(async ({ where }: Parameters<AdminTrustedDeviceDatabase['adminTrustedDevice']['findUnique']>[0]) => {
                 return structuredClone([...rows.values()].find((row) => row.tokenHash === where.tokenHash) ?? null);
             }),
-            updateMany: vi.fn(async ({ where, data }: any) => {
+            updateMany: vi.fn(async ({ where, data }: Parameters<AdminTrustedDeviceDatabase['adminTrustedDevice']['updateMany']>[0]) => {
                 const row = rows.get(where.id);
                 if (!row
                     || row.adminUserId !== where.adminUserId
@@ -25,7 +26,12 @@ function database() {
                 Object.assign(row, data, { updatedAt: NOW });
                 return { count: 1 };
             }),
-            findMany: vi.fn(async ({ where }: any) => [...rows.values()].filter((row) => row.adminUserId === where.adminUserId)),
+            findMany: vi.fn(async (args: unknown) => {
+                if (!args || typeof args !== 'object' || !('where' in args)
+                    || !args.where || typeof args.where !== 'object' || !('adminUserId' in args.where)) return [];
+                const { adminUserId } = args.where;
+                return [...rows.values()].filter((row) => row.adminUserId === adminUserId);
+            }),
         },
     };
     return { db, rows };
@@ -40,7 +46,7 @@ describe('adminTrustedDeviceService', () => {
             issueAdminTrustedDevice,
         } = await import('./adminTrustedDeviceService');
         const { db, rows } = database();
-        const issued = await issueAdminTrustedDevice(db as never, {
+        const issued = await issueAdminTrustedDevice(db, {
             adminUserId: 'admin-1',
             securityVersion: 3,
             userAgent: 'Chrome on macOS',
@@ -57,13 +63,13 @@ describe('adminTrustedDeviceService', () => {
     it('rotates a valid token without extending expiry and rejects replay/security-version drift', async () => {
         const { consumeAdminTrustedDevice, issueAdminTrustedDevice } = await import('./adminTrustedDeviceService');
         const { db, rows } = database();
-        const issued = await issueAdminTrustedDevice(db as never, {
+        const issued = await issueAdminTrustedDevice(db, {
             adminUserId: 'admin-1', securityVersion: 3, userAgent: 'Chrome', now: NOW,
         });
         const expiresAt = [...rows.values()][0].expiresAt;
         const usedAt = new Date(NOW.getTime() + 60_000);
 
-        const consumed = await consumeAdminTrustedDevice(db as never, {
+        const consumed = await consumeAdminTrustedDevice(db, {
             token: issued.token,
             adminUserId: 'admin-1',
             securityVersion: 3,
@@ -75,10 +81,10 @@ describe('adminTrustedDeviceService', () => {
         expect(consumed.token).not.toBe(issued.token);
         expect(consumed.device.expiresAt).toEqual(expiresAt);
 
-        await expect(consumeAdminTrustedDevice(db as never, {
+        await expect(consumeAdminTrustedDevice(db, {
             token: issued.token, adminUserId: 'admin-1', securityVersion: 3, now: usedAt,
         })).resolves.toEqual({ accepted: false, reason: 'invalid_or_replayed' });
-        await expect(consumeAdminTrustedDevice(db as never, {
+        await expect(consumeAdminTrustedDevice(db, {
             token: consumed.token, adminUserId: 'admin-1', securityVersion: 4, now: usedAt,
         })).resolves.toEqual({ accepted: false, reason: 'security_version_mismatch' });
     });
@@ -86,17 +92,17 @@ describe('adminTrustedDeviceService', () => {
     it('fails closed for expired or malformed bearer tokens', async () => {
         const { consumeAdminTrustedDevice, issueAdminTrustedDevice } = await import('./adminTrustedDeviceService');
         const { db } = database();
-        const issued = await issueAdminTrustedDevice(db as never, {
+        const issued = await issueAdminTrustedDevice(db, {
             adminUserId: 'admin-1', securityVersion: 3, now: NOW,
         });
 
-        await expect(consumeAdminTrustedDevice(db as never, {
+        await expect(consumeAdminTrustedDevice(db, {
             token: issued.token,
             adminUserId: 'admin-1',
             securityVersion: 3,
             now: new Date(NOW.getTime() + 8 * 24 * 60 * 60_000),
         })).resolves.toEqual({ accepted: false, reason: 'expired' });
-        await expect(consumeAdminTrustedDevice(db as never, {
+        await expect(consumeAdminTrustedDevice(db, {
             token: 'not-a-token', adminUserId: 'admin-1', securityVersion: 3, now: NOW,
         })).resolves.toEqual({ accepted: false, reason: 'invalid_or_replayed' });
     });
@@ -104,14 +110,14 @@ describe('adminTrustedDeviceService', () => {
     it('binds the remembered token to the browser that enrolled it', async () => {
         const { consumeAdminTrustedDevice, issueAdminTrustedDevice } = await import('./adminTrustedDeviceService');
         const { db } = database();
-        const issued = await issueAdminTrustedDevice(db as never, {
+        const issued = await issueAdminTrustedDevice(db, {
             adminUserId: 'admin-1',
             securityVersion: 3,
             userAgent: 'Neryth Browser A',
             now: NOW,
         });
 
-        await expect(consumeAdminTrustedDevice(db as never, {
+        await expect(consumeAdminTrustedDevice(db, {
             token: issued.token,
             adminUserId: 'admin-1',
             securityVersion: 3,

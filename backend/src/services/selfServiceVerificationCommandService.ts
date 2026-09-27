@@ -108,7 +108,7 @@ async function claimCommands(now: Date): Promise<ClaimedCommand[]> {
     return claimed;
 }
 
-async function completeCommand(tx: any, command: ClaimedCommand, now: Date): Promise<void> {
+async function completeCommand(tx: Prisma.TransactionClient, command: ClaimedCommand, now: Date): Promise<void> {
     const completed = await tx.selfServiceVerificationCommand.updateMany({
         where: {
             id: command.id,
@@ -130,7 +130,7 @@ async function processCommand(
     now: Date,
     workspaceDigest: (workspace: string, secret: string) => string,
 ): Promise<void> {
-    await prisma.$transaction(async (tx: any) => {
+    await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         const current = await tx.selfServiceVerificationCommand.findFirst({
             where: {
                 id: command.id,

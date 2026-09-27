@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma, PrismaClient } from '@prisma/client';
 
 const { quotaMock, invalidateUserCacheMock, disconnectPersonnelSocketsMock } = vi.hoisted(() => ({
   quotaMock: vi.fn(), invalidateUserCacheMock: vi.fn(), disconnectPersonnelSocketsMock: vi.fn(),
@@ -19,11 +20,14 @@ function user(overrides: Record<string, unknown> = {}) {
     updatedAt: new Date('2026-08-24T11:00:00.000Z'),
     activityLogs: [{ createdAt: new Date('2026-08-24T11:30:00.000Z') }],
     ...overrides,
-  } as any;
+  };
 }
 
-function db(overrides: Record<string, any> = {}) {
-  const base: any = {
+function db(overrides: Record<string, unknown> = {}) {
+  const client = new PrismaClient();
+  let transactionClient: Prisma.TransactionClient;
+  const transaction = vi.fn(async (callback: (tx: Prisma.TransactionClient) => unknown) => callback(transactionClient));
+  const base = Object.assign(Object.create(client) as PrismaClient, {
     $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked' }]),
     company: { findFirst: vi.fn().mockResolvedValue({ id: 'company-1' }) },
     user: {
@@ -32,9 +36,11 @@ function db(overrides: Record<string, any> = {}) {
     },
     refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     deviceSession: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
-  };
+    adminAuditLog: { create: vi.fn() },
+    $transaction: transaction,
+  });
+  transactionClient = base;
   Object.assign(base, overrides);
-  base.$transaction ??= vi.fn(async (callback: any) => callback(base));
   return base;
 }
 

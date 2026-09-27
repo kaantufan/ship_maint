@@ -2,6 +2,7 @@ import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import type { prisma } from '../config/database';
 
 export type AdminTenantUserAccessAction = 'SUSPEND' | 'REACTIVATE';
 
@@ -12,19 +13,33 @@ export class AdminTenantUserError extends Error {
   }
 }
 
-interface AdminTenantUserDb {
-  $queryRaw: (query: Prisma.Sql) => Promise<unknown>;
-  $transaction?: <T>(callback: (tx: any) => Promise<T>) => Promise<T>;
-  company: { findFirst(args: unknown): Promise<any> };
-  user: {
-    findMany(args: unknown): Promise<any[]>;
-    findFirst(args: unknown): Promise<any>;
-    count(args: unknown): Promise<number>;
-    updateMany(args: unknown): Promise<{ count: number }>;
-  };
-  refreshToken: { updateMany(args: unknown): Promise<{ count: number }> };
-  deviceSession: { updateMany(args: unknown): Promise<{ count: number }> };
-}
+type AdminTenantUserListRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  isActive: boolean;
+  emailVerified: boolean;
+  activityLogs: { createdAt: Date }[];
+};
+
+type AdminTenantUserTarget = Pick<AdminTenantUserListRow, 'id' | 'name' | 'email' | 'role' | 'status' | 'isActive' | 'emailVerified'>
+  & { companyId: string; deletedAt: Date | null };
+
+export type AdminTenantUserAccessResult = {
+  action: AdminTenantUserAccessAction;
+  reason: string;
+  companyId: string;
+  userId: string;
+  before: { isActive: boolean; status: UserStatus; role: UserRole };
+  after: { isActive: boolean; status: UserStatus; role: UserRole };
+  user: Omit<AdminTenantUserTarget, 'companyId' | 'deletedAt'>;
+};
+
+type AdminTenantUserDb = Pick<typeof prisma, '$queryRaw' | 'company' | 'user' | 'refreshToken' | 'deviceSession' | 'adminAuditLog'> & {
+  $transaction?: <T>(callback: (tx: AdminTenantUserDb) => Promise<T>) => Promise<T>;
+};
 
 export interface ListAdminTenantUsersInput {
   companyId: string;
@@ -45,7 +60,7 @@ function validateCompanyId(companyId: string): void {
   if (!companyId) throw new AdminTenantUserError('TENANT_NOT_FOUND');
 }
 
-function mapUser(user: any, activeAdminCount: number) {
+function mapUser(user: AdminTenantUserListRow, activeAdminCount: number) {
   return {
     id: user.id,
     name: user.name,
@@ -147,7 +162,7 @@ async function lockCompanyAndTarget(
   tx: AdminTenantUserDb,
   companyId: string,
   userId: string,
-): Promise<any> {
+): Promise<AdminTenantUserTarget> {
   await tx.$queryRaw(Prisma.sql`
     SELECT "id" FROM "companies" WHERE "id" = ${companyId} FOR UPDATE
   `);
@@ -184,7 +199,7 @@ async function lockCompanyAndTarget(
 export async function changeAdminTenantUserAccess<T = void>(
   db: AdminTenantUserDb,
   input: ChangeAdminTenantUserAccessInput,
-  onChanged?: (tx: AdminTenantUserDb, result: any) => Promise<T>,
+  onChanged?: (tx: AdminTenantUserDb, result: AdminTenantUserAccessResult) => Promise<T>,
 ) {
   const reason = assertAccessInput(input);
   const run = async (tx: AdminTenantUserDb) => {

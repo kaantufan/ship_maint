@@ -23,7 +23,7 @@ export interface SubscriptionUsage {
     subscriptionId: string;
     day: Date;
     planCode: string;
-    subscriptionStatus: string;
+    subscriptionStatus: SubscriptionStatus;
     activeUsers: number;
     facilities: number;
     systems: number;
@@ -226,7 +226,7 @@ export async function measureSubscriptionUsage(
         subscriptionId: usage.subscriptionId,
         day: usage.day,
         planCode: usage.planCode,
-        subscriptionStatus: usage.subscriptionStatus as any,
+        subscriptionStatus: usage.subscriptionStatus,
         activeUsers: usage.activeUsers,
         facilities: usage.facilities,
         systems: usage.systems,
