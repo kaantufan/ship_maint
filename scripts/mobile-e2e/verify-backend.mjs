@@ -185,7 +185,7 @@ async function loginPersona({ companyId, email, label, platform = 'IOS' }) {
       },
     });
   } catch (error) {
-    throw new Error(`${label} mobile login failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+    throw new Error(`${label} mobile login failed: ${error instanceof Error ? error.message : 'unknown error'}`, { cause: error });
   }
   return { workspace, challenge, login, installationId };
 }
@@ -197,7 +197,7 @@ async function main() {
   }
   const technicianEmail = manifest.fixture?.emails?.technician;
   if (!technicianEmail) throw new Error('Fixture manifest lacks technician identity');
-  const { workspace, challenge, login } = await loginPersona({
+  const { login } = await loginPersona({
     companyId: manifest.companyId, email: technicianEmail, label: 'iOS',
   });
   const accessToken = login.body.accessToken;

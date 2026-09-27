@@ -1,0 +1,40 @@
+# Preflight completion implementation plan
+
+**Goal:** Complete candidate-specific secret review, remove the remaining vulnerable dependency resolution, and produce current-source local quality/native evidence without publishing or deploying.
+
+**Architecture:** Preserve historical findings and evidence. Bind review to immutable commit/file/span metadata, install the actual official fixed parser rather than relabeling a fork, and run native acceptance only from an explicitly approved clean commit. Local attestation contracts are not signed release provenance.
+
+**Tech stack:** Node 22.13.0, npm 10.9.2, Expo 57.0.25, Prisma 5.22, Gitleaks 8.30.1, Trivy 0.72.0, existing simulator/emulator acceptance harness.
+
+## Global constraints and approvals
+
+- No push, deploy, main merge, live credential use, credential rotation, history rewrite, blanket finding exemption, or fabricated attestation.
+- The user explicitly authorized lossless restoration of missing checkout files, preserving every existing file and the intentional old screen-capture patch deletion.
+- The user explicitly authorized reviewed local commits on the current test branch and fresh native acceptance. GitHub-signed release attestation remains outside the local-only proof boundary.
+- All historical failed/native reports remain immutable. Native PASS receipts for the older commit do not cover dependency changes.
+
+## Completed source and recovery work
+
+- [x] Restore 3,001 missing tracked baseline files from the verified private Git object store. Verify every blob, restore 125 executable modes omitted in the initial recovery, and independently confirm 115,697 preexisting path hashes unchanged. Preserve all previously dirty security changes. Private recovery inventory and verifier remain outside the checkout.
+- [x] Replace active `image-size@2.0.3-neryth.0` with official registry `image-size@2.0.3`; preserve `$image-size`, Metro compatibility, adversarial parser tests, and zero audit exceptions. Retain the former vendor source only as an unused historical archive.
+- [x] Preserve strict audit policy schema, owner/scope/advisories/control list, dependency edges, exact registry integrity, and explicit zero severity counts. Missing/malformed audit metadata must fail closed.
+- [x] Independently rerun Trivy production-lock HIGH/CRITICAL scanning: zero findings. No suppressions were added.
+- [x] Repair narrow lint defects without changing assertion semantics or disabling lint rules. A worker's two mistaken edits in the Desktop native-gates checkout were individually reversed; that checkout's status and diff returned clean.
+
+## Secret review outcome (baseline full history)
+
+- [x] Re-scan all 1,845 baseline commits: 76 findings retained. A private exact-span AST helper rejects unrelated assertions and config reads and emits only metadata/booleans, never values. Review ledger: `neryth-exact-review-g70WLT/ledger.json` in the approved private temporary evidence directory.
+- [x] Record candidate-specific static non-secret/test/documentation evidence for 74 findings. These are semantic review outcomes, not a claim of zero raw Gitleaks findings or live-provider verification.
+- [x] Identify the historical seeded password at `backend/prisma/seed.ts:634`, commit `bde4a5a212727ca1577e0a8d42f05f7e47dd57a8`. It is no longer used by current seed code. Remove its remaining literal occurrence in current `START_HERE.md` with an exact in-memory replacement; preserve every other byte and never print the deleted value.
+- [ ] Obtain owner evidence for historical use/retirement of that seeded credential. No account or provider was contacted or rotated.
+- [ ] Resolve the opaque historical key at `docs/runbooks/production-like-staging-gates.md:111`, commit `7436da48471c359bf49dbee170419220908f1b05`. It has no current-source references; static inspection does not establish whether it was ever used. Retain `REVIEW_REQUIRED`, with no exclusion or history rewrite.
+
+## Remaining verification sequence
+
+- [ ] Reproduce current-source backend/frontend/mobile test, build, typecheck, lint, tenant-scope, i18n, dependency/SBOM, security, and harness gates. Report skipped integration tests separately.
+- [ ] Review/stage only intended changes, then make the authorized local test-branch commit. Do not expose the removed historical value in diff output.
+- [ ] Run `scripts/mobile-e2e/run-local.sh --ios-simulator --device-profile phone`, then the Android emulator phone and tablet profiles on the same immutable SHA. Require receipt validation and owned-resource cleanup; never repin output hashes solely because a run fails.
+- [ ] Generate native privacy metadata through the actual native generation path and run `node scripts/mobile-security/test-artifact-attestation.mjs SBOM_FILE`. Label its fixture-based unsigned draft assertions as local contract evidence, not verified signed provenance.
+- [ ] Verify final source/receipt consistency and report every remaining publication blocker. GitHub-signed artifact/SBOM provenance requires an authorized published CI artifact and cannot be manufactured locally.
+
+**Publication decision remains NO-GO until the two historical credential questions and required external proof are resolved.** Local testing can continue without clearing those findings.

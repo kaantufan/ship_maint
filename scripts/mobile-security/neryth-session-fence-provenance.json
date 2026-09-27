@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "name": "neryth-session-fence",
+  "version": "1.0.0",
+  "lockPath": "modules/neryth-session-fence",
+  "reviewBasis": "Reviewed the package manifest, JS API/type declaration, Expo module registration, Android Gradle/manifest/Kotlin implementation, and iOS podspec/Swift implementation. The reviewed native implementations persist a logout intent, validate nonce/descriptor fields, serialize access, and sync durable file operations. These nine source files are the complete tracked/unignored module inventory; only android/build and ios/build are excluded as generated build output.",
+  "sourceFiles": [
+    { "path": "android/build.gradle", "sha256": "b1b51da4622aa79bedea3a0b94a47f3835c1c5ebac52f439c27e4868a2704476" },
+    { "path": "android/src/main/AndroidManifest.xml", "sha256": "343d5be1ac17cdd45d1a2f2ddc616c509290e655869125a9422a96d88aa66066" },
+    { "path": "android/src/main/java/com/neryth/sessionfence/NerythSessionFenceModule.kt", "sha256": "8d6731f78f410d0acbf0a35083f557aa50025856313b344990ea9dd384a9c414" },
+    { "path": "expo-module.config.json", "sha256": "9fd202652286729be742408a38071d27d34afee6b1ab48fe23bdf73fbacc9811" },
+    { "path": "index.d.ts", "sha256": "2659c9bd1c038f37dfc0fe312c5a538a288920c0e516123842421dcb1dd0afb0" },
+    { "path": "index.js", "sha256": "3e6f85852286f573d031fafbc22b478f95f1fdce108d46a5728f2e1265fda71f" },
+    { "path": "ios/NerythSessionFence.podspec", "sha256": "978876a2d82b58732c6c92012c466d3498e97cc79c033c34ee316ae53bbf5c5b" },
+    { "path": "ios/NerythSessionFenceModule.swift", "sha256": "e8e2bf63df92a8b9e91938941caf9631270148d18a6ed8d82795c1635d239ce5" },
+    { "path": "package.json", "sha256": "76ddd387396c2211fbf8d77e9053f78c3d491c1ded8a745db674b32140314fff" }
+  ],
+  "treeSha256": "47254a84d469ec556745b68bd3147537205a6da90cfa0857cefaf31a5eb9335c"
+}

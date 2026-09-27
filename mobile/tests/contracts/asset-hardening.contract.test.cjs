@@ -85,7 +85,7 @@ test('Metro config disables vulnerable parsers before any hostile image-size cal
     const child = spawnSync(process.execPath, ['-e', `
       const config = require(${JSON.stringify(join(mobileRoot, 'metro.config.cjs'))});
       if (config.__nerythAssetHardening?.schemaVersion !== 1) process.exit(92);
-      const imageSize = require(${JSON.stringify(join(mobileRoot, 'node_modules/image-size'))});
+      const imageSize = require(${JSON.stringify(join(mobileRoot, 'node_modules/image-size'))}).default;
       try { imageSize(Buffer.from(${JSON.stringify(bytes)})); process.exit(93); }
       catch (error) { process.stdout.write(error.message); }
     `], { encoding: 'utf8', timeout: 3000 });
@@ -97,7 +97,7 @@ test('Metro config disables vulnerable parsers before any hostile image-size cal
   const control = spawnSync(process.execPath, ['-e', `
     const config = require(${JSON.stringify(join(mobileRoot, 'metro.config.cjs'))});
     if (config.__nerythAssetHardening?.verifiedAssets !== 11) process.exit(92);
-    const imageSize = require(${JSON.stringify(join(mobileRoot, 'node_modules/image-size'))});
+    const imageSize = require(${JSON.stringify(join(mobileRoot, 'node_modules/image-size'))}).default;
     const result = imageSize(require('node:fs').readFileSync(${JSON.stringify(join(mobileRoot, 'assets/icon.png'))}));
     if (!(result.width > 0 && result.height > 0)) process.exit(93);
   `], { encoding: 'utf8', timeout: 3000 });

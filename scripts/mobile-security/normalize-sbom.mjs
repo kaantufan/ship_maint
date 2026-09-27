@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { verifySessionFenceProvenance } from './neryth-session-fence-provenance.mjs';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -100,6 +101,7 @@ export async function normalizeMobileSbom(path) {
   }
 
   const allowedNames = await allowedNamesByReference();
+  const localModule = await verifySessionFenceProvenance(repositoryRoot);
   const components = new Map();
   for (const component of document.components) {
     const reference = component?.['bom-ref'];
@@ -108,10 +110,23 @@ export async function normalizeMobileSbom(path) {
     if (component.version !== identity.version || component.purl !== canonicalPurl(identity)) {
       throw new Error(`component ${reference} conflicts with its npm identity`);
     }
-    if (!allowedNames.get(reference)?.has(component.name)) {
+    const isReviewedLocalModule = reference === `${localModule.name}@${localModule.version}`;
+    if (!allowedNames.get(reference)?.has(component.name) && !(isReviewedLocalModule && component.name === localModule.name)) {
       throw new Error(`component ${reference} uses an unreviewed installed package name`);
     }
-    const canonical = { ...component, name: identity.name, version: identity.version, purl: canonicalPurl(identity) };
+    let canonical = { ...component, name: identity.name, version: identity.version, purl: canonicalPurl(identity) };
+    if (isReviewedLocalModule) {
+      const propertyName = 'neryth:source-tree-sha256';
+      const existing = (component.properties ?? []).filter((property) => property?.name === propertyName);
+      if (existing.some((property) => property.value !== localModule.treeSha256)) {
+        throw new Error(`component ${reference} has a conflicting local source hash`);
+      }
+      canonical = {
+        ...canonical,
+        properties: [...(component.properties ?? []).filter((property) => property?.name !== propertyName),
+          { name: propertyName, value: localModule.treeSha256 }],
+      };
+    }
     const existing = components.get(reference);
     components.set(reference, existing ? mergeComponents(existing, canonical, identity) : canonical);
   }

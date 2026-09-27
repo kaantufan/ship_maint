@@ -1164,7 +1164,7 @@ test('iOS links confirm only the named application prompt before continuing stri
   let total = 0;
   for (const file of fs.readdirSync(path.join(repository, 'mobile/e2e/maestro')).filter((name) => name.endsWith('.yaml'))) {
     const flow = read(`mobile/e2e/maestro/${file}`);
-    const links = [...flow.matchAll(/^- openLink:\n    link: [^\n]+\n/gm)];
+    const links = [...flow.matchAll(/^- openLink:\n {4}link: [^\n]+\n/gm)];
     assert.equal(links.length, expected.get(file) ?? 0, `${file} link inventory must remain explicit`);
     for (const link of links) {
       const end = link.index + link[0].length;
@@ -1173,7 +1173,7 @@ test('iOS links confirm only the named application prompt before continuing stri
       const following = flow.slice(end + iosLinkConfirmation.length);
       if (link[0].includes('e2e/transport')) {
         assert.ok(following.startsWith('- back\n'), 'existing Android back action must remain');
-        assert.match(following, /- extendedWaitUntil:\n    visible:\n      id: secure-unlock-action\n    timeout: 60000/,
+        assert.match(following, /- extendedWaitUntil:\n {4}visible:\n {6}id: secure-unlock-action\n {4}timeout: 60000/,
           'system prompt handling must not replace the runtime unlock assertion');
       } else {
         const unlockGuard = "- extendedWaitUntil:\n    visible:\n      id: '^(work-detail-card|secure-unlock-action)$'\n    timeout: 60000\n- runFlow:\n    when:\n      visible:\n        id: secure-unlock-action\n    commands:\n      - tapOn:\n          id: secure-unlock-action\n          enabled: true\n";
@@ -1203,7 +1203,7 @@ test('iOS transport links leave only the observed unmatched page before mandator
   let total = 0;
   for (const file of fs.readdirSync(path.join(repository, 'mobile/e2e/maestro')).filter((name) => name.endsWith('.yaml'))) {
     const source = read(`mobile/e2e/maestro/${file}`);
-    const links = [...source.matchAll(/^- openLink:\n    link: "neryth:\/\/e2e\/transport\?state=(offline|online)&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"\n/gm)];
+    const links = [...source.matchAll(/^- openLink:\n {4}link: "neryth:\/\/e2e\/transport\?state=(offline|online)&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"\n/gm)];
     assert.equal(links.length, expected.get(file) ?? 0, `${file} transport control inventory must remain explicit`);
     assert.equal(source.split(iosUnmatchedRecovery).length - 1, links.length,
       `${file} recovery must be limited to transport links`);

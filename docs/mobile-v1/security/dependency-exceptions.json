@@ -4,20 +4,19 @@
   "remediation": {
     "id": "NERYTH-MOB-DEP-001-REMEDIATED",
     "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
-    "remediated": "2026-08-12",
+    "remediated": "2026-09-27",
     "scope": "Metro build-time image metadata parsing; no shipped application runtime parser",
-    "package": "image-size@2.0.3-neryth.0",
-    "upstreamVersion": "1.2.1",
+    "package": "image-size@2.0.3",
+    "registryIntegrity": "sha512-9BJAtVCBth+76NwqnEfWr3PiRnYhbquk6K/USuQ1GQajz5NgLzO7tNsnoNjHfO7LuftgkBf+CCH6j28hjMbIYQ==",
     "advisories": [
       "GHSA-w3rx-r6r6-pgpr",
       "GHSA-5p2g-fcmc-qvqq"
     ],
-    "mobileLockSha256": "72d2c5ba36aefd41e093b7031cd0a7bded4436763a1b261250405e21c8c1e162",
-    "patchedTreeSha256": "77bd35eaf11b1d1c39f361048f68135af7b6ac18236cf5499ea5edd13e7a2d39",
+    "mobileLockSha256": "b04027b9ab2360671cf8a5b5b66e1b56037e0a1224a9ce44430c00f2f4085222",
     "resolvedChain": [
       {
         "path": "node_modules/expo",
-        "version": "57.0.16"
+        "version": "57.0.25"
       },
       {
         "path": "node_modules/@expo/metro",
@@ -32,18 +31,18 @@
         "version": "0.84.4"
       },
       {
-        "path": "vendor/image-size",
-        "version": "2.0.3-neryth.0"
+        "path": "node_modules/image-size",
+        "version": "2.0.3"
       }
     ],
     "requiredControls": [
-      "mobile/vendor/image-size/PROVENANCE.json",
+      "mobile/package-lock.json",
       "mobile/metro.config.cjs",
       "mobile/scripts/verify-bundled-assets.cjs",
       "mobile/scripts/bundled-assets.manifest.json",
       "mobile/tests/contracts/asset-hardening.contract.test.cjs",
       "mobile/tests/contracts/image-size-remediation.contract.test.cjs"
     ],
-    "strategy": "Expo Metro 0.84.5 must remain free of the image-size dependency; React Native Metro 0.84.4 is bound to repository-vendored MIT upstream 1.2.1 runtime files with explicit positive-progress and bounds guards through a direct file dependency plus transitive npm override. Fail-closed graph checks, hostile subprocess tests and a clean npm audit are mandatory."
+    "strategy": "Use the verified official image-size 2.0.3 registry artifact directly with the $image-size override; Expo Metro 0.84.5 must remain free of the parser. Historical mobile/vendor/image-size files and PROVENANCE.json are retained as an unused archive only. Registry integrity, fail-closed dependency graph checks, hostile subprocess tests and a clean npm audit are mandatory."
   }
 }

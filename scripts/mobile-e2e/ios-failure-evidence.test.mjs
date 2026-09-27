@@ -82,7 +82,7 @@ test('iOS exact meter readback follows keyboard dismissal and bounded field visi
   const capture = flow.indexOf('takeScreenshot: ios-meter-checkpoint', input);
   const dismissal = flow.indexOf('id: dismiss-keyboard', input);
   const visibleField = flow.indexOf('id: meter-input', dismissal);
-  const assertions = [...flow.matchAll(/- assertVisible:\n    id: meter-input\n    text: "\^\$\{MAESTRO_E2E_METER_READING\}\$"/g)].map((match) => match.index);
+  const assertions = [...flow.matchAll(/- assertVisible:\n {4}id: meter-input\n {4}text: "\^\$\{MAESTRO_E2E_METER_READING\}\$"/g)].map((match) => match.index);
   assert.equal(assertions.length, 1, 'the final exact-value assertion must remain unique');
   assert.ok(input < dismissal && dismissal < visibleField && visibleField < capture && capture < assertions[0],
     'the post-dismissal exact assertion and screenshot must remain after the synchronization checkpoint');

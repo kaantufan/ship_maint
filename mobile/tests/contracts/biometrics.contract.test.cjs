@@ -9,7 +9,7 @@ const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 test('pins the Expo SDK 57 biometric module and native config plugin', () => {
   const pkg = require(path.join(root, 'package.json'));
   const app = require(path.join(root, 'app.json')).expo;
-  assert.equal(pkg.dependencies['expo-local-authentication'], '~57.0.2');
+  assert.equal(pkg.dependencies['expo-local-authentication'], '~57.0.3');
   assert.equal(app.plugins.filter((entry) =>
     (Array.isArray(entry) ? entry[0] : entry) === 'expo-local-authentication'
   ).length, 1);

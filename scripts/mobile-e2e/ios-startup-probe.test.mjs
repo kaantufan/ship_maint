@@ -6,10 +6,10 @@ const read = (file) => fs.readFileSync(new URL(file, root), 'utf8');
 
 test('public startup probe requires two real launches, embedded UI, and normal sign-in without credentials', () => {
   const flow = read('mobile/e2e/maestro/00-ios-startup-probe.yaml');
-  assert.match(flow, /repeat:\n    times: 2\n    commands:\n      - launchApp:\n          clearState: false/);
-  assert.match(flow, /visibilityPercentage: 100\n          centerElement: true/);
-  assert.match(flow, /text: Load embedded bundle\n          enabled: true\n          point: "50%,20%"/);
-  assert.match(flow, /id: production-sign-in\n          timeout: 60000\n      - stopApp\n$/);
+  assert.match(flow, /repeat:\n {4}times: 2\n {4}commands:\n {6}- launchApp:\n {10}clearState: false/);
+  assert.match(flow, /visibilityPercentage: 100\n {10}centerElement: true/);
+  assert.match(flow, /text: Load embedded bundle\n {10}enabled: true\n {10}point: "50%,20%"/);
+  assert.match(flow, /id: production-sign-in\n {10}timeout: 60000\n {6}- stopApp\n$/);
   assert.doesNotMatch(flow, /optional|retry|setClipboard|inputText|pasteText|clearKeychain|clearState: true|openLink|\$\{/);
 });
 

@@ -53,7 +53,7 @@ test('deadline kills a TERM-resistant descendant after its leader exits', (t) =>
   const pidFile = path.join(dir, 'owned-descendant.pid');
   t.after(() => {
     if (fs.existsSync(pidFile)) {
-      try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch {}
+      try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* Owned descendant already exited. */ }
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -85,7 +85,7 @@ test('deadline prevents a TERM handler from spawning an untracked child', (t) =>
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
       const command = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
       if (command.stdout.includes(child)) {
-        try { process.kill(pid, 'SIGKILL'); } catch {}
+        try { process.kill(pid, 'SIGKILL'); } catch { /* Owned child exited after the process check. */ }
       }
     }
     fs.rmSync(dir, { recursive: true, force: true });

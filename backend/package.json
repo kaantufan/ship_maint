@@ -7,7 +7,8 @@
         "prepare:shared": "tsc -p ../shared/tsconfig.json",
         "postinstall": "npm run prepare:shared",
         "prebuild": "npm run prepare:shared",
-        "pretest": "npm run prepare:shared",
+        "pretest": "npm run prepare:shared && npm run test:security:dependencies",
+        "pretest:coverage": "npm run prepare:shared && npm run test:security:dependencies",
         "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
         "build": "tsc",
         "start": "node dist/index.js",
@@ -44,6 +45,7 @@
         "test:rehearse:cp4-worker": "ts-node --transpile-only scripts/rehearse-cp4-procurement-worker.ts",
         "test:rehearse:cp4-work-order-material": "ts-node --transpile-only scripts/rehearse-cp4-work-order-material.ts",
         "test:security:puppeteer-deps": "node --test scripts/puppeteer-dependency-security.test.cjs",
+        "test:security:dependencies": "node --test scripts/production-dependency-security.test.cjs",
         "eval:rag-manual": "/opt/neryth/bin/neryth-ai-eval-release-v1 evaluate",
         "eval:rag-manual:rescore": "/usr/bin/false",
         "quality:ai": "/opt/neryth/bin/neryth-ai-eval-release-v1 quality-gate",
@@ -82,8 +84,8 @@
         "langchain": "^0.3.21",
         "mammoth": "^1.9.0",
         "mathjs": "^12.0.0",
-        "multer": "^2.2.0",
-        "nodemailer": "^9.0.1",
+        "multer": "^2.3.0",
+        "nodemailer": "^9.1.1",
         "otplib": "^13.3.0",
         "pdf-parse": "^1.1.1",
         "pg-boss": "12.11.2",
@@ -91,7 +93,7 @@
         "prisma": "^5.9.0",
         "puppeteer-core": "25.3.0",
         "qrcode": "^1.5.4",
-        "sharp": "^0.35.3",
+        "sharp": "^0.35.4",
         "socket.io": "^4.8.3",
         "uuid": "^11.1.1",
         "winston": "^3.19.0"
@@ -125,8 +127,9 @@
         "@langchain/anthropic": {
             "fast-xml-parser": "5.7.3"
         },
+        "@xmldom/xmldom": "0.8.15",
         "dompurify": "3.4.13",
-        "js-yaml": "4.3.1",
+        "js-yaml": "4.3.2",
         "langsmith": "0.6.0",
         "nanoid": "3.3.18",
         "uuid": "^11.1.1"

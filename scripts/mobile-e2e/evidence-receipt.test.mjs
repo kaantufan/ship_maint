@@ -37,7 +37,7 @@ test('source registry covers complete Task8C inputs and excludes generated or se
     'mobile/src/sync/trustedClock.ts',
     'mobile/tests/kernel/trusted-clock.test.ts',
     'mobile/app.config.js',
-    'mobile/patches/expo-screen-capture+57.0.2.patch',
+    'mobile/patches/expo-screen-capture+57.0.3.patch',
     'scripts/lib/run-bounded-command.sh',
   ]) assert.equal(isConsumedSourcePath(required), true, `missing consumed source: ${required}`);
   for (const excluded of [
@@ -53,7 +53,7 @@ test('Android package provenance binds lock, installed manifest/native bytes and
   try {
     for (const relativePath of [
       'mobile/package-lock.json',
-      'mobile/patches/expo-screen-capture+57.0.2.patch',
+      'mobile/patches/expo-screen-capture+57.0.3.patch',
       ...ANDROID_PACKAGE_PROVENANCE.package.installed.map(({ relativePath: file }) => file),
     ]) {
       const target = path.join(root, relativePath);
@@ -74,7 +74,7 @@ test('Android package provenance binds lock, installed manifest/native bytes and
       'mobile/node_modules/expo-screen-capture/expo-module.config.json',
       'mobile/node_modules/expo-screen-capture/build/ScreenCapture.js',
       'mobile/node_modules/expo-screen-capture/src/ScreenCapture.ts',
-      'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.2/expo.modules.screencapture-57.0.2.aar',
+      'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar',
     ]) assert.ok(captured.package.installed.some(({ relativePath }) => relativePath === required), `missing package input: ${required}`);
     const rootExecutable = path.join(root, 'mobile/node_modules/expo-screen-capture/react-native.config.js');
     fs.writeFileSync(rootExecutable, 'module.exports = {}\n');
@@ -224,7 +224,7 @@ test('real UUID audit sets survive file redaction and strict receipt creation', 
       (audit) => { audit.multiplicities[ids[0]] = 2; },
       (audit) => { delete audit.multiplicities[ids[0]]; },
     ]) {
-      const hostile = structuredClone(database);
+      const hostile = globalThis.structuredClone(database);
       mutate(hostile.scenarios.baseline.audit);
       fs.writeFileSync(input, JSON.stringify(hostile));
       fs.unlinkSync(output);
@@ -963,7 +963,7 @@ test('FAILED Android receipt validates package provenance when the artifact is p
     createReceipt(state.metadata, state.root, state.receipt);
     const provenancePath = path.join(state.root, 'android-package-provenance.json');
     const provenance = JSON.parse(fs.readFileSync(provenancePath, 'utf8'));
-    provenance.package.version = '57.0.3';
+    provenance.package.version = '57.0.2';
     fs.writeFileSync(provenancePath, JSON.stringify(provenance));
     const receipt = JSON.parse(fs.readFileSync(state.receipt, 'utf8'));
     const provenanceStat = fs.statSync(provenancePath);

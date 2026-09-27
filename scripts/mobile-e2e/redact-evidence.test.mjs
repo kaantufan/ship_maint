@@ -1321,7 +1321,7 @@ test('file redaction preserves only paths bound by a valid source inventory self
       redisImage: 'sha256:' + 'd'.repeat(64),
       files: [
         { path: 'mobile/scripts/verify-e2e-release-boundary.cjs', bytes: 10, mode: '644', sha256: 'e'.repeat(64) },
-        { path: 'mobile/patches/expo-screen-capture+57.0.2.patch', bytes: 4432, mode: '644', sha256: 'f'.repeat(64) },
+        { path: 'mobile/patches/expo-screen-capture+57.0.3.patch', bytes: 4432, mode: '644', sha256: 'f'.repeat(64) },
       ],
     };
     const canonical = (value) => {

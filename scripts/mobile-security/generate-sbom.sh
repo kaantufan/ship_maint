@@ -12,6 +12,11 @@ if [[ -e "$OUTPUT" || -L "$OUTPUT" ]]; then
   echo "FAIL: SBOM output must be a new non-symlink path" >&2
   exit 2
 fi
+NPM_VERSION="$(npm --version)"
+if [[ "$NPM_VERSION" != "10.9.2" ]]; then
+  echo "FAIL: SBOM generation requires npm 10.9.2 (found $NPM_VERSION); invoke with an explicitly pinned npm 10.9.2" >&2
+  exit 2
+fi
 mkdir -p "$(dirname "$OUTPUT")"
 SBOM_RAW="$(mktemp "$(dirname "$OUTPUT")/.mobile-sbom-raw.XXXXXX")"
 SBOM_TEMP="$(mktemp "$(dirname "$OUTPUT")/.mobile-sbom.XXXXXX")"

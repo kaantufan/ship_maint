@@ -4,7 +4,6 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { readdirSync, readFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const test = require('node:test');
 
@@ -46,7 +45,7 @@ const hostileInputs = [
 
 function invokeImageSize(bytes) {
   return spawnSync(process.execPath, ['-e', `
-    const imageSize = require(${JSON.stringify(imageSizePath)});
+    const imageSize = require(${JSON.stringify(imageSizePath)}).default;
     try {
       imageSize(Buffer.from(${JSON.stringify(bytes)}));
       process.stdout.write('unexpected success');
@@ -61,7 +60,7 @@ function invokeImageSize(bytes) {
 }
 
 for (const input of hostileInputs) {
-  test(`patched image-size rejects ${input.name} without blocking`, () => {
+  test(`official image-size rejects ${input.name} without blocking`, () => {
     const child = invokeImageSize(input.bytes);
     assert.equal(child.signal, null, `${input.name} must terminate instead of timing out`);
     assert.equal(child.status, 0, child.stderr || child.stdout);
@@ -69,7 +68,7 @@ for (const input of hostileInputs) {
   });
 }
 
-test('Metro asset sizing reaches the vendored parser and hostile content still terminates', () => {
+test('Metro asset sizing reaches the installed official parser and hostile content still terminates', () => {
   const child = spawnSync(process.execPath, ['-e', `
     const { dirname, join } = require('node:path');
     const metroRoot = dirname(require.resolve('metro/package.json'));
@@ -88,12 +87,27 @@ test('Metro asset sizing reaches the vendored parser and hostile content still t
   });
   assert.equal(child.signal, null, 'Metro hostile asset sizing must not time out');
   assert.equal(child.status, 0, child.stderr || child.stdout);
-  assert.match(child.stdout, /invalid ICNS entry length/iu);
+  assert.match(child.stdout, /invalid ICNS|ICNS/iu);
 });
 
-test('patched image-size preserves legitimate PNG parsing through the installed dependency', () => {
+test('the actual Metro getAssetSize boundary preserves valid PNG dimensions', () => {
   const child = spawnSync(process.execPath, ['-e', `
-    const imageSize = require(${JSON.stringify(imageSizePath)});
+    const { dirname, join } = require('node:path');
+    const metroRoot = dirname(require.resolve('metro/package.json'));
+    const { getAssetSize } = require(join(metroRoot, 'src/Assets.js'));
+    const input = require('node:fs').readFileSync(${JSON.stringify(join(mobileRoot, 'assets/icon.png'))});
+    const result = getAssetSize('png', input, 'icon.png');
+    if (!(result.width > 0 && result.height > 0)) process.exit(94);
+    process.stdout.write(JSON.stringify(result));
+  `], { cwd: mobileRoot, encoding: 'utf8', timeout: 1000 });
+  assert.equal(child.signal, null, 'valid Metro image sizing must not time out');
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+  assert.match(child.stdout, /"width":\d+,"height":\d+/u);
+});
+
+test('official image-size preserves legitimate PNG parsing through the installed dependency', () => {
+  const child = spawnSync(process.execPath, ['-e', `
+    const imageSize = require(${JSON.stringify(imageSizePath)}).default;
     const input = require('node:fs').readFileSync(${JSON.stringify(join(mobileRoot, 'assets/icon.png'))});
     const result = imageSize(input);
     if (!(result.width > 0 && result.height > 0 && result.type === 'png')) process.exit(92);
@@ -106,39 +120,13 @@ test('patched image-size preserves legitimate PNG parsing through the installed 
   assert.equal(child.status, 0, child.stderr || child.stdout);
 });
 
-test('installed image-size is the repository-vendored reviewed fork', () => {
+test('installed image-size is the official published release with Metro-compatible CJS exports', () => {
   const installed = require(join(imageSizePath, 'package.json'));
-  const provenance = JSON.parse(readFileSync(join(vendorRoot, 'PROVENANCE.json'), 'utf8'));
+  const cjs = require(imageSizePath);
   assert.equal(installed.name, 'image-size');
-  assert.equal(installed.version, '2.0.3-neryth.0');
-  assert.equal(provenance.upstream.name, 'image-size');
-  assert.equal(provenance.upstream.version, '1.2.1');
-  assert.equal(provenance.schemaVersion, 1);
-  assert.equal(
-    createVendorDigest(vendorRoot),
-    provenance.securityPatch.patchedTreeSha256,
-    'vendored tree must match its reviewed digest',
-  );
-  assert.equal(
-    require('node:crypto').createHash('sha256').update(readFileSync(join(vendorRoot, 'LICENSE'))).digest('hex'),
-    provenance.upstream.licenseSha256,
-  );
+  assert.equal(installed.version, '2.0.3');
+  assert.equal(typeof cjs.default, 'function');
+  assert.equal(typeof cjs.disableTypes, 'function');
+  assert.equal(cjs.__esModule, true);
+  assert.equal(require('node:fs').existsSync(join(vendorRoot, 'PROVENANCE.json')), true, 'historical vendored provenance remains archived');
 });
-
-function createVendorDigest(directory) {
-  const hash = require('node:crypto').createHash('sha256');
-  const visit = (current, relative = '') => {
-    for (const entry of readdirSync(current, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
-      const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
-      if (childRelative === 'PROVENANCE.json') continue;
-      const child = join(current, entry.name);
-      if (entry.isDirectory()) visit(child, childRelative);
-      else {
-        assert.equal(entry.isFile(), true, `${childRelative} must be a regular file`);
-        hash.update(childRelative).update('\0').update(readFileSync(child)).update('\0');
-      }
-    }
-  };
-  visit(directory);
-  return hash.digest('hex');
-}
