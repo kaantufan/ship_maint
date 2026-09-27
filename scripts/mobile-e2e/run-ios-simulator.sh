@@ -280,6 +280,9 @@ run_maestro relaunch 02-relaunch-recovery.yaml 'P0 durable relaunch recovery'
 phase_failpoint after-relaunch
 run_maestro reconnect 03-reconnect-applied.yaml 'P0 reconnect to immutable applied receipt'
 run_maestro account 04-account-read-only-privacy.yaml 'P1 account read-only privacy recovery'
+# Retain only fixed diagnostic enums before the next actor remounts settings.
+node "$script_dir/ios-settings-state.mjs" "${NERYTH_MOBILE_E2E_RUN_ROOT:-}" "${NERYTH_MOBILE_E2E_RUN_NONCE:-}" \
+  >>"$native_dir/maestro-account.raw.log" 2>/dev/null || true
 run_maestro multi-work 05-multi-work-facility.yaml 'P1 multi work and facility isolation'
 run_maestro multipart-checkpoint 06a-multipart-checkpoint.yaml 'P1 multipart checkpoint before relaunch'
 (cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:inject-version-conflict) \

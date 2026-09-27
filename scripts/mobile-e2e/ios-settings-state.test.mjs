@@ -85,6 +85,15 @@ test('accepts logout enums and rejects private extras with the closed schema', (
   assert.throws(() => projectSettingsJournal(Buffer.from(JSON.stringify({ version: 1, events: [{ event: 'LOGOUT_REJECTED', error: 'private' }] }))));
 });
 
+test('successful account flow captures fixed logout events before another actor remounts settings', () => {
+  const runner = fs.readFileSync(new URL('./run-ios-simulator.sh', import.meta.url), 'utf8');
+  const account = runner.indexOf("run_maestro account 04-account-read-only-privacy.yaml");
+  const capture = runner.indexOf('node "$script_dir/ios-settings-state.mjs"', account);
+  const nextActor = runner.indexOf('run_maestro multi-work', account);
+  assert.ok(account >= 0 && capture > account && nextActor > capture);
+  assert.match(runner.slice(capture, nextActor), /maestro-account\.raw\.log/u);
+});
+
 test('full collector validates inventory then captures exact owned settings state without Maestro', () => {
   const f = fixture();
   assert.deepEqual(f.run(), { schemaVersion: 1, event: 'ios_settings_state', status: 'CAPTURED', events: ['MOUNT', 'LOCALE_PRESS'] }, JSON.stringify(f.calls));
