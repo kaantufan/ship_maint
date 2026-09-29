@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "kind": "sanitized-handoff-summary-not-a-native-receipt",
+  "sourceSnapshot": "75b88e8e31f569ca93e2c70ba09e6aabb0b8a326",
+  "branch": "codex/mobile-sync-exact-json-20260923",
+  "verifiedRemoteMain": "3226ebc707b6d3e43894d72ea76e49a4b55ae126",
+  "sourceCommitCount": 1853,
+  "sourceCommitsAheadOfVerifiedMain": 443,
+  "mainCommitsAbsentFromSource": 0,
+  "publicationScope": "test-branch-only; no main merge or deployment",
+  "receiptTransferToDocumentationCommitAllowed": false,
+  "restoration": {
+    "separatelyApprovedScopes": [160, 64],
+    "restoredFiles": 224,
+    "exactBlobAndModeMatches": 224,
+    "independentPrepublicationRegularFileModeMatches": 224,
+    "existingTrackedMetadataPreservedByScope": [3189, 3349],
+    "existingFilesOverwritten": false,
+    "indexMetadataUnchanged": true,
+    "sourceStatusCleanAfterRestoration": true
+  },
+  "recentSourceCommits": [
+    "ad0589b354fd4d1c08c3150d656da4b22713e862",
+    "1db01d1772f33ba4dc37b4efc05c549c76ece49a",
+    "3b194f7f8460264188fca06168118cb308b11ea1",
+    "dd60d7d74d8557204f534be7951dd563cd487bfc",
+    "fddc3baafaa0bebd7c351bdf10d9fd250cf868de",
+    "c3d678ad2bd664065eacfcc4bc061bdde4232ad5",
+    "55d0f4605797af958658d5ef1e448f693e972d8c",
+    "75b88e8e31f569ca93e2c70ba09e6aabb0b8a326"
+  ],
+  "qualityBatch": {
+    "evidenceId": "neryth-final-quality-Ue4IPS",
+    "commands": 29,
+    "initialZeroExitCommands": 27,
+    "initialFailedCommands": ["backend coverage", "coverage ratchet"],
+    "initialBackend": {"passed": 6146, "failed": 1, "skipped": 139, "failedFile": "src/routes/fleet.test.ts"},
+    "frontend": {"passed": 2786, "skipped": 1},
+    "mobile": {"unitPassed": 6, "kernelPassed": 1383, "componentPassed": 456, "contractPassed": 187},
+    "nativeHarnessPassed": 409,
+    "ciSupplyChainPassed": 10,
+    "malwareOperationsPassed": 9,
+    "operationsSecurityPassed": 243,
+    "serverSwitchPassed": [40, 287],
+    "zapierPassed": 7,
+    "isolatedPostgresMajorUpgradeExit": 0,
+    "isolatedProfileStopped": true,
+    "sharedDockerContextUnchanged": true,
+    "initialFailedBatchPreserved": true
+  },
+  "backendFollowup": {
+    "focusedFleetPassed": 13,
+    "jsonReporterFullRuns": 3,
+    "originalReporterFullRuns": 3,
+    "passedPerFullRun": 6147,
+    "skippedPerFullRun": 139,
+    "originalReporterEvidenceId": "neryth-fleet-reproduction-FodiWY",
+    "verdict": "NOT_REPRODUCED_IN_FIXED_ATTEMPTS",
+    "rootCauseResolved": false
+  },
+  "subsequentCoverage": {
+    "command": "node scripts/check-coverage.cjs --base 3226ebc707b6d3e43894d72ea76e49a4b55ae126 --head 75b88e8e31f569ca93e2c70ba09e6aabb0b8a326",
+    "exitCode": 0,
+    "backendLinesPercent": 85.66,
+    "backendChangedLinesPercent": 91.89,
+    "frontendLinesPercent": 64.70,
+    "frontendChangedLinesPercent": 94.71,
+    "frontendLongTerm80PercentMet": false
+  },
+  "nativeSourceReceipts": [
+    {"platform": "ios", "profile": "phone", "runId": "797b6a6461b6859555a1716625c5e7ea", "result": "PASS", "requirePassRevalidated": true, "newRuntimeRun": true},
+    {"platform": "android", "profile": "phone", "runId": "7d90a17a4231c577b503e52250aecaae", "result": "PASS", "requirePassRevalidated": true, "newRuntimeRun": false},
+    {"platform": "android", "profile": "tablet", "runId": "ddcb530e45bcc41d5e63c63894be095d", "result": "PASS", "requirePassRevalidated": true, "newRuntimeRun": false}
+  ],
+  "preservedIosFailure": {"runId": "3be13f699c255bf128c23795a171d959", "result": "FAILED", "rootCauseResolved": false},
+  "historicalSecurityReview": {
+    "findings": 76,
+    "staticExplanations": 74,
+    "operationalUnknowns": 2,
+    "unknownCaseCommitsAlreadyReachableFromVerifiedRemoteMain": true,
+    "zeroFindingClaim": false,
+    "liveOwnershipUseOrRetirementVerified": false
+  },
+  "previousDependencyEvidenceNotRerunAsAFreshReleaseScan": {
+    "productionLockTargets": 8,
+    "trivyHighFindings": 0,
+    "trivyCriticalFindings": 0,
+    "backendProductionAuditModerateFindings": 3,
+    "backendProductionAuditHighCriticalFindings": 0,
+    "sbomComponents": 1105,
+    "expoDoctor": "1.20.1: 20/20",
+    "unsignedLocalAttestationContracts": "verified; not signed release provenance"
+  },
+  "externalGates": {
+    "authorizedLiveMetadataAccess": "UNVERIFIED",
+    "credentialOwnerAndEnvironmentInventory": "UNVERIFIED",
+    "signedReleaseProvenance": "NOT_VERIFIED",
+    "physicalDeviceAcceptance": "NOT_VERIFIED",
+    "storeAcceptance": "NOT_VERIFIED",
+    "liveProviderAndCapacityAcceptance": "NOT_VERIFIED"
+  },
+  "releaseDecision": "NO_GO"
+}

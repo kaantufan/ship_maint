@@ -278,10 +278,12 @@ Breaking these is a **ship-blocker**. See `backend/src/middleware/tenantResolver
 
 | Path | Contents |
 |------|----------|
+| [Mobile security preflight handoff — 2026-09-29](docs/reports/2026-09-29-mobile-security-preflight-handoff.md) | Completed work, source-bound evidence, unresolved checks, and test-branch publication versus deployment boundary |
+| [Project progress / memory](.superpowers/sdd/progress.md) | Current handoff first; older checkpoints retained as historical evidence |
 | [`docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md`](docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | Current SRS, requirement IDs, pilot acceptance boundary and 8 rendered Mermaid requirement views |
 | [`docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`](docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) | Current SDD with 18 rendered Mermaid context, container, component, ER, sequence, state, trust, recovery and deploy views |
 | [`docs/superpowers/plans/2026-08-20-neryth-reliability-hardening.md`](docs/superpowers/plans/2026-08-20-neryth-reliability-hardening.md) | Active reliability, AI/RAG, security, mobile and Hostinger cutover implementation plan |
-| [`docs/reports/reliability-live-audit-2026-08-20.md`](docs/reports/reliability-live-audit-2026-08-20.md) | Current DataHost/Hostinger health, availability root cause, provider boundaries and GO/NO-GO evidence |
+| [`docs/reports/reliability-live-audit-2026-08-20.md`](docs/reports/reliability-live-audit-2026-08-20.md) | Historical August 20 live audit; not a current provider/ownership verification |
 | [`docs/reports/database-authority-and-cutover-2026-08-20.md`](docs/reports/database-authority-and-cutover-2026-08-20.md) | Authoritative database decision, restore-only cutover and rollback boundary |
 | [`docs/reports/repository-hygiene-2026-08-20.md`](docs/reports/repository-hygiene-2026-08-20.md) | Branch/worktree cleanup receipt and preserved unique work |
 | [`docs/runbooks/zero-cost-customer-pilot.md`](docs/runbooks/zero-cost-customer-pilot.md) | No-new-payment pilot configuration and terminal release gates |

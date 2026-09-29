@@ -8,6 +8,8 @@ Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan
 
 ## Başlangıç noktaları
 
+- [2026-09-29 mobil güvenlik/preflight devir raporu](../reports/2026-09-29-mobile-security-preflight-handoff.md) — güncel test dalı çalışması, eksikler ve yayın/deploy ayrımı; yukarıdaki canlı SHA yalnız Ağustos tarihli kayıttır.
+- [Proje ilerleme / memory kaydı](../../.superpowers/sdd/progress.md) — en yeni devir notu baştadır; eski checkbox ve sonuçlar tarihsel olarak korunur.
 - [Software Requirements Specification (SRS)](../specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md)
 - [Software Design Description (SDD)](../specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md)
 - [2026-08-20 canlı güvenilirlik denetimi](../reports/reliability-live-audit-2026-08-20.md)
@@ -73,7 +75,7 @@ docs/program-management/
 
 1. Ürünün ne yapması gerektiği için SRS'yi oku.
 2. Bunun mevcut kodda nasıl tasarlandığı için SDD'yi oku.
-3. Canlı production ve release hükmü için 2026-08-20 canlı güvenilirlik denetimine git.
+3. Ağustos canlı durumu için 2026-08-20 denetimini, güncel test dalı çalışması ve açık kapılar için 2026-09-29 devir raporunu oku. İkisi de yeni bir canlı deployment/ownership doğrulamasının yerine geçmez.
 4. Bir işin ayrıntısı için plan durum kataloğunu kullan.
 5. Eski bir PASS/FAIL iddiasını güncel production hükmü sayma; rapor indeksindeki durum sinyali yalnız belge içeriğinin kaba göstergesidir.
 6. Yeni çalışma açarken 2026-08-20 aktif planındaki sıra, kanıt ve rollback sınırını kullan.
