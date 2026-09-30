@@ -132,6 +132,11 @@
         "reason": "Outside app LCOV and validated by its dedicated build, schema, or test command."
       },
       {
+        "regex": "^backend/vitest\\.config\\.ts$",
+        "classification": "test runner configuration",
+        "reason": "The exact backend root Vitest configuration file is outside application source LCOV and validated by dedicated test, strict-unhandled, and coverage commands."
+      },
+      {
         "regex": "^(?:Dockerfile(?:\\..*)?|docker-compose(?:\\..*)?\\.ya?ml|Caddyfile(?:\\..*)?|\\.env(?:\\..*)?)$",
         "classification": "deployment configuration",
         "reason": "Not executable application source; validated by build, render, and deployment gates."
