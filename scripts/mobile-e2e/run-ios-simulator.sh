@@ -91,7 +91,8 @@ xcrun simctl keychain "$simulator_udid" reset
 xcrun simctl keychain "$simulator_udid" add-root-cert "$NERYTH_MOBILE_E2E_CA_CERT_FILE"
 phase_failpoint after-simulator-cert
 
-# Prepare only the newly owned phone before reading any fixture credentials.
+# Prepare only the newly owned phone/tablet profile before reading fixture credentials.
+# Settings navigation and switch placement were inspected on both exact iOS 26.5 profiles.
 # Password-manager-on integration remains a separate, unverified coverage gate.
 java_prefix="$(brew --prefix openjdk@17)"
 export JAVA_HOME="$java_prefix/libexec/openjdk.jdk/Contents/Home"

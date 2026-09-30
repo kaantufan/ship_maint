@@ -314,6 +314,7 @@
       "quantityPlaceholder": "Menge"
     },
     "sync": {
+      "filterEmpty": "Keine Synchronisierungseinträge entsprechen diesem Filter.",
       "title": "Sync-Center",
       "filters": {
         "ALL": "Alle",

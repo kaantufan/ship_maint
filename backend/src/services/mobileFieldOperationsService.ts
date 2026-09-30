@@ -268,8 +268,13 @@ async function lockReviewIdempotencyKey(
     await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${first}::integer, ${second}::integer)::text AS "locked"`);
 }
 
-function p2034(error: unknown): boolean {
-    return Boolean(error && typeof error === 'object' && (error as { code?: string }).code === 'P2034');
+function isTransactionConflict(error: unknown): boolean {
+    if (!error || typeof error !== 'object' || !('code' in error)) return false;
+    if (error.code === 'P2034') return true;
+    if (error.code !== 'P2010' || !('meta' in error)) return false;
+    const meta = error.meta;
+    // Raw SQL row locks expose PostgreSQL serialization failures through P2010.
+    return Boolean(meta && typeof meta === 'object' && 'code' in meta && meta.code === '40001');
 }
 
 function p2002(error: unknown): boolean {
@@ -284,7 +289,7 @@ async function serializableRecovery<T>(
         try {
             return await db.$transaction((tx) => work(tx as unknown as TenantPrismaClient), { isolationLevel: 'Serializable' });
         } catch (error) {
-            if (!p2034(error) && !p2002(error)) throw error;
+            if (!isTransactionConflict(error) && !p2002(error)) throw error;
             if (attempt === 2) {
                 throw new MobileApiError(409, 'MOBILE_RECOVERY_CONCURRENT_UPDATE', 'Recovery command raced with another operation update');
             }
@@ -301,7 +306,7 @@ async function serializableWorkReview<T>(
         try {
             return await db.$transaction((tx) => work(tx as unknown as TenantPrismaClient), { isolationLevel: 'Serializable' });
         } catch (error) {
-            if (!p2034(error) && !p2002(error)) throw error;
+            if (!isTransactionConflict(error) && !p2002(error)) throw error;
             if (attempt === 2) {
                 throw new MobileApiError(409, 'MOBILE_WORK_REVIEW_CONCURRENT_UPDATE', 'Work-order review raced with another update');
             }

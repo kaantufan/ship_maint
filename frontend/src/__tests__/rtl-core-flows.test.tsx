@@ -20,8 +20,8 @@ const logicalClassContracts: ReadonlyArray<{
     },
     {
         file: 'src/pages/Login.tsx',
-        required: ['border-e', 'start-6', 'pe-10', 'end-3', 'me-2'],
-        forbidden: [/\bborder-r\b/, /\bleft-6\b/, /\bpr-10\b/, /\bright-3\b/, /\bmr-2\b/],
+        required: ['border-e', 'pe-14', 'end-1', 'me-2'],
+        forbidden: [/\b(?:left|right|pl|pr|ml|mr)-/, /\bborder-[lr]\b/, /\btext-(?:left|right)\b/],
     },
     {
         file: 'src/pages/WorkspaceSelect.tsx',

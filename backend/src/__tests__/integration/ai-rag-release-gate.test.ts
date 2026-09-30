@@ -8,6 +8,7 @@ const {
     mockInvoke,
     mockLogAiCost,
     mockQuotaRelease,
+    mockQuotaRetainUntilExpiry,
     mockStream,
 } = vi.hoisted(() => ({
     mockAssertAiQuotaAvailable: vi.fn(),
@@ -15,10 +16,13 @@ const {
     mockInvoke: vi.fn(),
     mockLogAiCost: vi.fn(),
     mockQuotaRelease: vi.fn(),
+    mockQuotaRetainUntilExpiry: vi.fn(),
     mockStream: vi.fn(),
 }));
 
-vi.mock('../../services/ai/aiProviderService', () => ({
+vi.mock('../../services/ai/aiProviderService', async (importOriginal) => ({
+    AI_PROVIDER_RUNTIME_LIMITS: (await importOriginal<typeof import('../../services/ai/aiProviderService')>())
+        .AI_PROVIDER_RUNTIME_LIMITS,
     AIProviderError: class AIProviderError extends Error {
         constructor(message: string, public provider: string, public code: string) {
             super(message);
@@ -120,6 +124,7 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
     const companyA = crypto.randomUUID();
     const companyB = crypto.randomUUID();
     const userA = crypto.randomUUID();
+    const subscriptionA = crypto.randomUUID();
     const emptyFacility = crypto.randomUUID();
     const sectorFixtures = {
         MARITIME: {
@@ -161,13 +166,26 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
     }
 
     beforeAll(async () => {
-        const { PrismaClient } = await import('@prisma/client');
+        const { PrismaClient, SubscriptionSource, SubscriptionStatus } = await import('@prisma/client');
         ownerClient = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
         await ownerClient.$executeRawUnsafe(
             'INSERT INTO "companies" ("id","name","subdomain","updatedAt") VALUES ($1,$2,$3,CURRENT_TIMESTAMP),($4,$5,$6,CURRENT_TIMESTAMP)',
             companyA, 'Task 2D tenant A', `task-2d-a-${suffix}`,
             companyB, 'Task 2D tenant B', `task-2d-b-${suffix}`,
         );
+        await ownerClient.subscription.create({
+            data: {
+                id: subscriptionA,
+                companyId: companyA,
+                planCode: 'basic',
+                status: SubscriptionStatus.ACTIVE,
+                source: SubscriptionSource.ADMIN,
+                trialStartedAt: null,
+                trialEndsAt: null,
+                readOnlyEndsAt: null,
+                currentPeriodEnd: null,
+            },
+        });
         await ownerClient.$executeRawUnsafe(
             `INSERT INTO "facilities" ("id","name","sector","companyId","updatedAt")
              VALUES ($1,$2,'DEFAULT',$3,CURRENT_TIMESTAMP)`,
@@ -204,9 +222,10 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockQuotaRelease.mockResolvedValue(undefined);
+        mockLogAiCost.mockResolvedValue(undefined);
         mockAssertAiQuotaAvailable.mockResolvedValue({
             release: mockQuotaRelease,
-            retainUntilExpiry: vi.fn(),
+            retainUntilExpiry: mockQuotaRetainUntilExpiry,
         });
         mockCreateChatModel.mockReturnValue({ invoke: mockInvoke, stream: mockStream });
     });
@@ -261,7 +280,10 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
             mockQuotaRelease.mockResolvedValue(undefined);
             mockAssertAiQuotaAvailable.mockResolvedValue({
                 release: mockQuotaRelease,
-                retainUntilExpiry: vi.fn(),
+                retainUntilExpiry: mockQuotaRetainUntilExpiry,
+            });
+            const consumedBefore = await ownerClient.subscriptionEvent.count({
+                where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
             });
             const result = await chat('release evidence query', 'MANUAL', companyA, userA, {
                 facilityId,
@@ -277,7 +299,12 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
             expect(mockInvoke).not.toHaveBeenCalled();
             expect(mockStream).not.toHaveBeenCalled();
             expect(mockLogAiCost).not.toHaveBeenCalled();
-            expect(mockQuotaRelease).toHaveBeenCalledOnce();
+            expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+            expect(mockQuotaRelease).not.toHaveBeenCalled();
+            expect(mockQuotaRetainUntilExpiry).not.toHaveBeenCalled();
+            expect(await ownerClient.subscriptionEvent.count({
+                where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
+            })).toBe(consumedBefore);
         }
     });
 
@@ -290,7 +317,10 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
             mockQuotaRelease.mockResolvedValue(undefined);
             mockAssertAiQuotaAvailable.mockResolvedValue({
                 release: mockQuotaRelease,
-                retainUntilExpiry: vi.fn(),
+                retainUntilExpiry: mockQuotaRetainUntilExpiry,
+            });
+            const consumedBefore = await ownerClient.subscriptionEvent.count({
+                where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
             });
             const chunks = [];
             for await (const chunk of streamChat('release evidence query', 'MAINTENANCE', companyA, userA, {
@@ -307,7 +337,12 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
             expect(mockInvoke).not.toHaveBeenCalled();
             expect(mockStream).not.toHaveBeenCalled();
             expect(mockLogAiCost).not.toHaveBeenCalled();
-            expect(mockQuotaRelease).toHaveBeenCalledOnce();
+            expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+            expect(mockQuotaRelease).not.toHaveBeenCalled();
+            expect(mockQuotaRetainUntilExpiry).not.toHaveBeenCalled();
+            expect(await ownerClient.subscriptionEvent.count({
+                where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
+            })).toBe(consumedBefore);
         }
     });
 
@@ -351,12 +386,61 @@ integrationDescribe('AI/RAG real pgvector release gate (opt-in)', () => {
     });
 
     it('leaves HELP non-RAG chat behavior unchanged', async () => {
+        const provider = await import('../../services/ai/aiProviderService');
+        const actualProvider = await vi.importActual<typeof provider>('../../services/ai/aiProviderService');
+        expect(provider.AI_PROVIDER_RUNTIME_LIMITS).toBe(actualProvider.AI_PROVIDER_RUNTIME_LIMITS);
+        expect(Object.isFrozen(provider.AI_PROVIDER_RUNTIME_LIMITS)).toBe(true);
+        expect(await ownerClient.subscription.findFirst({
+            where: { id: subscriptionA, companyId: companyA },
+            select: { planCode: true, status: true, source: true },
+        })).toEqual({ planCode: 'basic', status: 'ACTIVE', source: 'ADMIN' });
+        const consumedBefore = await ownerClient.subscriptionEvent.count({
+            where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
+        });
+        const foreignConsumedBefore = await ownerClient.subscriptionEvent.count({
+            where: { companyId: companyB, type: 'AI_ASSIST_CONSUMED' },
+        });
         mockInvoke.mockResolvedValue({ content: 'help response' });
         const result = await chat('How do I use Neryth?', 'HELP', companyA, userA, { enableRAG: false });
         expect(result.code).toBeUndefined();
         expect(result.content).toBe('help response');
         expect(mockCreateChatModel).toHaveBeenCalledOnce();
         expect(mockInvoke).toHaveBeenCalledOnce();
+        expect(mockAssertAiQuotaAvailable).toHaveBeenCalledOnce();
+        expect(mockAssertAiQuotaAvailable).toHaveBeenCalledWith(
+            companyA, userA, expect.any(Number), expect.any(Number),
+        );
+        expect(mockAssertAiQuotaAvailable.mock.calls[0][2]).toBeGreaterThan(0);
+        expect(mockAssertAiQuotaAvailable.mock.calls[0][3]).toBeGreaterThanOrEqual(0);
+        expect(mockLogAiCost).toHaveBeenCalledOnce();
+        expect(mockLogAiCost).toHaveBeenCalledWith(expect.objectContaining({
+            companyId: companyA, userId: userA, chatbotType: 'HELP', success: true,
+        }), { strict: true });
         expect(mockQuotaRelease).toHaveBeenCalledOnce();
+        expect(mockQuotaRetainUntilExpiry).not.toHaveBeenCalled();
+        const [costRecord] = mockLogAiCost.mock.calls[0];
+        expect(costRecord.outputTokens).toBe(
+            provider.AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens * provider.AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
+        );
+        expect(mockAssertAiQuotaAvailable.mock.calls[0][2]).toBe(costRecord.inputTokens + costRecord.outputTokens);
+        expect(mockAssertAiQuotaAvailable.mock.invocationCallOrder[0])
+            .toBeLessThan(mockInvoke.mock.invocationCallOrder[0]);
+        expect(mockInvoke.mock.invocationCallOrder[0])
+            .toBeLessThan(mockLogAiCost.mock.invocationCallOrder[0]);
+        expect(mockLogAiCost.mock.invocationCallOrder[0])
+            .toBeLessThan(mockQuotaRelease.mock.invocationCallOrder[0]);
+        expect(await ownerClient.subscriptionEvent.count({
+            where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
+        })).toBe(consumedBefore + 1);
+        expect(await ownerClient.subscriptionEvent.findMany({
+            where: { companyId: companyA, subscriptionId: subscriptionA, type: 'AI_ASSIST_CONSUMED' },
+            select: { companyId: true, subscriptionId: true, actorId: true, actorType: true, reasonCode: true, metadata: true },
+        })).toEqual([expect.objectContaining({
+            companyId: companyA, subscriptionId: subscriptionA, actorId: userA,
+            actorType: 'USER', reasonCode: 'AI_ASSIST_CONSUMED', metadata: { planCode: 'basic' },
+        })]);
+        expect(await ownerClient.subscriptionEvent.count({
+            where: { companyId: companyB, type: 'AI_ASSIST_CONSUMED' },
+        })).toBe(foreignConsumedBefore);
     });
 });

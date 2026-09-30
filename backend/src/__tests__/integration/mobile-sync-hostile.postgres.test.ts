@@ -396,6 +396,11 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             label: 'expired-lease',
             payload: { content: 'hostile expired lease must not apply' },
         });
+        const [clock] = await prisma.$queryRaw<Array<{ databaseNow: Date }>>`
+            SELECT clock_timestamp() AS "databaseNow"
+        `;
+        expect(clock?.databaseNow).toBeInstanceOf(Date);
+        const databaseNowSeconds = Math.floor(clock!.databaseNow.getTime() / 1_000);
         const tokenService = createMobileTokenService(TOKEN_SECRET);
         const expiredLease = tokenService.issueLeaseToken({
             companyId: environment.companyId,
@@ -407,8 +412,8 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             authzVersion: auth.authzFingerprint,
             accountAccessRevision: auth.accountAccessRevision,
             protocolVersion: 2,
-            expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) - 1,
-        }, Math.floor(NOW.getTime() / 1_000) - 3_600);
+            expiresAtSeconds: databaseNowSeconds - 1,
+        }, databaseNowSeconds - 3_600);
         await expect(service.acceptBatch(auth, batch({
             label: 'expired-lease',
             operations: [envelope],

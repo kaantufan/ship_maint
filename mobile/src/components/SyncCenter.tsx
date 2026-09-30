@@ -7,11 +7,14 @@ import type {
 
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
 import type { DurableSyncRecoveryReceipt } from '@/sync/recoveryJournal';
+import type { FieldProjectionStatus } from '@/field/projectionCache';
 import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
 import { StatusLabel } from './StatusLabel';
 import { RecordStatus, receiptPresentation } from './RecordStatus';
+import { FieldProjectionState } from './FieldProjectionState';
+import { FieldStatePanel } from './FieldStatePanel';
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 type SyncFilter = 'ALL' | SyncAttentionItem['state'] | 'RECOVERED';
@@ -29,12 +32,21 @@ function filterPresentationId(filter: SyncFilter): string {
 }
 
 export function SyncCenter({
-  state, attentions = [], recoveredReceipts = [], historyUnavailable = false, onRecovered,
+  state, attentions = [], recoveredReceipts = [], historyUnavailable = false,
+  inbox, historyStatus, onRecovered,
 }: {
   state?: WorkExecutionReceiptState | undefined;
   attentions?: readonly SyncAttentionItem[] | undefined;
   recoveredReceipts?: readonly DurableSyncRecoveryReceipt[] | undefined;
   historyUnavailable?: boolean | undefined;
+  inbox?: Readonly<{
+    state: FieldProjectionStatus | undefined;
+    pending: boolean;
+    error: unknown;
+    online: boolean;
+    onRetry?: () => void;
+  }>;
+  historyStatus?: 'loading' | 'ready' | 'unavailable' | 'unknown';
   onRecovered?(receipt: DurableSyncRecoveryReceipt['response']): void | Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
@@ -49,8 +61,43 @@ export function SyncCenter({
     ? attentions
     : filter === 'RECOVERED' ? [] : attentions.filter((item) => item.state === filter);
   const visibleReceipts = filter === 'ALL' || filter === 'RECOVERED' ? recoveredReceipts : [];
-  const empty = !historyUnavailable && !state
-    && visibleAttentions.length === 0 && visibleReceipts.length === 0;
+  const resolvedHistoryStatus = historyUnavailable ? 'unavailable' : historyStatus;
+  const verifiedInbox = inbox?.state === 'FRESH' && !inbox.pending && inbox.error == null;
+  const empty = verifiedInbox && resolvedHistoryStatus === 'ready' && !state
+    && attentions.length === 0 && recoveredReceipts.length === 0;
+  const filterEmpty = filter !== 'ALL' && visibleAttentions.length === 0 && visibleReceipts.length === 0
+    && (attentions.length > 0 || recoveredReceipts.length > 0);
+  const attentionContent = visibleAttentions.length > 0 ? (
+    <View accessibilityRole="list" style={styles.stack}>
+      {visibleAttentions.map((item) => (
+        <View
+          accessibilityRole="summary"
+          key={item.recordId}
+          style={[styles.item, { borderColor: palette.border }]}
+          testID={`sync-attention-${item.recordId}`}
+        >
+          <StatusLabel
+            label={t(`workExecution.receipts.${item.state}.label`)}
+            tone={tone(item.state)}
+            testID={`sync-attention-state-${item.recordId}`}
+          />
+          {item.retryAt ? (
+            <Text style={[styles.body, { color: palette.mutedText }]} testID={`sync-attention-retry-at-${item.recordId}`}>
+              {t('workExecution.sync.retryAt', { time: presentInstant(item.retryAt) })}
+            </Text>
+          ) : null}
+          {item.updatedAt ? (
+            <Text style={[styles.body, { color: palette.mutedText }]}>
+              {t('field.inbox.updatedAt', { time: presentInstant(item.updatedAt) })}
+            </Text>
+          ) : null}
+          {item.allowedActions.length > 0
+            ? <RecoveryActionButtons item={item} {...(onRecovered ? { onRecovered } : {})} />
+            : null}
+        </View>
+      ))}
+    </View>
+  ) : null;
   return (
     <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="sync-center">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
@@ -83,39 +130,11 @@ export function SyncCenter({
           })}
         </View>
       ) : null}
-      {visibleAttentions.length > 0 ? (
-        <View accessibilityRole="list" style={styles.stack}>
-          {visibleAttentions.map((item) => (
-            <View
-              accessibilityRole="summary"
-              key={item.recordId}
-              style={[styles.item, { borderColor: palette.border }]}
-              testID={`sync-attention-${item.recordId}`}
-            >
-              <StatusLabel
-                label={t(`workExecution.receipts.${item.state}.label`)}
-                tone={tone(item.state)}
-                testID={`sync-attention-state-${item.recordId}`}
-              />
-              {item.retryAt ? (
-                <Text style={[styles.body, { color: palette.mutedText }]} testID={`sync-attention-retry-at-${item.recordId}`}>
-                  {t('workExecution.sync.retryAt', {
-                    time: presentInstant(item.retryAt),
-                  })}
-                </Text>
-              ) : null}
-              {item.updatedAt ? (
-                <Text style={[styles.body, { color: palette.mutedText }]}>
-                  {t('field.inbox.updatedAt', { time: presentInstant(item.updatedAt) })}
-                </Text>
-              ) : null}
-              {item.allowedActions.length > 0
-                ? <RecoveryActionButtons item={item} {...(onRecovered ? { onRecovered } : {})} />
-                : null}
-            </View>
-          ))}
-        </View>
-      ) : null}
+      {inbox ? (
+        <FieldProjectionState {...inbox} empty={false} testID="sync-inbox">
+          {attentionContent}
+        </FieldProjectionState>
+      ) : attentionContent}
       {visibleReceipts.length > 0 ? (
         <View accessibilityRole="list" style={styles.stack}>
           {visibleReceipts.map((record) => {
@@ -142,9 +161,20 @@ export function SyncCenter({
           })}
         </View>
       ) : null}
-      {historyUnavailable ? (
+      {resolvedHistoryStatus === 'loading' || resolvedHistoryStatus === 'unknown' ? (
+        <FieldStatePanel
+          state={resolvedHistoryStatus === 'loading' ? 'loading' : 'unavailable'}
+          testID={`sync-recovery-history-${resolvedHistoryStatus}`}
+        />
+      ) : null}
+      {resolvedHistoryStatus === 'unavailable' ? (
         <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="sync-recovery-history-error">
           {t('field.more.actionFailed')}
+        </Text>
+      ) : null}
+      {filterEmpty ? (
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="sync-center-filter-empty">
+          {t('workExecution.sync.filterEmpty')}
         </Text>
       ) : null}
       {empty ? (

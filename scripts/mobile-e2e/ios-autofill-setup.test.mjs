@@ -20,8 +20,11 @@ const identity = {
   runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-5',
   deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
 };
-const inventory = () => ({ devices: { [identity.runtime]: [{
-  udid: identity.udid, name: identity.name, deviceTypeIdentifier: identity.deviceType,
+const tabletIdentity = { ...identity, deviceProfile: 'tablet',
+  name: 'Neryth-Mobile-E2E-tablet-aaaaaaaaaaaa',
+  deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB' };
+const inventory = (ownedIdentity = identity) => ({ devices: { [ownedIdentity.runtime]: [{
+  udid: ownedIdentity.udid, name: ownedIdentity.name, deviceTypeIdentifier: ownedIdentity.deviceType,
   state: 'Booted', isAvailable: true,
 }] } });
 const hierarchy = (on = true) => ({ attributes: {}, children: [{
@@ -31,6 +34,12 @@ const hierarchy = (on = true) => ({ attributes: {}, children: [{
   checked: on, enabled: true, children: [],
 }] });
 const bytes = (value) => Buffer.from(JSON.stringify(value));
+
+const tabletHierarchy = (on) => {
+  const value = hierarchy(on);
+  value.children[0].attributes.bounds = '[350,121][1012,173]';
+  return value;
+};
 
 test('unique native AutoFill values agree with both checked states', () => {
   for (const on of [true, false]) assert.deepEqual(readAutoFillState(bytes(hierarchy(on))),
@@ -76,11 +85,35 @@ test('run identity binds the exact canonical path, nonce and live owned device',
   assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, identity, duplicate), /AUTOFILL/);
 });
 
-function fixture(t, initial = true, failure = '', processResult = null, processStage = 'flow-open') {
+test('tablet ownership accepts only the exact profile, device type, name, runtime and live inventory', () => {
+  assert.doesNotThrow(() => verifyAutoFillIdentity(runRoot, nonce, tabletIdentity, inventory(tabletIdentity)));
+  for (const mutate of [
+    (v) => { v.deviceProfile = 'phone'; }, (v) => { v.deviceProfile = 'other'; },
+    (v) => { v.deviceProfile = 'toString'; }, (v) => { v.deviceType = identity.deviceType; },
+    (v) => { v.deviceProfile = ['tablet']; },
+    (v) => { v.udid = [tabletIdentity.udid]; },
+    (v) => { v.udid = '[REDACTED_ID:9af645a8fef3]'; },
+    (v) => { v.deviceType = 'com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro'; },
+    (v) => { v.name = identity.name; }, (v) => { v.runNonce = 'b'.repeat(32); },
+    (v) => { v.runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-26-6'; },
+  ]) {
+    const hostile = globalThis.structuredClone(tabletIdentity); mutate(hostile);
+    assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, hostile, inventory(hostile)), /AUTOFILL/);
+  }
+  for (const field of ['udid', 'name', 'state', 'deviceTypeIdentifier', 'isAvailable']) {
+    const live = inventory(tabletIdentity); live.devices[tabletIdentity.runtime][0][field] = 'wrong';
+    assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, tabletIdentity, live), /AUTOFILL/);
+  }
+  const duplicate = inventory(tabletIdentity);
+  duplicate.devices.other = [duplicate.devices[tabletIdentity.runtime][0]];
+  assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, tabletIdentity, duplicate), /AUTOFILL/);
+});
+
+function fixture(t, initial = true, failure = '', processResult = null, processStage = 'flow-open', ownedIdentity = identity) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-autofill-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
-  fs.writeFileSync(path.join(root, 'native/simulator.json'), bytes(identity), { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'native/simulator.json'), bytes(ownedIdentity), { mode: 0o600 });
   // Map the canonical production path onto an ordinary owned test directory.
   // Pure identity tests above still exercise the unmodified exact-path check.
   const resolve = (file) => file.startsWith(runRoot) ? root + file.slice(runRoot.length) : file;
@@ -102,13 +135,13 @@ function fixture(t, initial = true, failure = '', processResult = null, processS
     assert.equal(options.env.NERYTH_MOBILE_E2E_MANIFEST, undefined);
     assert.equal(options.env.HOME, '/preserved-user-home');
     if (command === 'xcrun' && args.includes('devices')) {
-      const value = inventory();
-      if (failure === 'device') value.devices[identity.runtime][0].name = 'User-owned device';
+      const value = inventory(ownedIdentity);
+      if (failure === 'device') value.devices[ownedIdentity.runtime][0].name = 'User-owned device';
       return bytes(value);
     }
     if (args.includes('--version')) return Buffer.from(failure === 'version' ? '2.10.0\n' : '2.8.0\n');
     if (args.includes('hierarchy')) {
-      const value = hierarchy(on);
+      const value = ownedIdentity.deviceProfile === 'tablet' ? tabletHierarchy(on) : hierarchy(on);
       if (failure === 'ambiguous') value.children.push(hierarchy(on).children[0]);
       return bytes(value);
     }
@@ -146,6 +179,67 @@ function fixture(t, initial = true, failure = '', processResult = null, processS
       MAESTRO_E2E_PASSWORD: 'must-not-pass' } });
   return { root, io, calls, execute, published };
 }
+
+test('tablet setup retains the complete bounded ON/OFF preparation and redacted readback evidence', (t) => {
+  for (const initiallyOn of [true, false]) {
+    const value = fixture(t, initiallyOn, '', null, 'flow-open', tabletIdentity);
+    const result = value.execute();
+    assert.equal(result.action, initiallyOn ? 'DISABLED' : 'ALREADY_OFF');
+    assert.deepEqual(result.simulator, Object.fromEntries(
+      ['udid', 'name', 'runtime', 'deviceType', 'deviceProfile'].map((key) => [key, tabletIdentity[key]])));
+    assert.equal(result.coverage, 'AutoFillOFF');
+    assert.equal(result.integration, 'PasswordManagerON_UNVERIFIED');
+    assert.equal(value.calls.filter((call) => call.args.some((arg) => arg.endsWith('disable.yaml'))).length, Number(initiallyOn));
+    assert.equal(value.calls.filter((call) => call.args.includes('hierarchy')).length, 3);
+    const output = path.join(value.root, 'native/autofill-setup');
+    const retained = JSON.parse(fs.readFileSync(path.join(output, 'result.json'), 'utf8'));
+    assert.deepEqual(retained, result);
+    const readbacks = Object.fromEntries([['before', 'before'], ['after', 'after'], ['afterReopen', 'after-reopen']]
+      .map(([key, file]) => [key, Buffer.from(redactEvidence(fs.readFileSync(path.join(output, `${file}.json`), 'utf8')))]));
+    const redact = (object) => JSON.parse(redactEvidence(JSON.stringify(object)));
+    assert.doesNotThrow(() => validateAutoFillEvidence(redact(retained), redact(tabletIdentity), readbacks));
+    assert.ok(value.calls.filter((call) => call.command === 'maestro' && call.args.includes('--device'))
+      .every((call) => call.args[call.args.indexOf('--device') + 1] === tabletIdentity.udid));
+    assert.doesNotMatch(JSON.stringify(value.published), /private stream sentinel|must-not-pass|AAAA/);
+  }
+});
+
+test('tablet evidence rejects self-consistent unknown mappings, malformed identity and reopened ON', () => {
+  const off = { value: '0', checked: false };
+  const result = { schemaVersion: 1, status: 'VERIFIED',
+    simulator: Object.fromEntries(['udid', 'name', 'runtime', 'deviceType', 'deviceProfile']
+      .map((key) => [key, tabletIdentity[key]])),
+    resourceId: 'AutoFillToggle', action: 'ALREADY_OFF', before: off, after: off, afterReopen: off,
+    coverage: 'AutoFillOFF', integration: 'PasswordManagerON_UNVERIFIED' };
+  const hierarchies = { before: bytes(tabletHierarchy(false)), after: bytes(tabletHierarchy(false)),
+    afterReopen: bytes(tabletHierarchy(false)) };
+  assert.doesNotThrow(() => validateAutoFillEvidence(result, tabletIdentity, hierarchies));
+  for (const mutate of [
+    (v) => { v.deviceProfile = 'phone'; }, (v) => { v.deviceProfile = 'unknown'; },
+    (v) => { v.deviceProfile = 'toString'; }, (v) => { v.deviceType = identity.deviceType; },
+    (v) => { v.deviceProfile = ['tablet']; },
+    (v) => { v.udid = [tabletIdentity.udid]; },
+    (v) => { v.udid = '[REDACTED_ID:arbitrary]'; },
+    (v) => { v.deviceType = 'com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro'; },
+    (v) => { v.name = identity.name; }, (v) => { v.udid = 'booted'; },
+    (v) => { v.runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-26-6'; },
+    (v) => { v.runNonce = 'b'.repeat(32); }, (v) => { v.schemaVersion = 1; },
+    (v) => { v.extra = true; },
+  ]) {
+    const hostileIdentity = globalThis.structuredClone(tabletIdentity); mutate(hostileIdentity);
+    const hostileResult = globalThis.structuredClone(result);
+    for (const key of Object.keys(hostileResult.simulator)) hostileResult.simulator[key] = hostileIdentity[key];
+    assert.throws(() => validateAutoFillEvidence(hostileResult, hostileIdentity, hierarchies), /AUTOFILL/);
+  }
+  assert.throws(() => validateAutoFillEvidence(result, tabletIdentity,
+    { ...hierarchies, afterReopen: bytes(tabletHierarchy(true)) }), /AUTOFILL/);
+});
+
+test('tablet setup cannot emit verified evidence when readback reverts to ON', (t) => {
+  const value = fixture(t, true, 'reopened-on', null, 'flow-open', tabletIdentity);
+  assert.throws(value.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:hierarchy-after-reopen$/);
+  assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
+});
 
 test('CLI diagnostics preserve a version timeout with fixed metadata and no command streams', (t) => {
   const value = fixture(t, true, '', { status: 124, signal: null,

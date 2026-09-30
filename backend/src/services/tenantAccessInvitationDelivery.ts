@@ -1126,7 +1126,7 @@ export async function confirmInvitationInTransaction(
         recipientNameSnapshot: 'Neryth Platform Review',
         recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
         channel: NotificationOutboxChannel.EMAIL,
-        actionUrl: adminReviewUrl,
+        actionUrl: new URL(adminReviewUrl).pathname,
         title: '30-day evaluation review request',
         message: 'A verified evaluation request is awaiting platform-admin review.',
         payload: {

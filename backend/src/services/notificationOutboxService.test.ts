@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
+import { config } from '../config';
 import { buildEmailDeliveryCorrelation, verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
 import { reconcileExpiredEmailSubmissions } from './emailSubmissionQuarantineService';
 import {
@@ -120,7 +121,7 @@ describe('notification outbox processor', () => {
       recipientNameSnapshot: 'Neryth Platform Review',
       recipientEmailSnapshot: 'support.neryth@gmail.com',
       channel: NotificationOutboxChannel.EMAIL,
-      actionUrl: 'https://admin.neryth.com/admin/registrations',
+      actionUrl: '/admin/registrations',
       title: '30-day evaluation review request',
       message: 'A verified evaluation request is awaiting review.',
       payload: {
@@ -139,10 +140,45 @@ describe('notification outbox processor', () => {
     }), { maxAttempts: 1 });
   });
 
+  it('builds the evaluation-review email link from the configured admin origin instead of the tenant app origin', async () => {
+    const adminOrigin = config.adminWebAuthnOrigin;
+    const tenantAppUrl = config.appUrl;
+    try {
+      config.adminWebAuthnOrigin = 'https://review-console.example.test';
+      config.appUrl = 'https://tenant-app.example.test';
+      const tenant = db();
+      await expect(processNotificationOutboxRow(tenant, row({
+        facilityId: null,
+        eventType: 'EVALUATION_REVIEW_REQUEST',
+        recipientId: null,
+        recipientEmailSnapshot: 'support.neryth@gmail.com',
+        channel: NotificationOutboxChannel.EMAIL,
+        actionUrl: '/admin/registrations',
+        payload: {
+          companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
+          ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
+        },
+      }))).resolves.toBe('sent');
+      expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+        html: expect.stringContaining('https://review-console.example.test/admin/registrations'),
+        text: expect.stringContaining('https://review-console.example.test/admin/registrations'),
+      }), { maxAttempts: 1 });
+      expect(JSON.stringify(sendMailMock.mock.calls)).not.toContain('https://tenant-app.example.test');
+    } finally {
+      config.adminWebAuthnOrigin = adminOrigin;
+      config.appUrl = tenantAppUrl;
+    }
+  });
+
   it('fails closed when an evaluation review row changes recipient or admin-link origin', async () => {
     for (const overrides of [
       { recipientEmailSnapshot: 'attacker@example.test' },
       { actionUrl: 'https://attacker.example/admin/registrations' },
+      { actionUrl: 'https://admin.neryth.com/admin/registrations' },
+      { actionUrl: '//attacker.example/admin/registrations' },
+      { actionUrl: '/verify-email' },
+      { actionUrl: '/admin/registrations?next=https://attacker.example' },
+      { actionUrl: '/admin/registrations#external' },
       { recipientId: 'user-1' },
       { channel: NotificationOutboxChannel.IN_APP },
     ]) {
@@ -153,7 +189,7 @@ describe('notification outbox processor', () => {
         recipientId: null,
         recipientEmailSnapshot: 'support.neryth@gmail.com',
         channel: NotificationOutboxChannel.EMAIL,
-        actionUrl: 'https://admin.neryth.com/admin/registrations',
+        actionUrl: '/admin/registrations',
         payload: {
           companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
           ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
@@ -177,7 +213,7 @@ describe('notification outbox processor', () => {
       recipientNameSnapshot: 'Neryth Platform Review',
       recipientEmailSnapshot: 'support.neryth@gmail.com',
       channel: NotificationOutboxChannel.EMAIL,
-      actionUrl: 'https://admin.neryth.com/admin/registrations',
+      actionUrl: '/admin/registrations',
       payload: {
         companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
         ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
@@ -206,7 +242,7 @@ describe('notification outbox processor', () => {
       recipientNameSnapshot: 'Neryth Platform Review',
       recipientEmailSnapshot: 'support.neryth@gmail.com',
       channel: NotificationOutboxChannel.EMAIL,
-      actionUrl: 'https://admin.neryth.com/admin/registrations',
+      actionUrl: '/admin/registrations',
       payload: {
         companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
         ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',

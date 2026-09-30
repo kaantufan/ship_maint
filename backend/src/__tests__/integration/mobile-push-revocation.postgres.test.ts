@@ -365,8 +365,10 @@ integrationDescribe('mobile push registration and revocation serialization on Po
             foreignTenantDeviceId,
             { ipAddress: '127.0.0.1', userAgent: 'integration' },
         );
-        await expect(principalFailure).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
-        await expect(tenantFailure).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        await Promise.all([
+            expect(principalFailure).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' }),
+            expect(tenantFailure).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' }),
+        ]);
 
         await expect(service(revocationDb).revokeDevice(
             auth,

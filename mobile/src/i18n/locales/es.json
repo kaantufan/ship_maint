@@ -314,6 +314,7 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
+      "filterEmpty": "Ningún registro de sincronización coincide con este filtro.",
       "title": "Centro de sincronización",
       "filters": {
         "ALL": "Todo",

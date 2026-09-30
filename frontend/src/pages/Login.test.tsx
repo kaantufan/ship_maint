@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTMLAttributes, ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
-const { mockAuthAPI, mockLogin, mockBeginWorkspaceSelection, mockClearWorkspaceSelection, mockUsePublicBranding, mockToast } = vi.hoisted(() => ({
+const { mockAuthAPI, mockLogin, mockBeginWorkspaceSelection, mockClearWorkspaceSelection, mockUsePublicBranding, mockToast, mockLanguage } = vi.hoisted(() => ({
+    mockLanguage: { value: 'en' },
     mockAuthAPI: { login: vi.fn() },
     mockLogin: vi.fn(),
     mockBeginWorkspaceSelection: vi.fn(),
@@ -30,7 +31,14 @@ vi.mock('react-hot-toast', () => ({ default: mockToast }));
 type MotionDivProps = HTMLAttributes<HTMLDivElement> & { children?: ReactNode; initial?: unknown; animate?: unknown };
 vi.mock('framer-motion', () => ({ motion: { div: ({ children, initial: _initial, animate: _animate, ...props }: MotionDivProps) => <div {...props}>{children}</div> } }));
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string, fallback?: string) => ({
+    useTranslation: () => ({ t: (key: string, fallback?: string) => (mockLanguage.value === 'tr' ? ({
+        'auth.email': 'E-posta',
+        'auth.emailRequired': 'E-posta gerekli',
+        'auth.password': 'Parola',
+        'auth.passwordRequired': 'Parola gerekli',
+        'auth.signIn': 'Giriş Yap',
+        'auth.loginFailed': 'Giriş başarısız',
+    } as Record<string, string>)[key] : undefined) ?? ({
         'auth.email': 'Email',
         'auth.emailRequired': 'Email is required',
         'auth.emailInvalid': 'Enter a valid email address',
@@ -43,6 +51,7 @@ vi.mock('react-i18next', () => ({
         'auth.passwordMinLength': 'Password must be at least 8 characters',
         'auth.passwordPolicy': 'Password must be 8-128 characters with uppercase, lowercase, and a number.',
         'auth.signIn': 'Sign In',
+        'auth.signingIn': 'Signing in...',
         'auth.loginFailed': 'Login failed',
     } as Record<string, string>)[key] ?? fallback ?? key }),
 }));
@@ -61,12 +70,24 @@ function LocationProbe() {
 }
 
 function renderPage() {
-    render(<MemoryRouter><Login /><LocationProbe /></MemoryRouter>);
+    return render(<MemoryRouter><Login /><LocationProbe /></MemoryRouter>);
+}
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+    return { promise, resolve };
+}
+
+function fillValidCredentials() {
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'user@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
 }
 
 describe('Login workspace routing', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockLanguage.value = 'en';
         mockAuthAPI.login.mockResolvedValue({ success: false });
         mockUsePublicBranding.mockReturnValue({ branding: { appTitle: 'Neryth', logoUrl: null, loginBgImage: null } });
     });
@@ -135,6 +156,157 @@ describe('Login workspace routing', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Invalid credentials'));
+    });
+
+    it('starts only one auth request for same-tick valid submissions while the request is pending', async () => {
+        useHostname('app.neryth.com');
+        const request = deferred<{ success: boolean }>();
+        mockAuthAPI.login.mockReturnValue(request.promise);
+        renderPage();
+        fillValidCredentials();
+        const form = screen.getByRole('button', { name: 'Sign In' }).closest('form')!;
+
+        await act(async () => {
+            fireEvent.submit(form);
+            fireEvent.submit(form);
+        });
+
+        expect(mockAuthAPI.login).toHaveBeenCalledTimes(1);
+        expect(within(screen.getByRole('main')).getByRole('status')).toHaveTextContent('Signing in...');
+        expect(screen.getByRole('button', { name: 'Signing in...' })).toBeDisabled();
+
+        await act(async () => request.resolve({ success: false }));
+        expect(screen.getByRole('alert')).toHaveTextContent('Login failed');
+        expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled();
+    });
+
+    it('associates field errors with stable descriptions and focuses the first invalid field', async () => {
+        useHostname('app.neryth.com');
+        renderPage();
+        const identifier = screen.getByLabelText('Email');
+        const password = screen.getByLabelText('Password');
+        const submit = screen.getByRole('button', { name: 'Sign In' });
+
+        fireEvent.click(submit);
+
+        await waitFor(() => expect(identifier).toHaveAttribute('aria-invalid', 'true'));
+        expect(password).toHaveAttribute('aria-invalid', 'true');
+        const identifierDescription = identifier.getAttribute('aria-describedby');
+        const passwordDescription = password.getAttribute('aria-describedby');
+        expect(identifierDescription).toBeTruthy();
+        expect(passwordDescription).toBeTruthy();
+        expect(document.getElementById(identifierDescription!)).toHaveTextContent('Email is required');
+        expect(document.getElementById(passwordDescription!)).toHaveTextContent('Password is required');
+        expect(identifier).toHaveFocus();
+
+        fireEvent.click(submit);
+        await waitFor(() => expect(identifier).toHaveAttribute('aria-describedby', identifierDescription));
+        expect(password).toHaveAttribute('aria-describedby', passwordDescription);
+        expect(mockAuthAPI.login).not.toHaveBeenCalled();
+
+        fillValidCredentials();
+        await waitFor(() => expect(identifier).toHaveAttribute('aria-invalid', 'false'));
+        expect(password).toHaveAttribute('aria-invalid', 'false');
+        expect(identifier).not.toHaveAttribute('aria-describedby');
+        expect(password).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('keeps a failed login accessible and recovers on a successful retry', async () => {
+        useHostname('app.neryth.com');
+        const retry = deferred<{ success: boolean; data: { accessToken: string; user: { id: string } } }>();
+        mockAuthAPI.login
+            .mockRejectedValueOnce({ response: { data: { error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' } } } })
+            .mockReturnValueOnce(retry.promise);
+        renderPage();
+        fillValidCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        const error = await screen.findByRole('alert');
+        expect(error).toHaveTextContent('Invalid credentials');
+        expect(mockToast.error).toHaveBeenCalledWith('Invalid credentials');
+        expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled();
+        fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-password' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('Invalid credentials');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+        await waitFor(() => expect(mockAuthAPI.login).toHaveBeenCalledTimes(2));
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(within(screen.getByRole('main')).getByRole('status')).toHaveTextContent('Signing in...');
+
+        await act(async () => retry.resolve({ success: true, data: { accessToken: 'access-token', user: { id: 'user-id' } } }));
+        expect(mockLogin).toHaveBeenCalledWith('access-token', { id: 'user-id' });
+        expect(mockToast.success).toHaveBeenCalled();
+        expect(screen.getByTestId('location')).toHaveTextContent('/');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(within(screen.getByRole('main')).queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('updates existing field error descriptions after a locale change without resubmitting or moving focus', async () => {
+        useHostname('app.neryth.com');
+        const page = renderPage();
+        const identifier = screen.getByLabelText('Email');
+        const password = screen.getByLabelText('Password');
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+        await screen.findByText('Email is required');
+        const identifierDescription = identifier.getAttribute('aria-describedby')!;
+        const passwordDescription = password.getAttribute('aria-describedby')!;
+
+        mockLanguage.value = 'tr';
+        page.rerender(<MemoryRouter><Login /><LocationProbe /></MemoryRouter>);
+
+        expect(screen.getByLabelText('E-posta')).toBe(identifier);
+        expect(identifier).toHaveAttribute('aria-describedby', identifierDescription);
+        expect(password).toHaveAttribute('aria-describedby', passwordDescription);
+        expect(document.getElementById(identifierDescription)).toHaveTextContent('E-posta gerekli');
+        expect(document.getElementById(passwordDescription)).toHaveTextContent('Parola gerekli');
+        expect(identifier).toHaveFocus();
+        expect(mockAuthAPI.login).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { name: 'generic fallback', error: {}, before: 'Login failed', after: 'Giriş başarısız' },
+        { name: 'normalized server message', error: { response: { data: { error: { message: 'Invalid credentials' } } } }, before: 'Invalid credentials', after: 'Invalid credentials' },
+    ])('handles locale changes for an inline $name without retrying auth', async ({ error, before, after }) => {
+        useHostname('app.neryth.com');
+        mockAuthAPI.login.mockRejectedValue(error);
+        const page = renderPage();
+        fillValidCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(before);
+
+        mockLanguage.value = 'tr';
+        page.rerender(<MemoryRouter><Login /><LocationProbe /></MemoryRouter>);
+
+        expect(screen.getByRole('alert')).toHaveTextContent(after);
+        expect(mockAuthAPI.login).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['short', 'Password must be at least 8 characters'],
+        ['x'.repeat(129), 'Password must be 8-128 characters with uppercase, lowercase, and a number.'],
+    ])('rejects a password outside the existing length policy (%s)', async (password, message) => {
+        useHostname('app.neryth.com');
+        renderPage();
+        fillValidCredentials();
+        fireEvent.change(screen.getByLabelText('Password'), { target: { value: password } });
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        expect(await screen.findByText(message)).toBeInTheDocument();
+        expect(mockAuthAPI.login).not.toHaveBeenCalled();
+    });
+
+    it('keeps password-manager autocomplete and toggles password visibility without submitting', () => {
+        useHostname('app.neryth.com');
+        renderPage();
+        const password = screen.getByLabelText('Password');
+        expect(screen.getByLabelText('Email')).toHaveAttribute('autocomplete', 'username');
+        expect(password).toHaveAttribute('autocomplete', 'current-password');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+        expect(password).toHaveAttribute('type', 'text');
+        fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+        expect(password).toHaveAttribute('type', 'password');
+        expect(mockAuthAPI.login).not.toHaveBeenCalled();
     });
 
     it('renders mobile copyright with the full accessible muted-text token', () => {

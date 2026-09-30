@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
+import { MobileApiError, MobileProtocolError } from '@/api/client';
 import { OperationalContext } from '@/components/OperationalContext';
 import { AppScaffold } from '@/components/AppScaffold';
 import { InboxBoard } from '@/components/InboxBoard';
@@ -641,6 +642,82 @@ test('Sync Center fails closed with localized copy when durable recovery history
   );
   expect(view.queryByTestId('sync-center-empty')).toBeNull();
   expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_SQLITE_CORRUPTION_DETAIL');
+});
+
+test('More waits for the real inbox query before reporting an empty sync queue', async () => {
+  let resolveInbox!: (value: { items: [] }) => void;
+  const pending = new Promise<{ items: [] }>((resolve) => { resolveInbox = resolve; });
+  mockAssetTransport.inbox.mockImplementationOnce(() => pending);
+  const view = renderWithQuery(<MorePanel />);
+  try {
+    expect(view.queryByTestId('sync-center-empty')).toBeNull();
+    await waitFor(() => expect(view.getByTestId('sync-inbox-loading')).toBeOnTheScreen());
+    await act(async () => { resolveInbox({ items: [] }); });
+    await waitFor(() => expect(view.getByTestId('sync-center-empty')).toBeOnTheScreen());
+  } finally {
+    await act(async () => { resolveInbox({ items: [] }); });
+    view.unmount();
+  }
+});
+
+test('More waits for durable recovery history before reporting an empty sync queue', async () => {
+  let resolveHistory!: (value: readonly never[]) => void;
+  const pending = new Promise<readonly never[]>((resolve) => { resolveHistory = resolve; });
+  mockRuntime.syncRecoveryReceipts.mockImplementationOnce(() => pending);
+  const view = renderWithQuery(<MorePanel />);
+  try {
+    expect(view.queryByTestId('sync-center-empty')).toBeNull();
+    await waitFor(() => expect(view.getByTestId('sync-recovery-history-loading')).toBeOnTheScreen());
+    await act(async () => { resolveHistory([]); });
+    await waitFor(() => expect(view.getByTestId('sync-center-empty')).toBeOnTheScreen());
+  } finally {
+    await act(async () => { resolveHistory([]); });
+    view.unmount();
+  }
+});
+
+test('More presents disabled queries as unknown instead of an empty queue or permanent loading', () => {
+  mockFieldContext = { ...mockFieldContext, facility: null };
+  mockSnapshot = { ...mockSnapshot, activeFacility: null };
+  const view = renderWithQuery(<MorePanel />);
+  expect(view.queryByTestId('sync-center-empty')).toBeNull();
+  expect(view.queryByTestId('sync-inbox-loading')).toBeNull();
+  expect(view.getByTestId('sync-inbox-unavailable')).toBeOnTheScreen();
+  expect(view.getByTestId('sync-recovery-history-unknown')).toBeOnTheScreen();
+  expect(mockAssetTransport.inbox).not.toHaveBeenCalled();
+  expect(mockRuntime.syncRecoveryReceipts).not.toHaveBeenCalled();
+});
+
+test.each([
+  [new MobileProtocolError(), 'unavailable'],
+  [new MobileApiError(403, 'PRIVATE_DENIAL', 'PRIVATE_DENIAL_DETAIL', null), 'permission-denied'],
+] as const)('More preserves query failure %s instead of reporting a verified empty queue', async (error, suffix) => {
+  mockAssetTransport.inbox.mockRejectedValueOnce(error);
+  const view = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(view.getByTestId(`sync-inbox-${suffix}`)).toBeOnTheScreen());
+  expect(view.queryByTestId('sync-center-empty')).toBeNull();
+  expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_DENIAL');
+});
+
+test('More keeps an offline inbox without cache distinct from a verified empty queue', async () => {
+  mockFieldContext = { ...mockFieldContext, phase: 'OFFLINE_READY', online: false };
+  mockSnapshot = { ...mockSnapshot, phase: 'OFFLINE_READY', online: false };
+  const view = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(view.getByTestId('sync-inbox-offline-no-cache')).toBeOnTheScreen());
+  expect(view.queryByTestId('sync-center-empty')).toBeNull();
+  expect(mockAssetTransport.inbox).not.toHaveBeenCalled();
+});
+
+test('More inbox retry only refetches the read query and never starts sync or recovery', async () => {
+  mockAssetTransport.inbox.mockRejectedValueOnce(new MobileApiError(503, 'PRIVATE_SERVER', 'PRIVATE_SERVER_DETAIL', null));
+  const view = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(view.getByTestId('sync-inbox-server-error')).toBeOnTheScreen());
+  expect(JSON.stringify(view.toJSON())).not.toContain('PRIVATE_SERVER');
+  fireEvent.press(view.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(view.getByTestId('sync-center-empty')).toBeOnTheScreen());
+  expect(mockAssetTransport.inbox).toHaveBeenCalledTimes(2);
+  expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
+  expect(mockRuntime.recoverSyncAttention).not.toHaveBeenCalled();
 });
 
 test('read-only access keeps review and self-service available while every owned mutation control is fenced', async () => {

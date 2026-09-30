@@ -314,6 +314,7 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
+      "filterEmpty": "このフィルターに一致する同期記録はありません。",
       "title": "同期センター",
       "filters": {
         "ALL": "すべて",

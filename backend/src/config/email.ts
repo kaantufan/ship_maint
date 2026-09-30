@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 import logger from './logger';
 import {
     parseSingleMailbox,
@@ -170,7 +170,7 @@ export const emailSenderPolicy: Readonly<EmailSenderPolicy> = Object.freeze({
 export const emailFrom = `${emailSenderPolicy.from.name} <${emailSenderPolicy.from.address}>`;
 export const isDevMode = !process.env.SMTP_HOST;
 
-const transporter: nodemailer.Transporter = isDevMode
+const transporter: Transporter = isDevMode
     ? nodemailer.createTransport({ jsonTransport: true })
     : nodemailer.createTransport({
         host: process.env.SMTP_HOST,
@@ -192,7 +192,7 @@ const sendGridInvitationSenderPolicy: Readonly<EmailSenderPolicy> | undefined = 
         envelopeFrom: sendGridInvitationConfig.from.address,
     })
     : undefined;
-const sendGridInvitationTransporter: nodemailer.Transporter | undefined = sendGridInvitationConfig.enabled
+const sendGridInvitationTransporter: Transporter | undefined = sendGridInvitationConfig.enabled
     ? nodemailer.createTransport({
         host: sendGridInvitationConfig.host,
         port: 587,

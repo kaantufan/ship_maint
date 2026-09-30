@@ -314,6 +314,7 @@
       "quantityPlaceholder": "Miktar"
     },
     "sync": {
+      "filterEmpty": "Bu filtreyle eşleşen eşitleme kaydı yok.",
       "title": "Eşitleme Merkezi",
       "filters": {
         "ALL": "Tümü",

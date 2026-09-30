@@ -314,6 +314,7 @@
       "quantityPlaceholder": "الكمية"
     },
     "sync": {
+      "filterEmpty": "لا توجد سجلات مزامنة تطابق هذا الفلتر.",
       "title": "مركز المزامنة",
       "filters": {
         "ALL": "الكل",

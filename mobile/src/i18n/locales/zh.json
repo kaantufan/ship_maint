@@ -314,6 +314,7 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
+      "filterEmpty": "没有符合此筛选条件的同步记录。",
       "title": "同步中心",
       "filters": {
         "ALL": "全部",

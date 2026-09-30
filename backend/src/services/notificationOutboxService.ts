@@ -471,7 +471,7 @@ async function processEvaluationReviewRequest(
     || row.recipientId !== null
     || row.recipientEmailSnapshot !== EVALUATION_REVIEW_RECIPIENT
     || !expectedUrl
-    || row.actionUrl !== expectedUrl
+    || row.actionUrl !== new URL(expectedUrl).pathname
     || !payload
   ) {
     return (await markDead(db, row, 'INVALID_EVALUATION_REVIEW_REQUEST')) ? 'dead' : 'retry';
@@ -503,7 +503,7 @@ async function processEvaluationReviewRequest(
 
   const rendered = renderEmailTemplate('EVALUATION_REVIEW_REQUEST', {
     ...payload,
-    adminReviewUrl: row.actionUrl,
+    adminReviewUrl: expectedUrl,
   });
   let result;
   try {

@@ -36,7 +36,7 @@
       },
       {
         "relativePath": "mobile/package-lock.json",
-        "sha256": "b04027b9ab2360671cf8a5b5b66e1b56037e0a1224a9ce44430c00f2f4085222"
+        "sha256": "cba2c950024bc8a28cf332bcd0d1d7d2c0d87fc8908c944761ae39ae3ee0004b"
       },
       {
         "relativePath": "mobile/plugins/withNerythAndroidNetworkSecurity.cjs",

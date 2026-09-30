@@ -47,6 +47,7 @@ async function expectStillPending(promise: Promise<unknown>): Promise<void> {
 
 integrationDescribe('mobile account authority linearization on disposable PostgreSQL', () => {
     let setupDb: PrismaClient;
+    let fixtureCreated = false;
     let authorityDb: PrismaClient;
     let transitionDb: PrismaClient;
     const companyId = crypto.randomUUID();
@@ -61,7 +62,7 @@ integrationDescribe('mobile account authority linearization on disposable Postgr
         authorityDb = new PrismaClient({ datasources: { db: { url } } });
         transitionDb = new PrismaClient({ datasources: { db: { url } } });
         const [identity] = await setupDb.$queryRaw<Array<{ database: string; serverAddress: string | null }>>`
-            SELECT current_database() AS database, inet_server_addr()::text AS "serverAddress"
+            SELECT current_database() AS database, host(inet_server_addr()) AS "serverAddress"
         `;
         expect(identity?.database.startsWith('neryth_mobile_account_authority')).toBe(true);
         expect(['127.0.0.1', '::1', null]).toContain(identity?.serverAddress ?? null);
@@ -76,6 +77,7 @@ integrationDescribe('mobile account authority linearization on disposable Postgr
                 features: { disposableMobileAccountAuthority: true },
             },
         });
+        fixtureCreated = true;
         await setupDb.subscription.create({
             data: {
                 id: subscriptionId,
@@ -104,7 +106,7 @@ integrationDescribe('mobile account authority linearization on disposable Postgr
     afterAll(async () => {
         if (!setupDb) return;
         try {
-            await setupDb.company.delete({ where: { id: companyId } });
+            if (fixtureCreated) await setupDb.company.delete({ where: { id: companyId } });
         } finally {
             await Promise.all([
                 setupDb.$disconnect(),

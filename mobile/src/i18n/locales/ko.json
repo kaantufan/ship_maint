@@ -314,6 +314,7 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
+      "filterEmpty": "이 필터와 일치하는 동기화 기록이 없습니다.",
       "title": "동기화 센터",
       "filters": {
         "ALL": "전체",

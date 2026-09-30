@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
     };
     return {
         boss,
-        PgBoss: vi.fn(() => boss),
+        PgBoss: vi.fn(function () { return boss; }),
         config: { databaseUrl: 'postgres://test' },
         drainNotificationOutbox: vi.fn().mockResolvedValue({ processed: 0 }),
         checkMaintenanceNotifications: vi.fn().mockResolvedValue(undefined),
@@ -134,6 +134,7 @@ describe('job queue procurement outbox worker', () => {
         mocks.boss.schedule.mockRejectedValueOnce(new Error('schedule unavailable'));
         await initJobQueue();
 
+        expect(mocks.boss.schedule).toHaveBeenCalledOnce();
         expect(mocks.runSendGridDeliverabilityMonitor).not.toHaveBeenCalled();
         expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(1, false);
         expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(2, false);

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockChecklistsAPI, mockToast } = vi.hoisted(() => ({
   mockChecklistsAPI: {
@@ -111,6 +111,10 @@ function renderChecklists() {
 }
 
 describe('Checklists accessible template workflows', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockChecklistsAPI.list.mockResolvedValue([template]);
@@ -132,7 +136,10 @@ describe('Checklists accessible template workflows', () => {
 
   it('replaces the native clone prompt with a labelled, keyboard-dismissible dialog', async () => {
     const user = userEvent.setup();
-    const promptSpy = vi.spyOn(window, 'prompt');
+    // Happy DOM omits prompt; keep a callable browser API guard for this test.
+    const promptSpy = vi.fn<typeof window.prompt>();
+    vi.stubGlobal('prompt', promptSpy);
+    expect(window.prompt).toBe(promptSpy);
     renderChecklists();
 
     await user.click(await screen.findByRole('button', { name: 'Clone Daily inspection' }));

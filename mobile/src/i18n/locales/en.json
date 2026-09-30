@@ -314,6 +314,7 @@
       "quantityPlaceholder": "Quantity"
     },
     "sync": {
+      "filterEmpty": "No sync records match this filter.",
       "title": "Sync Center",
       "filters": {
         "ALL": "All",

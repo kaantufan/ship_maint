@@ -120,7 +120,8 @@ describe('Facilities create deep-link and RBAC contract', () => {
 
         renderPage(makeUser('ADMIN'));
 
-        expect(await screen.findByRole('heading', { level: 2, name: 'Audit Agriculture' })).toBeVisible();
+        const heading = await screen.findByRole('heading', { level: 2, name: 'Audit Agriculture' });
+        await waitFor(() => expect(heading).toBeVisible());
         expect(screen.queryByRole('heading', { level: 3, name: 'Audit Agriculture' })).not.toBeInTheDocument();
     });
 });

@@ -209,8 +209,8 @@ describe('socket revocation pub/sub', () => {
         const publisher = eventedRedisClient(new Error('initial publisher outage'));
         const subscriber = eventedRedisClient(new Error('initial subscriber outage'));
         mockRedisConstructor
-            .mockImplementationOnce(() => publisher)
-            .mockImplementationOnce(() => subscriber);
+            .mockImplementationOnce(function () { return publisher; })
+            .mockImplementationOnce(function () { return subscriber; });
 
         await initCacheInvalidator();
 
@@ -256,8 +256,8 @@ describe('socket revocation pub/sub', () => {
             };
         }));
         mockRedisConstructor
-            .mockImplementationOnce(() => publisher)
-            .mockImplementationOnce(() => subscriber);
+            .mockImplementationOnce(function () { return publisher; })
+            .mockImplementationOnce(function () { return subscriber; });
 
         const initialization = initCacheInvalidator();
         await Promise.resolve();
@@ -273,8 +273,8 @@ describe('socket revocation pub/sub', () => {
         const publisher = eventedRedisClient(new Error('publisher unavailable'));
         const subscriber = eventedRedisClient(new Error('subscriber unavailable'));
         mockRedisConstructor
-            .mockImplementationOnce(() => publisher)
-            .mockImplementationOnce(() => subscriber);
+            .mockImplementationOnce(function () { return publisher; })
+            .mockImplementationOnce(function () { return subscriber; });
         await initCacheInvalidator();
 
         await closeCacheInvalidator();

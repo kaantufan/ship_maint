@@ -1,4 +1,4 @@
-import { Department, UserRole } from '@prisma/client';
+import { Department, Prisma, UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
@@ -154,6 +154,15 @@ function serviceFixture() {
         recordId: string,
         input: { status: 'APPROVED' | 'REJECTED' },
     ) => ({ id: recordId, status: input.status, approvedAt: DATABASE_NOW }));
+    const queryRawMock = vi.fn().mockImplementation(async (query: unknown) => {
+        const sql = queryText(query);
+        if (sql.includes('FROM "facilities"')) {
+            return [{ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: false }];
+        }
+        if (sql.includes('FROM "facility_assignments"')) return [{ id: 'assignment-id' }];
+        if (sql.includes('FROM "mobile_sync_operations"')) return [{ id: 'operation-row-id' }];
+        return [{ id: 'device-id' }];
+    });
     const db = {
         part: { findFirst: vi.fn() },
         workOrder: {
@@ -193,15 +202,7 @@ function serviceFixture() {
             findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ id: 'audit-id' }),
         },
-        $queryRaw: vi.fn().mockImplementation(async (query: unknown) => {
-            const sql = queryText(query);
-            if (sql.includes('FROM "facilities"')) {
-                return [{ id: FACILITY_ID, sector: 'MARITIME', slaEnabled: false }];
-            }
-            if (sql.includes('FROM "facility_assignments"')) return [{ id: 'assignment-id' }];
-            if (sql.includes('FROM "mobile_sync_operations"')) return [{ id: 'operation-row-id' }];
-            return [{ id: 'device-id' }];
-        }),
+        $queryRaw: queryRawMock,
         $transaction: vi.fn(),
     } as unknown as TenantPrismaClient;
     const transactionDb = { ...db, $transaction: undefined } as unknown as TenantPrismaClient;
@@ -215,6 +216,7 @@ function serviceFixture() {
     return {
         db,
         mocks: {
+            queryRawMock,
             mobileSyncOperationFindFirst,
             mobileSyncOperationUpdateMany,
             mobileSyncRecoveryReceiptFindFirst,
@@ -1749,5 +1751,130 @@ describe('mobile field request boundary', () => {
             }),
         ));
         await expect(service.assertRealtimeEnabled(admin)).rejects.toMatchObject({ code: 'MOBILE_REALTIME_DISABLED' });
+    });
+});
+
+
+describe.each(['recovery', 'review'] as const)('%s serialization error boundary', (workflow) => {
+    function rawFailure(sqlState?: string) {
+        return new Prisma.PrismaClientKnownRequestError('Raw query failed', {
+            code: 'P2010',
+            clientVersion: Prisma.prismaVersion.client,
+            meta: sqlState === undefined ? { message: 'serialization failure 40001' } : { code: sqlState },
+        });
+    }
+
+    function invoke(service: ReturnType<typeof createMobileFieldOperationsService>) {
+        if (workflow === 'recovery') {
+            return service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+                protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+                operationId: MAINTENANCE_RECORD_ID, action: 'RETRY', expectedState: 'RETRYABLE',
+                expectedBaseVersion: '3', idempotencyKey: 'serialization-boundary-recovery',
+            });
+        }
+        return service.commandWorkOrder(mobileAuth(UserRole.MANAGER), REQUEST_ID, {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
+            command: 'APPROVE', expectedVersion: 7, idempotencyKey: 'serialization-boundary-review',
+        });
+    }
+
+    function assertNoDomainEffects(db: TenantPrismaClient, mocks: ReturnType<typeof serviceFixture>['mocks']) {
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncOperationFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncOperationUpdateMany).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileSyncRecoveryReceiptCreate).not.toHaveBeenCalled();
+        expect(mocks.mobileWorkOrderReviewReceiptFindFirst).not.toHaveBeenCalled();
+        expect(mocks.mobileWorkOrderReviewReceiptCreate).not.toHaveBeenCalled();
+        expect(mocks.reviewMaintenanceRecordMock).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    }
+
+    it('restarts the complete transaction on raw SQL 40001 and denies a newly read-only authority before any domain access', async () => {
+        const { db, service, mocks } = serviceFixture();
+        const order: string[] = [];
+        const role = workflow === 'recovery' ? UserRole.TECHNICIAN : UserRole.MANAGER;
+        vi.mocked(assertMobileDomainMutationAllowed)
+            .mockImplementationOnce(async () => {
+                order.push('authority');
+                return fullAuthority(DATABASE_NOW, livePrincipal(role));
+            })
+            .mockImplementationOnce(async () => {
+                order.push('authority');
+                throw new MobileApiError(403, 'MOBILE_ACCOUNT_READ_ONLY', 'Mobile account is read only');
+            });
+        mocks.resolveFacilityMock.mockImplementationOnce(async () => {
+            order.push('facility');
+            return facility;
+        });
+        const originalQuery = mocks.queryRawMock.getMockImplementation()!;
+        mocks.queryRawMock.mockImplementation(async (query: unknown) => {
+            if (queryText(query).includes('FROM "facilities"')) {
+                order.push('facility-lock');
+                throw rawFailure('40001');
+            }
+            return originalQuery(query);
+        });
+
+        await expect(invoke(service)).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(order).toEqual(['authority', 'facility', 'facility-lock', 'authority']);
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(2);
+        for (const [tx, scope] of vi.mocked(assertMobileDomainMutationAllowed).mock.calls) {
+            expect(tx).toBe(mocks.transactionDb);
+            expect(scope).toEqual({ companyId: COMPANY_ID, principalId: USER_ID });
+        }
+        expect(mocks.resolveFacilityMock).toHaveBeenCalledTimes(1);
+        assertNoDomainEffects(db, mocks);
+    });
+
+    it.each(['P2034', 'P2010'] as const)('caps %s conflicts at exactly three complete transaction attempts', async (code) => {
+        const { db, service, mocks } = serviceFixture();
+        const error = code === 'P2010' ? rawFailure('40001') : new Prisma.PrismaClientKnownRequestError(
+            'Transaction conflict', { code, clientVersion: Prisma.prismaVersion.client },
+        );
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValue(error);
+
+        await expect(invoke(service)).rejects.toMatchObject({
+            statusCode: 409,
+            code: workflow === 'recovery' ? 'MOBILE_RECOVERY_CONCURRENT_UPDATE' : 'MOBILE_WORK_REVIEW_CONCURRENT_UPDATE',
+        });
+        expect(db.$transaction).toHaveBeenCalledTimes(3);
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(3);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        assertNoDomainEffects(db, mocks);
+    });
+
+    it.each(['42601', '42P01', '23505', '23514', '42501', '40002', '40P01', undefined])(
+        'propagates unrelated raw SQLSTATE %s unchanged without retry or domain access', async (sqlState) => {
+            const { db, service, mocks } = serviceFixture();
+            const error = rawFailure(sqlState);
+            vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValue(error);
+
+            await expect(invoke(service)).rejects.toBe(error);
+            expect(db.$transaction).toHaveBeenCalledTimes(1);
+            expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(1);
+            expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+            assertNoDomainEffects(db, mocks);
+        },
+    );
+
+    it.each([
+        { code: 'P2003', meta: { code: '40001' } },
+        { code: 'P2010', meta: { code: 40001 } },
+        { code: 'P2010', meta: null },
+        { code: '40001' },
+        new Error('P2034 serialization failure 40001'),
+    ])('does not infer a retry from arbitrary error shape or message %j', async (error) => {
+        const { db, service, mocks } = serviceFixture();
+        vi.mocked(assertMobileDomainMutationAllowed).mockRejectedValue(error);
+
+        await expect(invoke(service)).rejects.toBe(error);
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(assertMobileDomainMutationAllowed).toHaveBeenCalledTimes(1);
+        expect(mocks.resolveFacilityMock).not.toHaveBeenCalled();
+        assertNoDomainEffects(db, mocks);
     });
 });

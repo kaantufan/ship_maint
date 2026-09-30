@@ -7,6 +7,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const MAX_JSON = 1024 * 1024;
+const DEVICE_TYPES = Object.freeze({
+  phone: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro',
+  tablet: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB',
+});
 const fail = () => { throw new Error('IOS_AUTOFILL_SETUP_REJECTED'); };
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
   && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
@@ -16,18 +20,25 @@ function parse(bytes) {
   try { return JSON.parse(bytes.toString('utf8')); } catch { return fail(); }
 }
 
-export function verifyAutoFillIdentity(runRoot, nonce, identity, inventory) {
-  if (!/^[0-9a-f]{32,64}$/.test(nonce ?? '')
-      || runRoot !== `/private/tmp/neryth-mobile-e2e.${nonce}`
+function validateIdentity(identity, nonce, allowRedactedUdid = false) {
+  if (typeof nonce !== 'string' || !/^[0-9a-f]{32,64}$/.test(nonce)
       || !exact(identity, ['schemaVersion', 'runNonce', 'deviceProfile', 'udid', 'name', 'runtime', 'deviceType'])
       || identity.schemaVersion !== 2 || identity.runNonce !== nonce
-      || !/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/.test(identity.udid)
-      || identity.deviceProfile !== 'phone'
-      || identity.name !== `Neryth-Mobile-E2E-phone-${nonce.slice(0, 12)}`
-      || identity.deviceType !== 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
+      || typeof identity.udid !== 'string'
+      || (!/^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/.test(identity.udid)
+        && !(allowRedactedUdid && /^\[REDACTED_ID:[0-9a-f]{12}\]$/.test(identity.udid)))
+      || typeof identity.deviceProfile !== 'string'
+      || !Object.hasOwn(DEVICE_TYPES, identity.deviceProfile)
+      || identity.name !== `Neryth-Mobile-E2E-${identity.deviceProfile}-${nonce.slice(0, 12)}`
+      || identity.deviceType !== DEVICE_TYPES[identity.deviceProfile]
       || identity.runtime !== 'com.apple.CoreSimulator.SimRuntime.iOS-26-5') fail();
-  // The relative knob location is evidenced only on this phone/runtime in
-  // Turkish LTR Settings. Other layouts remain separate setup coverage.
+}
+
+export function verifyAutoFillIdentity(runRoot, nonce, identity, inventory) {
+  if (runRoot !== `/private/tmp/neryth-mobile-e2e.${nonce}`) fail();
+  validateIdentity(identity, nonce);
+  // Turkish LTR Settings and the relative switch target were inspected on
+  // these exact phone/tablet profiles at iOS 26.5. Other layouts require proof.
   if (inventory !== undefined) {
     if (!inventory?.devices || typeof inventory.devices !== 'object' || Array.isArray(inventory.devices)) fail();
     const matches = [];
@@ -71,14 +82,14 @@ export function readAutoFillState(bytes) {
 
 const simulatorFields = ['udid', 'name', 'runtime', 'deviceType', 'deviceProfile'];
 export function validateAutoFillEvidence(result, identity, hierarchies) {
+  // Retained identifiers may use the existing redactor's exact marker; live
+  // simulator ownership above always requires the concrete UUID instead.
+  validateIdentity(identity, identity?.runNonce, true);
   if (!exact(result, ['schemaVersion', 'status', 'simulator', 'resourceId', 'action',
     'before', 'after', 'afterReopen', 'coverage', 'integration'])
       || result.schemaVersion !== 1 || result.status !== 'VERIFIED'
       || !exact(result.simulator, simulatorFields)
       || simulatorFields.some((key) => result.simulator[key] !== identity[key])
-      || result.simulator.deviceProfile !== 'phone'
-      || result.simulator.runtime !== 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
-      || result.simulator.deviceType !== 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
       || result.resourceId !== 'AutoFillToggle' || result.coverage !== 'AutoFillOFF'
       || result.integration !== 'PasswordManagerON_UNVERIFIED') fail();
   for (const key of ['before', 'after', 'afterReopen']) {

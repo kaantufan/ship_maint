@@ -928,6 +928,13 @@ describe('tenant access invitation lifecycle', () => {
       },
     });
 
+    db.notificationOutbox.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+      if (typeof data.actionUrl !== 'string' || !data.actionUrl.startsWith('/') || data.actionUrl.startsWith('//')) {
+        throw new Error('notification_outbox_action_url_check');
+      }
+      return { id: 'outbox-1', ...data };
+    });
+
     await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(true);
     expect(markEvaluationEmailVerifiedMock).toHaveBeenCalledWith(db, {
       companyId: 'company-1',
@@ -948,7 +955,7 @@ describe('tenant access invitation lifecycle', () => {
         recipientId: null,
         recipientEmailSnapshot: 'support.neryth@gmail.com',
         channel: 'EMAIL',
-        actionUrl: 'https://admin.neryth.com/admin/registrations',
+        actionUrl: '/admin/registrations',
         payload: {
           companyName: 'Acme Operations',
           workspaceCode: 'acme',

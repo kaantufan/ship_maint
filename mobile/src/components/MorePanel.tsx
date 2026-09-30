@@ -89,6 +89,16 @@ export function MorePanel() {
         attentions={attentions}
         recoveredReceipts={recoveryReceipts.query.data ?? []}
         historyUnavailable={recoveryReceipts.query.isError}
+        historyStatus={recoveryReceipts.query.isError ? 'unavailable'
+          : recoveryReceipts.query.isPending ? (recoveryReceipts.query.isEnabled ? 'loading' : 'unknown')
+            : recoveryReceipts.query.isSuccess ? 'ready' : 'unknown'}
+        inbox={{
+          state: inbox.query.isEnabled ? inbox.query.data?.state : undefined,
+          pending: inbox.query.isEnabled && inbox.query.isPending,
+          error: inbox.query.error,
+          online: snapshot.online,
+          onRetry: () => { void inbox.query.refetch().catch(() => undefined); },
+        }}
         {...(syncState ? { state: syncState } : {})}
         onRecovered={(receipt) => {
           if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
