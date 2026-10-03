@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { Prisma, type MobileSyncOperation } from '@prisma/client';
 import { canonicalMobileJson, type CanonicalJsonValue, type MobileOperationEnvelope } from '@neryth/shared/mobile';
-import { MobileApiError } from './mobileAuthService';
+import { MobileApiError } from './mobileApiError';
 
 export type MobileSyncTrustedScope = Readonly<{
     companyId: string;
