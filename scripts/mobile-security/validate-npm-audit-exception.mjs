@@ -12,7 +12,7 @@ const packagePath = resolve(repositoryRoot, 'mobile/package.json');
 const lockPath = resolve(repositoryRoot, 'mobile/package-lock.json');
 const integrity = 'sha512-9BJAtVCBth+76NwqnEfWr3PiRnYhbquk6K/USuQ1GQajz5NgLzO7tNsnoNjHfO7LuftgkBf+CCH6j28hjMbIYQ==';
 const chain = [
-  ['node_modules/expo', '57.0.25'],
+  ['node_modules/expo', '57.0.26'],
   ['node_modules/@expo/metro', '56.0.2'],
   ['node_modules/@expo/metro/node_modules/metro', '0.84.5'],
   ['node_modules/metro', '0.84.4'],

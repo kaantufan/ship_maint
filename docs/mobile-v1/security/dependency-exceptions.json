@@ -12,11 +12,11 @@
       "GHSA-w3rx-r6r6-pgpr",
       "GHSA-5p2g-fcmc-qvqq"
     ],
-    "mobileLockSha256": "b04027b9ab2360671cf8a5b5b66e1b56037e0a1224a9ce44430c00f2f4085222",
+    "mobileLockSha256": "f1e675dcf490139dc9b16c05b1b8b4a9ed163d9f22ca478eb9219803e827bb74",
     "resolvedChain": [
       {
         "path": "node_modules/expo",
-        "version": "57.0.25"
+        "version": "57.0.26"
       },
       {
         "path": "node_modules/@expo/metro",

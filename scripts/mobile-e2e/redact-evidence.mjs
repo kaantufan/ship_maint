@@ -15,7 +15,7 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const IMAGE_PATTERN = /^sha256:([0-9a-f]{64})$/i;
 const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
   schemaVersion: 1,
-  expoVersion: '57.0.25',
+  expoVersion: '57.0.26',
   unmodifiedBytes: 8192,
   unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
   patchedBytes: 8265,

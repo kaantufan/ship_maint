@@ -941,4 +941,182 @@ describe('admin auth security mutation audit', () => {
         expect(mocks.transaction).not.toHaveBeenCalled();
         expect(mocks.audit).not.toHaveBeenCalled();
     });
+
+    it('revokes only the active device owned by the stepped-up administrator and commits its redacted audit before clearing trust', async () => {
+        const deviceId = 'private-selected-browser';
+        const req = request({
+            method: 'DELETE', params: { deviceId }, path: `/admin/trusted-devices/${deviceId}`,
+            originalUrl: `/api/v1/auth/admin/trusted-devices/${deviceId}`,
+        });
+        mocks.tx.adminTrustedDevice.updateMany.mockResolvedValueOnce({ count: 1 });
+        let committed = false;
+        mocks.transaction.mockImplementationOnce(async (callback: (client: typeof mocks.tx) => unknown) => {
+            const result = await callback(mocks.tx);
+            committed = true;
+            return result;
+        });
+        const res = response();
+        const next = vi.fn();
+        await stack('delete', '/admin/trusted-devices/:deviceId').at(-2)!(req, res, next);
+        expect(next).toHaveBeenCalledOnce();
+        await handler('delete', '/admin/trusted-devices/:deviceId')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({ success: true, data: { revoked: true } });
+        expect(committed).toBe(true);
+        expect(mocks.tx.adminTrustedDevice.updateMany).toHaveBeenCalledWith({
+            where: { id: deviceId, adminUserId: 'admin-1', revokedAt: null },
+            data: { revokedAt: expect.any(Date), revokeReason: 'user_revocation' },
+        });
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_TRUSTED_DEVICE_REVOKE',
+            request: expect.objectContaining({ path: '/admin/trusted-devices/:deviceId', params: {}, query: {} }),
+            before: { active: true }, after: { active: false }, result: { outcome: 'success' },
+        }), mocks.tx);
+        expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(deviceId);
+        expect(res.clearCookie).toHaveBeenCalledOnce();
+        expect(res.clearCookie).toHaveBeenCalledWith('admin_trusted_device', expect.objectContaining({
+            httpOnly: true, sameSite: 'strict', path: '/api',
+        }));
+        expect(mocks.audit.mock.invocationCallOrder[0]).toBeLessThan(res.clearCookie.mock.invocationCallOrder[0]);
+    });
+
+    it.each(['missing-device', 'foreign-owner', 'already-revoked']) (
+        'withholds trusted-device revocation success for %s', async (scenario) => {
+            const deviceId = 'private-target-browser';
+            const devices = scenario === 'missing-device' ? [] : [{
+                id: deviceId, adminUserId: scenario === 'foreign-owner' ? 'other-admin' : 'admin-1',
+                revokedAt: scenario === 'already-revoked' ? new Date('2026-08-23T00:00:00.000Z') : null,
+            }];
+            mocks.tx.adminTrustedDevice.updateMany.mockImplementationOnce(async ({ where }) => ({
+                count: devices.filter(device => device.id === where.id
+                    && device.adminUserId === where.adminUserId && device.revokedAt === where.revokedAt).length,
+            }));
+            const res = response();
+            await handler('delete', '/admin/trusted-devices/:deviceId')(
+                request({ method: 'DELETE', params: { deviceId } }), res,
+            );
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error.code).toBe('ADMIN_TRUSTED_DEVICE_NOT_FOUND');
+            expect(res.body).not.toHaveProperty('data');
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
+            expect(mocks.audit).not.toHaveBeenCalledWith(expect.objectContaining({ result: { outcome: 'success' } }), expect.anything());
+        },
+    );
+
+    it('does not commit or clear browser trust when transactional revocation auditing fails', async () => {
+        mocks.tx.adminTrustedDevice.updateMany.mockResolvedValueOnce({ count: 1 });
+        mocks.audit.mockRejectedValueOnce(new Error('audit unavailable'));
+        let committed = false;
+        mocks.transaction.mockImplementationOnce(async (callback: (client: typeof mocks.tx) => unknown) => {
+            const result = await callback(mocks.tx);
+            committed = true;
+            return result;
+        });
+        const res = response();
+        await handler('delete', '/admin/trusted-devices/:deviceId')(
+            request({ method: 'DELETE', params: { deviceId: 'private-target-browser' } }), res,
+        );
+        expect(mocks.tx.adminTrustedDevice.updateMany).toHaveBeenCalledOnce();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'ADMIN_TRUSTED_DEVICE_REVOKE' }), mocks.tx);
+        expect(committed).toBe(false);
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        expect(res.body).not.toHaveProperty('data');
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it('returns a safe error and preserves browser trust when revocation persistence is unavailable', async () => {
+        mocks.tx.adminTrustedDevice.updateMany.mockRejectedValueOnce(new Error('private database diagnostic'));
+        const res = response();
+        await handler('delete', '/admin/trusted-devices/:deviceId')(
+            request({ method: 'DELETE', params: { deviceId: 'private-target-browser' } }), res,
+        );
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('ADMIN_TRUSTED_DEVICE_REVOKE_FAILED');
+        expect(JSON.stringify(res.body)).not.toContain('private database diagnostic');
+        expect(res.body).not.toHaveProperty('data');
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it('rejects unauthenticated trusted-device mutation before entering its transaction', async () => {
+        const res = response();
+        await handler('delete', '/admin/trusted-devices/:deviceId')(
+            request({ method: 'DELETE', adminUser: undefined, params: { deviceId: 'private-target-browser' } }), res,
+        );
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_AUTH_REQUIRED');
+        expect(mocks.transaction).not.toHaveBeenCalled();
+        expect(mocks.tx.adminTrustedDevice.updateMany).not.toHaveBeenCalled();
+        expect(res.clearCookie).not.toHaveBeenCalled();
+    });
+
+    it.each(['recovery-session', 'stale-step-up', 'missing-session']) (
+        'audits and redacts trusted-device %s denial before a mutation', async (scenario) => {
+            const deviceId = 'private-denied-browser';
+            const res = response();
+            const next = vi.fn();
+            await stack('delete', '/admin/trusted-devices/:deviceId').at(-2)!(request({
+                method: 'DELETE', params: { deviceId }, path: `/admin/trusted-devices/${deviceId}`,
+                originalUrl: `/api/v1/auth/admin/trusted-devices/${deviceId}`,
+                ...(scenario === 'recovery-session' ? { adminAuthLevel: AdminAuthLevel.RECOVERY }
+                    : scenario === 'missing-session' ? { adminSessionId: undefined }
+                        : { adminStepUpAt: new Date(Date.now() - 11 * 60_000) }),
+            }), res, next);
+            const code = scenario === 'recovery-session' ? 'ADMIN_RECOVERY_RESTRICTED'
+                : scenario === 'missing-session' ? 'ADMIN_SESSION_REQUIRED' : 'ADMIN_STEP_UP_REQUIRED';
+            expect(res.statusCode).toBe(scenario === 'missing-session' ? 401 : 403);
+            expect(res.body.error.code).toBe(code);
+            expect(next).not.toHaveBeenCalled();
+            expect(mocks.transaction).not.toHaveBeenCalled();
+            expect(mocks.tx.adminTrustedDevice.updateMany).not.toHaveBeenCalled();
+            expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+                action: 'ADMIN_TRUSTED_DEVICE_REVOKE',
+                request: expect.objectContaining({ path: '/admin/trusted-devices/:deviceId', params: {} }),
+                result: { outcome: 'denied', code },
+            }));
+            expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(deviceId);
+        },
+    );
+
+    it.each(['missing-auth', 'inactive-admin', 'stale-existing-authenticator', 'storage-failure']) (
+        'withholds authenticator setup material for %s', async (scenario) => {
+            if (scenario === 'inactive-admin') mocks.tx.adminUser.findUnique.mockResolvedValueOnce(null);
+            if (scenario === 'stale-existing-authenticator') mocks.tx.adminUser.findUnique.mockResolvedValueOnce({
+                id: 'admin-1', email: 'admin@example.invalid', isActive: true, totpEnabled: true,
+            });
+            if (scenario === 'storage-failure') mocks.tx.adminUser.findUnique.mockRejectedValueOnce(new Error('private database diagnostic'));
+            const res = response();
+            await handler('post', '/admin/totp/setup')(request({
+                ...(scenario === 'missing-auth' ? { adminSessionId: undefined }
+                    : scenario === 'stale-existing-authenticator' ? { adminStepUpAt: new Date(Date.now() - 11 * 60_000) } : {}),
+            }), res);
+            const code = scenario === 'missing-auth' ? 'ADMIN_AUTH_REQUIRED'
+                : scenario === 'inactive-admin' ? 'ADMIN_INACTIVE'
+                    : scenario === 'stale-existing-authenticator' ? 'ADMIN_STEP_UP_REQUIRED' : 'ADMIN_TOTP_SETUP_FAILED';
+            expect(res.statusCode).toBe(scenario === 'stale-existing-authenticator' ? 403 : scenario === 'storage-failure' ? 500 : 401);
+            expect(res.body.error.code).toBe(code);
+            expect(res.body).not.toHaveProperty('data');
+            expect(mocks.createTotpEnrollment).not.toHaveBeenCalled();
+            expect(mocks.tx.adminUser.update).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(['invalid-challenge', 'stale-admin', 'invalid-code']) (
+        'rejects authenticator login %s without granting a session or trust token', async (scenario) => {
+            if (scenario === 'stale-admin') mocks.tx.adminUser.findFirst.mockResolvedValueOnce(null);
+            if (scenario === 'invalid-code') mocks.verifyTotp.mockReturnValueOnce({ valid: false });
+            const res = response();
+            await handler('post', '/admin/login/totp')(request({ body: {
+                challengeToken: scenario === 'invalid-challenge' ? 'invalid-mfa-token'.repeat(3) : issueAdminMfaChallenge({ id: 'admin-1', securityVersion: 1 }),
+                totpCode: '123456', rememberDevice: true,
+            } }), res);
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe(scenario === 'invalid-code' ? 'ADMIN_TOTP_INVALID' : 'ADMIN_MFA_CHALLENGE_INVALID');
+            expect(mocks.createAdminSession).not.toHaveBeenCalled();
+            expect(mocks.tx.adminTrustedDevice.create).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
+        },
+    );
 });
