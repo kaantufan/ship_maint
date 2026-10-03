@@ -113,6 +113,33 @@ describe('self-service verification command worker', () => {
         }));
     });
 
+    it.each(['workspace-mismatch', 'company-lock-lost', 'owner-lock-lost', 'owner-ineligible']) (
+        'consumes a stale %s command without delivering or retrying', async (scenario) => {
+            const client = tx({
+                companyId: 'company-1', ownerUserId: 'user-1', expiresAt: new Date(NOW.getTime() + 60_000),
+                company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: false },
+            });
+            client.user.findFirst.mockResolvedValue(null);
+            if (scenario === 'company-lock-lost') client.$queryRaw.mockResolvedValueOnce([]);
+            if (scenario === 'owner-lock-lost') {
+                client.$queryRaw.mockResolvedValueOnce([{ id: 'company-1' }]).mockResolvedValueOnce([]);
+            }
+            mocks.prisma.$transaction.mockImplementation(async (callback: (value: typeof client) => unknown) => callback(client));
+            const result = await drainSelfServiceVerificationCommands(NOW, {
+                workspaceDigest: () => scenario === 'workspace-mismatch' ? 'c'.repeat(64) : WORKSPACE_HASH,
+            });
+            expect(result).toEqual({ claimed: 1, completed: 1, retried: 0, failed: 0 });
+            expect(mocks.queueInvitationIntent).not.toHaveBeenCalled();
+            expect(client.selfServiceVerificationCommand.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ id: 'command-1', status: 'PROCESSING', lockToken: expect.any(String) }),
+                data: expect.objectContaining({ status: 'COMPLETED', completedAt: NOW, lockToken: null }),
+            }));
+            expect(client.$queryRaw).toHaveBeenCalledTimes(
+                scenario === 'workspace-mismatch' ? 0 : scenario === 'company-lock-lost' ? 1 : 2,
+            );
+        },
+    );
+
     it.each([
         ['cooldown', new HttpError(409, 'INVITATION_RESEND_COOLDOWN', 'cooldown')],
         ['complaint', new HttpError(409, 'INVITATION_COMPLAINT_RECONSENT_REQUIRED', 'complaint')],

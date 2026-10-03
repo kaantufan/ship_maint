@@ -1,13 +1,57 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
     registrationEmailRateLimitKey,
     registrationIpRateLimitKey,
     registrationRateLimitHandler,
+    registrationEmailLimiter,
 } from './registrationRateLimit';
 
 describe('registration rate limit', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('limits canonical email retries while invalid addresses do not consume a shared bucket', async () => {
+        vi.stubEnv('SELF_REGISTRATION_HMAC_SECRET', 'h'.repeat(32));
+        const app = express();
+        app.use(express.json());
+        app.post('/register', registrationEmailLimiter, (_req, res) => res.status(200).json({ accepted: true }));
+        const server = app.listen(0, '127.0.0.1');
+        await new Promise<void>((resolve, reject) => {
+            server.once('listening', resolve);
+            server.once('error', reject);
+        });
+        const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/register`;
+        const send = (email: string) => fetch(url, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email }), signal: AbortSignal.timeout(5000),
+        });
+        try {
+            for (let attempt = 0; attempt < 7; attempt++) {
+                const invalid = await send('not-an-email');
+                expect(invalid.status).toBe(200);
+                await invalid.json();
+            }
+            const email = `${randomUUID()}@example.com`;
+            for (let attempt = 0; attempt < 5; attempt++) {
+                const allowed = await send(attempt % 2 ? email.toUpperCase() : email);
+                expect(allowed.status).toBe(200);
+                await allowed.json();
+            }
+            const limited = await send(email);
+            expect(limited.status).toBe(429);
+            expect(await limited.json()).toMatchObject({ error: { code: 'REGISTRATION_RATE_LIMITED' } });
+            const independent = await send(`${randomUUID()}@example.com`);
+            expect(independent.status).toBe(200);
+            await independent.json();
+        } finally {
+            server.closeAllConnections();
+            await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+        }
+    });
     it('uses the same dedicated limiter on legacy and canonical aliases', () => {
         const source = readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
         expect(source).toContain("app.use('/api/register', registrationIpLimiter, registrationEmailLimiter);");

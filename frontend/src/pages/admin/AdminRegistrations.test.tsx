@@ -26,11 +26,11 @@ vi.mock('react-i18next', () => ({
 
 import AdminRegistrations from './AdminRegistrations';
 
-function renderPage() {
+function renderPage(initialEntry = '/admin/registrations') {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={['/admin/registrations']}>
+            <MemoryRouter initialEntries={[initialEntry]}>
                 <AdminRegistrations />
             </MemoryRouter>
         </QueryClientProvider>,
@@ -131,5 +131,85 @@ describe('AdminRegistrations', () => {
         fireEvent.change(within(daysDialog).getByLabelText('admin.registrations.remainingDays'), { target: { value: '14' } });
         fireEvent.click(within(daysDialog).getByRole('button', { name: 'admin.registrations.saveRemainingDays' }));
         await waitFor(() => expect(mocks.setRemainingDays).toHaveBeenCalledWith('enrollment-2', { daysRemaining: 14 }));
+    });
+
+    it.each([
+        [{ response: { data: { error: 'Approval is unavailable' } } }, 'Approval is unavailable'],
+        [{ response: { data: { error: { code: 'REVIEW_CONFLICT', message: 'Another reviewer decided this request' } } } }, 'Another reviewer decided this request'],
+        [{ response: { data: { error: { message: 42 } } } }, 'common.operationFailed'],
+        [new Error('offline'), 'common.operationFailed'],
+    ])('keeps a failed approval open with a bounded API error message', async (error, message) => {
+        mocks.approve.mockRejectedValueOnce(error);
+        renderPage();
+        await screen.findAllByText('Ada Operator');
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.approve' })[0]);
+        const dialog = screen.getByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.registrations.approve' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(String(message));
+        expect(mocks.approve).toHaveBeenCalledWith('enrollment-1', { trialDays: 30 });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.approve' })[0]);
+        expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('does not treat an unsuccessful approval response as an accepted decision', async () => {
+        mocks.approve.mockResolvedValueOnce({ success: false });
+        renderPage();
+        await screen.findAllByText('Ada Operator');
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.approve' })[0]);
+        const dialog = screen.getByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.registrations.approve' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('common.operationFailed');
+        expect(mocks.list).toHaveBeenCalledTimes(1);
+        expect(dialog).toBeInTheDocument();
+    });
+
+    it.each(['   ', ' ab ', 'x'.repeat(501)])('rejects an invalid trimmed reason before making an API request', async (reason) => {
+        renderPage();
+        await screen.findAllByText('Ada Operator');
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.reject' })[0]);
+        const dialog = screen.getByRole('dialog');
+        const input = within(dialog).getByLabelText('admin.registrations.rejectionReason');
+        fireEvent.change(input, { target: { value: reason } });
+        fireEvent.submit(input.closest('form')!);
+
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('admin.registrations.rejectionReasonHelp');
+        expect(mocks.reject).not.toHaveBeenCalled();
+    });
+
+    it.each(['', '0', '366', '1.5'])('rejects invalid remaining-day values before making an API request', async (days) => {
+        renderPage();
+        await screen.findAllByText('Ada Operator');
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.adjustDays' })[0]);
+        const dialog = screen.getByRole('dialog');
+        const input = within(dialog).getByLabelText('admin.registrations.remainingDays');
+        fireEvent.change(input, { target: { value: days } });
+        fireEvent.submit(input.closest('form')!);
+
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('admin.registrations.remainingDaysHelp');
+        expect(mocks.setRemainingDays).not.toHaveBeenCalled();
+    });
+
+    it('ignores malformed URL filters and clears a selected unverified filter', async () => {
+        renderPage('/admin/registrations?page=-2&status=UNKNOWN&subscriptionStatus=INVALID&emailVerified=false');
+        await screen.findAllByText('Ada Operator');
+        expect(mocks.list).toHaveBeenCalledWith({ page: 1, pageSize: 25, emailVerified: false });
+
+        fireEvent.change(screen.getByRole('combobox', { name: 'admin.registrations.verificationStatus' }), { target: { value: '' } });
+        await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, pageSize: 25 }));
+        expect(screen.queryByRole('button', { name: 'common.clearFilters' })).not.toBeInTheDocument();
+    });
+
+    it('clears all active filters and resets pagination when requested', async () => {
+        renderPage('/admin/registrations?page=3&search=ada&status=APPROVED&subscriptionStatus=TRIALING&emailVerified=true');
+        await screen.findAllByText('Ada Operator');
+        fireEvent.click(screen.getByRole('button', { name: 'common.clearFilters' }));
+
+        await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, pageSize: 25 }));
+        expect(screen.getByRole('textbox', { name: 'common.search' })).toHaveValue('');
+        expect(screen.queryByRole('button', { name: 'common.clearFilters' })).not.toBeInTheDocument();
     });
 });

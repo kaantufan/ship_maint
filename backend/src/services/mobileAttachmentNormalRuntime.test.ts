@@ -53,13 +53,16 @@ describe('normal mobile attachment commissioning', () => {
         expect(() => createMobileAttachmentRuntime({ ...env, UPLOAD_DIR: path.join(alias, 'child') }))
             .toThrow('must not resolve through a symlink');
     });
-    it.skipIf(typeof process.getuid !== 'function')('rejects a shared upload root owned by another UID', () => {
+    it('rejects a shared upload root owned by another UID', () => {
+        const getuid = process.getuid;
+        if (typeof getuid !== 'function') throw new Error('Normal LOCAL runtime ownership requires Linux or macOS UID support');
+        const currentUid = getuid();
         const env = environment();
         const original = fs.lstatSync;
         vi.spyOn(fs, 'lstatSync').mockImplementation(((candidate: fs.PathLike) => {
             const stat = original(candidate);
             return String(candidate) === env.UPLOAD_DIR
-                ? Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { uid: process.getuid!() + 1 })
+                ? Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { uid: currentUid + 1 })
                 : stat;
         }) as typeof fs.lstatSync);
         expect(() => createMobileAttachmentRuntime(env)).toThrow('must be owned');

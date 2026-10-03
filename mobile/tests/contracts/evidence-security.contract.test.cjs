@@ -9,7 +9,7 @@ const pkg = require(path.join(root, 'package.json'));
 const app = require(path.join(root, 'app.json')).expo;
 
 test('pins Expo 57 camera and image re-encoding without gallery dependencies', () => {
-  assert.equal(pkg.dependencies['expo-camera'], '~57.0.5');
+  assert.equal(pkg.dependencies['expo-camera'], '~57.0.6');
   assert.equal(pkg.dependencies['expo-image-manipulator'], '~57.0.20');
   assert.equal(pkg.dependencies['expo-media-library'], undefined);
   assert.equal(pkg.dependencies['expo-image-picker'], undefined);

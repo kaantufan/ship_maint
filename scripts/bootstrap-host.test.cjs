@@ -6,9 +6,88 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts/bootstrap-host.sh');
+
+function checkProxyContract(caddySource) {
+  const checker = path.join(root, 'scripts/check-ops-security.cjs');
+  const messages = [];
+  const stopped = new Error('checker exited');
+  let status = 0;
+  const context = {
+    __dirname: path.dirname(checker),
+    require(name) {
+      if (name === 'path') return path;
+      if (name === 'fs') return {
+        readFileSync(file, encoding) {
+          return file === path.join(root, 'Caddyfile') ? caddySource : fs.readFileSync(file, encoding);
+        },
+      };
+      throw new Error(`Unexpected checker dependency: ${name}`);
+    },
+    console: { log: (message) => messages.push(message), error: (message) => messages.push(message) },
+    process: { exit(code) { status = code; throw stopped; } },
+  };
+  try {
+    vm.runInNewContext(fs.readFileSync(checker, 'utf8'), context, { filename: checker, timeout: 1000 });
+  } catch (error) {
+    if (error !== stopped) throw error;
+  }
+  return { status, messages: messages.join('\n') };
+}
+
+test('normalized backend proxy contract accepts all twelve proxies including the three mobile routes', () => {
+  const result = checkProxyContract(fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8'));
+  assert.equal(result.status, 0, result.messages);
+});
+
+test('normalized backend proxy contract rejects a missing import hidden by a decoy comment', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace('            import backend_proxy_headers', '            # missing normalized contract')
+    + '\n# import backend_proxy_headers\n';
+  assert.equal((changed.match(/import backend_proxy_headers/g) || []).length, 12);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Every API, upload, and socket proxy/);
+});
+
+test('normalized backend proxy contract rejects duplicate imports even when the total remains twelve', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const imports = [...source.matchAll(/^[ \t]*import backend_proxy_headers$/gm)];
+  assert.equal(imports.length, 12);
+  const changed = source.slice(0, imports[0].index)
+    + '            # missing normalized contract'
+    + source.slice(imports[0].index + imports[0][0].length, imports[1].index)
+    + `${imports[1][0]}\n${imports[1][0]}`
+    + source.slice(imports[1].index + imports[1][0].length);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Every API, upload, and socket proxy/);
+});
+
+test('normalized backend proxy contract rejects removal of all three private mobile routes', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^([ \t]*)handle \/mobile-private\/\* \{[\s\S]*?^\1\}/gm, '');
+  assert.equal((changed.match(/import backend_proxy_headers/g) || []).length, 9);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /mobile-private|Every API, upload, and socket proxy/);
+});
+
+for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
+  test(`normalized backend proxy contract rejects a renamed mobile route on the ${scope} scope`, () => {
+    const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+    let seen = 0;
+    const changed = source.replace(/handle \/mobile-private\/\*/g, (match) => seen++ === index ? 'handle /uncommissioned-private/*' : match);
+    assert.equal(seen, 3);
+    assert.equal((changed.match(/import backend_proxy_headers/g) || []).length, 12);
+    const result = checkProxyContract(changed);
+    assert.notEqual(result.status, 0);
+    assert.match(result.messages, /mobile-private/);
+  });
+}
 
 function inventory(overrides = {}) {
   return {

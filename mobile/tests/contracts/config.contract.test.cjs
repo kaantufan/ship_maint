@@ -41,9 +41,9 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
   assert.equal(app.android.package, 'com.neryth.cmms');
   assert.equal(app.scheme, 'neryth');
   assert.equal(app.ios.deploymentTarget, '16.4');
-  assert.equal(pkg.dependencies.expo, '~57.0.25');
+  assert.equal(pkg.dependencies.expo, '~57.0.26');
   assert.equal(pkg.dependencies['expo-dev-client'], '~57.0.19');
-  assert.equal(pkg.dependencies['expo-router'], '~57.0.23');
+  assert.equal(pkg.dependencies['expo-router'], '~57.0.24');
   assert.equal(pkg.dependencies['react-native'], '0.86.3');
   assert.equal(pkg.dependencies['react-native-reanimated'], '4.5.1');
   assert.equal(pkg.dependencies['react-native-worklets'], '0.10.1');

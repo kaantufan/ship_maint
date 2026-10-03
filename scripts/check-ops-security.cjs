@@ -130,11 +130,34 @@ requireMatch(
     (landingCaddy.match(/^\s*route\s*\{/gm) || []).length === 1,
   'The fixed-host origin-gate route must be the only authored route and execute before content handlers',
 );
+const backendProxyBlocks = [...landingCaddy.matchAll(/^[ \t]*reverse_proxy[ \t]+backend:3001[ \t]*\{([\s\S]*?)^[ \t]*\}/gm)];
+const normalizedProxyImports = (source) => (source.match(/^[ \t]*import backend_proxy_headers[ \t]*$/gm) || []).length;
 requireMatch(
   landingCaddy.includes('(backend_proxy_headers)') &&
-    (landingCaddy.match(/import backend_proxy_headers/g) || []).length === 9,
+    backendProxyBlocks.length === 12 &&
+    normalizedProxyImports(landingCaddy) === 12 &&
+    backendProxyBlocks.every((block) => normalizedProxyImports(block[1]) === 1),
   'Every API, upload, and socket proxy must import the normalized client-IP contract',
 );
+for (const [scope, startMarker, endMarker] of [
+  ['app', 'app.{$APP_DOMAIN:localhost} {', '*.{$APP_DOMAIN:localhost} {'],
+  ['wildcard', '*.{$APP_DOMAIN:localhost} {', ':443 {'],
+  ['custom-domain', ':443 {', null],
+]) {
+  const start = landingCaddy.indexOf(startMarker);
+  const end = endMarker === null ? landingCaddy.length : landingCaddy.indexOf(endMarker, start + startMarker.length);
+  const handlers = start >= 0 && end > start
+    ? [...landingCaddy.slice(start, end).matchAll(/^([ \t]*)handle[ \t]+(\/(?:api|mobile-private|uploads|socket\.io)\/\*)[ \t]*\{([\s\S]*?)^\1\}/gm)]
+    : [];
+  for (const route of ['/api/*', '/mobile-private/*', '/uploads/*', '/socket.io/*']) {
+    const matches = handlers.filter((handler) => handler[2] === route);
+    requireMatch(
+      matches.length === 1 &&
+        (matches[0][3].match(/^[ \t]*reverse_proxy[ \t]+backend:3001[ \t]*\{/gm) || []).length === 1,
+      `The ${scope} scope must retain exactly one ${route} backend proxy`,
+    );
+  }
+}
 for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
   requireMatch(
     landingCaddy.includes(`header_up ${header} {client_ip}`),

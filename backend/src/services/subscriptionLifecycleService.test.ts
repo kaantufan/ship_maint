@@ -392,6 +392,51 @@ describe('manual evaluation approval lifecycle', () => {
         expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['invalid-clock', 'INVALID_EVALUATION_INPUT'],
+        ['missing-owner-id', 'INVALID_EVALUATION_INPUT'],
+        ['missing-enrollment', 'ENROLLMENT_NOT_FOUND'],
+        ['missing-subscription', 'SUBSCRIPTION_NOT_FOUND'],
+        ['already-rejected', 'INVALID_ENROLLMENT_STATE'],
+        ['unverified-owner', 'EVALUATION_OWNER_NOT_VERIFIED'],
+        ['activated-company', 'COMPANY_STATE_CHANGED'],
+    ])('withholds manual-review eligibility for %s', async (scenario, code) => {
+        const tx = pendingApprovalTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue(enrollment());
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'PENDING_EMAIL_VERIFICATION', version: 1,
+        });
+        if (scenario === 'missing-enrollment') tx.selfServiceEnrollment.findFirst.mockResolvedValue(null);
+        if (scenario === 'missing-subscription') tx.subscription.findFirst.mockResolvedValue(null);
+        if (scenario === 'already-rejected') tx.selfServiceEnrollment.findFirst.mockResolvedValue(enrollment('REJECTED'));
+        if (scenario === 'unverified-owner') tx.user.findFirst.mockResolvedValue({
+            id: OWNER_USER_ID, companyId: COMPANY_ID, status: 'PENDING', isActive: false, emailVerified: false,
+        });
+        if (scenario === 'activated-company') tx.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID, plan: 'evaluation', status: 'active', isActive: true,
+            subscriptionStartDate: null, subscriptionEndDate: null, trialEndsAt: null,
+        });
+        await expect(markEvaluationEmailVerified(tx, {
+            companyId: COMPANY_ID, ownerUserId: scenario === 'missing-owner-id' ? '' : OWNER_USER_ID,
+            now: scenario === 'invalid-clock' ? new Date(NaN) : new Date('2026-08-23T12:30:00.000Z'),
+        })).rejects.toThrow(code);
+        expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+        expect(tx.selfServiceEnrollment.updateMany).not.toHaveBeenCalled();
+        expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+    });
+
+    it.each(['subscription', 'selfServiceEnrollment', 'user', 'company'] as const)(
+        'withholds a rejection event when the %s compare-and-set loses its race', async (delegate) => {
+            const tx = pendingApprovalTx();
+            tx[delegate].updateMany.mockResolvedValue({ count: 0 });
+            await expect(rejectEvaluationRequest(tx, {
+                enrollmentId: ENROLLMENT_ID, adminId: 'platform-admin-1', reason: 'Eligibility rejected',
+                now: new Date('2026-08-24T09:00:00.000Z'),
+            })).rejects.toThrow('EVALUATION_STATE_CONFLICT');
+            expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+        },
+    );
+
     it('approves exactly 30 days from the approval clock and updates all mirrors', async () => {
         const tx = pendingApprovalTx();
         const now = new Date('2026-08-24T09:00:00.000Z');
@@ -656,6 +701,69 @@ describe('manual evaluation approval lifecycle', () => {
 });
 
 describe('transitionSubscription', () => {
+    it.each([
+        ['PAST_DUE', 'ACTIVE', { status: 'active', isActive: true, suspendedAt: null, suspendedReason: null }],
+        ['ACTIVE', 'PAST_DUE', { status: 'past_due', isActive: true }],
+        ['ACTIVE', 'SUSPENDED', { status: 'suspended', isActive: false, suspendedReason: 'PROVIDER_EVENT' }],
+        ['ACTIVE', 'CANCELED', { status: 'canceled', isActive: false, suspendedReason: 'PROVIDER_EVENT' }],
+    ] as const)('synchronizes %s to %s access and records a scoped provider event', async (fromStatus, toStatus, companyState) => {
+        const tx = createTx();
+        const now = new Date('2026-09-22T12:30:00.000Z');
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: fromStatus, version: 7, startedAt: null,
+        });
+        const result = await transitionSubscription(tx, {
+            companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, expectedVersion: 7, toStatus,
+            actorType: 'PROVIDER', reasonCode: 'PROVIDER_EVENT', eventDedupeKey: `paddle:${toStatus}`, occurredAt: now,
+        });
+        expect(result).toMatchObject({ status: toStatus, version: 8 });
+        expect(tx.company.updateMany).toHaveBeenCalledWith({
+            where: { id: COMPANY_ID }, data: expect.objectContaining(companyState),
+        });
+        expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, fromStatus, toStatus,
+            actorType: 'PROVIDER', dedupeKey: `paddle:${toStatus}`,
+        }) });
+        if (toStatus === 'ACTIVE') expect(tx.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ startedAt: now }),
+        }));
+        if (toStatus === 'CANCELED') {
+            expect(result).toMatchObject({ canceledAt: now, endedAt: now });
+            expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ subscriptionEndDate: now, suspendedAt: now }),
+            }));
+        }
+    });
+
+    it.each(['completed-replay', 'different-subscription', 'different-status', 'missing-current', 'changed-current', 'stale-version', 'company-race']) (
+        'handles a provider %s without duplicate event publication', async (scenario) => {
+            const tx = createTx();
+            const current = { id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'PAST_DUE', version: 8 };
+            tx.subscription.findFirst.mockResolvedValue(current);
+            if (scenario !== 'stale-version' && scenario !== 'company-race') tx.subscriptionEvent.findFirst.mockResolvedValue({
+                subscriptionId: scenario === 'different-subscription' ? 'foreign-subscription' : SUBSCRIPTION_ID,
+                toStatus: scenario === 'different-status' ? 'ACTIVE' : 'PAST_DUE',
+            });
+            if (scenario === 'missing-current') tx.subscription.findFirst.mockResolvedValue(null);
+            if (scenario === 'changed-current' || scenario === 'company-race') tx.subscription.findFirst.mockResolvedValue({ ...current, status: 'ACTIVE', version: 7 });
+            if (scenario === 'company-race') tx.company.updateMany.mockResolvedValue({ count: 0 });
+            const operation = transitionSubscription(tx, {
+                companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, expectedVersion: 7,
+                toStatus: 'PAST_DUE', actorType: 'PROVIDER', reasonCode: 'PAYMENT_FAILED',
+                eventDedupeKey: 'paddle:event-retry', occurredAt: new Date('2026-09-22T12:30:00.000Z'),
+            });
+            if (scenario === 'completed-replay') await expect(operation).resolves.toEqual(current);
+            else await expect(operation).rejects.toThrow(
+                scenario === 'different-subscription' || scenario === 'different-status' ? 'SUBSCRIPTION_EVENT_CONFLICT'
+                    : scenario === 'company-race' ? 'COMPANY_STATE_CHANGED' : 'SUBSCRIPTION_CONFLICT',
+            );
+            expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+            if (scenario !== 'company-race') {
+                expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+                expect(tx.company.updateMany).not.toHaveBeenCalled();
+            }
+        },
+    );
     it('cannot bypass manual approval through the generic transition API', async () => {
         const tx = createTx();
         tx.subscription.findFirst.mockResolvedValue({
@@ -827,6 +935,45 @@ describe('getSubscriptionSummary', () => {
 });
 
 describe('reconcileSubscriptionLifecycles', () => {
+    it.each(['renewed-trial', 'removed-enrollment', 'reviewed-enrollment', 'subscription-race', 'enrollment-race', 'company-race']) (
+        'does not publish an expiry for a stale %s candidate', async (scenario) => {
+            const tx = createTx();
+            const now = new Date('2026-08-23T01:00:00.000Z');
+            const expiresAt = new Date('2026-08-22T00:00:00.000Z');
+            const candidate = {
+                id: ENROLLMENT_ID, companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, ownerUserId: OWNER_USER_ID, expiresAt,
+            };
+            tx.selfServiceEnrollment.findFirst.mockResolvedValue({ ...candidate, status: 'PENDING_EMAIL_VERIFICATION' });
+            tx.subscription.findFirst.mockResolvedValue({
+                id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'PENDING_EMAIL_VERIFICATION', version: 1,
+            });
+            if (scenario === 'removed-enrollment') tx.selfServiceEnrollment.findFirst.mockResolvedValue(null);
+            if (scenario === 'reviewed-enrollment') tx.subscription.findFirst.mockResolvedValue({
+                id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'PENDING_ADMIN_APPROVAL', version: 2,
+            });
+            if (scenario === 'subscription-race') tx.subscription.updateMany.mockResolvedValue({ count: 0 });
+            if (scenario === 'enrollment-race') tx.selfServiceEnrollment.updateMany.mockResolvedValue({ count: 0 });
+            if (scenario === 'company-race') tx.company.updateMany.mockResolvedValue({ count: 0 });
+            if (scenario === 'renewed-trial') tx.subscription.findFirst.mockResolvedValue({
+                id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'TRIALING', version: 2,
+            });
+            const db = Object.assign(new PrismaClient(), {
+                subscription: { findMany: vi.fn().mockResolvedValue(scenario === 'renewed-trial' ? [{
+                    id: SUBSCRIPTION_ID, companyId: COMPANY_ID, version: 1, trialEndsAt: expiresAt,
+                }] : []) },
+                selfServiceEnrollment: { findMany: vi.fn().mockResolvedValue(scenario === 'renewed-trial' ? [] : [candidate]) },
+                $transaction: vi.fn((operation: (transaction: Prisma.TransactionClient) => unknown) => operation(tx)),
+            });
+            const operation = reconcileSubscriptionLifecycles(now, db);
+            if (scenario === 'company-race') await expect(operation).rejects.toThrow('COMPANY_STATE_CHANGED');
+            else await expect(operation).resolves.toEqual({
+                expiredTrials: 0, expiredEnrollments: 0,
+                conflicts: ['renewed-trial', 'subscription-race', 'enrollment-race'].includes(scenario) ? 1 : 0,
+            });
+            expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+        },
+    );
+
     it('expires elapsed trials through the same tenant-scoped CAS path', async () => {
         const tx = createTx();
         tx.subscription.findFirst.mockResolvedValue({

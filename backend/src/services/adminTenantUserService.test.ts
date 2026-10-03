@@ -140,4 +140,68 @@ describe('platform-admin tenant user management', () => {
     expect(quotaMock).toHaveBeenCalledWith(full, 'company-1', 'user');
     expect(full.user.updateMany).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [{ userId: '' }, 'INVALID_TENANT_USER_ACCESS_INPUT'],
+    [{ action: 'DELETE' }, 'INVALID_TENANT_USER_ACCESS_INPUT'],
+    [{ reason: '  ' }, 'INVALID_TENANT_USER_ACCESS_REASON'],
+    [{ reason: 'x'.repeat(501) }, 'INVALID_TENANT_USER_ACCESS_REASON'],
+    [{ now: new Date(NaN) }, 'INVALID_TENANT_USER_ACCESS_INPUT'],
+  ])('rejects malformed access changes before taking locks: %j', async (overrides, code) => {
+    const tenant = db();
+    await expect(changeAdminTenantUserAccess(tenant, {
+      companyId: 'company-1', userId: 'user-1', action: 'REACTIVATE', reason: 'Access restored', now: NOW,
+      ...overrides,
+    } as Parameters<typeof changeAdminTenantUserAccess>[1])).rejects.toMatchObject({ code });
+    expect(tenant.$transaction).not.toHaveBeenCalled();
+    expect(tenant.$queryRaw).not.toHaveBeenCalled();
+    expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects already-active reactivation and a lost activation race without publishing cache changes', async () => {
+    const active = db();
+    await expect(changeAdminTenantUserAccess(active, {
+      companyId: 'company-1', userId: 'user-1', action: 'REACTIVATE', reason: 'Access restored', now: NOW,
+    })).rejects.toMatchObject({ code: 'TENANT_USER_ALREADY_ACTIVE' });
+    expect(quotaMock).not.toHaveBeenCalled();
+
+    const raced = db();
+    raced.user.findFirst.mockResolvedValue(user({ isActive: false }));
+    raced.user.updateMany.mockResolvedValue({ count: 0 });
+    await expect(changeAdminTenantUserAccess(raced, {
+      companyId: 'company-1', userId: 'user-1', action: 'REACTIVATE', reason: 'Access restored', now: NOW,
+    })).rejects.toMatchObject({ code: 'TENANT_USER_STATE_CONFLICT' });
+    expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+    expect(disconnectPersonnelSocketsMock).not.toHaveBeenCalled();
+  });
+
+  it('enlists the audit callback in a caller-owned transaction before publishing restored access', async () => {
+    const tenant = db({ $transaction: undefined });
+    tenant.user.findFirst.mockResolvedValue(user({ isActive: false }));
+    const onChanged = vi.fn().mockImplementation(async (transaction, result) => {
+      expect(transaction).toBe(tenant);
+      expect(result.after.isActive).toBe(true);
+      expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+    });
+    await expect(changeAdminTenantUserAccess(tenant, {
+      companyId: 'company-1', userId: 'user-1', action: 'REACTIVATE', reason: '  Access restored  ', now: NOW,
+    }, onChanged)).resolves.toMatchObject({ reason: 'Access restored', after: { isActive: true } });
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(tenant.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyId: 'company-1', isActive: false, emailVerified: true, deletedAt: null }),
+      data: { isActive: true, securityVersion: { increment: 1 } },
+    }));
+    expect(invalidateUserCacheMock).toHaveBeenCalledWith('user-1');
+    expect(tenant.refreshToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('withholds access publication when the transactional audit callback fails', async () => {
+    const tenant = db();
+    tenant.user.findFirst.mockResolvedValue(user({ isActive: false }));
+    await expect(changeAdminTenantUserAccess(tenant, {
+      companyId: 'company-1', userId: 'user-1', action: 'REACTIVATE', reason: 'Access restored', now: NOW,
+    }, async () => { throw new Error('audit unavailable'); })).rejects.toThrow('audit unavailable');
+    expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+    expect(disconnectPersonnelSocketsMock).not.toHaveBeenCalled();
+  });
 });

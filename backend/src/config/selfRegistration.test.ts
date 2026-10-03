@@ -45,6 +45,19 @@ describe('self-registration configuration', () => {
         expect(isReservedSelfRegistrationWorkspace('north-star-shipping')).toBe(false);
     });
 
+    it('rejects unsupported policy configuration instead of silently enabling registration', () => {
+        expect(() => validateSelfRegistrationEnvironment({
+            NODE_ENV: 'production', SELF_REGISTRATION_MODE: 'enabled',
+        })).toThrow(/SELF_REGISTRATION_MODE/);
+    });
+
+    it('rejects unusable identities and weak digest secrets before issuing a registration identity', () => {
+        expect(() => canonicalRegistrationEmailDigest('not-an-email', 's'.repeat(32))).toThrow();
+        expect(() => canonicalRegistrationWorkspaceDigest('   ', 's'.repeat(32))).toThrow();
+        expect(() => canonicalRegistrationEmailDigest('pilot@example.com', 's'.repeat(31))).toThrow();
+        expect(() => canonicalRegistrationWorkspaceDigest('north-star', 's'.repeat(31))).toThrow();
+    });
+
     it('accepts only the exact current terms and privacy versions', () => {
         expect(validateSelfRegistrationConsent({
             acceptedTerms: true,

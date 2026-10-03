@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { validateMobileSyncHostileEnvironment } from './mobileSyncHostileTestSupport';
 
@@ -12,6 +13,7 @@ function fixtureUuid(nonce: string, label: string): string {
 }
 
 describe('standalone mobile sync PostgreSQL context', () => {
+    const runBase = fs.realpathSync(fs.existsSync('/private/tmp') ? '/private/tmp' : '/tmp');
     let runNonce: string;
     let root: string;
     let ownedIdentity: { dev: number; ino: number } | undefined;
@@ -22,7 +24,7 @@ describe('standalone mobile sync PostgreSQL context', () => {
     beforeEach(() => {
         ownedIdentity = undefined;
         runNonce = crypto.randomBytes(16).toString('hex');
-        root = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+        root = path.join(runBase, `neryth-mobile-e2e.${runNonce}`);
         fs.mkdirSync(root, { mode: 0o700 });
         const stat = fs.lstatSync(root);
         ownedIdentity = { dev: stat.dev, ino: stat.ino };
@@ -57,7 +59,7 @@ describe('standalone mobile sync PostgreSQL context', () => {
         const stat = fs.lstatSync(root);
         if (!stat.isDirectory() || stat.isSymbolicLink()
             || stat.dev !== ownedIdentity.dev || stat.ino !== ownedIdentity.ino
-            || root !== `/private/tmp/neryth-mobile-e2e.${runNonce}`) {
+            || root !== path.join(runBase, `neryth-mobile-e2e.${runNonce}`)) {
             throw new Error('Refusing cleanup outside the exact newly created unit-test root');
         }
         fs.rmSync(root, { recursive: true });
