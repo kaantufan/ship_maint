@@ -10,7 +10,8 @@ import {
   sweepOwnedTransientPlaintext,
   type OwnedPdfDocument,
 } from './document';
-import { persistCanonicalSignatureCapture } from './signature';
+import { decodeSignaturePngBase64, persistCanonicalSignatureBytes } from './signature';
+import { createEvidenceDiagnostics, type EvidenceDiagnosticSink } from './diagnostics';
 import {
   EvidenceError,
   MAX_EVIDENCE_BYTES,
@@ -177,40 +178,43 @@ export async function pickOwnedPdfDocument(): Promise<OwnedPdfDocument | null> {
   });
 }
 
-/**
- * Captures the in-memory SVG surface through view-shot, strips every ancillary
- * PNG chunk, and returns only an app-owned transient URI for encryption.
- */
+/** Capture in memory, validate strictly, and persist only to app-owned transient storage. */
 export async function captureOwnedSignaturePng(
   target: Parameters<typeof import('react-native-view-shot').captureRef>[0],
+  diagnosticSink?: EvidenceDiagnosticSink,
 ): Promise<string> {
-  sweepOwnedEvidenceTransients();
-  const { captureRef } = await import('react-native-view-shot');
-  const renderedUri = await captureRef(target, {
-    format: 'png',
-    quality: 1,
-    result: 'tmpfile',
-  });
-  let destination: File;
+  const diagnostic = createEvidenceDiagnostics(diagnosticSink);
+  let renderedBytes: Uint8Array | undefined;
   try {
-    destination = allocateTransientEvidenceFile('png');
-  } catch {
-    try { deleteOwnedTransient(renderedUri); } catch {
-      throw new EvidenceError('EVIDENCE_PLAINTEXT_CLEANUP_FAILED');
+    diagnostic.start('CLEANUP');
+    sweepOwnedEvidenceTransients();
+    diagnostic.start('SOURCE');
+    const { captureRef } = await import('react-native-view-shot');
+    const encoded = await captureRef(target, { format: 'png', quality: 1, result: 'base64' });
+    diagnostic.start('READ');
+    renderedBytes = decodeSignaturePngBase64(encoded);
+    diagnostic.start('DIRECTORIES');
+    let destination: File;
+    try { destination = allocateTransientEvidenceFile('png'); } catch {
+      throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
     }
-    throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+    diagnostic.finish();
+    return await persistCanonicalSignatureBytes({
+      renderedBytes,
+      destinationUri: destination.uri,
+      isOwnedUri: isOwnedNativeCaptureUri,
+      writeDestination: async (uri, bytes) => { new File(uri).write(bytes); },
+      verifyDestination: async (uri, expectedByteSize) => {
+        const output = new File(uri);
+        return output.exists && output.size === expectedByteSize;
+      },
+      deleteDestination: async (uri) => { deleteOwnedTransient(uri); },
+      ...(diagnosticSink ? { diagnostic: diagnosticSink } : {}),
+    });
+  } catch (error) {
+    diagnostic.fail(error);
+    throw error;
+  } finally {
+    renderedBytes?.fill(0);
   }
-  return persistCanonicalSignatureCapture({
-    renderedUri,
-    destinationUri: destination.uri,
-    isOwnedUri: isOwnedNativeCaptureUri,
-    readRenderedBytes: (uri) => new File(uri).bytes(),
-    writeDestination: async (uri, bytes) => { new File(uri).write(bytes); },
-    verifyDestination: async (uri, expectedByteSize) => {
-      const output = new File(uri);
-      return output.exists && output.size === expectedByteSize;
-    },
-    deleteRenderedSource: async (uri) => { deleteOwnedTransient(uri); },
-    deleteDestination: async (uri) => { deleteOwnedTransient(uri); },
-  });
 }

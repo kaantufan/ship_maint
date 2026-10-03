@@ -317,6 +317,22 @@ function uploadToken(initialized: { multipartIntent: { uploadId: string } | null
     return initialized.multipartIntent.uploadId;
 }
 
+async function pendingScanScenario() {
+    const state = database(); const multipart = provider();
+    const scan = vi.fn<MobileMalwareScanner['scan']>().mockResolvedValue('UNAVAILABLE');
+    const authority = vi.fn().mockResolvedValue({});
+    const service = createMobileAttachmentService({
+        tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters',
+        provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], scanner: { scan },
+        mutationAuthorityCheck: authority, now: () => NOW,
+    });
+    const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+    const completion = { attachmentId: initialized.descriptor.attachmentId, uploadId: uploadToken(initialized), parts: [{ partNumber: 1, etag: 'etag-1' }] };
+    const first = await service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' });
+    expect(first).toMatchObject({ state: 'PENDING_SCAN', scannerStatus: 'UNAVAILABLE', available: false });
+    return { state, multipart, scan, authority, service, completion };
+}
+
 describe('mobile private attachment workflow', () => {
     it('persists and returns the exact 5 MiB+n range manifest and rejects provider/count completion drift', async () => {
         const largeByteSize = (5 * 1024 * 1024) + 1;
@@ -714,6 +730,134 @@ describe('mobile private attachment workflow', () => {
 
         expect(state.attachment).toMatchObject({ finalizedObjectAt: NOW, state: 'PENDING_SCAN', cleanupAction: null });
         expect(multipart.delete).not.toHaveBeenCalled();
+    });
+
+    it('retries an unavailable scan through the same completion request after upload intent expiry', async () => {
+        const state = database(); const multipart = provider();
+        const scan = vi.fn<MobileMalwareScanner['scan']>().mockResolvedValueOnce('UNAVAILABLE').mockResolvedValueOnce('CLEAN');
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], scanner: { scan }, now: () => NOW,
+        });
+        const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
+        const completion = { attachmentId: initialized.descriptor.attachmentId, uploadId: uploadToken(initialized), parts: [{ partNumber: 1, etag: 'etag-1' }] };
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'PENDING_SCAN', scannerStatus: 'UNAVAILABLE', available: false });
+        state.setDatabaseClock(new Date(NOW.getTime() + 3_600_000));
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true });
+        expect(scan).toHaveBeenCalledTimes(2);
+        expect(multipart.complete).toHaveBeenCalledTimes(1);
+        expect(multipart.delete).not.toHaveBeenCalled();
+        expect(multipart.abort).not.toHaveBeenCalled();
+        expect(state.attachment.finalizedObjectAt).toEqual(NOW);
+    });
+    it('keeps an unavailable rescan pending without republishing or deleting its object', async () => {
+        const { service, completion, state, scan, multipart } = await pendingScanScenario();
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'PENDING_SCAN', scannerStatus: 'UNAVAILABLE', available: false });
+        expect(scan).toHaveBeenCalledTimes(2); expect(multipart.complete).toHaveBeenCalledTimes(1);
+        expect(multipart.delete).not.toHaveBeenCalled(); expect(multipart.abort).not.toHaveBeenCalled();
+        expect(state.attachment).toMatchObject({ cleanupAction: null, cleanupReason: null, providerLifecycle: 'OBJECT', finalizedObjectAt: NOW });
+    });
+    it('rejects and cleans up when a fresh rescan reports malicious evidence', async () => {
+        const { service, completion, scan, multipart, state } = await pendingScanScenario(); scan.mockResolvedValueOnce('MALICIOUS');
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'REJECTED', scannerStatus: 'MALICIOUS', available: false });
+        expect(multipart.complete).toHaveBeenCalledTimes(1); expect(multipart.delete).toHaveBeenCalledTimes(1);
+        expect(state.attachment.storageDeletedAt).toEqual(NOW);
+    });
+    it.each(['device', 'facility', 'assignment', 'entity', 'role'])('blocks pending rescan after %s authority is lost before scanner access', async (lost) => {
+        const { service, completion, state, scan, multipart } = await pendingScanScenario();
+        if (lost === 'device') state.db.mobileDevice.findFirst.mockResolvedValueOnce(null);
+        if (lost === 'facility') state.db.facility.findFirst.mockResolvedValueOnce(null);
+        if (lost === 'assignment') state.db.facilityAssignment.findFirst.mockResolvedValueOnce(null);
+        if (lost === 'entity') state.db.workOrder.findFirst.mockResolvedValueOnce(null);
+        const currentAuth = lost === 'role' ? { ...auth(), user: { ...auth().user, role: UserRole.VIEWER } } : auth();
+        await expect(service.complete(currentAuth, completion.attachmentId, completion, { ipAddress: 'x' })).rejects.toMatchObject({ statusCode: 404 });
+        expect(scan).toHaveBeenCalledTimes(1); expect(multipart.complete).toHaveBeenCalledTimes(1); expect(multipart.delete).not.toHaveBeenCalled();
+        expect(state.attachment.state).toBe('PENDING_SCAN');
+    });
+    it('blocks pending rescan when the live account becomes read only', async () => {
+        const { service, completion, authority, state, scan, multipart } = await pendingScanScenario();
+        authority.mockRejectedValueOnce(accountMutationDenied('MOBILE_ACCOUNT_READ_ONLY'));
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_ACCOUNT_READ_ONLY' });
+        expect(scan).toHaveBeenCalledTimes(1); expect(multipart.delete).not.toHaveBeenCalled(); expect(state.attachment.state).toBe('PENDING_SCAN');
+    });
+    it.each(['token', 'hash', 'parts', 'principal', 'device'])('rejects a changed %s on pending completion replay before scanner access', async (changed) => {
+        const { service, completion, state, scan, multipart } = await pendingScanScenario();
+        const request = { ...completion, ...(changed === 'token' ? { uploadId: 'wrong-upload-token' } : {}),
+            parts: changed === 'hash' ? [{ partNumber: 1, etag: 'different-etag' }] : changed === 'parts' ? [{ partNumber: 2, etag: 'etag-1' }] : completion.parts };
+        const currentAuth = changed === 'principal' ? { ...auth(), user: { ...auth().user, id: '00000000-0000-4000-8000-000000000099' } }
+            : changed === 'device' ? { ...auth(), device: { ...auth().device, id: '00000000-0000-4000-8000-000000000099' } } : auth();
+        await expect(service.complete(currentAuth, completion.attachmentId, request, { ipAddress: 'x' })).rejects.toMatchObject({ statusCode: ['hash', 'parts'].includes(changed) ? 409 : 404 });
+        expect(scan).toHaveBeenCalledTimes(1); expect(multipart.complete).toHaveBeenCalledTimes(1); expect(multipart.delete).not.toHaveBeenCalled(); expect(state.attachment.state).toBe('PENDING_SCAN');
+    });
+    it('shares one leased rescan among concurrent identical completions', async () => {
+        const { service, completion, scan, multipart, state } = await pendingScanScenario();
+        let release!: (value: 'CLEAN') => void;
+        scan.mockImplementationOnce(async () => new Promise<'CLEAN'>((resolve) => { release = resolve; }));
+        const first = service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' });
+        await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+        expect(state.attachment).toMatchObject({ state: 'PENDING_SCAN', cleanupAction: null, cleanupReason: null, cleanupAvailableAt: null });
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'PENDING_SCAN', available: false });
+        expect(scan).toHaveBeenCalledTimes(2); release('CLEAN');
+        await expect(first).resolves.toMatchObject({ state: 'AVAILABLE', available: true });
+        expect(multipart.complete).toHaveBeenCalledTimes(1); expect(multipart.delete).not.toHaveBeenCalled();
+        expect(state.db.mobileAttachmentUpload.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+            state: 'PENDING_SCAN', providerLifecycle: 'OBJECT', scannerStatus: 'UNAVAILABLE', cleanupAction: null, cleanupLeaseToken: null,
+            observedSha256: initRequest.sha256, detectedMimeType: initRequest.mimeType,
+        }), data: expect.objectContaining({ completionLeaseToken: expect.any(String), completionRequestHash: expect.any(String) }) }));
+    });
+    it('does not let cleanup preempt the active rescan completion lease', async () => {
+        const { service, completion, scan, multipart, state } = await pendingScanScenario();
+        let release!: (value: 'CLEAN') => void;
+        scan.mockImplementationOnce(async () => new Promise<'CLEAN'>((resolve) => { release = resolve; }));
+        const first = service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' });
+        await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+        const update = state.db.mobileAttachmentUpload.updateMany.getMockImplementation()!;
+        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async (args: AttachmentUpdateManyArgs) => {
+            if (args.data.cleanupLeaseToken) {
+                expect(args.where?.completionLeaseExpiresAt).toEqual({ lte: NOW }); return { count: 0 };
+            }
+            return update(args);
+        });
+        await expect(service.cancel(auth(), completion.attachmentId)).rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_CLEANUP_FAILED' });
+        expect(multipart.delete).not.toHaveBeenCalled(); release('CLEAN');
+        await expect(first).resolves.toMatchObject({ state: 'AVAILABLE', available: true });
+    });
+    it('does not rescan a cancelled attachment or revive cleaned evidence', async () => {
+        const { service, completion, scan, multipart, state } = await pendingScanScenario();
+        await service.cancel(auth(), completion.attachmentId); scan.mockResolvedValueOnce('CLEAN');
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'REJECTED', available: false });
+        expect(scan).toHaveBeenCalledTimes(1); expect(multipart.complete).toHaveBeenCalledTimes(1); expect(multipart.delete).toHaveBeenCalledTimes(1);
+        expect(state.attachment.storageDeletedAt).toEqual(NOW);
+    });
+    it('keeps interrupted rescanning retryable after its completion lease expires', async () => {
+        const { service, completion, scan, multipart, state } = await pendingScanScenario();
+        const late = new Date(NOW.getTime() + 3 * 60_000); let clock = NOW;
+        const update = state.db.mobileAttachmentUpload.updateMany.getMockImplementation()!;
+        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async (args: AttachmentUpdateManyArgs) => {
+            const leasePredicate = args.where?.completionLeaseExpiresAt;
+            if (leasePredicate && typeof leasePredicate === 'object' && 'gt' in leasePredicate
+                && state.attachment.completionLeaseExpiresAt instanceof Date && state.attachment.completionLeaseExpiresAt <= clock) return { count: 0 };
+            if (args.data.completionLeaseToken && args.data.completionRequestHash
+                && state.attachment.completionLeaseExpiresAt instanceof Date && state.attachment.completionLeaseExpiresAt <= clock) {
+                expect(args.where).toMatchObject({ state: 'PENDING_SCAN', providerLifecycle: 'OBJECT', cleanupLeaseToken: null });
+                expect(JSON.stringify(args.where?.AND)).toContain(clock.toISOString());
+                Object.assign(state.attachment, applyData(state.attachment, args.data as Record<string, unknown>)); return { count: 1 };
+            }
+            return update(args);
+        });
+        let release!: (value: 'CLEAN') => void;
+        scan.mockImplementationOnce(async () => new Promise<'CLEAN'>((resolve) => { release = resolve; }));
+        const interrupted = service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' });
+        await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+        expect(state.attachment).toMatchObject({ state: 'PENDING_SCAN', cleanupAction: null, cleanupAvailableAt: null });
+        const oldToken = state.attachment.completionLeaseToken;
+        clock = late; state.setDatabaseClock(late); release('CLEAN');
+        await expect(interrupted).resolves.toMatchObject({ state: 'PENDING_SCAN', scannerStatus: 'UNAVAILABLE', available: false });
+        expect(state.attachment).toMatchObject({ state: 'PENDING_SCAN', cleanupAction: null, cleanupAvailableAt: null });
+        scan.mockResolvedValueOnce('CLEAN');
+        await expect(service.complete(auth(), completion.attachmentId, completion, { ipAddress: 'x' })).resolves.toMatchObject({ state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true });
+        expect(scan).toHaveBeenCalledTimes(3); expect(multipart.complete).toHaveBeenCalledTimes(1); expect(multipart.delete).not.toHaveBeenCalled();
+        expect(state.attachment.completionLeaseToken).not.toBe(oldToken);
     });
 
     it('never discovers healthy finalized attachments for background cleanup', async () => {

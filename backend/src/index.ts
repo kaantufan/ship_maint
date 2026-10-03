@@ -36,6 +36,7 @@ import { releaseLoadProfile } from './config/releaseLoadProfile';
 import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
 import { isAttestedReleaseRehearsalAdminLoopback } from './middleware/releaseRehearsalAdmin';
 import { retireMalwareScannedSignedLinks } from './middleware/documentDownloadProtection';
+import { mountMobilePrivateUploads } from './routes/mobilePrivateUploads';
 
 // Validate configuration
 validateConfig();
@@ -152,6 +153,7 @@ app.use((_req, res, next) => {
 // GET/HEAD/OPTIONS and the cutover guard's exact admin authentication and
 // enrollment allowlist remain available for target commissioning.
 app.use(cutoverWriteGuard);
+mountMobilePrivateUploads(app);
 
 // This exact server-to-server endpoint must authenticate raw bytes before CORS
 // can consult tenant-domain storage. Generic security headers above still apply.

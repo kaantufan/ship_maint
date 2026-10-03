@@ -14184,8 +14184,9 @@ export class ProductionMobileRuntime {
         principalId: this.bootstrap.principal.principalId,
         facilityId,
       });
-      const sourceUri = await captureOwnedSignaturePng(target);
+      const sourceUri = await captureOwnedSignaturePng(target, this.dependencies.evidenceDiagnostic);
       const record = await protectOwnedEvidence({
+        ...(this.dependencies.evidenceDiagnostic ? { diagnostic: this.dependencies.evidenceDiagnostic } : {}),
         database: vault.database,
         files: nativeEvidenceFiles,
         keys: this.evidenceKeys,

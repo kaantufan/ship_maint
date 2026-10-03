@@ -1613,9 +1613,41 @@ export function createMobileAttachmentService(dependencies: {
             if (staged.completionRequestHash && staged.completionRequestHash !== requestHash) {
                 throw new MobileApiError(409, 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH', 'Attachment completion payload does not match the durable attempt');
             }
-            if (staged.state !== 'UPLOADING') return { staged, status: 'TERMINAL' as const };
+            // Only the exact durable completion of an already verified object may retry an unavailable scanner.
+            const rescan = staged.state === 'PENDING_SCAN'
+                && staged.scannerStatus === 'UNAVAILABLE'
+                && staged.quarantineReason === 'SCANNER_UNAVAILABLE'
+                && staged.providerLifecycle === 'OBJECT'
+                && staged.observedSha256 === staged.declaredSha256
+                && staged.detectedMimeType === staged.declaredMimeType
+                && staged.finalizedObjectAt !== null
+                && staged.completedAt !== null
+                && staged.completionRequestHash === requestHash
+                && staged.storageDeletedAt === null
+                && staged.cleanupAction === null
+                && staged.cleanupReason === null
+                && staged.cleanupAvailableAt === null
+                && dependencies.scanner !== undefined;
+            if (staged.state !== 'UPLOADING' && !rescan) return { staged, status: 'TERMINAL' as const };
             const claimTime = await databaseNow(tx);
-            if (staged.multipartIntentExpiresAt <= claimTime) return { staged, status: 'EXPIRED' as const };
+            if (!rescan && staged.multipartIntentExpiresAt <= claimTime) return { staged, status: 'EXPIRED' as const };
+            if (rescan) {
+                const device = await tx.mobileDevice.findFirst({
+                    where: {
+                        id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId,
+                        isActive: true, revokedAt: null, refreshExpiresAt: { gt: claimTime }, authzFingerprint: auth.authzFingerprint,
+                    }, select: { id: true },
+                });
+                const facility = await tx.facility.findFirst({
+                    where: { id: staged.facilityId, isActive: true, deletedAt: null }, select: { id: true, sector: true, slaEnabled: true },
+                });
+                const assigned = facility && (auth.user.role === UserRole.ADMIN || auth.user.role === UserRole.SUPER_ADMIN
+                    || await tx.facilityAssignment.findFirst({ where: { userId: auth.user.id, facilityId: staged.facilityId }, select: { id: true } }));
+                if (!device || !facility || !assigned || !mobileAllowedOperationTypes(auth.user.role, mobileAttachmentCapabilities(auth, facility)).includes('EVIDENCE_DESCRIPTOR_APPEND')) {
+                    throw new MobileApiError(404, 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment upload not found');
+                }
+                await assertEntityScope(tx, auth, staged.facilityId, staged.entityType, staged.entityId);
+            }
             const completionLeaseExpiresAt = new Date(claimTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
             const claimed = await tx.mobileAttachmentUpload.updateMany({
                 where: {
@@ -1623,10 +1655,15 @@ export function createMobileAttachmentService(dependencies: {
                     companyId: auth.user.companyId,
                     userId: auth.user.id,
                     deviceId: auth.device.id,
-                    state: 'UPLOADING',
-                    providerLifecycle: 'MULTIPART',
+                    state: rescan ? 'PENDING_SCAN' : 'UPLOADING',
+                    providerLifecycle: rescan ? 'OBJECT' : 'MULTIPART',
                     storageDeletedAt: null,
-                    multipartIntentExpiresAt: { gt: claimTime },
+                    ...(rescan ? {
+                        scannerStatus: 'UNAVAILABLE', quarantineReason: 'SCANNER_UNAVAILABLE',
+                        observedSha256: staged.declaredSha256, detectedMimeType: staged.declaredMimeType,
+                        finalizedObjectAt: { not: null }, completedAt: { not: null },
+                        cleanupAction: null, cleanupReason: null, cleanupAvailableAt: null,
+                    } : { multipartIntentExpiresAt: { gt: claimTime } }),
                     cleanupLeaseToken: null,
                     AND: [
                         { OR: [{ completionRequestHash: null }, { completionRequestHash: requestHash }] },
@@ -1649,7 +1686,7 @@ export function createMobileAttachmentService(dependencies: {
                 }
                 return { staged: current, status: 'IN_PROGRESS' as const };
             }
-            return { staged, status: 'CLAIMED' as const };
+            return { staged, status: 'CLAIMED' as const, rescan };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         const staged = completionClaim.staged;
         if (completionClaim.status === 'TERMINAL' || completionClaim.status === 'IN_PROGRESS') {
@@ -1659,6 +1696,7 @@ export function createMobileAttachmentService(dependencies: {
             await scheduleAndCleanup(db, staged, 'ABORT', 'UPLOAD_EXPIRED');
             throw new MobileApiError(410, 'MOBILE_ATTACHMENT_UPLOAD_EXPIRED', 'Attachment upload expired and was aborted');
         }
+        const rescan = completionClaim.status === 'CLAIMED' && completionClaim.rescan;
         let result: MobileAttachmentUpload;
         let providerCompleted = false;
         let providerCompletedAt: Date | null = null;
@@ -1678,15 +1716,19 @@ export function createMobileAttachmentService(dependencies: {
             return renewed.count === 1 ? currentTime : null;
         };
         try {
-            if (!staged.providerUploadIdCiphertext) {
+            if (!rescan && !staged.providerUploadIdCiphertext) {
                 throw new MobileApiError(409, 'MOBILE_ATTACHMENT_COMPLETION_MISMATCH', 'Attachment upload metadata is incomplete');
             }
-            const providerUploadId = decryptUploadId(dependencies.secret, attachmentId, staged.providerUploadIdCiphertext);
-            const observed = await boundedProviderCall((signal) => provider.complete({
+            // Rescanning reads the existing object through the scanner, which rechecks its actual SHA-256.
+            // It never republishes bytes or relies on the prior unavailable verdict to authorize availability.
+            const observed = rescan ? {
+                byteSize: Number(staged.byteSize), sha256: staged.observedSha256 ?? '',
+                detectedMimeType: staged.detectedMimeType ?? '', magicBytesVerified: true,
+            } : await boundedProviderCall((signal) => provider.complete({
                 attachmentId,
                 allocationId: staged.clientAllocationId,
                 objectKey: staged.objectKey,
-                uploadId: providerUploadId,
+                uploadId: decryptUploadId(dependencies.secret, attachmentId, staged.providerUploadIdCiphertext!),
                 parts: request.parts,
                 signal,
             }));
@@ -1700,20 +1742,25 @@ export function createMobileAttachmentService(dependencies: {
                     where: {
                         id: staged.id,
                         companyId: auth.user.companyId,
-                        state: 'UPLOADING',
+                        state: rescan ? 'PENDING_SCAN' : 'UPLOADING',
                         storageDeletedAt: null,
+                        cleanupLeaseToken: null,
                         completionLeaseToken,
                         completionLeaseExpiresAt: { gt: transactionTime },
                     },
                     data: { completionLeaseExpiresAt: renewedUntil },
                 });
                 if (renewed.count !== 1) return null;
+                // A rescan owns an existing verified object. Keep its healthy pending state
+                // so an interrupted scanner can be retried after lease expiry without scheduling deletion.
+                if (rescan) return staged.finalizedObjectAt;
                 const finalized = await tx.mobileAttachmentUpload.updateMany({
                     where: {
                         id: staged.id,
                         companyId: auth.user.companyId,
                         state: 'UPLOADING',
                         storageDeletedAt: null,
+                        cleanupLeaseToken: null,
                         completionLeaseToken,
                         completionLeaseExpiresAt: { gt: transactionTime },
                     },
@@ -1773,7 +1820,7 @@ export function createMobileAttachmentService(dependencies: {
                 await assertLiveMutationAllowed(tx, auth);
                 const transactionTime = await databaseNow(tx);
                 const current = await tx.mobileAttachmentUpload.findFirst({
-                    where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id, facilityId: staged.facilityId, state: 'UPLOADED' },
+                    where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id, facilityId: staged.facilityId, state: rescan ? 'PENDING_SCAN' : 'UPLOADED' },
                 });
                 const device = await tx.mobileDevice.findFirst({
                     where: {
@@ -1825,7 +1872,7 @@ export function createMobileAttachmentService(dependencies: {
                 const updated = await tx.mobileAttachmentUpload.updateMany({
                     where: {
                         id: current.id,
-                        state: 'UPLOADED',
+                        state: rescan ? 'PENDING_SCAN' : 'UPLOADED',
                         completionLeaseToken,
                         completionLeaseExpiresAt: { gt: transactionTime },
                     },
@@ -2113,8 +2160,7 @@ export const mobileAttachmentService = createMobileAttachmentService({
         provider: mobileAttachmentRuntime.provider,
         scanner: mobileAttachmentRuntime.scanner,
     } : {}),
-    // Production remains fail-closed until a commissioned private provider is
-    // wired through its own reviewed configuration. The disposable E2E runtime
-    // is the only provider this bounded server slice may activate.
+    // Uncommissioned storage remains fail-closed; normal LOCAL commissioning
+    // uses private signed multipart storage and the real malware scanner.
     allowedUploadHosts: mobileAttachmentRuntime?.allowedUploadHosts ?? [],
 });

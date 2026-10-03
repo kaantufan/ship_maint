@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 
 import { createMobileE2eAttachmentProvider } from './mobileE2eAttachmentProvider';
 import type { MobileMalwareScanner, MobileMultipartProvider } from './mobileAttachmentService';
+import { validateStorageStartup } from '../config/storage';
+import { getMalwareScannerConfig } from '../config/malwareScanner';
+import { resolveStorageBudgetHardLimit } from '../config';
+import { createLocalPrivateWriteBudget } from './storageService';
+import { createMobileLocalAttachmentProvider, type MobileLocalPartInput } from './mobileLocalAttachmentProvider';
+import { createMobileMalwareScanner } from './mobileMalwareScanner';
 
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
 const AUDIT_SENTINEL = 'NERYTH_DISPOSABLE_AUDIT';
@@ -50,6 +57,8 @@ export type MobileAttachmentRuntime = {
     provider: MobileMultipartProvider;
     scanner: MobileMalwareScanner;
     allowedUploadHosts: string[];
+    receivePart?: (input: MobileLocalPartInput) => Promise<{ etag: string }>;
+    authorizePart?: (input: Omit<MobileLocalPartInput, 'body' | 'signal'>) => void;
 };
 
 function ownedFile(filePath: string, expectedMode: number): string {
@@ -231,13 +240,80 @@ export function mobileAuthLimiterPolicy(
 export function createMobileAttachmentRuntime(
     environment: NodeJS.ProcessEnv = process.env,
 ): MobileAttachmentRuntime | null {
+    if (environment === defaultEnvironment && defaultAttachmentRuntime !== UNINITIALIZED) return defaultAttachmentRuntime;
     const configuration = mobileE2eRuntimeConfiguration(environment);
-    if (!configuration) return null;
+    const normalKeys = ['MOBILE_ATTACHMENT_PROVIDER', 'MOBILE_ATTACHMENT_UPLOAD_ORIGIN', 'MOBILE_ATTACHMENT_CAPABILITY_SECRET'];
+    const normalConfigured = normalKeys.some(key => Boolean(environment[key]?.trim()));
+    if (configuration && normalConfigured) throw new Error('Normal and disposable mobile providers cannot be combined');
+    if (!configuration) {
+        const normal = normalConfigured ? createNormalLocalRuntime(environment) : null;
+        if (environment === defaultEnvironment) defaultAttachmentRuntime = normal;
+        return normal;
+    }
     const runtime = createMobileE2eAttachmentProvider({
         runNonce: configuration.runNonce,
         storageRoot: configuration.storageRoot,
         uploadBaseUrl: configuration.uploadOrigin,
         capabilitySecret: configuration.capabilitySecret,
     });
-    return { ...runtime, allowedUploadHosts: [configuration.uploadHostname] };
+    const result = { ...runtime, allowedUploadHosts: [configuration.uploadHostname] };
+    if (environment === defaultEnvironment) defaultAttachmentRuntime = result;
+    return result;
+}
+
+let defaultAttachmentRuntime: MobileAttachmentRuntime | null | typeof UNINITIALIZED = UNINITIALIZED;
+
+function normalSharedStorageRoot(directory: string): string {
+    const stat = fs.lstatSync(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o022) !== 0
+        || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+        throw new Error('Normal mobile shared storage must be owned and not writable by group or others');
+    }
+    const real = fs.realpathSync(directory);
+    if (real !== path.resolve(directory)) throw new Error('Normal mobile shared storage must not resolve through a symlink');
+    return real;
+}
+
+function createNormalLocalRuntime(environment: NodeJS.ProcessEnv): MobileAttachmentRuntime {
+    if (environment.MOBILE_ATTACHMENT_PROVIDER !== 'local'
+        || !environment.MOBILE_ATTACHMENT_UPLOAD_ORIGIN
+        || !environment.MOBILE_ATTACHMENT_CAPABILITY_SECRET
+        || !environment.CLAMAV_HOST) throw new Error('Normal mobile LOCAL attachment configuration is incomplete');
+    const storage = validateStorageStartup(environment);
+    if (storage.provider !== 'local') throw new Error('Normal mobile LOCAL attachments require STORAGE_PROVIDER=local');
+    if (!path.isAbsolute(storage.uploadDir)) throw new Error('Normal mobile storage requires an absolute UPLOAD_DIR');
+    const root = normalSharedStorageRoot(storage.uploadDir);
+    const origin = new URL(environment.MOBILE_ATTACHMENT_UPLOAD_ORIGIN);
+    const hostname = origin.hostname.toLowerCase();
+    const allowedUploadHosts = (environment.MOBILE_ATTACHMENT_UPLOAD_HOSTS ?? '')
+        .split(',').map(host => host.trim().toLowerCase()).filter(Boolean);
+    if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/'
+        || origin.search || origin.hash || net.isIP(hostname) || hostname === 'localhost'
+        || hostname.endsWith('.localhost') || !allowedUploadHosts.includes(hostname)) {
+        throw new Error('Normal mobile uploads require an explicit allowlisted HTTPS DNS origin');
+    }
+    const secret = environment.MOBILE_ATTACHMENT_CAPABILITY_SECRET;
+    if (Buffer.byteLength(secret, 'utf8') < 32 || secret === environment.JWT_SECRET
+        || secret === environment.SIGNED_URL_SECRET || secret === environment.ADMIN_JWT_SECRET) {
+        throw new Error('Normal mobile capability secret must be strong and isolated');
+    }
+    const scannerConfig = getMalwareScannerConfig(environment);
+    const withWriteBudget = createLocalPrivateWriteBudget({
+        storageRoot: root, productionMode: environment.NODE_ENV === 'production',
+        productionEnabled: storage.localProductionEnabled,
+        hardLimitBytes: resolveStorageBudgetHardLimit(environment.STORAGE_BUDGET_HARD_LIMIT_BYTES),
+    });
+    const mobileRoot = path.join(root, 'mobile-private');
+    try { fs.mkdirSync(mobileRoot, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    ownedDirectory(mobileRoot, 'normal private storage');
+    const runtime = createMobileLocalAttachmentProvider({
+        storageRoot: mobileRoot, uploadBaseUrl: origin.toString(),
+        capabilitySecret: secret, maxFileBytes: scannerConfig.maxBytes, withWriteBudget,
+    });
+    return {
+        provider: runtime.provider, receivePart: runtime.receivePart, authorizePart: runtime.authorizePart,
+        scanner: createMobileMalwareScanner({ reader: { openRead: runtime.openRead }, config: scannerConfig }),
+        allowedUploadHosts: [hostname],
+    };
 }

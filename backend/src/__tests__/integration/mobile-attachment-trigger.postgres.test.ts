@@ -556,7 +556,181 @@ END $probe$;
 SELECT 'HOSTILE_ATTACHMENT_TRIGGER_PROBE_PASS';
 `;
 
+// Reuse only the migrated table/trigger setup and synthetic seed INSERTs. Every
+// write below targets a session-local TEMP table, never a saved native upload.
+const pendingRescanProbeSql = hostileProbeSql.slice(0, hostileProbeSql.indexOf('-- Provider evidence cannot')) + String.raw`
+INSERT INTO attachment_probe
+SELECT (jsonb_populate_record(NULL::attachment_probe, to_jsonb(source) || jsonb_build_object(
+  'id', 'pending-rescan', 'state', 'PENDING_SCAN', 'providerLifecycle', 'OBJECT',
+  'scannerStatus', 'UNAVAILABLE', 'quarantineReason', 'SCANNER_UNAVAILABLE',
+  'observedSha256', source."declaredSha256", 'detectedMimeType', source."declaredMimeType",
+  'finalizedObjectAt', clock_timestamp() - interval '1 hour',
+  'completedAt', clock_timestamp() - interval '1 hour',
+  'completionRequestHash', repeat('c', 64),
+  'multipartIntentExpiresAt', clock_timestamp() - interval '1 hour'
+))).* FROM attachment_probe source WHERE source."id" = 'completion';
+
+-- This exact token-only claim is the RED regression against the old trigger.
+UPDATE attachment_probe SET
+  "completionLeaseToken" = 'rescan-owner',
+  "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'pending-rescan';
+
+DO $probe$
+DECLARE
+  original attachment_probe%ROWTYPE;
+  candidate JSONB;
+  patch JSONB;
+  rejected BOOLEAN;
+  probe_id TEXT;
+  delta TEXT;
+  probe_index INTEGER := 0;
+  prior_completed_at TIMESTAMP(3);
+BEGIN
+  SELECT * INTO STRICT original FROM attachment_probe WHERE "id" = 'pending-rescan';
+  IF original."state" <> 'PENDING_SCAN' OR original."scannerStatus" <> 'UNAVAILABLE'
+     OR original."providerLifecycle" <> 'OBJECT' OR original."cleanupAction" IS NOT NULL
+     OR original."cleanupAvailableAt" IS NOT NULL OR original."storageDeletedAt" IS NOT NULL THEN
+    RAISE EXCEPTION 'rescan claim must retain pending private custody without cleanup';
+  END IF;
+  candidate := to_jsonb(original) || jsonb_build_object(
+    'completionLeaseToken', NULL, 'completionLeaseExpiresAt', NULL
+  );
+
+  -- Valid but ineligible OLD rows must not acquire a rescan owner. Table
+  -- constraints remain enabled, so terminal absence uses its actual phase.
+  FOR patch IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+    jsonb_build_object('state', 'AVAILABLE'),
+    jsonb_build_object('state', 'QUARANTINED'),
+    jsonb_build_object('scannerStatus', 'CLEAN'),
+    jsonb_build_object('quarantineReason', NULL),
+    jsonb_build_object('quarantineReason', 'OTHER_REASON'),
+    jsonb_build_object('completionRequestHash', NULL),
+    jsonb_build_object('observedSha256', NULL),
+    jsonb_build_object('observedSha256', repeat('b', 64)),
+    jsonb_build_object('detectedMimeType', NULL),
+    jsonb_build_object('detectedMimeType', 'image/png'),
+    jsonb_build_object('completedAt', NULL),
+    jsonb_build_object('cleanupAction', 'DELETE', 'cleanupReason', 'RECOVERY', 'cleanupAvailableAt', clock_timestamp()),
+    jsonb_build_object('cleanupReason', 'RECOVERY'),
+    jsonb_build_object('cleanupAvailableAt', clock_timestamp()),
+    jsonb_build_object('cleanupLeaseToken', 'cleanup-owner', 'cleanupLeaseExpiresAt', clock_timestamp() + interval '5 minutes'),
+    jsonb_build_object('completionLeaseToken', 'live-competitor', 'completionLeaseExpiresAt', clock_timestamp() + interval '5 minutes'),
+    jsonb_build_object('state', 'REJECTED', 'providerLifecycle', 'ABSENT', 'providerAbsentConfirmedAt', clock_timestamp()),
+    jsonb_build_object('state', 'REJECTED', 'providerLifecycle', 'ABSENT',
+      'providerAbsentConfirmedAt', clock_timestamp(), 'storageDeletedAt', clock_timestamp(), 'cleanupAttemptedAt', clock_timestamp())
+  )) LOOP
+    probe_index := probe_index + 1;
+    probe_id := 'rescan-ineligible-' || probe_index;
+    INSERT INTO attachment_probe
+      SELECT (jsonb_populate_record(NULL::attachment_probe, candidate || patch || jsonb_build_object('id', probe_id))).*;
+    rejected := false;
+    BEGIN
+      UPDATE attachment_probe SET
+        "completionLeaseToken" = 'hostile-owner',
+        "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+      WHERE "id" = probe_id;
+    EXCEPTION WHEN check_violation THEN rejected := true;
+    END;
+    IF NOT rejected THEN RAISE EXCEPTION 'ineligible rescan claim was accepted: %', probe_index; END IF;
+  END LOOP;
+
+  INSERT INTO attachment_probe
+    SELECT (jsonb_populate_record(NULL::attachment_probe, candidate || jsonb_build_object('id', 'rescan-exact-delta'))).*;
+  FOREACH delta IN ARRAY ARRAY[
+    '"completionRequestHash" = repeat(''d'', 64)',
+    '"completionRequestHash" = NULL',
+    '"state" = ''AVAILABLE'', "scannerStatus" = ''CLEAN'', "quarantineReason" = NULL',
+    '"companyId" = ''other-company''', '"facilityId" = ''other-facility''',
+    '"userId" = ''other-user''', '"deviceId" = ''other-device''',
+    '"objectKey" = ''private/other''', '"clientAllocationId" = ''other-allocation''',
+    '"fileName" = ''changed.jpg''', '"observedSha256" = repeat(''d'', 64)',
+    '"finalizedObjectAt" = NULL', '"completedAt" = clock_timestamp()',
+    '"providerUploadHash" = repeat(''d'', 64)',
+    '"providerAbsentConfirmedAt" = clock_timestamp()',
+    '"cleanupAction" = ''DELETE'', "cleanupReason" = ''RECOVERY'', "cleanupAvailableAt" = clock_timestamp()'
+  ] LOOP
+    rejected := false;
+    BEGIN
+      EXECUTE 'UPDATE attachment_probe SET "completionLeaseToken" = ''hostile-owner'', '
+        || '"completionLeaseExpiresAt" = clock_timestamp() + interval ''5 minutes'', ' || delta
+        || ' WHERE "id" = ''rescan-exact-delta''';
+    EXCEPTION WHEN check_violation THEN rejected := true;
+    END;
+    IF NOT rejected THEN RAISE EXCEPTION 'rescan claim changed fields beyond its exact lease delta'; END IF;
+  END LOOP;
+
+  -- Neither clearing an isolated owner nor committing a stale verdict is valid.
+  rejected := false;
+  BEGIN
+    UPDATE attachment_probe SET "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+    WHERE "id" = 'pending-rescan';
+  EXCEPTION WHEN check_violation THEN rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'rescan owner was erased without an owned result'; END IF;
+
+  INSERT INTO attachment_probe
+    SELECT (jsonb_populate_record(NULL::attachment_probe, candidate || jsonb_build_object(
+      'id', 'rescan-interrupted', 'completionLeaseToken', 'expired-owner',
+      'completionLeaseExpiresAt', clock_timestamp() - interval '5 minutes'
+    ))).*;
+  rejected := false;
+  BEGIN
+    UPDATE attachment_probe SET "state" = 'AVAILABLE', "scannerStatus" = 'CLEAN',
+      "quarantineReason" = NULL, "completedAt" = clock_timestamp(),
+      "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+    WHERE "id" = 'rescan-interrupted';
+  EXCEPTION WHEN check_violation THEN rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'expired rescan owner published a verdict'; END IF;
+  UPDATE attachment_probe SET "completionLeaseToken" = 'replacement-owner',
+    "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+  WHERE "id" = 'rescan-interrupted';
+
+  -- A failed daemon result remains pending and can receive a new exact claim.
+  UPDATE attachment_probe SET "completedAt" = clock_timestamp(),
+    "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+  WHERE "id" = 'pending-rescan';
+  UPDATE attachment_probe SET "completionLeaseToken" = 'rescan-second-owner',
+    "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+  WHERE "id" = 'pending-rescan';
+  SELECT "completedAt" INTO STRICT prior_completed_at FROM attachment_probe WHERE "id" = 'pending-rescan';
+  UPDATE attachment_probe SET "state" = 'AVAILABLE', "scannerStatus" = 'CLEAN',
+    "quarantineReason" = NULL,
+    "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+  WHERE "id" = 'pending-rescan';
+  IF NOT EXISTS (
+    SELECT 1 FROM attachment_probe WHERE "id" = 'pending-rescan'
+      AND "state" = 'AVAILABLE' AND "scannerStatus" = 'CLEAN'
+      AND "completionRequestHash" = original."completionRequestHash"
+      AND "observedSha256" = original."observedSha256"
+      AND "finalizedObjectAt" = original."finalizedObjectAt"
+      AND "completedAt" = prior_completed_at
+      AND "cleanupAction" IS NULL AND "cleanupAvailableAt" IS NULL
+      AND "completionLeaseToken" IS NULL AND "providerLifecycle" = 'OBJECT'
+  ) THEN RAISE EXCEPTION 'fresh owned rescan verdict did not preserve immutable private evidence'; END IF;
+END $probe$;
+SELECT 'PENDING_ATTACHMENT_RESCAN_TRIGGER_PROBE_PASS';
+`;
+
 integrationDescribe('mobile attachment fencing against disposable PostgreSQL', () => {
+    it('allows exact pending scanner recovery while rejecting hostile rescan claims', () => {
+        const parsed = disposableDatabase(integrationUrl!);
+        const output = runOrThrow('psql', ['--no-psqlrc', '--set', 'ON_ERROR_STOP=1'], {
+            env: {
+                ...process.env,
+                PGHOST: parsed.hostname,
+                PGPORT: parsed.port || '5432',
+                PGUSER: decodeURIComponent(parsed.username),
+                PGPASSWORD: decodeURIComponent(parsed.password),
+                PGDATABASE: decodeURIComponent(parsed.pathname.replace(/^\//, '')),
+            },
+            input: pendingRescanProbeSql,
+            timeout: 30_000,
+        });
+        expect(output).toContain('PENDING_ATTACHMENT_RESCAN_TRIGGER_PROBE_PASS');
+    });
+
     it('proves migrated trigger plus real-table concurrency fencing with the application role', async () => {
         const parsed = disposableDatabase(integrationUrl!);
         const output = runOrThrow('psql', ['--no-psqlrc', '--set', 'ON_ERROR_STOP=1'], {

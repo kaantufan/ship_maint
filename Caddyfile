@@ -249,6 +249,11 @@ Disallow: /
     }
 
     # Upload files reverse proxy
+    handle /mobile-private/* {
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
+    }
     handle /uploads/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
@@ -317,6 +322,11 @@ Disallow: /
             import backend_proxy_headers
         }
     }
+    handle /mobile-private/* {
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
+    }
     handle /uploads/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
@@ -371,6 +381,11 @@ Disallow: /
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
+            import backend_proxy_headers
+        }
+    }
+    handle /mobile-private/* {
+        reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
     }

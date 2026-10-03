@@ -5,3 +5,7 @@
 *.css text eol=lf
 *.md text eol=lf
 *.html text eol=lf
+
+# Preserve the byte-pinned vendor fixture and unified-diff context lines.
+mobile/tests/fixtures/react-native-view-shot-5.1.0/RNViewShot.mm whitespace=-blank-at-eol
+mobile/patches/react-native-view-shot+5.1.0.patch whitespace=-blank-at-eol
