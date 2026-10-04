@@ -43,7 +43,7 @@ function commit(root, message) {
     return git(root, 'rev-parse', 'HEAD');
 }
 
-function fixture({ lineBaseline = 100 } = {}) {
+function fixture({ lineBaseline = 100, coverageExemptPaths = [] } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-coverage-gate-'));
     temporaryDirectories.push(root);
     git(root, 'init', '-q');
@@ -86,7 +86,7 @@ function fixture({ lineBaseline = 100 } = {}) {
                 extensions: ['.ts'],
                 testFileRegex: '\\.(?:test|spec)\\.ts$',
             },
-            coverageExemptPaths: [],
+            coverageExemptPaths,
         },
     };
     write(root, 'coverage-governance.json', `${JSON.stringify(config, null, 2)}\n`);
@@ -345,4 +345,111 @@ test('CLI prevents lowering an established line baseline in the same change', ()
 
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /backend lines baseline was lowered: 100% -> 0%/);
+});
+
+
+// Approval-base fixtures are synthetic; this does not approve a project policy transition.
+const vitestToolingRule = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, '../coverage-governance.json'), 'utf8'),
+).changePolicy.coverageExemptPaths.find((entry) => entry.classification === 'test runner configuration');
+
+function writeExistingLcov(root) {
+    write(root, 'backend/coverage/lcov.info',
+        ['TN:', 'SF:src/math.ts', 'FN:1,existing', 'FNDA:1,existing', 'DA:1,1', 'end_of_record', ''].join('\n'));
+}
+
+test('policy classifies only the exact backend root Vitest configuration path', () => {
+    assert.ok(vitestToolingRule);
+    const matcher = new RegExp(vitestToolingRule.regex);
+    for (const candidate of ['backend/vitest.config.ts']) {
+        assert.equal(matcher.test(candidate), true, candidate);
+    }
+    for (const candidate of [
+        'frontend/vitest.config.ts', 'backend/src/vitest.config.ts', 'frontend/src/vitest.config.ts',
+        'backend/src/services/vitest.config.ts', 'backend/vitest.config.ts.extra.ts',
+        'backend/nested/vitest.config.ts', 'mobile/vitest.config.ts', 'vitest.config.ts',
+    ]) {
+        assert.equal(matcher.test(candidate), false, candidate);
+    }
+});
+
+test('CLI classifies canonical Vitest tooling only when the immutable base already owns the policy', () => {
+    const { root, base } = fixture({ coverageExemptPaths: [vitestToolingRule] });
+    write(root, 'backend/vitest.config.ts', 'export default { test: { dangerouslyIgnoreUnhandledErrors: false } };\n');
+    const head = commit(root, 'test tooling after approved policy base');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /1 x test runner configuration:/);
+    assert.match(result.stdout, /Coverage gate: PASS/);
+});
+
+test('CLI still rejects the first exact Vitest exemption transition against the previous policy', () => {
+    const { root, base } = fixture();
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'coverage-governance.json'), 'utf8'));
+    config.changePolicy.coverageExemptPaths.push(vitestToolingRule);
+    write(root, 'coverage-governance.json', JSON.stringify(config, null, 2) + '\n');
+    const head = commit(root, 'first governance migration remains explicit');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /coverage-exempt path was added:/);
+});
+
+test('CLI still rejects widening an approved tooling exemption to a backend wildcard', () => {
+    const { root, base } = fixture({ coverageExemptPaths: [vitestToolingRule] });
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'coverage-governance.json'), 'utf8'));
+    config.changePolicy.coverageExemptPaths[0].regex = '^backend/';
+    write(root, 'coverage-governance.json', JSON.stringify(config, null, 2) + '\n');
+    const head = commit(root, 'forbidden wildcard widening');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /coverage-exempt path was added: \^backend\//);
+});
+
+test('CLI retains production LCOV enforcement for Vitest-named files under src', () => {
+    const { root, base } = fixture({ coverageExemptPaths: [vitestToolingRule] });
+    write(root, 'backend/src/services/vitest.config.ts', 'export const production = true;\n');
+    const head = commit(root, 'missing production coverage');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /changed production source missing from LCOV: backend\/src\/services\/vitest\.config\.ts/);
+});
+
+test('CLI retains focused-test and coverage-ignore rejection beside classified tooling edits', () => {
+    const { root, base } = fixture({ coverageExemptPaths: [vitestToolingRule] });
+    write(root, 'backend/vitest.config.ts', 'export default { test: {} };\n');
+    write(root, 'backend/src/math.test.ts', "test.only('hidden', () => {});\n/* c8 ignore next */\n");
+    const head = commit(root, 'gaming beside tooling');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /focused-or-skipped-test added at backend\/src\/math\.test\.ts:1/);
+    assert.match(result.stderr, /coverage-ignore added at backend\/src\/math\.test\.ts:2/);
+});
+
+test('CLI retains baseline rejection beside classified tooling edits', () => {
+    const { root, base } = fixture({ coverageExemptPaths: [vitestToolingRule] });
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'coverage-governance.json'), 'utf8'));
+    config.projects.backend.baseline.lines = 0;
+    write(root, 'coverage-governance.json', JSON.stringify(config, null, 2) + '\n');
+    write(root, 'backend/vitest.config.ts', 'export default { test: {} };\n');
+    const head = commit(root, 'forbidden baseline lowering');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /backend lines baseline was lowered: 100% -> 0%/);
+});
+
+
+test('CLI keeps unchanged-scope frontend Vitest configuration unclassified', () => {
+    const { root, base } = fixture({ coverageExemptPaths: [vitestToolingRule] });
+    write(root, 'frontend/vitest.config.ts', 'export default { test: {} };\n');
+    const head = commit(root, 'frontend tooling needs its own explicit classification decision');
+    writeExistingLcov(root);
+    const result = runChecker(root, base, head);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /unclassified executable path is outside coverage policy: frontend\/vitest\.config\.ts/);
 });
