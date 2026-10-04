@@ -35,6 +35,10 @@ jobs:
       - name: Enforce immutable CI supply chain
         run: npm run check:ci-supply-chain
 
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
+
       - name: Install backend dependencies
         working-directory: backend
         run: npm ci
@@ -136,6 +140,10 @@ jobs:
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
+
       - name: Install dependencies
         working-directory: backend
         run: npm ci
@@ -228,6 +236,10 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
 
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
+
       - name: Install & build backend
         working-directory: backend
         run: |
@@ -286,6 +298,10 @@ jobs:
           cache-dependency-path: |
             backend/package-lock.json
             frontend/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install backend deps
         working-directory: backend
