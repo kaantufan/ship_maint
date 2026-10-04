@@ -76,6 +76,7 @@ SIDECAR_LAUNCH_PID_MARKER=""
 ACTIVE_TEST_PID=""
 ACTIVE_TEST_PID_MARKER=""
 ACTIVE_TEST_OWNER=""
+PLAYWRIGHT_RUNNER_EXIT=0
 FIXTURE_CREATED=0
 CLEANUP_RUNNING=0
 SHARED_INSTALL_OWNED=0
@@ -916,11 +917,10 @@ is_process_descendant "$SIDECAR_PID" "$SIDECAR_LAUNCH_PID" || { echo "Sidecar li
 SIDECAR_PID_MARKER="$(pid_marker "$SIDECAR_PID")"
 [[ -n "$SIDECAR_PID_MARKER" ]] || { echo "Sidecar listener PID identity could not be recorded." >&2; exit 1; }
 
-run_playwright_phase() {
+collect_playwright_results() {
   local phase="$1"
   shift
   local raw="$RUN_DIR/${phase}-playwright-raw.json"
-  local envelope="$RUN_DIR/${phase}-playwright-envelope.json"
   local runner_exit=0
   local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
   local runner_title="neryth-release-playwright-$(openssl rand -hex 12)"
@@ -996,10 +996,106 @@ run_playwright_phase() {
   [[ ! -e "$ACTIVE_TEST_OWNER" ]] || runner_exit=91
   [[ "$runner_exit" == 91 ]] || ACTIVE_TEST_OWNER=""
   set -e
-  [[ -s "$raw" ]] || { echo "Playwright did not produce machine-readable results for $phase." >&2; return 70; }
-  node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner playwright
+  PLAYWRIGHT_RUNNER_EXIT="$runner_exit"
+  # A broken ownership cleanup cannot safely proceed to another fixture.
+  [[ "$runner_exit" != 91 ]] || return 91
+  if [[ ! -s "$raw" && "$PLAYWRIGHT_RUNNER_EXIT" == 0 ]]; then
+    PLAYWRIGHT_RUNNER_EXIT=70
+  fi
+}
+
+verify_playwright_phase() {
+  local phase="$1"
+  local raw="$RUN_DIR/${phase}-playwright-raw.json"
+  local envelope="$RUN_DIR/${phase}-playwright-envelope.json"
+  node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner playwright || return "$?"
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --manifest "$ROOT_DIR/tests/e2e/release-suite-manifest.json" --result "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase"
+}
+
+run_playwright_phase() {
+  local phase="$1"
+  shift
+  if [[ "$phase" == full ]]; then
+    [[ "$#" == 0 ]] || { echo "Full-suite file selection cannot be supplied by a caller." >&2; return 2; }
+    run_isolated_full_phase
+    return
+  fi
+  collect_playwright_results "$phase" "$@"
+  local runner_exit="$PLAYWRIGHT_RUNNER_EXIT"
+  verify_playwright_phase "$phase"
   [[ "$runner_exit" == 0 ]] || return "$runner_exit"
+}
+
+run_isolated_full_phase() {
+  local helper="$ROOT_DIR/scripts/merge-playwright-release-results.cjs"
+  local plan="$RUN_DIR/full-file-plan.json"
+  local files="$RUN_DIR/full-file-list.txt"
+  local receipts="$RUN_DIR/full-file-receipts.json"
+  local file=""
+  local index=0
+  local stem=""
+  local before=""
+  local after=""
+  local runner_exit=0
+  local merge_exit=0
+  local verify_exit=0
+
+  # --list is a collection receipt, never an executed-test receipt.
+  collect_playwright_results full-collection --list
+  [[ "$PLAYWRIGHT_RUNNER_EXIT" == 0 ]] || return "$PLAYWRIGHT_RUNNER_EXIT"
+  env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" plan \
+    --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" \
+    --collection "$RUN_DIR/full-collection-playwright-raw.json" \
+    --manifest "$ROOT_DIR/tests/e2e/release-suite-manifest.json" \
+    --output "$plan" --files-output "$files"
+  printf '[]\n' > "$receipts"
+  chmod 600 "$receipts"
+
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || { echo "Full-suite plan contains an empty file." >&2; return 70; }
+    if [[ "$index" -gt 0 ]]; then
+      echo "Release rehearsal phase: full-file-fixture-reset"
+      reset_fixture
+    fi
+    index=$((index + 1))
+    stem="full-file-${index}"
+    before="$RUN_DIR/${stem}-before.json"
+    after="$RUN_DIR/${stem}-after.json"
+    echo "Release rehearsal full file: $file"
+    env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" record --stage before \
+      --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" --plan "$plan" --file "$file" \
+      --audit-launch "$MANIFEST_PATH" --fixture "$FIXTURE_MANIFEST_PATH" \
+      --sidecar-url "http://127.0.0.1:${SIDECAR_PORT}/attest" --output "$before"
+    collect_playwright_results "$stem" "$file"
+    runner_exit="$PLAYWRIGHT_RUNNER_EXIT"
+    env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" record --stage after \
+      --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" --plan "$plan" --file "$file" \
+      --audit-launch "$MANIFEST_PATH" --fixture "$FIXTURE_MANIFEST_PATH" \
+      --sidecar-url "http://127.0.0.1:${SIDECAR_PORT}/attest" --before "$before" \
+      --raw "$RUN_DIR/${stem}-playwright-raw.json" --exit-code "$runner_exit" --output "$after"
+    env -i PATH="$PATH" HOME="${HOME:-}" node -e '
+const fs=require("node:fs");
+const index=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+index.push(process.argv[2]);
+fs.writeFileSync(process.argv[1],`${JSON.stringify(index)}\n`,{mode:0o600});
+' "$receipts" "$after"
+  done < "$files"
+
+  # Retain every real result, including failures, before applying the complete gate.
+  if env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" merge \
+    --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" --plan "$plan" \
+    --receipts "$receipts" --output "$RUN_DIR/full-playwright-raw.json"; then
+    merge_exit=0
+  else
+    merge_exit=$?
+  fi
+  if verify_playwright_phase full; then
+    verify_exit=0
+  else
+    verify_exit=$?
+  fi
+  [[ "$merge_exit" == 0 ]] || return "$merge_exit"
+  [[ "$verify_exit" == 0 ]] || return "$verify_exit"
 }
 
 run_vitest_phase() {
