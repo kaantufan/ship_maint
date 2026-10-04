@@ -267,7 +267,7 @@
       "expectedStatus": "passed",
       "criticalTags": ["tenant", "auth", "provider"],
       "fullTitlePaths": [
-        "auth/email lifecycle PostgreSQL contract (opt-in) > stores only a hashed, purpose-bound invitation and consumes it once"
+        "auth/email lifecycle PostgreSQL contract (opt-in) > consumes a purpose-bound invitation once and starts a 30-day trial only after explicit admin approval"
       ]
     },
     {
@@ -570,6 +570,7 @@
       "expectedStatus": "passed",
       "criticalTags": ["tenant", "facility", "mobile"],
       "fullTitlePaths": [
+        "mobile attachment fencing against disposable PostgreSQL > allows exact pending scanner recovery while rejecting hostile rescan claims",
         "mobile attachment fencing against disposable PostgreSQL > proves migrated trigger plus real-table concurrency fencing with the application role"
       ]
     },
