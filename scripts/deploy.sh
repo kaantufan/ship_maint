@@ -92,6 +92,9 @@ EMAIL_MIGRATION_ONE_STATE=""
 EMAIL_MIGRATION_TWO_STATE=""
 EMAIL_MIGRATION_TWO_SUCCESS_AT=""
 MANUAL_APPROVAL_MIGRATION_STATE=""
+MANUAL_APPROVAL_MIGRATION_SUCCESS_AT=""
+# shellcheck source=scripts/lib/deploy-migrations.sh
+source "${SCRIPT_DIR}/lib/deploy-migrations.sh"
 ROLLBACK_TAG_SHA=""
 ROLLBACK_COMPOSE_OVERRIDE=""
 ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
@@ -216,10 +219,10 @@ load_env_file_safely() {
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|NERYTH_RELEASE_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
-            RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
+            RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|ENV_PREFLIGHT_SHA256|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
             DEPLOY_MONITOR_TIMEOUT_SECONDS|DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
-            FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
+            FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|MANUAL_APPROVAL_*|MOBILE_MIGRATION_*|QUIESCENCE_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
             RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|APPROVAL_RECEIPT_*|APPROVED_IMAGE_MANIFEST_SHA256|USE_PREPARED_IMAGES|PREPARED_*|COMPOSE_*|DOCKER_*)
                 echo "❌ .env may not override deploy control variable ${key}."
                 return 1
@@ -605,6 +608,14 @@ verify_local_storage_migration_receipt() {
         echo "❌ Existing local storage volume authority is unsafe or stale." >&2
         return 1
     fi
+}
+
+verify_deploy_environment_and_storage() {
+    [ "$(sha256_file "${PROJECT_DIR}/.env")" = "$ENV_PREFLIGHT_SHA256" ] || {
+        echo "❌ .env changed after release preflight; refusing the migration/start boundary."
+        return 1
+    }
+    verify_local_storage_migration_receipt
 }
 
 validate_approval_receipt() {
@@ -1219,6 +1230,7 @@ SQL
     )" || return 1
 
     MANUAL_APPROVAL_MIGRATION_STATE=""
+    MANUAL_APPROVAL_MIGRATION_SUCCESS_AT=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         separators="${line//[^|]/}"
@@ -1248,6 +1260,7 @@ SQL
         MANUAL_APPROVAL_MIGRATION_STATE=invalid
     else
         MANUAL_APPROVAL_MIGRATION_STATE=applied
+        MANUAL_APPROVAL_MIGRATION_SUCCESS_AT="$success_at"
     fi
 }
 
@@ -1433,7 +1446,8 @@ verify_prepared_images_before_mutation() {
 }
 
 write_recovery_manifest() {
-    local approval_context='null'
+    local approval_context='null' migration_manifest
+    migration_manifest="$(quiescence_migration_source_manifest)" || return 1
     RECOVERY_MANIFEST_STAGING="${RECOVERY_MANIFEST}.tmp.$$"
     if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ] || [ -e "$RECOVERY_MANIFEST_STAGING" ]; then
         echo "❌ Forward-recovery state already exists; refusing to overwrite it."
@@ -1465,10 +1479,8 @@ write_recovery_manifest() {
     if ! jq -n \
         --arg expectedSha "$EXPECTED_SHA" \
         --arg runningReleaseSha "$RUNNING_RELEASE_SHA" \
-        --arg migrationOne "$EMAIL_MIGRATION_ONE" \
-        --arg migrationOneChecksum "$EMAIL_MIGRATION_ONE_CHECKSUM" \
-        --arg migrationTwo "$EMAIL_MIGRATION_TWO" \
-        --arg migrationTwoChecksum "$EMAIL_MIGRATION_TWO_CHECKSUM" \
+        --argjson migrations "$migration_manifest" \
+        --arg environmentSha256 "$ENV_PREFLIGHT_SHA256" \
         --arg oldBackendId "$OLD_BACKEND_CONTAINER_ID" \
         --arg oldBackendImage "$BACKEND_IMAGE_ID" \
         --arg oldBackendConfig "$OLD_BACKEND_CONFIG_HASH" \
@@ -1486,10 +1498,8 @@ write_recovery_manifest() {
           version: 1,
           expectedSha: $expectedSha,
           runningReleaseSha: $runningReleaseSha,
-          migrations: [
-            {name: $migrationOne, checksum: $migrationOneChecksum},
-            {name: $migrationTwo, checksum: $migrationTwoChecksum}
-          ],
+          migrations: $migrations,
+          environmentSha256: $environmentSha256,
           old: {
             backend: {containerId: $oldBackendId, imageId: $oldBackendImage, configHash: $oldBackendConfig},
             worker: {containerId: $oldWorkerId, imageId: $oldWorkerImage, configHash: $oldWorkerConfig},
@@ -1503,9 +1513,12 @@ write_recovery_manifest() {
         } | if $approval == null then . else . + {approval: $approval} end' > "$RECOVERY_MANIFEST_STAGING"; then
         return 1
     fi
+    # Persist the receipt bytes and directory entry before crossing the schema boundary.
+    sync -f "$RECOVERY_MANIFEST_STAGING" || return 1
     mv -f -- "$RECOVERY_MANIFEST_STAGING" "$RECOVERY_MANIFEST"
     RECOVERY_MANIFEST_STAGING=""
-    chmod 600 "$RECOVERY_MANIFEST"
+    chmod 600 "$RECOVERY_MANIFEST" || return 1
+    sync -f "$STATE_DIR"
 }
 
 write_deployed_marker() {
@@ -2001,23 +2014,27 @@ prune_old_rollback_images() {
 
 load_and_validate_recovery_manifest() {
     local mode
-    local owner
+    local owner migration_manifest
 
     [ -f "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ] || return 1
     mode="$(stat -c '%a' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%Lp' "$RECOVERY_MANIFEST")" || return 1
     owner="$(stat -c '%u' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%u' "$RECOVERY_MANIFEST")" || return 1
     [ "$mode" = 600 ] && [ "$owner" = "$(id -u)" ] || return 1
+    [ "$(stat -c '%h' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%l' "$RECOVERY_MANIFEST")" = 1 ] || return 1
+    migration_manifest="$(quiescence_migration_source_manifest)" || return 1
 
-    jq -e '
+    jq -e --argjson sourceMigrations "$migration_manifest" --arg environmentSha256 "$ENV_PREFLIGHT_SHA256" '
       type == "object" and
-      (keys == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"] or
-       keys == ["approval", "expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"]) and
+      (keys - ["approval", "environmentSha256"] == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"]) and
       .version == 1 and
       (.expectedSha | type == "string") and
       (.runningReleaseSha | type == "string") and
-      (.migrations | type == "array" and length == 2) and
-      (.migrations[0] | type == "object" and keys == ["checksum", "name"]) and
-      (.migrations[1] | type == "object" and keys == ["checksum", "name"]) and
+      (.migrations | type == "array") and
+      (if (.migrations | length) == 2 then .migrations == $sourceMigrations[0:2]
+       else (.migrations == $sourceMigrations and .environmentSha256 == $environmentSha256) end) and
+      (if has("environmentSha256") then
+        (.environmentSha256 | type == "string" and test("^[0-9a-f]{64}$")) and .environmentSha256 == $environmentSha256
+       else true end) and
       (.old | type == "object" and keys == ["backend", "frontend", "worker"]) and
       (.new | type == "object" and keys == ["backend", "frontend", "worker"]) and
       ([.old.backend, .old.worker, .old.frontend] | all(
@@ -2123,12 +2140,12 @@ resume_forward_deployment() {
             echo "❌ One or more recorded forward image IDs are unavailable."
             return 1
     fi
-    classify_email_migrations && classify_manual_approval_migration || {
+    classify_email_migrations && classify_manual_approval_migration && classify_mobile_migrations || {
         echo "❌ Could not prove exact migration history for forward recovery."
         return 1
     }
     if [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ] ||
-       [ "$MANUAL_APPROVAL_MIGRATION_STATE" != applied ]; then
+       [ "$MANUAL_APPROVAL_MIGRATION_STATE" != applied ] || [ "$MOBILE_MIGRATION_STATE" != applied ]; then
         echo "❌ Forward recovery requires every quiescence migration terminal-successful."
         return 1
     fi
@@ -2141,6 +2158,10 @@ resume_forward_deployment() {
     MIGRATION_STARTED=true
     APP_REPLACEMENT_ATTEMPTED=true
     NEW_SHA="$EXPECTED_SHA"
+    # Re-attest current environment and volume authority after all history/image checks.
+    verify_deploy_environment_and_storage || return 1
+    # Final no-writer proof immediately before starting the exact forward images.
+    require_zero_app_sessions || return 1
     docker compose -f "$COMPOSE_FILE" -f "$RECOVERY_COMPOSE_OVERRIDE" \
         up -d --no-build --no-deps backend worker frontend
     if ! wait_for_health "Forward recovery" 12 true true true \
@@ -2488,8 +2509,10 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_
         echo "❌ Deployed marker matches expected SHA but the checkout does not."
         exit 1
     }
-    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
-    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+    load_quiescence_migration_checksums || {
+        echo "❌ Could not establish immutable local migration checksums."
+        exit 1
+    }
     if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
         load_and_validate_recovery_manifest || {
             echo "❌ Committed marker has a stale or unsafe recovery manifest; refusing cleanup."
@@ -2531,15 +2554,10 @@ if [ "$RESUME_FORWARD" = true ]; then
         echo "❌ Forward recovery requires the clean checkout at the exact expected SHA."
         exit 1
     fi
-    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
-    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
-    MANUAL_APPROVAL_MIGRATION_CHECKSUM="$(sha256_file "backend/prisma/migrations/${MANUAL_APPROVAL_MIGRATION}/migration.sql")"
-    if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-       [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-       [[ ! "$MANUAL_APPROVAL_MIGRATION_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+    load_quiescence_migration_checksums || {
         echo "❌ Could not establish immutable local migration checksums."
         exit 1
-    fi
+    }
     resume_forward_deployment
     exit 0
 fi
@@ -2603,15 +2621,10 @@ if [ "$NEW_SHA" != "$EXPECTED_SHA" ]; then
 fi
 echo "   Deploy commit: ${NEW_SHA}"
 
-EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
-EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
-MANUAL_APPROVAL_MIGRATION_CHECKSUM="$(sha256_file "backend/prisma/migrations/${MANUAL_APPROVAL_MIGRATION}/migration.sql")"
-if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-   [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-   [[ ! "$MANUAL_APPROVAL_MIGRATION_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+load_quiescence_migration_checksums || {
     echo "❌ Could not establish immutable local migration checksums."
     false
-fi
+}
 
 # Reconcile operational schedules before touching application images. A cron
 # failure must never happen after a successful app rollout and trigger rollback.
@@ -2712,6 +2725,7 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
     echo "🔐 Provisioning least-privilege application database roles..."
     provision_app_database_roles || false
     echo "🗄️  Applying all migrations to the proved-empty database..."
+    verify_deploy_environment_and_storage || false
     MIGRATION_STARTED=true
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
@@ -2719,12 +2733,12 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
 else
   # Classify all exact quiescence migrations from owner-visible Prisma history. Human prose
   # from `prisma migrate status` is intentionally never parsed.
-  if ! classify_email_migrations || ! classify_manual_approval_migration; then
+  if ! classify_email_migrations || ! classify_manual_approval_migration || ! classify_mobile_migrations; then
     echo "❌ Quiescence migration history is malformed or could not be classified."
     false
   fi
   if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ] ||
-     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = invalid ]; then
+     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = invalid ] || [ "$MOBILE_MIGRATION_STATE" = invalid ]; then
     echo "❌ Quiescence migration history is unresolved, duplicated, out of order, or checksum-invalid."
     false
   fi
@@ -2734,7 +2748,7 @@ else
   fi
 
   if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ] ||
-     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = pending ]; then
+     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = pending ] || [ "$MOBILE_MIGRATION_STATE" = pending ]; then
     MAINTENANCE_MODE=true
     APP_REPLACEMENT_ATTEMPTED=true
     OLD_WRITERS_STOPPED=true
@@ -2790,12 +2804,14 @@ else
     fi
     echo "ℹ️  ${EXPIRED_EMAIL_LEASE_COUNT} expired EMAIL PROCESSING rows will be quarantined as ambiguous."
 
+    verify_deploy_environment_and_storage || false
     write_recovery_manifest || {
         echo "❌ Could not atomically persist owner-only forward-recovery state."
         false
     }
 
     echo "🗄️  Running database migrations across the fail-forward boundary..."
+    verify_deploy_environment_and_storage || false
     # TOCTOU gate: nothing may run between this second app-role session proof
     # and the explicit migration-started boundary.
     require_zero_app_sessions || false
@@ -2804,9 +2820,10 @@ else
         -e DIRECT_URL \
         backend npx prisma migrate deploy
   else
-    # Both exact migrations are terminal-successful: preserve the established
+    # All incompatible migrations are terminal-successful: preserve the established
     # zero-downtime migration/app replacement path and normal image rollback.
     echo "🗄️  Running database migrations..."
+    verify_deploy_environment_and_storage || false
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
         backend npx prisma migrate deploy
@@ -2823,6 +2840,7 @@ provision_app_database_roles || false
 # Recreate only services whose image or configuration changed. This avoids a
 # full-stack outage and preserves healthy database/Redis containers.
 echo "🚀 Starting application services..."
+verify_deploy_environment_and_storage || false
 APP_REPLACEMENT_ATTEMPTED=true
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 

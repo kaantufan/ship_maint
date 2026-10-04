@@ -24,6 +24,16 @@ const manualApprovalMigrationChecksum = '4184ebaf43c356416e5782b69ac053b09b174c5
 const appliedRows = `${migrationOne}|${migrationOneChecksum}|100|1|0\n${migrationTwo}|${migrationTwoChecksum}|200|1|0\n`;
 const manualApprovalAppliedRows = `${manualApprovalMigration}|${manualApprovalMigrationChecksum}|300|1|0\n`;
 
+const mobileMigrationNames = [
+  '20260827010000_mobile_attachment_evidence_manifest',
+  '20260827020000_mobile_sync_append_only_recovery',
+  '20260827030000_mobile_work_order_review_receipts',
+  '20261003202000_mobile_attachment_pending_scan_rescan',
+];
+const mobileMigrationChecksums = mobileMigrationNames.map((name) => crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(root, 'backend/prisma/migrations', name, 'migration.sql'))).digest('hex'));
+const mobileAppliedRows = mobileMigrationNames.map((name, index) => `${name}|${mobileMigrationChecksums[index]}|${400 + index * 100}|1|0\n`).join('');
+
 function writeExecutable(file, body) {
   fs.writeFileSync(file, body, { mode: 0o755 });
 }
@@ -35,6 +45,7 @@ function createFixture(t, scenario = {}) {
   fs.mkdirSync(path.join(dir, 'backend', 'prisma', 'migrations', migrationOne), { recursive: true });
   fs.mkdirSync(path.join(dir, 'backend', 'prisma', 'migrations', migrationTwo), { recursive: true });
   fs.mkdirSync(path.join(dir, 'backend', 'prisma', 'migrations', manualApprovalMigration), { recursive: true });
+  for (const name of mobileMigrationNames) fs.mkdirSync(path.join(dir, 'backend/prisma/migrations', name), { recursive: true });
   fs.mkdirSync(path.join(dir, '.git'));
   fs.mkdirSync(path.join(dir, 'bin'));
   fs.mkdirSync(path.join(dir, 'state'));
@@ -43,10 +54,12 @@ function createFixture(t, scenario = {}) {
   for (const relative of [
     'scripts/deploy.sh',
     'scripts/lib/deploy-rollback.sh',
+    'scripts/lib/deploy-migrations.sh',
     'scripts/lib/run-bounded-command.sh',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
     `backend/prisma/migrations/${manualApprovalMigration}/migration.sql`,
+    ...mobileMigrationNames.map((name) => `backend/prisma/migrations/${name}/migration.sql`),
   ]) {
     fs.copyFileSync(path.join(root, relative), path.join(dir, relative));
   }
@@ -98,6 +111,8 @@ function createFixture(t, scenario = {}) {
     manualApprovalMigrationRows: scenario.migrationRows === appliedRows
       ? manualApprovalAppliedRows
       : '',
+    // A pending manual prerequisite cannot coexist with terminal mobile migrations.
+    mobileMigrationRows: scenario.migrationRows === appliedRows && scenario.manualApprovalMigrationRows !== '' ? mobileAppliedRows : '',
     sessionCounts: ['0', '0'],
     queueCount: '0',
     activeLeaseCount: '0',
@@ -280,6 +295,10 @@ if (action === 'exec') {
       else process.stdout.write('t|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600\n');
     } else if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
     else if (input.includes('neryth:manual-approval-migration-history')) process.stdout.write(scenario.manualApprovalMigrationRows);
+    else if (input.includes('neryth:mobile-migration-history')) {
+      if (scenario.envDriftOnHistory) fs.appendFileSync(process.cwd() + '/.env', 'MOBILE_FIXTURE_DRIFT=true\n');
+      process.stdout.write(scenario.mobileMigrationRows);
+    }
     else if (input.includes('neryth:app-sessions')) {
       const values = scenario.sessionCounts || ['0', '0'];
       process.stdout.write(String(values[Math.min(runtime.sessionIndex++, values.length - 1)]) + '\n'); save();
@@ -299,7 +318,10 @@ if (action === 'exec') {
     process.stdout.write(String(scenario.queueCount) + '\n'); process.exit(0);
   }
 }
-if (action === 'run') process.exit(scenario.migrationFail ? 1 : 0);
+if (action === 'run') {
+  if (scenario.envDriftOnMigration && tail.includes('migrate') && tail.includes('deploy')) fs.appendFileSync(process.cwd() + '/.env', 'MOBILE_FIXTURE_AFTER_MIGRATE=true\n');
+  process.exit(scenario.migrationFail ? 1 : 0);
+}
 if (action === 'up') {
   const mentionsApp = ['backend', 'worker', 'frontend'].some((name) => tail.includes(name)) || tail.includes('--remove-orphans');
   if (mentionsApp) {
@@ -382,6 +404,16 @@ if (process.env.HARNESS_BLOCK_SLEEP === 'true' && seconds === '120') {
 } else if (process.env.HARNESS_TERM_DURING_SLEEP === 'true' && seconds === '120') {
   process.exit(143);
 }
+`);
+  writeExecutable(path.join(dir, 'bin', 'sync'), String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const scenario = JSON.parse(fs.readFileSync(process.env.HARNESS_SCENARIO, 'utf8'));
+fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['sync', ...args]) + '\n');
+if (scenario.receiptSyncFail && args.some((arg) => arg.includes('email-quarantine-forward-recovery'))) process.exit(1);
+if (scenario.envDriftOnReceiptSync && args.at(-1) === process.env.NERYTH_STATE_DIR) fs.appendFileSync(process.cwd() + '/.env', 'MOBILE_FIXTURE_AFTER_RECEIPT=true\n');
+const fd = fs.openSync(args.at(-1), fs.constants.O_RDONLY);
+try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 `);
   writeExecutable(path.join(dir, 'scripts', 'backup.sh'), '#!/bin/sh\nexit 0\n');
   writeExecutable(path.join(dir, 'scripts', 'monitor.sh'), '#!/bin/sh\n[ "${HARNESS_HEALTH_FAIL:-false}" != true ]\n');
@@ -551,6 +583,118 @@ function commandIndex(entries, predicate) {
 }
 
 function registerTests() {
+
+  test('mobile-only pending migrations quiesce old writers with legacy migrations applied', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: '' });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    const stop = commandIndex(entries, (entry) => entry[0] === 'docker' && entry[1] === 'stop');
+    const migrate = commandIndex(entries, (entry) => entry.includes('migrate') && entry.includes('deploy'));
+    assert.ok(stop >= 0 && migrate > stop, 'mobile NOT NULL boundary must stop exact old writers first');
+    assert.deepEqual(entries[stop].slice(2), ['old-backend-id', 'old-worker-id']);
+    const receiptSync = commandIndex(entries, (entry) => entry[0] === 'sync' && entry.some((arg) => arg.includes('email-quarantine-forward-recovery')));
+    const directorySync = commandIndex(entries, (entry) => entry[0] === 'sync' && entry.at(-1) === path.join(fixture.dir, 'state'));
+    assert.ok(receiptSync > stop && directorySync > receiptSync && migrate > directorySync, 'receipt and directory must be fsynced before migrate');
+  });
+
+  for (const failure of ['migration', 'health']) {
+    test(`mobile-only pending ${failure} failure retains exact receipt and never restores old writers`, (t) => {
+      const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: '', migrationFail: failure === 'migration' });
+      const result = runDeploy(fixture, [], failure === 'health' ? { HARNESS_HEALTH_FAIL: 'true' } : {});
+      assert.notEqual(result.status, 0);
+      const entries = commands(fixture);
+      assert.equal(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'start'), false);
+      assert.equal(entries.some((entry) => entry.includes('--force-recreate')), false);
+      const receiptPath = path.join(fixture.dir, 'state/email-quarantine-forward-recovery.json');
+      assert.ok(fs.existsSync(receiptPath), 'mobile boundary must preserve a durable forward receipt');
+      const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+      assert.deepEqual(receipt.migrations.map(({ name }) => name), [migrationOne, migrationTwo, manualApprovalMigration, ...mobileMigrationNames]);
+      assert.deepEqual(receipt.migrations.slice(3).map(({ checksum }) => checksum), mobileMigrationChecksums);
+      assert.equal(receipt.environmentSha256, crypto.createHash('sha256').update(fs.readFileSync(path.join(fixture.dir, '.env'))).digest('hex'));
+      assert.equal(fs.statSync(receiptPath).mode & 0o777, 0o600);
+      assert.equal(fs.readFileSync(path.join(fixture.dir, 'state/deployed-sha'), 'utf8').trim(), runningSha);
+      const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+      assert.equal(runtime.services.backend.running, false);
+      assert.equal(runtime.services.worker.running, false);
+    });
+  }
+
+  test('mobile-only pending session drift before migration restores exact old writers', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: '', sessionCounts: ['0', '1'] });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    const entries = commands(fixture);
+    assert.equal(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')), false);
+    assert.deepEqual(entries.find((entry) => entry[0] === 'docker' && entry[1] === 'start')?.slice(2), ['old-backend-id', 'old-worker-id']);
+    assert.equal(fs.existsSync(path.join(fixture.dir, 'state/email-quarantine-forward-recovery.json')), false);
+  });
+
+
+  test('mobile receipt durability failure restores exact old writers before migration', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: '', receiptSyncFail: true });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    const entries = commands(fixture);
+    assert.equal(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')), false);
+    assert.deepEqual(entries.find((entry) => entry[0] === 'docker' && entry[1] === 'start')?.slice(2), ['old-backend-id', 'old-worker-id']);
+  });
+
+
+  for (const [name, scenario, crossed] of [
+    ['history proof', { envDriftOnHistory: true }, false],
+    ['durable receipt', { envDriftOnReceiptSync: true }, false],
+    ['migration execution', { envDriftOnMigration: true }, true],
+  ]) {
+    test(`mobile normal deploy env drift during ${name} refuses the next mutation boundary`, (t) => {
+      const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: '', ...scenario });
+      const result = runDeploy(fixture);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout + result.stderr, /env changed after release preflight/);
+      const entries = commands(fixture);
+      assert.equal(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')), crossed);
+      assert.equal(entries.some((entry) => entry.includes('up') && (entry.includes('backend') || entry.includes('--remove-orphans'))), false);
+      const restarts = entries.filter((entry) => entry[0] === 'docker' && entry[1] === 'start');
+      if (crossed) assert.equal(restarts.length, 0);
+      else assert.deepEqual(restarts[0]?.slice(2), ['old-backend-id', 'old-worker-id']);
+      assert.equal(fs.existsSync(path.join(fixture.dir, 'state/email-quarantine-forward-recovery.json')), crossed);
+      assert.equal(fs.readFileSync(path.join(fixture.dir, 'state/deployed-sha'), 'utf8').trim(), runningSha);
+    });
+  }
+
+  const mobileRows = mobileAppliedRows.trim().split('\n');
+  for (const [name, rows, succeeds] of [
+    ['all terminal', mobileAppliedRows, true],
+    ['all pending', '', true],
+    ['ordered pending suffix', mobileRows.slice(0, 2).join('\n') + '\n', true],
+    ['earlier rollback then success', `${mobileMigrationNames[0]}|${mobileMigrationChecksums[0]}|350|0|1\n${mobileAppliedRows}`, true],
+    ['checksum mismatch', mobileAppliedRows.replace(mobileMigrationChecksums[1], '0'.repeat(64)), false],
+    ['duplicate success', `${mobileAppliedRows}${mobileRows[0]}\n`, false],
+    ['missing prerequisite', mobileRows.slice(1).join('\n') + '\n', false],
+    ['unfinished attempt', mobileAppliedRows.replace('|500|1|0', '|500|0|0'), false],
+    ['newer rollback', `${mobileAppliedRows}${mobileMigrationNames[0]}|${mobileMigrationChecksums[0]}|450|0|1\n`, false],
+    ['rollback before prerequisite', `${mobileAppliedRows}${mobileMigrationNames[1]}|${mobileMigrationChecksums[1]}|350|0|1\n`, false],
+    ['equal timestamps', mobileAppliedRows.replace('|500|', '|400|'), false],
+    ['reverse timestamps', mobileAppliedRows.replace('|500|', '|750|'), false],
+    ['malformed columns', `${mobileRows[0]}|extra\n`, false],
+    ['unknown migration row', 'untrusted|'+ '0'.repeat(64) + '|400|1|0\n', false],
+  ]) {
+    test(`mobile history matrix: ${name}`, (t) => {
+      const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: rows });
+      const result = runDeploy(fixture);
+      assert.equal(result.status === 0, succeeds, result.stderr || result.stdout);
+      if (!succeeds) assert.equal(commands(fixture).some((entry) => entry.includes('migrate') && entry.includes('deploy')), false);
+    });
+  }
+
+  test('mobile source missing rejects deploy before migration', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    fs.rmSync(path.join(fixture.dir, 'backend/prisma/migrations', mobileMigrationNames[0], 'migration.sql'));
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    assert.equal(commands(fixture).some((entry) => entry.includes('migrate') && entry.includes('deploy')), false);
+  });
+
   test('--skip-backup fails without exact fresh off-site evidence when host NODE_ENV is absent', (t) => {
     const fixture = createFixture(t);
     fs.rmSync(path.join(fixture.dir, 'state', 'last-backup.json'));
@@ -806,6 +950,9 @@ module.exports = {
   manualApprovalMigration,
   appliedRows,
   manualApprovalAppliedRows,
+  mobileMigrationNames,
+  mobileMigrationChecksums,
+  mobileAppliedRows,
   oldAppImage,
   oldFrontendImage,
   newAppImage,

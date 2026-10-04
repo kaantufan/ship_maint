@@ -529,6 +529,7 @@ test('installer ignores hostile PATH and reconciles an exact SIGKILL transaction
   const plist = path.join(plistDirectory, 'com.neryth.owner-backup-pull.plist');
   const installRoot = path.join(home, 'Library', 'Application Support', 'NerythBackupPull');
   const recoveryRoot = path.join(home, 'Library', 'Application Support', 'NerythBackupRecovery');
+  const backupRoot = path.join(fs.realpathSync(fixture), 'offsite backups & recovery');
   const fingerprint = 'A'.repeat(40);
 
   fs.mkdirSync(libraries, { recursive: true, mode: 0o700 });
@@ -544,6 +545,7 @@ test('installer ignores hostile PATH and reconciles an exact SIGKILL transaction
 
   writeExecutable(path.join(scripts, 'pull-encrypted-backup.sh'), `#!/bin/bash
 [ "\${NERYTH_OWNER_MAC_COMMISSION_FULL_VERIFY:-}" = true ]
+[ "\${NERYTH_OWNER_OFFSITE_BACKUP_ROOT:-}" = ${JSON.stringify(backupRoot)} ]
 `);
   fs.writeFileSync(path.join(libraries, 'backup-manifest.sh'), '# fixture\n', { mode: 0o600 });
   fs.writeFileSync(path.join(libraries, 'owner-mac-recovery-contract.cjs'), `#!/usr/bin/env node
@@ -606,7 +608,7 @@ esac
   assert.doesNotMatch(installerFixture, /\/bin\/launchctl/);
   fs.writeFileSync(installer, installerFixture, { mode: 0o700 });
 
-  const invoke = (crash, bootoutFail = false) => spawnSync('/bin/bash', [
+  const invoke = (crash, bootoutFail = false, selectedRoot = backupRoot) => spawnSync('/bin/bash', [
     installer, '--signer-fingerprint', fingerprint,
   ], {
     encoding: 'utf8',
@@ -618,6 +620,7 @@ esac
       FAKE_LAUNCH_LOG: launchLog,
       FAKE_LAUNCH_STATE: launchState,
       HOME: home,
+      NERYTH_OWNER_OFFSITE_BACKUP_ROOT: selectedRoot,
       PATH: fakeBin,
     },
   });
@@ -674,5 +677,21 @@ esac
     'crash fixture must leave the new LaunchAgent loaded before killing the installer');
   assert.equal(bootstrapHashes[1], oldPlistHash, 'retry must first restore the exact prior LaunchAgent');
   assert.notEqual(bootstrapHashes.at(-1), oldPlistHash, 'retry must then activate the immutable new generation');
+  assert.ok(fs.readFileSync(plist, 'utf8').includes(
+    `<key>NERYTH_OWNER_OFFSITE_BACKUP_ROOT</key><string>${backupRoot.replaceAll('&', '&amp;')}</string>`,
+  ), 'scheduled pulls must use the same real backup root as the commissioning probe');
+  const rootSymlink = path.join(fixture, 'offsite-link');
+  fs.symlinkSync(backupRoot, rootSymlink);
+  const stableArtifacts = snapshotArtifacts();
+  for (const unsafeRoot of [
+    'relative-backups', rootSymlink, `${rootSymlink}/`, `${rootSymlink}/child`,
+    `${backupRoot}/.`, `${backupRoot}/../outside`, `${backupRoot}//child`, `${backupRoot}\nextra`,
+  ]) {
+    const refusedRoot = invoke(false, false, unsafeRoot);
+    assert.notEqual(refusedRoot.status, 0);
+    assert.match(refusedRoot.stderr, /backup root must be an absolute real directory/);
+    assert.deepEqual(snapshotArtifacts(), stableArtifacts,
+      'unsafe root rejection must precede changes to installed recovery artifacts');
+  }
   assert.equal(fs.existsSync(fakeCatCalled), false);
 });

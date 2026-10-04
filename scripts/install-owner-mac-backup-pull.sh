@@ -25,6 +25,21 @@ fi
 [[ "$HOME" =~ ^/Users/[A-Za-z0-9._-]+$ ]] || refuse "Owner Mac HOME path is outside the fixed user contract."
 
 OWNER_UID=$(/usr/bin/id -u)
+BACKUP_ROOT="${NERYTH_OWNER_OFFSITE_BACKUP_ROOT:-${HOME}/NerythOffsiteBackups}"
+if [[ "$BACKUP_ROOT" != /* || "$BACKUP_ROOT" = */ || "$BACKUP_ROOT" = *//* ]] \
+    || [[ "$BACKUP_ROOT" =~ (^|/)\.\.?(/|$) ]] \
+    || [[ "$BACKUP_ROOT" = *$'\n'* || "$BACKUP_ROOT" = *$'\r'* ]]; then
+    refuse "Owner off-site backup root must be an absolute real directory."
+fi
+backup_root_ancestor=$BACKUP_ROOT
+while :; do
+    if [ -L "$backup_root_ancestor" ] \
+        || { [ -e "$backup_root_ancestor" ] && [ ! -d "$backup_root_ancestor" ]; }; then
+        refuse "Owner off-site backup root must be an absolute real directory."
+    fi
+    [ "$backup_root_ancestor" = / ] && break
+    backup_root_ancestor=$(/usr/bin/dirname "$backup_root_ancestor")
+done
 case "$0" in
     /*) INSTALLER_PATH=$0 ;;
     *) INSTALLER_PATH="$(/bin/pwd -P)/$0" ;;
@@ -405,7 +420,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for directory in "$INSTALL_ROOT" "$GENERATIONS_ROOT" "$RECOVERY_ROOT" "$LOG_DIR" "$PLIST_DIRECTORY"; do
+for directory in "$INSTALL_ROOT" "$GENERATIONS_ROOT" "$RECOVERY_ROOT" "$LOG_DIR" "$PLIST_DIRECTORY" "$BACKUP_ROOT"; do
     safe_user_directory "$directory"
 done
 
@@ -610,6 +625,10 @@ if /bin/launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
         || refuse "Loaded Owner-Mac LaunchAgent has no safe rollback plist."
 fi
 
+# Preserve the selected root in both the commissioning probe and scheduled pulls.
+BACKUP_ROOT_XML=$(/usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin \
+    "$NODE_BIN" -e 'process.stdout.write(process.argv[1].replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"))' \
+    "$BACKUP_ROOT")
 PLIST_TEMP=$PLIST_STAGING
 [ ! -e "$PLIST_TEMP" ] && [ ! -L "$PLIST_TEMP" ] \
     || refuse "Owner-Mac LaunchAgent staging destination is occupied."
@@ -627,6 +646,7 @@ PLIST_TEMP=$PLIST_STAGING
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/opt/neryth/owner-mac-recovery/toolchains/v1/bin:/usr/bin:/bin</string>
+    <key>NERYTH_OWNER_OFFSITE_BACKUP_ROOT</key><string>${BACKUP_ROOT_XML}</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>1800</integer>
@@ -676,6 +696,7 @@ fi
 /usr/bin/env -i HOME="$HOME" \
     PATH=/opt/neryth/owner-mac-recovery/toolchains/v1/bin:/usr/bin:/bin \
     NERYTH_OWNER_MAC_COMMISSION_FULL_VERIFY=true \
+    NERYTH_OWNER_OFFSITE_BACKUP_ROOT="$BACKUP_ROOT" \
     /bin/bash "${GENERATION_SCRIPTS}/pull-encrypted-backup.sh" \
     || refuse "Owner-Mac recovery commissioning probe failed; prior LaunchAgent will be restored."
 
