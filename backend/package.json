@@ -10,7 +10,7 @@
         "pretest": "npm run prepare:shared && npm run test:security:dependencies",
         "pretest:coverage": "npm run prepare:shared && npm run test:security:dependencies",
         "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
-        "build": "tsc",
+        "build": "tsc -p tsconfig.build.json && npm run test:build-boundary",
         "start": "node dist/index.js",
         "test": "vitest run",
         "test:commercial-packages": "vitest run src/services/commercialPackageAcceptance.test.ts src/services/planService.test.ts src/services/subscriptionLifecycleService.test.ts src/services/subscriptionUsageService.test.ts src/services/tenantQuotaService.test.ts src/routes/registration.test.ts src/routes/registration.beta.test.ts src/routes/registration.security.test.ts src/routes/admin.test.ts",
@@ -52,7 +52,8 @@
         "quality:ai:contract": "node --test ../scripts/ai-eval-host-installer-v1.test.cjs scripts/ai-eval-prisma-engine-lock.test.cjs scripts/ai-eval-runner-contract.test.cjs scripts/ai-eval-egress-proxy.test.cjs scripts/ai-eval-release-controller.test.cjs && vitest run src/config/aiConfig.test.ts src/services/ai/aiProviderOpenAIContract.test.ts src/services/ai/promptBudget.test.ts src/services/ai/evaluation/qualityGate.test.ts src/services/ai/evaluation/ragEvaluator.test.ts",
         "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js",
         "backfill:document-content-sha256": "ts-node scripts/backfill-document-content-sha256.ts",
-        "reconcile:document-malware": "node dist/scripts/reconcileDocumentMalwareScans.js"
+        "reconcile:document-malware": "node dist/scripts/reconcileDocumentMalwareScans.js",
+        "test:build-boundary": "node --test scripts/production-build-boundary.test.cjs"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.990.0",
