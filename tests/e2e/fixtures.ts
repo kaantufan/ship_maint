@@ -347,12 +347,20 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         // hydration before a caller starts another navigation. Otherwise the
         // second navigation can abort the winning refresh response after the
         // server rotated the cookie and strand the next route on its loader.
-        const meResponse = page.waitForResponse((response) => (
-            response.url().includes('/api/auth/me')
-            && response.request().method() === 'GET'
+        const hydrationResponse = page.waitForResponse((response) => (
+            (response.url().includes('/api/auth/me')
+                && response.request().method() === 'GET')
+            || (response.url().includes('/api/auth/refresh')
+                && response.request().method() === 'POST'
+                && response.status() >= 400
+                && response.status() !== 409)
         ));
         await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: 10_000 });
-        expect((await meResponse).ok()).toBe(true);
+        const hydrated = await hydrationResponse;
+        expect(
+            hydrated.ok() && new URL(hydrated.url()).pathname.endsWith('/auth/me'),
+            `Cached session hydration failed at ${new URL(hydrated.url()).pathname}: HTTP ${hydrated.status()}`,
+        ).toBe(true);
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
         await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
         await suppressPostLoginGreeting(page, cached.principal);
