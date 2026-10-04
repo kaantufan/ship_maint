@@ -317,6 +317,10 @@ async function refreshCachedSessionSnapshot(
     session: AuthenticatedSession,
 ): Promise<void> {
     try {
+        // DOMContentLoaded can precede the SPA's first hydration request. An
+        // idle request set alone therefore cannot attest a newly loaded page.
+        await readPersistedAuthenticatedPrincipal(page, session.principal);
+        await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
         await waitForAuthenticationQuiescence(page);
         const abortedRefreshes = authenticationActivity.get(page)?.abortedRefreshes ?? 0;
         if (abortedRefreshes > 0) {
@@ -480,6 +484,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     expect(isBoundedJwt(accessToken)).toBe(true);
     await suppressPostLoginGreeting(page, principal as AuthenticatedPrincipal);
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
+    await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
     await waitForAuthenticationQuiescence(page);
     const persistedAuth = await readPersistedAuthenticatedPrincipal(
         page,

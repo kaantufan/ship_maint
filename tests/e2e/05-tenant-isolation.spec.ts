@@ -13,7 +13,13 @@ test.describe('Tenant / Facility Isolation (A-05)', () => {
             && request.headers()['x-facility-id'] === selectedFacilityId
         ));
 
+        const hydrationResponse = loggedInAdmin.waitForResponse((response) => (
+            response.url().includes('/api/auth/me')
+            && response.request().method() === 'GET'
+        ));
         await loggedInAdmin.reload();
+        expect((await hydrationResponse).ok()).toBe(true);
+        await expect(loggedInAdmin.getByTestId('facility-switcher-trigger')).toBeVisible();
         const scopedRequest = await scopedRequestPromise;
 
         expect(scopedRequest.headers()['x-facility-id']).toBe(selectedFacilityId);
