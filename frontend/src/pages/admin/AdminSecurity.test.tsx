@@ -6,9 +6,11 @@ import AdminSecurity from './AdminSecurity';
 import { useAdminStore } from '../../store/adminStore';
 
 const mocks = vi.hoisted(() => ({
-    listPasskeys: vi.fn(),
+    getSecurity: vi.fn(),
     listSessions: vi.fn(),
-    regenerateRecoveryCodes: vi.fn(),
+    startTotpSetup: vi.fn(),
+    enableTotp: vi.fn(),
+    regenerateTotpRecoveryCodes: vi.fn(),
 }));
 
 vi.mock('../../services/adminApi', async () => {
@@ -17,9 +19,11 @@ vi.mock('../../services/adminApi', async () => {
         ...actual,
         adminSecurityAPI: {
             ...actual.adminSecurityAPI,
-            listPasskeys: mocks.listPasskeys,
+            getSecurity: mocks.getSecurity,
             listSessions: mocks.listSessions,
-            regenerateRecoveryCodes: mocks.regenerateRecoveryCodes,
+            startTotpSetup: mocks.startTotpSetup,
+            enableTotp: mocks.enableTotp,
+            regenerateTotpRecoveryCodes: mocks.regenerateTotpRecoveryCodes,
         },
     };
 });
@@ -46,30 +50,78 @@ describe('AdminSecurity', () => {
             isRecoveryRestricted: false,
             isAdminAuthenticated: true,
         });
-        mocks.listPasskeys.mockResolvedValue({
-            passkeys: [{ credentialId: 'credential-1', name: 'MacBook', backedUp: true, createdAt: '2026-07-01T10:00:00.000Z' }],
-            recovery: { hasCodes: true, remainingCodes: 8, totalCodes: 10, status: 'ready' },
-            enforcementMode: 'observe',
+        mocks.getSecurity.mockResolvedValue({
+            authenticator: { enabled: true, setupPending: false, periodSeconds: 30, digits: 6 },
+            recovery: { hasCodes: true, remainingCodes: 16, totalCodes: 16, requiredCodes: 16 },
+            trustedDevices: [],
+            enrollmentRequired: false,
         });
         mocks.listSessions.mockResolvedValue({ sessions: [{ id: 'session-current', authLevel: 'PASSWORD_WEBAUTHN', current: true, userAgent: 'Chrome', createdAt: '2026-07-01T10:00:00.000Z' }] });
-        mocks.regenerateRecoveryCodes.mockResolvedValue({ codes: ['ABCD1234', 'EFGH5678'] });
     });
 
-    it('renders readiness, passkey inventory and active sessions', async () => {
+    it('renders password-authenticated active sessions without passkey enrollment', async () => {
+        useAdminStore.setState({ adminAuthLevel: 'PASSWORD' });
+        mocks.listSessions.mockResolvedValue({ sessions: [{ id: 'session-current', authLevel: 'PASSWORD', current: true, userAgent: 'Chrome', createdAt: '2026-07-01T10:00:00.000Z' }] });
         renderPage();
         expect(await screen.findByRole('heading', { name: 'Admin security' })).toBeInTheDocument();
-        expect(screen.getByText('MacBook')).toBeInTheDocument();
         expect(screen.getByText('Chrome')).toBeInTheDocument();
-        expect(screen.getByText('More setup required')).toBeInTheDocument();
+        expect(screen.getByText('Authenticator app')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Revoke current' })).toBeDisabled();
+        expect(mocks.getSecurity).toHaveBeenCalledTimes(1);
     });
 
-    it('shows newly generated recovery codes only after an explicit action', async () => {
+    it.each(['security', 'sessions'])('keeps a failed %s inventory visible and refreshes both inventories on retry', async (failedQuery) => {
+        const failedApi = failedQuery === 'security' ? mocks.getSecurity : mocks.listSessions;
+        failedApi.mockRejectedValueOnce(new Error('offline'));
         renderPage();
-        await screen.findByText('MacBook');
-        expect(screen.queryByText('ABCD1234')).not.toBeInTheDocument();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Security data could not be loaded.');
+        expect(screen.queryByRole('heading', { name: 'Admin security' })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+        expect(await screen.findByRole('heading', { name: 'Admin security' })).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(mocks.getSecurity).toHaveBeenCalledTimes(2);
+        expect(mocks.listSessions).toHaveBeenCalledTimes(2);
+    });
+
+    it('reveals new recovery codes and refreshes both inventories after enabling a replacement authenticator', async () => {
+        mocks.startTotpSetup.mockResolvedValueOnce({ secret: 'TESTONLYSETUPSECRET', qrDataUrl: 'data:image/png;base64,AA==' });
+        mocks.enableTotp.mockResolvedValueOnce({ accessToken: 'test-only-replacement-token', recoveryCodes: ['test-only-recovery-01', 'test-only-recovery-02'] });
+        renderPage();
+        await screen.findByRole('heading', { name: 'Admin security' });
+        fireEvent.click(screen.getByRole('button', { name: 'Replace authenticator' }));
+        const code = await screen.findByLabelText('6-digit code', { exact: false });
+        expect(screen.getByRole('button', { name: 'Enable authenticator' })).toBeDisabled();
+        fireEvent.change(code, { target: { value: '123456' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Enable authenticator' }));
+
+        expect(await screen.findByText('test-only-recovery-01')).toBeInTheDocument();
+        expect(screen.getByText('test-only-recovery-02')).toBeInTheDocument();
+        expect(mocks.enableTotp).toHaveBeenCalledWith('123456');
+        await waitFor(() => expect(mocks.getSecurity).toHaveBeenCalledTimes(2));
+        expect(mocks.listSessions).toHaveBeenCalledTimes(2);
+        expect(useAdminStore.getState().adminAuthLevel).toBe('PASSWORD_TOTP');
+        expect(screen.queryByLabelText('6-digit code', { exact: false })).not.toBeInTheDocument();
+    });
+
+    it('replaces revealed recovery codes only after a fresh code and refreshes the security inventory', async () => {
+        mocks.regenerateTotpRecoveryCodes.mockResolvedValueOnce({ codes: ['test-only-regenerated-01', 'test-only-regenerated-02'] });
+        renderPage();
+        await screen.findByRole('heading', { name: 'Admin security' });
+        expect(screen.getByRole('button', { name: 'Regenerate codes' })).toBeDisabled();
+        const input = screen.getByLabelText('Enter a fresh authenticator code to replace all recovery codes.');
+        fireEvent.change(input, { target: { value: '123' } });
+        expect(screen.getByRole('button', { name: 'Regenerate codes' })).toBeDisabled();
+        expect(mocks.regenerateTotpRecoveryCodes).not.toHaveBeenCalled();
+        fireEvent.change(input, { target: { value: '987654' } });
         fireEvent.click(screen.getByRole('button', { name: 'Regenerate codes' }));
-        await waitFor(() => expect(mocks.regenerateRecoveryCodes).toHaveBeenCalledTimes(1));
-        expect(await screen.findByText('ABCD1234')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Copy codes' })).toBeInTheDocument();
+
+        expect(await screen.findByText('test-only-regenerated-01')).toBeInTheDocument();
+        expect(screen.getByText('test-only-regenerated-02')).toBeInTheDocument();
+        expect(mocks.regenerateTotpRecoveryCodes).toHaveBeenCalledWith('987654');
+        await waitFor(() => expect(mocks.getSecurity).toHaveBeenCalledTimes(2));
+        expect(mocks.listSessions).toHaveBeenCalledTimes(1);
+        expect(input).toHaveValue('');
     });
 });

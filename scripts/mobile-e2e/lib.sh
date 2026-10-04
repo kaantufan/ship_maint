@@ -63,7 +63,7 @@ mobile_e2e_remove_container() {
   [[ -n "$matches" ]] || return 0
   [[ "$matches" == "$container_name" ]] || mobile_e2e_die "ambiguous container inventory for $container_name"
   mobile_e2e_assert_container_owned "$container_name" "$run_nonce" || return 1
-  docker rm --force "$container_name" >/dev/null || return 1
+  docker rm --force --volumes "$container_name" >/dev/null || return 1
   matches="$(docker ps -a --filter "name=^/${container_name}$" --format '{{.Names}}')" || return 1
   [[ -z "$matches" ]] || mobile_e2e_die "container $container_name remained after removal"
 }

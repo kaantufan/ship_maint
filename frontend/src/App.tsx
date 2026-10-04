@@ -1,14 +1,18 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 // motion import removed — page transition disabled
-import { lazy, Suspense, useLayoutEffect } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAuthStore } from './store/authStore';
+import { isRoleAtLeast, useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
 import RequireFeature from './components/RequireFeature';
 import RequireCapability, { RequireNavigation } from './components/RequireCapability';
 import { CAPABILITY_KEYS } from './config/capabilityRegistry';
+import {
+    bootstrapSessionFromCookies,
+    refreshAndHydrateSession,
+} from './services/sessionRefresh';
 
 // Eagerly loaded pages (auth entry points)
 import Login from './pages/Login';
@@ -38,7 +42,9 @@ const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const MyFacilities = lazy(() => import('./pages/MyFacilities'));
 const FacilitySetup = lazy(() => import('./pages/FacilitySetup'));
-const EmailVerification = lazy(() => import('./pages/EmailVerification'));
+const VerifyEmailResult = lazy(() => import('./pages/VerifyEmailResult'));
+const Subscription = lazy(() => import('./pages/Subscription'));
+const SubscriptionManage = lazy(() => import('./pages/SubscriptionManage'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const DeviceReset = lazy(() => import('./pages/DeviceReset'));
@@ -66,6 +72,7 @@ const UltraPremiumDashboard = lazy(() => import('./pages/admin/UltraPremiumDashb
 const TenantList = lazy(() => import('./pages/admin/TenantList'));
 const TenantCreate = lazy(() => import('./pages/admin/TenantCreate'));
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminRegistrations = lazy(() => import('./pages/admin/AdminRegistrations'));
 const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
 const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity'));
 const AdminActivity = lazy(() => import('./pages/admin/AdminActivity'));
@@ -120,12 +127,81 @@ function AnimatedPage({ children }: { children: React.ReactNode }) {
 }
 
 // Protected Route component
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-    const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+function useAuthPersistenceHydrated(): boolean {
+    const [hydrated, setHydrated] = useState(() => useAuthStore.persist.hasHydrated());
 
-    if (!isAuthenticated) {
-        return <Navigate to="/login" replace />;
+    useEffect(() => {
+        const unsubscribeHydrate = useAuthStore.persist.onHydrate(() => setHydrated(false));
+        const unsubscribeFinish = useAuthStore.persist.onFinishHydration(() => setHydrated(true));
+
+        // Hydration may finish between the initial render and effect setup.
+        // Re-read the authoritative persist state after both listeners exist.
+        setHydrated(useAuthStore.persist.hasHydrated());
+
+        return () => {
+            unsubscribeHydrate();
+            unsubscribeFinish();
+        };
+    }, []);
+
+    return hydrated;
+}
+
+export function ProtectedRoute({ children }: { children: React.ReactNode }) {
+    const persistenceHydrated = useAuthPersistenceHydrated();
+    const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+    const user = useAuthStore((state) => state.user);
+    const token = useAuthStore((state) => state.token);
+    const anonymousBootstrapStarted = useRef(false);
+    const [anonymousBootstrapFailed, setAnonymousBootstrapFailed] = useState(false);
+
+    useEffect(() => {
+        if (!persistenceHydrated || !isAuthenticated || !user || token) return;
+        void refreshAndHydrateSession().catch(() => {
+            const current = useAuthStore.getState();
+            if (
+                current.isAuthenticated
+                && current.user?.id === user.id
+                && current.user.companyId === user.companyId
+                && !current.token
+            ) {
+                // A superseding tab may already have installed a newer token;
+                // never clear it. If the same persisted identity still has no
+                // server session, fail closed instead of spinning forever.
+                current.logout();
+            }
+        });
+    }, [isAuthenticated, persistenceHydrated, token, user]);
+
+    useEffect(() => {
+        if (
+            !persistenceHydrated
+            || isAuthenticated
+            || user
+            || token
+            || anonymousBootstrapStarted.current
+        ) return;
+
+        // The `started` guard is ref-scoped, so it survives the effect re-runs that
+        // StrictMode and dependency changes trigger. Gating the failure handler on a
+        // per-run `active` flag therefore swallowed the rejection of the only
+        // bootstrap attempt and left every protected route on an endless loader
+        // instead of redirecting an expired session to /login.
+        anonymousBootstrapStarted.current = true;
+        void bootstrapSessionFromCookies().catch(() => {
+            setAnonymousBootstrapFailed(true);
+        });
+    }, [isAuthenticated, persistenceHydrated, token, user]);
+
+    if (!persistenceHydrated) return <PageLoader />;
+
+    if (!isAuthenticated || !user) {
+        return anonymousBootstrapFailed
+            ? <Navigate to="/login" replace />
+            : <PageLoader />;
     }
+
+    if (!token) return <PageLoader />;
 
     return <>{children}</>;
 }
@@ -172,6 +248,13 @@ function TenantAccessRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="access-management">{children}</RequireNavigation>;
 }
 
+/** Company-wide commercial and activity aggregates are restricted to tenant admins. */
+function SubscriptionRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+    if (!isRoleAtLeast(user, 'ADMIN')) return <Navigate to="/" replace />;
+    return <>{children}</>;
+}
+
 // Personnel Manager Route — ADMIN / SUPER_ADMIN or rank with canManagePersonnel
 function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="personnel">{children}</RequireNavigation>;
@@ -188,7 +271,7 @@ export function TenantRoutes() {
             <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
             <Route path="/select-workspace" element={<AnimatedPage><WorkspaceSelect /></AnimatedPage>} />
             <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
-            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+            <Route path="/verify-email" element={<AnimatedPage><VerifyEmailResult /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
@@ -224,6 +307,9 @@ export function TenantRoutes() {
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="access-management" element={<TenantAccessRoute><AnimatedPage><AccessManagement /></AnimatedPage></TenantAccessRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                <Route path="settings/subscription" element={<SubscriptionRoute><AnimatedPage><Subscription /></AnimatedPage></SubscriptionRoute>} />
+                <Route path="settings/subscription/manage" element={<Navigate to="/settings/subscription/unavailable" replace />} />
+                <Route path="settings/subscription/unavailable" element={<SubscriptionRoute><AnimatedPage><SubscriptionManage /></AnimatedPage></SubscriptionRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
                 <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
@@ -278,6 +364,7 @@ function AdminRoutes() {
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
+                <Route path="registrations" element={<AdminRegistrations />} />
                 <Route path="security" element={<AdminSecurity />} />
                 <Route path="tenants/:id" element={<TenantDetail />} />
             </Route>
@@ -294,7 +381,7 @@ export function FullRoutes() {
             <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
             <Route path="/select-workspace" element={<AnimatedPage><WorkspaceSelect /></AnimatedPage>} />
             <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
-            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+            <Route path="/verify-email" element={<AnimatedPage><VerifyEmailResult /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
@@ -330,6 +417,9 @@ export function FullRoutes() {
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="access-management" element={<TenantAccessRoute><AnimatedPage><AccessManagement /></AnimatedPage></TenantAccessRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                <Route path="settings/subscription" element={<SubscriptionRoute><AnimatedPage><Subscription /></AnimatedPage></SubscriptionRoute>} />
+                <Route path="settings/subscription/manage" element={<Navigate to="/settings/subscription/unavailable" replace />} />
+                <Route path="settings/subscription/unavailable" element={<SubscriptionRoute><AnimatedPage><SubscriptionManage /></AnimatedPage></SubscriptionRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
                 <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
@@ -366,6 +456,7 @@ export function FullRoutes() {
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
+                <Route path="registrations" element={<AdminRegistrations />} />
                 <Route path="security" element={<AdminSecurity />} />
                 <Route path="tenants/:id" element={<TenantDetail />} />
             </Route>

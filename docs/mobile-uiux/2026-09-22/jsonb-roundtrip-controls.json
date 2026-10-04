@@ -1,0 +1,739 @@
+{
+  "schemaVersion": 1,
+  "sourceSha": "ae7b37a3b7bd7dde90b147c537e244ef7531df51",
+  "dirty": true,
+  "scriptSha256": "30a14679dc8697e1101e27d160b3aad7ebedb04e56b7551827c1224e7ddb38b7",
+  "node": "v22.13.0",
+  "prisma": {
+    "client": "5.22.0",
+    "engine": "605197351a3c8bdd595af2d2a9bc3025bca48ea2"
+  },
+  "schemaSha256": "2b87ccf8174a88288995cf4d7a400c7172b521c086c84d112c57b168d99864cf",
+  "platform": "darwin/arm64",
+  "engineBinarySha256": "e0f4077c48e80b36425e6b0295803593eed753988c5f31adfab966b739d4809d",
+  "image": "sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179f0fb",
+  "runNonce": "0f7ca3c751b0608b60e8b46dac515ab5",
+  "startedAt": "2026-09-23T13:14:22.036Z",
+  "scope": "Fresh tmpfs PostgreSQL; synthetic scalar table only; no migration, app service or customer data",
+  "limits": [
+    "No RBAC, foreign-key, trigger or HTTP acceptance test",
+    "Synthetic values, not historical native payload values",
+    "No production fix or integrity-gate relaxation"
+  ],
+  "cases": [
+    {
+      "sample": 0,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "engineInput": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "postgresDirect": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 0, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0,
+        "canonical": "{\"actualHours\":0,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "6da9329049d1d78e010c83d1c5ac93941e62741017ca2dfa3a4a66030e7e9440"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 1,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "engineInput": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "postgresDirect": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 0.5, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0.5,
+        "canonical": "{\"actualHours\":0.5,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ffac915e76f81b91b3656b7caf4d8e47582a4820d4a4f4be55e9cf9563d3fe1a"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 2,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "engineInput": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "engineSqlParameters": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "postgresDirect": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 101, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "prismaReadReturn": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 101,
+        "canonical": "{\"actualHours\":101,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "2aec21415bc24725b089e33ddf7f6f9973065d158d2ac412ecb4cf718f2b67f2"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 3,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "engineInput": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "postgresDirect": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 0.1, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0.1,
+        "canonical": "{\"actualHours\":0.1,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "4108092bd0c2ea413299291ce326744f2a9bc3c61be12e5b34cdf4062ce815d5"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 4,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "engineInput": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "postgresDirect": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 0.0002777777777777778, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0.0002777777777777778,
+        "canonical": "{\"actualHours\":0.0002777777777777778,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "ed20c9abd1e7766693d741f9740cec5247ce6c3b0ebaacaa33fb235e04f5c349"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 5,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "9bd2345a125f252ec1fa255139dd2e0f47927a8030867a0c07b09876d443110b"
+      },
+      "engineInput": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "9bd2345a125f252ec1fa255139dd2e0f47927a8030867a0c07b09876d443110b"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "04b698b3d81e5447f1e4e640ccbf06d0395f565ae37cd8d3a7316b541bf7c8c8"
+      },
+      "postgresDirect": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "9bd2345a125f252ec1fa255139dd2e0f47927a8030867a0c07b09876d443110b"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "9bd2345a125f252ec1fa255139dd2e0f47927a8030867a0c07b09876d443110b"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 0.01333333333333333, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "04b698b3d81e5447f1e4e640ccbf06d0395f565ae37cd8d3a7316b541bf7c8c8"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "04b698b3d81e5447f1e4e640ccbf06d0395f565ae37cd8d3a7316b541bf7c8c8"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "04b698b3d81e5447f1e4e640ccbf06d0395f565ae37cd8d3a7316b541bf7c8c8"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "04b698b3d81e5447f1e4e640ccbf06d0395f565ae37cd8d3a7316b541bf7c8c8"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "04b698b3d81e5447f1e4e640ccbf06d0395f565ae37cd8d3a7316b541bf7c8c8"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "9bd2345a125f252ec1fa255139dd2e0f47927a8030867a0c07b09876d443110b"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": false,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 6,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "engineInput": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "postgresDirect": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 0.02638888888888889, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0.02638888888888889,
+        "canonical": "{\"actualHours\":0.02638888888888889,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "0f96c18993d03dc532c7bf6282ab31d39a9c991a75941a04101e32d78e3ac8a9"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 7,
+      "kind": "completion-number",
+      "accepted": {
+        "actualHours": 1.2345678901234567,
+        "canonical": "{\"actualHours\":1.2345678901234567,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "d281e76df5f75127c2d7ac608286ac5eb3047e3f6bc5e55a0a416a784986cd69"
+      },
+      "engineInput": {
+        "actualHours": 1.2345678901234567,
+        "canonical": "{\"actualHours\":1.2345678901234567,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "d281e76df5f75127c2d7ac608286ac5eb3047e3f6bc5e55a0a416a784986cd69"
+      },
+      "engineSqlParameters": {
+        "actualHours": 1.234567890123457,
+        "canonical": "{\"actualHours\":1.234567890123457,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "c7f7b94934d804aae65afb490251d3bd24153656d11ac994ba9b66f1f0031cb5"
+      },
+      "postgresDirect": {
+        "actualHours": 1.2345678901234567,
+        "canonical": "{\"actualHours\":1.2345678901234567,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "d281e76df5f75127c2d7ac608286ac5eb3047e3f6bc5e55a0a416a784986cd69"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 1.2345678901234567,
+        "canonical": "{\"actualHours\":1.2345678901234567,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "d281e76df5f75127c2d7ac608286ac5eb3047e3f6bc5e55a0a416a784986cd69"
+      },
+      "storedJsonbText": "{\"notes\": \"Synthetic only\", \"actualHours\": 1.234567890123457, \"expectedVersion\": 1, \"workDescription\": \"Synthetic completion\"}",
+      "stored": {
+        "actualHours": 1.234567890123457,
+        "canonical": "{\"actualHours\":1.234567890123457,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "c7f7b94934d804aae65afb490251d3bd24153656d11ac994ba9b66f1f0031cb5"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 1.234567890123457,
+        "canonical": "{\"actualHours\":1.234567890123457,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "c7f7b94934d804aae65afb490251d3bd24153656d11ac994ba9b66f1f0031cb5"
+      },
+      "prismaReadReturn": {
+        "actualHours": 1.234567890123457,
+        "canonical": "{\"actualHours\":1.234567890123457,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "c7f7b94934d804aae65afb490251d3bd24153656d11ac994ba9b66f1f0031cb5"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 1.234567890123457,
+        "canonical": "{\"actualHours\":1.234567890123457,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "c7f7b94934d804aae65afb490251d3bd24153656d11ac994ba9b66f1f0031cb5"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 1.234567890123457,
+        "canonical": "{\"actualHours\":1.234567890123457,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "c7f7b94934d804aae65afb490251d3bd24153656d11ac994ba9b66f1f0031cb5"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 1.2345678901234567,
+        "canonical": "{\"actualHours\":1.2345678901234567,\"expectedVersion\":1,\"notes\":\"Synthetic only\",\"workDescription\":\"Synthetic completion\"}",
+        "sha256": "d281e76df5f75127c2d7ac608286ac5eb3047e3f6bc5e55a0a416a784986cd69"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": false,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 8,
+      "kind": "minimal-number",
+      "accepted": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334}",
+        "sha256": "7a1e2636ac1577e35fa05ed7220766184ba59aad3e6cf6905ba0dbff43b6ca89"
+      },
+      "engineInput": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334}",
+        "sha256": "7a1e2636ac1577e35fa05ed7220766184ba59aad3e6cf6905ba0dbff43b6ca89"
+      },
+      "engineSqlParameters": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333}",
+        "sha256": "2059ae3384bec8b9bf51727877eb65c62cc30a2df75af0b9e7f3745710760887"
+      },
+      "postgresDirect": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334}",
+        "sha256": "7a1e2636ac1577e35fa05ed7220766184ba59aad3e6cf6905ba0dbff43b6ca89"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334}",
+        "sha256": "7a1e2636ac1577e35fa05ed7220766184ba59aad3e6cf6905ba0dbff43b6ca89"
+      },
+      "storedJsonbText": "{\"actualHours\": 0.01333333333333333}",
+      "stored": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333}",
+        "sha256": "2059ae3384bec8b9bf51727877eb65c62cc30a2df75af0b9e7f3745710760887"
+      },
+      "prismaCreateReturn": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333}",
+        "sha256": "2059ae3384bec8b9bf51727877eb65c62cc30a2df75af0b9e7f3745710760887"
+      },
+      "prismaReadReturn": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333}",
+        "sha256": "2059ae3384bec8b9bf51727877eb65c62cc30a2df75af0b9e7f3745710760887"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333}",
+        "sha256": "2059ae3384bec8b9bf51727877eb65c62cc30a2df75af0b9e7f3745710760887"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": 0.01333333333333333,
+        "canonical": "{\"actualHours\":0.01333333333333333}",
+        "sha256": "2059ae3384bec8b9bf51727877eb65c62cc30a2df75af0b9e7f3745710760887"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": 0.013333333333333334,
+        "canonical": "{\"actualHours\":0.013333333333333334}",
+        "sha256": "7a1e2636ac1577e35fa05ed7220766184ba59aad3e6cf6905ba0dbff43b6ca89"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": false,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    },
+    {
+      "sample": 9,
+      "kind": "string-type-control-not-api-payload",
+      "accepted": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "engineInput": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "engineSqlParameters": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "postgresDirect": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "prismaTextParameterControl": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "storedJsonbText": "{\"actualHours\": \"0.013333333333333334\"}",
+      "stored": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "prismaCreateReturn": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "prismaReadReturn": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "unhookedTransactionStored": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "unhookedTransactionReturn": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "prismaReadOfDirectSqlWrite": {
+        "actualHours": "0.013333333333333334",
+        "canonical": "{\"actualHours\":\"0.013333333333333334\"}",
+        "sha256": "8fa15b815f0dea31094a3d6dc3f8fae99130fffd8ea0d314f0b86b1942a6be39"
+      },
+      "checks": {
+        "acceptedEqualsEngineInput": true,
+        "directPostgresPreservesHash": true,
+        "prismaTextParameterPreservesHash": true,
+        "sqlParametersMatchStored": true,
+        "storedMatchesAccepted": true,
+        "createReturnMatchesStored": true,
+        "readReturnMatchesStored": true,
+        "unhookedTransactionMatchesStored": true,
+        "readOfDirectSqlWritePreservesHash": true
+      }
+    }
+  ],
+  "cleanup": "VERIFIED",
+  "integrityStatus": "MISMATCH",
+  "postgres": "16.14 (Debian 16.14-1.pgdg12+1)",
+  "completedAt": "2026-09-23T13:14:24.800Z"
+}

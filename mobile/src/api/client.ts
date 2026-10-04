@@ -1,28 +1,43 @@
 import {
+  MOBILE_CURRENT_CONTRACT_VERSION,
+  MOBILE_CURRENT_PROTOCOL_VERSION,
+  MOBILE_MINIMUM_PROTOCOL_VERSION,
+  MOBILE_SCHEMA_VERSION,
   CanonicalApiErrorSchema,
   FacilityCapabilityManifestSchema,
   MobileAssetDetailSchema,
   MobileAssetListResponseSchema,
   MobileAttachmentCompleteRequestSchema,
+  MobileAttachmentCompleteResponseSchema,
   MobileAttachmentDescriptorSchema,
   MobileAttachmentInitRequestSchema,
+  MobileAttachmentInitResponseSchema,
+  MobileBootstrapResponseSchema,
+  MobileBootstrapV2ResponseSchema,
   MobileChangePageSchema,
   MobileContextualQrRequestSchema,
   MobileDeepLinkAuthorizationRequestSchema,
   MobileDeepLinkAuthorizationResponseSchema,
   MobileDeletionRequestCreateResponseSchema,
   MobileDeletionRequestCreateSchema,
+  MobileDeletionRequestCurrentResponseSchema,
+  MobileDeviceListResponseSchema,
+  MobileDeviceRevocationResponseSchema,
   MobileFieldRequestCreateSchema,
   MobileFieldRequestListResponseSchema,
   MobileFieldRequestSchema,
   MobileInboxResponseSchema,
-  MobileOperationResultSchema,
+  MobileLeaseResponseSchema,
+  MobileLeaseV2ResponseSchema,
+  MobileMeResponseSchema,
+  MobileMeV2ResponseSchema,
   MobileOperationalProjectionSchema,
   MobilePrincipalSnapshotSchema,
   MobilePushRegistrationResponseSchema,
   MobilePushRegistrationSchema,
   MobileQrAuthorizationResponseSchema,
   MobileSyncBatchRequestSchema,
+  MobileSyncBatchReceiptResponseSchema,
   MobileSyncRecoveryCommandResponseSchema,
   MobileSyncRecoveryCommandSchema,
   MobileWorkOrderCommandResponseSchema,
@@ -40,77 +55,27 @@ import {
   type MobilePushRegistration,
   type MobileWorkOrderCommand,
 } from '@neryth/shared/mobile';
-import { z } from 'zod';
 import type { MemoryAccessSession } from '@/auth/session';
+import { emitSyncProgress, type SyncProgressPoint } from '@/sync/progressDiagnostics';
 
-export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
-export const MOBILE_MINIMUM_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION - 1;
-export const MOBILE_SUPPORTED_SCHEMA_VERSION = 1;
+export { MobileMeResponseSchema } from '@neryth/shared/mobile';
+
+export { MOBILE_CURRENT_CONTRACT_VERSION, MOBILE_CURRENT_PROTOCOL_VERSION, MOBILE_MINIMUM_PROTOCOL_VERSION };
+export const MOBILE_SUPPORTED_SCHEMA_VERSION = MOBILE_SCHEMA_VERSION;
 export const MOBILE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
-
-const FacilityEntrySchema = z.object({
-  id: z.string().uuid(),
-  name: z.string().min(1),
-  manifest: z.unknown(),
-}).strict();
-
-export const MobileMeResponseSchema = z.object({
-  principal: z.unknown(),
-  facilities: z.array(FacilityEntrySchema),
-  authorizationRevision: z.string().min(1),
-  protocolSupport: z.object({
-    current: z.number().int(), minimum: z.number().int(), supported: z.array(z.number().int()),
-  }).strict(),
-  killSwitches: z.object({
-    mobileAccessDisabled: z.boolean(), offlineWritesDisabled: z.boolean(), pushRegistrationDisabled: z.boolean(),
-    pushDeliveryDisabled: z.boolean(), fieldOperationsDisabled: z.boolean(), realtimeDisabled: z.boolean(),
-  }).strict(),
-  deliveryReadiness: z.object({ pushProviderVerified: z.boolean(), integrityProviderVerified: z.boolean() }).strict(),
-  offlineLeasePolicy: z.object({
-    defaultDays: z.number().int().positive(), maximumDays: z.number().int().positive(), requiresCurrentAuthorization: z.boolean(),
-  }).strict(),
-}).strict();
-
-const LeaseResponseSchema = z.object({
-  lease: z.unknown(),
-  leaseToken: z.string().min(1),
-  authorizationRevision: z.string().min(1),
-}).strict();
-
-const BootstrapResponseSchema = MobileMeResponseSchema.extend({ leases: z.array(LeaseResponseSchema) }).strict();
-const MultipartIntentSchema = z.object({
-  uploadId: z.string().min(1).max(4_096),
-  expiresAt: z.string().datetime({ offset: true }),
-  parts: z.array(z.object({
-    partNumber: z.number().int().min(1).max(10_000),
-    url: z.string().url().refine((value) => value.startsWith('https://')),
-    headers: z.record(z.string(), z.string()).optional(),
-  }).strict()).min(1).max(10_000),
-}).strict();
-const AttachmentInitResponseSchema = z.object({
-  descriptor: z.unknown(),
-  multipartIntent: MultipartIntentSchema.nullable(),
-  initializationStatus: z.enum(['READY', 'PENDING', 'TERMINAL']),
-  retryable: z.boolean(),
-  retryAfterSeconds: z.number().int().positive().optional(),
-}).strict();
-const BatchReceiptWireSchema = z.object({
-  protocolVersion: z.number().int(), schemaVersion: z.number().int(), batchId: z.string().uuid(),
-  status: z.string().min(1), replayed: z.boolean().optional(), operations: z.array(z.unknown()),
-}).strict();
+const MOBILE_DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function parseBatchReceipt(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
-    const parsed = BatchReceiptWireSchema.parse(value);
+    const parsed = MobileSyncBatchReceiptResponseSchema.parse(value);
     assertSupportedVersion(parsed, expectedProtocolVersion);
-    const operations = parsed.operations.map((operation) => MobileOperationResultSchema.parse(operation));
-    for (const operation of operations) {
+    for (const operation of parsed.operations) {
       assertSupportedVersion(operation, expectedProtocolVersion);
       if (operation.protocolVersion !== parsed.protocolVersion || operation.schemaVersion !== parsed.schemaVersion) {
         throw new Error('MOBILE_PROTOCOL_VERSION_MISMATCH');
       }
     }
-    return { ...parsed, operations };
+    return parsed;
   });
 }
 
@@ -159,16 +124,41 @@ export function parseMobileMeResponse(value: unknown, expectedProtocolVersion?: 
 
 function parseLeaseResponse(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
-    const parsed = LeaseResponseSchema.parse(value);
+    const parsed = MobileLeaseResponseSchema.parse(value);
     const lease = OfflineAuthorizationLeaseSchema.parse(parsed.lease);
     assertSupportedVersion(lease, expectedProtocolVersion);
     return { ...parsed, lease };
   });
 }
 
+function parseLeaseV2Response(value: unknown, expectedProtocolVersion: number) {
+  return parseProtocolBoundary(() => {
+    const parsed = MobileLeaseV2ResponseSchema.parse(value);
+    assertSupportedVersion(parsed.lease, expectedProtocolVersion);
+    return parsed;
+  });
+}
+
+function parseMobileMeV2Response(value: unknown, expectedProtocolVersion: number) {
+  return parseProtocolBoundary(() => {
+    const parsed = MobileMeV2ResponseSchema.parse(value);
+    assertSupportedVersion(parsed.principal, expectedProtocolVersion);
+    return parsed;
+  });
+}
+
+function parseBootstrapV2Response(value: unknown, expectedProtocolVersion: number) {
+  return parseProtocolBoundary(() => {
+    const parsed = MobileBootstrapV2ResponseSchema.parse(value);
+    assertSupportedVersion(parsed.principal, expectedProtocolVersion);
+    for (const lease of parsed.leases) assertSupportedVersion(lease.lease, expectedProtocolVersion);
+    return parsed;
+  });
+}
+
 export function parseBootstrapResponse(value: unknown, expectedProtocolVersion?: number) {
   return parseProtocolBoundary(() => {
-    const parsed = BootstrapResponseSchema.parse(value);
+    const parsed = MobileBootstrapResponseSchema.parse(value);
     const { leases, ...meWire } = parsed;
     const me = parseMobileMeResponse(meWire, expectedProtocolVersion);
     const negotiatedVersion = expectedProtocolVersion ?? me.principal.protocolVersion;
@@ -216,6 +206,12 @@ export class MobileRequestAbortedError extends Error {
   }
 }
 
+export function assertCurrentMobileContract(response: Response): void {
+  if (response.headers.get('x-neryth-mobile-contract-version') !== String(MOBILE_CURRENT_CONTRACT_VERSION)) {
+    throw new MobileProtocolError();
+  }
+}
+
 export class MobileApiClient {
   constructor(
     private readonly baseUrl: string,
@@ -223,6 +219,7 @@ export class MobileApiClient {
     private readonly fetcher: typeof fetch = fetch,
     private readonly requestTimeoutMs = MOBILE_DEFAULT_REQUEST_TIMEOUT_MS,
     private readonly protocolVersion = MOBILE_CURRENT_PROTOCOL_VERSION,
+    private readonly diagnostic?: (point: SyncProgressPoint) => void,
   ) {
     const url = new URL(baseUrl);
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/'
@@ -236,29 +233,42 @@ export class MobileApiClient {
     }
   }
 
+  private recordDiagnostic(stage: SyncProgressPoint['stage'], status: SyncProgressPoint['status']): void {
+    emitSyncProgress(this.diagnostic, { stage, status, state: 'UNKNOWN' });
+  }
+
   private async withDeadline<T>(callerSignal: AbortSignal | undefined, task: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (callerSignal?.aborted) throw new MobileRequestAbortedError();
+    this.recordDiagnostic('API_REQUEST', 'START');
+    if (callerSignal?.aborted) {
+      this.recordDiagnostic('API_ABORT', 'FAIL');
+      throw new MobileRequestAbortedError();
+    }
     const controller = new AbortController();
     let boundaryError: MobileRequestAbortedError | MobileTransportError | null = null;
     let rejectBoundary!: (reason: Error) => void;
     const cancellationBoundary = new Promise<never>((_resolve, reject) => { rejectBoundary = reject; });
-    const failBoundary = (error: MobileRequestAbortedError | MobileTransportError) => {
+    const failBoundary = (error: MobileRequestAbortedError | MobileTransportError, stage: 'API_ABORT' | 'API_TIMEOUT') => {
       if (boundaryError) return;
       boundaryError = error;
+      this.recordDiagnostic(stage, 'FAIL');
       controller.abort(error);
       rejectBoundary(error);
     };
-    const abortFromCaller = () => failBoundary(new MobileRequestAbortedError());
+    const abortFromCaller = () => failBoundary(new MobileRequestAbortedError(), 'API_ABORT');
     callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeout = setTimeout(
-      () => failBoundary(new MobileTransportError()),
+      () => failBoundary(new MobileTransportError(), 'API_TIMEOUT'),
       this.requestTimeoutMs,
     );
     try {
-      return await Promise.race([task(controller.signal), cancellationBoundary]);
+      const result = await Promise.race([task(controller.signal), cancellationBoundary]);
+      this.recordDiagnostic('API_REQUEST', 'PASS');
+      return result;
     } catch (error) {
-      if (boundaryError) throw boundaryError;
-      throw error;
+      const winningError = boundaryError ?? error;
+      this.recordDiagnostic('API_REQUEST', 'FAIL');
+      if (winningError instanceof MobileProtocolError) this.recordDiagnostic('API_PROTOCOL', 'FAIL');
+      throw winningError;
     } finally {
       clearTimeout(timeout);
       callerSignal?.removeEventListener('abort', abortFromCaller);
@@ -274,9 +284,13 @@ export class MobileApiClient {
     accessTokenOverride?: string,
   ): Promise<{ body: unknown; response: Response }> {
     const accessToken = accessTokenOverride ?? this.session.currentAccessToken();
-    if (!accessToken) throw new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in is required', null);
+    if (!accessToken) {
+      this.recordDiagnostic('API_SESSION', 'FAIL');
+      throw new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in is required', null);
+    }
     let response: Response;
     try {
+      this.recordDiagnostic('API_FETCH', 'START');
       response = await this.fetcher(`${this.baseUrl}${path}`, {
         ...init,
         signal,
@@ -285,26 +299,45 @@ export class MobileApiClient {
           'Content-Type': 'application/json',
           ...init.headers,
           'x-neryth-mobile-protocol-version': String(requestProtocolVersion),
+          'x-neryth-mobile-contract-version': String(MOBILE_CURRENT_CONTRACT_VERSION),
           Authorization: `Bearer ${accessToken}`,
         },
       });
+      if (!signal.aborted) this.recordDiagnostic('API_FETCH', 'PASS');
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
+      this.recordDiagnostic('API_FETCH', 'FAIL');
       throw new MobileTransportError();
     }
+    try { assertCurrentMobileContract(response); } catch (error) {
+      if (!signal.aborted) this.recordDiagnostic('API_CONTRACT', 'FAIL');
+      throw error;
+    }
     if (response.status === 401 && retry) {
-      const replacement = await this.session.accessTokenAfterUnauthorized(accessToken);
+      let replacement: string;
+      try {
+        this.recordDiagnostic('API_REFRESH', 'START');
+        replacement = await this.session.accessTokenAfterUnauthorized(accessToken);
+        if (!signal.aborted) this.recordDiagnostic('API_REFRESH', 'PASS');
+      } catch (error) {
+        if (!signal.aborted) this.recordDiagnostic('API_REFRESH', 'FAIL');
+        throw error;
+      }
       if (signal.aborted) throw signal.reason;
       return this.request(path, init, signal, false, requestProtocolVersion, replacement);
     }
     let body: unknown;
     try {
+      if (!signal.aborted) this.recordDiagnostic('API_JSON', 'START');
       body = await response.json();
+      if (!signal.aborted) this.recordDiagnostic('API_JSON', 'PASS');
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
+      this.recordDiagnostic('API_JSON', 'FAIL');
       throw new MobileApiError(response.status, 'MOBILE_RESPONSE_INVALID', 'Mobile API returned invalid JSON', null);
     }
     if (!response.ok) {
+      if (!signal.aborted) this.recordDiagnostic('API_HTTP', 'FAIL');
       const parsed = CanonicalApiErrorSchema.safeParse(body);
       if (!parsed.success) throw new MobileApiError(response.status, 'MOBILE_RESPONSE_INVALID', 'Mobile API returned an invalid error', null);
       throw new MobileApiError(response.status, parsed.data.error.code, parsed.data.error.message, response.headers.get('Retry-After'));
@@ -326,23 +359,40 @@ export class MobileApiClient {
 
   async me(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
-      parseMobileMeResponse(
+      parseMobileMeV2Response(
         (await this.request('/api/v1/mobile/me', { method: 'GET' }, deadlineSignal)).body,
         this.protocolVersion,
       ));
   }
   async bootstrap(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
-      parseBootstrapResponse((await this.request(
+      parseBootstrapV2Response((await this.request(
         '/api/v1/mobile/bootstrap', { method: 'POST', body: '{}' }, deadlineSignal,
       )).body, this.protocolVersion));
   }
   async refreshLease(facilityId: string, requestedDays?: number, signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
-      parseLeaseResponse((await this.request('/api/v1/mobile/offline-lease/refresh', {
+      parseLeaseV2Response((await this.request('/api/v1/mobile/offline-lease/refresh', {
         method: 'POST',
         body: JSON.stringify({ facilityId, ...(requestedDays === undefined ? {} : { requestedDays }) }),
       }, deadlineSignal)).body, this.protocolVersion));
+  }
+  async listDevices(signal?: AbortSignal) {
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      '/api/v1/mobile/devices',
+      { method: 'GET' },
+      deadlineSignal,
+      MobileDeviceListResponseSchema,
+    ));
+  }
+  async revokeDevice(deviceId: string, signal?: AbortSignal) {
+    if (!MOBILE_DEVICE_ID_PATTERN.test(deviceId)) throw new MobileProtocolError();
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      `/api/v1/mobile/devices/${encodeURIComponent(deviceId)}`,
+      { method: 'DELETE' },
+      deadlineSignal,
+      MobileDeviceRevocationResponseSchema,
+    ));
   }
   async logout(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
@@ -515,10 +565,59 @@ export class MobileApiClient {
       }, deadlineSignal, MobileDeletionRequestCreateResponseSchema, false, request.protocolVersion));
   }
 
+  async currentDeletionRequest(privacyStatusToken: string, signal?: AbortSignal) {
+    if (!privacyStatusToken
+      || privacyStatusToken.length > 16_384
+      || privacyStatusToken.trim() !== privacyStatusToken
+      || /\s/.test(privacyStatusToken)) {
+      throw new MobileApiError(
+        401,
+        'MOBILE_TOKEN_INVALID',
+        'Mobile status credential is invalid or expired',
+        null,
+      );
+    }
+    return this.withDeadline(signal, async (deadlineSignal) => {
+      let body: unknown;
+      try {
+        ({ body } = await this.request(
+          '/api/v1/mobile/privacy/deletion-requests/current',
+          { method: 'GET' },
+          deadlineSignal,
+          false,
+          MOBILE_CURRENT_PROTOCOL_VERSION,
+          privacyStatusToken,
+        ));
+      } catch (error) {
+        if (error instanceof MobileApiError) {
+          throw new MobileApiError(
+            error.status,
+            error.code,
+            'Mobile status request could not be completed',
+            error.retryAfter,
+          );
+        }
+        throw error;
+      }
+      return parseProtocolBoundary(() => MobileDeletionRequestCurrentResponseSchema.parse(body));
+    });
+  }
+
+  async recoverCurrentDeletionRequest(signal?: AbortSignal) {
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      '/api/v1/mobile/privacy/deletion-requests/current',
+      { method: 'GET' },
+      deadlineSignal,
+      MobileDeletionRequestCurrentResponseSchema,
+      false,
+      MOBILE_CURRENT_PROTOCOL_VERSION,
+    ));
+  }
+
   async attachmentInit(request: MobileAttachmentInitRequest, signal?: AbortSignal) {
     const parsedRequest = MobileAttachmentInitRequestSchema.parse(request);
     return this.withDeadline(signal, async (deadlineSignal) => {
-      const wire = AttachmentInitResponseSchema.parse((await this.request('/api/v1/mobile/attachments/init', {
+      const wire = MobileAttachmentInitResponseSchema.parse((await this.request('/api/v1/mobile/attachments/init', {
         method: 'POST', body: JSON.stringify(parsedRequest),
       }, deadlineSignal, true, parsedRequest.protocolVersion)).body);
       const descriptor = MobileAttachmentDescriptorSchema.parse(wire.descriptor);
@@ -530,10 +629,10 @@ export class MobileApiClient {
 
   async attachmentComplete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal) {
     const parsedRequest = MobileAttachmentCompleteRequestSchema.parse(request);
-    return this.withDeadline(signal, async (deadlineSignal) =>
-      (await this.request(
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
         `/api/v1/mobile/attachments/${encodeURIComponent(parsedRequest.attachmentId)}/complete`,
         { method: 'POST', body: JSON.stringify(parsedRequest) }, deadlineSignal,
-      )).body);
+        MobileAttachmentCompleteResponseSchema,
+      ));
   }
 }

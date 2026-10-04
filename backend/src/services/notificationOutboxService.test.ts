@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
+import { config } from '../config';
 import { buildEmailDeliveryCorrelation, verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
 import { reconcileExpiredEmailSubmissions } from './emailSubmissionQuarantineService';
 import {
@@ -111,6 +112,146 @@ describe('notification outbox processor', () => {
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toContain('UNKNOWN_NOTIFICATION_EVENT');
   });
 
+  it('delivers the exact evaluation review event to the fixed operator without tenant-recipient preferences', async () => {
+    const tenant = db();
+    const result = await processNotificationOutboxRow(tenant, row({
+      facilityId: null,
+      eventType: 'EVALUATION_REVIEW_REQUEST',
+      recipientId: null,
+      recipientNameSnapshot: 'Neryth Platform Review',
+      recipientEmailSnapshot: 'support.neryth@gmail.com',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/admin/registrations',
+      title: '30-day evaluation review request',
+      message: 'A verified evaluation request is awaiting review.',
+      payload: {
+        companyName: 'Acme Operations', workspaceCode: 'acme', ownerName: 'Ada Owner',
+        ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
+      },
+    }));
+
+    expect(result).toBe('sent');
+    expect(tenant.user.findFirst).not.toHaveBeenCalled();
+    expect(tenant.notificationPreference.findFirst).not.toHaveBeenCalled();
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'support.neryth@gmail.com',
+      subject: expect.stringContaining('Acme Operations'),
+      html: expect.stringContaining('https://admin.neryth.com/admin/registrations'),
+    }), { maxAttempts: 1 });
+  });
+
+  it('builds the evaluation-review email link from the configured admin origin instead of the tenant app origin', async () => {
+    const adminOrigin = config.adminWebAuthnOrigin;
+    const tenantAppUrl = config.appUrl;
+    try {
+      config.adminWebAuthnOrigin = 'https://review-console.example.test';
+      config.appUrl = 'https://tenant-app.example.test';
+      const tenant = db();
+      await expect(processNotificationOutboxRow(tenant, row({
+        facilityId: null,
+        eventType: 'EVALUATION_REVIEW_REQUEST',
+        recipientId: null,
+        recipientEmailSnapshot: 'support.neryth@gmail.com',
+        channel: NotificationOutboxChannel.EMAIL,
+        actionUrl: '/admin/registrations',
+        payload: {
+          companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
+          ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
+        },
+      }))).resolves.toBe('sent');
+      expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+        html: expect.stringContaining('https://review-console.example.test/admin/registrations'),
+        text: expect.stringContaining('https://review-console.example.test/admin/registrations'),
+      }), { maxAttempts: 1 });
+      expect(JSON.stringify(sendMailMock.mock.calls)).not.toContain('https://tenant-app.example.test');
+    } finally {
+      config.adminWebAuthnOrigin = adminOrigin;
+      config.appUrl = tenantAppUrl;
+    }
+  });
+
+  it('fails closed when an evaluation review row changes recipient or admin-link origin', async () => {
+    for (const overrides of [
+      { recipientEmailSnapshot: 'attacker@example.test' },
+      { actionUrl: 'https://attacker.example/admin/registrations' },
+      { actionUrl: 'https://admin.neryth.com/admin/registrations' },
+      { actionUrl: '//attacker.example/admin/registrations' },
+      { actionUrl: '/verify-email' },
+      { actionUrl: '/admin/registrations?next=https://attacker.example' },
+      { actionUrl: '/admin/registrations#external' },
+      { recipientId: 'user-1' },
+      { channel: NotificationOutboxChannel.IN_APP },
+    ]) {
+      const tenant = db();
+      await expect(processNotificationOutboxRow(tenant, row({
+        facilityId: null,
+        eventType: 'EVALUATION_REVIEW_REQUEST',
+        recipientId: null,
+        recipientEmailSnapshot: 'support.neryth@gmail.com',
+        channel: NotificationOutboxChannel.EMAIL,
+        actionUrl: '/admin/registrations',
+        payload: {
+          companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
+          ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
+        },
+        ...overrides,
+      }))).resolves.toBe('dead');
+      expect(sendMailMock).not.toHaveBeenCalled();
+      sendMailMock.mockClear();
+    }
+  });
+
+  it('keeps the database review request authoritative when operator SMTP delivery is deferred', async () => {
+    sendMailMock.mockRejectedValueOnce(Object.assign(new Error('temporary failure'), {
+      name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_EXHAUSTED', retryable: true,
+    }));
+    const tenant = db();
+    await expect(processNotificationOutboxRow(tenant, row({
+      facilityId: null,
+      eventType: 'EVALUATION_REVIEW_REQUEST',
+      recipientId: null,
+      recipientNameSnapshot: 'Neryth Platform Review',
+      recipientEmailSnapshot: 'support.neryth@gmail.com',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/admin/registrations',
+      payload: {
+        companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
+        ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
+      },
+    }))).resolves.toBe('retry');
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      status: NotificationOutboxStatus.PENDING,
+      lastError: 'EMAIL_SUBMISSION_EXHAUSTED',
+    });
+    expect(tenant).not.toHaveProperty('selfServiceEnrollment.delete');
+    expect(tenant).not.toHaveProperty('selfServiceEnrollment.update');
+  });
+
+  it('quarantines an accepted evaluation-review email when durable finalization fails', async () => {
+    const updateMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('final update failed'));
+    const tenant = db({ notificationOutbox: { updateMany } });
+
+    await expect(processNotificationOutboxRow(tenant, row({
+      facilityId: null,
+      eventType: 'EVALUATION_REVIEW_REQUEST',
+      recipientId: null,
+      recipientNameSnapshot: 'Neryth Platform Review',
+      recipientEmailSnapshot: 'support.neryth@gmail.com',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/admin/registrations',
+      payload: {
+        companyName: 'Acme', workspaceCode: 'acme', ownerName: 'Ada',
+        ownerEmail: 'ada@example.test', verifiedAt: '2026-08-24T12:00:00.000Z',
+      },
+    }))).resolves.toBe('unknown');
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(updateMany.mock.calls[1][0].data).toMatchObject({ deliveryStatus: 'SUBMITTING' });
+  });
+
   it.each([
     NotificationOutboxChannel.IN_APP,
     NotificationOutboxChannel.EMAIL,
@@ -175,6 +316,27 @@ describe('notification outbox processor', () => {
     expect(tenant.notificationOutbox.updateMany.mock.calls.some(
       (call: any[]) => call[0]?.data?.status === NotificationOutboxStatus.PENDING,
     )).toBe(false);
+  });
+
+  it('allows an operator replay of the exact fixed-recipient evaluation review event', async () => {
+    const tenant = db({
+      notificationOutbox: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'outbox-1', companyId: 'company-1', facilityId: null,
+          eventType: 'EVALUATION_REVIEW_REQUEST', recipientId: null,
+          recipientEmailSnapshot: 'support.neryth@gmail.com',
+        }),
+        findMany: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+    tenant.$transaction = vi.fn(async (callback: (tx: typeof tenant) => unknown) => callback(tenant));
+
+    await expect(replayNotificationOutbox(tenant, 'company-1', 'outbox-1')).resolves.toBe(true);
+    expect(tenant.user.findFirst).not.toHaveBeenCalled();
+    expect(tenant.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: NotificationOutboxStatus.PENDING, attemptCount: 0 }),
+    }));
   });
 
   it('rejects a cross-tenant recipient, exempts tenant admins, and preserves valid assigned recipients', async () => {

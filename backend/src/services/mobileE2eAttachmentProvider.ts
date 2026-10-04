@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { MobileMultipartCompletionConflictError } from './mobileAttachmentProviderErrors';
 import type {
     MobileAttachmentProviderReconciliation,
     MobileMalwareScanner,
@@ -17,7 +18,7 @@ const MAX_PARTS = 10_000;
 const UPLOAD_TTL_MS = 10 * 60_000;
 
 type AllocationRecord = {
-    schemaVersion: 1;
+    schemaVersion: 2;
     runNonce: string;
     attachmentId: string;
     allocationId: string;
@@ -26,6 +27,8 @@ type AllocationRecord = {
     mimeType: string;
     byteSize: number;
     partSize: number;
+    partCount: number;
+    manifestHash: string;
     expiresAt: string;
 };
 
@@ -104,6 +107,21 @@ function writePrivateJson(filePath: string, value: unknown): void {
     }
 }
 
+function replacePrivateJson(filePath: string, value: unknown): void {
+    const directory = path.dirname(filePath);
+    const temporary = path.join(directory, `.allocation.${crypto.randomBytes(12).toString('hex')}.tmp`);
+    writePrivateJson(temporary, value);
+    fs.renameSync(temporary, filePath);
+    const directoryDescriptor = fs.openSync(directory, fs.constants.O_RDONLY);
+    try { fs.fsyncSync(directoryDescriptor); } finally { fs.closeSync(directoryDescriptor); }
+}
+
+function manifestHash(byteSize: number, partSize: number, partCount: number): string {
+    return crypto.createHash('sha256').update([
+        'mobile-multipart-manifest-v2', String(byteSize), String(partSize), String(partCount),
+    ].join('\u0000')).digest('hex');
+}
+
 function readAllocation(root: string, uploadId: string): AllocationRecord | null {
     assertIdentifier(uploadId, UPLOAD_ID_PATTERN, 'upload ID');
     const allocationPath = assertChild(root, path.join(root, 'uploads', uploadId, 'allocation.json'));
@@ -119,7 +137,8 @@ function readAllocation(root: string, uploadId: string): AllocationRecord | null
 }
 
 function allocationMatches(record: AllocationRecord, input: MobileMultipartInitializationInput, runNonce: string): boolean {
-    return record.schemaVersion === 1
+    const expectedCount = Math.ceil(input.byteSize / input.partSize);
+    return record.schemaVersion === 2
         && record.runNonce === runNonce
         && record.attachmentId === input.attachmentId
         && record.allocationId === input.allocationId
@@ -127,6 +146,17 @@ function allocationMatches(record: AllocationRecord, input: MobileMultipartIniti
         && record.mimeType === input.mimeType
         && record.byteSize === input.byteSize
         && record.partSize === input.partSize
+        && record.partCount === expectedCount
+        && record.manifestHash === manifestHash(input.byteSize, input.partSize, expectedCount)
+        && input.parts.length === expectedCount
+        && input.parts.every((part, index) => {
+            const byteStart = index * input.partSize;
+            const byteEndExclusive = Math.min(input.byteSize, byteStart + input.partSize);
+            return part.partNumber === index + 1
+                && part.byteStart === byteStart
+                && part.byteEndExclusive === byteEndExclusive
+                && part.byteLength === byteEndExclusive - byteStart;
+        })
         && Number.isFinite(Date.parse(record.expiresAt));
 }
 
@@ -156,7 +186,7 @@ function allocationToInitialization(
 ): MobileMultipartInitialization {
     const expiresAt = new Date(record.expiresAt);
     const expiresAtSeconds = Math.floor(expiresAt.getTime() / 1_000);
-    const count = Math.ceil(record.byteSize / record.partSize);
+    const count = record.partCount;
     if (count < 1 || count > MAX_PARTS) throw new Error('Disposable attachment part count is invalid');
     const pathname = `/${record.objectKey}`;
     return {
@@ -164,6 +194,8 @@ function allocationToInitialization(
         expiresAt,
         parts: Array.from({ length: count }, (_, index) => {
             const partNumber = index + 1;
+            const byteStart = index * record.partSize;
+            const byteEndExclusive = Math.min(record.byteSize, byteStart + record.partSize);
             const capability = mobileE2eUploadCapability({
                 secret,
                 runNonce: record.runNonce,
@@ -177,7 +209,14 @@ function allocationToInitialization(
             url.searchParams.set('part', String(partNumber));
             url.searchParams.set('expires', String(expiresAtSeconds));
             url.searchParams.set('cap', capability);
-            return { partNumber, url: url.toString(), headers: { 'content-type': record.mimeType } };
+            return {
+                partNumber,
+                url: url.toString(),
+                headers: {
+                    'content-type': record.mimeType,
+                    'content-range': `bytes ${byteStart}-${byteEndExclusive - 1}/${record.byteSize}`,
+                },
+            };
         }),
     };
 }
@@ -208,6 +247,19 @@ export function createMobileE2eAttachmentProvider(options: MobileE2eAttachmentPr
         if (!Number.isSafeInteger(input.byteSize) || input.byteSize < 1 || !Number.isSafeInteger(input.partSize) || input.partSize < 1) {
             throw new Error('Disposable attachment allocation size is invalid');
         }
+        const expectedCount = Math.ceil(input.byteSize / input.partSize);
+        if (expectedCount < 1 || expectedCount > MAX_PARTS) {
+            throw new Error('Disposable attachment part count is invalid');
+        }
+        if (input.parts.length !== expectedCount || input.parts.some((part, index) => {
+                const byteStart = index * input.partSize;
+                const byteEndExclusive = Math.min(input.byteSize, byteStart + input.partSize);
+                return part.partNumber !== index + 1 || part.byteStart !== byteStart
+                    || part.byteEndExclusive !== byteEndExclusive
+                    || part.byteLength !== byteEndExclusive - byteStart;
+        })) {
+            throw new Error('Disposable attachment range manifest is invalid');
+        }
         if (input.signal.aborted) throw new Error('Disposable attachment allocation aborted');
     }
 
@@ -220,6 +272,10 @@ export function createMobileE2eAttachmentProvider(options: MobileE2eAttachmentPr
                 const record = readAllocation(root, entry.name);
                 if (record?.allocationId !== input.allocationId) continue;
                 if (!allocationMatches(record, input, options.runNonce)) return { status: 'AMBIGUOUS' };
+                if (new Date(record.expiresAt) <= now()) {
+                    record.expiresAt = new Date(Math.floor((now().getTime() + UPLOAD_TTL_MS) / 1_000) * 1_000).toISOString();
+                    replacePrivateJson(path.join(root, 'uploads', record.uploadId, 'allocation.json'), record);
+                }
                 return { status: 'FOUND', initialization: allocationToInitialization(record, baseUrl.toString(), options.capabilitySecret) };
             }
             return { status: 'ABSENT' };
@@ -231,7 +287,7 @@ export function createMobileE2eAttachmentProvider(options: MobileE2eAttachmentPr
             const uploadDirectory = ensurePrivateDirectory(root, path.join(root, 'uploads', uploadId));
             const expiresAt = new Date(Math.floor((now().getTime() + UPLOAD_TTL_MS) / 1_000) * 1_000);
             const record: AllocationRecord = {
-                schemaVersion: 1,
+                schemaVersion: 2,
                 runNonce: options.runNonce,
                 attachmentId: input.attachmentId,
                 allocationId: input.allocationId,
@@ -240,6 +296,8 @@ export function createMobileE2eAttachmentProvider(options: MobileE2eAttachmentPr
                 mimeType: input.mimeType,
                 byteSize: input.byteSize,
                 partSize: input.partSize,
+                partCount: input.parts.length,
+                manifestHash: manifestHash(input.byteSize, input.partSize, input.parts.length),
                 expiresAt: expiresAt.toISOString(),
             };
             writePrivateJson(path.join(uploadDirectory, 'allocation.json'), record);
@@ -258,23 +316,28 @@ export function createMobileE2eAttachmentProvider(options: MobileE2eAttachmentPr
                 throw new Error('Disposable attachment allocation ownership mismatch');
             }
             if (new Date(record.expiresAt) <= now()) throw new Error('Disposable attachment allocation expired');
-            const expectedCount = Math.ceil(record.byteSize / record.partSize);
-            if (input.parts.length !== expectedCount) throw new Error('Disposable attachment part set is incomplete');
+            const expectedCount = record.partCount;
+            if (input.parts.length !== expectedCount) throw new MobileMultipartCompletionConflictError();
             const buffers: Buffer[] = [];
             for (let index = 0; index < expectedCount; index += 1) {
                 const partNumber = index + 1;
                 const supplied = input.parts[index];
-                if (supplied?.partNumber !== partNumber) throw new Error('Disposable attachment part order is invalid');
+                if (supplied?.partNumber !== partNumber) throw new MobileMultipartCompletionConflictError();
                 const partPath = assertChild(root, path.join(root, 'uploads', input.uploadId, `part-${partNumber}.bin`));
                 const stat = fs.lstatSync(partPath);
                 if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600) throw new Error('Disposable attachment part is unsafe');
                 const bytes = fs.readFileSync(partPath);
+                const expectedStart = index * record.partSize;
+                const expectedEndExclusive = Math.min(record.byteSize, expectedStart + record.partSize);
+                if (bytes.byteLength !== expectedEndExclusive - expectedStart) {
+                    throw new MobileMultipartCompletionConflictError();
+                }
                 const etag = `"${crypto.createHash('sha256').update(bytes).digest('hex')}"`;
-                if (!safeEqual(etag, supplied.etag)) throw new Error('Disposable attachment ETag mismatch');
+                if (!safeEqual(etag, supplied.etag)) throw new MobileMultipartCompletionConflictError();
                 buffers.push(bytes);
             }
             const body = Buffer.concat(buffers);
-            if (body.byteLength !== record.byteSize) throw new Error('Disposable attachment byte size mismatch');
+            if (body.byteLength !== record.byteSize) throw new MobileMultipartCompletionConflictError();
             const sha256 = crypto.createHash('sha256').update(body).digest('hex');
             const detectedMimeType = detectMimeType(body) ?? 'application/octet-stream';
             const objectPath = assertChild(root, path.join(root, 'objects', input.objectKey));

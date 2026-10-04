@@ -31,6 +31,7 @@ export function inspectSanitizedJpeg(bytes: Uint8Array): {
   mimeType: 'image/jpeg';
   byteSize: number;
   sha256: string;
+  metadataProtection: 'PHOTO_REENCODED_METADATA_REMOVED';
 } {
   if (bytes.byteLength < 4 || bytes.byteLength > MAX_EVIDENCE_BYTES) {
     throw new EvidenceError(bytes.byteLength > MAX_EVIDENCE_BYTES ? 'EVIDENCE_OVERSIZE' : 'EVIDENCE_FORMAT_INVALID');
@@ -63,5 +64,10 @@ export function inspectSanitizedJpeg(bytes: Uint8Array): {
   if (FORBIDDEN_TEXT.some((needle) => containsAscii(bytes, needle))) {
     throw new EvidenceError('EVIDENCE_METADATA_PRESENT');
   }
-  return { mimeType: 'image/jpeg', byteSize: bytes.byteLength, sha256: hex(sha256(bytes)) };
+  return {
+    mimeType: 'image/jpeg',
+    byteSize: bytes.byteLength,
+    sha256: hex(sha256(bytes)),
+    metadataProtection: 'PHOTO_REENCODED_METADATA_REMOVED',
+  };
 }

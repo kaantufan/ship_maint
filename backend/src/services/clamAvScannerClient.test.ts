@@ -105,4 +105,24 @@ describe('ClamAV protocol parser', () => {
             status: 'FAILED', errorCode: MALWARE_SCAN_ERROR_CODES.OUTPUT_TOO_LARGE,
         });
     });
+
+    it('releases the connection deadline after an early socket error', async () => {
+        vi.useFakeTimers();
+        try {
+            const socket = Object.assign(new EventEmitter(), {
+                write: vi.fn(), setTimeout: vi.fn(), destroy: vi.fn(),
+            });
+            const factory = () => {
+                queueMicrotask(() => socket.emit('error', new Error('private transport endpoint')));
+                return socket;
+            };
+            await expect(scanBufferWithClamAv(
+                Buffer.from('safe'), getMalwareScannerConfig({}), factory as never, now,
+            )).resolves.toEqual({ status: 'FAILED', errorCode: MALWARE_SCAN_ERROR_CODES.CONNECT_FAILED });
+            expect(socket.destroy).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

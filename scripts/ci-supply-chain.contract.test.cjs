@@ -10,6 +10,45 @@ const workflowPath = path.join(root, '.github', 'workflows', 'ci.yml');
 const dependabotPath = path.join(root, '.github', 'dependabot.yml');
 const workflow = fs.readFileSync(workflowPath, 'utf8');
 
+function workflowJob(jobName) {
+    const marker = `\n  ${jobName}:\n`;
+    const start = workflow.indexOf(marker);
+    assert.ok(start >= 0, `missing CI job: ${jobName}`);
+    const remainder = workflow.slice(start + marker.length);
+    const nextJob = remainder.search(/^ {2}[a-zA-Z0-9-]+:\n/m);
+    return nextJob >= 0 ? remainder.slice(0, nextJob) : remainder;
+}
+
+function validateInstallPrefixes(installScript, repositoryRoot = root) {
+    const prefixFlagCount = [...installScript.matchAll(/(?:^|\s)--prefix(?=\s|$)/g)].length;
+    const prefixes = [...installScript.matchAll(/(?:^|\s)--prefix\s+([^\s&|;]+)/g)]
+        .map((match) => match[1].replace(/^(['"])(.*)\1$/, '$2'));
+    const seen = new Set();
+
+    assert.equal(prefixes.length, prefixFlagCount, 'every --prefix flag must have a literal target');
+
+    for (const prefix of prefixes) {
+        assert.ok(prefix, 'install:all contains an empty --prefix target');
+        assert.equal(path.isAbsolute(prefix), false, `absolute --prefix target: ${prefix}`);
+        assert.equal(prefix.split(/[\\/]+/).includes('..'), false, `traversing --prefix target: ${prefix}`);
+        assert.equal(seen.has(prefix), false, `duplicate --prefix target: ${prefix}`);
+        seen.add(prefix);
+
+        const packageDirectory = path.resolve(repositoryRoot, prefix);
+        assert.equal(
+            packageDirectory.startsWith(`${repositoryRoot}${path.sep}`),
+            true,
+            `--prefix target escapes repository: ${prefix}`,
+        );
+        assert.equal(fs.statSync(packageDirectory, { throwIfNoEntry: false })?.isDirectory(), true,
+            `--prefix target is not a directory: ${prefix}`);
+        assert.equal(fs.statSync(path.join(packageDirectory, 'package.json'), { throwIfNoEntry: false })?.isFile(), true,
+            `--prefix target has no package.json: ${prefix}`);
+    }
+
+    return prefixes;
+}
+
 test('CI grants read-only repository permissions and pins every action and service image', () => {
     assert.match(workflow, /\npermissions:\n {2}contents: read\n/);
     const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#.*)?$/gm)]
@@ -37,6 +76,28 @@ test('CI grants read-only repository permissions and pins every action and servi
     assert.doesNotMatch(workflow, /persist-credentials:\s*true/);
 });
 
+test('CI cancels superseded runs for the same pull request or branch', () => {
+    assert.match(
+        workflow,
+        /\nconcurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n {2}cancel-in-progress: true\n/,
+    );
+});
+
+test('every backend install prepares shared package dependencies first', () => {
+    for (const jobName of ['lint-and-typecheck', 'test-backend', 'build', 'security-scan']) {
+        const job = workflowJob(jobName);
+        const sharedInstall = job.indexOf('working-directory: shared\n        run: npm ci');
+        const backendInstall = job.search(
+            /working-directory: backend\n(?: {8}run: npm ci| {8}run: \|\n {10}npm ci)/,
+        );
+
+        assert.ok(sharedInstall >= 0, `${jobName} must install shared dependencies`);
+        assert.ok(backendInstall >= 0, `${jobName} must install backend dependencies`);
+        assert.ok(sharedInstall < backendInstall, `${jobName} must install shared before backend`);
+        assert.match(job, /cache-dependency-path:[\s\S]*?shared\/package-lock\.json/);
+    }
+});
+
 test('CI executes the reconciliation lease contract on its own disposable database', () => {
     assert.match(workflow, /neryth_mobile_attachment_trigger_reconcile_ci/);
     assert.match(workflow, /RUN_DOCUMENT_MALWARE_RECONCILIATION_POSTGRES:\s*['"]?1['"]?/);
@@ -48,4 +109,15 @@ test('Dependabot tracks immutable GitHub Action updates', () => {
     assert.match(dependabot, /package-ecosystem:\s*["']github-actions["']/);
     assert.match(dependabot, /directory:\s*["']\/["']/);
     assert.match(dependabot, /interval:\s*["']weekly["']/);
+});
+
+test('install:all only targets unique in-repository packages', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const prefixes = validateInstallPrefixes(manifest.scripts['install:all']);
+
+    assert.deepEqual(prefixes, ['shared', 'backend', 'frontend', 'mobile']);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix ../outside'), /traversing/);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix /tmp/outside'), /absolute/);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix backend && npm install --prefix backend'), /duplicate/);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix'), /literal target/);
 });

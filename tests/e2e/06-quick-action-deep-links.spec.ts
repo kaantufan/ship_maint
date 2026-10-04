@@ -23,6 +23,7 @@ test.describe('Dashboard quick-action deep links', () => {
 
         test(`${path} closes its create modal when browser history removes the query`, async ({ loggedInAdmin }) => {
             await loggedInAdmin.goto(path);
+            await expect(loggedInAdmin.getByTestId('facility-switcher-trigger')).toBeVisible();
             await loggedInAdmin.goto(`${path}?create=true`);
             await expect(loggedInAdmin.getByRole('dialog')).toBeVisible();
 

@@ -41,9 +41,15 @@ export function readAndroidIdentity(file) {
   if (!path.isAbsolute(file)) throw new Error('Android identity path must be absolute');
   const value = readOwnedFile(file, 8192, 'Android identity file');
   const expectedRoot = `/private/tmp/neryth-mobile-e2e.${value.runNonce}`;
-  const expectedName = `neryth_e2e_${value.runNonce}_phone`;
+  const expectedName = `neryth_e2e_${value.runNonce}_${value.deviceProfile}`;
   const expectedHome = path.join(expectedRoot, 'android-avd');
-  if (value.schemaVersion !== 1 || !NONCE.test(value.runNonce ?? '')
+  const exactKeys = JSON.stringify(Object.keys(value).sort()) === JSON.stringify([
+    'adbBinary', 'adbServerOwned', 'avdHome', 'avdName', 'avdPath', 'deviceProfile',
+    'emulatorBinary', 'emulatorPid', 'emulatorProcessIdentity', 'port', 'runNonce',
+    'runRoot', 'schemaVersion', 'sdkRoot', 'serial',
+  ]);
+  if (!exactKeys || value.schemaVersion !== 2 || !NONCE.test(value.runNonce ?? '')
+      || !['phone', 'tablet'].includes(value.deviceProfile)
       || value.runRoot !== expectedRoot || value.avdName !== expectedName
       || value.avdHome !== expectedHome || value.avdPath !== path.join(expectedHome, `${expectedName}.avd`)
       || value.sdkRoot !== SDK_ROOT
@@ -64,6 +70,8 @@ function absentAndroidIdentity(identityFile) {
   const match = /^\/private\/tmp\/neryth-mobile-e2e\.([0-9a-f]{32,64})\/native\/android-emulator\.json$/.exec(identityFile);
   if (!match) throw new Error('Absent Android identity path is not run-owned');
   const runNonce = match[1];
+  const deviceProfile = process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE;
+  if (!['phone', 'tablet'].includes(deviceProfile)) throw new Error('Absent Android identity profile is invalid');
   const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
   const nativeDirectory = path.join(runRoot, 'native');
   for (const [directory, label] of [[runRoot, 'run root'], [nativeDirectory, 'native directory']]) {
@@ -74,10 +82,18 @@ function absentAndroidIdentity(identityFile) {
       throw new Error(`Absent Android identity ${label} is unsafe`);
     }
   }
+  for (const candidate of [identityFile, path.join(runRoot, 'android-avd')]) {
+    try {
+      fs.lstatSync(candidate);
+      throw new Error('Android resources exist without an identity');
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+  }
   const port = androidPort(runNonce);
   return {
     status: 'ABSENT', runNonce,
-    avdName: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`,
+    deviceProfile, avdName: `neryth_e2e_${runNonce}_${deviceProfile}`, serial: `emulator-${port}`,
     adbServer: 'NOT_STARTED',
   };
 }
@@ -93,7 +109,8 @@ function validateAvdOwnership(identity) {
     throw new Error('Android AVD home is not owned by the current user');
   }
   const marker = readOwnedFile(path.join(identity.avdHome, '.neryth-owned.json'), 4096, 'Android AVD marker');
-  if (marker.schemaVersion !== 1 || marker.runNonce !== identity.runNonce
+  if (marker.schemaVersion !== 2 || marker.runNonce !== identity.runNonce
+      || marker.deviceProfile !== identity.deviceProfile
       || marker.avdName !== identity.avdName || marker.avdPath !== identity.avdPath) {
     throw new Error('Android AVD ownership marker is invalid');
   }
@@ -223,6 +240,7 @@ export function cleanupAndroidEmulator(identityFile, dependencies = defaultDepen
   return {
     status: 'DELETED',
     runNonce: identity.runNonce,
+    deviceProfile: identity.deviceProfile,
     avdName: identity.avdName,
     serial: identity.serial,
     adbServer,
@@ -237,12 +255,23 @@ export function validateAndroidCleanupReceipt(
     inspectProcess: processIdentity,
   },
 ) {
-  const identity = readAndroidIdentity(identityFile);
   const cleanup = readOwnedFile(cleanupFile, 4096, 'Android cleanup receipt');
   const exactKeys = JSON.stringify(Object.keys(cleanup).sort())
-    === JSON.stringify(['adbServer', 'avdName', 'runNonce', 'serial', 'status']);
+    === JSON.stringify(['adbServer', 'avdName', 'deviceProfile', 'runNonce', 'serial', 'status']);
+  if (!fs.existsSync(identityFile)) {
+    const expected = absentAndroidIdentity(identityFile);
+    if (!exactKeys || cleanup.status !== expected.status
+        || cleanup.runNonce !== expected.runNonce || cleanup.deviceProfile !== expected.deviceProfile
+        || cleanup.avdName !== expected.avdName || cleanup.serial !== expected.serial
+        || cleanup.adbServer !== expected.adbServer) {
+      throw new Error('Android cleanup receipt is invalid');
+    }
+    return cleanup;
+  }
+  const identity = readAndroidIdentity(identityFile);
   if (!exactKeys || cleanup.status !== 'DELETED'
       || cleanup.runNonce !== identity.runNonce || cleanup.avdName !== identity.avdName
+      || cleanup.deviceProfile !== identity.deviceProfile
       || cleanup.serial !== identity.serial || !['PRESERVED', 'STOPPED'].includes(cleanup.adbServer)) {
     throw new Error('Android cleanup receipt is invalid');
   }

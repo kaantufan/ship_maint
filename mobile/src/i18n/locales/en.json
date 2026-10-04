@@ -5,6 +5,15 @@
   "direction": {
     "restartRequired": "Restart the app to apply the selected reading direction."
   },
+  "screenProtection": {
+    "armingTitle": "Protecting this screen",
+    "armingDescription": "Neryth is enabling device-level protection before opening any account or maintenance data.",
+    "failureTitle": "Screen protection unavailable",
+    "failureDescription": "Neryth kept your workspace closed because device screen protection could not be confirmed. Close Neryth completely and reopen it before continuing.",
+    "timeoutTitle": "Screen protection is taking longer than expected",
+    "timeoutDescription": "Your workspace remains closed while the same device protection request finishes. Try that request again without opening any account data.",
+    "retry": "Try screen protection again"
+  },
   "navigation": {
     "myWork": "My Work",
     "work": "Work",
@@ -20,7 +29,12 @@
     "moreTab": "Open More tab",
     "themeButton": "Change color theme",
     "openQr": "Open contextual QR scanner",
-    "stateGallery": "Foundation state gallery"
+    "stateGallery": "Foundation state gallery",
+    "dismissKeyboard": "Hide keyboard"
+  },
+  "validation": {
+    "title": "Check the highlighted field",
+    "firstErrorMessage": "{{field}} needs attention. Correct it before continuing."
   },
   "context": {
     "facility": "Facility",
@@ -36,11 +50,21 @@
     "neverSynced": "Never synced",
     "noActiveRecord": "No active record",
     "saveState": "Record status",
-    "heading": "Operational context"
+    "heading": "Operational context",
+    "showDetails": "Account and sync details",
+    "hideDetails": "Hide details",
+    "details": "Details"
+  },
+  "facilitySelection": {
+    "title": "Select a facility",
+    "description": "Choose the facility you are working in. Neryth will verify your current access before opening its operational data.",
+    "confirm": "Use selected facility",
+    "confirming": "Verifying facility…",
+    "failed": "No facility data was opened. Try again safely."
   },
   "screens": {
     "myWorkTitle": "My Work",
-    "myWorkSubtitle": "Assigned work, ready for the field",
+    "myWorkSubtitle": "Choose a task and follow the steps.",
     "workTitle": "Work",
     "workSubtitle": "Facility-scoped work overview",
     "assetsTitle": "Assets",
@@ -48,7 +72,9 @@
     "inboxTitle": "Inbox",
     "inboxSubtitle": "Operational updates that need attention",
     "moreTitle": "More",
-    "moreSubtitle": "Preferences and foundation states"
+    "moreSubtitle": "Preferences and foundation states",
+    "devicesTitle": "Devices",
+    "devicesSubtitle": "Verify access and recover safely"
   },
   "actions": {
     "open": "Open",
@@ -103,6 +129,30 @@
       "title": "Local copy may be stale",
       "description": "You can review it while the app waits to reconnect."
     },
+    "unavailable": {
+      "title": "Data temporarily unavailable",
+      "description": "This view could not be verified. Try again before relying on it."
+    },
+    "serverError": {
+      "title": "Server temporarily unavailable",
+      "description": "The latest data could not be verified. Try again before relying on this view."
+    },
+    "rateLimited": {
+      "title": "Too many requests",
+      "description": "The server asked the app to wait before trying again.",
+      "retryAfter": "Try again in {{time}} seconds.",
+      "retryAfter_zero": "Try again in {{time}} seconds.",
+      "retryAfter_one": "Try again in {{time}} second.",
+      "retryAfter_two": "Try again in {{time}} seconds.",
+      "retryAfter_few": "Try again in {{time}} seconds.",
+      "retryAfter_many": "Try again in {{time}} seconds.",
+      "retryAfter_other": "Try again in {{time}} seconds.",
+      "retryAvailable": "Retry is available now."
+    },
+    "signInRequired": {
+      "title": "Sign in required",
+      "description": "Your session can no longer verify this view. Sign in again before relying on local data."
+    },
     "permissionDenied": {
       "title": "Access not available",
       "description": "Your role or facility assignment does not allow this view."
@@ -132,6 +182,20 @@
       "description": "The local record is healthy and ready to continue."
     }
   },
+  "assignedWorkList": {
+    "title": "Assigned work",
+    "loading": "Loading assigned work…",
+    "empty": "No work is assigned to this facility.",
+    "stale": "Assigned work could not be refreshed. Reconnect before relying on this list.",
+    "choose": "Choose a work item to view or continue it.",
+    "open": "Open",
+    "selected": "Selected",
+    "openHint": "Selects this exact work item without starting it",
+    "selectionError": "This work could not be selected. Refresh the list and try again.",
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Other work",
+    "backToList": "Show assigned work"
+  },
   "workExecution": {
     "unlock": {
       "title": "Unlock offline work",
@@ -141,7 +205,18 @@
       "revokedTitle": "Device access revoked",
       "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
       "keyUnavailableTitle": "Evidence key unavailable",
-      "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required."
+      "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required.",
+      "biometricInvalidatedTitle": "Biometric unlock needs attention",
+      "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
+      "biometricRetryTitle": "Biometric unlock was not completed",
+      "biometricRetryBody": "Your offline work remains locked. Try biometrics again or sign in with your password while online.",
+      "retry": "Try biometrics again",
+      "passwordFallback": "Sign in with password"
+    },
+    "biometric": {
+      "promptMessage": "Unlock Neryth offline work",
+      "promptDescription": "Confirm your identity to protect offline work on this device.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Open work",
@@ -159,7 +234,40 @@
       "capture": "Capture",
       "replace": "Replace photo",
       "add": "Add photo evidence",
-      "protected": "Photo is encrypted and saved on this device."
+      "protected": "Photo is encrypted and saved on this device.",
+      "failedTitle": "Photo could not be added",
+      "failedBody": "Take another photo and try again."
+    },
+    "evidence": {
+      "title": "Evidence",
+      "count": "{{count}} of {{maximum}} evidence items",
+      "count_zero": "{{count}} of {{maximum}} evidence items",
+      "count_one": "{{count}} of {{maximum}} evidence items",
+      "count_two": "{{count}} of {{maximum}} evidence items",
+      "count_few": "{{count}} of {{maximum}} evidence items",
+      "count_many": "{{count}} of {{maximum}} evidence items",
+      "count_other": "{{count}} of {{maximum}} evidence items",
+      "size": "Size: {{size}}",
+      "addDocument": "Add PDF document",
+      "addSignature": "Add signature",
+      "protected": "Evidence is encrypted and saved on this device.",
+      "remove": "Remove",
+      "removeNamed": "Remove {{name}}",
+      "limitReached": "The evidence limit has been reached. The extra item was safely discarded.",
+      "updateFailed": "The evidence list could not be updated. Try again.",
+      "signatureTitle": "Capture signature",
+      "signatureDescription": "Sign inside the box. The signature stays encrypted with this work draft.",
+      "signatureAccessibilityGuidance": "Drawing requires direct touch. Screen-reader users can cancel and add a photo or PDF document instead.",
+      "signaturePadLabel": "Signature drawing area",
+      "signaturePadHint": "Use direct touch to draw inside the box.",
+      "useSignature": "Use signature",
+      "clearSignature": "Clear signature",
+      "signatureFailed": "The signature could not be protected. Try again.",
+      "kind": {
+        "PHOTO": "Photo",
+        "FILE": "PDF document",
+        "SIGNATURE": "Signature"
+      }
     },
     "denied": {
       "VIEWER": "Viewer access is read-only. No offline change was created.",
@@ -174,7 +282,10 @@
     },
     "review": {
       "title": "Review and submit",
-      "summary": "{{completed}} checklist items complete · meter {{meter}}"
+      "summary": "{{completed}} checklist items complete · meter {{meter}}",
+      "checklistSummary": "{{completed}} checklist items complete",
+      "elapsedSummary": "Elapsed: {{hours}} h {{minutes}} min",
+      "evidenceSummary": "Protected evidence: {{count}}"
     },
     "checklist": {
       "item1": "Safety isolation confirmed",
@@ -203,32 +314,49 @@
       "quantityPlaceholder": "Quantity"
     },
     "sync": {
-      "title": "Sync Center"
+      "filterEmpty": "No sync records match this filter.",
+      "title": "Sync Center",
+      "filters": {
+        "ALL": "All",
+        "RETRYABLE": "Retry",
+        "CONFLICT": "Conflict",
+        "REJECTED": "Rejected",
+        "QUARANTINED": "Quarantined",
+        "RECOVERED": "Recovered"
+      },
+      "retryAt": "Retry after {{time}}",
+      "receiptAt": "Recorded {{time}}",
+      "outcomes": {
+        "REQUEUED": "Requeued",
+        "DEFERRED": "Deferred",
+        "CORRECTION_REQUIRED": "Correction ready to edit",
+        "OMITTED": "Omitted"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Local draft",
+        "label": "Saved on this device",
         "description": "Saved only in this encrypted device vault."
       },
       "PENDING_EVIDENCE": {
-        "label": "Evidence pending",
+        "label": "Evidence upload pending",
         "description": "Saved on this device; evidence must upload before a server operation can be queued."
       },
       "QUEUED": {
-        "label": "Queued",
+        "label": "Waiting to send",
         "description": "Durably saved on this device; the server has not received it."
       },
       "SYNCING": {
-        "label": "Syncing",
+        "label": "Sending",
         "description": "Transfer is in progress. This does not mean the change was applied."
       },
       "ACCEPTED": {
-        "label": "Server received",
+        "label": "Server is processing",
         "description": "The server durably accepted the operation and is still processing it."
       },
       "APPLIED": {
-        "label": "Applied",
-        "description": "The server applied the operation and the local view converged."
+        "label": "Saved to server",
+        "description": "The server recorded the change. Operational approval and equipment safety must be checked separately."
       },
       "RETRYABLE": {
         "label": "Retry scheduled",
@@ -253,6 +381,23 @@
       "assetName": "Bilge pump BP-04",
       "facility": "Drydock 2",
       "identity": "Mara Chen · Technician"
+    },
+    "guided": {
+      "title": "Next step",
+      "progress": "Step {{current}} of {{total}}",
+      "questionProgress": "Question {{current}} of {{total}}",
+      "checks": "Checks",
+      "details": "Work details",
+      "evidence": "Evidence",
+      "review": "Review",
+      "continue": "Next step",
+      "previous": "Previous step",
+      "editAnswers": "Edit answers",
+      "saveFailed": "Your changes could not be saved. Try again.",
+      "savedLocally": "Changes are saved on this device.",
+      "checksAnswered": "{{completed}} of {{total}} checks answered",
+      "detailsIncomplete": "Complete the required fields with valid values.",
+      "evidenceRequired": "Add at least one evidence item to continue."
     }
   },
   "fixtures": {
@@ -266,9 +411,16 @@
       "workspace": "Workspace",
       "identifier": "Email or username",
       "password": "Password",
-      "error": "Sign-in failed ({{code}}).",
       "working": "Signing in",
-      "action": "Sign in"
+      "action": "Sign in",
+      "validation": {
+        "workspace": "Enter a workspace with at least 2 characters.",
+        "identifier": "Enter an email address or username with at least 2 characters.",
+        "password": "Enter your password."
+      },
+      "showPassword": "Show password",
+      "hidePassword": "Hide password",
+      "connectionFailed": "Cannot connect. Check your internet connection and try again."
     },
     "assignedWorkUnavailable": {
       "title": "Assigned work unavailable",
@@ -279,6 +431,34 @@
       "description": "Work is locked because device, facility, or authorization access changed. Reconnect and sign in again."
     },
     "offlineCachedWork": "Offline — showing authorized work cached in this device vault."
+  },
+  "logoutRecovery": {
+    "shellTitle": "Signing out safely",
+    "shellDescription": "Neryth keeps operational data locked until every sign-out step is complete.",
+    "signingOutTitle": "Signing out",
+    "signingOutDescription": "Secure device access is being closed. Keep Neryth open for a moment.",
+    "localTitle": "Sign-out needs attention",
+    "localDescription": "Some secure data is still being closed on this device. Operational access remains locked until you retry.",
+    "serverTitle": "Server sign-out unconfirmed",
+    "serverDescription": "This device is signed out, but the server could not confirm revocation. Operational access remains locked while you retry.",
+    "serverRejectedTitle": "Server rejected sign-out confirmation",
+    "serverRejectedDescription": "This device is signed out. Reconnect and retry the server revocation. Contact support if it is rejected again.",
+    "serverRejectedAction": "Retry server revocation",
+    "serverTimedOutTitle": "Server sign-out timed out",
+    "serverTimedOutDescription": "This device is signed out. Check your connection, then retry the server confirmation.",
+    "serverTimedOutAction": "Retry after checking connection",
+    "retry": "Retry secure sign-out",
+    "retrying": "Retrying secure sign-out",
+    "retryFailed": "Secure sign-out is still incomplete. Check your connection and try again.",
+    "steps": {
+      "pendingOperations": "Protect pending operations",
+      "evidence": "Protect saved evidence",
+      "session": "Remove device session",
+      "signing": "Close signing access",
+      "localCache": "Clear local account cache",
+      "vault": "Lock secure storage",
+      "server": "Confirm server sign-out"
+    }
   },
   "field": {
     "sectors": {
@@ -386,6 +566,7 @@
       "accessibilityDescription": "System text scaling, screen readers, switch control, reduced motion and high contrast are respected.",
       "deviceRecoveryTitle": "Offline recovery limits",
       "deviceRecoveryDescription": "Work saved after the last successful sync exists only on this device. If the device is lost or becomes unusable while fully offline, that unsynced work cannot be recovered.",
+      "manageDevices": "Manage trusted devices",
       "lowStorageTitle": "Low device storage",
       "lowStorageDescription": "Free device storage before capturing or syncing more evidence. Existing local work remains on this device; do not delete app data.",
       "actionFailed": "The action could not be completed. No local data was silently removed.",
@@ -399,9 +580,22 @@
       "openPrivacy": "Open privacy policy",
       "requestDeletion": "Request account deletion",
       "deletionWarning": "This revokes account and device access. Contractually required maintenance audit records may be pseudonymized and retained.",
+      "currentPassword": "Current password",
+      "deletionReason": "Reason (optional)",
       "confirmDeletion": "Confirm deletion request",
+      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
       "deletionFailed": "The deletion request was not accepted. No local data was silently removed.",
-      "signOut": "Sign out"
+      "signOut": "Sign out",
+      "biometric": {
+        "title": "Biometric offline unlock",
+        "offDescription": "Off by default. Enable it only after a fresh online password sign-in.",
+        "enabledDescription": "Biometrics protect offline vault unlock on this device. Password sign-in remains available online.",
+        "invalidatedDescription": "Sign in with your password again. Your offline vault and pending work were not deleted.",
+        "enable": "Enable biometric unlock",
+        "disable": "Disable biometric unlock",
+        "reEnable": "Set up biometrics again",
+        "actionFailed": "Biometric settings could not be changed. Your local data remains protected."
+      }
     },
     "delivery": {
       "disabled": "Disabled",
@@ -421,6 +615,174 @@
       "ru": "Russian",
       "zh": "Chinese",
       "ar": "Arabic"
+    }
+  },
+  "devices": {
+    "recoveryTitle": "Device and offline recovery",
+    "leaseExpiresAt": "Offline access expires {{time}}",
+    "leaseUnavailable": "No verified offline access expiry is available.",
+    "leaseState": "Offline access state: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "No offline permission",
+      "VERIFYING": "Verifying",
+      "VALID": "Valid",
+      "EXPIRED": "Expired",
+      "AMBIGUOUS": "Could not be verified",
+      "REVOKED": "Revoked"
+    },
+    "lostWarning": "Unsynced work exists only in this encrypted device vault. If the device is lost or unusable while offline, that work cannot be recovered.",
+    "loading": "Loading your devices",
+    "offline": "Connect to verify and manage devices. Offline revocation is unavailable, and unsynced work cannot be recovered from a lost device.",
+    "error": "Devices could not be verified. No access was changed.",
+    "empty": "No active devices were returned. Reconnect before relying on this list.",
+    "retry": "Try device verification again",
+    "registeredAt": "Registered: {{time}}",
+    "current": "This device",
+    "other": "Other device",
+    "lastVerifiedAt": "Last verified: {{time}}",
+    "neverVerified": "No last verification time is available. This does not mean the device is online.",
+    "platform": "Platform: {{platform}}",
+    "confirmCurrent": "Revoking this device will sign you out, lock this device vault, and stop pending sync. Unsynced work may need recovery before you continue.",
+    "confirmOther": "This device will lose Neryth access after the server accepts the revocation. Its last verification time does not prove it is currently online.",
+    "revoking": "Revoking device",
+    "confirmRevoke": "Confirm device revocation",
+    "revokeCurrent": "Revoke this device",
+    "revokeOther": "Revoke device",
+    "actionFailed": "The device action was not confirmed. No local data was silently removed."
+  },
+  "deliveryNotice": {
+    "invalid": "This Neryth link is invalid and was not opened.",
+    "offline": "Connect before opening this link so Neryth can verify your current access.",
+    "denied": "This link was not opened because current access could not be verified.",
+    "unavailable": "The delivery could not be verified. No screen was opened.",
+    "dismiss": "Dismiss"
+  },
+  "errors": {
+    "signInFailed": "Sign-in could not be completed. Check your details and try again.",
+    "accountActionFailed": "The account action could not be completed. Try again safely."
+  },
+  "accountDetails": {
+    "lastVerified": "Last verified",
+    "lastVerifiedValue": "Last verified: {{date}}",
+    "cachedStatus": "Cached account snapshot",
+    "roles": {
+      "superAdmin": "Super administrator",
+      "admin": "Administrator",
+      "manager": "Manager",
+      "technician": "Technician",
+      "viewer": "Viewer",
+      "requester": "Requester"
+    },
+    "profile": {
+      "title": "Profile",
+      "verifiedDescription": "Identity details from the account snapshot verified at the time shown below.",
+      "cachedDescription": "Offline cached identity details. They do not grant new access.",
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "facility": "Active facility"
+    },
+    "subscription": {
+      "activeTitle": "Full access snapshot",
+      "activeDescription": "This account snapshot recorded full operational access at the verification time shown below.",
+      "trialTitle": "Trial access snapshot",
+      "trialDescription": "These trial dates were recorded in the account snapshot verified at the time shown below.",
+      "trialStarted": "Trial started: {{date}}",
+      "trialEnds": "Trial ends: {{date}}",
+      "readOnlyTitle": "Read-only access snapshot",
+      "readOnlyDescription": "This account snapshot recorded read-only access at the verification time shown below.",
+      "readOnlyEnds": "Read-only access ends: {{date}}"
+    },
+    "settings": {
+      "title": "Interface settings",
+      "description": "These choices are stored on this device and applied again after restart.",
+      "language": "Language",
+      "theme": "Color theme",
+      "motion": "Motion",
+      "themeOptions": {
+        "system": "Use device setting",
+        "light": "Light",
+        "dark": "Dark"
+      },
+      "motionOptions": {
+        "system": "Use device setting",
+        "reduce": "Reduce motion"
+      }
+    }
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Account access",
+      "description": "Your account needs attention before operational access can continue."
+    },
+    "privacy": {
+      "title": "Privacy status access",
+      "description": "This limited session is isolated from operational data and device storage.",
+      "guidance": "Operational screens are unavailable in this session. Continue only through the dedicated privacy status flow when it is available.",
+      "expiresAt": "Limited access expires {{expiresAt}}.",
+      "lastVerified": "Last verified: {{date}}",
+      "requestedAt": "Deletion requested: {{date}}",
+      "retry": "Try again",
+      "status": {
+        "loadingTitle": "Checking deletion request status",
+        "loadingBody": "We are securely checking the current deletion request. Operational data remains unavailable.",
+        "noneTitle": "No active deletion request",
+        "noneBody": "No current deletion request was returned for this limited session.",
+        "receivedTitle": "Deletion request received",
+        "receivedBody": "Your deletion request was received. Data deletion is not complete yet. You can check the current status here.",
+        "processingTitle": "Deletion request in progress",
+        "processingBody": "Pseudonymization is in progress. Required legal audit references remain preserved.",
+        "completedTitle": "Pseudonymization completed",
+        "completedBody": "Your identifying account data has been pseudonymized. Required legal audit references remain preserved.",
+        "rejectedTitle": "Deletion request needs attention",
+        "rejectedBody": "The request did not complete. Exit this limited session to use the available account recovery path.",
+        "unavailableTitle": "Status temporarily unavailable",
+        "unavailableBody": "The request status could not be loaded. Try again; operational data remains unavailable.",
+        "recoveryTitle": "Status recovery required",
+        "recoveryBody": "This is the last verified receipt saved on this device. Reauthenticate or retry before treating it as current."
+      },
+      "exit": "Exit limited session"
+    },
+    "actions": {
+      "contactSupport": "Contact support",
+      "useAnotherAccount": "Use another account"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Account access notice",
+      "accessibilityValue": "Read-only access",
+      "title": "Read-only access",
+      "description": "Your saved information remains available. Work changes, requests, recovery actions, and notification setup are paused.",
+      "guidance": "You can review cached information, manage privacy choices, request account deletion, or sign out.",
+      "workMutationPaused": "This work remains available to review, but changes are paused while the account is read-only.",
+      "requestMutationPaused": "Existing requests remain available to review, but new requests are paused while the account is read-only.",
+      "actionsPausedTitle": "Changes paused"
+    },
+    "restrictedGuidance": "No operational data or secure device storage was opened. Contact support if the expected account step is unavailable, or use another account.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "Verify your email",
+        "description": "Open the verification message sent to your account, complete the verification, then sign in again."
+      },
+      "approvalPending": {
+        "title": "Approval is pending",
+        "description": "An administrator must approve this account before operational access can begin."
+      },
+      "trialAccessEnded": {
+        "title": "Trial access ended",
+        "description": "This account no longer has operational access. Contact your administrator or support for the next approved step."
+      },
+      "accountSuspended": {
+        "title": "Account access suspended",
+        "description": "Operational access is paused for this account. Contact your administrator or support for review."
+      },
+      "userAccessInactive": {
+        "title": "User access inactive",
+        "description": "This user is inactive and cannot open operational data. Contact an administrator for review."
+      },
+      "accessUnavailable": {
+        "title": "Account access unavailable",
+        "description": "Neryth could not safely confirm the account state. Operational access remains locked."
+      }
     }
   }
 }

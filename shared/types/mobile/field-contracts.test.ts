@@ -18,6 +18,7 @@ import {
   MobileSyncRecoveryCommandResponseSchema,
   MobileSyncRecoveryCommandSchema,
   MobileWorkOrderCommandSchema,
+  MobileWorkOrderCommandResponseSchema,
   MobileWorkOrderDetailResponseSchema,
 } from './index.js';
 
@@ -130,6 +131,57 @@ describe('mobile field workflow contracts', () => {
     }).success).toBe(false);
   });
 
+  it('requires canonical idempotency and command-specific supervisor review payloads', () => {
+    const review = {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      facilityId: FACILITY_ID,
+      expectedVersion: 3,
+      idempotencyKey: 'review-command-0001',
+    };
+    expect(MobileWorkOrderCommandSchema.safeParse({ ...review, command: 'APPROVE' }).success).toBe(true);
+    expect(MobileWorkOrderCommandSchema.safeParse({
+      ...review,
+      command: 'REQUEST_CORRECTION',
+      reviewComment: '  Evidence is incomplete.  ',
+    })).toMatchObject({ success: true, data: { reviewComment: 'Evidence is incomplete.' } });
+
+    for (const invalid of [
+      { ...review, command: 'APPROVE', idempotencyKey: undefined },
+      { ...review, command: 'APPROVE', idempotencyKey: 'short' },
+      { ...review, command: 'APPROVE', idempotencyKey: 'review command unsafe' },
+      { ...review, command: 'APPROVE', reviewComment: 'Not accepted for approval' },
+      { ...review, command: 'REQUEST_CORRECTION' },
+      { ...review, command: 'REQUEST_CORRECTION', reviewComment: '   ' },
+    ]) {
+      expect(MobileWorkOrderCommandSchema.safeParse(invalid).success).toBe(false);
+    }
+  });
+
+  it('strictly binds review receipts to the request and command outcome', () => {
+    const response = {
+      review: {
+        workOrderId: RECORD_ID,
+        recordId: '99999999-9999-4999-8999-999999999999',
+        command: 'APPROVE',
+        status: 'APPROVED',
+        expectedVersion: 3,
+        reviewedAt: '2026-08-05T09:00:00.000Z',
+      },
+      replayed: false,
+    };
+    expect(MobileWorkOrderCommandResponseSchema.safeParse(response).success).toBe(true);
+    expect(MobileWorkOrderCommandResponseSchema.safeParse({
+      ...response,
+      review: { ...response.review, command: 'APPROVE', status: 'REJECTED' },
+    }).success).toBe(false);
+    expect(MobileWorkOrderCommandResponseSchema.safeParse({
+      ...response,
+      review: { ...response.review, command: 'REQUEST_CORRECTION', status: 'APPROVED' },
+    }).success).toBe(false);
+    expect(MobileWorkOrderCommandResponseSchema.safeParse({ ...response, companyId: 'client-authority' }).success).toBe(false);
+  });
+
   it('permits only opaque PII-free push payloads and strict realtime envelopes', () => {
     const payload = {
       protocolVersion: 2,
@@ -185,15 +237,39 @@ describe('mobile field workflow contracts', () => {
       state: 'CONFLICT',
       baseVersion: '7',
       errorCode: 'WORK_ORDER_STATE_CONFLICT',
+      retryAt: null,
       updatedAt: '2026-08-05T09:00:00.000Z',
       allowedActions: ['CORRECT', 'OMIT'],
     }] }).success).toBe(true);
+    expect(MobileInboxResponseSchema.safeParse({ items: [{
+      kind: 'SYNC_ATTENTION',
+      recordId: RECORD_ID,
+      entityType: 'WorkOrder',
+      entityId: RECORD_ID,
+      state: 'RETRYABLE',
+      baseVersion: '7',
+      errorCode: null,
+      retryAt: '2026-08-05T09:05:00.000Z',
+      updatedAt: '2026-08-05T09:00:00.000Z',
+      allowedActions: ['RETRY', 'DEFER'],
+    }] }).success).toBe(true);
+    expect(MobileInboxResponseSchema.safeParse({ items: [{
+      kind: 'SYNC_ATTENTION',
+      recordId: RECORD_ID,
+      entityType: 'WorkOrder',
+      entityId: RECORD_ID,
+      state: 'RETRYABLE',
+      baseVersion: '7',
+      errorCode: null,
+      updatedAt: '2026-08-05T09:00:00.000Z',
+      allowedActions: ['RETRY', 'DEFER'],
+    }] }).success).toBe(false);
     expect(MobileSyncRecoveryCommandResponseSchema.safeParse({
       operationId: RECORD_ID,
       action: 'CORRECT',
-      outcome: 'CORRECTED',
-      state: 'ACCEPTED',
-      baseVersion: '8',
+      outcome: 'CORRECTION_REQUIRED',
+      state: 'CONFLICT',
+      baseVersion: '7',
       availableAt: '2026-08-05T09:00:00.000Z',
       processedAt: '2026-08-05T09:00:00.000Z',
       terminal: false,

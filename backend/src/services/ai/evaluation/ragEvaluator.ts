@@ -636,12 +636,10 @@ function failureBillingDisposition(
 }
 
 export function estimateEmbeddingPayloadTokens(texts: readonly string[]): number {
-    return texts.reduce((sum, text) => {
-        const codePoints = Array.from(text).length;
-        // Three Unicode code points/token plus fixed per-input framing is a
-        // deliberately conservative fallback until the provider reports usage.
-        return sum + 8 + Math.max(1, Math.ceil(codePoints / 3));
-    }, 0);
+    return texts.reduce(
+        (sum, text) => sum + 8 + Math.max(1, Buffer.byteLength(text, 'utf8')),
+        0,
+    );
 }
 
 export interface EvaluationOpenAIEmbeddingResponse {

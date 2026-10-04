@@ -7,6 +7,7 @@ import {
     getStorageService,
     type IStorageService,
 } from './storageService';
+import { lockAndCheckTenantStorageQuota } from './tenantQuotaService';
 
 type TenantDb = ReturnType<typeof getTenantPrisma>;
 type StorageDeletionTransaction = Pick<TenantDb, 'storageDeletionOutbox'>;
@@ -23,6 +24,43 @@ export const STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS = Object.freeze({
     maxWait: STORAGE_REFERENCE_WRITE_LOCK_TIMEOUT_MS,
     timeout: STORAGE_REFERENCE_WRITE_TRANSACTION_TIMEOUT_MS,
 });
+
+export class StorageQuotaReservationError extends Error {
+    readonly code = 'SUBSCRIPTION_STORAGE_LIMIT_REACHED';
+    readonly status = 413;
+
+    constructor(
+        readonly currentBytes: bigint,
+        readonly requestedBytes: bigint,
+        readonly maxBytes: bigint,
+    ) {
+        super('The subscription storage allowance would be exceeded.');
+        this.name = 'StorageQuotaReservationError';
+    }
+}
+
+function exactByteSize(value: number | bigint): bigint {
+    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value <= 0)) {
+        throw new Error('STORAGE_RESERVATION_BYTE_SIZE_INVALID');
+    }
+    const normalized = typeof value === 'bigint' ? value : BigInt(value);
+    if (normalized <= 0n) {
+        throw new Error('STORAGE_RESERVATION_BYTE_SIZE_INVALID');
+    }
+    return normalized;
+}
+
+function deletionByteSize(value: number | bigint | null | undefined): bigint | null | undefined {
+    if (value === undefined || value === null) return value;
+    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new Error('STORAGE_DELETION_BYTE_SIZE_INVALID');
+    }
+    const normalized = typeof value === 'bigint' ? value : BigInt(value);
+    if (normalized < 0n) {
+        throw new Error('STORAGE_DELETION_BYTE_SIZE_INVALID');
+    }
+    return normalized;
+}
 
 export async function enforceStorageReferenceWriteDeadline(
     tx: StorageReferenceWriteTransaction,
@@ -45,13 +83,17 @@ export async function queueStorageDeletion(
     tx: StorageDeletionTransaction,
     companyId: string,
     objectKey: string,
-    options: { deferForCommitSettlement?: boolean } = {},
+    options: {
+        deferForCommitSettlement?: boolean;
+        byteSize?: number | bigint | null;
+    } = {},
 ): Promise<{ id: string; generation: number }> {
     return queueStorageDeletionAfter(
         tx,
         companyId,
         objectKey,
         options.deferForCommitSettlement ? AMBIGUOUS_COMMIT_SETTLEMENT_MS : 0,
+        deletionByteSize(options.byteSize),
     );
 }
 
@@ -60,6 +102,7 @@ async function queueStorageDeletionAfter(
     companyId: string,
     objectKey: string,
     delayMs: number,
+    byteSize?: bigint | null,
 ): Promise<{ id: string; generation: number }> {
     assertTenantOwnedStorageKey(companyId, objectKey);
     if (!Number.isSafeInteger(delayMs) || delayMs < 0) {
@@ -68,12 +111,13 @@ async function queueStorageDeletionAfter(
     const nextAttemptAt = new Date(Date.now() + delayMs);
     return tx.storageDeletionOutbox.upsert({
         where: { companyId_objectKey: { companyId, objectKey } },
-        create: { companyId, objectKey, nextAttemptAt },
+        create: { companyId, objectKey, byteSize: byteSize ?? null, nextAttemptAt },
         update: {
             attempts: 0,
             generation: { increment: 1 },
             nextAttemptAt,
             lastErrorCode: null,
+            ...(byteSize === undefined ? {} : { byteSize }),
         },
         select: { id: true, generation: true },
     });
@@ -83,6 +127,7 @@ export type StorageUploadReservation = {
     id: string;
     generation: number;
     objectKey: string;
+    byteSize: bigint;
 };
 
 export async function reserveStorageUpload(
@@ -90,15 +135,18 @@ export async function reserveStorageUpload(
     companyId: string,
     category: string,
     filename: string,
+    byteSize: number | bigint,
 ): Promise<StorageUploadReservation> {
+    const normalizedByteSize = exactByteSize(byteSize);
     const objectKey = createStorageObjectKey(companyId, category, filename);
     const deletion = await queueStorageDeletionAfter(
         tx,
         companyId,
         objectKey,
         AMBIGUOUS_COMMIT_SETTLEMENT_MS,
+        normalizedByteSize,
     );
-    return { ...deletion, objectKey };
+    return { ...deletion, objectKey, byteSize: normalizedByteSize };
 }
 
 async function reserveKnownStorageUpload(
@@ -106,27 +154,55 @@ async function reserveKnownStorageUpload(
     companyId: string,
     objectKey: string,
     retentionMs: number,
+    byteSize: bigint,
 ): Promise<StorageUploadReservation> {
     const deletion = await queueStorageDeletionAfter(
         tx,
         companyId,
         objectKey,
         retentionMs,
+        byteSize,
     );
-    return { ...deletion, objectKey };
+    return { ...deletion, objectKey, byteSize };
 }
 
 export async function reserveStorageUploadsForWrite(
     db: StorageUploadReservationClient,
     companyId: string,
-    uploads: ReadonlyArray<{ category: string; filename: string }>,
+    uploads: ReadonlyArray<{ category: string; filename: string; byteSize: number | bigint }>,
 ): Promise<StorageUploadReservation[]> {
     if (uploads.length < 1 || uploads.length > MAX_STORAGE_UPLOADS_PER_REQUEST) {
         throw new Error('STORAGE_UPLOAD_RESERVATION_COUNT_INVALID');
     }
-    return db.$transaction(async (tx) => Promise.all(uploads.map((upload) => (
-        reserveStorageUpload(tx, companyId, upload.category, upload.filename)
-    ))), STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
+    const normalizedUploads = uploads.map((upload) => ({
+        ...upload,
+        byteSize: exactByteSize(upload.byteSize),
+    }));
+    const requestedBytes = normalizedUploads.reduce(
+        (total, upload) => total + upload.byteSize,
+        0n,
+    );
+    return db.$transaction(async (tx) => {
+        const quota = await lockAndCheckTenantStorageQuota(tx, companyId, requestedBytes);
+        if (!quota.allowed) {
+            throw new StorageQuotaReservationError(
+                quota.currentBytes,
+                quota.requestedBytes,
+                quota.maxBytes,
+            );
+        }
+        const reservations: StorageUploadReservation[] = [];
+        for (const upload of normalizedUploads) {
+            reservations.push(await reserveStorageUpload(
+                tx,
+                companyId,
+                upload.category,
+                upload.filename,
+                upload.byteSize,
+            ));
+        }
+        return reservations;
+    }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
 }
 
 export async function reserveTemporaryStorageUploadForWrite(
@@ -135,6 +211,7 @@ export async function reserveTemporaryStorageUploadForWrite(
     category: string,
     filename: string,
     retentionMs: number,
+    byteSize: number | bigint,
 ): Promise<StorageUploadReservation> {
     if (
         !Number.isSafeInteger(retentionMs)
@@ -144,8 +221,23 @@ export async function reserveTemporaryStorageUploadForWrite(
         throw new Error('STORAGE_UPLOAD_RETENTION_INVALID');
     }
     return db.$transaction(async (tx) => {
+        const normalizedByteSize = exactByteSize(byteSize);
+        const quota = await lockAndCheckTenantStorageQuota(tx, companyId, normalizedByteSize);
+        if (!quota.allowed) {
+            throw new StorageQuotaReservationError(
+                quota.currentBytes,
+                quota.requestedBytes,
+                quota.maxBytes,
+            );
+        }
         const objectKey = createStorageObjectKey(companyId, category, filename);
-        return reserveKnownStorageUpload(tx, companyId, objectKey, retentionMs);
+        return reserveKnownStorageUpload(
+            tx,
+            companyId,
+            objectKey,
+            retentionMs,
+            normalizedByteSize,
+        );
     }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
 }
 
@@ -153,14 +245,35 @@ export async function reserveKnownStorageUploadForWrite(
     db: StorageUploadReservationClient,
     companyId: string,
     objectKey: string,
+    byteSize: number | bigint,
+    options: { alreadyCounted?: boolean } = {},
 ): Promise<StorageUploadReservation> {
+    const normalizedByteSize = exactByteSize(byteSize);
     return db.$transaction(
-        (tx) => reserveKnownStorageUpload(
-            tx,
-            companyId,
-            objectKey,
-            AMBIGUOUS_COMMIT_SETTLEMENT_MS,
-        ),
+        async (tx) => {
+            const quotaReservationBytes = options.alreadyCounted ? 0n : normalizedByteSize;
+            if (quotaReservationBytes > 0n) {
+                const quota = await lockAndCheckTenantStorageQuota(
+                    tx,
+                    companyId,
+                    quotaReservationBytes,
+                );
+                if (!quota.allowed) {
+                    throw new StorageQuotaReservationError(
+                        quota.currentBytes,
+                        quota.requestedBytes,
+                        quota.maxBytes,
+                    );
+                }
+            }
+            return reserveKnownStorageUpload(
+                tx,
+                companyId,
+                objectKey,
+                AMBIGUOUS_COMMIT_SETTLEMENT_MS,
+                quotaReservationBytes,
+            );
+        },
         STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
     );
 }
@@ -219,6 +332,7 @@ export async function retireStorageUploadReservation(
             companyId,
             objectKey: reservation.objectKey,
             generation: reservation.generation,
+            byteSize: reservation.byteSize,
         },
     });
     if (retired.count !== 1) {

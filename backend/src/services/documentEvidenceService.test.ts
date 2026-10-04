@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
+
+vi.mock('./tenantQuotaService', () => ({
+  lockTenantQuotaBoundary: vi.fn().mockResolvedValue(undefined),
+}));
+
 import {
   createDocumentRevision,
   DocumentEvidenceError,
@@ -36,6 +41,7 @@ const input = {
     id: 'reservation-1',
     generation: 0,
     objectKey: 'company-1/documents/engine-v3.pdf',
+    byteSize: 512n,
   },
 };
 
@@ -118,6 +124,7 @@ describe('createDocumentRevision', () => {
         companyId: 'company-1',
         objectKey: 'company-1/documents/engine-v3.pdf',
         generation: 0,
+        byteSize: 512n,
       },
     });
   });

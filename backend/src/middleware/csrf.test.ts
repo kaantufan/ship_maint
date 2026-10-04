@@ -8,8 +8,6 @@ const PUBLIC_POST_PATHS = [
     '/api/v1/auth/login',
     '/api/auth/admin/login',
     '/api/v1/auth/admin/login',
-    '/api/auth/refresh',
-    '/api/v1/auth/refresh',
     '/api/auth/verify-email',
     '/api/v1/auth/verify-email',
     '/api/auth/set-password',
@@ -81,7 +79,7 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        csrfProtection(req, res as any, next);
+        csrfProtection(req, expressResponse(res), next);
 
         expect(next).toHaveBeenCalledOnce();
         expect(res.statusCode).toBe(200);
@@ -97,9 +95,24 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        csrfProtection(req, res as any, next);
+        csrfProtection(req, expressResponse(res), next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        '/api/auth/refresh',
+        '/api/v1/auth/refresh',
+    ])('requires double-submit CSRF for web refresh: %s', (path) => {
+        const req = createMockReq({ method: 'POST', path, cookies: {}, headers: {} });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        csrfProtection(req, expressResponse(res), next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({ success: false, error: 'CSRF token missing' });
     });
 
     it.each([
@@ -202,7 +215,7 @@ describe('csrfProtection', () => {
         expect(next).toHaveBeenCalledOnce();
     });
 
-    it('allows API-key authenticated mutations without a browser CSRF token', () => {
+    it('allows the exact external API router boundary without a browser CSRF token', () => {
         const req = createMockReq({
             method: 'POST',
             path: '/api/external/work-orders',
@@ -215,6 +228,27 @@ describe('csrfProtection', () => {
         csrfProtection(req, res as any, next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        '/api/auth/refresh',
+        '/api/v1/auth/refresh',
+        '/api/externality/work-orders',
+    ])('does not trust an API-key-shaped header outside the external API router: %s', (path) => {
+        const req = createMockReq({
+            method: 'POST',
+            path,
+            cookies: {},
+            headers: { authorization: 'Bearer gemi_attacker-controlled-prefix' },
+        });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        csrfProtection(req, expressResponse(res), next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({ success: false, error: 'CSRF token missing' });
     });
 
     it('allows a native mutation only after active device-bound mobile authorization', async () => {

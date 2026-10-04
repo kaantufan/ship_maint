@@ -279,6 +279,19 @@ describe('Layout — network subscription lifecycle', () => {
     });
 });
 
+describe('Layout — logout confirmation boundary', () => {
+    it('keeps the local session when the server cannot confirm durable logout', async () => {
+        vi.mocked(authAPI.logout).mockRejectedValueOnce(new Error('authorization unavailable'));
+        renderLayout('ADMIN');
+
+        fireEvent.click(screen.getByRole('button', { name: 'nav.logOut' }));
+
+        await waitFor(() => expect(authAPI.logout).toHaveBeenCalledOnce());
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+        expect(useAuthStore.getState().user?.id).toBe('u-1');
+    });
+});
+
 describe('Layout — repeated navigation bypass', () => {
     it('provides a keyboard skip link to the main route content', () => {
         renderLayout('ADMIN');
@@ -449,6 +462,18 @@ describe('Layout — settings nav link visibility (admin-only)', () => {
         renderLayout('MANAGER');
         const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
         expect(settingsLink).toBeNull();
+    });
+});
+
+describe('Layout — subscription navigation visibility', () => {
+    it.each(['SUPER_ADMIN', 'ADMIN'])('shows tenant subscription status to %s', (role) => {
+        renderLayout(role);
+        expect(document.querySelector('[href="/settings/subscription"]')).not.toBeNull();
+    });
+
+    it.each(['MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'])('hides tenant subscription status from %s', (role) => {
+        renderLayout(role);
+        expect(document.querySelector('[href="/settings/subscription"]')).toBeNull();
     });
 });
 

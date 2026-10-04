@@ -1,0 +1,311 @@
+appId: com.neryth.cmms
+name: P1 accessibility RTL and responsive layout
+---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - stopApp
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible:
+            text: Load embedded bundle
+          timeout: 30000
+      - scrollUntilVisible:
+          element:
+            text: Load embedded bundle
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          text: Load embedded bundle
+          enabled: true
+          point: "50%,20%"
+- extendedWaitUntil:
+    visible:
+      id: '^(secure-unlock-gate|device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'
+    timeout: 60000
+- runFlow:
+    when:
+      visible:
+        id: secure-unlock-gate
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: secure-unlock-action
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: secure-unlock-action
+          enabled: true
+- extendedWaitUntil:
+    visible:
+      id: '^(device-offline-boundary|device-recovery-back|device-recovery-sign-out|tab-label-more)$'
+    timeout: 60000
+- runFlow:
+    when:
+      visible:
+        id: '^(device-offline-boundary|device-recovery-back|device-recovery-sign-out)$'
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: device-recovery-back
+          direction: UP
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: device-recovery-back
+          enabled: true
+- extendedWaitUntil:
+    visible:
+      id: tab-label-more
+    timeout: 60000
+- runFlow:
+    when:
+      true: ${MAESTRO_E2E_DEVICE_PROFILE == 'phone'}
+    commands:
+      - assertVisible:
+          id: tab-layout-phone
+- runFlow:
+    when:
+      true: ${MAESTRO_E2E_DEVICE_PROFILE == 'tablet'}
+    commands:
+      - assertVisible:
+          id: ^tab-layout-(tablet|wide)$
+- tapOn:
+    id: tab-label-more
+- scrollUntilVisible:
+    element:
+      id: account-profile-card
+    direction: UP
+    timeout: 30000
+    visibilityPercentage: 1
+    centerElement: false
+- scrollUntilVisible:
+    element:
+      id: settings-locale-en
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn:
+    id: settings-locale-en
+    enabled: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-en
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-en
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-en
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-theme-light
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn:
+    id: settings-theme-light
+    enabled: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-light
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-theme-light
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-light
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
+- assertVisible:
+    id: tab-label-my-work
+- scrollUntilVisible:
+    element:
+      id: settings-locale-tr
+    direction: UP
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn:
+    id: settings-locale-tr
+    enabled: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-tr
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-tr
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-tr
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-theme-dark
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn:
+    id: settings-theme-dark
+    enabled: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-dark
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-theme-dark
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - extendedWaitUntil:
+          visible:
+            id: settings-theme-dark
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
+- assertVisible:
+    id: tab-label-work
+- scrollUntilVisible:
+    element:
+      id: settings-locale-ar
+    direction: UP
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn:
+    id: settings-locale-ar
+    enabled: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-ar
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-ar
+            checked: true
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: settings-locale-ar
+            enabled: true
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - extendedWaitUntil:
+          visible:
+            id: settings-locale-ar
+            text: "^radio button, checked$"
+            enabled: true
+          timeout: 10000
+- assertVisible:
+    id: tab-label-more
+- scrollUntilVisible:
+    element:
+      id: settings-theme-dark
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- assertVisible:
+    id: settings-theme-dark

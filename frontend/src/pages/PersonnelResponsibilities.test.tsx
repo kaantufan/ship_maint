@@ -22,6 +22,15 @@ vi.mock('../services/api', () => ({
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities' }),
 }));
+vi.mock('../hooks/useSubscription', () => ({
+    useSubscription: () => ({
+        summary: undefined,
+        usage: undefined,
+        isLoading: true,
+        isError: false,
+        refetch: vi.fn(),
+    }),
+}));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, options?: { defaultValue?: string }) => ({

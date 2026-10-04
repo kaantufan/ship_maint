@@ -17,6 +17,19 @@ const { mockPrisma } = vi.hoisted(() => {
     return { mockPrisma: {} as any };
 });
 const mockBcryptCompare = vi.hoisted(() => vi.fn());
+const {
+    mockJwtDecode,
+    mockRedisSetRevokedToken,
+    mockRedisIsRevokedToken,
+    mockRedisIsRevokedTokenStrict,
+    mockRedisFindRevokedTokens,
+} = vi.hoisted(() => ({
+    mockJwtDecode: vi.fn(),
+    mockRedisSetRevokedToken: vi.fn(),
+    mockRedisIsRevokedToken: vi.fn(),
+    mockRedisIsRevokedTokenStrict: vi.fn(),
+    mockRedisFindRevokedTokens: vi.fn(),
+}));
 
 // Populate mockPrisma with mock models BEFORE vi.mock references it.
 // Because vi.hoisted runs first and vi.mock factory captures the reference,
@@ -76,7 +89,15 @@ vi.mock('jsonwebtoken', () => ({
     default: {
         sign: vi.fn().mockReturnValue('mock-jwt-access-token'),
         verify: vi.fn(),
+        decode: mockJwtDecode,
     },
+}));
+
+vi.mock('./cacheInvalidator', () => ({
+    redisSetRevokedToken: mockRedisSetRevokedToken,
+    redisIsRevokedToken: mockRedisIsRevokedToken,
+    redisIsRevokedTokenStrict: mockRedisIsRevokedTokenStrict,
+    redisFindRevokedTokens: mockRedisFindRevokedTokens,
 }));
 
 vi.mock('../config', () => ({
@@ -176,8 +197,47 @@ describe('AuthService', () => {
         mockPrisma.notificationOutbox.findMany.mockResolvedValue([]);
         mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState());
         mockBcryptCompare.mockResolvedValue(true);
+        mockJwtDecode.mockReturnValue({ exp: Math.ceil(Date.now() / 1000) + 900 });
+        mockRedisSetRevokedToken.mockResolvedValue(undefined);
+        mockRedisIsRevokedToken.mockResolvedValue(false);
+        mockRedisIsRevokedTokenStrict.mockResolvedValue(false);
+        mockRedisFindRevokedTokens.mockResolvedValue(new Set());
 
         service = new AuthService();
+    });
+
+    describe('access-token revocation', () => {
+        it('acknowledges revocation only after the durable Redis write completes', async () => {
+            let releaseWrite: (() => void) | undefined;
+            mockRedisSetRevokedToken.mockImplementationOnce(() => new Promise<void>((resolve) => {
+                releaseWrite = resolve;
+            }));
+            let completed = false;
+
+            const revocation = service.revokeAccessToken('valid-access-token').then(() => {
+                completed = true;
+            });
+            await Promise.resolve();
+
+            expect(completed).toBe(false);
+            expect(mockRedisSetRevokedToken).toHaveBeenCalledWith(
+                hashToken('valid-access-token'),
+                expect.any(Number),
+            );
+            releaseWrite?.();
+            await revocation;
+            expect(completed).toBe(true);
+            await expect(service.isAccessTokenRevoked('valid-access-token')).resolves.toBe(true);
+        });
+
+        it('propagates a durable Redis write failure to the logout boundary', async () => {
+            mockRedisSetRevokedToken.mockRejectedValueOnce(new Error('redis unavailable'));
+
+            await expect(service.revokeAccessToken('valid-access-token')).rejects.toThrow(
+                'redis unavailable',
+            );
+            await expect(service.isAccessTokenRevoked('valid-access-token')).resolves.toBe(true);
+        });
     });
 
     describe('generateLoginSession', () => {
@@ -393,7 +453,7 @@ describe('AuthService', () => {
                     role: 'ADMIN',
                     companyId: 'company-1',
                     type: 'user',
-                    authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
+                    authzVersion: expect.stringMatching(/^v2:[0-9a-f]{64}$/),
                     securityVersion: 1,
                 },
                 'test-secret-minimum-16-chars!!',

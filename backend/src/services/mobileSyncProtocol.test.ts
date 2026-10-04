@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
     assertSupportedMobileProtocol,
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
     fullJitterRetryDelayMs,
+    mobileProtocolPolicy,
     mobileExpectedEntityType,
     mobileOperationSigningBytes,
     orderMobileOperationsForExecution,
@@ -14,15 +16,29 @@ import {
     sortMobileOperations,
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
-import { mobileOperationSigningText } from '@neryth/shared/mobile';
+import {
+    MOBILE_CURRENT_PROTOCOL_VERSION as SHARED_MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION as SHARED_MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION as SHARED_MOBILE_SCHEMA_VERSION,
+    mobileExpectedEntityType as sharedMobileExpectedEntityType,
+    mobileOperationSigningText,
+} from '@neryth/shared/mobile';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
 const FACILITY_ID = '00000000-0000-4000-8000-000000000003';
 
 describe('mobile sync protocol primitives', () => {
-    it('supports only protocol N and N-1', () => {
+    it('classifies protocol N as current, N-1 as drain-only and every other version as unsupported', () => {
+        expect(MOBILE_CURRENT_PROTOCOL_VERSION).toBe(SHARED_MOBILE_CURRENT_PROTOCOL_VERSION);
+        expect(MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(SHARED_MOBILE_MINIMUM_PROTOCOL_VERSION);
+        expect(MOBILE_SCHEMA_VERSION).toBe(SHARED_MOBILE_SCHEMA_VERSION);
         expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
+        expect(mobileProtocolPolicy(MOBILE_CURRENT_PROTOCOL_VERSION)).toBe('CURRENT');
+        expect(mobileProtocolPolicy(MOBILE_MINIMUM_PROTOCOL_VERSION)).toBe('DRAIN_ONLY');
+        expect(mobileProtocolPolicy(MOBILE_MINIMUM_PROTOCOL_VERSION - 1)).toBe('UNSUPPORTED');
+        expect(mobileProtocolPolicy(MOBILE_CURRENT_PROTOCOL_VERSION + 1)).toBe('UNSUPPORTED');
+        expect(mobileProtocolPolicy(1.5)).toBe('UNSUPPORTED');
         expect(() => assertSupportedMobileProtocol(MOBILE_CURRENT_PROTOCOL_VERSION)).not.toThrow();
         expect(() => assertSupportedMobileProtocol(MOBILE_MINIMUM_PROTOCOL_VERSION)).not.toThrow();
         expect(() => assertSupportedMobileProtocol(MOBILE_MINIMUM_PROTOCOL_VERSION - 1)).toThrowError(/unsupported/i);
@@ -131,6 +147,7 @@ describe('mobile sync protocol primitives', () => {
     });
 
     it('binds every P0 offline operation to exactly one authoritative entity type', () => {
+        expect(mobileExpectedEntityType).toBe(sharedMobileExpectedEntityType);
         expect([
             ['WORK_ORDER_START', 'WorkOrder'],
             ['WORK_ORDER_PAUSE', 'WorkOrder'],

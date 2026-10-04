@@ -3,7 +3,7 @@
 > This is the instruction file for AI coding agents (Codex, and compatible tools) working in this repo.
 > It is the **source of truth for how to build, test, and change Neryth safely.** Read it fully before editing.
 > Human-oriented deep-dives live in `CLAUDE.md` and the `docs/` tree; this file is the operational contract.
-> Last refreshed: 2026-07-11 · Branch line: `v7.6-cleanup`.
+> Last refreshed: 2026-10-04 · Production host: Hostinger VPS 1882252.
 
 ---
 
@@ -79,7 +79,7 @@ npm run install:all        # root + backend + frontend
 
 **Local Postgres over SSH tunnel** (the app expects Postgres on `localhost:5433`):
 ```bash
-ssh -fN -L 5433:localhost:5432 neryth     # open tunnel (uses the `neryth` SSH alias — see §12)
+ssh -fN -L 5433:localhost:5432 neryth-hostinger  # use the verified Hostinger alias — see §12
 pkill -f "5433:localhost:5432"            # close tunnel
 ```
 
@@ -232,10 +232,10 @@ Run the canonical E2E gate from the repository root with `npm run test:e2e`; the
 ## 12. Deploy & server access
 
 **Production server** (full detail is in the persisted SSH memory record):
-- Host `86.105.4.3` (DNS `86-105-4-3.datahost.net.tr`, DataHost), user `kaan`, **publickey-only**.
-- **Always connect via the `ssh neryth` alias** (bare `ssh kaan@86.105.4.3` fails — it skips the IdentityFile). The alias is configured in `~/.ssh/config` with ControlMaster multiplexing.
-- Repo on server: `/home/kaan/neryth`, compose file `docker-compose.prod.yml`.
-- Git remotes: `origin` → GitHub `KaanTufan/ship_maint` (note: repo dir is `neryth`, GitHub name is the legacy `ship_maint`); `neryth-server` → `kaan@86.105.4.3:/home/kaan/neryth`.
+- Hostinger VPS **1882252**, host `186.240.150.172` (`srv1882252.hstgr.cloud`), deploy user `nerythdeploy`, **publickey-only**.
+- **Connect via `ssh neryth-hostinger`**, with its dedicated pinned known-hosts file and strict host-key verification. The old `neryth` alias still targets retired DataHost infrastructure; do not use it.
+- Repo on server: `/home/nerythdeploy/neryth`, owned by UID 1000 (`nerythdeploy`), compose file `docker-compose.prod.yml`. Run Git and deployment as the deploy owner.
+- Git remote: `origin` → GitHub `KaanTufan/ship_maint` (repo directory remains `neryth`). Any old `neryth-server` remote pointing to DataHost is obsolete and must not be used.
 
 **Deploy** (`scripts/deploy.sh`, runs **on the server**):
 1. Requires `.env` (from `.env.production.example`).

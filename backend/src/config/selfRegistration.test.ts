@@ -1,0 +1,113 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+    SELF_REGISTRATION_LEGAL_VERSIONS,
+    canonicalRegistrationEmailDigest,
+    canonicalRegistrationWorkspaceDigest,
+    isReservedSelfRegistrationWorkspace,
+    isSelfRegistrationEnabled,
+    validateSelfRegistrationConsent,
+    validateSelfRegistrationEnvironment,
+} from './selfRegistration';
+
+describe('self-registration configuration', () => {
+    afterEach(() => {
+        delete process.env.SELF_REGISTRATION_MODE;
+        delete process.env.SELF_REGISTRATION_HMAC_SECRET;
+    });
+
+    it('is fail-closed unless the server explicitly selects evaluation mode', () => {
+        expect(isSelfRegistrationEnabled()).toBe(false);
+        process.env.SELF_REGISTRATION_MODE = 'enabled';
+        expect(isSelfRegistrationEnabled()).toBe(false);
+        process.env.SELF_REGISTRATION_MODE = 'evaluation';
+        expect(isSelfRegistrationEnabled()).toBe(true);
+    });
+
+    it('requires a dedicated production HMAC secret when evaluation is enabled', () => {
+        expect(() => validateSelfRegistrationEnvironment({
+            NODE_ENV: 'production',
+            SELF_REGISTRATION_MODE: 'evaluation',
+            SELF_REGISTRATION_HMAC_SECRET: 'short',
+        })).toThrow(/SELF_REGISTRATION_HMAC_SECRET/);
+        expect(() => validateSelfRegistrationEnvironment({
+            NODE_ENV: 'production',
+            SELF_REGISTRATION_MODE: 'evaluation',
+            SELF_REGISTRATION_HMAC_SECRET: 'x'.repeat(32),
+        })).not.toThrow();
+    });
+
+    it('rejects reserved public and system workspace names', () => {
+        for (const workspace of ['www', 'api', 'app', 'admin', 'support', 'billing', 'status', 'mail', 'ftp', 'root', 'neryth']) {
+            expect(isReservedSelfRegistrationWorkspace(workspace), workspace).toBe(true);
+        }
+        expect(isReservedSelfRegistrationWorkspace('north-star-shipping')).toBe(false);
+    });
+
+    it('rejects unsupported policy configuration instead of silently enabling registration', () => {
+        expect(() => validateSelfRegistrationEnvironment({
+            NODE_ENV: 'production', SELF_REGISTRATION_MODE: 'enabled',
+        })).toThrow(/SELF_REGISTRATION_MODE/);
+    });
+
+    it('rejects unusable identities and weak digest secrets before issuing a registration identity', () => {
+        expect(() => canonicalRegistrationEmailDigest('not-an-email', 's'.repeat(32))).toThrow();
+        expect(() => canonicalRegistrationWorkspaceDigest('   ', 's'.repeat(32))).toThrow();
+        expect(() => canonicalRegistrationEmailDigest('pilot@example.com', 's'.repeat(31))).toThrow();
+        expect(() => canonicalRegistrationWorkspaceDigest('north-star', 's'.repeat(31))).toThrow();
+    });
+
+    it('accepts only the exact current terms and privacy versions', () => {
+        expect(validateSelfRegistrationConsent({
+            acceptedTerms: true,
+            termsVersion: SELF_REGISTRATION_LEGAL_VERSIONS.terms,
+            acceptedPrivacy: true,
+            privacyVersion: SELF_REGISTRATION_LEGAL_VERSIONS.privacy,
+            marketingConsent: false,
+        })).toEqual({
+            accepted: true,
+            marketingConsent: false,
+        });
+        expect(validateSelfRegistrationConsent({
+            acceptedTerms: true,
+            termsVersion: 'stale',
+            acceptedPrivacy: true,
+            privacyVersion: SELF_REGISTRATION_LEGAL_VERSIONS.privacy,
+        }).accepted).toBe(false);
+    });
+
+    it('derives stable non-reversible email digests with a dedicated purpose', () => {
+        const secret = 's'.repeat(32);
+        const first = canonicalRegistrationEmailDigest('Pilot@Example.com', secret);
+        const second = canonicalRegistrationEmailDigest('pilot@example.com', secret);
+        expect(first).toMatch(/^[a-f0-9]{64}$/);
+        expect(first).toBe(second);
+        expect(first).not.toContain('pilot');
+        expect(canonicalRegistrationEmailDigest('other@example.com', secret)).not.toBe(first);
+    });
+
+    it('derives a distinct stable workspace digest without retaining the workspace value', () => {
+        const secret = 's'.repeat(32);
+        const first = canonicalRegistrationWorkspaceDigest(' North-Star-Shipping ', secret);
+        const second = canonicalRegistrationWorkspaceDigest('north-star-shipping', secret);
+        expect(first).toMatch(/^[a-f0-9]{64}$/);
+        expect(first).toBe(second);
+        expect(first).not.toContain('north-star-shipping');
+        expect(first).not.toBe(canonicalRegistrationEmailDigest('north-star-shipping@example.com', secret));
+    });
+
+    it('forwards the fail-closed registration policy to the production backend', () => {
+        const compose = readFileSync(resolve(__dirname, '../../../docker-compose.prod.yml'), 'utf8');
+        const backendStart = compose.indexOf('  backend:\n');
+        const workerStart = compose.indexOf('  worker:\n');
+        expect(backendStart).toBeGreaterThanOrEqual(0);
+        expect(workerStart).toBeGreaterThan(backendStart);
+
+        const backend = compose.slice(backendStart, workerStart);
+        expect(backend.match(/^ {6}SELF_REGISTRATION_MODE: \$\{SELF_REGISTRATION_MODE:-disabled\}$/gm)).toHaveLength(1);
+        expect(backend.match(/^ {6}SELF_REGISTRATION_HMAC_SECRET: \$\{SELF_REGISTRATION_HMAC_SECRET:-\}$/gm)).toHaveLength(1);
+        expect(compose.match(/^ {6}SELF_REGISTRATION_MODE:/gm)).toHaveLength(1);
+        expect(compose.match(/^ {6}SELF_REGISTRATION_HMAC_SECRET:/gm)).toHaveLength(1);
+    });
+});

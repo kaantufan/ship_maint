@@ -4,6 +4,20 @@ Bu runbook [`../../neryth_server_switch_plan.md`](../../neryth_server_switch_pla
 uygular. Çelişkide master plan kazanır. Komutlardaki `<...>` değerleri önce read-only çözülür;
 shell history’ye secret yazılmaz.
 
+## Pilot için bağlayıcı sıfır-yeni-ödeme politikası
+
+Bu pilot politikası uygulama dosyalarını local Docker storage’da tutar ve logical recovery setlerini
+FileVault açık owner Mac’e encrypted pull ile taşır (`BACKUP_OFFSITE_MODE=owner-mac-pull`).
+**Logical backup is not WAL/PITR recovery.** Mevcut WAL archive ve physical PITR base yolları yalnız B2/rclone
+desteklediği için owner-Mac recovery chain bir external/source gap’tir ve owner-Mac cutover is NO-GO.
+Mail yalnız mevcut Gmail SMTP hesabından gönderilir; SendGrid SMTP ve event webhook yolları disabled
+kalır. AI, owner’ın mevcut prepaid OpenAI bakiyesiyle enabled kalır; auto-reload ve yeni kredi satın
+alma kapalıdır. Ücretli B2 aktivasyonu bu runbook tarafından yetkilendirilmez ve eksik WAL/PITR
+kanıtının yerine geçirilmez. Gap kapatılıp ayrı review/GO alınmadan write açılmaz; sonrasında yeni
+Hostinger sistemi 24–72 saat gözlenir. Exact-SHA recovery chain ve post-write observation PASS olmadan
+DataHost iptal edilmez. Ayrıntılı release authority
+[`zero-cost-customer-pilot.md`](zero-cost-customer-pilot.md) belgesidir.
+
 ## 0. Roller ve incident kaydı
 
 - **Release operator:** komutları çalıştırır, canlı doğrulamayı kaydeder.
@@ -80,14 +94,18 @@ Overlay SHA ayrıca review edilir. Push/deploy ayrı yetki gerektiriyorsa burada
 
 - Hostinger SKU: KVM 4, Germany, Ubuntu 24.04 LTS.
 - Cloudflare zone/origin/TTL/token scope read-only.
-- App B2 bucket ve backup B2 bucket isimleri farklı.
-- App ve backup application key kimlikleri farklı.
-- Backup policy: private, SSE-B2 AES256, Object Lock, lifecycle ve exact capability allowlist.
-- SMTP ve invitation SendGrid API key farklı.
+- Application storage: shared owner-only local Docker `uploads` volume; exact capacity ve backup
+  coverage read-only doğrulanır.
+- Logical recovery only: signed/encrypted local set + `owner-mac-pull`; server preflight provider/B2
+  çağrısı yapmaz. Bu kanıt WAL archive veya physical PITR base/drill kanıtı değildir.
+- SMTP: mevcut Gmail SMTP hesabı; dedicated app password secret store’dan runtime’da inject edilir.
+- `SENDGRID_INVITATION_SMTP_ENABLED=false` ve `SENDGRID_EVENT_WEBHOOK_ENABLED=false` read-back edilir.
+- AI enabled; mevcut prepaid OpenAI balance kullanılır, auto-reload kapalı read-back edilir.
 - SPF/DKIM/DMARC kayıtları authoritative DNS üzerinden read-only doğrulanmış.
 - Sentry probe ve independent uptime heartbeat URL’leri kasada.
 
-İlk Hostinger/Cloudflare/B2/SendGrid/Sentry değişikliğinden hemen önce owner onayı alınır.
+İlk Hostinger/Cloudflare/Sentry değişikliğinden hemen önce owner onayı alınır. Bu runbook B2 veya
+SendGrid activation/purchase yetkisi vermez.
 
 ## 4. Boş Hostinger host bootstrap
 
@@ -222,10 +240,11 @@ Zorunlu release değerleri:
 - `CUTOVER_WRITE_MODE=blocked`;
 - kaynakta `CUTOVER_CONTROL_PLANE_COMMISSIONING=false`; yalnız restore edilmiş hedefte blocked gözlem
   süresince admin login/passkey/recovery kanıtı için geçici olarak `true`;
-- `STORAGE_PROVIDER=s3` ve private app bucket;
-- ayrı immutable `B2_BUCKET` recovery yapılandırması;
+- `STORAGE_PROVIDER=local`, `LOCAL_STORAGE_PRODUCTION_ENABLED=true` ve shared `UPLOAD_DIR=/app/uploads`;
+- `BACKUP_OFFSITE_MODE=owner-mac-pull`; encryption/signing fingerprint’leri pinned;
 - PostgreSQL WAL archive parametreleri;
-- SMTP/SendGrid sender, reply-to, envelope-from, webhook/correlation rotation;
+- Gmail SMTP sender, reply-to ve envelope-from; her iki SendGrid enable flag’i `false`;
+- AI/OpenAI enabled, exact model/dimension/budget ayarları ve provider-side auto-reload disabled;
 - `ALERT_EMAIL_TO=support.neryth@gmail.com`;
 - `ALERT_EMAIL_REQUIRED=true`, `SENTRY_PROBE_REQUIRED=true`,
   `INDEPENDENT_UPTIME_REQUIRED=true`;
@@ -233,27 +252,18 @@ Zorunlu release değerleri:
 
 Env izinleri, boş required alanlar ve credential reuse check edilir; içerik loglanmaz.
 
-App bucket sözleşmesini önce yerel, sonra sağlayıcıdan salt-okunur doğrula. İkinci komut nesne
-oluşturmaz/silmez; yalnız authorize, exact bucket policy read-back ve endpoint HEAD çağrıları yapar:
+Local application storage için volume identity, owner-only local-migration receipt, capacity hard
+limit ve backend/worker’ın aynı exact volume’u mount ettiği read-only doğrulanır. Fresh encrypted
+backup bu volume’u içermeli; owner-Mac verifier manifest, detached signature ve iki ciphertext hash’ini
+exact set id + release SHA ile kabul etmelidir. Bu kanıt yoksa ilk deploy ve DNS değişimi **NO-GO**dur.
 
-```bash
-./scripts/verify-app-storage.sh --dry-run \
-  --expected-sha <full-40hex> \
-  --env-file /home/nerythdeploy/neryth/.env
+Compatibility note: `verify-app-storage.sh --dry-run` ve `verify-app-storage.sh --verify` yalnız ayrıca
+onaylanmış historical S3/B2 application-storage yolu içindir; aktif zero-cost pilotta çalıştırılmaz ve
+GO şartı değildir.
 
-./scripts/verify-app-storage.sh --verify \
-  --expected-sha <full-40hex> \
-  --env-file /home/nerythdeploy/neryth/.env \
-  --evidence /home/nerythdeploy/.local/state/neryth/app-storage-<full-40hex>.json
-```
-
-Evidence `result=PASS`, exact release SHA, `private=true`, `sse=SSE-B2/AES256` ve exact
-capability allowlist içermelidir. Dosyada bucket/key adı yerine SHA-256 kimlikleri bulunur. Bu
-makbuz yoksa protected-media migrasyonu, ilk deploy ve DNS değişimi **NO-GO**dur.
-
-Schedule installer hem dry-run hem apply sırasında canlı commissioning kanıtlarını tüketir; bu nedenle
-deploy, ilk backup/WAL/PITR, heartbeat ve alarm teslim kanıtı oluşmadan çalıştırılmaz. Komut sırası
-Bölüm 10'dadır.
+Schedule installer hem dry-run hem apply sırasında canlı commissioning kanıtlarını tüketir. Mevcut WAL
+ve PITR job’ları B2-bound olduğundan `owner-mac-pull` ile schedule apply çalıştırılmaz; external/source
+gap kapatılmadan deploy/cutover GO verilmez. Komut sırası Bölüm 10'dadır.
 
 ## 6. İlk boş-host deploy
 
@@ -304,33 +314,47 @@ checkpoint/backup araştırılır. CLI yalnız greenfield prova veya ayrıca ona
 
 ## 8. Backup, WAL ve PITR commissioning
 
-Önce dry-run:
-
-```bash
-./scripts/wal-archive.sh --archive --dry-run
-./scripts/pitr-base-backup.sh --dry-run
-```
-
-Provider mutation onayı sonrası ilk setler:
+Owner-Mac aktif politikada yalnız logical backup/pull akışı kullanılabilir:
 
 ```bash
 ./scripts/backup.sh
-./scripts/wal-archive.sh --archive
-./scripts/pitr-base-backup.sh
+```
+
+B2 compatibility yolu ayrıca onaylanmışsa sağlayıcıya dokunmayan dry-run’lar şunlardır; bunlar aktif
+owner-Mac politikasının başarılı commissioning adımları değildir:
+
+```bash
+BACKUP_OFFSITE_MODE=b2 ./scripts/wal-archive.sh --archive --dry-run
+BACKUP_OFFSITE_MODE=b2 ./scripts/pitr-base-backup.sh --dry-run
 ./scripts/wal-archive.sh --status
 ```
 
-State marker’lar owner-only ve fresh olmalıdır:
+> **NEEDS_CONTEXT — owner-Mac WAL + PITR:** Mevcut `wal-archive.sh --archive` ve
+> `pitr-base-backup.sh` yalnız `b2` kipini destekler, rclone/B2’ye bağlıdır ve `owner-mac-pull` kipinde
+> 78 ile çıkar (`PITR provider backup is disabled unless BACKUP_OFFSITE_MODE=b2`). Owner-Mac için
+> reviewed encrypted WAL/base pull, exact identity binding, retention ve signed acknowledgement zinciri
+> yoktur. Source-capture preflight WAL eksikliğini approval/freeze öncesi fail-closed yakalar; physical
+> PITR base/drill kanıtı da üretilemez. B2/rclone’a sessiz fallback yasaktır. Bu external/source gap
+> tasarlanıp uygulanmadan owner-Mac cutover is NO-GO.
+
+`backup.sh` owner-Mac kipinde yalnız pending signed/encrypted set yayınlar. Owner Mac’te
+`pull-encrypted-backup.sh` exact seti çeker, signature/hash/decrypt kontrollerini tamamlar ve server’daki
+version 2 marker’ı `offsite_provider=owner-mac-encrypted-pull` olarak acknowledge eder. Server’da
+`describe-backup-for-pull.sh` aynı exact local seti yeniden doğrulamadan commissioning tamamlanmaz.
+
+Logical backup marker’ı owner-only ve fresh olmalıdır:
 
 ```bash
 jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-backup.json"
-jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-wal-archive.json"
-jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-pitr-base.json"
 ```
 
-Seçilen signed base set ve geçmiş bir UTC hedefiyle disposable drill:
+B2 compatibility yolunda, ayrıca onaylandıktan sonra `last-wal-archive.json` ve `last-pitr-base.json`
+marker’ları incelenebilir ve seçilen signed base set ile disposable drill çalıştırılabilir. Owner-Mac
+kipinde bunların varlığı/green olması iddia edilmez:
 
 ```bash
+jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-wal-archive.json"
+jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-pitr-base.json"
 ./scripts/pitr-drill.sh \
   --set-id base_YYYYMMDD_HHMMSS \
   --target-utc YYYY-MM-DDTHH:MM:SSZ \
@@ -377,8 +401,8 @@ reddi ve reset mail dispatch kontrol edilir.
 
 ### Faz 3 — reset ve final manual gate
 
-Reset token gerçek inbox’tan kasaya alındıktan; provider panelinde delivered/deferred/bounce/complaint
-testleri ve SPF/DKIM/DMARC header’ları incelendikten sonra manual assertion env değerlerinin tümü
+Reset token gerçek Gmail inbox’tan kasaya alındıktan; Gmail SMTP delivery sonucu ve SPF/DKIM/DMARC
+header’ları incelendikten sonra manual assertion env değerlerinin tümü
 `pass` ve `COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true` olacak şekilde:
 
 ```bash
@@ -398,7 +422,7 @@ durur; pending sonuçla başarılı final evidence üretmez.
 ./scripts/monitor.sh
 ```
 
-Release SHA/image, container, API/SPA, DB/Redis/worker, disk/memory/TLS, queue lag, SendGrid freshness,
+Release SHA/image, container, API/SPA, DB/Redis/worker, disk/memory/TLS, queue lag, Gmail SMTP delivery,
 backup/WAL, Sentry ve independent heartbeat green olmalıdır. Ardından kontrollü tek check bozulur;
 monitor non-zero çıkmalı ve `ALERT_EMAIL_TO` gerçek kanalına alarm ulaşmalıdır. Check eski haline getirilip
 monitor tekrar green çalıştırılır. Secret URL/loglanmaz.
@@ -426,8 +450,10 @@ sudo ./scripts/install-production-schedules.sh --apply \
 systemctl list-timers 'neryth-*'
 ```
 
-Monitor 5 dakikada, WAL saatte, logical backup gecelik ve physical PITR base haftalık çalışır.
-Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back edilir.
+B2 compatibility commissioning tamamlandığında monitor 5 dakikada, WAL saatte, logical backup gecelik
+ve physical PITR base haftalık çalışır. Owner-Mac kipinde WAL/PITR timer’ları release evidence olarak
+etkinleştirilmez; yalnız logical backup timer’ı yeterli recovery chain sayılmaz. Next/last run ve ilk
+servis çıktıları `journalctl -u <unit>` ile read-back edilir.
 
 ## 10.1 Dış aday 100 VU / 30 dakika gate
 
@@ -473,7 +499,8 @@ fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
 ## 11. T-24 saat freeze
 
 - Release SHA ve image digest dondurulur.
-- Eski/yeni origin health, backup ve PITR green.
+- Eski/yeni origin health green; exact recovery chain green. Owner-Mac WAL/PITR gap’i sürdüğü sürece
+  bu madde başarısızdır ve freeze/cutover **NO-GO**dur.
 - Cloudflare read-only preflight tekrar edilir.
 - Open incident, stale backup/WAL veya queue backlog yok.
 - GO authority ve pre/post-write rollback kararı imzalanır.
@@ -523,13 +550,23 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
 ```
 
 Dry-run; owner-only env/state, exact SHA/image digest, runtime write-block, identity şeması, signer/WAL,
-read-only B2 policy/key-scope, storage config ve protected-media dry-run kontrollerinin tamamını gerçekten
-çalıştırır. Apply aynı girdileri approval sonrasında ilk mutation’dan hemen önce yeniden doğrular. Eski
-hosttaki legacy manual/photo dosyalarını private object storage’a idempotent biçimde taşır ve local
+`b2` kipinde mevcut read-only B2 policy/key-scope sınırını; `owner-mac-pull` kipinde ise provider/rclone
+çağırmadan exact local signed/encrypted set verifier'ını, ayrıca storage config ve protected-media dry-run'ı
+çalıştırır. Owner-Mac WAL commit ve physical PITR recovery sözleşmesi henüz olmadığı için owner-Mac
+source-capture bu preflight'ta
+**NEEDS_CONTEXT** olarak approval/freeze öncesi durur; aşağıdaki acknowledgement akışı bu blokaj
+giderilene kadar çalıştırılamaz. Apply aynı girdileri approval sonrasında ilk mutation'dan hemen önce yeniden doğrular. Eski
+hosttaki legacy manual/photo dosyalarını reviewed application storage’a (pilot: shared local uploads
+volume) idempotent biçimde taşır ve source
 plaintext’i silmez. Backend/worker stopped ve app DB session sayısı sıfırken tek owner transaction içinde
 tüm tenant kullanıcı/admin access epoch’larını yükseltir; refresh token ve admin session’ları revoke,
 device session’ları inactive yapar. Ardından final `predeploy` signed/off-site backup ile WAL commitini
-alır; bütün kritik satır sayıları ile PostgreSQL insert/update/delete sayaçlarının backup boyunca sabit
+alır. Owner-Mac kipinde exact yeni set id + manifest SHA + source SHA için version 2
+`owner-mac-encrypted-pull` acknowledgement’ını en fazla 180 × 5 saniye bekler; timeout veya
+malformed/replaced marker writer’ları stopped/blocked bırakır ve checkpoint üretmez. Kabulden hemen önce
+local manifest/signature/ciphertext verifier’ı backup lock altında yeniden çalışır. B2 kipinde mevcut
+provider preflight ve immediate committed marker davranışı değişmez. Bütün kritik satır sayıları ile
+PostgreSQL insert/update/delete sayaçlarının backup boyunca sabit
 kaldığını kanıtlar. Owner-only signed checkpoint yalnız bounded sayaçları ve identity epoch hash’ini
 içerir; token, credential veya kişisel veri içermez. Checkpoint JSON + `.asc` dosyası güvenli yönetim
 kanalıyla target hosta aktarılır; eski host blocked kalır.
@@ -551,9 +588,11 @@ injection üzerinden aynen verilir; ardından destructive restore uygulanır:
   --apply
 ```
 
-Target restore yalnız tüm public domain tabloları, uploads volume’u ve Redis’i boş olan blocked hedefte
-çalışır. Checkpoint imzası ile backup manifest hash’i eşleşmeden decrypt/restore etmez;
-backend/worker’ı durdurur, `pg_restore`, Prisma migration,
+Target restore yalnız tüm public domain tabloları, uploads volume'u ve Redis'i boş olan blocked hedefte
+çalışır. Checkpoint imzası ile backup manifest hash'i eşleşmeden decrypt/restore etmez;
+owner-Mac kipinde approval sonrası ve writer stop öncesi exact local seti tekrar doğrular; set kaybolursa
+provider/B2 fallback yapmadan çıkar.
+backend/worker'ı durdurur, `pg_restore`, Prisma migration,
 legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
 Eski access epoch’larının geçersiz olduğunu ve aktif refresh/device/admin session sayısının sıfır
 kaldığını signed source proof’una karşı yeniden doğrular. Readiness green olduğunda signed target
@@ -614,22 +653,26 @@ DNS-only rollback **çalıştırılmaz**. Incident commander şu kararlardan bir
 
 - exact image üzerinde forward-fix;
 - migration/write etkisi analiz edilmiş image rollback;
-- signed backup/WAL ile PITR;
+- yalnız ayrıca onaylanmış B2 recovery chain’i varsa signed backup/WAL ile PITR;
 - owner onaylı kayıt envanteri + veri uzlaştırma.
 
 Hiçbiri otomatik değildir. Production restore veya veri mutation’ından hemen önce ayrıca açık onay
 alınır.
 
-## 14. Yedi günlük observation ve retirement
+## 14. 24–72 saat observation ve DataHost retirement
 
-Eski uygulama kapalı/read-only, altyapı ayakta tutulur. Her gün monitor, nightly backup, WAL freshness,
-mail feedback, queue ve resource trendleri imzalanır. En az bir ek PITR drill geçer. Yedinci gün owner
-ayrı retirement onayı vermeden eski sunucu/Supabase kapatılmaz veya secret/file silinmez.
+Eski DataHost uygulaması kapalı/read-only, altyapısı ayakta tutulur. Owner-Mac WAL/PITR external/source
+gap’i kapatılmadan yeni Hostinger’da write açılmaz. Gap ayrı review/GO ile kapatıldıktan sonra en az 24
+saat, risk/traffic gerektiriyorsa 72 saate kadar monitor, backup/WAL/PITR freshness, Gmail delivery,
+AI budget/quality, queue ve resource trendleri gözlenip imzalanır. Bu pencerede yeni Hostinger’dan fresh
+exact-SHA encrypted recovery chain üretilir, owner Mac’e çekilir ve disposable PITR/decrypt/restore kanıtı
+PASS verir. Bu yeni-host recovery proof ile post-write observation birlikte PASS olmadan DataHost
+aboneliği iptal edilmez, sunucusu kapatılmaz ve credential/file silinmez.
 
 Retirement onayı sonrası:
 
 - eski provider credential’ları revoke/rotate;
-- eski compute ve Supabase kapatma;
+- DataHost compute kapatma/iptal;
 - bilinen credential backup dosyalarının hedefi read-only çözülüp güvenli kaldırma;
 - commissioning test hesaplarını deactivate;
 - envanter, on-call ve recovery runbook’unu güncelleme.

@@ -162,6 +162,16 @@ export function useCapabilities(facilityIdOverride?: string | null) {
         refetchOnReconnect: 'always',
     });
 
+    // Active observers become stale when the TTL expires, but Query does not
+    // fetch on that transition itself. Keep access denied until one shared
+    // revalidation completes; failed requests wait for an explicit retry.
+    const { data: capabilityData, isStale, isFetching, isError, refetch } = query;
+    useEffect(() => {
+        if (!actorId || !isOnline || !capabilityData || !isStale
+            || isFetching || isError) return;
+        void refetch({ cancelRefetch: false });
+    }, [actorId, isOnline, capabilityData, isStale, isFetching, isError, refetch]);
+
     // Infinity is intentional for current-generation offline remounts. Once
     // connectivity advances, every inactive prior-generation capability
     // decision is unreachable and must be removed. Active observers are

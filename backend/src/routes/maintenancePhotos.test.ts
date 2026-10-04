@@ -16,6 +16,7 @@ const {
     mockReserveStorageUploadsForWrite,
     mockRetireStorageUploadReservation,
     mockWriteReservedStorageUpload,
+    mockLockTenantQuotaBoundary,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockValidationResult: vi.fn(),
@@ -29,6 +30,7 @@ const {
     mockReserveStorageUploadsForWrite: vi.fn(),
     mockRetireStorageUploadReservation: vi.fn(),
     mockWriteReservedStorageUpload: vi.fn(),
+    mockLockTenantQuotaBoundary: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -92,6 +94,10 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     writeReservedStorageUpload: mockWriteReservedStorageUpload,
 }));
 vi.mock('../services/storageService', () => ({ getStorageService: () => ({ write: vi.fn() }) }));
+vi.mock('../services/tenantQuotaService', () => ({
+    LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES: 10n * 1024n * 1024n,
+    lockTenantQuotaBoundary: mockLockTenantQuotaBoundary,
+}));
 
 import maintenanceRouter from './maintenance';
 
@@ -225,6 +231,7 @@ function makeDb() {
             findFirst: vi.fn().mockResolvedValue({
                 id: 'photo-1',
                 filePath: 'company-1/maintenance-photos/photo-1.jpg',
+                fileSize: 15n,
             }),
             count: vi.fn().mockResolvedValue(0),
             create: vi.fn().mockResolvedValue({ id: 'photo-1' }),
@@ -261,14 +268,16 @@ beforeEach(() => {
         height: 100,
     });
     mockReserveStorageUploadsForWrite.mockImplementation(async (_db, companyId, uploads) => (
-        uploads.map((upload: { filename: string }) => ({
+        uploads.map((upload: { filename: string; byteSize: number | bigint }) => ({
             id: `reservation-${upload.filename}`,
             generation: 0,
             objectKey: `${companyId}/maintenance-photos/${upload.filename}`,
+            byteSize: BigInt(upload.byteSize),
         }))
     ));
     mockRetireStorageUploadReservation.mockResolvedValue(undefined);
     mockWriteReservedStorageUpload.mockResolvedValue(undefined);
+    mockLockTenantQuotaBoundary.mockResolvedValue(undefined);
     mockCompressionRatio.mockReturnValue('50.0%');
     mockDeletePhoto.mockResolvedValue(undefined);
     mockReadPhoto.mockResolvedValue(Buffer.from('photo-bytes'));
@@ -503,6 +512,33 @@ describe('maintenance photo authorization and compensation', () => {
             { maxWait: 10_000, timeout: 60_000 },
         );
         expect(db.photo.create).toHaveBeenCalledOnce();
+        expect(mockReserveStorageUploadsForWrite).toHaveBeenCalledWith(
+            db,
+            'company-1',
+            [{ category: 'maintenance-photos', filename: 'photo-1.jpg', byteSize: 15 }],
+        );
+        expect(db.photo.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ fileSize: 15n, companyId: 'company-1' }),
+        });
+    });
+
+    it('keeps the durable upload reservation and rejects the reference when the subscription storage limit is reached', async () => {
+        mockReserveStorageUploadsForWrite.mockRejectedValueOnce(Object.assign(
+            new Error('The subscription storage allowance would be exceeded.'),
+            { code: 'SUBSCRIPTION_STORAGE_LIMIT_REACHED' },
+        ));
+        const res = makeResponse();
+
+        await runPhotoWriteRoute('post', '/:id/photos', {
+            user: makeUser(),
+            params: { id: 'maintenance-1' },
+            files: [{ buffer: Buffer.from('image'), originalname: 'photo.jpg' }],
+        } as never, res);
+
+        expect(res.statusCode).toBe(413);
+        expect(res.body.error.code).toBe('SUBSCRIPTION_STORAGE_LIMIT_REACHED');
+        expect(db.photo.create).not.toHaveBeenCalled();
+        expect(mockRetireStorageUploadReservation).not.toHaveBeenCalled();
     });
 
     it('prepares the full batch before one reservation transaction and completes every write before reference commit', async () => {
@@ -862,6 +898,7 @@ describe('maintenance photo authorization and compensation', () => {
             db,
             'company-1',
             'company-1/maintenance-photos/photo-1.jpg',
+            { byteSize: 15n },
         );
         expect(db.photo.delete).toHaveBeenCalledWith({ where: { id: 'photo-1' } });
         expect(res.statusCode).toBe(202);

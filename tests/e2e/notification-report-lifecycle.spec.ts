@@ -53,6 +53,8 @@ test.describe('notification and report lifecycle', () => {
       requireNotificationReportEnvironment();
       await attestGuardedAuditRuntime(page);
       await login(page, TEST_USERS.admin);
+      // Keep the dashboard's first-run tour outside this notification setup.
+      await page.goto('/work-orders');
       await selectAuditFacility(page, 'DEFAULT');
     });
 

@@ -30,10 +30,12 @@ export default function MyWorkRoute() {
         identityName: snapshot.principal?.displayName ?? null,
         connection: snapshot.online ? 'online' : 'offline',
         lastSuccessfulSync: snapshot.lastSuccessfulSync,
+        recordState: snapshot.draft?.status ?? null,
         saveState: snapshot.draft?.status === 'APPLIED' ? 'saved'
           : snapshot.draft?.status === 'CONFLICT' || snapshot.draft?.status === 'REJECTED' || snapshot.draft?.status === 'QUARANTINED'
             ? 'needsAction' : snapshot.draft ? 'pending' : null,
       }}
+      showHeading={developmentPreview || !snapshot.selectedWorkLocalId}
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
     >

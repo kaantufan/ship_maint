@@ -1,5 +1,5 @@
 import logger from '../../config/logger';
-import { withRateLimit } from './aiProviderService';
+import { AI_PROVIDER_RUNTIME_LIMITS, withRateLimit } from './aiProviderService';
 import {
   prepareProviderData,
   resolveProviderDataBoundaryPolicy,
@@ -11,10 +11,30 @@ const CHAT_MODEL = process.env.OLLAMA_CHAT_MODEL || 'llama3.3:8b';
 
 // --- Embedding generation ---
 
-const MOCK_EMBEDDING_SIZE = 1024;
+const EMBEDDING_DIMENSIONS = 1536;
 
-function estimateTokensFromCharacters(characterCount: number): number {
-  return Math.max(1, Math.ceil(characterCount / 4));
+class OllamaEmbeddingContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OllamaEmbeddingContractError';
+  }
+}
+
+function assertOllamaEmbedding(value: unknown): asserts value is number[] {
+  if (!Array.isArray(value) || value.length !== EMBEDDING_DIMENSIONS) {
+    throw new OllamaEmbeddingContractError(
+      `Ollama embedding must be exactly ${EMBEDDING_DIMENSIONS}-dimensional`,
+    );
+  }
+  if (!value.every(component => typeof component === 'number' && Number.isFinite(component))) {
+    throw new OllamaEmbeddingContractError(
+      'Ollama embedding must contain only finite numeric values',
+    );
+  }
+}
+
+function estimateProviderTokens(value: string): number {
+  return Math.max(1, Buffer.byteLength(value, 'utf8'));
 }
 
 export async function generateEmbedding(text: string): Promise<number[]> {
@@ -35,12 +55,15 @@ export async function generateEmbedding(text: string): Promise<number[]> {
       }
 
       const data = await response.json() as { embeddings: number[][] };
-      return data.embeddings[0];
-    } catch {
-      logger.warn('Ollama embedding request failed; returning a zero vector');
-      return new Array(MOCK_EMBEDDING_SIZE).fill(0);
+      const embedding = data.embeddings?.[0];
+      assertOllamaEmbedding(embedding);
+      return embedding;
+    } catch (error) {
+      logger.warn('Ollama embedding request failed');
+      if (error instanceof OllamaEmbeddingContractError) throw error;
+      throw new Error('Ollama embedding request failed');
     }
-  }, estimateTokensFromCharacters(text.length));
+  }, estimateProviderTokens(text));
 }
 
 // --- Chat completion ---
@@ -49,10 +72,10 @@ export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
   systemPrompt?: string
 ): Promise<{ content: string; totalTokens: number }> {
-  const estimatedTokens = estimateTokensFromCharacters(
-    (systemPrompt?.length ?? 0) +
-    messages.reduce((total, message) => total + message.content.length, 0)
-  );
+  const estimatedTokens = estimateProviderTokens([
+    systemPrompt ?? '',
+    ...messages.map(message => message.content),
+  ].join('\n')) + AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens;
 
   return withRateLimit(async () => {
     try {

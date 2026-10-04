@@ -1,5 +1,5 @@
 import { UserRole } from '@prisma/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { type MobileAuthContext } from './mobileAuthService';
 import { createMobileAttachmentService } from './mobileAttachmentService';
@@ -19,6 +19,13 @@ function auth(): MobileAuthContext {
         claims: {} as never,
         accessToken: 'access-token',
         authzFingerprint: 'a'.repeat(64),
+        contractVersion: 2,
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
+        accountAccessRevision: 'b'.repeat(64),
         device: {
             id: ids.device,
             sessionId: ids.session,
@@ -53,6 +60,7 @@ describe('mobile attachment service contract', () => {
         const service = createMobileAttachmentService({
             tenantDb: () => database as never,
             secret: 'attachment-secret-at-least-32-characters',
+            mutationAuthorityCheck: vi.fn(async () => ({} as never)),
         });
 
         await expect(service.init(auth(), {
@@ -64,6 +72,7 @@ describe('mobile attachment service contract', () => {
             entityType: 'WorkOrder',
             entityId: ids.workOrder,
             fileName: 'evidence.jpg',
+            evidenceKind: 'PHOTO',
             mimeType: 'image/jpeg',
             byteSize: 128,
             sha256: 'b'.repeat(64),

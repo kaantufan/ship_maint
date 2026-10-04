@@ -5,6 +5,15 @@
   "direction": {
     "restartRequired": "请重启应用以应用所选阅读方向。"
   },
+  "screenProtection": {
+    "armingTitle": "正在保护此屏幕",
+    "armingDescription": "Neryth 正在启用设备级保护，然后才会打开账户或维护数据。",
+    "failureTitle": "屏幕保护不可用",
+    "failureDescription": "由于无法确认设备屏幕保护，Neryth 已保持工作区关闭。请先完全关闭 Neryth 并重新打开，然后再继续。",
+    "timeoutTitle": "屏幕保护所需时间超出预期",
+    "timeoutDescription": "在同一设备保护请求完成期间，工作区会保持关闭。请在不打开账户数据的情况下重试该请求。",
+    "retry": "重新尝试屏幕保护"
+  },
   "navigation": {
     "myWork": "我的工作",
     "work": "工作",
@@ -20,7 +29,12 @@
     "moreTab": "打开更多标签",
     "themeButton": "更改颜色主题",
     "openQr": "打开情境二维码扫描器",
-    "stateGallery": "基础状态图库"
+    "stateGallery": "基础状态图库",
+    "dismissKeyboard": "收起键盘"
+  },
+  "validation": {
+    "title": "请检查突出显示的字段",
+    "firstErrorMessage": "{{field}}需要修正。请先修正再继续。"
   },
   "context": {
     "facility": "设施",
@@ -36,11 +50,21 @@
     "neverSynced": "从未同步",
     "noActiveRecord": "没有活动记录",
     "saveState": "记录状态",
-    "heading": "操作上下文"
+    "heading": "操作上下文",
+    "showDetails": "账户与同步详情",
+    "hideDetails": "隐藏详情",
+    "details": "详情"
+  },
+  "facilitySelection": {
+    "title": "选择设施",
+    "description": "请选择您正在工作的设施。Neryth 会在打开运营数据前验证您当前的访问权限。",
+    "confirm": "使用所选设施",
+    "confirming": "正在验证设施…",
+    "failed": "未打开任何设施数据。请安全地重试。"
   },
   "screens": {
     "myWorkTitle": "我的工作",
-    "myWorkSubtitle": "已分配且可现场执行的工作",
+    "myWorkSubtitle": "选择任务，然后按步骤操作。",
     "workTitle": "工作",
     "workSubtitle": "设施范围内的工作概览",
     "assetsTitle": "资产",
@@ -48,7 +72,9 @@
     "inboxTitle": "收件箱",
     "inboxSubtitle": "需要处理的运营更新",
     "moreTitle": "更多",
-    "moreSubtitle": "偏好设置和基础状态"
+    "moreSubtitle": "偏好设置和基础状态",
+    "devicesTitle": "设备",
+    "devicesSubtitle": "验证访问并安全恢复"
   },
   "actions": {
     "open": "打开",
@@ -103,6 +129,30 @@
       "title": "本地副本可能过期",
       "description": "等待重新连接时仍可查看。"
     },
+    "unavailable": {
+      "title": "数据暂时不可用",
+      "description": "无法验证此视图。请重试后再依赖其中的数据。"
+    },
+    "serverError": {
+      "title": "服务器暂时不可用",
+      "description": "无法验证最新数据。请重试后再依赖此视图。"
+    },
+    "rateLimited": {
+      "title": "请求过多",
+      "description": "服务器要求应用等待一段时间后再试。",
+      "retryAfter": "请在{{time}}秒后重试。",
+      "retryAfter_zero": "请在{{time}}秒后重试。",
+      "retryAfter_one": "请在{{time}}秒后重试。",
+      "retryAfter_two": "请在{{time}}秒后重试。",
+      "retryAfter_few": "请在{{time}}秒后重试。",
+      "retryAfter_many": "请在{{time}}秒后重试。",
+      "retryAfter_other": "请在{{time}}秒后重试。",
+      "retryAvailable": "现在可以重试。"
+    },
+    "signInRequired": {
+      "title": "需要登录",
+      "description": "当前会话已无法验证此页面。请先重新登录，再使用本地数据。"
+    },
     "permissionDenied": {
       "title": "无法访问",
       "description": "你的角色或设施分配不允许此视图。"
@@ -132,6 +182,20 @@
       "description": "本地记录正常，可以继续。"
     }
   },
+  "assignedWorkList": {
+    "title": "已分配任务",
+    "loading": "正在加载已分配工作…",
+    "empty": "此设施没有已分配的工作。",
+    "stale": "无法刷新已分配工作。请重新连接后再使用此列表。",
+    "choose": "选择要查看或继续的工作。",
+    "open": "打开",
+    "selected": "已选择",
+    "openHint": "仅选择此工作，不会启动它",
+    "selectionError": "无法选择此工作。请刷新列表后重试。",
+    "itemLabel": "{{title}}，{{asset}}",
+    "otherWork": "其他任务",
+    "backToList": "显示已分配任务"
+  },
   "workExecution": {
     "unlock": {
       "title": "解锁离线工作",
@@ -141,7 +205,18 @@
       "revokedTitle": "设备访问已撤销",
       "revokedBody": "请联网并重新登录。本地数据不会被静默删除。",
       "keyUnavailableTitle": "证据密钥不可用",
-      "keyUnavailableBody": "受保护证据需要恢复或隔离。"
+      "keyUnavailableBody": "受保护证据需要恢复或隔离。",
+      "biometricInvalidatedTitle": "生物识别解锁需要处理",
+      "biometricInvalidatedBody": "离线工作仍受保护。请使用密码重新登录以恢复访问，或重新设置生物识别。",
+      "biometricRetryTitle": "生物识别解锁未完成",
+      "biometricRetryBody": "离线工作仍处于锁定状态。请重试生物识别，或在联网时使用密码登录。",
+      "retry": "重试生物识别",
+      "passwordFallback": "使用密码登录"
+    },
+    "biometric": {
+      "promptMessage": "解锁 Neryth 离线工作",
+      "promptDescription": "请确认身份，以保护此设备上的离线工作。",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "打开工作",
@@ -159,7 +234,40 @@
       "capture": "拍摄",
       "replace": "替换照片",
       "add": "添加照片证据",
-      "protected": "照片已加密并保存到此设备。"
+      "protected": "照片已加密并保存到此设备。",
+      "failedTitle": "无法添加照片",
+      "failedBody": "请重新拍照后再试。"
+    },
+    "evidence": {
+      "title": "证据",
+      "count": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_zero": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_one": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_two": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_few": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_many": "已添加 {{count}} / {{maximum}} 项证据",
+      "count_other": "已添加 {{count}} / {{maximum}} 项证据",
+      "size": "大小：{{size}}",
+      "addDocument": "添加 PDF 文档",
+      "addSignature": "添加签名",
+      "protected": "证据已加密并保存到此设备。",
+      "remove": "移除",
+      "removeNamed": "移除 {{name}}",
+      "limitReached": "已达到证据数量上限。多余项目已安全丢弃。",
+      "updateFailed": "无法更新证据列表，请重试。",
+      "signatureTitle": "采集签名",
+      "signatureDescription": "请在框内签名。签名将与此工作草稿一起加密保存。",
+      "signatureAccessibilityGuidance": "绘制需要直接触摸。使用屏幕阅读器时，可以取消并改为添加照片或 PDF 文档。",
+      "signaturePadLabel": "签名绘制区域",
+      "signaturePadHint": "请直接触摸框内进行绘制。",
+      "useSignature": "使用签名",
+      "clearSignature": "清除签名",
+      "signatureFailed": "无法保护签名，请重试。",
+      "kind": {
+        "PHOTO": "照片",
+        "FILE": "PDF 文档",
+        "SIGNATURE": "签名"
+      }
     },
     "denied": {
       "VIEWER": "查看者为只读权限，未创建离线更改。",
@@ -174,7 +282,10 @@
     },
     "review": {
       "title": "检查并提交",
-      "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}"
+      "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}",
+      "checklistSummary": "已完成 {{completed}} 个检查项",
+      "elapsedSummary": "已用时间：{{hours}} 小时 {{minutes}} 分钟",
+      "evidenceSummary": "受保护证据：{{count}} 项"
     },
     "checklist": {
       "item1": "已确认安全隔离",
@@ -203,32 +314,49 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "同步中心"
+      "filterEmpty": "没有符合此筛选条件的同步记录。",
+      "title": "同步中心",
+      "filters": {
+        "ALL": "全部",
+        "RETRYABLE": "重试",
+        "CONFLICT": "冲突",
+        "REJECTED": "已拒绝",
+        "QUARANTINED": "已隔离",
+        "RECOVERED": "已恢复"
+      },
+      "retryAt": "{{time}} 后重试",
+      "receiptAt": "记录于 {{time}}",
+      "outcomes": {
+        "REQUEUED": "已重新排队",
+        "DEFERRED": "已延后",
+        "CORRECTION_REQUIRED": "修正内容可编辑",
+        "OMITTED": "已省略"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "本地草稿",
+        "label": "已保存在此设备",
         "description": "仅保存在此设备的加密保险库中。"
       },
       "PENDING_EVIDENCE": {
-        "label": "等待证据",
+        "label": "等待上传证据",
         "description": "已保存到设备；服务器操作前必须上传证据。"
       },
       "QUEUED": {
-        "label": "已排队",
+        "label": "等待发送",
         "description": "已持久保存到设备，服务器尚未收到。"
       },
       "SYNCING": {
-        "label": "同步中",
+        "label": "正在发送",
         "description": "正在传输，但不表示已应用更改。"
       },
       "ACCEPTED": {
-        "label": "服务器已接收",
+        "label": "服务器正在处理",
         "description": "服务器已持久接收该操作。"
       },
       "APPLIED": {
-        "label": "已应用",
-        "description": "服务器已应用操作并完成本地收敛。"
+        "label": "已保存到服务器",
+        "description": "服务器已记录此更改。运营批准和设备安全必须另行检查。"
       },
       "RETRYABLE": {
         "label": "已安排重试",
@@ -253,6 +381,23 @@
       "assetName": "舱底泵 BP-04",
       "facility": "干船坞 2",
       "identity": "Mara Chen · 技术员"
+    },
+    "guided": {
+      "title": "下一步",
+      "progress": "第 {{current}} 步，共 {{total}} 步",
+      "questionProgress": "第 {{current}} 题，共 {{total}} 题",
+      "checks": "检查",
+      "details": "任务详情",
+      "evidence": "凭证",
+      "review": "核对",
+      "continue": "下一步",
+      "previous": "上一步",
+      "editAnswers": "修改答案",
+      "saveFailed": "无法保存更改，请重试。",
+      "savedLocally": "更改会保存在此设备上。",
+      "checksAnswered": "已回答 {{completed}} 项检查，共 {{total}} 项",
+      "detailsIncomplete": "请在必填字段中输入有效值。",
+      "evidenceRequired": "请至少添加一项凭证以继续。"
     }
   },
   "fixtures": {
@@ -266,9 +411,16 @@
       "workspace": "工作区",
       "identifier": "邮箱或用户名",
       "password": "密码",
-      "error": "登录失败（{{code}}）。",
       "working": "正在登录",
-      "action": "登录"
+      "action": "登录",
+      "validation": {
+        "workspace": "请输入至少 2 个字符的工作区。",
+        "identifier": "请输入至少 2 个字符的电子邮件地址或用户名。",
+        "password": "请输入密码。"
+      },
+      "showPassword": "显示密码",
+      "hidePassword": "隐藏密码",
+      "connectionFailed": "无法连接。请检查网络连接后重试。"
     },
     "assignedWorkUnavailable": {
       "title": "无法使用已分配工作",
@@ -279,6 +431,34 @@
       "description": "设备、设施或授权访问已更改，工作已锁定。请重新联网并登录。"
     },
     "offlineCachedWork": "离线 — 正在显示此设备保险库中缓存的已授权工作。"
+  },
+  "logoutRecovery": {
+    "shellTitle": "正在安全退出",
+    "shellDescription": "在所有退出步骤完成前，Neryth 会锁定运营数据。",
+    "signingOutTitle": "正在退出",
+    "signingOutDescription": "正在关闭设备的安全访问。请暂时保持 Neryth 打开。",
+    "localTitle": "退出需要处理",
+    "localDescription": "此设备上的部分安全数据仍在关闭。在重试前，运营访问将保持锁定。",
+    "serverTitle": "服务器退出未确认",
+    "serverDescription": "此设备已退出，但服务器未能确认撤销。重试期间，运营访问将保持锁定。",
+    "serverRejectedTitle": "服务器拒绝了退出确认",
+    "serverRejectedDescription": "此设备已退出登录。请重新连接并重试服务器撤销操作；如再次被拒绝，请联系支持人员。",
+    "serverRejectedAction": "重试服务器撤销",
+    "serverTimedOutTitle": "服务器退出操作超时",
+    "serverTimedOutDescription": "此设备已退出登录。请检查网络连接，然后重试服务器确认。",
+    "serverTimedOutAction": "检查连接后重试",
+    "retry": "重试安全退出",
+    "retrying": "正在重试安全退出",
+    "retryFailed": "安全退出仍未完成。请检查连接后重试。",
+    "steps": {
+      "pendingOperations": "保护待处理操作",
+      "evidence": "保护已保存的证据",
+      "session": "移除设备会话",
+      "signing": "关闭签名访问",
+      "localCache": "清除本地账户缓存",
+      "vault": "锁定安全存储",
+      "server": "确认服务器退出"
+    }
   },
   "field": {
     "sectors": {
@@ -386,6 +566,7 @@
       "accessibilityDescription": "支持系统文字缩放、屏幕阅读器、切换控制、减少动态效果和高对比度。",
       "deviceRecoveryTitle": "离线恢复限制",
       "deviceRecoveryDescription": "上次成功同步后保存的工作仅存在于此设备。如果设备在完全离线时丢失或无法使用，则无法恢复这些未同步的工作。",
+      "manageDevices": "管理受信任设备",
       "lowStorageTitle": "设备存储空间不足",
       "lowStorageDescription": "请先释放设备空间，再拍摄或同步更多证据。现有本地工作仍保存在此设备上；请勿删除应用数据。",
       "actionFailed": "无法完成此操作。本地数据未在无提示的情况下移除。",
@@ -399,9 +580,22 @@
       "openPrivacy": "打开隐私政策",
       "requestDeletion": "申请删除账户",
       "deletionWarning": "这将撤销账户和设备访问权限。合同要求保留的维护审计记录可能会进行假名化处理后保存。",
+      "currentPassword": "当前密码",
+      "deletionReason": "原因（可选）",
       "confirmDeletion": "确认删除请求",
+      "deletionAccepted": "你的删除请求已被安全接受。请通过受限的隐私状态流程查看更新。",
       "deletionFailed": "删除请求未被接受。本地数据未在无提示的情况下移除。",
-      "signOut": "退出登录"
+      "signOut": "退出登录",
+      "biometric": {
+        "title": "生物识别离线解锁",
+        "offDescription": "默认关闭。仅在刚完成在线密码登录后启用。",
+        "enabledDescription": "生物识别可保护此设备的离线保管库解锁。在线密码登录仍可使用。",
+        "invalidatedDescription": "请使用密码重新登录。离线保管库和待处理工作未被删除。",
+        "enable": "启用生物识别解锁",
+        "disable": "关闭生物识别解锁",
+        "reEnable": "重新设置生物识别",
+        "actionFailed": "无法更改生物识别设置。本地数据仍受保护。"
+      }
     },
     "delivery": {
       "disabled": "已停用",
@@ -421,6 +615,174 @@
       "ru": "俄语",
       "zh": "中文",
       "ar": "阿拉伯语"
+    }
+  },
+  "devices": {
+    "recoveryTitle": "设备与离线恢复",
+    "leaseExpiresAt": "离线访问将于 {{time}} 到期",
+    "leaseUnavailable": "没有可用的已验证离线访问到期时间。",
+    "leaseState": "离线访问状态：{{state}}",
+    "leaseStates": {
+      "NO_LEASE": "无离线权限",
+      "VERIFYING": "正在验证",
+      "VALID": "有效",
+      "EXPIRED": "已过期",
+      "AMBIGUOUS": "无法验证",
+      "REVOKED": "已撤销"
+    },
+    "lostWarning": "未同步的工作仅存在于此设备的加密保险库中。如果设备在离线时丢失或无法使用，这些工作将无法恢复。",
+    "loading": "正在加载你的设备",
+    "offline": "请连接网络以验证和管理设备。离线时无法撤销设备，丢失设备中的未同步工作也无法恢复。",
+    "error": "无法验证设备。访问权限未发生变化。",
+    "empty": "未返回任何活动设备。请重新连接后再依赖此列表。",
+    "retry": "重新验证设备",
+    "registeredAt": "注册时间：{{time}}",
+    "current": "此设备",
+    "other": "其他设备",
+    "lastVerifiedAt": "上次验证：{{time}}",
+    "neverVerified": "没有上次验证时间。这并不表示设备当前在线。",
+    "platform": "平台：{{platform}}",
+    "confirmCurrent": "撤销此设备会将你退出登录、锁定设备保险库并停止待处理的同步。继续前可能需要恢复未同步的工作。",
+    "confirmOther": "服务器接受撤销后，此设备将失去 Neryth 访问权限。上次验证时间不能证明它当前在线。",
+    "revoking": "正在撤销设备",
+    "confirmRevoke": "确认撤销设备",
+    "revokeCurrent": "撤销此设备",
+    "revokeOther": "撤销设备",
+    "actionFailed": "设备操作未得到确认。本地数据未被静默删除。"
+  },
+  "deliveryNotice": {
+    "invalid": "此 Neryth 链接无效，未打开。",
+    "offline": "打开链接前请先连接网络，以便 Neryth 验证你当前的访问权限。",
+    "denied": "无法验证当前访问权限，因此未打开此链接。",
+    "unavailable": "无法验证投递内容。未打开任何页面。",
+    "dismiss": "关闭"
+  },
+  "errors": {
+    "signInFailed": "无法完成登录。请检查输入信息后重试。",
+    "accountActionFailed": "无法完成账户操作。请安全地重试。"
+  },
+  "accountDetails": {
+    "lastVerified": "上次验证",
+    "lastVerifiedValue": "上次验证：{{date}}",
+    "cachedStatus": "已缓存的账户快照",
+    "roles": {
+      "superAdmin": "超级管理员",
+      "admin": "管理员",
+      "manager": "负责人",
+      "technician": "技术员",
+      "viewer": "只读用户",
+      "requester": "请求人"
+    },
+    "profile": {
+      "title": "个人资料",
+      "verifiedDescription": "以下身份信息来自在下方所示时间验证的账户快照。",
+      "cachedDescription": "这是离线缓存的身份信息，不会授予新的访问权限。",
+      "name": "姓名",
+      "email": "电子邮箱",
+      "role": "角色",
+      "facility": "当前设施"
+    },
+    "subscription": {
+      "activeTitle": "完整访问快照",
+      "activeDescription": "此账户快照记录了下方所示验证时间的完整操作访问权限。",
+      "trialTitle": "试用访问快照",
+      "trialDescription": "这些试用日期记录在下方所示时间验证的账户快照中。",
+      "trialStarted": "试用开始：{{date}}",
+      "trialEnds": "试用结束：{{date}}",
+      "readOnlyTitle": "只读访问快照",
+      "readOnlyDescription": "此账户快照记录了下方所示验证时间的只读访问权限。",
+      "readOnlyEnds": "只读访问结束：{{date}}"
+    },
+    "settings": {
+      "title": "界面设置",
+      "description": "这些选项保存在此设备上，并在重新启动后再次应用。",
+      "language": "语言",
+      "theme": "颜色主题",
+      "motion": "动效",
+      "themeOptions": {
+        "system": "使用设备设置",
+        "light": "浅色",
+        "dark": "深色"
+      },
+      "motionOptions": {
+        "system": "使用设备设置",
+        "reduce": "减少动效"
+      }
+    }
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "账户访问",
+      "description": "继续访问作业功能之前，需要先处理账户事项。"
+    },
+    "privacy": {
+      "title": "隐私状态访问",
+      "description": "此受限会话与作业数据和设备安全存储相隔离。",
+      "guidance": "此会话无法使用作业界面。专用隐私状态流程可用后，请仅通过该流程继续。",
+      "expiresAt": "受限访问将于 {{expiresAt}} 到期。",
+      "lastVerified": "上次验证：{{date}}",
+      "requestedAt": "请求删除时间：{{date}}",
+      "retry": "重试",
+      "status": {
+        "loadingTitle": "正在检查删除请求状态",
+        "loadingBody": "正在安全检查当前删除请求。作业数据仍不可用。",
+        "noneTitle": "没有有效的删除请求",
+        "noneBody": "此受限会话没有对应的当前删除请求。",
+        "receivedTitle": "已收到删除请求",
+        "receivedBody": "已收到你的删除请求。数据删除尚未完成。你可以在此查看当前状态。",
+        "processingTitle": "正在处理删除请求",
+        "processingBody": "正在进行假名化处理。依法必须保留的审计引用仍会保留。",
+        "completedTitle": "假名化已完成",
+        "completedBody": "用于识别账户身份的数据已完成假名化。依法必须保留的审计引用仍会保留。",
+        "rejectedTitle": "删除请求需要处理",
+        "rejectedBody": "请求未能完成。请退出此受限会话，以使用可用的账户恢复流程。",
+        "unavailableTitle": "状态暂时不可用",
+        "unavailableBody": "无法加载请求状态。请重试；作业数据仍不可用。",
+        "recoveryTitle": "需要恢复状态",
+        "recoveryBody": "这是保存在此设备上的最后一份已验证回执。在将其视为当前状态前，请重新进行身份验证或重试。"
+      },
+      "exit": "退出受限会话"
+    },
+    "actions": {
+      "contactSupport": "联系支持",
+      "useAnotherAccount": "使用其他账户"
+    },
+    "readOnly": {
+      "accessibilityLabel": "账户访问通知",
+      "accessibilityValue": "只读访问",
+      "title": "只读访问",
+      "description": "已保存的信息仍可查看。工作变更、请求、恢复操作和通知设置已暂停。",
+      "guidance": "你仍可查看缓存信息、管理隐私选项、申请删除账户或退出登录。",
+      "workMutationPaused": "仍可查看此工作，但账户处于只读状态时无法进行更改。",
+      "requestMutationPaused": "仍可查看现有请求，但账户处于只读状态时无法创建新请求。",
+      "actionsPausedTitle": "更改已暂停"
+    },
+    "restrictedGuidance": "未打开任何作业数据或设备安全存储。请联系支持或使用其他账户。",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "验证你的电子邮件",
+        "description": "打开账户收到的验证邮件，完成验证后重新登录。"
+      },
+      "approvalPending": {
+        "title": "正在等待批准",
+        "description": "管理员必须先批准此账户，才能开始访问作业功能。"
+      },
+      "trialAccessEnded": {
+        "title": "试用访问已结束",
+        "description": "此账户已无法访问作业功能。请联系管理员或支持人员了解下一项已批准步骤。"
+      },
+      "accountSuspended": {
+        "title": "账户访问已暂停",
+        "description": "此账户的作业访问已暂停。请联系管理员或支持人员进行审核。"
+      },
+      "userAccessInactive": {
+        "title": "用户访问未启用",
+        "description": "此用户未启用，无法打开作业数据。请联系管理员审核。"
+      },
+      "accessUnavailable": {
+        "title": "账户访问不可用",
+        "description": "Neryth 无法安全确认账户状态。作业访问将保持锁定。"
+      }
     }
   }
 }

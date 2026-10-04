@@ -251,18 +251,20 @@ function makeAndroidBuildHarness(label) {
 
 function makeIdentity() {
   const nonce = crypto.randomBytes(16).toString('hex');
+  const deviceProfile = 'phone';
   const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
   const avdHome = path.join(runRoot, 'android-avd');
-  const avdName = `neryth_e2e_${nonce}_phone`;
+  const avdName = `neryth_e2e_${nonce}_${deviceProfile}`;
   const avdPath = path.join(avdHome, `${avdName}.avd`);
   fs.mkdirSync(avdPath, { recursive: true, mode: 0o700 });
   fs.chmodSync(runRoot, 0o700);
   fs.chmodSync(avdHome, 0o700);
-  const marker = { schemaVersion: 1, runNonce: nonce, avdName, avdPath };
+  const marker = { schemaVersion: 2, runNonce: nonce, deviceProfile, avdName, avdPath };
   fs.writeFileSync(path.join(avdHome, '.neryth-owned.json'), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
   const identity = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runNonce: nonce,
+    deviceProfile,
     runRoot,
     sdkRoot: '/opt/homebrew/share/android-commandlinetools',
     adbBinary: '/opt/homebrew/share/android-commandlinetools/platform-tools/adb',
@@ -460,6 +462,7 @@ test('parent cleanup validates and reuses only an exact completed child cleanup 
   const cleanup = {
     status: 'DELETED',
     runNonce: fixture.identity.runNonce,
+    deviceProfile: fixture.identity.deviceProfile,
     avdName: fixture.identity.avdName,
     serial: fixture.identity.serial,
     adbServer: 'STOPPED',
@@ -499,6 +502,8 @@ test('Android cleanup still removes exact owned resources when emulator console 
 
 test('generated CNG cleanup deletes only a marked ignored mobile/android tree', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-tree-'));
+  const absentNonce = crypto.randomBytes(16).toString('hex');
+  const absentRunRoot = `/private/tmp/neryth-mobile-e2e.${absentNonce}`;
   try {
     fs.mkdirSync(path.join(root, 'mobile/android'), { recursive: true });
     fs.writeFileSync(path.join(root, '.gitignore'), 'mobile/android/\n');
@@ -522,8 +527,28 @@ test('generated CNG cleanup deletes only a marked ignored mobile/android tree', 
     const hostile = spawnSync(process.execPath, [control, 'cleanup', root, marker], { encoding: 'utf8' });
     assert.notEqual(hostile.status, 0);
     assert.equal(fs.existsSync(path.join(root, 'mobile/android')), true);
+
+    fs.rmSync(path.join(root, 'mobile/android'), { recursive: true });
+    fs.mkdirSync(path.join(absentRunRoot, 'native'), { recursive: true, mode: 0o700 });
+    fs.chmodSync(absentRunRoot, 0o700);
+    fs.chmodSync(path.join(absentRunRoot, 'native'), 0o700);
+    const absentMarker = path.join(absentRunRoot, 'native', 'generated-android.json');
+    const absent = JSON.parse(execFileSync(process.execPath, [
+      control, 'cleanup', root, absentMarker,
+    ], { encoding: 'utf8' }));
+    assert.deepEqual(absent, {
+      status: 'ABSENT', runNonce: absentNonce, relativePath: 'mobile/android',
+    });
+
+    fs.mkdirSync(path.join(root, 'mobile/android'), { recursive: true });
+    const unowned = spawnSync(process.execPath, [
+      control, 'cleanup', root, absentMarker,
+    ], { encoding: 'utf8' });
+    assert.notEqual(unowned.status, 0);
+    assert.equal(fs.existsSync(path.join(root, 'mobile/android')), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(absentRunRoot, { recursive: true, force: true });
   }
 });
 
@@ -1221,7 +1246,7 @@ test('Android release closes a directory fd after triple close EIO and remains r
   }
 });
 
-test('Android Gradle template provenance binds Expo 57.0.11 and exact CNG source inventory', () => {
+test('Android Gradle template provenance binds Expo 57.0.26 and exact CNG source inventory', () => {
   const { manifest, entry, unmodified, patched } = derivedExpo57BuildTemplate;
   const expectedSources = new Map(manifest.cng.inputs.map((input) => [
     input.relativePath,
@@ -1238,7 +1263,7 @@ test('Android Gradle template provenance binds Expo 57.0.11 and exact CNG source
     const bytes = fs.readFileSync(path.join(repository, relative));
     assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), expectedSha256, relative);
   }
-  assert.equal(manifest.expo.version, '57.0.11');
+  assert.equal(manifest.expo.version, '57.0.26');
   assert.equal(entry.length, 8188);
   assert.equal(crypto.createHash('sha256').update(entry).digest('hex'), manifest.expo.templateTarball.entrySha256);
   assert.equal(unmodified.length, manifest.cng.output.bytes);
@@ -1256,6 +1281,36 @@ test('Android Gradle template provenance binds Expo 57.0.11 and exact CNG source
     'openingBraceOffset: 385',
     'markerOffset: 391',
   ]) assert.match(buildControl, new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('locked Expo CNG emits the byte-exact derived Android Gradle template', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-cng-'));
+  const sourceMobile = path.join(repository, 'mobile');
+  const project = path.join(root, 'mobile');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.cpSync(sourceMobile, project, {
+    recursive: true,
+    filter: (source) => {
+      const relative = path.relative(sourceMobile, source);
+      return relative !== 'node_modules' && !relative.startsWith(`node_modules${path.sep}`)
+        && relative !== 'android' && !relative.startsWith(`android${path.sep}`)
+        && relative !== 'ios' && !relative.startsWith(`ios${path.sep}`);
+    },
+  });
+  fs.symlinkSync(path.join(sourceMobile, 'node_modules'), path.join(project, 'node_modules'), 'dir');
+  const result = spawnSync('npx', [
+    'expo', 'prebuild', '--clean', '--platform', 'android', '--no-install',
+  ], {
+    cwd: project,
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, EXPO_NO_GIT_STATUS: '1' },
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.deepEqual(
+    fs.readFileSync(path.join(project, 'android/app/build.gradle')),
+    derivedExpo57BuildTemplate.unmodified,
+  );
 });
 
 test('embedded Debug bundle accepts only the pinned Expo 57 template and is byte-idempotent', () => {
@@ -2023,14 +2078,30 @@ test('pre-AVD cleanup binds ABSENT to the exact run-owned identity path', (t) =>
   fs.mkdirSync(nativeDirectory, { recursive: true, mode: 0o700 });
   fs.chmodSync(runRoot, 0o700);
   fs.chmodSync(nativeDirectory, 0o700);
+  const previousProfile = process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE;
+  process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE = 'phone';
+  t.after(() => {
+    if (previousProfile === undefined) delete process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE;
+    else process.env.NERYTH_MOBILE_E2E_DEVICE_PROFILE = previousProfile;
+  });
   t.after(() => fs.rmSync(runRoot, { recursive: true, force: true }));
   const cleanup = cleanupAndroidEmulator(path.join(nativeDirectory, 'android-emulator.json'));
   const port = 5570;
   assert.deepEqual(cleanup, {
     status: 'ABSENT', runNonce: nonce,
+    deviceProfile: 'phone',
     avdName: `neryth_e2e_${nonce}_phone`, serial: `emulator-${port}`,
     adbServer: 'NOT_STARTED',
   });
+  const cleanupFile = path.join(nativeDirectory, 'android-emulator-cleanup.json');
+  fs.writeFileSync(cleanupFile, `${JSON.stringify(cleanup)}\n`, { mode: 0o600 });
+  assert.deepEqual(validateAndroidCleanupReceipt(cleanupFile, path.join(nativeDirectory, 'android-emulator.json')), cleanup);
+
+  fs.mkdirSync(path.join(runRoot, 'android-avd'), { mode: 0o700 });
+  assert.throws(
+    () => cleanupAndroidEmulator(path.join(nativeDirectory, 'android-emulator.json')),
+    /resources exist without an identity/,
+  );
   assert.throws(
     () => cleanupAndroidEmulator(path.join(nativeDirectory, 'other.json')),
     /not run-owned/,
@@ -2056,17 +2127,23 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.doesNotMatch(runner, /\.android\/avd|~\/\.android/);
   assert.match(runner, /reverse "tcp:\$NERYTH_MOBILE_E2E_GATEWAY_PORT"/);
   assert.match(runner, /https:\/\/127\.0\.0\.1:\$NERYTH_MOBILE_E2E_GATEWAY_PORT\//);
-  assert.match(runner, /maestro --device "\$serial"/);
+  assert.match(runner, /run_maestro_command --device "\$serial"/);
   assert.match(runner, /EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'/);
   assert.match(runner, /NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD'/);
+  assert.match(
+    runner,
+    /android-build-template-provenance\.mjs" "\$repository_root"[\s\\\n]*>"\$native_dir\/android-build-template-provenance\.json"/,
+    'Android runner must materialize exact Expo CNG provenance before prebuild',
+  );
   const acquireOffset = runner.indexOf('acquire-run-lock');
+  const provenanceOffset = runner.indexOf('android-build-template-provenance.mjs');
   const prebuildOffset = runner.indexOf('npx expo prebuild --clean --platform android');
   const bindOffset = runner.indexOf('bind-build-target');
   const patchOffset = runner.indexOf('enable-embedded-debug');
   const releaseOffset = runner.indexOf('release-run-lock');
   const recoveryOffset = runner.indexOf('recover-acquire-failure');
   const exitTrapOffset = runner.indexOf("trap 'original_status=$?; trap - EXIT; cleanup");
-  assert.ok(acquireOffset > 0 && acquireOffset < prebuildOffset);
+  assert.ok(acquireOffset > 0 && acquireOffset < provenanceOffset && provenanceOffset < prebuildOffset);
   assert.ok(bindOffset > prebuildOffset && bindOffset < patchOffset);
   assert.ok(releaseOffset > 0 && releaseOffset < acquireOffset);
   assert.equal(runner.indexOf('release-run-lock', releaseOffset + 1), -1);
@@ -2096,12 +2173,20 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   ]) assert.match(releaseFunction, new RegExp(requiredAbsentPath.replaceAll('.', '\\.')));
   assert.match(
     runner.slice(acquireOffset),
-    /app:assembleDebug[\s\S]*app:assembleRelease app:bundleRelease[\s\S]*android-release-scan\.mjs[\s\S]*maestro --device/,
+    /app:assembleDebug[\s\S]*app:assembleRelease app:bundleRelease[\s\S]*android-release-scan\.mjs[\s\S]*run_maestro_command --device/,
   );
   assert.match(runner, /-PreactNativeArchitectures=arm64-v8a/);
+  assert.match(
+    runner,
+    /NODE_ENV=production \.\/gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleRelease app:bundleRelease/,
+    'the release boundary must build only the exact arm64 emulator ABI to keep the disposable native lane bounded',
+  );
   assert.match(runner, /build_lock_acquired=1/);
   assert.match(runner, /\[\[ "\$build_lock_acquired" == 1 \]\]/);
-  assert.match(runner, /else\n\s+node "\$script_dir\/android-build-control\.mjs" recover-acquire-failure/);
+  assert.match(
+    runner,
+    /else\n\s+run_bounded_process "\$android_adb_timeout_seconds" node[\s\\n]+"\$script_dir\/android-build-control\.mjs" recover-acquire-failure/,
+  );
   assert.doesNotMatch(
     runner,
     /rg -F 'android:debuggable="false"'/,

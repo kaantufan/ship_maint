@@ -29,6 +29,7 @@ import fleetRoutes, { requireFleetFacility } from './fleet';
 import qrCodeRoutes from './qrCodes';
 import scanRoutes from './scan';
 import registrationRoutes from './registration';
+import subscriptionRoutes from './subscription';
 import demoRoutes from './demo';
 import brandingRoutes from './branding';
 import apiKeyRoutes from './apiKeys';
@@ -67,6 +68,7 @@ import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facili
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
+import { isCoreRequestPlaneReady } from '../services/coreReadiness';
 
 const router = Router();
 const startTime = Date.now();
@@ -76,10 +78,9 @@ const startTime = Date.now();
 // Audit: 12 May 2026 P2-01 — previous response leaked version, uptime, memory.used/total,
 // db.latencyMs. Now returns only liveness signal.
 router.get('/health', async (req, res) => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
+    if (await isCoreRequestPlaneReady()) {
         res.json({ status: 'ok' });
-    } catch {
+    } else {
         res.status(503).json({ status: 'degraded' });
     }
 });
@@ -113,10 +114,9 @@ router.get('/health/detailed', authenticateAdmin, async (req, res) => {
 
 // Readiness probe (for Docker/orchestrator)
 router.get('/health/ready', async (req, res) => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
+    if (await isCoreRequestPlaneReady()) {
         res.json({ status: 'ready' });
-    } catch {
+    } else {
         res.status(503).json({ status: 'not ready' });
     }
 });
@@ -167,12 +167,13 @@ router.post('/error-report', errorReportLimiter, async (req, res) => {
 // ============================================
 const v1 = Router();
 
-// Keep the public admin login URL stable, but route it through the hardened
-// password -> passkey/recovery flow before the legacy user-auth router.
+// Keep the public admin login URL stable and route it through the dedicated
+// password-session flow before the legacy tenant-user auth router.
 v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
+v1.use('/subscription', subscriptionRoutes);
 // Mount specific admin namespaces before the generic /admin router. Express
 // executes mount-level guards on prefix matches, even when the nested router
 // has no matching handler; keeping /admin first would therefore run the

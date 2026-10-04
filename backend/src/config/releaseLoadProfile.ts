@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import jwt, { JwtPayload } from 'jsonwebtoken';
+import { isCurrentUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 export const RELEASE_LOAD_PROFILE_NAME = 'release-100vu';
 export const RELEASE_LOAD_IDENTITY_COUNT = 100;
@@ -78,6 +79,11 @@ const fail = (reason: string): never => {
 function exactString(value: unknown, expression: RegExp, name: string): string {
     if (typeof value !== 'string' || !expression.test(value)) fail(`${name} is invalid`);
     return value as string;
+}
+
+function exactPositiveSafeInteger(value: unknown, name: string): number {
+    if (!Number.isSafeInteger(value) || (value as number) < 1) fail(`${name} is invalid`);
+    return value as number;
 }
 
 function timingSafeStringEqual(left: string, right: string): boolean {
@@ -206,6 +212,7 @@ function readOwnedLoadAuthorizationFingerprints(args: {
             const suffix = String(index).padStart(3, '0');
             const userId = exactString(identity.userId, /^[A-Za-z0-9_-]{8,128}$/, 'identity user');
             const facilityId = exactString(identity.facilityId, /^[A-Za-z0-9_-]{8,128}$/, 'identity facility');
+            const securityVersion = exactPositiveSafeInteger(identity.securityVersion, 'identity security version');
             const accessToken = exactString(identity.accessToken, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, 'identity access token');
             if (identity.index !== index || userIds.has(userId)) fail('identity set is not exact and distinct');
             userIds.add(userId);
@@ -232,8 +239,8 @@ function readOwnedLoadAuthorizationFingerprints(args: {
                 || decoded.companyId !== args.companyId
                 || decoded.type !== 'user'
                 || decoded.releaseLoadFacilityId !== facilityId
-                || typeof decoded.authzVersion !== 'string'
-                || !/^[0-9a-f]{64}$/.test(decoded.authzVersion)
+                || decoded.securityVersion !== securityVersion
+                || !isCurrentUserAuthorizationVersion(decoded.authzVersion)
                 || expiresAt - issuedAt !== 30 * 60
                 || expiresAt - nowSeconds < 10 * 60
             ) fail('identity access token claims are invalid');

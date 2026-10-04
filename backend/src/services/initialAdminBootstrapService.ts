@@ -101,7 +101,7 @@ export async function bootstrapInitialPlatformAdmin(
                 adminUserId: admin.id,
                 action: 'INITIAL_PLATFORM_ADMIN_BOOTSTRAP',
                 description: 'Initial platform administrator created on an empty control plane',
-                result: { outcome: 'success', enrollmentRequired: ['passkey', 'recovery_codes'] },
+                result: { outcome: 'success', enrollmentRequired: [] },
             },
         });
         return { created: true, adminId: admin.id, email: admin.email };

@@ -68,6 +68,7 @@ describe('email transport submission contract', () => {
             replyTo: { name: '', address: 'support@example.test' },
             envelope: { from: 'bounces@example.test', to: ['recipient@example.test'] },
         }));
+        expect(mocks.transportSendMail.mock.calls[0]?.[0]).not.toHaveProperty('headers.X-SMTPAPI');
         expect(JSON.stringify(result)).not.toContain('recipient@example.test');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('recipient@example.test');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('provider-id@example.test');
@@ -115,6 +116,13 @@ describe('email transport submission contract', () => {
             from: { name: 'Neryth Invitations', address: 'invites@invitation.example' },
             envelope: { from: 'invites@invitation.example', to: ['recipient@example.test'] },
             messageId: `<${token}@invitation.example>`,
+            headers: {
+                'X-SMTPAPI': JSON.stringify({
+                    filters: {
+                        clicktrack: { settings: { enable: 0, enable_text: false } },
+                    },
+                }),
+            },
         }));
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('sender@example.test');
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('bounces@example.test');

@@ -12,6 +12,14 @@ const LEGACY_REDIRECTS = [
   ['/en/resources.html', '/en/resources/'], ['/en/about.html', '/en/about/'], ['/en/contact.html', '/en/contact/'],
 ] as const;
 
+const LEGAL_ROUTES = [
+  '/tr/gizlilik/', '/en/privacy/', '/tr/kullanim-kosullari/', '/en/terms/',
+  '/tr/cerez-politikasi/', '/en/cookies/', '/tr/iade-politikasi/', '/en/refunds/',
+  '/tr/guvenlik/', '/en/security/', '/tr/dpa/', '/en/dpa/',
+] as const;
+
+const CANONICAL_ROUTES = [...PUBLIC_ROUTES, ...LEGAL_ROUTES] as const;
+
 test('all 14 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
   const failures: string[] = [];
   const external: string[] = [];
@@ -90,11 +98,35 @@ test('home and product expose concise static product areas without invented oper
   expect(await page.locator('main').innerText()).not.toMatch(/\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
 });
 
-test('pricing stays hero plus CTA while solutions remain navigable', async ({ page }) => {
+test('every canonical page identifies both founders while legal pages keep one current operator', async ({ page }) => {
+  for (const route of CANONICAL_ROUTES) {
+    await page.goto(route);
+    const founders = page.locator('[data-founding-team]');
+    await expect(founders).toContainText('Kaan Tufan');
+    await expect(founders).toContainText('Berk Akçakaya');
+  }
+
+  await page.goto('/en/about/');
+  await expect(page.locator('main')).toContainText('Co-founder · Product & Engineering');
+  await expect(page.locator('main')).toContainText('Co-founder · Marketing & Growth');
+
+  await page.goto('/en/terms/');
+  await expect(page.locator('.legal-meta')).toContainText('Neryth / Kaan Tufan / Türkiye');
+  await expect(page.locator('.legal-meta')).toContainText('Individual operator');
+  await expect(page.locator('main')).toContainText('does not make him a seller, contracting party, or data controller');
+});
+
+test('pricing publishes deferred paid offers while solutions remain navigable', async ({ page }) => {
   for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
     await page.goto(route);
-    await expect(page.locator('main > section')).toHaveCount(2);
+    await expect(page.locator('main > section')).toHaveCount(4);
     await expect(page.locator('main .hero h1')).toBeVisible();
+    await expect(page.locator('main .pricing-table')).toHaveCount(1);
+    await expect(page.locator('main .pricing-table th.pricing-table__plan[scope="col"]')).toHaveCount(5);
+    await expect(page.locator('main')).toContainText(/Daha sonra duyurulacaktır|To be announced/);
+    await expect(page.locator('main')).toContainText(/Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet/);
+    await expect(page.locator('main')).not.toContainText(/\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
+    await expect(page.locator('main .pricing-comparison')).toHaveCount(0);
     await expect(page.locator('main .outro h2')).toBeVisible();
     await expect(page.locator('.road-grid, .road-card')).toHaveCount(0);
   }
@@ -142,6 +174,8 @@ test('no-JavaScript mode retains all commercial copy, navigation, and static pro
 test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ page }) => {
   await page.goto('/tr/iletisim/');
   await expect(page.locator('form, input, textarea, select, iframe')).toHaveCount(0);
+  expect(await page.locator('.contact-mail').evaluate((node) => getComputedStyle(node).minWidth)).toBe('0px');
+  expect(await page.locator('.contact-mail h3').evaluate((node) => getComputedStyle(node).overflowWrap)).toBe('anywhere');
   const links = page.locator('a[href^="mailto:"]');
   expect(await links.count()).toBeGreaterThan(0);
   for (const href of await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')))) {
@@ -150,17 +184,17 @@ test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ 
   }
 });
 
-test('legacy routes remain noindex and all legal routes return 404', async ({ request }) => {
+test('legacy routes remain noindex while legal routes and sitemap are public', async ({ request }) => {
   for (const [from, to] of LEGACY_REDIRECTS) {
     const html = await (await request.get(from)).text();
     expect(html).toContain('<meta name="robots" content="noindex,follow">');
     expect(html).toContain(`content="0;url=${to}"`);
   }
-  for (const route of ['/tr/gizlilik/', '/en/privacy/', '/tr/kullanim-kosullari/', '/en/terms/', '/tr/cerez-politikasi/', '/en/cookies/', '/tr/guvenlik/', '/en/security/', '/tr/dpa/', '/en/dpa/']) {
-    expect((await request.get(route)).status()).toBe(404);
+  for (const route of LEGAL_ROUTES) {
+    expect((await request.get(route)).status()).toBe(200);
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(14);
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(26);
 });
 
 test('gateways ignore untrusted input and retain fixed links without JavaScript', async ({ browser, request }) => {

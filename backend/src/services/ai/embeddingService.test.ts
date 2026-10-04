@@ -31,13 +31,15 @@ const { mockAIConfig, mockAIProviderService, mockTextSplitter, mockLogger } = vi
         },
     };
 
-    const mockTextSplitter = vi.fn().mockImplementation(() => ({
+    const mockTextSplitter = vi.fn().mockImplementation(function () {
+        return ({
         createDocuments: vi.fn().mockResolvedValue([
             { pageContent: 'Chunk 1 content', metadata: {} },
             { pageContent: 'Chunk 2 content', metadata: {} },
             { pageContent: 'Chunk 3 content', metadata: {} },
         ]),
-    }));
+    });
+    });
 
     const mockLogger = {
         info: vi.fn(),
@@ -133,11 +135,13 @@ describe('Embedding Service', () => {
         it('should handle single paragraph content', async () => {
             const content = 'Single paragraph.';
 
-            mockTextSplitter.mockImplementationOnce(() => ({
+            mockTextSplitter.mockImplementationOnce(function () {
+                return ({
                 createDocuments: vi.fn().mockResolvedValue([
                     { pageContent: content, metadata: {} },
                 ]),
-            }));
+            });
+            });
 
             const chunks = await chunkDocument(content, 'test.pdf');
 
@@ -236,6 +240,27 @@ describe('Embedding Service', () => {
             await expect(generateEmbeddingsBatch(texts, mockModel)).rejects.toThrow(EmbeddingError);
         });
 
+        it.each([1535, 1537])(
+            'rejects a provider batch vector with %i dimensions before persistence',
+            async dimensions => {
+                const mockModel = {
+                    embedDocuments: vi.fn().mockResolvedValue([Array(dimensions).fill(0.1)]),
+                } as unknown as Parameters<typeof generateEmbeddingsBatch>[1];
+
+                await expect(generateEmbeddingsBatch(['pump manual'], mockModel))
+                    .rejects.toThrow(EmbeddingError);
+            },
+        );
+
+        it('rejects a provider batch with a missing vector', async () => {
+            const mockModel = {
+                embedDocuments: vi.fn().mockResolvedValue([]),
+            } as unknown as Parameters<typeof generateEmbeddingsBatch>[1];
+
+            await expect(generateEmbeddingsBatch(['pump manual'], mockModel))
+                .rejects.toThrow(EmbeddingError);
+        });
+
         it('masks sensitive document chunks before an external embedding call', async () => {
             const sentinelEmail = 'manual-owner@example.com';
             const sentinelToken = 'sk-proj-abcdefghijklmnopqrstuvwxyz012345';
@@ -277,6 +302,29 @@ describe('Embedding Service', () => {
 
             expect(embedding.length).toBe(1536);
             expect(mockModel!.embedQuery).toHaveBeenCalledWith(text);
+        });
+
+        it.each([1535, 1537])(
+            'rejects a provider query vector with %i dimensions',
+            async dimensions => {
+                const mockModel = {
+                    embedQuery: vi.fn().mockResolvedValue(Array(dimensions).fill(0.1)),
+                } as unknown as Parameters<typeof generateEmbedding>[1];
+
+                await expect(generateEmbedding('pump query', mockModel))
+                    .rejects.toThrow(EmbeddingError);
+            },
+        );
+
+        it('rejects non-finite provider vector values', async () => {
+            const invalidVector = Array(1536).fill(0.1);
+            invalidVector[700] = Number.NaN;
+            const mockModel = {
+                embedQuery: vi.fn().mockResolvedValue(invalidVector),
+            } as unknown as Parameters<typeof generateEmbedding>[1];
+
+            await expect(generateEmbedding('pump query', mockModel))
+                .rejects.toThrow(EmbeddingError);
         });
 
         it('masks a sensitive RAG query before an external embedding call', async () => {
@@ -491,11 +539,13 @@ describe('Embedding Service', () => {
     describe('getChunkingStats', () => {
         it('should return statistics for content', async () => {
             // Mock the text splitter to avoid actual chunking
-            mockTextSplitter.mockImplementationOnce(() => ({
+            mockTextSplitter.mockImplementationOnce(function () {
+                return ({
                 createDocuments: vi.fn().mockResolvedValue(
                     Array(5).fill({ pageContent: 'chunk', metadata: {} })
                 ),
-            }));
+            });
+            });
 
             const content = 'A'.repeat(5000);
 

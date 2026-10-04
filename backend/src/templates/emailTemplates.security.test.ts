@@ -10,7 +10,7 @@ const templateIds: EmailTemplateId[] = [
   'LOW_STOCK', 'STOCK_OUT', 'MAINTENANCE_REMINDER', 'MAINTENANCE_OVERDUE',
   'MAINTENANCE_APPROVED', 'MAINTENANCE_REJECTED', 'RUNNING_HOURS_DUE',
   'RUNNING_HOURS_OVERDUE', 'SURVEY_DUE', 'SURVEY_OVERDUE', 'SCHEDULED_REPORT',
-  'COUNTER_THRESHOLD', 'SYSTEM_ALERT', 'PROCUREMENT_EVENT',
+  'COUNTER_THRESHOLD', 'SYSTEM_ALERT', 'PROCUREMENT_EVENT', 'EVALUATION_REVIEW_REQUEST',
 ];
 
 const validPayload = {
@@ -88,5 +88,44 @@ describe('security email templates', () => {
     });
     expect(unsafeUrl.html).not.toContain('href=');
     expect(unsafeUrl.text).toBe('Message');
+  });
+
+  it('delimits the plain-text verification URL so punctuation cannot become part of the token', () => {
+    const verificationUrl = 'https://example.test/verify-email?token=header.payload.signature';
+    const rendered = renderEmailTemplate('EMAIL_VERIFICATION', {
+      userName: 'Owner',
+      verificationUrl,
+      expiresIn: '24 hours',
+    });
+
+    expect(rendered.text.split('\n')).toEqual([
+      'Hi Owner, verify your email address:',
+      verificationUrl,
+      'This link expires in 24 hours.',
+    ]);
+    expect(rendered.text).not.toContain(`${verificationUrl}.`);
+  });
+
+  it('renders a secret-free evaluation review request with an absolute admin link', () => {
+    const rendered = renderEmailTemplate('EVALUATION_REVIEW_REQUEST', {
+      companyName: '<Acme & Sons>',
+      workspaceCode: 'acme-workspace',
+      ownerName: 'Ada <Owner>',
+      ownerEmail: 'ada@example.test',
+      verifiedAt: '2026-08-24T12:00:00.000Z',
+      adminReviewUrl: 'https://admin.neryth.com/admin/registrations',
+      password: 'must-not-appear',
+      bearerToken: 'must-not-appear',
+      emailHash: 'must-not-appear',
+      ipAddress: 'must-not-appear',
+      requestFingerprint: 'must-not-appear',
+      consentSecret: 'must-not-appear',
+    });
+
+    expect(rendered.subject).toContain('Acme & Sons');
+    expect(rendered.html).toContain('&lt;Acme &amp; Sons&gt;');
+    expect(rendered.html).toContain('https://admin.neryth.com/admin/registrations');
+    expect(rendered.text).toContain('acme-workspace');
+    expect(`${rendered.html}\n${rendered.text}`).not.toContain('must-not-appear');
   });
 });

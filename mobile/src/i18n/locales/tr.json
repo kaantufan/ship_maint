@@ -5,6 +5,15 @@
   "direction": {
     "restartRequired": "Seçilen okuma yönünü uygulamak için uygulamayı yeniden başlat."
   },
+  "screenProtection": {
+    "armingTitle": "Bu ekran korunuyor",
+    "armingDescription": "Neryth, hesap veya bakım verilerini açmadan önce cihaz düzeyindeki korumayı etkinleştiriyor.",
+    "failureTitle": "Ekran koruması kullanılamıyor",
+    "failureDescription": "Cihaz ekran koruması doğrulanamadığı için Neryth çalışma alanını kapalı tuttu. Devam etmeden önce Neryth'i tamamen kapatıp yeniden aç.",
+    "timeoutTitle": "Ekran koruması beklenenden uzun sürüyor",
+    "timeoutDescription": "Aynı cihaz koruma isteği tamamlanırken çalışma alanın kapalı kalır. Hiçbir hesap verisini açmadan bu isteği yeniden dene.",
+    "retry": "Ekran korumasını yeniden dene"
+  },
   "navigation": {
     "myWork": "İşlerim",
     "work": "İşler",
@@ -20,7 +29,12 @@
     "moreTab": "Diğer sekmesini aç",
     "themeButton": "Renk temasını değiştir",
     "openQr": "Bağlamsal QR tarayıcıyı aç",
-    "stateGallery": "Temel durum galerisi"
+    "stateGallery": "Temel durum galerisi",
+    "dismissKeyboard": "Klavyeyi kapat"
+  },
+  "validation": {
+    "title": "Vurgulanan alanı kontrol et",
+    "firstErrorMessage": "{{field}} alanı düzeltilmeli. Devam etmeden önce düzelt."
   },
   "context": {
     "facility": "Tesis",
@@ -36,11 +50,21 @@
     "neverSynced": "Hiç eşitlenmedi",
     "noActiveRecord": "Etkin kayıt yok",
     "saveState": "Kayıt durumu",
-    "heading": "Operasyon bağlamı"
+    "heading": "Operasyon bağlamı",
+    "showDetails": "Hesap ve kayıt ayrıntıları",
+    "hideDetails": "Ayrıntıları gizle",
+    "details": "Ayrıntılar"
+  },
+  "facilitySelection": {
+    "title": "Tesis seçin",
+    "description": "Çalıştığınız tesisi seçin. Neryth, operasyonel verileri açmadan önce güncel erişiminizi doğrular.",
+    "confirm": "Seçilen tesisi kullan",
+    "confirming": "Tesis doğrulanıyor…",
+    "failed": "Hiçbir tesis verisi açılmadı. Güvenli biçimde yeniden deneyin."
   },
   "screens": {
     "myWorkTitle": "İşlerim",
-    "myWorkSubtitle": "Sahaya hazır atanmış işler",
+    "myWorkSubtitle": "Bir iş seç, adımları takip et.",
     "workTitle": "İşler",
     "workSubtitle": "Tesis kapsamındaki işlere genel bakış",
     "assetsTitle": "Varlıklar",
@@ -48,7 +72,9 @@
     "inboxTitle": "Gelen Kutusu",
     "inboxSubtitle": "İlgilenilmesi gereken operasyon güncellemeleri",
     "moreTitle": "Diğer",
-    "moreSubtitle": "Tercihler ve temel durumlar"
+    "moreSubtitle": "Tercihler ve temel durumlar",
+    "devicesTitle": "Cihazlar",
+    "devicesSubtitle": "Erişimi doğrula, güvenle kurtar"
   },
   "actions": {
     "open": "Aç",
@@ -103,6 +129,30 @@
       "title": "Yerel kopya eski olabilir",
       "description": "Uygulama yeniden bağlanmayı beklerken inceleyebilirsin."
     },
+    "unavailable": {
+      "title": "Veriler geçici olarak kullanılamıyor",
+      "description": "Bu görünüm doğrulanamadı. Buna güvenmeden önce yeniden dene."
+    },
+    "serverError": {
+      "title": "Sunucu geçici olarak kullanılamıyor",
+      "description": "En güncel veriler doğrulanamadı. Bu görünüme güvenmeden önce yeniden dene."
+    },
+    "rateLimited": {
+      "title": "Çok fazla istek gönderildi",
+      "description": "Sunucu, yeniden denemeden önce uygulamanın beklemesini istedi.",
+      "retryAfter": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_zero": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_one": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_two": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_few": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_many": "{{time}} saniye sonra yeniden dene.",
+      "retryAfter_other": "{{time}} saniye sonra yeniden dene.",
+      "retryAvailable": "Şimdi yeniden deneyebilirsin."
+    },
+    "signInRequired": {
+      "title": "Yeniden giriş gerekli",
+      "description": "Oturumun artık bu görünümü doğrulayamıyor. Yerel verilere güvenmeden önce yeniden giriş yap."
+    },
     "permissionDenied": {
       "title": "Erişim kullanılamıyor",
       "description": "Rolün veya tesis ataman bu görünüme izin vermiyor."
@@ -132,6 +182,20 @@
       "description": "Yerel kayıt sağlam ve devam etmeye hazır."
     }
   },
+  "assignedWorkList": {
+    "title": "Atanan işler",
+    "loading": "Atanan işler yükleniyor…",
+    "empty": "Bu tesise atanmış iş yok.",
+    "stale": "Atanan işler yenilenemedi. Bu listeye güvenmeden önce yeniden bağlan.",
+    "choose": "Görüntülemek veya devam etmek için bir iş seç.",
+    "open": "Aç",
+    "selected": "Seçili",
+    "openHint": "İşi başlatmadan yalnızca bu işi seçer",
+    "selectionError": "Bu iş seçilemedi. Listeyi yenileyip tekrar dene.",
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Diğer işler",
+    "backToList": "Atanan işleri göster"
+  },
   "workExecution": {
     "unlock": {
       "title": "Çevrimdışı işleri aç",
@@ -141,7 +205,18 @@
       "revokedTitle": "Cihaz erişimi iptal edildi",
       "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
       "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor",
-      "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli."
+      "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli.",
+      "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
+      "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
+      "biometricRetryTitle": "Biyometrik kilit açılamadı",
+      "biometricRetryBody": "Çevrimdışı çalışmaların kilitli ve koruma altında. Biyometriyi yeniden dene veya çevrimiçiyken parolanla giriş yap.",
+      "retry": "Biyometriyi yeniden dene",
+      "passwordFallback": "Parolayla giriş yap"
+    },
+    "biometric": {
+      "promptMessage": "Neryth çevrimdışı çalışmalarının kilidini aç",
+      "promptDescription": "Bu cihazdaki çevrimdışı çalışmaları korumak için kimliğini doğrula.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "İşi aç",
@@ -159,7 +234,40 @@
       "capture": "Çek",
       "replace": "Fotoğrafı değiştir",
       "add": "Fotoğraf kanıtı ekle",
-      "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi."
+      "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi.",
+      "failedTitle": "Fotoğraf eklenemedi",
+      "failedBody": "Yeniden fotoğraf çekip deneyin."
+    },
+    "evidence": {
+      "title": "Kanıtlar",
+      "count": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_zero": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_one": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_two": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_few": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_many": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "count_other": "{{maximum}} kanıttan {{count}} tanesi eklendi",
+      "size": "Boyut: {{size}}",
+      "addDocument": "PDF belgesi ekle",
+      "addSignature": "İmza ekle",
+      "protected": "Kanıt şifrelendi ve bu cihaza kaydedildi.",
+      "remove": "Kaldır",
+      "removeNamed": "{{name}} kanıtını kaldır",
+      "limitReached": "Kanıt sınırına ulaşıldı. Fazladan öğe güvenle temizlendi.",
+      "updateFailed": "Kanıt listesi güncellenemedi. Tekrar dene.",
+      "signatureTitle": "İmza al",
+      "signatureDescription": "Kutunun içine imza at. İmza bu iş taslağıyla birlikte şifreli kalır.",
+      "signatureAccessibilityGuidance": "Çizim doğrudan dokunma gerektirir. Ekran okuyucu kullanıyorsan iptal edip fotoğraf veya PDF belgesi ekleyebilirsin.",
+      "signaturePadLabel": "İmza çizim alanı",
+      "signaturePadHint": "Kutunun içine doğrudan dokunarak çiz.",
+      "useSignature": "İmzayı kullan",
+      "clearSignature": "İmzayı temizle",
+      "signatureFailed": "İmza korumaya alınamadı. Tekrar dene.",
+      "kind": {
+        "PHOTO": "Fotoğraf",
+        "FILE": "PDF belgesi",
+        "SIGNATURE": "İmza"
+      }
     },
     "denied": {
       "VIEWER": "Görüntüleyici erişimi salt okunurdur. Çevrimdışı değişiklik oluşturulmadı.",
@@ -174,7 +282,10 @@
     },
     "review": {
       "title": "İncele ve gönder",
-      "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}"
+      "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}",
+      "checklistSummary": "{{completed}} kontrol maddesi tamam",
+      "elapsedSummary": "Geçen süre: {{hours}} sa {{minutes}} dk",
+      "evidenceSummary": "Korunan kanıt: {{count}}"
     },
     "checklist": {
       "item1": "Güvenlik izolasyonu doğrulandı",
@@ -203,32 +314,49 @@
       "quantityPlaceholder": "Miktar"
     },
     "sync": {
-      "title": "Eşitleme Merkezi"
+      "filterEmpty": "Bu filtreyle eşleşen eşitleme kaydı yok.",
+      "title": "Eşitleme Merkezi",
+      "filters": {
+        "ALL": "Tümü",
+        "RETRYABLE": "Yeniden denenecek",
+        "CONFLICT": "Çakışma",
+        "REJECTED": "Reddedildi",
+        "QUARANTINED": "Karantinada",
+        "RECOVERED": "Kurtarıldı"
+      },
+      "retryAt": "{{time}} sonrasında yeniden denenecek",
+      "receiptAt": "{{time}} tarihinde kaydedildi",
+      "outcomes": {
+        "REQUEUED": "Yeniden sıraya alındı",
+        "DEFERRED": "Ertelendi",
+        "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır",
+        "OMITTED": "Atlandı"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Yerel taslak",
+        "label": "Bu cihazda kaydedildi",
         "description": "Yalnızca bu cihazın şifreli kasasına kaydedildi."
       },
       "PENDING_EVIDENCE": {
-        "label": "Kanıt bekliyor",
+        "label": "Kanıt aktarımı bekleniyor",
         "description": "Bu cihaza kaydedildi; sunucu işlemi sıraya alınmadan önce kanıt yüklenmeli."
       },
       "QUEUED": {
-        "label": "Sırada",
+        "label": "Gönderilmeyi bekliyor",
         "description": "Bu cihaza kalıcı kaydedildi; sunucu henüz teslim almadı."
       },
       "SYNCING": {
-        "label": "Eşitleniyor",
+        "label": "Gönderiliyor",
         "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez."
       },
       "ACCEPTED": {
-        "label": "Sunucu teslim aldı",
+        "label": "Sunucu işliyor",
         "description": "Sunucu işlemi kalıcı olarak kabul etti ve hâlâ işliyor."
       },
       "APPLIED": {
-        "label": "Uygulandı",
-        "description": "Sunucu işlemi uyguladı ve yerel görünüm yakınsadı."
+        "label": "Sunucuya kaydedildi",
+        "description": "Sunucu değişikliği kaydetti. Operasyonel onay ve ekipman güvenliği ayrıca kontrol edilmelidir."
       },
       "RETRYABLE": {
         "label": "Yeniden deneme planlandı",
@@ -253,6 +381,23 @@
       "assetName": "Sintine pompası BP-04",
       "facility": "Kuru Havuz 2",
       "identity": "Mara Chen · Teknisyen"
+    },
+    "guided": {
+      "title": "Sıradaki adım",
+      "progress": "Adım {{current}} / {{total}}",
+      "questionProgress": "Soru {{current}} / {{total}}",
+      "checks": "Kontrol",
+      "details": "İş ayrıntıları",
+      "evidence": "Kanıt",
+      "review": "İncele",
+      "continue": "Sonraki adım",
+      "previous": "Önceki adım",
+      "editAnswers": "Yanıtları düzenle",
+      "saveFailed": "Değişiklikler kaydedilemedi. Yeniden dene.",
+      "savedLocally": "Değişiklikler bu cihaza kaydedilir.",
+      "checksAnswered": "{{total}} kontrolden {{completed}} tanesi yanıtlandı",
+      "detailsIncomplete": "Gerekli alanları geçerli değerlerle doldur.",
+      "evidenceRequired": "Devam etmek için en az bir kanıt ekle."
     }
   },
   "fixtures": {
@@ -266,9 +411,16 @@
       "workspace": "Çalışma alanı",
       "identifier": "E-posta veya kullanıcı adı",
       "password": "Parola",
-      "error": "Giriş başarısız ({{code}}).",
       "working": "Giriş yapılıyor",
-      "action": "Giriş yap"
+      "action": "Giriş yap",
+      "validation": {
+        "workspace": "En az 2 karakterli bir çalışma alanı gir.",
+        "identifier": "En az 2 karakterli bir e-posta adresi veya kullanıcı adı gir.",
+        "password": "Parolanı gir."
+      },
+      "showPassword": "Şifreyi göster",
+      "hidePassword": "Şifreyi gizle",
+      "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene."
     },
     "assignedWorkUnavailable": {
       "title": "Atanmış iş kullanılamıyor",
@@ -279,6 +431,34 @@
       "description": "Cihaz, tesis veya yetki erişimi değiştiği için işler kilitlendi. Bağlanıp yeniden giriş yap."
     },
     "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor."
+  },
+  "logoutRecovery": {
+    "shellTitle": "Güvenli çıkış yapılıyor",
+    "shellDescription": "Neryth, tüm çıkış adımları tamamlanana kadar operasyon verilerini kilitli tutar.",
+    "signingOutTitle": "Çıkış yapılıyor",
+    "signingOutDescription": "Güvenli cihaz erişimi kapatılıyor. Neryth’i kısa bir süre açık tut.",
+    "localTitle": "Çıkış işlemi tamamlanmadı",
+    "localDescription": "Bu cihazdaki bazı güvenli veriler hâlâ kapatılıyor. Yeniden deneyene kadar operasyon erişimi kilitli kalır.",
+    "serverTitle": "Sunucu çıkışı doğrulanamadı",
+    "serverDescription": "Bu cihazdaki oturum kapatıldı ancak sunucu iptali doğrulayamadı. Yeniden denerken operasyon erişimi kilitli kalır.",
+    "serverRejectedTitle": "Sunucu çıkış doğrulamasını reddetti",
+    "serverRejectedDescription": "Bu cihazdaki oturum kapatıldı. Bağlanıp sunucu iptalini yeniden dene. Yeniden reddedilirse destek ekibiyle iletişime geç.",
+    "serverRejectedAction": "Sunucu iptalini yeniden dene",
+    "serverTimedOutTitle": "Sunucu çıkışı zaman aşımına uğradı",
+    "serverTimedOutDescription": "Bu cihazdaki oturum kapatıldı. Bağlantını kontrol edip sunucu doğrulamasını yeniden dene.",
+    "serverTimedOutAction": "Bağlantıyı kontrol edip yeniden dene",
+    "retry": "Güvenli çıkışı yeniden dene",
+    "retrying": "Güvenli çıkış yeniden deneniyor",
+    "retryFailed": "Güvenli çıkış hâlâ tamamlanmadı. Bağlantını kontrol edip yeniden dene.",
+    "steps": {
+      "pendingOperations": "Bekleyen işlemleri koru",
+      "evidence": "Kaydedilen kanıtları koru",
+      "session": "Cihaz oturumunu kaldır",
+      "signing": "İmzalama erişimini kapat",
+      "localCache": "Yerel hesap önbelleğini temizle",
+      "vault": "Güvenli depolamayı kilitle",
+      "server": "Sunucu çıkışını doğrula"
+    }
   },
   "field": {
     "sectors": {
@@ -386,6 +566,7 @@
       "accessibilityDescription": "Sistem metin ölçeği, ekran okuyucular, anahtar denetimi, azaltılmış hareket ve yüksek kontrast desteklenir.",
       "deviceRecoveryTitle": "Çevrimdışı kurtarma sınırı",
       "deviceRecoveryDescription": "Son başarılı eşitlemeden sonra kaydedilen işler yalnızca bu cihazda bulunur. Cihaz tamamen çevrimdışıyken kaybolur veya kullanılamaz hâle gelirse eşitlenmemiş işler kurtarılamaz.",
+      "manageDevices": "Güvenilir cihazları yönet",
       "lowStorageTitle": "Cihaz depolama alanı az",
       "lowStorageDescription": "Daha fazla kanıt çekmeden veya eşitlemeden önce cihazda yer aç. Mevcut yerel işler bu cihazda kalır; uygulama verilerini silme.",
       "actionFailed": "İşlem tamamlanamadı. Hiçbir yerel veri sessizce kaldırılmadı.",
@@ -398,10 +579,23 @@
       "privacyDescription": "Gizlilik politikasını incele veya kimliği doğrulanmış hesap silme talebi gönder.",
       "openPrivacy": "Gizlilik politikasını aç",
       "requestDeletion": "Hesap silme talebi oluştur",
-      "deletionWarning": "Bu işlem hesap ve cihaz erişimini iptal eder. Sözleşme gereği tutulması gereken bakım denetim kayıtları anonimleştirilerek saklanabilir.",
+      "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
+      "currentPassword": "Mevcut parola",
+      "deletionReason": "Neden (isteğe bağlı)",
       "confirmDeletion": "Silme talebini onayla",
+      "deletionAccepted": "Silme talebiniz güvenli biçimde alındı. Güncellemeler için sınırlı gizlilik durumu akışını izleyin.",
       "deletionFailed": "Silme talebi kabul edilmedi. Hiçbir yerel veri sessizce kaldırılmadı.",
-      "signOut": "Çıkış yap"
+      "signOut": "Çıkış yap",
+      "biometric": {
+        "title": "Biyometrik çevrimdışı kilit",
+        "offDescription": "Varsayılan olarak kapalıdır. Yalnızca güncel bir çevrimiçi parola girişinden sonra etkinleştir.",
+        "enabledDescription": "Biyometri, bu cihazdaki çevrimdışı kasanın kilidini korur. Çevrimiçi parola girişi kullanılmaya devam eder.",
+        "invalidatedDescription": "Parolanla tekrar giriş yap. Çevrimdışı kasan ve bekleyen çalışmaların silinmedi.",
+        "enable": "Biyometrik kilidi etkinleştir",
+        "disable": "Biyometrik kilidi devre dışı bırak",
+        "reEnable": "Biyometriyi yeniden kur",
+        "actionFailed": "Biyometrik ayarlar değiştirilemedi. Yerel verilerin korunmaya devam ediyor."
+      }
     },
     "delivery": {
       "disabled": "Kapalı",
@@ -421,6 +615,174 @@
       "ru": "Rusça",
       "zh": "Çince",
       "ar": "Arapça"
+    }
+  },
+  "devices": {
+    "recoveryTitle": "Cihaz ve çevrimdışı kurtarma",
+    "leaseExpiresAt": "Çevrimdışı erişim {{time}} tarihinde sona erer",
+    "leaseUnavailable": "Doğrulanmış çevrimdışı erişim bitiş zamanı yok.",
+    "leaseState": "Çevrimdışı erişim durumu: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Çevrimdışı erişim izni yok",
+      "VERIFYING": "Doğrulanıyor",
+      "VALID": "Geçerli",
+      "EXPIRED": "Süresi doldu",
+      "AMBIGUOUS": "Doğrulanamadı",
+      "REVOKED": "İptal edildi"
+    },
+    "lostWarning": "Eşitlenmemiş işler yalnızca bu cihazdaki şifreli kasada tutulur. Cihaz çevrimdışıyken kaybolur ya da kullanılamaz hâle gelirse bu işler kurtarılamaz.",
+    "loading": "Cihazlar yükleniyor",
+    "offline": "Cihazlarını doğrulamak ve yönetmek için internete bağlan. Çevrimdışıyken cihaz erişimi kaldırılamaz; kayıp cihazdaki eşitlenmemiş işler kurtarılamaz.",
+    "error": "Cihazlar doğrulanamadı. Hiçbir cihazın erişimi değiştirilmedi.",
+    "empty": "Etkin cihaz bulunamadı. Bu listeye güvenmeden önce yeniden bağlan.",
+    "retry": "Cihaz doğrulamasını yeniden dene",
+    "registeredAt": "Kayıt tarihi: {{time}}",
+    "current": "Bu cihaz",
+    "other": "Diğer cihaz",
+    "lastVerifiedAt": "Son doğrulama: {{time}}",
+    "neverVerified": "Son doğrulama zamanı yok. Bu, cihazın çevrimiçi olduğu anlamına gelmez.",
+    "platform": "İşletim platformu: {{platform}}",
+    "confirmCurrent": "Bu cihazın erişimini kaldırırsan oturumun kapanır, cihaz kasası kilitlenir ve bekleyen eşitleme durur. Devam etmeden önce eşitlenmemiş işleri kurtarman gerekebilir.",
+    "confirmOther": "Sunucu işlemi kabul ettikten sonra bu cihazın Neryth erişimi kaldırılır. Son doğrulama zamanı, cihazın şu anda çevrimiçi olduğunu kanıtlamaz.",
+    "revoking": "Cihaz erişimi kaldırılıyor",
+    "confirmRevoke": "Cihaz erişimini kaldırmayı onayla",
+    "revokeCurrent": "Bu cihazın erişimini kaldır",
+    "revokeOther": "Cihaz erişimini kaldır",
+    "actionFailed": "Cihaz işlemi doğrulanamadı. Yerel veriler sessizce silinmedi."
+  },
+  "deliveryNotice": {
+    "invalid": "Bu Neryth bağlantısı geçersiz; hiçbir ekran açılmadı.",
+    "offline": "Bu bağlantıyı açmadan önce bağlan; Neryth güncel erişimini doğrulasın.",
+    "denied": "Güncel erişim doğrulanamadığı için bu bağlantı açılmadı.",
+    "unavailable": "İleti doğrulanamadı. Hiçbir ekran açılmadı.",
+    "dismiss": "Kapat"
+  },
+  "errors": {
+    "signInFailed": "Oturum açılamadı. Bilgilerini kontrol edip yeniden dene.",
+    "accountActionFailed": "Hesap işlemi tamamlanamadı. Güvenli biçimde yeniden dene."
+  },
+  "accountDetails": {
+    "lastVerified": "Son doğrulama",
+    "lastVerifiedValue": "Son doğrulama: {{date}}",
+    "cachedStatus": "Önbelleğe alınmış hesap özeti",
+    "roles": {
+      "superAdmin": "Süper yönetici",
+      "admin": "Yönetici",
+      "manager": "Müdür",
+      "technician": "Teknisyen",
+      "viewer": "Görüntüleyici",
+      "requester": "Talep sahibi"
+    },
+    "profile": {
+      "title": "Profil",
+      "verifiedDescription": "Aşağıda gösterilen zamanda doğrulanmış hesap özetindeki kimlik bilgileri.",
+      "cachedDescription": "Çevrimdışı önbelleğe alınmış kimlik bilgileri. Yeni erişim yetkisi vermez.",
+      "name": "Ad",
+      "email": "E-posta",
+      "role": "Rol",
+      "facility": "Etkin tesis"
+    },
+    "subscription": {
+      "activeTitle": "Tam erişim özeti",
+      "activeDescription": "Bu hesap özeti, aşağıda gösterilen doğrulama zamanında tam operasyonel erişim kaydetmiştir.",
+      "trialTitle": "Deneme erişimi özeti",
+      "trialDescription": "Bu deneme tarihleri, aşağıda gösterilen zamanda doğrulanmış hesap özetine kaydedilmiştir.",
+      "trialStarted": "Deneme başlangıcı: {{date}}",
+      "trialEnds": "Deneme bitişi: {{date}}",
+      "readOnlyTitle": "Salt okunur erişim özeti",
+      "readOnlyDescription": "Bu hesap özeti, aşağıda gösterilen doğrulama zamanında salt okunur erişim kaydetmiştir.",
+      "readOnlyEnds": "Salt okunur erişim bitişi: {{date}}"
+    },
+    "settings": {
+      "title": "Arayüz ayarları",
+      "description": "Bu tercihler cihazda saklanır ve uygulama yeniden açıldığında tekrar uygulanır.",
+      "language": "Dil",
+      "theme": "Renk teması",
+      "motion": "Hareket",
+      "themeOptions": {
+        "system": "Cihaz ayarını kullan",
+        "light": "Açık",
+        "dark": "Koyu"
+      },
+      "motionOptions": {
+        "system": "Cihaz ayarını kullan",
+        "reduce": "Hareketi azalt"
+      }
+    }
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Hesap erişimi",
+      "description": "Operasyonel erişime devam edebilmek için hesabında bir adımı tamamlaman gerekiyor."
+    },
+    "privacy": {
+      "title": "Gizlilik durumu erişimi",
+      "description": "Bu sınırlı oturum operasyonel verilerden ve cihazdaki güvenli depolamadan yalıtılmıştır.",
+      "guidance": "Bu oturumda operasyon ekranları kullanılamaz. Yalnızca özel gizlilik durumu akışı hazır olduğunda o akış üzerinden devam et.",
+      "expiresAt": "Sınırlı erişimin süresi {{expiresAt}} tarihinde dolar.",
+      "lastVerified": "Son doğrulama: {{date}}",
+      "requestedAt": "Silme talebi tarihi: {{date}}",
+      "retry": "Yeniden dene",
+      "status": {
+        "loadingTitle": "Silme isteği durumu kontrol ediliyor",
+        "loadingBody": "Mevcut silme isteği güvenli biçimde kontrol ediliyor. Operasyonel veriler kullanılamaz durumda kalır.",
+        "noneTitle": "Etkin silme isteği yok",
+        "noneBody": "Bu sınırlı oturum için güncel bir silme isteği bulunamadı.",
+        "receivedTitle": "Silme isteği alındı",
+        "receivedBody": "Silme talebin alındı. Verilerin silinmesi henüz tamamlanmadı. Güncel durumu buradan takip edebilirsin.",
+        "processingTitle": "Silme isteği işleniyor",
+        "processingBody": "Takma adlandırma işlemi devam ediyor. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
+        "completedTitle": "Takma adlandırma tamamlandı",
+        "completedBody": "Hesabındaki kimliğini belirleyen veriler takma adlandırıldı. Saklanması gereken yasal denetim kayıtları korunmaya devam eder.",
+        "rejectedTitle": "Silme isteği için işlem gerekiyor",
+        "rejectedBody": "İstek tamamlanamadı. Kullanılabilir hesap kurtarma yoluna geçmek için bu sınırlı oturumdan çık.",
+        "unavailableTitle": "Durum geçici olarak kullanılamıyor",
+        "unavailableBody": "İstek durumu yüklenemedi. Yeniden dene; operasyonel veriler kullanılamaz durumda kalır.",
+        "recoveryTitle": "Durum kurtarma gerekiyor",
+        "recoveryBody": "Bu, cihazda saklanan son doğrulanmış makbuzdur. Güncel kabul etmeden önce yeniden kimlik doğrulayın veya tekrar deneyin."
+      },
+      "exit": "Sınırlı oturumdan çık"
+    },
+    "actions": {
+      "contactSupport": "Destekle iletişime geç",
+      "useAnotherAccount": "Başka hesap kullan"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Hesap erişimi bildirimi",
+      "accessibilityValue": "Salt okunur erişim",
+      "title": "Salt okunur erişim",
+      "description": "Kayıtlı bilgilerin görüntülenebilir. İş değişiklikleri, talepler, kurtarma işlemleri ve bildirim kurulumu duraklatıldı.",
+      "guidance": "Önbellekteki bilgileri inceleyebilir, gizlilik tercihlerini yönetebilir, hesap silme talebi oluşturabilir veya çıkış yapabilirsin.",
+      "workMutationPaused": "Bu işi inceleyebilirsin; ancak hesap salt okunur durumdayken değişiklikler duraklatılır.",
+      "requestMutationPaused": "Mevcut talepleri inceleyebilirsin; ancak hesap salt okunur durumdayken yeni talep oluşturulamaz.",
+      "actionsPausedTitle": "Değişiklikler duraklatıldı"
+    },
+    "restrictedGuidance": "Operasyonel veri veya cihazdaki güvenli depolama açılmadı. Beklenen hesap adımına ulaşamıyorsan destekle iletişime geç ya da başka bir hesap kullan.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "E-posta adresini doğrula",
+        "description": "Hesabına gönderilen doğrulama iletisini aç, doğrulamayı tamamla ve ardından yeniden oturum aç."
+      },
+      "approvalPending": {
+        "title": "Onay bekleniyor",
+        "description": "Operasyonel erişim başlamadan önce bir yöneticinin bu hesabı onaylaması gerekiyor."
+      },
+      "trialAccessEnded": {
+        "title": "Deneme erişimi sona erdi",
+        "description": "Bu hesabın operasyonel erişimi artık yok. Onaylı sonraki adım için yöneticinle veya destekle iletişime geç."
+      },
+      "accountSuspended": {
+        "title": "Hesap erişimi askıya alındı",
+        "description": "Bu hesabın operasyonel erişimi duraklatıldı. İnceleme için yöneticinle veya destekle iletişime geç."
+      },
+      "userAccessInactive": {
+        "title": "Kullanıcı erişimi etkin değil",
+        "description": "Bu kullanıcı etkin değil ve operasyonel verileri açamaz. İnceleme için bir yöneticiyle iletişime geç."
+      },
+      "accessUnavailable": {
+        "title": "Hesap erişimi kullanılamıyor",
+        "description": "Neryth hesap durumunu güvenli biçimde doğrulayamadı. Operasyonel erişim kilitli kalacak."
+      }
     }
   }
 }

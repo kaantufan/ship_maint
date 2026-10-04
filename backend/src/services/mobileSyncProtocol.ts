@@ -1,44 +1,54 @@
 import crypto from 'crypto';
 import {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
     canonicalMobileJson,
+    mobileExpectedEntityType,
     mobileOperationSigningBytes as sharedMobileOperationSigningBytes,
     type CanonicalJsonValue,
 } from '@neryth/shared/mobile';
 import { MobileApiError } from './mobileAuthService';
 
-export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
-export const MOBILE_MINIMUM_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION - 1;
-export const MOBILE_SCHEMA_VERSION = 1;
 export const MOBILE_RETRY_BASE_MS = 2_000;
 export const MOBILE_RETRY_MAX_MS = 5 * 60 * 1_000;
 
-const MOBILE_OPERATION_ENTITY_TYPES: Readonly<Record<string, string>> = Object.freeze({
-    WORK_ORDER_START: 'WorkOrder',
-    WORK_ORDER_PAUSE: 'WorkOrder',
-    WORK_ORDER_COMPLETION_SUBMIT: 'WorkOrder',
-    CHECKLIST_ITEM_CAS: 'WorkOrderChecklist',
-    MEASUREMENT_APPEND: 'Part',
-    COMMENT_APPEND: 'WorkOrder',
-    TIME_ENTRY_APPEND: 'WorkOrder',
-    EVIDENCE_DESCRIPTOR_APPEND: 'WorkOrder',
-    INVENTORY_CONSUMPTION_APPEND: 'WorkOrder',
-});
+export type MobileProtocolPolicy = 'CURRENT' | 'DRAIN_ONLY' | 'UNSUPPORTED';
 
-export function mobileExpectedEntityType(operationType: string): string | null {
-    return MOBILE_OPERATION_ENTITY_TYPES[operationType] ?? null;
-}
+export {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    MOBILE_MINIMUM_PROTOCOL_VERSION,
+    MOBILE_SCHEMA_VERSION,
+    mobileExpectedEntityType,
+};
 
 type JsonValue = CanonicalJsonValue;
 
+export function mobileProtocolPolicy(version: number): MobileProtocolPolicy {
+    if (!Number.isInteger(version)) return 'UNSUPPORTED';
+    if (version === MOBILE_CURRENT_PROTOCOL_VERSION) return 'CURRENT';
+    if (version === MOBILE_MINIMUM_PROTOCOL_VERSION) return 'DRAIN_ONLY';
+    return 'UNSUPPORTED';
+}
+
 export function assertSupportedMobileProtocol(version: number): void {
-    if (!Number.isInteger(version)
-        || version < MOBILE_MINIMUM_PROTOCOL_VERSION
-        || version > MOBILE_CURRENT_PROTOCOL_VERSION) {
+    if (mobileProtocolPolicy(version) === 'UNSUPPORTED') {
         throw new MobileApiError(
             426,
             'MOBILE_PROTOCOL_UNSUPPORTED',
             `Mobile protocol is unsupported; use version ${MOBILE_MINIMUM_PROTOCOL_VERSION} or ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
         );
+    }
+}
+
+export function assertCurrentMobileProtocol(
+    version: number,
+    code = 'MOBILE_PROTOCOL_UPGRADE_REQUIRED',
+    message = `Mobile mutation requires protocol version ${MOBILE_CURRENT_PROTOCOL_VERSION}`,
+): void {
+    assertSupportedMobileProtocol(version);
+    if (mobileProtocolPolicy(version) !== 'CURRENT') {
+        throw new MobileApiError(426, code, message);
     }
 }
 

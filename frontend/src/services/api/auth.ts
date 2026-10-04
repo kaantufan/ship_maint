@@ -17,7 +17,6 @@ export interface WorkspaceOption {
 export interface AuthenticatedLoginData {
     status: 'authenticated';
     accessToken: string;
-    refreshToken: string;
     user: User;
 }
 
@@ -38,12 +37,50 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
+export const SELF_REGISTRATION_LEGAL_VERSION = '2026-08-24' as const;
+
 export interface RegistrationRequest {
     companyName: string;
     subdomain: string;
     name: string;
     email: string;
     password: string;
+    turnstileToken: string;
+    acceptedTerms: true;
+    termsVersion: typeof SELF_REGISTRATION_LEGAL_VERSION;
+    acceptedPrivacy: true;
+    privacyVersion: typeof SELF_REGISTRATION_LEGAL_VERSION;
+    marketingConsent: boolean;
+}
+
+export interface RegistrationResponse {
+    success: true;
+    data: {
+        status: 'PENDING_EMAIL_VERIFICATION';
+        delivery: {
+            status: 'QUEUED';
+            accepted: false;
+            delivered: false;
+            inboxPlacement: 'UNKNOWN';
+        };
+    };
+    message?: string;
+}
+
+export interface ResendVerificationRequest {
+    email: string;
+    subdomain: string;
+    turnstileToken: string;
+}
+
+/**
+ * The public resend envelope is deliberately target-independent: it never
+ * reveals whether the workspace or e-mail actually has a pending registration.
+ */
+export interface ResendVerificationResponse {
+    success: true;
+    data: { status: 'QUEUED_IF_ELIGIBLE' };
+    message?: string;
 }
 
 export interface VerifyEmailResponse {
@@ -52,6 +89,7 @@ export interface VerifyEmailResponse {
     setupToken?: string;
     expiresIn?: number;
     active?: boolean;
+    status?: 'PENDING_ADMIN_APPROVAL';
 }
 
 export interface SetPasswordResponse {
@@ -75,8 +113,12 @@ export const authAPI = {
         const { data } = await api.post('/auth/login', payload);
         return data;
     },
-    register: async (payload: RegistrationRequest) => {
-        const { data } = await api.post('/register', payload, { skipOnlineGuard: true });
+    register: async (payload: RegistrationRequest): Promise<RegistrationResponse> => {
+        const { data } = await api.post<RegistrationResponse>('/register', payload, { skipOnlineGuard: true });
+        return data;
+    },
+    resendVerification: async (payload: ResendVerificationRequest): Promise<ResendVerificationResponse> => {
+        const { data } = await api.post<ResendVerificationResponse>('/register/resend-verification', payload, { skipOnlineGuard: true });
         return data;
     },
     selectWorkspace: async (
@@ -89,16 +131,12 @@ export const authAPI = {
         });
         return data;
     },
-    refresh: async (refreshToken?: string) => {
-        const { data } = await api.post('/auth/refresh', { refreshToken });
+    refresh: async () => {
+        const { data } = await api.post('/auth/refresh', {});
         return data;
     },
     logout: async () => {
-        try {
-            await api.post('/auth/logout');
-        } catch {
-            // Ignore errors on logout
-        }
+        await api.post('/auth/logout');
     },
     logoutAll: async () => {
         const { data } = await api.post('/auth/logout-all');

@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+  "reviewed": "2026-10-04",
+  "strategy": "Apply only immutable upstream PR library hunks with patch-package; retain original registry package names, versions, lock integrity and unfiltered npm audit findings. This is a local mitigation pending upstream published releases, not an audit exception.",
+  "scope": "Node CommonJS glob and RSA verification entry points used by Metro/Jest/Expo tooling. Forge prebuilt dist browser bundles are not modified or claimed remediated.",
+  "packages": [
+    {
+      "name": "braces",
+      "version": "3.0.3",
+      "advisory": "GHSA-vfj7-8cjw-p6xm",
+      "registry": {
+        "tarball": "https://registry.npmjs.org/braces/-/braces-3.0.3.tgz",
+        "integrity": "sha512-yQbXgO/OSZVD2IsiLlro+7Hf6Q18EJrKSEsdoMzKePKXct3gvD8oLcOQdIzGupr5Fj+EDe8gO/lxc1BzfMpxvA==",
+        "tarballSha256": "1cd18e862c8640b4568b1425a7df4ee030ff201d45b2da8f9f222d2987494ffc"
+      },
+      "upstream": {
+        "repository": "https://github.com/micromatch/braces",
+        "pullRequest": "https://github.com/micromatch/braces/pull/72",
+        "commit": "28d440b5dd449dbf1fe6f3506cf94ecca4d02660",
+        "diffSha256": "4d899ebea10687a59cdedf74e96d86fbac647a75874e48ed77829aec672b8562"
+      },
+      "patch": {
+        "path": "patches/braces+3.0.3.patch",
+        "sha256": "f7a794accd8eebe9bf5b144449a8438ed3042a273b294c60ca2b4d15903e915e"
+      },
+      "license": {
+        "fixture": "tests/fixtures/dependency-backports/braces-3.0.3/LICENSE",
+        "sha256": "35bdd8a44339719441900fb50fbefc5e2dca1ca662cbaed7a687de842c8b70f2"
+      },
+      "files": [
+        {
+          "path": "lib/compile.js",
+          "fixture": "tests/fixtures/dependency-backports/braces-3.0.3/lib/compile.js.source",
+          "pristineSha256": "dc98f22eee3d511785d92a00758d5f0d48efed5f5813bdecc2de430c529b5c9f",
+          "patchedSha256": "b651f7715e6db8942ce61d3394357b4d81c8ece88240aa31a458ea1165edd195"
+        },
+        {
+          "path": "lib/constants.js",
+          "fixture": "tests/fixtures/dependency-backports/braces-3.0.3/lib/constants.js.source",
+          "pristineSha256": "c18ac5adb57308f1ce42a28552da3a31f5d83709743ebd9a636336813a744d4b",
+          "patchedSha256": "f9fb688959232eee3e6ad7906a5b0e3234815db49ee857ef86983d65b917dc7c"
+        },
+        {
+          "path": "lib/expand.js",
+          "fixture": "tests/fixtures/dependency-backports/braces-3.0.3/lib/expand.js.source",
+          "pristineSha256": "41ccc196ebfa7b7781a634e721eb744e4e7bcb54cba427a7e3d6806a1b9e58f7",
+          "patchedSha256": "7ea3e14c2b2b256ef244fd3d83b8fcaa20aa2232b4e6d768c3bb6ab567f66cf5"
+        },
+        {
+          "path": "lib/parse.js",
+          "fixture": "tests/fixtures/dependency-backports/braces-3.0.3/lib/parse.js.source",
+          "pristineSha256": "e572166565f15fa6ad9865ae49d678218e32aabfd1b3720f6d0d43d39800d310",
+          "patchedSha256": "72aabaadaa555cdfbd07fbd7c7f743373e4dc8eec04a97550cc57bbeec30eb6c"
+        },
+        {
+          "path": "lib/stringify.js",
+          "fixture": "tests/fixtures/dependency-backports/braces-3.0.3/lib/stringify.js.source",
+          "pristineSha256": "379f22d77bfa1478341ccd49c5e4267464aabcbba03558bab332aac23fc6f23a",
+          "patchedSha256": "49dc2d8bafa74f34715a18a845bcb82ce66caaf3bab4cf117998e06b1f9a50a9"
+        }
+      ]
+    },
+    {
+      "name": "node-forge",
+      "version": "1.4.0",
+      "advisory": "GHSA-86w9-cpqp-85rv",
+      "registry": {
+        "tarball": "https://registry.npmjs.org/node-forge/-/node-forge-1.4.0.tgz",
+        "integrity": "sha512-LarFH0+6VfriEhqMMcLX2F7SwSXeWwnEAJEsYm5QKWchiVYVvJyV9v7UDvUv+w5HO23ZpQTXDv/GxdDdMyOuoQ==",
+        "tarballSha256": "bf9d7ca0d774235354697bd4b5e642af6505e7ce2066762c3b855138cf870820"
+      },
+      "upstream": {
+        "repository": "https://github.com/digitalbazaar/forge",
+        "pullRequest": "https://github.com/digitalbazaar/forge/pull/1152",
+        "commit": "ceba34402e329f0365134f23fe19898756527d65",
+        "diffSha256": "a8a629a1c4e69932a0b075f28651c4e8d36703dfd75faf9928c61ac52bb2fa13"
+      },
+      "patch": {
+        "path": "patches/node-forge+1.4.0.patch",
+        "sha256": "f4767ba799194c3327d7e31301ae4b4a47954690bde9f1347b475c30e002ef8f"
+      },
+      "license": {
+        "fixture": "tests/fixtures/dependency-backports/node-forge-1.4.0/LICENSE",
+        "sha256": "f63ff0e4e239244aa79280da2dd4811a0469e5e201caf5cbc0d97c3a1dff8e82"
+      },
+      "files": [
+        {
+          "path": "lib/rsa.js",
+          "fixture": "tests/fixtures/dependency-backports/node-forge-1.4.0/lib/rsa.js.source",
+          "pristineSha256": "fd4740238145ec26470eb3f06a627c72039538ce1307dbdce40521f94dfd0a50",
+          "patchedSha256": "acc22e5d36e27832c34e02dd3933aad7977d45b047eead5016520735efedc9c5"
+        }
+      ]
+    }
+  ],
+  "limitations": "This upstream hunk-only mitigation has not closed the strict npm HIGH audit gate. Independent review also observed a malformed NULL-parameter representation accepted by the patched Node parser; exploitability and complete ASN.1 conformance remain unverified. Do not treat this patch as a full package security fix or a production release approval."
+}

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -15,6 +15,64 @@ function run(args = [], env = process.env) {
     env: { ...env },
   });
 }
+
+function committed(relativePath) {
+  return execFileSync('git', ['show', `HEAD:${relativePath}`], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+}
+
+test('shared owns protocol v2 and the strict kill-switch response authority', () => {
+  const checker = require('./check-mobile-protocol-boundary.cjs');
+  const sources = {
+    client: committed('mobile/src/api/client.ts'),
+    server: committed('backend/src/routes/mobile.ts'),
+    serverProtocol: committed('backend/src/services/mobileSyncProtocol.ts'),
+    authorization: committed('backend/src/services/mobileAuthorizationService.ts'),
+    shared: committed('shared/types/mobile/index.ts'),
+  };
+
+  assert.doesNotThrow(() => checker.assertContractSources(sources));
+
+  const withoutSharedV2 = {
+    ...sources,
+    shared: sources.shared.replace('export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;', 'export const MOBILE_CURRENT_PROTOCOL_VERSION = 1;'),
+  };
+  assert.throws(() => checker.assertContractSources(withoutSharedV2), /shared protocol v2 authority/i);
+
+  const withoutStrictKillSwitches = {
+    ...sources,
+    shared: sources.shared.replace(/(killSwitches:\s*z\.object\(\{[\s\S]*?\}\))\.strict\(\)/, '$1'),
+  };
+  assert.throws(() => checker.assertContractSources(withoutStrictKillSwitches), /strict kill-switch authority/i);
+
+  const withoutSharedResponseUse = {
+    ...sources,
+    client: sources.client.replace('MobileMeV2ResponseSchema.parse(value)', 'value'),
+  };
+  assert.throws(() => checker.assertContractSources(withoutSharedResponseUse), /shared strict response schema/i);
+
+  const withoutProtocolHeader = {
+    ...sources,
+    client: sources.client.replace("'x-neryth-mobile-protocol-version': String(requestProtocolVersion)", "'x-stale-mobile-protocol': String(requestProtocolVersion)"),
+  };
+  assert.throws(() => checker.assertContractSources(withoutProtocolHeader), /header\/API base/i);
+
+  const withoutMobileApiBase = {
+    ...sources,
+    client: sources.client.replaceAll('/api/v1/mobile/', '/api/legacy/mobile/'),
+  };
+  assert.throws(() => checker.assertContractSources(withoutMobileApiBase), /header\/API base/i);
+
+  const duplicatedClientLiteralsRemoved = {
+    ...sources,
+    client: sources.client
+      .replace(/export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;\n?/, '')
+      .replace(/killSwitches:\s*z\.object\([\s\S]*?\)\.strict\(\),?\n?/, ''),
+  };
+  assert.doesNotThrow(() => checker.assertContractSources(duplicatedClientLiteralsRemoved));
+});
 
 test('protocol checker binds the integrated product, client, server, shared and migration evidence', () => {
   const result = run();

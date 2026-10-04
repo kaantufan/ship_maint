@@ -29,6 +29,7 @@ vi.mock('./pages/admin/UltraPremiumDashboard', () => ({ default: () => <div data
 vi.mock('./pages/admin/TenantList', () => ({ default: () => <div data-testid="tenant-list">tenants</div> }));
 vi.mock('./pages/admin/TenantCreate', () => ({ default: () => <div data-testid="tenant-create">tenant create</div> }));
 vi.mock('./pages/admin/AdminUsers', () => ({ default: () => <div data-testid="admin-users">users</div> }));
+vi.mock('./pages/admin/AdminRegistrations', () => ({ default: () => <div data-testid="admin-registrations">registrations</div> }));
 vi.mock('./pages/admin/TenantDetail', () => ({ default: () => <div data-testid="tenant-detail">tenant detail</div> }));
 
 import App from './App';
@@ -71,6 +72,11 @@ describe('App host surfaces', () => {
         expect(await screen.findByTestId('tenant-list')).toBeInTheDocument();
 
         cleanup();
+        window.history.pushState({}, '', '/admin/registrations');
+        render(<App />);
+        expect(await screen.findByTestId('admin-registrations')).toBeInTheDocument();
+
+        cleanup();
         window.history.pushState({}, '', '/login');
         render(<App />);
         expect(await screen.findByTestId('admin-login')).toBeInTheDocument();
@@ -83,6 +89,14 @@ describe('App host surfaces', () => {
         window.history.pushState({}, '', '/not-a-route');
         render(<App />);
         expect(await screen.findByTestId('not-found')).toBeInTheDocument();
+    });
+
+    it('exposes registration monitoring on the combined localhost surface', async () => {
+        useHostname('127.0.0.1');
+        window.history.pushState({}, '', '/admin/registrations');
+        render(<App />);
+
+        expect(await screen.findByTestId('admin-registrations')).toBeInTheDocument();
     });
 
     it('selects the tenant route tree on a non-admin host', async () => {

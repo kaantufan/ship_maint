@@ -1,8 +1,11 @@
-import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
+import { APP_ORIGIN, FOUNDING_TEAM, ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
+import { LEGAL_ROUTE_DEFINITIONS } from '../content/claims.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 
+const ALL_ROUTES = Object.freeze([...ROUTES, ...LEGAL_ROUTE_DEFINITIONS]);
+
 function route(id) {
-  const value = ROUTES.find((candidate) => candidate.id === id);
+  const value = ALL_ROUTES.find((candidate) => candidate.id === id);
   if (!value) throw new Error(`Unknown V6.1 route: ${id}`);
   return value;
 }
@@ -118,12 +121,26 @@ function renderFooter({ locale, routeId }) {
   const solutions = href('solutions', locale);
   const pricing = href('pricing', locale);
   const contact = href('contact', locale);
+  const legalLabels = Object.freeze({
+    privacy: ['Gizlilik', 'Privacy'],
+    terms: ['Kullanım koşulları', 'Terms'],
+    cookies: ['Çerezler', 'Cookies'],
+    refunds: ['İadeler', 'Refunds'],
+    security: ['Güvenlik', 'Security'],
+    dpa: ['Veri İşleme Eki', 'DPA'],
+  });
+  const legalLinks = LEGAL_ROUTE_DEFINITIONS.map((definition) => {
+    const [tr, en] = legalLabels[definition.id];
+    return `<li><a href="${href(definition.id, locale)}"${currentAttribute(routeId, definition.id)}>${bilingual(tr, en)}</a></li>`;
+  }).join('');
+  const founderNames = FOUNDING_TEAM.map(({ name }) => escapeHtml(name)).join(' · ');
   return `<footer class="foot" data-screen-label="Footer">
   <div class="rail">
     <div class="foot-grid">
       <div class="foot-brand">
         <div class="b">NERYTH</div>
         <p class="pitch">${bilingual('Bakım ekipleri için ortak çalışma alanı.', 'A shared workspace for maintenance teams.')}</p>
+        <p class="foot-founders" data-founding-team>${bilingual('Co-founders', 'Co-founders')}: ${founderNames}</p>
         <div class="foot-news">
           <div class="lab">${bilingual('Ürün notları', 'Product notes')}</div>
           <a class="lnk" href="mailto:${SALES_EMAIL}?subject=%C3%9Cr%C3%BCn%20notlar%C4%B1%20%2F%20Product%20notes">${bilingual('E-posta ile bilgi isteyin', 'Ask for updates by e-mail')} →</a>
@@ -135,6 +152,7 @@ function renderFooter({ locale, routeId }) {
         <li><a href="${pricing}">${bilingual('Fiyatlandırma', 'Pricing')}</a></li>
         <li><a href="${contact}">${bilingual('İletişim', 'Contact')}</a></li>
       </ul></div>
+      <div class="foot-col"><h5>${bilingual('Politikalar', 'Policies')}</h5><ul>${legalLinks}</ul></div>
     </div>
     <div class="foot-strip">
       <span>© 2026 NERYTH</span>

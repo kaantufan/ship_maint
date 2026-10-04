@@ -42,7 +42,7 @@ describe('legacy Ollama service provider boundary', () => {
     const sentinel = 'remote-owner@example.com';
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: vi.fn().mockResolvedValue({ embeddings: [[0.1, 0.2]] }),
+      json: vi.fn().mockResolvedValue({ embeddings: [Array(1536).fill(0.1)] }),
     });
     vi.stubGlobal('fetch', fetchMock);
     const { generateEmbedding } = await import('./ollamaService');
@@ -53,6 +53,33 @@ describe('legacy Ollama service provider boundary', () => {
     const providerInput = JSON.parse(String(request.body)).input as string;
     expect(providerInput).toContain('pump P-101');
     expect(providerInput).not.toContain(sentinel);
+  });
+
+  it.each([1535, 1537])(
+    'fails closed when Ollama returns a %i-dimensional embedding',
+    async dimensions => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ embeddings: [Array(dimensions).fill(0.1)] }),
+      }));
+      const { generateEmbedding } = await import('./ollamaService');
+
+      await expect(generateEmbedding('Inspect pump P-101'))
+        .rejects.toThrow(/1536-dimensional/);
+    },
+  );
+
+  it('fails closed when Ollama returns a non-finite embedding value', async () => {
+    const vector = Array(1536).fill(0.1);
+    vector[9] = Number.POSITIVE_INFINITY;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ embeddings: [vector] }),
+    }));
+    const { generateEmbedding } = await import('./ollamaService');
+
+    await expect(generateEmbedding('Inspect pump P-101'))
+      .rejects.toThrow(/finite numeric values/);
   });
 
   it('preserves input only for loopback Ollama chat', async () => {

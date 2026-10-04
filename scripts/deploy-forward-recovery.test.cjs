@@ -15,6 +15,10 @@ const {
   migrationOne,
   migrationTwo,
   appliedRows,
+  manualApprovalAppliedRows,
+  manualApprovalMigration,
+  mobileMigrationNames,
+  mobileAppliedRows,
   oldAppImage,
   oldFrontendImage,
   newAppImage,
@@ -51,6 +55,17 @@ function validManifest(fixture) {
       frontend: { imageId: newFrontendImage },
     },
   };
+}
+
+
+function completeManifest(fixture) {
+  const manifest = validManifest(fixture);
+  for (const name of [manualApprovalMigration, ...mobileMigrationNames]) manifest.migrations.push({
+    name,
+    checksum: checksum(path.join(fixture.dir, 'backend/prisma/migrations', name, 'migration.sql')),
+  });
+  manifest.environmentSha256 = checksum(path.join(fixture.dir, '.env'));
+  return manifest;
 }
 
 function manifestPath(fixture) {
@@ -246,6 +261,8 @@ test('resume-forward recovers after normal deploy replaced containers and failed
   assert.notEqual(failedDeploy.status, 0);
   const scenario = JSON.parse(fs.readFileSync(fixture.scenarioFile, 'utf8'));
   scenario.migrationRows = appliedRows;
+  scenario.manualApprovalMigrationRows = manualApprovalAppliedRows;
+  scenario.mobileMigrationRows = mobileAppliedRows;
   fs.writeFileSync(fixture.scenarioFile, JSON.stringify(scenario));
   const recovered = runResume(fixture);
   assert.equal(recovered.status, 0, recovered.stderr || recovered.stdout);
@@ -302,3 +319,65 @@ for (const [name, failureEnv, rerun] of [
     assert.equal(fs.existsSync(manifestPath(fixture)), false);
   });
 }
+
+test('mobile complete receipt resumes only after exact quartet terminal success', (t) => {
+  const fixture = createFixture(t, { migrationRows: appliedRows });
+  writeManifest(fixture, completeManifest(fixture));
+  const result = runResume(fixture);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(commands(fixture).some((entry) => entry.includes('build') || entry.includes('migrate') || entry[1] === 'start'), false);
+});
+
+for (const [name, scenario, mutate = () => {}] of [
+  ['legacy receipt missing mobile history', { mobileMigrationRows: '' }],
+  ['mobile history checksum drift', { mobileMigrationRows: mobileAppliedRows.replace('|400|', '|400|0|') }],
+  ['mobile active app sessions', { sessionCounts: ['1'] }],
+  ['mobile manual history missing', { manualApprovalMigrationRows: '' }],
+  ['mobile environment changes during history proof', { envDriftOnHistory: true }],
+  ['mobile environment drift', {}, (fixture) => fs.appendFileSync(path.join(fixture.dir, '.env'), 'MOBILE_FIXTURE_CHANGED=true\n')],
+  ['mobile local-storage receipt missing', {}, (fixture) => fs.appendFileSync(path.join(fixture.dir, '.env'), 'STORAGE_PROVIDER=local\nLOCAL_STORAGE_PRODUCTION_ENABLED=true\n')],
+  ['mobile source checksum drift', {}, (fixture) => fs.appendFileSync(path.join(fixture.dir, 'backend/prisma/migrations', mobileMigrationNames[0], 'migration.sql'), '\n-- source drift\n')],
+]) {
+  test(`resume rejects ${name} before application startup`, (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, ...scenario });
+    writeManifest(fixture, name.startsWith('legacy') ? validManifest(fixture) : completeManifest(fixture));
+    mutate(fixture);
+    const result = runResume(fixture);
+    assert.notEqual(result.status, 0);
+    assert.equal(commands(fixture).some((entry) => entry.includes('up') && entry.includes('backend')), false);
+  });
+}
+
+for (const [name, mutate] of [
+  ['mobile missing manual tuple', (manifest) => manifest.migrations.splice(2, 1)],
+  ['mobile missing quartet tuple', (manifest) => manifest.migrations.pop()],
+  ['mobile duplicate tuple', (manifest) => { manifest.migrations[4] = manifest.migrations[3]; }],
+  ['mobile checksum mismatch', (manifest) => { manifest.migrations[3].checksum = '0'.repeat(64); }],
+  ['mobile wrong quartet order', (manifest) => { [manifest.migrations[3], manifest.migrations[4]] = [manifest.migrations[4], manifest.migrations[3]]; }],
+]) {
+  test(`resume rejects ${name} in durable receipt`, (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    const manifest = completeManifest(fixture);
+    mutate(manifest);
+    writeManifest(fixture, manifest);
+    const result = runResume(fixture);
+    assert.notEqual(result.status, 0);
+    assert.equal(commands(fixture).some((entry) => entry.includes('up') && entry.includes('backend')), false);
+  });
+}
+
+test('mobile-only post-migration failure recovers forward using its durable receipt', (t) => {
+  const fixture = createFixture(t, { migrationRows: appliedRows, mobileMigrationRows: '' });
+  const failed = runDeploy(fixture, [], { HARNESS_HEALTH_FAIL: 'true' });
+  assert.notEqual(failed.status, 0);
+  assert.ok(fs.existsSync(manifestPath(fixture)));
+  const scenario = JSON.parse(fs.readFileSync(fixture.scenarioFile, 'utf8'));
+  scenario.mobileMigrationRows = mobileAppliedRows;
+  fs.writeFileSync(fixture.scenarioFile, JSON.stringify(scenario));
+  const before = commands(fixture).length;
+  const result = runResume(fixture);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const resumed = commands(fixture).slice(before);
+  assert.equal(resumed.some((entry) => entry.includes('build') || entry.includes('migrate') || entry[1] === 'start'), false);
+  assert.equal(fs.readFileSync(path.join(fixture.dir, 'state/deployed-sha'), 'utf8').trim(), expectedSha);
+});

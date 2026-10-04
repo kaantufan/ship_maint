@@ -2,9 +2,14 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
+import logger from '../config/logger';
 import { AdminRole, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
-import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
+import {
+    onRemoteInvalidation,
+    publishUserCacheInvalidation,
+    RevocationStoreUnavailableError,
+} from '../services/cacheInvalidator';
 import { requireAdminStepUp as buildRequireAdminStepUp } from './adminAuthorization';
 
 export { requireAdminPermission } from './adminAuthorization';
@@ -151,7 +156,7 @@ interface AdminJwtPayload {
     role: AdminRole;
     type: 'admin';
     sid: string;
-    authLevel: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+    authLevel: 'PASSWORD' | 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
     securityVersion: number;
 }
 
@@ -338,6 +343,17 @@ export const authenticate = async (
         req.user = user;
         next();
     } catch (error) {
+        if (error instanceof RevocationStoreUnavailableError) {
+            logger.warn('Authentication denied because access-token revocation is unavailable', {
+                requestId: req.requestId,
+                code: error.code,
+            });
+            res.status(503).json(buildErrorResponse(
+                'AUTHORIZATION_UNAVAILABLE',
+                'Authentication is temporarily unavailable',
+            ));
+            return;
+        }
         if (error instanceof jwt.TokenExpiredError) {
             res.status(401).json({ success: false, error: 'Token expired' });
             return;
@@ -385,7 +401,7 @@ export const authenticateAdmin = async (
 
         if (typeof decoded.adminId !== 'string' || typeof decoded.sid !== 'string' ||
             typeof decoded.securityVersion !== 'number' || !decoded.authLevel ||
-            !['PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
+            !['PASSWORD', 'PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
             res.status(401).json({ success: false, error: 'Invalid admin session claims' });
             return;
         }
@@ -426,9 +442,9 @@ export const authenticateAdmin = async (
         }
         req.adminSessionId = decoded.sid;
         req.adminAuthLevel = decoded.authLevel;
-        // A normal admin request must never mint fresh step-up trust. Only a
-        // passkey login or the dedicated session step-up endpoint persists
-        // stepUpAt on the server-side session record.
+        // A normal admin request must never mint fresh authentication trust.
+        // Only credential verification persists stepUpAt on the server-side
+        // session record.
         req.adminStepUpAt = activeSession.stepUpAt ?? undefined;
         next();
     } catch (error) {

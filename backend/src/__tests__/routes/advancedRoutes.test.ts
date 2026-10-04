@@ -195,6 +195,7 @@ vi.mock('../../services/storageDeletionOutboxService', () => ({
         id: 'reservation-1',
         generation: 0,
         objectKey: 'branding/logo.png',
+        byteSize: 3n,
     }]),
     retireStorageUploadReservation: vi.fn().mockResolvedValue(undefined),
     writeReservedStorageUpload: vi.fn().mockResolvedValue(undefined),
@@ -862,7 +863,7 @@ describe('Branding Routes', () => {
 
         it('reads and updates logo state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
-                findUnique: vi.fn().mockResolvedValue({ logoUrl: null }),
+                findUnique: vi.fn().mockResolvedValue({ logoUrl: null, logoFileSize: null }),
                 update: vi.fn().mockResolvedValue({
                     subdomain: 'company', logoUrl: 'branding/logo.png', faviconUrl: null,
                     loginBgImage: null, appTitle: null, updatedAt: new Date('2026-08-12T10:00:00.000Z'),
@@ -889,11 +890,11 @@ describe('Branding Routes', () => {
             expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
             expect(tenantCompany.findUnique).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                select: { logoUrl: true },
+                select: { logoUrl: true, logoFileSize: true },
             });
             expect(tenantCompany.update).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                data: { logoUrl: 'branding/logo.png' },
+                data: { logoUrl: 'branding/logo.png', logoFileSize: 3n },
                 select: {
                     subdomain: true,
                     logoUrl: true,
@@ -913,7 +914,7 @@ describe('Branding Routes', () => {
 
         it('reads and updates favicon state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
-                findUnique: vi.fn().mockResolvedValue({ faviconUrl: null }),
+                findUnique: vi.fn().mockResolvedValue({ faviconUrl: null, faviconFileSize: null }),
                 update: vi.fn().mockResolvedValue({
                     subdomain: 'company', logoUrl: null, faviconUrl: 'branding/favicon.ico',
                     loginBgImage: null, appTitle: null, updatedAt: new Date('2026-08-12T10:00:00.000Z'),
@@ -940,11 +941,11 @@ describe('Branding Routes', () => {
             expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
             expect(tenantCompany.findUnique).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                select: { faviconUrl: true },
+                select: { faviconUrl: true, faviconFileSize: true },
             });
             expect(tenantCompany.update).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                data: { faviconUrl: 'branding/logo.png' },
+                data: { faviconUrl: 'branding/logo.png', faviconFileSize: 3n },
                 select: {
                     subdomain: true,
                     logoUrl: true,

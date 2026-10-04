@@ -3,17 +3,21 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
-const { mockPrisma, mockQueueInvitationIntent } = vi.hoisted(() => ({
+const { mockPrisma, mockQueueInvitationIntent, mockVerifyTurnstile, mockCreatePendingEvaluation } = vi.hoisted(() => ({
     mockPrisma: {
         $transaction: vi.fn(),
     },
     mockQueueInvitationIntent: vi.fn(),
+    mockVerifyTurnstile: vi.fn(),
+    mockCreatePendingEvaluation: vi.fn(),
 }));
 
 vi.mock('../config/database', () => ({ prisma: mockPrisma }));
 vi.mock('../services/tenantAccessInvitationDelivery', () => ({
     queueInvitationIntent: mockQueueInvitationIntent,
 }));
+vi.mock('../services/turnstileService', () => ({ verifyTurnstile: mockVerifyTurnstile }));
+vi.mock('../services/subscriptionLifecycleService', () => ({ createPendingEvaluation: mockCreatePendingEvaluation }));
 
 import router, { isSelfRegistrationAllowed } from './registration';
 import type { RegistrationTransaction } from './registration';
@@ -42,6 +46,7 @@ function getHandler(): Function {
 describe('Registration disabled contract', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockVerifyTurnstile.mockResolvedValue({ success: true });
     });
 
     it('is mounted at both legacy and canonical prefixes', () => {
@@ -69,70 +74,77 @@ describe('Registration disabled contract', () => {
             success: false,
             error: {
                 code: 'REGISTRATION_DISABLED',
-                message: 'Registration is invite-only. Contact your administrator for access.',
+                message: 'Registration is currently unavailable.',
             },
         });
     });
 
-    it('is fail-closed unless both the server flag and exact beta allowlist match', () => {
+    it('is fail-closed unless the server selects evaluation mode', () => {
         expect(isSelfRegistrationAllowed('pilot@example.com')).toBe(false);
-        process.env.ENABLE_SELF_REGISTRATION = 'true';
+        process.env.SELF_REGISTRATION_MODE = 'enabled';
         expect(isSelfRegistrationAllowed('pilot@example.com')).toBe(false);
-        process.env.SELF_REGISTRATION_BETA_ALLOWLIST = ' other@example.com , Pilot@Example.com ';
+        process.env.SELF_REGISTRATION_MODE = 'evaluation';
         expect(isSelfRegistrationAllowed('pilot@example.com')).toBe(true);
-        expect(isSelfRegistrationAllowed('pilot+tag@example.com')).toBe(false);
+        expect(isSelfRegistrationAllowed('pilot+tag@example.com')).toBe(true);
     });
 
     afterEach(() => {
-        delete process.env.ENABLE_SELF_REGISTRATION;
-        delete process.env.SELF_REGISTRATION_BETA_ALLOWLIST;
+        delete process.env.SELF_REGISTRATION_MODE;
     });
 });
 
 describe('Registration transaction errors', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        process.env.ENABLE_SELF_REGISTRATION = 'true';
-        process.env.SELF_REGISTRATION_BETA_ALLOWLIST = 'pilot@example.com';
+        process.env.SELF_REGISTRATION_MODE = 'evaluation';
+        process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
+        mockVerifyTurnstile.mockResolvedValue({ success: true });
     });
 
-    it('publishes a transaction contract containing only registration delegates', () => {
+    const validBody = {
+        companyName: 'Pilot Company',
+        name: 'Pilot Owner',
+        subdomain: 'pilot-company',
+        email: 'pilot@example.com',
+        password: 'StrongPassword1',
+        turnstileToken: 'turnstile-token',
+        acceptedTerms: true,
+        termsVersion: '2026-08-24',
+        acceptedPrivacy: true,
+        privacyVersion: '2026-08-24',
+        marketingConsent: false,
+    };
+
+    it('publishes the exact registration and lifecycle transaction delegates', () => {
         expectTypeOf<keyof RegistrationTransaction>().toEqualTypeOf<
-            'company' | 'user' | 'notificationOutbox'
+            | 'company'
+            | 'user'
+            | 'notificationOutbox'
+            | 'subscription'
+            | 'subscriptionEvent'
+            | 'selfServiceEnrollment'
         >();
     });
 
-    it('maps a structural P2002 transaction failure to the conflict response', async () => {
+    it('maps a structural P2002 transaction failure to the generic accepted response', async () => {
         mockPrisma.$transaction.mockRejectedValueOnce({ code: 'P2002' });
         const req = createMockReq({
             method: 'POST',
-            body: {
-                companyName: 'Pilot Company',
-                name: 'Pilot Owner',
-                subdomain: 'pilot-company',
-                email: 'pilot@example.com',
-                password: 'StrongPassword1',
-            },
+            body: validBody,
         });
         const res = createMockRes();
 
         await getHandler()(req, res);
 
-        expect(res.statusCode).toBe(409);
-        expect(res.body.error.code).toBe('REGISTRATION_CONFLICT');
+        expect(res.statusCode).toBe(202);
+        expect(res.body.data.status).toBe('PENDING_EMAIL_VERIFICATION');
     });
 
     it('keeps a non-object transaction failure on the generic fail-closed path', async () => {
         mockPrisma.$transaction.mockRejectedValueOnce('primitive transaction failure');
         const req = createMockReq({
             method: 'POST',
-            body: {
-                companyName: 'Pilot Company',
-                name: 'Pilot Owner',
-                subdomain: 'pilot-company',
-                email: 'pilot@example.com',
-                password: 'StrongPassword1',
-            },
+            body: validBody,
         });
         const res = createMockRes();
 
@@ -146,7 +158,7 @@ describe('Registration transaction errors', () => {
     });
 
     afterEach(() => {
-        delete process.env.ENABLE_SELF_REGISTRATION;
-        delete process.env.SELF_REGISTRATION_BETA_ALLOWLIST;
+        delete process.env.SELF_REGISTRATION_MODE;
+        delete process.env.SELF_REGISTRATION_HMAC_SECRET;
     });
 });

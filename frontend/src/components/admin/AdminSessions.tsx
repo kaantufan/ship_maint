@@ -34,7 +34,8 @@ export default function AdminSessions({
 }: AdminSessionsProps) {
     const { t } = useTranslation();
     const [targetSession, setTargetSession] = useState<AdminSessionRecord | null>(null);
-    const canStepUp = currentAuthLevel === 'PASSWORD_WEBAUTHN';
+    const canStepUp = currentAuthLevel === 'PASSWORD_TOTP'
+        || currentAuthLevel === 'PASSWORD_WEBAUTHN';
 
     const revokeMutation = useMutation({
         mutationFn: async (sessionId: string) => adminSecurityAPI.revokeSession(sessionId),
@@ -47,6 +48,7 @@ export default function AdminSessions({
     });
 
     const authLevelLabels = useMemo<Record<AdminAuthLevel, string>>(() => ({
+        PASSWORD: t('auth.password'),
         PASSWORD_TOTP: t('admin.security.authLevels.PASSWORD_TOTP'),
         PASSWORD_WEBAUTHN: t('admin.security.authLevels.PASSWORD_WEBAUTHN'),
         RECOVERY: t('admin.security.authLevels.RECOVERY'),
@@ -80,7 +82,7 @@ export default function AdminSessions({
                                             {session.userAgent || t('admin.security.sessions.unknownDevice')}
                                         </p>
                                         {isCurrent && <span className="badge badge-info">{t('admin.security.sessions.current')}</span>}
-                                        <span className={`badge ${session.authLevel === 'PASSWORD_WEBAUTHN' ? 'badge-success' : 'badge-warning'}`}>
+                                        <span className={`badge ${session.authLevel === 'RECOVERY' ? 'badge-warning' : 'badge-success'}`}>
                                             <ShieldCheck size={12} aria-hidden="true" />
                                             {authLevelLabels[session.authLevel]}
                                         </span>

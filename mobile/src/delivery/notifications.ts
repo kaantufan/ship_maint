@@ -17,6 +17,17 @@ type DirectPushRegistrationState = {
 
 const directPushRegistrations = new WeakMap<ProductionMobileRuntime, DirectPushRegistrationState>();
 const BOUNDED_ERROR_CODE = /^[A-Z][A-Z0-9_]{2,95}$/;
+export const MAX_PUSH_ENVELOPE_BYTES = 4_096;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0)!;
+    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+    if (bytes > MAX_PUSH_ENVELOPE_BYTES) return bytes;
+  }
+  return bytes;
+}
 
 export class MobileNotificationError extends Error {
   constructor(readonly code: string, options?: ErrorOptions) {
@@ -176,7 +187,35 @@ export async function enableDirectPush(runtime: ProductionMobileRuntime, channel
 }
 
 export function parseNotificationPayload(value: unknown): MobilePushPayload {
-  const parsed = MobilePushPayloadSchema.safeParse(value);
+  let normalized = value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    if (entries.length === 1 && entries[0]?.[0] === 'neryth') {
+      const envelope = entries[0][1];
+      if (typeof envelope === 'string') {
+        if (utf8ByteLength(envelope) > MAX_PUSH_ENVELOPE_BYTES) {
+          throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+        }
+        try { normalized = JSON.parse(envelope); } catch {
+          throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+        }
+      } else {
+        normalized = envelope;
+      }
+    }
+  }
+  let encoded: string;
+  try {
+    const serialized = JSON.stringify(normalized);
+    if (typeof serialized !== 'string') throw new TypeError('invalid push envelope');
+    encoded = serialized;
+  } catch {
+    throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+  }
+  if (utf8ByteLength(encoded) > MAX_PUSH_ENVELOPE_BYTES) {
+    throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+  }
+  const parsed = MobilePushPayloadSchema.safeParse(normalized);
   if (!parsed.success) throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
   return parsed.data;
 }

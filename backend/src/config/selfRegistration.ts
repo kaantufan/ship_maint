@@ -1,0 +1,100 @@
+import crypto from 'node:crypto';
+import { canonicalizeEmail } from '../utils/emailCanonicalization';
+
+export const SELF_REGISTRATION_LEGAL_VERSIONS = Object.freeze({
+    terms: '2026-08-24',
+    privacy: '2026-08-24',
+});
+
+export type SelfRegistrationMode = 'disabled' | 'evaluation';
+
+const RESERVED_WORKSPACES = new Set([
+    'admin',
+    'api',
+    'app',
+    'assets',
+    'auth',
+    'billing',
+    'cdn',
+    'docs',
+    'ftp',
+    'help',
+    'mail',
+    'neryth',
+    'root',
+    'security',
+    'status',
+    'support',
+    'www',
+]);
+
+type Environment = Record<string, string | undefined>;
+
+export function resolveSelfRegistrationMode(
+    value: string | undefined = process.env.SELF_REGISTRATION_MODE,
+): SelfRegistrationMode {
+    return value === 'evaluation' ? 'evaluation' : 'disabled';
+}
+
+export function isSelfRegistrationEnabled(): boolean {
+    return resolveSelfRegistrationMode() === 'evaluation';
+}
+
+export function validateSelfRegistrationEnvironment(env: Environment = process.env): void {
+    const rawMode = env.SELF_REGISTRATION_MODE;
+    if (rawMode && rawMode !== 'disabled' && rawMode !== 'evaluation') {
+        throw new Error('SELF_REGISTRATION_MODE must be disabled or evaluation.');
+    }
+    if (env.NODE_ENV === 'production' && rawMode === 'evaluation') {
+        const secret = env.SELF_REGISTRATION_HMAC_SECRET || '';
+        if (secret.length < 32) {
+            throw new Error('SELF_REGISTRATION_HMAC_SECRET must be a dedicated 32+ character secret in production.');
+        }
+    }
+}
+
+export function isReservedSelfRegistrationWorkspace(value: string): boolean {
+    return RESERVED_WORKSPACES.has(value.trim().toLowerCase());
+}
+
+export function validateSelfRegistrationConsent(value: {
+    acceptedTerms?: unknown;
+    termsVersion?: unknown;
+    acceptedPrivacy?: unknown;
+    privacyVersion?: unknown;
+    marketingConsent?: unknown;
+}): { accepted: boolean; marketingConsent: boolean } {
+    const marketingConsent = value.marketingConsent === true;
+    return {
+        accepted: value.acceptedTerms === true
+            && value.acceptedPrivacy === true
+            && value.termsVersion === SELF_REGISTRATION_LEGAL_VERSIONS.terms
+            && value.privacyVersion === SELF_REGISTRATION_LEGAL_VERSIONS.privacy
+            && (value.marketingConsent === undefined || typeof value.marketingConsent === 'boolean'),
+        marketingConsent,
+    };
+}
+
+export function canonicalRegistrationEmailDigest(email: string, secret: string): string {
+    if (secret.length < 32) {
+        throw new Error('SELF_REGISTRATION_HMAC_SECRET is not configured.');
+    }
+    const canonicalEmail = canonicalizeEmail(email);
+    if (!canonicalEmail) throw new Error('Registration email is invalid.');
+    return crypto
+        .createHmac('sha256', secret)
+        .update(`neryth:self-registration-email:v1\0${canonicalEmail}`, 'utf8')
+        .digest('hex');
+}
+
+export function canonicalRegistrationWorkspaceDigest(workspace: string, secret: string): string {
+    if (secret.length < 32) {
+        throw new Error('SELF_REGISTRATION_HMAC_SECRET is not configured.');
+    }
+    const canonicalWorkspace = workspace.trim().toLowerCase();
+    if (!canonicalWorkspace) throw new Error('Registration workspace is invalid.');
+    return crypto
+        .createHmac('sha256', secret)
+        .update(`neryth:self-registration-workspace:v1\0${canonicalWorkspace}`, 'utf8')
+        .digest('hex');
+}

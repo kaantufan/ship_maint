@@ -20,6 +20,7 @@ import InlineEdit from '../components/InlineEdit';
 import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
+import { useSubscription } from '../hooks/useSubscription';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
 import { Link } from 'react-router-dom';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
@@ -48,6 +49,7 @@ export default function Personnel() {
     const user = useAuthStore((state) => state.user);
     const canManageOperationalPersonnel = canManagePersonnel(user);
     const canManageTenantAccounts = isTenantAdmin(user);
+    const subscription = useSubscription({ enabled: canManageTenantAccounts });
     const queryClient = useQueryClient();
     const [editing, setEditing] = useState<any>(null);
     const [search, setSearch] = useState('');
@@ -245,6 +247,17 @@ export default function Personnel() {
             </div>
         ) : null;
 
+    const activeUserCount = subscription.usage?.usage.activeUsers;
+    const activeUserLimit = subscription.usage?.limits.maxUsers;
+    const availableUserCount = typeof activeUserCount === 'number' && typeof activeUserLimit === 'number'
+        ? Math.max(0, activeUserLimit - activeUserCount)
+        : null;
+    const capacityPercentage = typeof activeUserCount === 'number'
+        && typeof activeUserLimit === 'number'
+        && activeUserLimit > 0
+        ? Math.min(100, Math.max(0, (activeUserCount / activeUserLimit) * 100))
+        : 0;
+
     return (
         <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -263,6 +276,83 @@ export default function Personnel() {
                     )}
                 </div>
             </div>
+
+            {canManageTenantAccounts && (
+                <section
+                    className="card overflow-hidden p-0"
+                    aria-label={i18t('personnel.capacity.title')}
+                    aria-busy={subscription.isLoading || undefined}
+                    role="region"
+                >
+                    <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                        <div className="flex min-w-0 items-start gap-3">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-n-accent/10 text-n-accent-light">
+                                <Users size={22} aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0">
+                                <h2 className="font-semibold text-n-text">{i18t('personnel.capacity.title')}</h2>
+                                {subscription.isLoading ? (
+                                    <p className="mt-1 text-sm text-n-muted" role="status">{i18t('common.loading')}</p>
+                                ) : subscription.isError || activeUserCount === undefined || activeUserLimit === undefined ? (
+                                    <div className="mt-1 flex flex-wrap items-center gap-3">
+                                        <p className="text-sm text-n-muted">{i18t('personnel.capacity.loadFailed')}</p>
+                                        <button
+                                            type="button"
+                                            className="btn-ghost min-h-11 text-sm"
+                                            onClick={() => { void subscription.refetch(); }}
+                                        >
+                                            {i18t('common.retry')}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <p className="mt-1 text-sm text-n-text-sub">
+                                            {i18t('personnel.capacity.used', {
+                                                used: activeUserCount,
+                                                limit: activeUserLimit,
+                                            })}
+                                        </p>
+                                        <p className="mt-1 text-xs text-n-muted">{i18t('personnel.capacity.description')}</p>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                        {!subscription.isLoading
+                            && !subscription.isError
+                            && availableUserCount !== null
+                            && activeUserLimit !== undefined && (
+                            <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
+                                <span className={`badge ${availableUserCount > 0 ? 'badge-success' : 'badge-warning'}`}>
+                                    {availableUserCount > 0
+                                        ? i18t('personnel.capacity.available', { count: availableUserCount })
+                                        : i18t('personnel.capacity.full')}
+                                </span>
+                                <Link to="/settings/subscription/unavailable" className="btn-secondary min-h-11 text-sm">
+                                    {i18t('personnel.capacity.managePlan')}
+                                </Link>
+                            </div>
+                        )}
+                    </div>
+                    {!subscription.isLoading
+                        && !subscription.isError
+                        && activeUserCount !== undefined
+                        && activeUserLimit !== undefined && (
+                        <div
+                            className="h-2 bg-n-panel-alt"
+                            role="progressbar"
+                            aria-label={i18t('personnel.capacity.title')}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={Math.round(capacityPercentage)}
+                        >
+                            <div
+                                className={`h-full ${availableUserCount === 0 ? 'bg-n-warn' : 'bg-n-accent'}`}
+                                style={{ width: `${capacityPercentage}%` }}
+                            />
+                        </div>
+                    )}
+                </section>
+            )}
 
             {/* Search */}
             <SearchInput value={search} onChange={setSearch} placeholder={i18t('personnel.searchPlaceholder')} />

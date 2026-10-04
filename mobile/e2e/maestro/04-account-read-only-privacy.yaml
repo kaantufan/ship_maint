@@ -1,0 +1,209 @@
+appId: com.neryth.cmms
+name: P1 account read-only privacy recovery
+---
+- stopApp
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          clearState: true
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          clearState: false
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- setClipboard: "${MAESTRO_E2E_READ_ONLY_WORKSPACE}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- setClipboard: "${MAESTRO_E2E_READ_ONLY_IDENTIFIER}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-password
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-password
+- setClipboard: "${MAESTRO_E2E_PASSWORD}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-submit
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- assertNotVisible:
+    id: account-access-panel
+- extendedWaitUntil:
+    visible:
+      id: tab-label-more
+    timeout: 60000
+- tapOn:
+    id: tab-label-more
+- extendedWaitUntil:
+    visible:
+      id: read-only-access-banner
+    timeout: 60000
+- assertVisible:
+    id: read-only-access-banner
+- scrollUntilVisible:
+    element:
+      id: sign-out
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- tapOn:
+    id: sign-out
+    enabled: true
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- setClipboard: "${MAESTRO_E2E_PRIVACY_WORKSPACE}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- setClipboard: "${MAESTRO_E2E_PRIVACY_IDENTIFIER}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-password
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-password
+- setClipboard: "${MAESTRO_E2E_PASSWORD}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-submit
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: privacy-deletion-status-PSEUDONYMIZATION_PENDING
+    timeout: 60000
+- assertVisible:
+    id: privacy-deletion-request-${MAESTRO_E2E_PRIVACY_DELETION_REQUEST_ID}
+- assertVisible:
+    id: privacy-last-verified
+- assertNotVisible:
+    id: privacy-status-error
+- tapOn:
+    id: privacy-exit-action
+- extendedWaitUntil:
+    visible:
+      id: sign-in-workspace
+      enabled: true
+    timeout: 30000

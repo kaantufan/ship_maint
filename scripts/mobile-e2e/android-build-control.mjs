@@ -26,7 +26,7 @@ const CREATE_FLAGS = fs.constants.O_RDWR
   | fs.constants.O_EXCL
   | (fs.constants.O_NOFOLLOW ?? 0);
 
-// Generated twice from the locked Expo 57 CNG inputs. Template drift is a hard
+// Generated twice from the locked Expo 57.0.19 CNG inputs. Template drift is a hard
 // stop: this control deliberately does not interpret or rewrite arbitrary Groovy.
 const EXPO_57_TEMPLATE = Object.freeze({
   unmodifiedBytes: 8192,

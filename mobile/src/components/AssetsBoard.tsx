@@ -1,21 +1,26 @@
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useMutation } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
+import { resolveCaptureFrame } from '@/design/responsive';
 import { useAssets, useAssetDetail } from '@/field/queries';
 import { criticalityTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
 import { canReadAssets } from '@/runtime/fieldOperations';
 import { FieldRecordCard } from './FieldRecordCard';
+import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
+import { MotionPressable } from './motion';
 
 export function AssetsBoard() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const qrFrame = resolveCaptureFrame({ width, height, fontScale }, 'qr');
   const { runtime, snapshot } = useMobileRuntime();
   const params = useLocalSearchParams<{ recordId?: string }>();
   const router = useRouter();
@@ -37,23 +42,30 @@ export function AssetsBoard() {
   });
   const authorized = canReadAssets(runtime.field.context());
   if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
-  if (!snapshot.online) return <FieldStatePanel state="offlineNoCache" testID="assets-offline" />;
   if (params.recordId) {
-    if (detail.query.isPending) return <FieldStatePanel state="loading" testID="asset-loading" />;
-    if (detail.query.isError || !detail.query.data) return <FieldStatePanel onRetry={() => void detail.query.refetch()} state="stale" testID="asset-error" />;
-    const asset = detail.query.data;
+    const asset = detail.query.data?.data;
     return (
       <View style={styles.stack}>
         <Action label={t('actions.back')} onPress={() => router.replace('/(tabs)/assets')} testID="asset-back" />
-        <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
-          <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
-          {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
-        </FieldRecordCard>
+        <FieldProjectionState
+          empty={false}
+          error={detail.query.error}
+          onRetry={() => void detail.query.refetch()}
+          pending={detail.query.isPending}
+          online={snapshot.online}
+          state={detail.query.data?.state}
+          testID="asset"
+        >
+          {asset ? <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
+            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
+            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
+            {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
+          </FieldRecordCard> : null}
+        </FieldProjectionState>
       </View>
     );
   }
-  if (scannerOpen) {
+  if (scannerOpen && snapshot.online) {
     if (!permission?.granted) {
       return (
         <View style={styles.stack}>
@@ -74,7 +86,7 @@ export function AssetsBoard() {
           accessibilityLabel={t('field.assets.qrCameraLabel')}
           barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
           onBarcodeScanned={onBarcodeScanned}
-          style={styles.camera}
+          style={[styles.camera, qrFrame]}
         />
         <Text accessibilityLiveRegion="polite" style={[styles.body, { color: qr.isError ? palette.critical : palette.mutedText }]}>
           {qr.isPending ? t('field.assets.authorizingQr') : qr.isError ? t('field.assets.qrRejected') : t('field.assets.qrInstructions')}
@@ -83,7 +95,7 @@ export function AssetsBoard() {
       </View>
     );
   }
-  const records = assets.query.data?.assets ?? [];
+  const records = assets.query.data?.data?.assets ?? [];
   return (
     <View style={styles.stack}>
       <View style={styles.searchRow}>
@@ -98,27 +110,34 @@ export function AssetsBoard() {
         />
         <Action label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
       </View>
-      <Action label={t('actions.openQr')} onPress={async () => {
+      {snapshot.online ? <Action label={t('actions.openQr')} onPress={async () => {
         if (!permission?.granted) await requestPermission();
         setScannerOpen(true);
-      }} testID="contextual-qr-action" />
-      {assets.query.isPending ? <FieldStatePanel state="loading" testID="assets-loading" /> : null}
-      {assets.query.isError ? <FieldStatePanel onRetry={() => void assets.query.refetch()} state="stale" testID="assets-error" /> : null}
-      {!assets.query.isPending && !assets.query.isError && records.length === 0 ? <FieldStatePanel state="empty" testID="assets-empty" /> : null}
-      {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+      }} testID="contextual-qr-action" /> : null}
+      <FieldProjectionState
+        empty={records.length === 0}
+        error={assets.query.error}
+        onRetry={() => void assets.query.refetch()}
+        pending={assets.query.isPending}
+        online={snapshot.online}
+        state={assets.query.data?.state}
+        testID="assets"
+      >
+        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+      </FieldProjectionState>
     </View>
   );
 }
 
 function Action({ label, onPress, testID }: { label: string; onPress(): void | Promise<void>; testID: string }) {
   const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="button" onPress={() => void onPress()} style={[styles.button, { backgroundColor: palette.action, minHeight: tokens.size.minimumTouchTarget }]} testID={testID}><Text style={{ color: palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
+  return <MotionPressable accessibilityRole="button" onPress={() => void onPress()} style={[styles.button, { backgroundColor: palette.action, minHeight: Math.max(56, tokens.size.minimumOperationalRow) }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontWeight: '800' }}>{label}</Text></MotionPressable>;
 }
 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  camera: { aspectRatio: 1, borderRadius: 16, overflow: 'hidden', width: '100%' },
+  button: { alignItems: 'center', borderRadius: 24, justifyContent: 'center', paddingHorizontal: 16 },
+  camera: { alignSelf: 'center', borderRadius: 16, overflow: 'hidden' },
   input: { borderRadius: 10, borderWidth: 1, flex: 1, fontSize: 16, minWidth: 180, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
   searchRow: { alignItems: 'stretch', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stack: { gap: 12 },

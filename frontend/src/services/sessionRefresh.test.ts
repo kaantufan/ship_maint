@@ -84,6 +84,7 @@ describe('session refresh coordination', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
+        document.cookie = 'csrf-token=unit-csrf-token; Path=/';
         removeOriginLockManager();
     });
 
@@ -91,7 +92,70 @@ describe('session refresh coordination', () => {
         vi.useRealTimers();
         removeOriginLockManager();
         localStorage.clear();
+        document.cookie = 'csrf-token=; Max-Age=0; Path=/';
         vi.resetModules();
+    });
+
+    it('bootstraps the CSRF cookie before rotating a cookie-only session', async () => {
+        installOriginLockManager();
+        document.cookie = 'csrf-token=; Max-Age=0; Path=/';
+        refreshClient.get.mockImplementation(async (url: string) => {
+            if (url === '/csrf-token') {
+                document.cookie = 'csrf-token=issued-csrf-token; Path=/';
+                return { data: { success: true } };
+            }
+            return {
+                data: { data: { ...userFixture, company: { name: 'Current Company' } } },
+            };
+        });
+        refreshClient.post.mockResolvedValue({
+            data: { data: { accessToken: 'new-access' } },
+        });
+        const tab = await loadTabContext();
+        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+
+        await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBe('new-access');
+
+        expect(refreshClient.get.mock.calls[0]).toEqual(['/csrf-token']);
+        expect(refreshClient.post).toHaveBeenCalledWith('/auth/refresh', {}, {
+            headers: { 'X-CSRF-Token': 'issued-csrf-token' },
+        });
+    });
+
+    it('rebuilds an absent client identity only from refresh and profile authority', async () => {
+        installOriginLockManager();
+        refreshClient.post.mockResolvedValue({
+            data: { data: { accessToken: 'cookie-bootstrap-access' } },
+        });
+        refreshClient.get.mockResolvedValue({
+            data: {
+                data: {
+                    ...userFixture,
+                    company: { name: 'Recovered Company' },
+                },
+            },
+        });
+        const tab = await loadTabContext();
+
+        expect(tab.authStore.useAuthStore.getState()).toMatchObject({
+            isAuthenticated: false,
+            token: null,
+            user: null,
+        });
+
+        await expect(tab.sessionRefresh.bootstrapSessionFromCookies())
+            .resolves.toBe('cookie-bootstrap-access');
+
+        expect(tab.authStore.useAuthStore.getState()).toMatchObject({
+            isAuthenticated: true,
+            token: 'cookie-bootstrap-access',
+            refreshToken: null,
+            user: {
+                id: 'user-1',
+                companyId: 'company-1',
+                companyName: 'Recovered Company',
+            },
+        });
     });
 
     it('serializes two isolated tab contexts through the origin lock and refreshes from the current cookie', async () => {
@@ -117,7 +181,6 @@ describe('session refresh coordination', () => {
                     data: {
                         data: {
                             accessToken: `access-${sequence}`,
-                            refreshToken: `refresh-${sequence}`,
                         },
                     },
                 };
@@ -158,18 +221,18 @@ describe('session refresh coordination', () => {
         ]);
         expect(tabA.authStore.useAuthStore.getState()).toMatchObject({
             token: 'access-1',
-            refreshToken: 'refresh-1',
+            refreshToken: null,
         });
         expect(tabB.authStore.useAuthStore.getState()).toMatchObject({
             token: 'access-2',
-            refreshToken: 'refresh-2',
+            refreshToken: null,
         });
     });
 
-    it('hydrates the tab-local tokens and current user after a cookie-first refresh', async () => {
+    it('hydrates the access token and current user from a cookie-only refresh response', async () => {
         installOriginLockManager();
         refreshClient.post.mockResolvedValue({
-            data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
+            data: { data: { accessToken: 'new-access' } },
         });
         refreshClient.get.mockResolvedValue({
             data: {
@@ -207,7 +270,7 @@ describe('session refresh coordination', () => {
         });
         const state = tab.authStore.useAuthStore.getState();
         expect(state.token).toBe('new-access');
-        expect(state.refreshToken).toBe('new-refresh');
+        expect(state.refreshToken).toBeNull();
         expect(state.user).toMatchObject({
             id: 'user-1',
             role: 'MANAGER',
@@ -238,7 +301,7 @@ describe('session refresh coordination', () => {
                 };
             }
             return {
-                data: { data: { accessToken: 'winner-access', refreshToken: 'winner-refresh' } },
+                data: { data: { accessToken: 'winner-access' } },
             };
         });
         refreshClient.get.mockResolvedValue({
@@ -254,7 +317,7 @@ describe('session refresh coordination', () => {
         expect(refreshClient.post).toHaveBeenCalledTimes(6);
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
             token: 'winner-access',
-            refreshToken: 'winner-refresh',
+            refreshToken: null,
         });
     });
 
@@ -282,7 +345,7 @@ describe('session refresh coordination', () => {
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
             isAuthenticated: true,
             token: 'existing-access',
-            refreshToken: 'existing-refresh',
+            refreshToken: null,
             user: { id: 'user-1' },
         });
         expect(refreshClient.get).not.toHaveBeenCalled();
@@ -299,7 +362,7 @@ describe('session refresh coordination', () => {
             };
         }>();
         refreshClient.post.mockResolvedValue({
-            data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
+            data: { data: { accessToken: 'new-access' } },
         });
         refreshClient.get.mockImplementation(() => meMayFinish.promise);
         const tab = await loadTabContext();
@@ -310,7 +373,7 @@ describe('session refresh coordination', () => {
 
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
             token: 'old-access',
-            refreshToken: 'old-refresh',
+            refreshToken: null,
             user: { role: 'ADMIN' },
         });
 
@@ -326,7 +389,7 @@ describe('session refresh coordination', () => {
         await expect(refresh).resolves.toBe('new-access');
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
             token: 'new-access',
-            refreshToken: 'new-refresh',
+            refreshToken: null,
             user: { role: 'MANAGER', companyName: 'Current Company' },
         });
     });
@@ -337,7 +400,7 @@ describe('session refresh coordination', () => {
             data: { data: typeof userFixture & { company: { name: string } } };
         }>();
         refreshClient.post.mockResolvedValue({
-            data: { data: { accessToken: 'stale-access', refreshToken: 'stale-refresh' } },
+            data: { data: { accessToken: 'stale-access' } },
         });
         refreshClient.get.mockImplementation(() => meMayFinish.promise);
         const tab = await loadTabContext();
@@ -372,7 +435,7 @@ describe('session refresh coordination', () => {
         expect(error).toBeInstanceOf(tab.sessionRefresh.SessionSupersededError);
         expect(tab.authStore.useAuthStore.getState()).toMatchObject({
             token: 'replacement-access',
-            refreshToken: 'replacement-refresh',
+            refreshToken: null,
             user: { id: 'user-2', companyId: 'company-2' },
             isAuthenticated: true,
         });
@@ -383,7 +446,7 @@ describe('session refresh coordination', () => {
         refreshClient.post
             .mockRejectedValueOnce(new Error('refresh rejected'))
             .mockResolvedValueOnce({
-                data: { data: { accessToken: 'recovered-access', refreshToken: 'recovered-refresh' } },
+                data: { data: { accessToken: 'recovered-access' } },
             });
         refreshClient.get.mockResolvedValue({
             data: { data: { ...userFixture, company: { name: 'Recovered Company' } } },
@@ -410,7 +473,7 @@ describe('session refresh coordination', () => {
         refreshClient.post.mockImplementation(async () => {
             await requestMayFinish.promise;
             return {
-                data: { data: { accessToken: 'fallback-access', refreshToken: 'fallback-refresh' } },
+                data: { data: { accessToken: 'fallback-access' } },
             };
         });
         refreshClient.get.mockResolvedValue({
@@ -453,7 +516,6 @@ describe('session refresh coordination', () => {
                     data: {
                         data: {
                             accessToken: `lease-access-${sequence}`,
-                            refreshToken: `lease-refresh-${sequence}`,
                         },
                     },
                 };

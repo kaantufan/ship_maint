@@ -4,22 +4,44 @@ import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma
 import { parseQuantityDecimalString, toPrismaDecimal } from '../lib/decimalString';
 import {
     buildUserAuthorizationVersion,
-    COMPANY_AUTHENTICATION_STATE_SELECT,
-    isCompanyAuthenticationEligible,
-    isUserAuthenticationEligible,
-    USER_AUTHORIZATION_STATE_SELECT,
+    resolveUserAuthorizationVersion,
 } from '../utils/userAuthorizationVersion';
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import {
+    lockMobileAccountAuthority,
+    type MobileAccountAuthority,
+    type MobileAccountAuthorityPrincipal,
+    type MobileAccountAuthorityTransactionDb,
+} from './mobileAccountAuthorityService';
+import {
     fullJitterRetryDelayMs,
+    MOBILE_SCHEMA_VERSION,
     mobileExpectedEntityType,
+    mobileProtocolPolicy,
     parseRetryAfterSeconds,
 } from './mobileSyncProtocol';
 
 type OperationState = 'CONFLICT' | 'REJECTED' | 'QUARANTINED';
 type MobileActor = { id: string; companyId: string; name: string; role: UserRole };
+type AccountRestriction = {
+    code: 'MOBILE_ACCOUNT_READ_ONLY' | 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' | 'MOBILE_AUTHORIZATION_STALE';
+    message: string;
+};
+type ProcessorBatch = {
+    id: string;
+    companyId: string;
+    userId: string;
+    deviceId: string;
+    deviceSessionId: string;
+    facilityId: string;
+    protocolVersion: number;
+    schemaVersion: number;
+    authzFingerprint: string;
+    leaseId: string;
+    status: string;
+};
 const DATABASE_CDC_OPERATION_TYPES = new Set([
     'WORK_ORDER_START',
     'WORK_ORDER_PAUSE',
@@ -62,6 +84,122 @@ function featureRecord(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' && !Array.isArray(value)
         ? value as Record<string, unknown>
         : {};
+}
+
+function accountRestriction(authority: MobileAccountAuthority): AccountRestriction | null {
+    const principal = authority.principal;
+    if (authority.graphStatus !== 'SCOPED'
+        || !principal
+        || typeof principal.id !== 'string'
+        || typeof principal.companyId !== 'string'
+        || principal.company?.id !== principal.companyId
+        || typeof principal.name !== 'string'
+        || principal.name.length === 0
+        || !(Object.values(UserRole) as string[]).includes(principal.role)) {
+        return {
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+            message: 'Mobile account access is restricted',
+        };
+    }
+    try {
+        buildUserAuthorizationVersion(principal);
+    } catch {
+        return {
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+            message: 'Mobile account access is restricted',
+        };
+    }
+    if (authority.accountAccess.mode === 'READ_ONLY') {
+        return { code: 'MOBILE_ACCOUNT_READ_ONLY', message: 'Mobile account is read only' };
+    }
+    if (authority.accountAccess.mode !== 'FULL') {
+        return {
+            code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED',
+            message: 'Mobile account access is restricted',
+        };
+    }
+    const features = featureRecord(principal.company.features);
+    if (features.mobileAccessDisabled === true
+        || features.mobileOfflineWritesDisabled === true
+        || features.mobileFieldOperationsDisabled === true) {
+        return {
+            code: 'MOBILE_AUTHORIZATION_STALE',
+            message: 'Mobile field operations are disabled',
+        };
+    }
+    return null;
+}
+
+function currentProcessorAuthorizationFingerprint(
+    presented: unknown,
+    principal: MobileAccountAuthorityPrincipal,
+): string | null {
+    return resolveUserAuthorizationVersion(presented, principal, {
+        // Pre-versioned server records can drain only while the durable epoch
+        // proves that it has never moved from its initial value.
+        allowInitialSecurityVersionLegacy: true,
+    });
+}
+
+function batchScopeIsCurrent(
+    operation: MobileSyncOperation & { batch: ProcessorBatch },
+    principal: MobileAccountAuthorityPrincipal,
+    authzFingerprint: string,
+): boolean {
+    const batch = operation.batch;
+    return batch.id === operation.batchId
+        && batch.companyId === operation.companyId
+        && batch.userId === operation.userId
+        && batch.deviceId === operation.deviceId
+        && batch.facilityId === operation.facilityId
+        && principal.id === operation.userId
+        && principal.companyId === operation.companyId
+        && batch.authzFingerprint === authzFingerprint
+        && ['ACCEPTED', 'PROCESSING'].includes(batch.status)
+        && typeof batch.deviceSessionId === 'string'
+        && batch.deviceSessionId.length > 0
+        && typeof batch.leaseId === 'string'
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batch.leaseId)
+        && batch.schemaVersion === MOBILE_SCHEMA_VERSION
+        && mobileProtocolPolicy(batch.protocolVersion) !== 'UNSUPPORTED';
+}
+
+async function quarantineAccountRestrictedBatch(
+    tx: TenantPrismaClient,
+    batch: { id: string; companyId: string; userId: string; deviceId: string; facilityId: string },
+    restriction: AccountRestriction,
+    databaseNow: Date,
+) {
+    await tx.mobileSyncOperation.updateMany({
+        where: {
+            batchId: batch.id,
+            companyId: batch.companyId,
+            userId: batch.userId,
+            deviceId: batch.deviceId,
+            facilityId: batch.facilityId,
+            status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] },
+        },
+        data: {
+            status: 'QUARANTINED',
+            processedAt: databaseNow,
+            lockedAt: null,
+            lockToken: null,
+            retryAfterSeconds: null,
+            errorCode: restriction.code,
+            errorMessage: restriction.message,
+        },
+    });
+    await tx.mobileSyncBatch.updateMany({
+        where: {
+            id: batch.id,
+            companyId: batch.companyId,
+            userId: batch.userId,
+            deviceId: batch.deviceId,
+            facilityId: batch.facilityId,
+            status: { in: ['ACCEPTED', 'PROCESSING'] },
+        },
+        data: { status: 'COMPLETED', completedAt: databaseNow },
+    });
 }
 
 function durableDependencyIds(value: Prisma.JsonValue): string[] {
@@ -317,9 +455,17 @@ async function applyTimeEntry(tx: TenantPrismaClient, operation: MobileSyncOpera
 }
 
 async function applyEvidence(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
-    const payload = exactPayload(operation.payload, ['attachmentId', 'caption']);
+    const payload = exactPayload(operation.payload, ['attachmentId', 'caption', 'evidenceKind']);
     const workOrder = await loadWorkOrder(tx, operation, actor);
     const attachmentId = boundedString(payload.attachmentId, 'attachmentId', 512)!;
+    const protocolVersion = (operation as MobileSyncOperation & { batch?: { protocolVersion?: number } }).batch?.protocolVersion;
+    const suppliedKind = payload.evidenceKind === undefined
+        ? null
+        : boundedString(payload.evidenceKind, 'evidenceKind', 32)!;
+    if (protocolVersion !== undefined && protocolVersion >= 2
+        && !['PHOTO', 'FILE', 'SIGNATURE'].includes(suppliedKind ?? '')) {
+        fail('REJECTED', 'MOBILE_OPERATION_PAYLOAD_INVALID', 'Protocol v2 evidence requires a typed evidence kind');
+    }
     const attachment = await tx.mobileAttachmentUpload.findFirst({
         where: {
             id: attachmentId,
@@ -327,15 +473,42 @@ async function applyEvidence(tx: TenantPrismaClient, operation: MobileSyncOperat
             userId: actor.id,
             entityType: 'WorkOrder',
             entityId: workOrder.id,
+            storageDeletedAt: null,
         },
-        select: { id: true, state: true, declaredMimeType: true, declaredSha256: true, fileName: true },
+        select: {
+            id: true,
+            state: true,
+            evidenceKind: true,
+            declaredMimeType: true,
+            detectedMimeType: true,
+            declaredSha256: true,
+            observedSha256: true,
+            scannerStatus: true,
+            fileName: true,
+        },
     });
     if (!attachment) fail('REJECTED', 'MOBILE_ATTACHMENT_NOT_FOUND', 'Attachment was not found in the authorized facility');
     if (attachment.state !== 'AVAILABLE') {
         fail('QUARANTINED', 'MOBILE_ATTACHMENT_NOT_CLEARED', 'Attachment is not available until verification and malware scanning complete');
     }
+    if (attachment.scannerStatus !== 'CLEAN'
+        || attachment.detectedMimeType !== attachment.declaredMimeType
+        || attachment.observedSha256 !== attachment.declaredSha256) {
+        fail('QUARANTINED', 'MOBILE_ATTACHMENT_NOT_CLEARED', 'Attachment verification evidence is incomplete');
+    }
+    if (suppliedKind !== null && suppliedKind !== attachment.evidenceKind) {
+        fail('REJECTED', 'MOBILE_ATTACHMENT_KIND_MISMATCH', 'Evidence kind does not match the verified attachment');
+    }
+    const currentMimeByKind: Record<string, string> = {
+        PHOTO: 'image/jpeg', FILE: 'application/pdf', SIGNATURE: 'image/png',
+    };
+    if (protocolVersion !== undefined && protocolVersion >= 2
+        && currentMimeByKind[attachment.evidenceKind] !== attachment.declaredMimeType) {
+        fail('REJECTED', 'MOBILE_ATTACHMENT_KIND_MISMATCH', 'Evidence media does not match the current typed evidence contract');
+    }
     const descriptor = {
         attachmentId: attachment.id,
+        ...(suppliedKind !== null ? { evidenceKind: attachment.evidenceKind } : {}),
         mimeType: attachment.declaredMimeType,
         sha256: attachment.declaredSha256,
         fileName: attachment.fileName,
@@ -618,6 +791,101 @@ export async function writeOperationChangeEvents(
     return ids[0];
 }
 
+function staleAuthorization(message = 'Authorization changed after batch acceptance'): never {
+    throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', message);
+}
+
+async function lockCurrentProcessorAuthorization(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation & { batch: ProcessorBatch },
+    principal: MobileAccountAuthorityPrincipal,
+    authzFingerprint: string,
+    databaseNow: Date,
+) {
+    if (!batchScopeIsCurrent(operation, principal, authzFingerprint)) {
+        return staleAuthorization('Batch authorization or lease binding changed after acceptance');
+    }
+
+    const device = await tx.mobileDevice.findFirst({
+        where: {
+            id: operation.deviceId,
+            companyId: operation.companyId,
+            userId: operation.userId,
+            sessionId: operation.batch.deviceSessionId,
+            isActive: true,
+            revokedAt: null,
+            refreshExpiresAt: { gt: databaseNow },
+            authzFingerprint,
+        },
+        select: { id: true },
+    });
+    if (!device) return staleAuthorization('Device authorization changed after batch acceptance');
+    const lockedDevices = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id"
+        FROM "mobile_devices"
+        WHERE "id" = ${operation.deviceId}
+          AND "companyId" = ${operation.companyId}
+          AND "userId" = ${operation.userId}
+          AND "sessionId" = ${operation.batch.deviceSessionId}
+          AND "isActive" = TRUE
+          AND "revokedAt" IS NULL
+          AND "refreshExpiresAt" > ${databaseNow}
+          AND "authzFingerprint" = ${authzFingerprint}
+        FOR SHARE
+    `);
+    if (!Array.isArray(lockedDevices) || lockedDevices.length !== 1 || lockedDevices[0]?.id !== device.id) {
+        return staleAuthorization('Device authorization changed after batch acceptance');
+    }
+
+    const lockedFacilities = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT "id"
+        FROM "facilities"
+        WHERE "id" = ${operation.facilityId}
+          AND "companyId" = ${operation.companyId}
+          AND "isActive" = TRUE
+          AND "deletedAt" IS NULL
+        FOR SHARE
+    `);
+    if (!Array.isArray(lockedFacilities)
+        || lockedFacilities.length !== 1
+        || lockedFacilities[0]?.id !== operation.facilityId) {
+        return staleAuthorization('Facility authorization changed after batch acceptance');
+    }
+    const facility = await tx.facility.findFirst({
+        where: { id: operation.facilityId, companyId: operation.companyId, isActive: true, deletedAt: null },
+        select: { id: true, sector: true, slaEnabled: true },
+    });
+    if (!facility) return staleAuthorization('Facility authorization changed after batch acceptance');
+
+    if (principal.role !== UserRole.ADMIN && principal.role !== UserRole.SUPER_ADMIN) {
+        const assignments = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "facility_assignments"
+            WHERE "companyId" = ${operation.companyId}
+              AND "userId" = ${operation.userId}
+              AND "facilityId" = ${operation.facilityId}
+            FOR SHARE
+        `);
+        if (!Array.isArray(assignments) || assignments.length !== 1 || typeof assignments[0]?.id !== 'string') {
+            return staleAuthorization('Role or facility authorization changed after acceptance');
+        }
+    }
+
+    const features = featureRecord(principal.company.features);
+    if (features.mobileAccessDisabled === true
+        || features.mobileOfflineWritesDisabled === true
+        || features.mobileFieldOperationsDisabled === true) {
+        return staleAuthorization('Offline writes were disabled after batch acceptance');
+    }
+    const allowed = new Set(mobileAllowedOperationTypes(
+        principal.role,
+        getFacilityCapabilities({ role: principal.role, rank: principal.rank }, facility),
+    ));
+    if (!allowed.has(operation.operationType)) {
+        return staleAuthorization('Role or facility authorization changed after acceptance');
+    }
+}
+
 export function createMobileSyncProcessor(dependencies: {
     tenantDb: (companyId: string) => TenantPrismaClient;
     now?: () => Date;
@@ -653,6 +921,60 @@ export function createMobileSyncProcessor(dependencies: {
                     include: { batch: true },
                 });
                 if (!operation) throw new Error('Claimed mobile operation disappeared before processing');
+                const durableOperation = operation as typeof operation & { batch: ProcessorBatch };
+                const authority = await lockMobileAccountAuthority(
+                    tenantTransaction as unknown as MobileAccountAuthorityTransactionDb,
+                    { companyId: durableOperation.batch.companyId, principalId: durableOperation.batch.userId },
+                );
+                const restriction = accountRestriction(authority);
+                if (restriction) {
+                    await quarantineAccountRestrictedBatch(
+                        tenantTransaction,
+                        durableOperation.batch,
+                        restriction,
+                        authority.databaseNow,
+                    );
+                    return { state: 'QUARANTINED' as const, operationId };
+                }
+                const principal = authority.principal!;
+                const authzFingerprint = currentProcessorAuthorizationFingerprint(
+                    durableOperation.batch.authzFingerprint,
+                    principal,
+                );
+                if (!authzFingerprint) {
+                    await quarantineAccountRestrictedBatch(
+                        tenantTransaction,
+                        durableOperation.batch,
+                        {
+                            code: 'MOBILE_AUTHORIZATION_STALE',
+                            message: 'Authorization changed after batch acceptance',
+                        },
+                        authority.databaseNow,
+                    );
+                    return { state: 'QUARANTINED' as const, operationId };
+                }
+                try {
+                    await lockCurrentProcessorAuthorization(
+                        tenantTransaction,
+                        durableOperation,
+                        principal,
+                        authzFingerprint,
+                        authority.databaseNow,
+                    );
+                } catch (error) {
+                    if (!(error instanceof MobileOperationOutcomeError)
+                        || error.state !== 'QUARANTINED'
+                        || error.code !== 'MOBILE_AUTHORIZATION_STALE') {
+                        throw error;
+                    }
+                    await quarantineAccountRestrictedBatch(
+                        tenantTransaction,
+                        durableOperation.batch,
+                        { code: error.code, message: error.message },
+                        authority.databaseNow,
+                    );
+                    return { state: 'QUARANTINED' as const, operationId };
+                }
                 if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
                     throw new MobileOperationOutcomeError(
                         'REJECTED',
@@ -676,51 +998,12 @@ export function createMobileSyncProcessor(dependencies: {
                         throw new MobileOperationOutcomeError('REJECTED', 'MOBILE_DEPENDENCY_FAILED', 'An operation dependency did not apply');
                     }
                 }
-                const user = await tx.user.findFirst({
-                    where: { id: operation.userId, companyId },
-                    select: { ...USER_AUTHORIZATION_STATE_SELECT, name: true },
-                });
-                const company = await tx.company.findFirst({
-                    where: { id: companyId },
-                    select: { ...COMPANY_AUTHENTICATION_STATE_SELECT, features: true },
-                });
-                const facility = await tx.facility.findFirst({
-                    where: { id: operation.facilityId, companyId, isActive: true, deletedAt: null },
-                    select: { id: true, sector: true, slaEnabled: true },
-                });
-                const device = await tx.mobileDevice.findFirst({
-                    where: {
-                        id: operation.deviceId,
-                        companyId,
-                        userId: operation.userId,
-                        sessionId: operation.batch.deviceSessionId,
-                        isActive: true,
-                        revokedAt: null,
-                        refreshExpiresAt: { gt: now() },
-                    },
-                    select: { id: true, sessionId: true, authzFingerprint: true },
-                });
-                if (!company || !user || !facility || !device
-                    || !user.isActive
-                    || user.deletedAt !== null
-                    || (user.mobileDeletionRequestedAt ?? null) !== null
-                    || !isUserAuthenticationEligible(user)
-                    || !isCompanyAuthenticationEligible(company, now())
-                    || buildUserAuthorizationVersion(user) !== operation.batch.authzFingerprint
-                    || device.authzFingerprint !== operation.batch.authzFingerprint) {
-                    throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Authorization changed after batch acceptance');
-                }
-                const features = featureRecord(company.features);
-                if (features.mobileAccessDisabled === true || features.mobileOfflineWritesDisabled === true) {
-                    throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Offline writes were disabled after batch acceptance');
-                }
-                const assigned = user.role === UserRole.ADMIN || user.role === UserRole.SUPER_ADMIN
-                    || Boolean(await tx.facilityAssignment.findFirst({ where: { userId: user.id, facilityId: operation.facilityId }, select: { id: true } }));
-                const allowed = new Set(mobileAllowedOperationTypes(user.role, getFacilityCapabilities(user, facility)));
-                if (!assigned || !allowed.has(operation.operationType)) {
-                    throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Role or facility authorization changed after acceptance');
-                }
-                const actor = { id: user.id, companyId, name: user.name ?? 'Mobile principal', role: user.role };
+                const actor = {
+                    id: principal.id,
+                    companyId,
+                    name: principal.name,
+                    role: principal.role,
+                };
                 const parentWorkOrders = await lockAuthoritativeParentWorkOrders(tenantTransaction, operation, actor);
                 const usesDatabaseChangeFeed = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType);
                 if (usesDatabaseChangeFeed) {
@@ -734,7 +1017,7 @@ export function createMobileSyncProcessor(dependencies: {
                     : await writeOperationChangeEvents(tenantTransaction, operation, result, parentWorkOrders);
                 await tx.activityLog.create({
                     data: {
-                        userId: user.id,
+                        userId: principal.id,
                         userNameSnapshot: actor.name,
                         action: LogAction.UPDATE,
                         entityType: operation.entityType,
@@ -750,7 +1033,7 @@ export function createMobileSyncProcessor(dependencies: {
                 });
                 const finalized = await tx.mobileSyncOperation.updateMany({
                     where: { id: operation.id, status: 'PROCESSING', lockToken: claimToken },
-                    data: { status: 'APPLIED', serverVersion: result.serverVersion, processedAt: now(), lockedAt: null, lockToken: null, errorCode: null, errorMessage: null },
+                    data: { status: 'APPLIED', serverVersion: result.serverVersion, processedAt: authority.databaseNow, lockedAt: null, lockToken: null, errorCode: null, errorMessage: null },
                 });
                 if (finalized.count !== 1) throw new Error('Mobile operation processing lease was lost');
                 return { state: 'APPLIED', opId: operation.opId };
@@ -817,11 +1100,46 @@ export function createMobileSyncProcessor(dependencies: {
 
     async function processBatch(companyId: string, batchId: string) {
         const db = dependencies.tenantDb(companyId);
-        const batch = await db.mobileSyncBatch.findFirst({
-            where: { id: batchId },
-            select: { id: true, status: true },
+        const accountGate = await db.$transaction(async (transaction) => {
+            const tx = transaction as unknown as TenantPrismaClient;
+            const batch = await tx.mobileSyncBatch.findFirst({
+                where: { id: batchId, companyId },
+                select: {
+                    id: true,
+                    companyId: true,
+                    userId: true,
+                    deviceId: true,
+                    facilityId: true,
+                    authzFingerprint: true,
+                    status: true,
+                },
+            });
+            if (!batch) return { batch: null, restricted: false };
+            const authority = await lockMobileAccountAuthority(
+                tx as unknown as MobileAccountAuthorityTransactionDb,
+                { companyId: batch.companyId, principalId: batch.userId },
+            );
+            const restriction = accountRestriction(authority);
+            if (restriction) {
+                await quarantineAccountRestrictedBatch(tx, batch, restriction, authority.databaseNow);
+                return { batch, restricted: true };
+            }
+            const authzFingerprint = currentProcessorAuthorizationFingerprint(
+                batch.authzFingerprint,
+                authority.principal!,
+            );
+            if (!authzFingerprint) {
+                await quarantineAccountRestrictedBatch(tx, batch, {
+                    code: 'MOBILE_AUTHORIZATION_STALE',
+                    message: 'Authorization changed after batch acceptance',
+                }, authority.databaseNow);
+                return { batch, restricted: true };
+            }
+            return { batch, restricted: false };
         });
+        const batch = accountGate.batch;
         if (!batch) return { processed: 0, missing: true };
+        if (accountGate.restricted) return { processed: 0, outstanding: 0, restricted: true };
         await db.mobileSyncBatch.updateMany({ where: { id: batchId, status: 'ACCEPTED' }, data: { status: 'PROCESSING' } });
         const operations = await db.mobileSyncOperation.findMany({ where: { batchId }, orderBy: { batchOrder: 'asc' } });
         const pending = new Map(operations.filter((operation) => ['ACCEPTED', 'RETRYABLE'].includes(operation.status)).map((operation) => [operation.opId, operation]));

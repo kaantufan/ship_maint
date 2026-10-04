@@ -33,9 +33,17 @@
   },
   "devDependencies": {
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "4.1.11"
   },
   "engines": {
     "node": ">=22.13.0"
+  },
+  "overrides": {
+    "vitest": {
+      "vite": {
+        ".": "^7.3.2",
+        "rollup": "4.62.2"
+      }
+    }
   }
 }

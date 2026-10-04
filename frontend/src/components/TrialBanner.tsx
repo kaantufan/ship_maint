@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Clock, X, Sparkle as Sparkles } from '@phosphor-icons/react';
 import { useTranslation, Trans } from 'react-i18next';
+import { Link } from 'react-router-dom';
 
 interface TrialBannerProps {
     trialEndsAt?: string | null;
@@ -24,8 +25,9 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
         setDaysLeft(diff);
     }, [trialEndsAt, status]);
 
-    // Don't show if not trial
-    if (!daysLeft || status !== 'trial' || dismissed) return null;
+    // Don't show if not trial. `daysLeft === 0` is the final day of the
+    // evaluation, not an absent value, so it must stay visible.
+    if (daysLeft === null || status !== 'trial' || dismissed) return null;
 
     const isUrgent = daysLeft <= 3;
     const isExpired = daysLeft <= 0;
@@ -54,8 +56,8 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                         </span>
                     </>
                 )}
-                <a
-                    href="mailto:sales@neryth.com?subject=Neryth%20Plan%20Upgrade"
+                <Link
+                    to="/settings/subscription/unavailable"
                     className={`
                         ml-2 px-3 py-0.5 rounded-full text-xs font-semibold transition-colors duration-200
                         ${isExpired
@@ -66,15 +68,17 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                         }
                     `}
                 >
-                    {t('trial.contactSales')}
-                </a>
+                    {t('subscription.manageAction')}
+                </Link>
             </div>
             {!isExpired && (
                 <button
+                    type="button"
                     onClick={() => setDismissed(true)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100 transition-opacity"
+                    aria-label={t('common.close')}
+                    className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center opacity-60 transition-opacity hover:opacity-100"
                 >
-                    <X size={14} />
+                    <X size={14} aria-hidden="true" />
                 </button>
             )}
         </div>

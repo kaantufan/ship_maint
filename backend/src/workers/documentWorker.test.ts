@@ -491,6 +491,39 @@ describe('document worker facility containment', () => {
         expect(release).toHaveBeenCalledOnce();
     });
 
+    it('uses the conservative shared provider estimator for Unicode embedding quota and cost logs', async () => {
+        const chunks = [
+            '海'.repeat(32),
+            '🚢'.repeat(32),
+            'e\u0301'.repeat(32),
+        ];
+        const expectedEmbeddingTokens = chunks.reduce(
+            (total, content) => total + Buffer.byteLength(content, 'utf8') + 4,
+            0,
+        );
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockProcessDocument.mockResolvedValueOnce({
+            content: chunks.join('\n'),
+            chunks: chunks.map((content, chunkIndex) => ({
+                chunkIndex,
+                content,
+                metadata: metadataForChunk(chunkIndex, chunks.length),
+            })),
+        });
+
+        await processDocumentJob(job());
+
+        expect(mockAssertAiQuotaAvailable).toHaveBeenCalledWith(
+            'company-1',
+            'user-1',
+            expectedEmbeddingTokens,
+            0.001,
+        );
+        expect(mockLogAiCost).toHaveBeenCalledWith(expect.objectContaining({
+            inputTokens: expectedEmbeddingTokens,
+        }));
+    });
+
     it('quarantines prepared embeddings when facility scope changes before the atomic write', async () => {
         let releaseEmbedding!: () => void;
         let embeddingStarted!: () => void;

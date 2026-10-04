@@ -4,6 +4,10 @@ import path from 'path';
 import crypto from 'crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IStorageService } from './storageService';
+
+vi.mock('./tenantQuotaService', () => ({
+    lockTenantQuotaBoundary: vi.fn().mockResolvedValue(undefined),
+}));
 import {
     PROTECTED_MEDIA_SOURCE_CLEANUP_APPROVAL,
     resolveLegacyProtectedMediaPath,
@@ -321,6 +325,7 @@ describe('protected media migration', () => {
                 companyId: 'company-1',
                 objectKey: migratedKey,
                 generation: 0,
+                byteSize: 0n,
             },
         });
         expect(database.db.$queryRaw).toHaveBeenCalledOnce();

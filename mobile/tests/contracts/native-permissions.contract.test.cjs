@@ -16,6 +16,7 @@ const localeCodes = ['ar', 'de', 'en', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'tr',
 const iosKeys = ['NSCameraUsageDescription', 'NSFaceIDUsageDescription'];
 const androidKeys = ['neryth_camera_permission_reason', 'neryth_biometric_permission_reason'];
 const forbiddenAndroidPermissionGrants = new Set([
+  'android.permission.DETECT_SCREEN_CAPTURE',
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.READ_MEDIA_IMAGES',
@@ -40,9 +41,21 @@ const assertNoForbiddenAndroidPermissionGrants = async (manifest) => {
   }
 };
 
+const assertAndroidPermissionRemoval = async (manifest, permissionName) => {
+  const parsed = await XML.parseXMLAsync(manifest);
+  const permissions = [
+    ...(parsed.manifest?.['uses-permission'] ?? []),
+    ...(parsed.manifest?.['uses-permission-sdk-23'] ?? []),
+  ];
+  const entry = permissions.find((permission) => permission.$?.['android:name'] === permissionName);
+  assert.ok(entry, `${permissionName} removal directive is missing`);
+  assert.equal(entry.$?.['tools:node'], 'remove', `${permissionName} is not removal-only`);
+};
+
 test('native permission policy rejects grants but accepts manifest-merger removals', async () => {
   const safeManifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" tools:node="remove" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
   </manifest>`;
@@ -54,6 +67,10 @@ test('native permission policy rejects grants but accepts manifest-merger remova
   </manifest>`;
 
   await assert.doesNotReject(assertNoForbiddenAndroidPermissionGrants(safeManifest));
+  await assert.doesNotReject(assertAndroidPermissionRemoval(
+    safeManifest,
+    'android.permission.DETECT_SCREEN_CAPTURE',
+  ));
   await assert.rejects(
     assertNoForbiddenAndroidPermissionGrants(unsafeManifest),
     /android\.permission\.FOREGROUND_SERVICE is granted/,
@@ -90,8 +107,12 @@ test('native permission locale sources have strict 11-locale parity and English 
   assert.equal(app.ios.infoPlist.NSFaceIDUsageDescription, english.ios.NSFaceIDUsageDescription);
 
   const camera = app.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-camera')[1];
+  const localAuthentication = app.plugins.find((entry) =>
+    Array.isArray(entry) && entry[0] === 'expo-local-authentication'
+  )[1];
   const secureStore = app.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-secure-store')[1];
   assert.equal(camera.cameraPermission, english.ios.NSCameraUsageDescription);
+  assert.equal(localAuthentication.faceIDPermission, english.ios.NSFaceIDUsageDescription);
   assert.equal(secureStore.faceIDPermission, english.ios.NSFaceIDUsageDescription);
   assert.equal(app.plugins.filter((entry) =>
     (Array.isArray(entry) ? entry[0] : entry) === './plugins/withNerythDefaultAndroidStrings.cjs'
@@ -191,6 +212,10 @@ test('Expo CNG prebuild emits localized iOS and Android native permission resour
     'utf8',
   );
   await assert.doesNotReject(assertNoForbiddenAndroidPermissionGrants(androidManifest));
+  await assert.doesNotReject(assertAndroidPermissionRemoval(
+    androidManifest,
+    'android.permission.DETECT_SCREEN_CAPTURE',
+  ));
   for (const [key, value] of Object.entries(english.android)) {
     assert.match(defaultAndroidOutput, new RegExp(`name="${key}"[^>]*>[^<]*${value
       .replace(/&/g, '&amp;')

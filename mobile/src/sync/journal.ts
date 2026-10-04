@@ -1,5 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import {
+  MOBILE_CURRENT_PROTOCOL_VERSION,
   MOBILE_MAX_BATCH_OPERATIONS,
   MOBILE_MAX_PAYLOAD_BYTES,
   MobileOperationEnvelopeSchema,
@@ -18,9 +19,11 @@ import {
   assertMobileOperationAuthorized,
   type MobileOfflineAuthorizationContext,
 } from './authorization';
+import { persistTerminalWorkReceiptBindingInTransaction } from './terminalWorkReceipt';
 
 export type OperationDraft = {
   opId?: string;
+  correctionForOperationId?: string;
   operationType: string;
   entityType: string;
   entityId: string;
@@ -40,6 +43,14 @@ export async function sealQueuedBatch(input: {
   companyId: string;
   facilityId: string;
   authzVersion: number;
+  /** Captured from the bootstrap that created this batch; legacy batches omit it. */
+  authorizationRevision?: string;
+  /** Present only for the validated final work-submission stage. */
+  terminalWorkReceiptBinding?: {
+    localId: string;
+    workOrderId: string;
+    correctionForOperationId: string | null;
+  };
   offlineLeaseToken: string;
   authorization: MobileOfflineAuthorizationContext;
   operations: readonly OperationDraft[];
@@ -52,7 +63,12 @@ export async function sealQueuedBatch(input: {
     }
   };
   assertRuntimeCurrent();
+  if (input.protocolVersion !== MOBILE_CURRENT_PROTOCOL_VERSION) throw new Error('MOBILE_PROTOCOL_DRAIN_ONLY');
   if (input.offlineLeaseToken !== input.authorization.leaseToken) throw new Error('OFFLINE_LEASE_TOKEN_MISMATCH');
+  if (input.terminalWorkReceiptBinding
+    && (!input.authorizationRevision || input.authorizationRevision.trim().length === 0)) {
+    throw new Error('MOBILE_TERMINAL_WORK_RECEIPT_SCOPE_INVALID');
+  }
   if (input.operations.length < 1 || input.operations.length > MOBILE_MAX_BATCH_OPERATIONS) throw new Error('BATCH_SIZE_INVALID');
   const batchId = Crypto.randomUUID();
   const operationIds = input.operations.map((operation) => operation.opId ?? Crypto.randomUUID());
@@ -103,6 +119,9 @@ export async function sealQueuedBatch(input: {
       operationType: draft.operationType,
       entityType: draft.entityType,
       entityId: draft.entityId,
+      ...(draft.correctionForOperationId
+        ? { correctionForOperationId: draft.correctionForOperationId }
+        : {}),
       baseVersion: draft.baseVersion,
       clientTimestamp: draft.clientTimestamp,
       payloadHash: computeCanonicalPayloadHash(draft.payload),
@@ -123,19 +142,21 @@ export async function sealQueuedBatch(input: {
   const digest = computeCanonicalPayloadHash(batch as unknown as JsonValue);
   const wireBatchJson = JSON.stringify(batch);
   const wireSha256 = computeUtf8Sha256(wireBatchJson);
+  const sealedAt = new Date().toISOString();
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     assertRuntimeCurrent();
     for (const operation of operations) {
       await transaction.runAsync(
         `INSERT INTO operation_envelope(op_id,batch_id,device_id,principal_id,company_id,facility_id,authz_version,
           protocol_version,schema_version,operation_type,entity_type,entity_id,base_version,client_timestamp,
-          payload_hash,idempotency_key,device_signature,payload_json,sealed_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          payload_hash,idempotency_key,device_signature,payload_json,sealed_at,correction_for_operation_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         operation.opId, operation.batchId, operation.deviceId, operation.principalId, operation.companyId,
         operation.facilityId, operation.authzVersion, operation.protocolVersion, operation.schemaVersion,
-        operation.operationType, operation.entityType, operation.entityId, operation.baseVersion,
-        operation.clientTimestamp, operation.payloadHash, operation.idempotencyKey, operation.deviceSignature,
-        canonicalMobileJson(operation.payload), new Date().toISOString(),
+        operation.operationType, operation.entityType, operation.entityId,
+        operation.baseVersion, operation.clientTimestamp, operation.payloadHash, operation.idempotencyKey,
+        operation.deviceSignature, canonicalMobileJson(operation.payload), sealedAt,
+        operation.correctionForOperationId ?? null,
       );
       assertRuntimeCurrent();
       await transaction.runAsync(
@@ -155,12 +176,32 @@ export async function sealQueuedBatch(input: {
       }
     }
     await transaction.runAsync(
-      `INSERT INTO sync_batch(batch_id,company_id,principal_id,facility_id,offline_lease_token,envelope_digest,operation_count,sealed_at)
-       VALUES (?,?,?,?,?,?,?,?)`,
-      batchId, input.companyId, input.principalId, input.facilityId, input.offlineLeaseToken,
-      digest, operations.length, new Date().toISOString(),
+      `INSERT INTO sync_batch(batch_id,company_id,principal_id,facility_id,authz_version,authorization_revision,
+          offline_lease_token,envelope_digest,operation_count,sealed_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      batchId, input.companyId, input.principalId, input.facilityId,
+      input.authzVersion, input.authorizationRevision ?? null, input.offlineLeaseToken,
+      digest, operations.length, sealedAt,
     );
     assertRuntimeCurrent();
+    if (input.terminalWorkReceiptBinding) {
+      if (!input.authorizationRevision) throw new Error('MOBILE_TERMINAL_WORK_RECEIPT_SCOPE_INVALID');
+      await persistTerminalWorkReceiptBindingInTransaction(transaction, {
+        scope: {
+          companyId: input.companyId,
+          principalId: input.principalId,
+          authzVersion: input.authzVersion,
+          authorizationRevision: input.authorizationRevision,
+          facilityId: input.facilityId,
+        },
+        batchId,
+        ...input.terminalWorkReceiptBinding,
+        schemaVersion: input.schemaVersion,
+        createdAt: sealedAt,
+        ...(input.isRuntimeCurrent ? { isCurrent: input.isRuntimeCurrent } : {}),
+      });
+      assertRuntimeCurrent();
+    }
     await transaction.runAsync(
       `INSERT INTO sync_batch_wire(batch_id,client_timestamp,operation_order_json,wire_batch_json,wire_sha256,created_at)
        VALUES (?,?,?,?,?,?)`,
@@ -305,6 +346,7 @@ export async function applyReceiptsAtomically(input: {
   const integrityFailure = received.size !== parsed.length || received.size !== expected.size
     || [...received].some((opId) => !expected.has(opId));
   let receiptConflict = false;
+  let authorityQuarantinePreserved = false;
   let finalBatchState: 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL' = 'ACCEPTED';
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     if (integrityFailure) {
@@ -349,12 +391,28 @@ export async function applyReceiptsAtomically(input: {
         );
       }
       await input.checkpoint?.(`receipt-${result.opId}-before-commit`);
-      await transaction.runAsync(
-        `UPDATE operation_status SET state=?,retry_at=NULL,last_error_code=?,updated_at=? WHERE op_id=?`,
+      const statusTransition = await transaction.runAsync(
+        `UPDATE operation_status SET state=?,retry_at=NULL,last_error_code=?,updated_at=?
+         WHERE op_id=? AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
         result.state, result.error?.code ?? null, new Date().toISOString(), result.opId,
       );
+      if (statusTransition.changes !== 1) {
+        const current = await transaction.getFirstAsync<{ state: string }>(
+          'SELECT state FROM operation_status WHERE op_id=?', result.opId,
+        );
+        if (current?.state === 'QUARANTINED') {
+          authorityQuarantinePreserved = true;
+        } else {
+          receiptConflict = true;
+          await transaction.runAsync(
+            `UPDATE sync_batch_runtime SET state='QUARANTINED',retry_at=NULL,
+              last_error_code='RECEIPT_STATUS_TRANSITION_REJECTED',updated_at=? WHERE batch_id=?`,
+            new Date().toISOString(), input.batchId,
+          );
+        }
+      }
     }
-    if (!receiptConflict) {
+    if (!receiptConflict && !authorityQuarantinePreserved) {
       const statuses = await transaction.getAllAsync<{ state: string }>(
         `SELECT s.state FROM operation_status s JOIN operation_envelope e ON e.op_id=s.op_id WHERE e.batch_id=?`,
         input.batchId,
@@ -370,14 +428,28 @@ export async function applyReceiptsAtomically(input: {
         finalBatchState = terminal
           ? 'TERMINAL'
           : statuses.some(({ state }) => state === 'RETRYABLE') ? 'RETRYABLE' : 'ACCEPTED';
-        await transaction.runAsync(
-          `UPDATE sync_batch_runtime SET state=?,retry_at=?,last_error_code=NULL,updated_at=? WHERE batch_id=?`,
+        const batchTransition = await transaction.runAsync(
+          `UPDATE sync_batch_runtime SET state=?,retry_at=?,last_error_code=NULL,updated_at=?
+           WHERE batch_id=? AND state IN ('QUEUED','ACCEPTED','RETRYABLE')`,
           finalBatchState,
           terminal ? null : new Date(Date.now() + 2_000).toISOString(),
           new Date().toISOString(),
           input.batchId,
         );
-        if (terminal) {
+        let alreadyTerminal = false;
+        if (batchTransition.changes !== 1) {
+          const current = await transaction.getFirstAsync<{ state: string }>(
+            'SELECT state FROM sync_batch_runtime WHERE batch_id=?', input.batchId,
+          );
+          if (current?.state === 'QUARANTINED' || current?.state === 'FROZEN') {
+            authorityQuarantinePreserved = true;
+          } else if (current?.state === 'TERMINAL' && terminal) {
+            alreadyTerminal = true;
+          } else {
+            receiptConflict = true;
+          }
+        }
+        if (terminal && !authorityQuarantinePreserved && (batchTransition.changes === 1 || alreadyTerminal)) {
           await transaction.runAsync(
             `INSERT OR IGNORE INTO sync_change_convergence(batch_id,state,attempt_count,updated_at)
              VALUES (?,'PENDING',0,?)`,
@@ -388,6 +460,7 @@ export async function applyReceiptsAtomically(input: {
     }
   });
   if (integrityFailure) throw new Error('RECEIPT_INTEGRITY_MISMATCH');
+  if (authorityQuarantinePreserved) throw new Error('RECEIPT_AUTHORITY_QUARANTINED');
   if (receiptConflict) throw new Error('RECEIPT_CONFLICT');
   const committedBatchState = finalBatchState as 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL';
   return { terminal: committedBatchState === 'TERMINAL', state: committedBatchState };

@@ -16,7 +16,14 @@ import { createMobileTokenService } from '../services/mobileTokenService';
 function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContext {
     const value: MobileAuthContext = {
         accessToken: 'mobile-access-token',
-        authzFingerprint: 'authz-v1',
+        authzFingerprint: 'a'.repeat(64),
+        contractVersion: 2,
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
+        accountAccessRevision: 'b'.repeat(64),
         claims: {
             type: 'mobile_access',
             clientType: 'MOBILE',
@@ -26,7 +33,7 @@ function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContex
             role: UserRole.TECHNICIAN,
             deviceId: 'device-1',
             deviceSessionId: 'session-1',
-            authzVersion: 'authz-v1',
+            authzVersion: 'a'.repeat(64),
             authzWireVersion: 1,
             iat: 0,
             exp: Math.floor(Date.now() / 1_000) + 900,
@@ -74,7 +81,7 @@ function harness(options: { now?: () => number } = {}) {
         }),
     };
     const fieldService = {
-        assertRealtimeEnabled: vi.fn().mockResolvedValue(undefined),
+        assertRealtimeEnabled: vi.fn().mockImplementation(async (auth: MobileAuthContext) => auth),
         authorizeRealtimeSubscription: vi.fn().mockResolvedValue({ room: 'mobile:company-1:facility-1:work:record-1' }),
     };
     const registry = createMobileRealtimeRegistry({ authService, fieldService, now: options.now });
@@ -128,7 +135,7 @@ describe('mobile realtime namespace', () => {
         expect(io.of).toHaveBeenCalledWith('/mobile');
         expect(use).toHaveBeenCalledOnce();
         expect(on).toHaveBeenCalledWith('connection', expect.any(Function));
-        expect(disconnectMobileDeviceSockets('company-1', 'user-1', 'device-1', 'revoked')).toBe(0);
+        expect(disconnectMobileDeviceSockets('company-1', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(0);
         expect(disconnectMobilePrincipalSockets('company-1', 'user-1', 'deleted')).toBe(0);
         await expect(publishMobileRealtimeEvent('mobile:empty', {
             protocolVersion: 2,
@@ -221,6 +228,147 @@ describe('mobile realtime namespace', () => {
         expect(ack).toHaveBeenCalledWith({ ok: true, expiresAt: new Date(refreshed.claims.exp * 1_000).toISOString() });
         expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({ accessToken: '', authzFingerprint: 'authz-v2' });
         expect(candidate.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('preserves account access at handshake and replaces it on refresh without retaining either token', async () => {
+        const h = harness();
+        const candidate = socket();
+
+        expect(await authenticate(h, candidate)).toHaveBeenCalledWith();
+        expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accessToken: '',
+            contractVersion: 2,
+            accountAccess: { state: 'ACTIVE', mode: 'FULL' },
+            accountAccessRevision: 'b'.repeat(64),
+        });
+        const handshakeStored = JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth);
+        expect(handshakeStored).not.toContain('mobile-access-token');
+
+        await h.handlers.get('connection')!(candidate);
+        const refreshed = principal({
+            accessToken: 'rotated-mobile-access-token',
+            claims: { ...principal().claims, exp: Math.floor(Date.now() / 1_000) + 1_800 },
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        h.authService.authenticate.mockResolvedValueOnce(refreshed);
+        const ack = vi.fn();
+
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, ack);
+
+        expect(ack).toHaveBeenCalledWith({
+            ok: true,
+            expiresAt: new Date(refreshed.claims.exp * 1_000).toISOString(),
+        });
+        expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accessToken: '',
+            contractVersion: 2,
+            accountAccess: { state: 'READ_ONLY_GRACE', mode: 'READ_ONLY' },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        const stored = JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth);
+        expect(stored).not.toContain('mobile-access-token');
+        expect(stored).not.toContain('rotated-mobile-access-token');
+        expect(candidate.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('publishes the refreshed read-only principal atomically before room reauthorization', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        const refreshed = principal({
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        h.authService.authenticate.mockResolvedValueOnce(refreshed);
+        h.fieldService.authorizeRealtimeSubscription.mockImplementationOnce(async (authorization) => {
+            expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+                accessToken: '',
+                contractVersion: 2,
+                accountAccess: { mode: 'READ_ONLY' },
+                accountAccessRevision: 'c'.repeat(64),
+            });
+            expect(authorization).toMatchObject({
+                accessToken: '',
+                accountAccess: { mode: 'READ_ONLY' },
+                accountAccessRevision: 'c'.repeat(64),
+            });
+            return { room: 'mobile:company-1:facility-1:work:record-1' };
+        });
+
+        const ack = vi.fn();
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, ack);
+
+        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+        expect(candidate.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('allows read-only read subscriptions but disconnects blocked contexts at handshake and refresh', async () => {
+        const readOnlyHarness = harness();
+        const readOnlySocket = socket();
+        readOnlyHarness.authService.authenticate.mockResolvedValueOnce(principal({
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        }));
+        expect(await authenticate(readOnlyHarness, readOnlySocket)).toHaveBeenCalledWith();
+        await readOnlyHarness.handlers.get('connection')!(readOnlySocket);
+        await readOnlySocket.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333', topic: 'INBOX',
+        }, vi.fn());
+        expect(readOnlyHarness.fieldService.authorizeRealtimeSubscription).toHaveBeenCalledWith(
+            expect.objectContaining({ accountAccess: expect.objectContaining({ mode: 'READ_ONLY' }) }),
+            expect.any(Object),
+        );
+
+        const blockedHarness = harness();
+        blockedHarness.authService.authenticate.mockResolvedValueOnce(principal({
+            accountAccess: {
+                state: 'SUSPENDED', mode: 'BLOCKED',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        }));
+        expect(await authenticate(blockedHarness, socket())).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'MOBILE_REALTIME_UNAUTHORIZED' }),
+        );
+
+        const refreshHarness = harness();
+        const refreshSocket = socket();
+        await authenticate(refreshHarness, refreshSocket);
+        await refreshHarness.handlers.get('connection')!(refreshSocket);
+        refreshHarness.authService.authenticate.mockResolvedValueOnce(principal({
+            accountAccess: {
+                state: 'SUSPENDED', mode: 'BLOCKED',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+        }));
+        const refreshAck = vi.fn();
+        await refreshSocket.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, refreshAck);
+        expect(refreshAck).toHaveBeenCalledWith(expect.objectContaining({
+            error: { code: 'MOBILE_REALTIME_UNAUTHORIZED', message: expect.any(String) },
+        }));
+        expect(refreshSocket.disconnect).toHaveBeenCalledWith(true);
+        expect((refreshSocket.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accountAccess: { mode: 'FULL' },
+        });
     });
 
     it('returns canonical validation errors for malformed refresh and subscriptions', async () => {
@@ -352,7 +500,7 @@ describe('mobile realtime namespace', () => {
         })).resolves.toEqual({ delivered: 0, removed: 0 });
 
         await disconnected.handlers.get('disconnect')!();
-        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'revoked')).toBe(0);
+        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(0);
     });
 
     it('removes a stale work-order room when refresh detects reassignment', async () => {
@@ -391,8 +539,36 @@ describe('mobile realtime namespace', () => {
 
         await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, vi.fn());
 
-        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'authorization-changed' });
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it('revokes only once when refresh room reauthorization loses live authority', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        h.fieldService.assertRealtimeEnabled
+            .mockResolvedValueOnce(principal())
+            .mockRejectedValueOnce(new Error('authority unavailable'));
+        const acknowledge = vi.fn();
+
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, acknowledge);
+
+        expect(acknowledge).toHaveBeenCalledOnce();
+        expect(acknowledge).toHaveBeenCalledWith(expect.objectContaining({
+            error: { code: 'MOBILE_REALTIME_UNAUTHORIZED', message: expect.any(String) },
+        }));
+        expect(candidate.emit).toHaveBeenCalledTimes(1);
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
+        expect(candidate.disconnect).toHaveBeenCalledTimes(1);
+        expect(candidate.disconnect).toHaveBeenCalledWith(true);
+        expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
     });
 
     it('fails closed and removes a stale room before direct record-room publish', async () => {
@@ -443,6 +619,73 @@ describe('mobile realtime namespace', () => {
         expect(h.namespace.to).not.toHaveBeenCalled();
     });
 
+    it('installs a fresh read-only authority revision before publish without retaining a token', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        h.fieldService.assertRealtimeEnabled.mockResolvedValueOnce(principal({
+            accessToken: 'must-never-be-stored',
+            accountAccess: {
+                state: 'READ_ONLY_GRACE', mode: 'READ_ONLY',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: '2026-08-27T00:00:00.000Z' },
+                support: { email: null, url: null }, checkoutEnabled: false,
+            },
+            accountAccessRevision: 'c'.repeat(64),
+        }));
+
+        const payload = {
+            protocolVersion: 2 as const,
+            eventId: '77777777-7777-4777-8777-777777777777',
+            eventType: 'RECORD_CHANGED' as const,
+        };
+        await expect(h.registry.publish(
+            'mobile:company-1:facility-1:work:record-1',
+            payload,
+        )).resolves.toEqual({ delivered: 1, removed: 0 });
+
+        expect((candidate.data as Record<string, unknown>).mobileAuth).toMatchObject({
+            accessToken: '',
+            accountAccess: { mode: 'READ_ONLY' },
+            accountAccessRevision: 'c'.repeat(64),
+        });
+        expect(JSON.stringify((candidate.data as Record<string, unknown>).mobileAuth))
+            .not.toContain('must-never-be-stored');
+        expect(candidate.emit).toHaveBeenCalledWith('mobile:event', payload);
+    });
+
+    it('disconnects without emitting when live authority is blocked, malformed, or unavailable before publish', async () => {
+        for (const failure of [
+            Object.assign(new Error('blocked'), { code: 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' }),
+            new Error('malformed authority'),
+            new Error('authority unavailable'),
+        ]) {
+            const h = harness();
+            const candidate = socket();
+            await authenticate(h, candidate);
+            await h.handlers.get('connection')!(candidate);
+            await candidate.handlers.get('subscribe')!({
+                facilityId: '33333333-3333-4333-8333-333333333333',
+                topic: 'WORK_ORDER',
+                recordId: '55555555-5555-4555-8555-555555555555',
+            }, vi.fn());
+            h.fieldService.assertRealtimeEnabled.mockRejectedValueOnce(failure);
+
+            await expect(h.registry.publish('mobile:company-1:facility-1:work:record-1', {
+                protocolVersion: 2,
+                eventId: '77777777-7777-4777-8777-777777777777',
+                eventType: 'RECORD_CHANGED',
+            })).resolves.toEqual({ delivered: 0, removed: 1 });
+            expect(candidate.disconnect).toHaveBeenCalledWith(true);
+            expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
+        }
+    });
+
     it('bounds reconnect storms before database authentication', async () => {
         const h = harness();
         for (let index = 0; index < 21; index += 1) {
@@ -482,9 +725,9 @@ describe('mobile realtime namespace', () => {
             topic: 'WORK_ORDER',
             recordId: '55555555-5555-4555-8555-555555555555',
         }, vi.fn());
-        expect(h.registry.disconnectDevice('other-company', 'user-1', 'device-1', 'revoked')).toBe(0);
-        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'revoked')).toBe(1);
-        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'revoked' });
+        expect(h.registry.disconnectDevice('other-company', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(0);
+        expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'DEVICE_REVOKED')).toBe(1);
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'DEVICE_REVOKED' });
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
         await expect(h.registry.publish('mobile:company-1:facility-1:work:record-1', {
             protocolVersion: 2,
@@ -506,6 +749,9 @@ describe('mobile realtime namespace', () => {
 
         expect(h.registry.disconnectPrincipal('other-company', 'user-1', 'account-deleted')).toBe(0);
         expect(h.registry.disconnectPrincipal('company-1', 'user-1', 'account-deleted')).toBe(2);
+        expect(first.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
+        expect(second.emit).toHaveBeenCalledWith('auth:revoked', { cause: 'AUTHORIZATION_CHANGED' });
+        expect(JSON.stringify(first.emit.mock.calls)).not.toContain('account-deleted');
         expect(first.disconnect).toHaveBeenCalledWith(true);
         expect(second.disconnect).toHaveBeenCalledWith(true);
     });

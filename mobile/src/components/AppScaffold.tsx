@@ -1,9 +1,11 @@
-import type { PropsWithChildren } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useState, type PropsWithChildren } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
+import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
 import { useUIStore } from '@/store/uiStore';
@@ -12,61 +14,96 @@ interface AppScaffoldProps extends PropsWithChildren {
   titleKey: string;
   subtitleKey: string;
   operationalContext?: OperationalContextSnapshot;
+  showHeading?: boolean;
 }
 
-export function AppScaffold({ children, operationalContext, titleKey, subtitleKey }: AppScaffoldProps) {
+export function AppScaffold({ children, operationalContext, titleKey, subtitleKey, showHeading = true }: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
-  const { width } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
   const setThemePreference = useUIStore((state) => state.setThemePreference);
+  const settingsErrorCode = useUIStore((state) => state.settingsErrorCode);
   const directionStatus = getLocaleDirectionStatus(i18n.language);
-  const horizontalPadding = width >= tokens.breakpoint.tablet ? tokens.space.xxl : tokens.space.lg;
+  const layout = resolveResponsiveLayout({ width, height, fontScale });
+  const [themeButtonFocused, setThemeButtonFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
 
   return (
     <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
+      {keyboardVisible ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => Keyboard.dismiss()}
+          style={({ pressed }) => [styles.keyboardDismiss, {
+            backgroundColor: pressed ? palette.border : palette.surface,
+            borderColor: palette.border,
+            minHeight: tokens.size.minimumTouchTarget,
+          }]}
+          testID="dismiss-keyboard"
+        >
+          <Ionicons accessible={false} name="chevron-down" size={20} color={palette.action} />
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.action, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
+            {t('accessibility.dismissKeyboard')}
+          </Text>
+        </Pressable>
+      ) : null}
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: horizontalPadding }]}
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
+        keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.content, { maxWidth: tokens.size.contentMaximum }]}>
-          <View style={styles.headingRow}>
-            <View style={styles.headingCopy}>
-              <Text
-                accessibilityRole="header"
-                allowFontScaling
-                maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.title, { color: palette.text }]}
-              >
-                {t(titleKey)}
-              </Text>
-              <Text
-                allowFontScaling
-                maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.subtitle, { color: palette.mutedText }]}
-              >
-                {t(subtitleKey)}
+        <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
+          {!operationalContext ? <View style={styles.brandRow}>
+            <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
+              <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
+                {t('app.name')}
               </Text>
             </View>
             <Pressable
               accessibilityLabel={t('accessibility.themeButton')}
               accessibilityRole="button"
-              hitSlop={8}
+              hitSlop={4}
+              onBlur={() => setThemeButtonFocused(false)}
+              onFocus={() => setThemeButtonFocused(true)}
               onPress={() => setThemePreference(mode === 'dark' ? 'light' : 'dark')}
-              style={({ pressed }) => [
-                styles.themeButton,
-                {
-                  backgroundColor: pressed ? palette.border : palette.surface,
-                  borderColor: palette.border,
-                  minHeight: tokens.size.minimumTouchTarget,
-                  minWidth: tokens.size.minimumTouchTarget,
-                },
-              ]}
+              style={({ pressed }) => [styles.themeButton, {
+                backgroundColor: pressed ? palette.border : palette.surface,
+                borderColor: themeButtonFocused ? palette.focus : palette.border,
+                borderWidth: themeButtonFocused ? tokens.accessibility.focusIndicatorWidth : 1,
+                minHeight: tokens.size.minimumTouchTarget,
+                minWidth: tokens.size.minimumTouchTarget,
+              }]}
             >
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.themeButtonText, { color: palette.text }]}>
-                {t('actions.switchTheme')}
-              </Text>
+              <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
             </Pressable>
-          </View>
+          </View> : null}
+          {operationalContext ? <OperationalContext context={operationalContext} /> : null}
+          {showHeading && titleKey !== 'runtime.signIn.title' ? (
+            <View style={styles.headingCopy}>
+              <Text accessibilityRole="header" allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
+                style={[styles.title, { color: palette.text }]}>{t(titleKey)}</Text>
+              <Text allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
+                style={[styles.subtitle, { color: palette.mutedText }]}>{t(subtitleKey)}</Text>
+            </View>
+          ) : null}
+          {settingsErrorCode ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              accessibilityRole="alert"
+              style={[styles.settingsError, { borderColor: palette.critical, color: palette.critical }]}
+              testID="settings-persistence-error"
+            >
+              {t('field.more.actionFailed')}
+            </Text>
+          ) : null}
           {directionStatus.requiresRestart ? (
             <Text
               accessibilityLiveRegion="polite"
@@ -77,7 +114,6 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               {t('direction.restartRequired')}
             </Text>
           ) : null}
-          <OperationalContext context={operationalContext} />
           {children}
         </View>
       </ScrollView>
@@ -86,6 +122,16 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
 }
 
 const styles = StyleSheet.create({
+  keyboardDismiss: {
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: 8,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
   content: {
     alignSelf: 'center',
     gap: 16,
@@ -94,15 +140,12 @@ const styles = StyleSheet.create({
   headingCopy: {
     flex: 1,
     gap: 4,
-    minWidth: 180,
+    minWidth: 0,
   },
-  headingRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    justifyContent: 'space-between',
-  },
+  brand: { alignItems: 'center', flexDirection: 'row', flex: 1, gap: 10, minWidth: 0 },
+  brandIcon: { width: 34, height: 34, borderRadius: 7 },
+  brandRow: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
+  wordmark: { flexShrink: 1, fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   safeArea: {
     flex: 1,
   },
@@ -116,6 +159,13 @@ const styles = StyleSheet.create({
     textAlign: 'auto',
     writingDirection: 'auto',
   },
+  settingsError: {
+    borderRadius: 8,
+    borderWidth: 1,
+    fontSize: 15,
+    lineHeight: 22,
+    padding: 12,
+  },
   directionNotice: {
     borderRadius: 8,
     borderWidth: 1,
@@ -128,7 +178,6 @@ const styles = StyleSheet.create({
   themeButton: {
     alignItems: 'center',
     borderRadius: 8,
-    borderWidth: 1,
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
@@ -139,7 +188,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 28,
     fontWeight: '800',
-    lineHeight: 34,
+    lineHeight: 40,
     textAlign: 'auto',
     writingDirection: 'auto',
   },

@@ -1,0 +1,15 @@
+appId: com.neryth.cmms
+name: UIUX isolated sign-in render smoke
+---
+- tapOn:
+    point: "68%,54%"
+- extendedWaitUntil:
+    visible:
+      id: "production-sign-in"
+    timeout: 60000
+- takeScreenshot: ios-signin-render
+- tapOn:
+    id: "sign-in-submit"
+- assertVisible:
+    id: "sign-in-validation-summary"
+- takeScreenshot: ios-signin-validation

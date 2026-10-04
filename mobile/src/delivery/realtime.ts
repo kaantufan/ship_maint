@@ -1,8 +1,10 @@
 import { io, type Socket } from 'socket.io-client';
 import {
   MobilePushPayloadSchema,
+  MobileRealtimeRevocationEnvelopeSchema,
   MobileRealtimeSubscriptionSchema,
   type MobilePushPayload,
+  type MobileRealtimeRevocationCause,
   type MobileRealtimeSubscription,
 } from '@neryth/shared/mobile';
 
@@ -18,6 +20,10 @@ const CONNECT_ERROR_CODES = new Set([
 ]);
 
 type RealtimeStatus = 'connecting' | 'ready' | 'needsAction' | 'disabled';
+function parseRevocationCause(value: unknown): MobileRealtimeRevocationCause | null {
+  const parsed = MobileRealtimeRevocationEnvelopeSchema.safeParse(value);
+  return parsed.success ? parsed.data.cause : null;
+}
 
 export class MobileRealtimeClient {
   private socket: Socket | null = null;
@@ -33,6 +39,7 @@ export class MobileRealtimeClient {
     subscription: () => MobileRealtimeSubscription | null;
     onPayload: (payload: MobilePushPayload) => void | Promise<void>;
     onStatus: (status: RealtimeStatus, errorCode?: string) => void;
+    onAuthorityEvent?: (event: MobileRealtimeRevocationCause) => void;
     random?: () => number;
   }) {
     const url = new URL(dependencies.apiOrigin);
@@ -110,7 +117,7 @@ export class MobileRealtimeClient {
     }
     if (this.stopped) return;
     const socket = io(new URL('/mobile', this.dependencies.apiOrigin).toString(), {
-      path: '/ws',
+      path: '/socket.io',
       transports: ['websocket'],
       upgrade: false,
       reconnection: false,
@@ -153,7 +160,9 @@ export class MobileRealtimeClient {
           .catch(() => this.dependencies.onStatus('needsAction', 'MOBILE_REALTIME_DELIVERY_FAILED'));
       }
     });
-    socket.on('auth:revoked', () => {
+    socket.on('auth:revoked', (value: unknown) => {
+      const cause = parseRevocationCause(value);
+      if (cause) this.dependencies.onAuthorityEvent?.(cause);
       this.failAuthentication(socket, 'MOBILE_REALTIME_UNAUTHORIZED');
     });
     socket.on('connect_error', (error) => {

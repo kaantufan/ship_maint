@@ -23,7 +23,7 @@ describe('active queue event logging', () => {
             on: vi.fn(),
         };
         const redisConstructor = Redis as unknown as { mockImplementation(factory: () => unknown): void };
-        redisConstructor.mockImplementation(() => redisConnection);
+        redisConstructor.mockImplementation(function () { return redisConnection; });
 
         const queueFixtures = Array.from({ length: 4 }, () => {
             const listeners = new Map<string, (...args: any[]) => void>();
@@ -35,7 +35,7 @@ describe('active queue event logging', () => {
             };
         });
         const queueConstructor = Queue as unknown as { mockImplementation(factory: () => unknown): void };
-        queueConstructor.mockImplementation(() => {
+        queueConstructor.mockImplementation(function () {
             const fixture = queueFixtures.shift();
             if (!fixture) throw new Error('unexpected queue construction');
             return fixture.queue;

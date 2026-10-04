@@ -7,8 +7,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/database';
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import { type MobileAuthContext } from '../../services/mobileAuthService';
+import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
 import { createMobileSyncProcessor } from '../../services/mobileSyncProcessor';
 import { createMobileSyncService } from '../../services/mobileSyncService';
+import { createMobileFieldOperationsService } from '../../services/mobileFieldOperationsService';
+import { resolveMobileFieldFacility } from '../../services/mobileFieldAccessService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from '../../services/mobileSyncProtocol';
 import { createMobileTokenService, toMobileWireAuthzVersion } from '../../services/mobileTokenService';
 import {
@@ -36,6 +39,7 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
     let validLeaseToken: string;
     let service: ReturnType<typeof createMobileSyncService>;
     let processor: ReturnType<typeof createMobileSyncProcessor>;
+    let fieldService: ReturnType<typeof createMobileFieldOperationsService>;
     let workOrderId: string;
     let exactReplayOperationId: string;
     let exactReplayIdempotencyKey: string;
@@ -50,6 +54,11 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
         idempotencyKey?: string;
         clientTimestamp?: string;
         opId?: string;
+        operationType?: string;
+        entityType?: string;
+        entityId?: string;
+        baseVersion?: string | null;
+        correctionForOperationId?: string;
     }): MobileOperationEnvelope {
         const envelope = {
             protocolVersion: 2,
@@ -61,10 +70,13 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             companyId: auth.user.companyId,
             facilityId: environment.facilityId,
             authzVersion: toMobileWireAuthzVersion(auth.authzFingerprint),
-            operationType: 'COMMENT_APPEND',
-            entityType: 'WorkOrder',
-            entityId: workOrderId,
-            baseVersion: null,
+            operationType: input.operationType ?? 'COMMENT_APPEND',
+            entityType: input.entityType ?? 'WorkOrder',
+            entityId: input.entityId ?? workOrderId,
+            ...(input.correctionForOperationId
+                ? { correctionForOperationId: input.correctionForOperationId }
+                : {}),
+            baseVersion: input.baseVersion ?? null,
             clientTimestamp: input.clientTimestamp ?? NOW.toISOString(),
             payloadHash: computeCanonicalPayloadHash(input.payload),
             dependencyIds: input.dependencyIds ?? [],
@@ -96,6 +108,52 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             clientTimestamp: NOW.toISOString(),
             operations: input.operations,
         };
+    }
+
+    async function seedRecoveryOperation(input: {
+        label: string;
+        status: 'RETRYABLE' | 'CONFLICT' | 'REJECTED';
+        operationType?: string;
+        payload?: Record<string, CanonicalJsonValue>;
+        baseVersion?: string | null;
+    }) {
+        const batchId = id(`recovery-batch-${input.label}`);
+        const envelope = operation({
+            batchId,
+            label: `recovery-${input.label}`,
+            operationType: input.operationType,
+            baseVersion: input.baseVersion,
+            payload: input.payload ?? { expectedVersion: 1 },
+        });
+        await service.acceptBatch(auth, batch({ label: input.label, operations: [envelope] }), {
+            ipAddress: '127.0.0.1',
+            requestId: `recovery-seed-${input.label}`,
+        });
+        const processing = await prisma.mobileSyncOperation.update({
+            where: { opId: envelope.opId },
+            data: {
+                status: 'PROCESSING',
+                attemptCount: { increment: 1 },
+                lockedAt: NOW,
+                lockToken: id(`recovery-lock-${input.label}`),
+            },
+        });
+        const availableAt = input.status === 'RETRYABLE'
+            ? new Date(NOW.getTime() + 60_000)
+            : processing.availableAt;
+        const terminal = await prisma.mobileSyncOperation.update({
+            where: { opId: envelope.opId },
+            data: {
+                status: input.status,
+                availableAt,
+                lockedAt: null,
+                lockToken: null,
+                processedAt: input.status === 'RETRYABLE' ? null : NOW,
+                errorCode: input.status === 'RETRYABLE' ? 'MOBILE_TRANSIENT_FAILURE' : 'MOBILE_VERSION_CONFLICT',
+                errorMessage: 'Disposable recovery fixture',
+            },
+        });
+        return { batchId, envelope, operation: terminal };
     }
 
     beforeAll(async () => {
@@ -187,10 +245,22 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
                 isActive: true,
             },
         });
+        const accountAuthority = await readMobileAccountAuthority(
+            getTenantPrisma(environment.companyId),
+            { companyId: environment.companyId, principalId: userId },
+        );
+        if (accountAuthority.graphStatus !== 'SCOPED'
+            || !accountAuthority.principal
+            || !/^[a-f0-9]{64}$/.test(accountAuthority.accountAccessRevision)) {
+            throw new Error('Disposable hostile mobile account authority is not scoped');
+        }
         auth = {
             claims: {} as never,
             accessToken: 'disposable-hostile-access-token',
             authzFingerprint,
+            contractVersion: 2,
+            accountAccess: accountAuthority.accountAccess,
+            accountAccessRevision: accountAuthority.accountAccessRevision,
             device: { id: deviceId, sessionId, userId, companyId: environment.companyId, platform: 'IOS' },
             user: {
                 id: userId,
@@ -210,6 +280,7 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             deviceSessionId: sessionId,
             leaseId: id('valid-lease'),
             authzVersion: authzFingerprint,
+            accountAccessRevision: accountAuthority.accountAccessRevision,
             protocolVersion: 2,
             expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
         }, Math.floor(NOW.getTime() / 1_000));
@@ -225,6 +296,7 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             random: () => 0,
             concurrency: 2,
         });
+        fieldService = createMobileFieldOperationsService({ tenantDb: getTenantPrisma });
     });
 
     afterAll(async () => {
@@ -324,6 +396,11 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             label: 'expired-lease',
             payload: { content: 'hostile expired lease must not apply' },
         });
+        const [clock] = await prisma.$queryRaw<Array<{ databaseNow: Date }>>`
+            SELECT clock_timestamp() AS "databaseNow"
+        `;
+        expect(clock?.databaseNow).toBeInstanceOf(Date);
+        const databaseNowSeconds = Math.floor(clock!.databaseNow.getTime() / 1_000);
         const tokenService = createMobileTokenService(TOKEN_SECRET);
         const expiredLease = tokenService.issueLeaseToken({
             companyId: environment.companyId,
@@ -333,9 +410,10 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
             deviceSessionId: auth.device.sessionId,
             leaseId: id('expired-lease'),
             authzVersion: auth.authzFingerprint,
+            accountAccessRevision: auth.accountAccessRevision,
             protocolVersion: 2,
-            expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) - 1,
-        }, Math.floor(NOW.getTime() / 1_000) - 3_600);
+            expiresAtSeconds: databaseNowSeconds - 1,
+        }, databaseNowSeconds - 3_600);
         await expect(service.acceptBatch(auth, batch({
             label: 'expired-lease',
             operations: [envelope],
@@ -383,5 +461,326 @@ integrationDescribe('mobile sync hostile acceptance on real disposable PostgreSQ
         expect(await prisma.workOrderComment.count({
             where: { workOrderId, content: { in: ['hostile dependency parent', 'hostile dependency child'] } },
         })).toBe(2);
+    });
+
+    it('rejects terminal mutation and accepts one signed correction successor through the normal batch path', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'correction-lineage',
+            status: 'CONFLICT',
+            operationType: 'WORK_ORDER_START',
+            payload: { expectedVersion: 1 },
+            baseVersion: '1',
+        });
+        await expect(prisma.mobileSyncOperation.update({
+            where: { opId: original.envelope.opId },
+            data: { payload: { expectedVersion: 999 } },
+        })).rejects.toThrow();
+
+        const correction = await fieldService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'CORRECT',
+            expectedState: 'CONFLICT',
+            expectedBaseVersion: '1',
+            idempotencyKey: `hostile-${environment.runNonce}-correction-intent`,
+        });
+        expect(correction).toMatchObject({
+            outcome: 'CORRECTION_REQUIRED',
+            state: 'CONFLICT',
+            replayed: false,
+        });
+
+        const successorBatchId = id('recovery-successor-batch');
+        const successor = operation({
+            batchId: successorBatchId,
+            label: 'recovery-successor',
+            operationType: 'WORK_ORDER_START',
+            payload: { expectedVersion: 1 },
+            baseVersion: '1',
+            correctionForOperationId: original.envelope.opId,
+        });
+        await expect(service.acceptBatch(auth, batch({ label: 'recovery-successor', operations: [successor] }), {
+            ipAddress: '127.0.0.1', requestId: 'recovery-successor',
+        })).resolves.toMatchObject({ replayed: false });
+        expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: successor.opId } }))
+            .toMatchObject({ correctionForOperationId: original.envelope.opId, status: 'ACCEPTED' });
+        expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: original.envelope.opId } }))
+            .toMatchObject({ status: 'CONFLICT', payloadHash: original.operation.payloadHash });
+        await expect(fieldService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'OMIT',
+            expectedState: 'CONFLICT',
+            expectedBaseVersion: '1',
+            idempotencyKey: `hostile-${environment.runNonce}-omit-after-successor`,
+        })).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_RECOVERY_ALREADY_RESOLVED' });
+
+        const duplicateBatchId = id('recovery-duplicate-successor-batch');
+        const duplicate = operation({
+            batchId: duplicateBatchId,
+            label: 'recovery-duplicate-successor',
+            operationType: 'WORK_ORDER_START',
+            payload: { expectedVersion: 1 },
+            baseVersion: '1',
+            correctionForOperationId: original.envelope.opId,
+        });
+        await expect(service.acceptBatch(auth, batch({ label: 'recovery-duplicate-successor', operations: [duplicate] }), {
+            ipAddress: '127.0.0.1', requestId: 'recovery-duplicate-successor',
+        })).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_MISMATCH' });
+        expect(await prisma.mobileSyncBatch.count({ where: { id: duplicateBatchId } })).toBe(0);
+        expect(await prisma.mobileSyncOperation.count({ where: { correctionForOperationId: original.envelope.opId } })).toBe(1);
+    });
+
+    it('commits one immutable omit receipt under concurrency and rejects a different request hash', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'omit-idempotency',
+            status: 'REJECTED',
+            operationType: 'COMMENT_APPEND',
+            payload: { content: 'terminal rejected comment' },
+        });
+        const command = {
+            protocolVersion: 2 as const,
+            schemaVersion: 1 as const,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'OMIT' as const,
+            expectedState: 'REJECTED' as const,
+            expectedBaseVersion: null,
+            idempotencyKey: `hostile-${environment.runNonce}-omit-once`,
+        };
+        const responses = await Promise.all([
+            fieldService.recoverSyncOperation(auth, command),
+            fieldService.recoverSyncOperation(auth, command),
+        ]);
+        expect(responses.map(({ replayed }) => replayed).sort()).toEqual([false, true]);
+        expect(await prisma.mobileSyncRecoveryReceipt.count({
+            where: { originalOperationId: original.operation.id, idempotencyKey: command.idempotencyKey },
+        })).toBe(1);
+        await expect(fieldService.recoverSyncOperation(auth, {
+            ...command,
+            expectedBaseVersion: 'different',
+        })).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_MISMATCH' });
+        expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: original.envelope.opId } }))
+            .toMatchObject({ status: 'REJECTED', payloadHash: original.operation.payloadHash });
+    });
+
+    it('rolls retry scheduling and its receipt back when the audit dependency fails', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'outage-rollback',
+            status: 'RETRYABLE',
+            operationType: 'COMMENT_APPEND',
+            payload: { content: 'retry after outage' },
+        });
+        const tenant = getTenantPrisma(environment.companyId);
+        const outage = new Error('simulated audit database outage');
+        const outageDb = {
+            $transaction: async <T>(
+                work: (tx: typeof tenant) => Promise<T>,
+                options?: { isolationLevel?: 'Serializable' },
+            ) => tenant.$transaction(async (tx) => {
+                const transaction = new Proxy(tx as object, {
+                    get(target, property, receiver) {
+                        if (property !== 'activityLog') return Reflect.get(target, property, receiver);
+                        const delegate = Reflect.get(target, property, receiver) as object;
+                        return new Proxy(delegate, {
+                            get(delegateTarget, delegateProperty, delegateReceiver) {
+                                if (delegateProperty === 'create') return async () => { throw outage; };
+                                return Reflect.get(delegateTarget, delegateProperty, delegateReceiver);
+                            },
+                        });
+                    },
+                }) as typeof tenant;
+                return work(transaction);
+            }, options),
+        } as unknown as typeof tenant;
+        const outageService = createMobileFieldOperationsService({ tenantDb: () => outageDb });
+        const idempotencyKey = `hostile-${environment.runNonce}-outage-rollback`;
+        await expect(outageService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'RETRY',
+            expectedState: 'RETRYABLE',
+            expectedBaseVersion: null,
+            idempotencyKey,
+        })).rejects.toBe(outage);
+        expect(await prisma.mobileSyncRecoveryReceipt.count({ where: { idempotencyKey } })).toBe(0);
+        expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: original.envelope.opId } }))
+            .toMatchObject({ status: 'RETRYABLE', availableAt: original.operation.availableAt });
+    });
+
+    it('rejects OMIT when the facility is deactivated after resolution but before the recovery lock', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'facility-revocation-race',
+            status: 'REJECTED',
+            operationType: 'COMMENT_APPEND',
+            payload: { content: 'facility revocation race' },
+        });
+        let signalResolved!: () => void;
+        let releaseResolution!: () => void;
+        const resolved = new Promise<void>((resolve) => { signalResolved = resolve; });
+        const release = new Promise<void>((resolve) => { releaseResolution = resolve; });
+        const raceService = createMobileFieldOperationsService({
+            tenantDb: getTenantPrisma,
+            resolveFacility: async (db, currentAuth, facilityId) => {
+                const facility = await resolveMobileFieldFacility(db, currentAuth, facilityId);
+                signalResolved();
+                await release;
+                return facility;
+            },
+        });
+        const recovery = raceService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'OMIT',
+            expectedState: 'REJECTED',
+            expectedBaseVersion: null,
+            idempotencyKey: `hostile-${environment.runNonce}-facility-revocation-race`,
+        }).then(
+            (value) => ({ value, error: null }),
+            (error: unknown) => ({ value: null, error }),
+        );
+
+        await resolved;
+        await prisma.facility.update({
+            where: { id: environment.facilityId },
+            data: { isActive: false },
+        });
+        releaseResolution();
+        try {
+            const result = await recovery;
+            expect(result.error).toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+            expect(result.value).toBeNull();
+            expect(await prisma.mobileSyncRecoveryReceipt.count({
+                where: { originalOperationId: original.operation.id },
+            })).toBe(0);
+        } finally {
+            await prisma.facility.update({
+                where: { id: environment.facilityId },
+                data: { isActive: true },
+            });
+        }
+    });
+
+    it('rejects CORRECT when the assignment is revoked after resolution but before the recovery lock', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'assignment-revocation-race',
+            status: 'CONFLICT',
+            operationType: 'WORK_ORDER_START',
+            payload: { expectedVersion: 1 },
+            baseVersion: '1',
+        });
+        let signalResolved!: () => void;
+        let releaseResolution!: () => void;
+        const resolved = new Promise<void>((resolve) => { signalResolved = resolve; });
+        const release = new Promise<void>((resolve) => { releaseResolution = resolve; });
+        const raceService = createMobileFieldOperationsService({
+            tenantDb: getTenantPrisma,
+            resolveFacility: async (db, currentAuth, facilityId) => {
+                const facility = await resolveMobileFieldFacility(db, currentAuth, facilityId);
+                signalResolved();
+                await release;
+                return facility;
+            },
+        });
+        const recovery = raceService.recoverSyncOperation(auth, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'CORRECT',
+            expectedState: 'CONFLICT',
+            expectedBaseVersion: '1',
+            idempotencyKey: `hostile-${environment.runNonce}-assignment-revocation-race`,
+        }).then(
+            (value) => ({ value, error: null }),
+            (error: unknown) => ({ value: null, error }),
+        );
+
+        await resolved;
+        await prisma.facilityAssignment.delete({
+            where: { userId_facilityId: { userId: auth.user.id, facilityId: environment.facilityId } },
+        });
+        releaseResolution();
+        try {
+            const result = await recovery;
+            expect(result.error).toMatchObject({ statusCode: 404, code: 'MOBILE_FACILITY_NOT_FOUND' });
+            expect(result.value).toBeNull();
+            expect(await prisma.mobileSyncRecoveryReceipt.count({
+                where: { originalOperationId: original.operation.id },
+            })).toBe(0);
+        } finally {
+            await prisma.facilityAssignment.create({
+                data: {
+                    id: id('assignment'),
+                    companyId: environment.companyId,
+                    facilityId: environment.facilityId,
+                    userId: auth.user.id,
+                },
+            });
+        }
+    });
+
+    it('denies foreign tenant, facility and live viewer recovery without receipt or operation side effects', async () => {
+        const original = await seedRecoveryOperation({
+            label: 'scope-denial',
+            status: 'REJECTED',
+            operationType: 'COMMENT_APPEND',
+            payload: { content: 'scope denial' },
+        });
+        const receiptCount = await prisma.mobileSyncRecoveryReceipt.count({
+            where: { originalOperationId: original.operation.id },
+        });
+        const command = {
+            protocolVersion: 2 as const,
+            schemaVersion: 1 as const,
+            facilityId: environment.facilityId,
+            operationId: original.envelope.opId,
+            action: 'OMIT' as const,
+            expectedState: 'REJECTED' as const,
+            expectedBaseVersion: null,
+            idempotencyKey: `hostile-${environment.runNonce}-scope-denial`,
+        };
+        const foreignTenantAuth = {
+            ...auth,
+            device: { ...auth.device, companyId: environment.decoyCompanyId },
+            user: { ...auth.user, companyId: environment.decoyCompanyId },
+        };
+        await expect(fieldService.recoverSyncOperation(foreignTenantAuth, command))
+            .rejects.toMatchObject({ statusCode: 403 });
+        await expect(fieldService.recoverSyncOperation(auth, {
+            ...command,
+            facilityId: id('foreign-facility'),
+            idempotencyKey: `${command.idempotencyKey}-facility`,
+        })).rejects.toMatchObject({ statusCode: 404 });
+
+        await prisma.user.update({ where: { id: auth.user.id }, data: { role: UserRole.VIEWER } });
+        const viewerState = await prisma.user.findUniqueOrThrow({
+            where: { id: auth.user.id },
+            select: USER_AUTHORIZATION_STATE_SELECT,
+        });
+        const viewerFingerprint = buildUserAuthorizationVersion(viewerState);
+        await prisma.mobileDevice.update({ where: { id: auth.device.id }, data: { authzFingerprint: viewerFingerprint } });
+        const viewerAuth = {
+            ...auth,
+            authzFingerprint: viewerFingerprint,
+            user: { ...auth.user, role: UserRole.VIEWER },
+        };
+        await expect(fieldService.recoverSyncOperation(viewerAuth, {
+            ...command,
+            idempotencyKey: `${command.idempotencyKey}-viewer`,
+        })).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_MUTATION_FORBIDDEN' });
+        expect(await prisma.mobileSyncRecoveryReceipt.count({
+            where: { originalOperationId: original.operation.id },
+        })).toBe(receiptCount);
+        expect(await prisma.mobileSyncOperation.findUniqueOrThrow({ where: { opId: original.envelope.opId } }))
+            .toMatchObject({ status: 'REJECTED', payloadHash: original.operation.payloadHash });
     });
 });

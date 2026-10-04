@@ -26,6 +26,33 @@ function write(file, contents, mode = 0o600) {
   fs.writeFileSync(file, contents, { mode });
 }
 
+async function waitForStablePostgres(composeArgs, options) {
+  const deadline = Date.now() + 60_000;
+  let priorIdentity = '';
+  let consecutiveSuccesses = 0;
+  let lastDiagnostic = 'PostgreSQL did not answer the stability probe';
+  while (Date.now() < deadline) {
+    const result = spawnSync('docker', [
+      ...composeArgs,
+      'exec', '-T', 'db',
+      'psql', '-U', 'postgres', '-d', 'neryth', '-qAt', '-v', 'ON_ERROR_STOP=1',
+      '-c', "select current_setting('server_version_num')::int/10000, pg_is_in_recovery(), pg_postmaster_start_time()::text",
+    ], { ...options, encoding: 'utf8' });
+    const identity = result.status === 0 ? result.stdout.trim() : '';
+    if (/^15\|f\|\S/u.test(identity)) {
+      consecutiveSuccesses = identity === priorIdentity ? consecutiveSuccesses + 1 : 1;
+      priorIdentity = identity;
+      if (consecutiveSuccesses >= 3) return;
+    } else {
+      consecutiveSuccesses = 0;
+      priorIdentity = '';
+      lastDiagnostic = (result.stderr || result.stdout || `psql exited ${String(result.status)}`).trim();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.fail(`PG15 did not remain SQL-ready with one postmaster identity: ${lastDiagnostic}`);
+}
+
 function composeSource(project) {
   return `services:
   wal-archive-init:
@@ -140,7 +167,7 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
     NERYTH_STATE_DIR: state,
   };
   const composeArgs = ['compose', '--project-name', project, '-f', compose];
-  let targetSha = '';
+  let targetSha;
   const targetShas = [];
 
   t.after(() => {
@@ -155,9 +182,12 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
   });
 
   fs.mkdirSync(path.join(fixture, 'scripts'));
+  fs.mkdirSync(path.join(fixture, 'scripts', 'lib'));
   fs.mkdirSync(path.join(fixture, 'backups'));
   fs.copyFileSync(path.join(root, 'scripts', 'upgrade-postgres-major.sh'), script);
   fs.chmodSync(script, 0o755);
+  write(path.join(fixture, 'scripts', 'lib', 'backup-manifest.sh'),
+    'verify_owner_mac_recovery_evidence() { [ "$1" = latest ]; }\n');
   write(path.join(fixture, '.gitignore'), '.env\nbackups/\n');
   write(compose, composeSource(project));
   write(envPath, [
@@ -176,11 +206,13 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
   run(git, ['init', '-q'], { cwd: fixture, env: baseEnv });
   run(git, ['config', 'user.name', 'Neryth Test'], { cwd: fixture, env: baseEnv });
   run(git, ['config', 'user.email', 'test@neryth.invalid'], { cwd: fixture, env: baseEnv });
-  run(git, ['add', '.gitignore', 'docker-compose.prod.yml', 'scripts/upgrade-postgres-major.sh'], { cwd: fixture, env: baseEnv });
+  run(git, ['add', '.gitignore', 'docker-compose.prod.yml', 'scripts/upgrade-postgres-major.sh',
+    'scripts/lib/backup-manifest.sh'], { cwd: fixture, env: baseEnv });
   run(git, ['commit', '-qm', 'source pg15'], { cwd: fixture, env: baseEnv });
   const sourceSha = run(git, ['rev-parse', 'HEAD'], { cwd: fixture, env: baseEnv });
 
   run('docker', [...composeArgs, 'up', '-d', '--wait', 'db'], { cwd: fixture, env: baseEnv, timeout: 90_000 });
+  await waitForStablePostgres(composeArgs, { cwd: fixture, env: baseEnv });
   run('docker', [...composeArgs, 'exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'neryth', '-v', 'ON_ERROR_STOP=1', '-c', [
     'CREATE EXTENSION vector;',
     "CREATE ROLE app_tenant_role NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;",
@@ -217,6 +249,11 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
     completed_epoch: Math.floor(Date.now() / 1000),
     offsite_committed: true,
     offsite_provider: 'owner-mac-encrypted-pull',
+    owner_mac_recovery_ack: {
+      version: 1,
+      identity: 'neryth-owner-mac-backup',
+      namespace: 'neryth-owner-mac-recovery-ack-v1',
+    },
     manifest_sha256: manifestSha,
     source_sha: sourceSha,
   })}\n`);

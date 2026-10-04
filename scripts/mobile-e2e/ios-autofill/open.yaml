@@ -1,0 +1,32 @@
+appId: com.apple.Preferences
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: com.apple.settings.general
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: com.apple.settings.general
+        enabled: true
+      notVisible:
+        id: AUTOFILL
+    commands:
+      - tapOn:
+          id: com.apple.settings.general
+          enabled: true
+          point: "20%,50%"
+      - waitForAnimationToEnd:
+          timeout: 2000
+- extendedWaitUntil:
+    visible:
+      id: AUTOFILL
+    timeout: 10000
+- tapOn:
+    id: AUTOFILL
+- assertVisible:
+    id: AutoFillToggle

@@ -46,7 +46,7 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         await loggedInAdmin.getByRole('button', { name: 'Create user', exact: true }).click();
         await loggedInAdmin.getByLabel('Name', { exact: true }).fill('Audit Invitation Target');
         await loggedInAdmin.getByLabel('Email', { exact: true }).fill(invitationEmail);
-        await loggedInAdmin.getByLabel('Access role', { exact: true }).selectOption('VIEWER');
+        await loggedInAdmin.getByLabel('Account permission', { exact: true }).selectOption('VIEWER');
 
         const createResponsePromise = loggedInAdmin.waitForResponse((response) => isTenantAccessCreate(response.request()));
         await loggedInAdmin.getByRole('button', { name: 'Create user', exact: true }).last().click();
@@ -91,7 +91,7 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         const row = loggedInAdmin.getByRole('row').filter({ hasText: invitationEmail });
         await expect(row).toHaveCount(1);
         const delivery = row.getByRole('region', {
-            name: 'Invitation delivery Audit Invitation Target',
+            name: 'Email verification Audit Invitation Target',
             exact: true,
         });
         await expect(delivery).toBeVisible();

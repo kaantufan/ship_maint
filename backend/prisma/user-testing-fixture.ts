@@ -233,6 +233,7 @@ async function createReleaseLoadFixture(
             index,
             userId: user.id,
             facilityId: facilities[index % facilities.length].id,
+            securityVersion: user.securityVersion,
             accessToken: jwt.sign({
                 userId: user.id,
                 email: user.email,
@@ -240,6 +241,7 @@ async function createReleaseLoadFixture(
                 companyId: user.companyId,
                 type: 'user',
                 authzVersion,
+                securityVersion: user.securityVersion,
                 releaseLoadFacilityId: facilities[index % facilities.length].id,
             }, jwtSecret, { algorithm: 'HS256', expiresIn: '30m' }),
         };

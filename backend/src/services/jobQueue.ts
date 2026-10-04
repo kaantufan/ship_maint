@@ -11,6 +11,8 @@ import {
     setSendGridMonitorReady,
 } from './sendgridDeliverabilityMonitor';
 import { drainStorageDeletionOutbox } from './storageDeletionOutboxService';
+import { runSubscriptionLifecycleReconciliation } from '../workers/subscriptionLifecycleWorker';
+import { drainSelfServiceVerificationCommands } from './selfServiceVerificationCommandService';
 
 let boss: PgBoss | null = null;
 
@@ -22,6 +24,8 @@ const JOBS = {
     SENDGRID_DELIVERABILITY_MONITOR: 'sendgrid-deliverability-monitor',
     SENDGRID_DAILY_ESCALATION: 'sendgrid-daily-escalation',
     STORAGE_DELETION_RECONCILE: 'storage-deletion-reconcile',
+    SUBSCRIPTION_LIFECYCLE_RECONCILE: 'subscription-lifecycle-reconcile',
+    SELF_SERVICE_VERIFICATION_COMMANDS: 'self-service-verification-commands',
 } as const;
 
 /**
@@ -183,6 +187,16 @@ async function registerJobHandlers(): Promise<void> {
         await drainStorageDeletionOutbox();
     });
 
+    await boss.work(JOBS.SUBSCRIPTION_LIFECYCLE_RECONCILE, { localConcurrency: 1 }, async () => {
+        const result = await runSubscriptionLifecycleReconciliation();
+        logger.info('Job completed: subscription lifecycle reconciliation', { result });
+    });
+
+    await boss.work(JOBS.SELF_SERVICE_VERIFICATION_COMMANDS, { localConcurrency: 1 }, async () => {
+        const result = await drainSelfServiceVerificationCommands();
+        logger.info('Job completed: self-service verification commands', { result });
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -216,6 +230,14 @@ async function scheduleRecurringJobs(): Promise<void> {
     });
 
     await boss.schedule(JOBS.STORAGE_DELETION_RECONCILE, '* * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.SUBSCRIPTION_LIFECYCLE_RECONCILE, '15 * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.SELF_SERVICE_VERIFICATION_COMMANDS, '* * * * *', {}, {
         tz: 'UTC',
     });
 

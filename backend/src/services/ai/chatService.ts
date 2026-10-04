@@ -23,6 +23,7 @@ import {
     withRateLimitAsyncIterable,
     AIProviderError,
     checkProviderHealth,
+    AI_PROVIDER_RUNTIME_LIMITS,
 } from './aiProviderService';
 import {
     retrieveContext,
@@ -59,7 +60,14 @@ import {
 import { ErrorCode } from '../../utils/errors';
 import { HttpError } from '../../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from './quotaService';
+import { assertAiAssistEntitlement } from '../subscriptionAiEntitlementService';
 import logger from '../../config/logger';
+import {
+    AI_PROMPT_MAX_INPUT_TOKENS,
+    budgetProviderPrompt,
+    estimateProviderTextTokenUpperBound,
+    type ProviderPromptHistoryMessage,
+} from './promptBudget';
 
 /** Chat message format for storage */
 export interface ChatMessage {
@@ -169,6 +177,97 @@ const RAG_CONTEXT_SUFFIX = [
     'If the context does not contain the requested fact, reply exactly:',
     'INSUFFICIENT_EVIDENCE: the manuals do not provide this fact',
 ].join('\n');
+
+interface ProviderTokenUsage {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+}
+
+interface ConservativeChatQuotaBudget extends ProviderTokenUsage {
+    estimatedCostUsd: number | null;
+}
+
+function extractProviderTokenUsage(
+    value: unknown,
+    maximum?: ProviderTokenUsage,
+): ProviderTokenUsage | null {
+    if (!value || typeof value !== 'object') return null;
+    const usage = (value as Record<string, unknown>).usage_metadata;
+    if (!usage || typeof usage !== 'object') return null;
+    const record = usage as Record<string, unknown>;
+    const inputTokens = record.input_tokens;
+    const outputTokens = record.output_tokens;
+    const totalTokens = record.total_tokens;
+    if (
+        !Number.isSafeInteger(inputTokens)
+        || !Number.isSafeInteger(outputTokens)
+        || !Number.isSafeInteger(totalTokens)
+        || (inputTokens as number) < 0
+        || (outputTokens as number) < 0
+        || totalTokens !== (inputTokens as number) + (outputTokens as number)
+        || (maximum !== undefined && (
+            (inputTokens as number) > maximum.inputTokens
+            || (outputTokens as number) > maximum.outputTokens
+            || (totalTokens as number) > maximum.totalTokens
+        ))
+    ) {
+        return null;
+    }
+    return {
+        inputTokens: inputTokens as number,
+        outputTokens: outputTokens as number,
+        totalTokens: totalTokens as number,
+    };
+}
+
+function buildConservativeChatQuotaBudget(
+    estimatedInputTokens: number,
+): ConservativeChatQuotaBudget {
+    const modelInfo = getModelInfo();
+    const inputTokens = estimatedInputTokens
+        * AI_PROVIDER_RUNTIME_LIMITS.maxAttempts;
+    const outputTokens = AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens
+        * AI_PROVIDER_RUNTIME_LIMITS.maxAttempts;
+    return {
+        inputTokens,
+        outputTokens,
+        totalTokens: inputTokens + outputTokens,
+        estimatedCostUsd: estimateCost(
+            modelInfo.provider,
+            modelInfo.chatModel,
+            inputTokens,
+            outputTokens,
+        ),
+    };
+}
+
+async function reserveFinalChatQuota(
+    companyId: string,
+    userId: string,
+    estimatedInputTokens: number,
+    preliminaryReservation: AiQuotaReservation | null,
+): Promise<{
+    reservation: AiQuotaReservation | null;
+    budget: ConservativeChatQuotaBudget;
+}> {
+    await assertAiAssistEntitlement(companyId, userId);
+    const budget = buildConservativeChatQuotaBudget(estimatedInputTokens);
+    if (preliminaryReservation) {
+        await preliminaryReservation.resize(
+            budget.totalTokens,
+            budget.estimatedCostUsd,
+        );
+        return { reservation: preliminaryReservation, budget };
+    }
+    const reservation = await assertAiQuotaAvailable(
+        companyId,
+        userId,
+        budget.totalTokens,
+        budget.estimatedCostUsd,
+    );
+    return { reservation, budget };
+}
 
 export const INSUFFICIENT_EVIDENCE_CODE = 'INSUFFICIENT_EVIDENCE' as const;
 const INSUFFICIENT_EVIDENCE_MESSAGE = 'There is not enough relevant facility evidence to answer this question.';
@@ -563,31 +662,50 @@ function buildMessageHistory(
     messages: ChatMessage[],
     preparedSystemPrompt: string,
     boundaryPolicy: ProviderDataBoundaryPolicy,
-): BaseMessage[] {
+    preparedCurrentUserMessage: string,
+): { messages: BaseMessage[]; estimatedInputTokens: number } {
     const history: BaseMessage[] = [new SystemMessage(preparedSystemPrompt)];
 
     // Only include recent messages to stay within context limits
     const recentMessages = messages.slice(-MAX_CONVERSATION_HISTORY);
-
+    const preparedHistory: ProviderPromptHistoryMessage[] = [];
     for (const msg of recentMessages) {
-        switch (msg.role) {
-            case 'user':
-                // A-06: Sanitize historic user messages
-                history.push(new HumanMessage(
-                    prepareProviderData(sanitizeUserInput(msg.content), boundaryPolicy),
-                ));
-                break;
-            case 'assistant':
-                history.push(new AIMessage(prepareProviderData(
+        if (msg.role === 'user') {
+            preparedHistory.push({
+                role: 'user' as const,
+                content: prepareProviderData(
+                    sanitizeUserInput(msg.content),
+                    boundaryPolicy,
+                ),
+            });
+            continue;
+        }
+        if (msg.role === 'assistant') {
+            preparedHistory.push({
+                role: 'assistant' as const,
+                content: prepareProviderData(
                     neutralizeSourceMarkers(msg.content),
                     boundaryPolicy,
-                )));
-                break;
-            // System messages are handled separately
+                ),
+            });
         }
     }
+    const budgeted = budgetProviderPrompt({
+        systemPrompt: preparedSystemPrompt,
+        currentUserMessage: preparedCurrentUserMessage,
+        history: preparedHistory,
+    });
+    for (const message of budgeted.history) {
+        history.push(message.role === 'user'
+            ? new HumanMessage(message.content)
+            : new AIMessage(message.content));
+    }
+    history.push(new HumanMessage(preparedCurrentUserMessage));
 
-    return history;
+    return {
+        messages: history,
+        estimatedInputTokens: budgeted.estimatedInputTokens,
+    };
 }
 
 function prepareBaseSystemPrompt(
@@ -603,17 +721,23 @@ function prepareBaseSystemPrompt(
 function resolveProviderContextBudget(
     requestedMaxLength: number | undefined,
     preparedBaseSystemPrompt: string,
-    boundaryPolicy: ProviderDataBoundaryPolicy,
+    preparedCurrentUserMessage: string,
 ): number {
     const requestedLength = typeof requestedMaxLength === 'number'
         && Number.isFinite(requestedMaxLength)
         ? Math.max(0, Math.floor(requestedMaxLength))
         : MAX_CONTEXT_CHARS;
-    const fixedLength = Array.from(
-        `${preparedBaseSystemPrompt}${RAG_CONTEXT_PREFIX}${RAG_CONTEXT_SUFFIX}`,
-    ).length;
-    const availableLength = Math.max(0, boundaryPolicy.maxLength - fixedLength);
-    return Math.min(requestedLength, availableLength);
+    const fixedSystemPrompt = `${preparedBaseSystemPrompt}${RAG_CONTEXT_PREFIX}${RAG_CONTEXT_SUFFIX}`;
+    const fixedTokens = estimateProviderTextTokenUpperBound(fixedSystemPrompt)
+        + estimateProviderTextTokenUpperBound(preparedCurrentUserMessage)
+        + 2;
+    const availableTokens = Math.max(
+        0,
+        AI_PROMPT_MAX_INPUT_TOKENS - fixedTokens,
+    );
+    // Context assembly is character-bounded. Four UTF-8 bytes per UTF-16 code
+    // unit is a safe conversion even for CJK, emoji and malformed surrogates.
+    return Math.min(requestedLength, Math.floor(availableTokens / 4));
 }
 
 function composePreparedSystemPrompt(
@@ -765,9 +889,10 @@ export async function chat(
     const startTime = Date.now();
     const stageTimings = createStageTimings();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
-    let providerCompleted = false;
+    let providerAttempted = false;
     let costPersisted = false;
     let reservationRetained = false;
+    let providerUsageLeavesRetryBillingAmbiguous = false;
 
     try {
         const modelInfo = getModelInfo();
@@ -778,22 +903,22 @@ export async function chat(
             getSystemPrompt(chatbotType),
             boundaryPolicy,
         );
+        const preparedUserMessage = prepareProviderData(
+            sanitizeUserInput(message),
+            boundaryPolicy,
+        );
+        budgetProviderPrompt({
+            systemPrompt: preparedBaseSystemPrompt,
+            currentUserMessage: preparedUserMessage,
+            history: [],
+        });
         const providerContextBudget = resolveProviderContextBudget(
             options.maxContextLength,
             preparedBaseSystemPrompt,
-            boundaryPolicy,
+            preparedUserMessage,
         );
         const providerContextProjection = (value: string) => (
             prepareProviderData(value, boundaryPolicy)
-        );
-        const estimatedTokens = message.length / 4 + providerContextBudget / 4;
-        const estimatedInputTokens = Math.ceil(estimatedTokens * 0.75);
-        const estimatedOutputTokens = Math.ceil(estimatedTokens * 0.25);
-        quotaReservation ??= await assertAiQuotaAvailable(
-            companyId,
-            userId,
-            estimatedTokens,
-            estimateCost(modelInfo.provider, modelInfo.chatModel, estimatedInputTokens, estimatedOutputTokens),
         );
         // Get or create conversation
         let conversationId = options.conversationId;
@@ -896,39 +1021,55 @@ export async function chat(
         );
 
         // Build message history
-        const messages = buildMessageHistory(history || [], preparedSystemPrompt, boundaryPolicy);
-        // A-06: Sanitize current user message
-        messages.push(new HumanMessage(
-            prepareProviderData(sanitizeUserInput(message), boundaryPolicy),
-        ));
+        // A-06: Sanitize current user message, then apply one total provider
+        // budget across system, history, context, and the current request.
+        const providerPrompt = buildMessageHistory(
+            history || [],
+            preparedSystemPrompt,
+            boundaryPolicy,
+            preparedUserMessage,
+        );
+        const messages = providerPrompt.messages;
+        const finalQuota = await reserveFinalChatQuota(
+            companyId,
+            userId,
+            providerPrompt.estimatedInputTokens,
+            quotaReservation,
+        );
+        quotaReservation = finalQuota.reservation;
 
         const providerStartedAt = Date.now();
-        let response: { content: string | unknown };
+        let response: { content: string | unknown; usage_metadata?: unknown };
         try {
             // MANUAL answers must be reproducible; caller overrides are ignored.
             const model = createChatModel(
                 true,
                 resolveChatTemperature(chatbotType, options.temperature),
             );
+            providerAttempted = true;
             response = await withRateLimit(
                 () => model.invoke(
                     messages,
                     options.abortSignal ? { signal: options.abortSignal } : undefined,
                 ),
-                message.length / 4 + (context.content?.length || 0) / 4
-            ) as { content: string | unknown };
+                providerPrompt.estimatedInputTokens
+                    + AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+            ) as { content: string | unknown; usage_metadata?: unknown };
         } finally {
             stageTimings.provider = elapsedSince(providerStartedAt);
         }
-        providerCompleted = true;
-
         const content = typeof response.content === 'string'
             ? response.content
             : JSON.stringify(response.content);
 
-        // Estimate tokens
-        const promptTokens = messages.reduce((sum, m) => sum + (m.content as string).length / 4, 0);
-        const completionTokens = content.length / 4;
+        const providerUsage = extractProviderTokenUsage(
+            response,
+            finalQuota.budget,
+        );
+        const promptTokens = providerUsage?.inputTokens
+            ?? providerPrompt.estimatedInputTokens;
+        const completionTokens = providerUsage?.outputTokens
+            ?? estimateProviderTextTokenUpperBound(content);
 
         const providerAbstained = evidenceBoundChat && isProviderAbstention(content);
         const citationSelection = evidenceBoundChat
@@ -975,12 +1116,25 @@ export async function chat(
                 model: completedModelInfo.chatModel,
                 operation: 'chat',
                 chatbotType,
-                inputTokens: Math.ceil(promptTokens),
-                outputTokens: Math.ceil(completionTokens),
+                inputTokens: providerUsage?.inputTokens
+                    ?? (quotaReservation
+                        ? finalQuota.budget.inputTokens
+                        : providerPrompt.estimatedInputTokens),
+                outputTokens: providerUsage?.outputTokens
+                    ?? (quotaReservation
+                        ? finalQuota.budget.outputTokens
+                        : completionTokens),
                 durationMs: elapsedSince(startTime),
                 success: true,
             }, { strict: quotaReservation !== null });
             costPersisted = true;
+            // LangChain/OpenAI expose usage_metadata for the successful SDK
+            // response, not a receipt for every hidden retry. Keep the full
+            // three-attempt hard-stop reservation until expiry rather than
+            // treating final-attempt usage as proof that earlier attempts were
+            // unbilled.
+            providerUsageLeavesRetryBillingAmbiguous = providerUsage !== null
+                && AI_PROVIDER_RUNTIME_LIMITS.maxAttempts > 1;
         } finally {
             stageTimings.persistence = elapsedSince(persistenceStartedAt);
         }
@@ -1046,7 +1200,11 @@ export async function chat(
         });
         throw new ChatServiceError('Chat completion failed');
     } finally {
-        if (quotaReservation && providerCompleted && !costPersisted) {
+        if (
+            quotaReservation
+            && providerAttempted
+            && (!costPersisted || providerUsageLeavesRetryBillingAmbiguous)
+        ) {
             quotaReservation.retainUntilExpiry();
             reservationRetained = true;
         }
@@ -1074,9 +1232,10 @@ export async function* streamChat(
     const startTime = Date.now();
     const stageTimings = createStageTimings();
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
-    let providerCompleted = false;
+    let providerAttempted = false;
     let costPersisted = false;
     let reservationRetained = false;
+    let providerUsageLeavesRetryBillingAmbiguous = false;
 
     try {
         const modelInfo = getModelInfo();
@@ -1087,22 +1246,22 @@ export async function* streamChat(
             getSystemPrompt(chatbotType),
             boundaryPolicy,
         );
+        const preparedUserMessage = prepareProviderData(
+            sanitizeUserInput(message),
+            boundaryPolicy,
+        );
+        budgetProviderPrompt({
+            systemPrompt: preparedBaseSystemPrompt,
+            currentUserMessage: preparedUserMessage,
+            history: [],
+        });
         const providerContextBudget = resolveProviderContextBudget(
             options.maxContextLength,
             preparedBaseSystemPrompt,
-            boundaryPolicy,
+            preparedUserMessage,
         );
         const providerContextProjection = (value: string) => (
             prepareProviderData(value, boundaryPolicy)
-        );
-        const estimatedTokens = message.length / 4 + providerContextBudget / 4;
-        const estimatedInputTokens = Math.ceil(estimatedTokens * 0.75);
-        const estimatedOutputTokens = Math.ceil(estimatedTokens * 0.25);
-        quotaReservation ??= await assertAiQuotaAvailable(
-            companyId,
-            userId,
-            estimatedTokens,
-            estimateCost(modelInfo.provider, modelInfo.chatModel, estimatedInputTokens, estimatedOutputTokens),
         );
         // Get or create conversation
         let conversationId = options.conversationId;
@@ -1203,20 +1362,28 @@ export async function* streamChat(
         );
 
         // Build message history
-        const messages = buildMessageHistory(history || [], preparedSystemPrompt, boundaryPolicy);
-        // A-06: Sanitize current user message
-        messages.push(new HumanMessage(
-            prepareProviderData(sanitizeUserInput(message), boundaryPolicy),
-        ));
+        const providerPrompt = buildMessageHistory(
+            history || [],
+            preparedSystemPrompt,
+            boundaryPolicy,
+            preparedUserMessage,
+        );
+        const messages = providerPrompt.messages;
+        const finalQuota = await reserveFinalChatQuota(
+            companyId,
+            userId,
+            providerPrompt.estimatedInputTokens,
+            quotaReservation,
+        );
+        quotaReservation = finalQuota.reservation;
 
         // Stream response while holding the shared provider admission slot for
         // the complete async iteration, including consumer cancellation.
         let fullContent = '';
         let evidenceResponseExceededLimit = false;
-        let providerCompletionChars = 0;
-        const providerTokenEstimate = Math.ceil(
-            messages.reduce((sum, item) => sum + String(item.content).length / 4, 0)
-        );
+        let providerUsage: ProviderTokenUsage | null = null;
+        const providerReservationEstimate = providerPrompt.estimatedInputTokens
+            + AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens;
         const providerStartedAt = Date.now();
         try {
             const model = createChatModel(
@@ -1224,19 +1391,23 @@ export async function* streamChat(
                 resolveChatTemperature(chatbotType, options.temperature),
             );
             const stream = withRateLimitAsyncIterable(
-                () => model.stream(
+                providerSignal => model.stream(
                     messages,
-                    options.abortSignal ? { signal: options.abortSignal } : undefined
+                    { signal: providerSignal },
                 ),
-                providerTokenEstimate,
+                providerReservationEstimate,
                 { signal: options.abortSignal }
             );
 
+            providerAttempted = true;
             for await (const chunk of stream) {
+                providerUsage = extractProviderTokenUsage(
+                    chunk,
+                    finalQuota.budget,
+                ) ?? providerUsage;
                 const content = typeof chunk.content === 'string'
                     ? chunk.content
                     : JSON.stringify(chunk.content);
-                providerCompletionChars += content.length;
 
                 if (
                     evidenceBoundChat
@@ -1260,8 +1431,6 @@ export async function* streamChat(
         } finally {
             stageTimings.provider = elapsedSince(providerStartedAt);
         }
-        providerCompleted = true;
-
         // Calculate confidence
         const confidence = calculateConfidence(context);
         const providerAbstained = evidenceBoundChat && isProviderAbstention(fullContent);
@@ -1320,12 +1489,20 @@ export async function* streamChat(
                 model: completedModelInfo.chatModel,
                 operation: 'chat',
                 chatbotType,
-                inputTokens: providerTokenEstimate,
-                outputTokens: Math.ceil(providerCompletionChars / 4),
+                inputTokens: providerUsage?.inputTokens
+                    ?? (quotaReservation
+                        ? finalQuota.budget.inputTokens
+                        : providerPrompt.estimatedInputTokens),
+                outputTokens: providerUsage?.outputTokens
+                    ?? (quotaReservation
+                        ? finalQuota.budget.outputTokens
+                        : estimateProviderTextTokenUpperBound(fullContent)),
                 durationMs: elapsedSince(startTime),
                 success: true,
             }, { strict: quotaReservation !== null });
             costPersisted = true;
+            providerUsageLeavesRetryBillingAmbiguous = providerUsage !== null
+                && AI_PROVIDER_RUNTIME_LIMITS.maxAttempts > 1;
         } finally {
             stageTimings.persistence = elapsedSince(persistenceStartedAt);
         }
@@ -1362,7 +1539,11 @@ export async function* streamChat(
         }
         throw new ChatServiceError('Streaming chat failed');
     } finally {
-        if (quotaReservation && providerCompleted && !costPersisted) {
+        if (
+            quotaReservation
+            && providerAttempted
+            && (!costPersisted || providerUsageLeavesRetryBillingAmbiguous)
+        ) {
             quotaReservation.retainUntilExpiry();
             reservationRetained = true;
         }

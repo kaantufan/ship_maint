@@ -48,7 +48,7 @@ export default function WorkspaceSelect() {
                 navigate('/login', { replace: true });
                 return;
             }
-            login(response.data.accessToken, response.data.refreshToken, response.data.user);
+            login(response.data.accessToken, response.data.user);
             toast.success(t('auth.welcomeMessage'));
             navigate('/', { replace: true });
         } catch {

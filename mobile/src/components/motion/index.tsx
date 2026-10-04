@@ -1,0 +1,192 @@
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  AppState,
+  Easing,
+  Pressable,
+  type PressableProps,
+  type ViewProps,
+} from 'react-native';
+
+import { createMotionPolicyController, type MotionAccessibilityAdapter } from '@/design/motionPolicy';
+import { useUIStore } from '@/store/uiStore';
+
+export type MotionKind = 'press' | 'state' | 'step' | 'panel' | 'container';
+export type MotionDurationContext = Readonly<{ reduceMotion?: boolean; active?: boolean }>;
+
+const MOTION_DURATIONS: Readonly<Record<MotionKind, number>> = Object.freeze({
+  press: 120,
+  state: 180,
+  step: 220,
+  panel: 260,
+  container: 320,
+});
+
+export function motionDuration(kind: MotionKind, context: MotionDurationContext = {}): number {
+  if (context.reduceMotion === true || context.active === false) return 0;
+  return MOTION_DURATIONS[kind];
+}
+
+type MotionContextValue = Readonly<{
+  reduceMotion: boolean;
+  active: boolean;
+}>;
+export const MotionContext = createContext<MotionContextValue>({ reduceMotion: true, active: true });
+
+const accessibilityAdapter: MotionAccessibilityAdapter = {
+  isReduceMotionEnabled: () => AccessibilityInfo.isReduceMotionEnabled(),
+  isScreenReaderEnabled: () => AccessibilityInfo.isScreenReaderEnabled(),
+  addReduceMotionListener: (listener) => AccessibilityInfo.addEventListener('reduceMotionChanged', listener),
+  addScreenReaderListener: (listener) => AccessibilityInfo.addEventListener('screenReaderChanged', listener),
+};
+
+export function MotionProvider({
+  children,
+  initialReduceMotion,
+}: React.PropsWithChildren<{ initialReduceMotion?: boolean }>) {
+  const appPreference = useUIStore((state) => state.motionPreference);
+  const initialPreference = useRef(appPreference);
+  const controller = useMemo(() => createMotionPolicyController(accessibilityAdapter), []);
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  useEffect(() => {
+    const initialState = AppState.currentState === 'active' ? 'active' : 'background';
+    controller.start(initialPreference.current, initialState);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      controller.setAppState(state === 'active' ? 'active' : 'background');
+    });
+    return () => {
+      appStateSubscription.remove();
+      controller.stop();
+    };
+  }, [controller]);
+  useEffect(() => controller.setAppPreference(appPreference), [appPreference, controller]);
+  const reduceMotion = appPreference === 'reduce' || initialReduceMotion === true || snapshot.reduceMotion;
+  return <MotionContext.Provider value={{ reduceMotion, active: snapshot.active }}>{children}</MotionContext.Provider>;
+}
+
+export function useMotion() {
+  const { reduceMotion, active } = useContext(MotionContext);
+  return {
+    reduceMotion,
+    active,
+    duration: (kind: MotionKind) => motionDuration(kind, { reduceMotion, active }),
+  };
+}
+
+export type MotionPressableProps = PressableProps & Readonly<{ busy?: boolean }>;
+export function MotionPressable({ busy = false, disabled = false, accessibilityState, style, ...props }: MotionPressableProps) {
+  const effectiveBusy = busy || accessibilityState?.busy === true;
+  const effectiveDisabled = disabled || effectiveBusy || accessibilityState?.disabled === true;
+  return (
+    <Pressable
+      {...props}
+      disabled={effectiveDisabled}
+      accessibilityRole={props.accessibilityRole ?? 'button'}
+      accessibilityState={{ ...accessibilityState, disabled: effectiveDisabled, busy: effectiveBusy }}
+      style={(state) => {
+        const base = typeof style === 'function' ? style(state) : style;
+        return [{ minHeight: 48, minWidth: 48 }, base, state.pressed && !effectiveDisabled ? { opacity: 0.85 } : null];
+      }}
+    />
+  );
+}
+
+type TransitionProps = React.PropsWithChildren<ViewProps & Readonly<{ stateKey?: string; kind?: MotionKind }>>;
+type ContainerTransitionProps = TransitionProps & Readonly<{ identity?: string; radius?: number }>;
+
+export function StateTransition({ children, stateKey, kind = 'state', style, ...viewProps }: TransitionProps) {
+  const { reduceMotion, active } = useMotion();
+  const duration = motionDuration(kind, { reduceMotion, active });
+  const [opacity] = useState(() => new Animated.Value(1));
+  const firstRender = useRef(true);
+  const wasInactive = useRef(false);
+  const previousKey = useRef(stateKey);
+  useEffect(() => {
+    const changed = previousKey.current !== stateKey;
+    previousKey.current = stateKey;
+    if (!active) {
+      wasInactive.current = true;
+      firstRender.current = false;
+      opacity.stopAnimation();
+      opacity.setValue(1);
+      return undefined;
+    }
+    if (reduceMotion || firstRender.current || wasInactive.current || !changed) {
+      firstRender.current = false;
+      wasInactive.current = false;
+      opacity.stopAnimation();
+      opacity.setValue(1);
+      return undefined;
+    }
+    opacity.stopAnimation();
+    opacity.setValue(0.85);
+    Animated.timing(opacity, { toValue: 1, duration, easing: Easing.bezier(0.2, 0, 0, 1), useNativeDriver: true }).start();
+    return () => opacity.stopAnimation();
+  }, [active, duration, opacity, reduceMotion, stateKey]);
+  return <Animated.View {...viewProps} style={[style, { opacity }]}>{children}</Animated.View>;
+}
+
+export function ContainerTransition({
+  children,
+  stateKey,
+  identity,
+  kind = 'container',
+  radius = 16,
+  style,
+  ...viewProps
+}: ContainerTransitionProps) {
+  const { reduceMotion, active } = useMotion();
+  const duration = motionDuration(kind, { reduceMotion, active });
+  const [opacity] = useState(() => new Animated.Value(1));
+  const [radiusValue] = useState(() => new Animated.Value(radius));
+  const firstRender = useRef(true);
+  const wasInactive = useRef(false);
+  const previousIdentity = useRef(identity);
+  const previousPresentation = useRef({ stateKey, radius });
+  useEffect(() => {
+    const authorityChanged = previousIdentity.current !== identity;
+    const changed = previousPresentation.current.stateKey !== stateKey || previousPresentation.current.radius !== radius;
+    previousPresentation.current = { stateKey, radius };
+    previousIdentity.current = identity;
+    opacity.stopAnimation();
+    radiusValue.stopAnimation();
+    if (!active) {
+      wasInactive.current = true;
+      firstRender.current = false;
+      opacity.setValue(1);
+      radiusValue.setValue(radius);
+      return undefined;
+    }
+    if (reduceMotion || firstRender.current || wasInactive.current || authorityChanged || !changed) {
+      firstRender.current = false;
+      wasInactive.current = false;
+      opacity.setValue(1);
+      radiusValue.setValue(radius);
+      return undefined;
+    }
+    opacity.setValue(0.85);
+    Animated.timing(opacity, { toValue: 1, duration, easing: Easing.bezier(0.2, 0, 0, 1), useNativeDriver: true }).start();
+    Animated.timing(radiusValue, { toValue: radius, duration, easing: Easing.bezier(0.2, 0, 0, 1), useNativeDriver: true }).start();
+    return () => {
+      opacity.stopAnimation();
+      radiusValue.stopAnimation();
+    };
+  }, [active, duration, identity, opacity, radius, radiusValue, reduceMotion, stateKey]);
+  return (
+    <Animated.View
+      {...viewProps}
+      style={[style, { opacity, borderRadius: radiusValue }]}
+    >
+      {children}
+    </Animated.View>
+  );
+}

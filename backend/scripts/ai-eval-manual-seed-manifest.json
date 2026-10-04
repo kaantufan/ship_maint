@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "scope": "neryth-ai-eval-manual-seed-v1",
+  "retrievedAt": "2026-07-29",
+  "files": [
+    {
+      "id": "alfa-mab-206s",
+      "fileName": "alfa-laval-mab-206s.pdf",
+      "bytes": 5968302,
+      "sha256": "17c5e1333793492a2b695bf3b76fc2af42c07a25bcaa6aff5d6946c9b2fd3aec",
+      "sourceUrl": "https://assets.alfalaval.com/documents/pcd2c2568/alfa-laval-separator-manual-mab-206s-24-spec-8812402215-rev3.pdf",
+      "sourceHost": "assets.alfalaval.com"
+    },
+    {
+      "id": "danfoss-vlt-hvac",
+      "fileName": "danfoss-vlt-hvac.pdf",
+      "bytes": 5949362,
+      "sha256": "2383f498b084056af407a1ef8e5e63a18d5d8ac7b4c005834166f2b55e5a0a5a",
+      "sourceUrl": "https://assets.danfoss.com/documents/276813/AU430028034214en-US0701.pdf",
+      "sourceHost": "assets.danfoss.com"
+    },
+    {
+      "id": "kongsberg-pi50",
+      "fileName": "kongsberg-pi50.pdf",
+      "bytes": 10453374,
+      "sha256": "c3f008b380791c7140bd9ea97f116362fe028d40e11b5f30a44a8842fbf0a7a5",
+      "sourceUrl": "https://www.kongsberg.com/contentassets/de111239215b463f9424bb648a5e0398/328457ac_pi50_operator_manual_english.pdf",
+      "sourceHost": "www.kongsberg.com"
+    },
+    {
+      "id": "kongsberg-ea600",
+      "fileName": "kongsberg-ea600.pdf",
+      "bytes": 2577634,
+      "sha256": "6d13312471c9ce8d68f56d5b3293f298e80d888047750e958f20d36c7150743d",
+      "sourceUrl": "https://www.kongsberg.com/globalassets/kongsberg/1.-what-we-do/2.-ocean-space/3.-ocean-science/ea-single-beams/old-documents-media/164354_ea600_operator_manual.pdf",
+      "sourceHost": "www.kongsberg.com"
+    },
+    {
+      "id": "cummins-onan-mdkbh",
+      "fileName": "cummins-onan-mdkbh.pdf",
+      "bytes": 7641653,
+      "sha256": "95add8f47fb54e957de11c7793b2c18a47a6f4a6601cc83b86daa7317bbb93f5",
+      "sourceUrl": "https://www.cummins.com/sites/default/files/2024-07/cummins-onan-manual-mdkbh.pdf",
+      "sourceHost": "www.cummins.com"
+    }
+  ]
+}

@@ -10,11 +10,6 @@ export default defineConfig({
         exclude: ['node_modules/**', 'dist/**', '.idea', '.git', '.cache'],
         reporters: [['default', { summary: false }]],
         setupFiles: ['./src/__tests__/setup.ts'],
-        // Suppress unhandled Prisma engine rejection noise that comes from
-        // services importing the real Prisma client during test teardown.
-        // These don't affect test outcomes — they're sandbox-only Linux binary
-        // mismatch artifacts (production runs Alpine + linux-musl-openssl-3.0.x).
-        dangerouslyIgnoreUnhandledErrors: true,
         coverage: {
             provider: 'v8',
             reporter: ['text', 'lcov', 'html'],

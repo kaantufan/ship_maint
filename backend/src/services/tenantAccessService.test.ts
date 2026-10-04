@@ -602,6 +602,33 @@ describe('tenant access state, scope, and rank mutations', () => {
         }
     });
 
+    it('rejects every inactive-to-active transition when the user quota is full', async () => {
+        for (const entry of [
+            { action: 'ACTIVATE' as const, row: target({ isActive: false }) },
+            {
+                action: 'APPROVE' as const,
+                row: target({ status: UserStatus.PENDING, emailVerified: false, isActive: false }),
+            },
+            {
+                action: 'RESTORE' as const,
+                row: target({ deletedAt: new Date('2026-07-13T00:00:00.000Z'), isActive: false }),
+            },
+        ]) {
+            const db = dbWith();
+            lockFor(entry.row);
+            lockTenantQuota.mockResolvedValueOnce({ allowed: false, max: 2, current: 2 });
+
+            await expect(changeTenantAccessState(
+                db,
+                actor,
+                'user-2',
+                updatedAt.toISOString(),
+                { action: entry.action },
+            )).rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
+            expect(db.user.updateMany).not.toHaveBeenCalled();
+        }
+    });
+
     it('rejects invalid state payloads and state transitions before writes', async () => {
         const db = dbWith();
         lockFor(target());
@@ -1060,6 +1087,9 @@ describe('tenant access email and account lifecycle mutations', () => {
                 deliveryStatus: 'QUEUED',
             }),
         }));
+        expect(lockTenantQuota.mock.invocationCallOrder[0]).toBeLessThan(
+            lockContext.mock.invocationCallOrder[0],
+        );
 
         const duplicate = dbWith();
         await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com' }))

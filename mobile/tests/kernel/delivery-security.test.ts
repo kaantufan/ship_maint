@@ -1,10 +1,17 @@
-import { navigationTargetFromPush, parseNativeDeepLink } from '@/delivery/deepLinks';
+import {
+  navigationTargetFromPush,
+  parseNativeDeepLink,
+  parseNativeDeepLinkAttempt,
+} from '@/delivery/deepLinks';
 import {
   addDirectPushListeners,
   addDirectPushTokenRegistrationListener,
+  dispatchDirectPushPayload,
+  MobileNotificationError,
   parseNotificationPayload,
   registerDirectPushIfAlreadyGranted,
 } from '@/delivery/notifications';
+import { parseDevelopmentE2ePushControl } from '@/e2e/developmentE2e';
 import { MobileRealtimeClient } from '@/delivery/realtime';
 import type { ProductionMobileRuntime } from '@/runtime/composition';
 import { useDeliveryStore } from '@/store/deliveryStore';
@@ -117,6 +124,30 @@ test('accepts only bounded native routes that still require server authorization
   expect(parseNativeDeepLink(`neryth://work/${recordId}?facilityId=forged`)).toBeNull();
   expect(parseNativeDeepLink('https://evil.example/work')).toBeNull();
   expect(parseNativeDeepLink('neryth://billing')).toBeNull();
+  expect(parseNativeDeepLinkAttempt('https://example.com/work')).toEqual({
+    ok: false,
+    code: 'NOT_OURS',
+  });
+  expect(parseNativeDeepLinkAttempt('neryth://work/not-a-uuid')).toEqual({
+    ok: false,
+    code: 'MOBILE_DEEP_LINK_INVALID',
+  });
+  expect(parseNativeDeepLinkAttempt(`neryth://work/${'a'.repeat(513)}`)).toEqual({
+    ok: false,
+    code: 'MOBILE_DEEP_LINK_INVALID',
+  });
+  expect(parseNativeDeepLinkAttempt(`https://example.com/${'a'.repeat(513)}`)).toEqual({
+    ok: false,
+    code: 'NOT_OURS',
+  });
+  expect(parseNativeDeepLinkAttempt('neryth:%')).toEqual({
+    ok: false,
+    code: 'MOBILE_DEEP_LINK_INVALID',
+  });
+  expect(parseNativeDeepLinkAttempt({ scheme: 'neryth:' })).toEqual({
+    ok: false,
+    code: 'NOT_OURS',
+  });
 });
 
 test('rejects PII-bearing notification payloads before navigation', () => {
@@ -129,6 +160,49 @@ test('rejects PII-bearing notification payloads before navigation', () => {
   expect(navigationTargetFromPush(parseNotificationPayload(payload))).toEqual(payload.deepLinkHint);
   expect(() => parseNotificationPayload({ ...payload, facilityName: 'Engine Room' })).toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
   expect(() => parseNotificationPayload({ ...payload, message: 'Hydraulic leak' })).toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
+  expect(parseNotificationPayload({ neryth: payload })).toEqual(payload);
+  expect(parseNotificationPayload({ neryth: JSON.stringify(payload) })).toEqual(payload);
+  expect(() => parseNotificationPayload({ neryth: payload, message: 'Hydraulic leak' }))
+    .toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
+  expect(() => parseNotificationPayload({ neryth: JSON.stringify({ ...payload, person: 'Chief Engineer' }) }))
+    .toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
+  expect(() => parseNotificationPayload({ neryth: 'x'.repeat(4_097) }))
+    .toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
+  expect(() => parseNotificationPayload({ neryth: '🚢'.repeat(1_025) }))
+    .toThrow('MOBILE_PUSH_PAYLOAD_INVALID');
+  expect(() => parseNotificationPayload(undefined)).toThrow(MobileNotificationError);
+  expect(() => parseNotificationPayload(1n)).toThrow(MobileNotificationError);
+});
+
+test('routes the strict Android development push control through production payload validation', async () => {
+  const previousMode = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+  process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+  const payload = {
+    protocolVersion: 2,
+    eventId,
+    eventType: 'RECORD_CHANGED',
+    deepLinkHint: { target: 'WORK_ORDER', recordId },
+  };
+  const url = (candidate: unknown) => `neryth://e2e/push?sentinel=NERYTH_DISPOSABLE_ANDROID_PUSH_CONTROL&payload=${encodeURIComponent(JSON.stringify(candidate))}`;
+  const onPayload = jest.fn(async () => undefined);
+  try {
+    const accepted = parseDevelopmentE2ePushControl(url(payload), 'android');
+    expect(accepted).not.toBeNull();
+    await dispatchDirectPushPayload(accepted!.payload, onPayload);
+    expect(onPayload).toHaveBeenCalledWith(payload);
+
+    useDeliveryStore.getState().reset();
+    const hostile = parseDevelopmentE2ePushControl(url({ ...payload, message: 'Hydraulic leak' }), 'android');
+    expect(hostile).not.toBeNull();
+    await dispatchDirectPushPayload(hostile!.payload, onPayload);
+    expect(onPayload).toHaveBeenCalledTimes(1);
+    expect(useDeliveryStore.getState()).toEqual(expect.objectContaining({
+      push: 'needsAction', errorCode: 'MOBILE_PUSH_PAYLOAD_INVALID',
+    }));
+  } finally {
+    if (previousMode === undefined) delete process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL;
+    else process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL = previousMode;
+  }
 });
 
 describe('direct native push token registration', () => {
@@ -288,15 +362,17 @@ describe('mobile realtime acknowledgement boundaries', () => {
     const socket = new MockSocket();
     mockIo.mockReturnValueOnce(socket);
     const onStatus = jest.fn();
+    const onAuthorityEvent = jest.fn();
     const realtime = new MobileRealtimeClient({
       apiOrigin: 'https://api.neryth.example',
       accessToken,
       subscription: () => ({ facilityId, topic: 'INBOX' }),
       onPayload: jest.fn(),
       onStatus,
+      onAuthorityEvent,
       random: () => 0.5,
     });
-    return { accessToken, onStatus, realtime, socket };
+    return { accessToken, onAuthorityEvent, onStatus, realtime, socket };
   }
 
   test('uses websocket-only mobile namespace and schedules one bounded retry when subscribe ACK is lost', async () => {
@@ -305,7 +381,7 @@ describe('mobile realtime acknowledgement boundaries', () => {
     await flush();
 
     expect(mockIo).toHaveBeenCalledWith('https://api.neryth.example/mobile', expect.objectContaining({
-      path: '/ws', transports: ['websocket'], upgrade: false, reconnection: false,
+      path: '/socket.io', transports: ['websocket'], upgrade: false, reconnection: false,
     }));
     fixture.socket.trigger('connect');
     expect(fixture.socket.timeout).toHaveBeenCalledWith(10_000);
@@ -396,18 +472,54 @@ describe('mobile realtime acknowledgement boundaries', () => {
     fixture.realtime.stop();
   });
 
-  test('stops without reconnect when the bound device session is revoked', async () => {
+  test('dispatches only typed device revocation causes and ignores hostile reason text', async () => {
     const fixture = client();
     fixture.socket.acknowledgements.set('subscribe', { ok: true });
     fixture.realtime.start();
     await flush();
     fixture.socket.trigger('connect');
     expect(fixture.onStatus).toHaveBeenCalledWith('ready');
-    fixture.socket.trigger('auth:revoked', { reason: 'hostile detail must be ignored' });
+    fixture.socket.trigger('auth:revoked', { cause: 'DEVICE_REVOKED' });
+    expect(fixture.onAuthorityEvent).toHaveBeenCalledWith('DEVICE_REVOKED');
     expect(fixture.onStatus).toHaveBeenCalledWith('needsAction', 'MOBILE_REALTIME_UNAUTHORIZED');
     expect(fixture.socket.removeAllListeners).toHaveBeenCalledTimes(1);
     expect(fixture.socket.disconnect).toHaveBeenCalledTimes(1);
     expect(jest.getTimerCount()).toBe(0);
+    fixture.realtime.stop();
+
+    const hostile = client();
+    hostile.socket.acknowledgements.set('subscribe', { ok: true });
+    hostile.realtime.start();
+    await flush();
+    hostile.socket.trigger('connect');
+    hostile.socket.trigger('auth:revoked', { reason: 'DEVICE_REVOKED: secret device owner' });
+    expect(hostile.onAuthorityEvent).not.toHaveBeenCalled();
+    expect(JSON.stringify(hostile.onStatus.mock.calls)).not.toContain('secret device owner');
+    hostile.realtime.stop();
+  });
+
+  test('dispatches a typed token expiry into reauthentication, not device revocation', async () => {
+    const fixture = client();
+    fixture.socket.acknowledgements.set('subscribe', { ok: true });
+    fixture.realtime.start();
+    await flush();
+    fixture.socket.trigger('connect');
+    fixture.socket.trigger('auth:revoked', { cause: 'TOKEN_EXPIRED' });
+    expect(fixture.onAuthorityEvent).toHaveBeenCalledWith('TOKEN_EXPIRED');
+    expect(fixture.onStatus).toHaveBeenCalledWith('needsAction', 'MOBILE_REALTIME_UNAUTHORIZED');
+    expect(mockIo).toHaveBeenCalledTimes(1);
+    fixture.realtime.stop();
+  });
+
+  test('dispatches a typed current-session revocation into local authority closure', async () => {
+    const fixture = client();
+    fixture.socket.acknowledgements.set('subscribe', { ok: true });
+    fixture.realtime.start();
+    await flush();
+    fixture.socket.trigger('connect');
+    fixture.socket.trigger('auth:revoked', { cause: 'SESSION_REVOKED' });
+    expect(fixture.onAuthorityEvent).toHaveBeenCalledWith('SESSION_REVOKED');
+    expect(fixture.onStatus).toHaveBeenCalledWith('needsAction', 'MOBILE_REALTIME_UNAUTHORIZED');
     fixture.realtime.stop();
   });
 

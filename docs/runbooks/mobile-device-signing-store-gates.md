@@ -19,6 +19,20 @@ result is:
 {"schemaVersion":1,"kind":"neryth-mobile-release-verification","status":"BLOCKED_EXTERNAL_INPUT","releaseAllowed":false,"reason":"MOBILE_RELEASE_RECEIPT_REQUIRED"}
 ```
 
+## Development evidence is a separate gate
+
+The disposable iOS Simulator and Android Emulator harness is documented in
+[Native development E2E evidence](../reports/mobile-release/native-development-e2e.md).
+Its exact-source receipt may support `DEVELOPMENT_BUILD_PASS` for one recorded
+platform/profile run. It cannot populate this external release receipt and it
+never changes `releaseAllowed: false`.
+
+Development controls, fixture data, simulator/emulator identities and generated
+native trees are run-owned and must be absent from production exports. A
+development receipt always keeps `physicalDeviceClaimed: false` and
+`storeReleaseClaimed: false`. No simulator or emulator receipt may substitute
+for physical-device, provider-delivery, signing or store evidence.
+
 ## Preconditions
 
 1. Select one immutable, reviewed 40-character product SHA. Do not build a
@@ -154,9 +168,15 @@ returns exit `2` and `FAILED_GUARD`; a complete receipt returns exit `0` and
   legal/security retention policy. Never retain signing private keys or raw
   device/provider material with the receipt.
 
-## Known residual documentation issue
+## External residuals after development convergence
 
-`mobile/README.md` still describes authentication, backend connectivity and
-offline synchronization as future work. That statement is stale, but changing
-it is outside this task's ownership. It must be corrected in a separately
-reviewed documentation change.
+Even if both development platforms and both phone/tablet profiles pass, the
+following remain external and independently blocking:
+
+- physical iOS and Android device runs, including real biometric invalidation;
+- real APNs and FCM provider delivery;
+- VoiceOver and TalkBack review on physical devices;
+- signed IPA and AAB artifacts plus their effective manifest/signature reports;
+- store listing, privacy, reviewer-access, rollout and rollback readiness; and
+- live hostile PostgreSQL/Node 22 validation when it was not part of the exact
+  recorded development run.

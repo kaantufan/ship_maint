@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
     list: vi.fn(),
     acknowledge: vi.fn(),
 }));
+const translate = vi.hoisted(() => (key: string) => key);
 
 vi.mock('../services/api/shifts', () => ({
     shiftsAPI: {
@@ -19,7 +20,7 @@ vi.mock('../services/api/shifts', () => ({
 }));
 
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string) => key }),
+    useTranslation: () => ({ t: translate }),
 }));
 
 const user = {
@@ -62,12 +63,20 @@ beforeEach(() => {
 });
 
 describe('ShiftHandover page contract', () => {
+    it('does not refetch an unchanged facility merely because the response rendered', async () => {
+        render(<MemoryRouter><ShiftHandover /></MemoryRouter>);
+
+        expect(await screen.findByText('2')).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByText('common.loading')).toBeNull());
+        expect(api.list).toHaveBeenCalledTimes(1);
+    });
+
     it('renders facility-scoped shift and server-computed open work-order count', async () => {
         render(<MemoryRouter><ShiftHandover /></MemoryRouter>);
 
         expect(await screen.findByRole('heading', { name: 'shiftHandover.title' })).toBeInTheDocument();
-        expect(screen.getByText('shiftHandover.openWorkOrders')).toBeInTheDocument();
-        expect(screen.getByText('2')).toBeInTheDocument();
+        expect(await screen.findByText('shiftHandover.openWorkOrders')).toBeInTheDocument();
+        expect(await screen.findByText('2')).toBeInTheDocument();
         expect(api.list).toHaveBeenCalledWith({ facilityId: 'facility-1' });
     });
 
@@ -104,7 +113,8 @@ describe('ShiftHandover page contract', () => {
         });
         render(<MemoryRouter><ShiftHandover /></MemoryRouter>);
 
-        await waitFor(() => expect(screen.queryByRole('button', { name: 'shiftHandover.acknowledge' })).toBeNull());
+        expect(await screen.findByText('UTC · shiftHandover.status.ACTIVE')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'shiftHandover.acknowledge' })).toBeNull();
         expect(api.acknowledge).not.toHaveBeenCalled();
     });
 });

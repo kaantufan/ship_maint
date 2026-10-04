@@ -111,53 +111,32 @@ async function lockAuthorizedWorkOrderExecution(
     id: string,
     user: WorkOrderExecutionActor,
 ) {
-    await tx.$queryRaw`
-        SELECT pg_advisory_xact_lock(
-            hashtextextended(${user.companyId} || ':work-execution:' || ${id}, 0)
-        )::text AS "lock"
-    `;
-    await tx.$queryRaw`
-        SELECT "id"
-        FROM "work_orders"
-        WHERE "id" = ${id}
-          AND "companyId" = ${user.companyId}
-        FOR UPDATE
-    `;
-    const liveWorkOrder = await tx.workOrder.findFirst({
-        where: { id, companyId: user.companyId, deletedAt: null },
-        include: { part: true, checklist: true },
+    // This first read is an untrusted routing hint only. It lets every work-
+    // execution command acquire authority locks in the same order as mobile
+    // review before either path takes the shared execution advisory or the
+    // work-order row lock. The locked row is revalidated below.
+    const scopeHint = await tx.workOrder.findFirst({
+        where: { id, companyId: user.companyId },
+        select: { id: true, facilityId: true },
     });
-    if (!liveWorkOrder) throw new BusinessRuleError('Work order not found');
+    if (!scopeHint) throw new BusinessRuleError('Work order not found');
 
-    if (liveWorkOrder.facilityId) {
-        await tx.$queryRaw`
-            SELECT "id"
-            FROM "facilities"
-            WHERE "id" = ${liveWorkOrder.facilityId}
-              AND "companyId" = ${user.companyId}
-            FOR UPDATE
-        `;
-        const liveFacility = await tx.facility.findFirst({
-            where: {
-                id: liveWorkOrder.facilityId,
-                isActive: true,
-                deletedAt: null,
-            },
-            select: { id: true },
-        });
-        if (!liveFacility) throw new WorkOrderAuthorizationError();
-    }
-
-    await tx.$queryRaw`
+    const lockedUsers = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id"
         FROM "users"
         WHERE "id" = ${user.id}
           AND "companyId" = ${user.companyId}
         FOR UPDATE
     `;
+    if (!Array.isArray(lockedUsers)
+        || lockedUsers.length !== 1
+        || lockedUsers[0]?.id !== user.id) {
+        throw new WorkOrderAuthorizationError();
+    }
     const liveActor = await tx.user.findFirst({
         where: {
             id: user.id,
+            companyId: user.companyId,
             status: 'APPROVED',
             isActive: true,
             deletedAt: null,
@@ -168,25 +147,105 @@ async function lockAuthorizedWorkOrderExecution(
         throw new WorkOrderAuthorizationError();
     }
 
+    if (scopeHint.facilityId) {
+        const lockedFacilities = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id"
+            FROM "facilities"
+            WHERE "id" = ${scopeHint.facilityId}
+              AND "companyId" = ${user.companyId}
+            FOR UPDATE
+        `;
+        if (!Array.isArray(lockedFacilities)
+            || lockedFacilities.length !== 1
+            || lockedFacilities[0]?.id !== scopeHint.facilityId) {
+            throw new WorkOrderAuthorizationError();
+        }
+        const liveFacility = await tx.facility.findFirst({
+            where: {
+                id: scopeHint.facilityId,
+                companyId: user.companyId,
+                isActive: true,
+                deletedAt: null,
+            },
+            select: { id: true },
+        });
+        if (!liveFacility) throw new WorkOrderAuthorizationError();
+    }
+
     if (!isAdminRole(liveActor.role)) {
-        if (!liveWorkOrder.facilityId) throw new WorkOrderAuthorizationError();
-        await tx.$queryRaw`
+        if (!scopeHint.facilityId) throw new WorkOrderAuthorizationError();
+        const lockedAssignments = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT "id"
             FROM "facility_assignments"
             WHERE "companyId" = ${user.companyId}
-              AND "facilityId" = ${liveWorkOrder.facilityId}
+              AND "facilityId" = ${scopeHint.facilityId}
               AND "userId" = ${user.id}
             FOR UPDATE
         `;
+        if (!Array.isArray(lockedAssignments)
+            || lockedAssignments.length !== 1
+            || typeof lockedAssignments[0]?.id !== 'string') {
+            throw new WorkOrderAuthorizationError();
+        }
         const liveAssignment = await tx.facilityAssignment.findFirst({
             where: {
                 companyId: user.companyId,
-                facilityId: liveWorkOrder.facilityId,
+                facilityId: scopeHint.facilityId,
                 userId: user.id,
             },
             select: { id: true },
         });
         if (!liveAssignment) throw new WorkOrderAuthorizationError();
+    }
+
+    await tx.$queryRaw`
+        SELECT pg_advisory_xact_lock(
+            hashtextextended(${user.companyId} || ':work-execution:' || ${id}, 0)
+        )::text AS "lock"
+    `;
+    const lockedRows = await tx.$queryRaw<Array<{
+        id: string;
+        companyId: string;
+        facilityId: string | null;
+        deletedAt: Date | null;
+        version: number;
+        status: WorkOrderStatus;
+        assignedToId: string | null;
+    }>>`
+        SELECT "id", "companyId", "facilityId", "deletedAt", "version", "status", "assignedToId"
+        FROM "work_orders"
+        WHERE "id" = ${id}
+          AND "companyId" = ${user.companyId}
+        FOR UPDATE
+    `;
+    const locked = Array.isArray(lockedRows) && lockedRows.length === 1 ? lockedRows[0] : null;
+    if (!locked || locked.id !== id || locked.companyId !== user.companyId || locked.deletedAt !== null) {
+        throw new BusinessRuleError('Work order not found');
+    }
+    if (locked.facilityId !== scopeHint.facilityId) throw new WorkOrderAuthorizationError();
+    if (!Number.isInteger(locked.version)
+        || !(Object.values(WorkOrderStatus) as unknown[]).includes(locked.status)
+        || (locked.assignedToId !== null && typeof locked.assignedToId !== 'string')) {
+        throw new OptimisticLockError();
+    }
+
+    const liveWorkOrder = await tx.workOrder.findFirst({
+        where: {
+            id,
+            companyId: user.companyId,
+            facilityId: scopeHint.facilityId,
+            deletedAt: null,
+        },
+        include: { part: true, checklist: true },
+    });
+    if (!liveWorkOrder) throw new BusinessRuleError('Work order not found');
+    if (liveWorkOrder.companyId !== locked.companyId
+        || liveWorkOrder.facilityId !== locked.facilityId
+        || liveWorkOrder.deletedAt !== null
+        || liveWorkOrder.version !== locked.version
+        || liveWorkOrder.status !== locked.status
+        || liveWorkOrder.assignedToId !== locked.assignedToId) {
+        throw new OptimisticLockError();
     }
 
     return { liveWorkOrder, liveActor };

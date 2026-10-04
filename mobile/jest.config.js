@@ -3,7 +3,7 @@ module.exports = {
   roots: ['<rootDir>/tests/components', '<rootDir>/tests/kernel'],
   setupFilesAfterEnv: ['<rootDir>/tests/components/setup.ts', '<rootDir>/tests/kernel/setup.ts'],
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|expo-.*|@noble/.*)/)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|expo-.*|@noble/.*|decode-uri-component|standard-navigation)/)',
   ],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',

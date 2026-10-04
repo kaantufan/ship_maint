@@ -251,6 +251,7 @@ describe('authenticated route/page identity registry', () => {
             ['/fleet', { type: 'path', to: '/assets' }],
             ['/purchase-orders/create', { type: 'path', to: '/purchase-orders/new' }],
             ['/scan/:entityType/:entityId', { type: 'resolved-entity-route' }],
+            ['/settings/subscription/manage', { type: 'path', to: '/settings/subscription/unavailable' }],
             ['/sla', { type: 'path', to: '/slas' }],
         ]);
         expect(appSource).toMatch(

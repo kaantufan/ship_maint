@@ -5,6 +5,15 @@
   "direction": {
     "restartRequired": "Starten Sie die App neu, um die gewählte Leserichtung anzuwenden."
   },
+  "screenProtection": {
+    "armingTitle": "Dieser Bildschirm wird geschützt",
+    "armingDescription": "Neryth aktiviert den Schutz auf Geräteebene, bevor Konto- oder Wartungsdaten geöffnet werden.",
+    "failureTitle": "Bildschirmschutz nicht verfügbar",
+    "failureDescription": "Neryth hat den Arbeitsbereich geschlossen gehalten, weil der Geräteschutz nicht bestätigt werden konnte. Schließen Sie Neryth vollständig und öffnen Sie die App erneut, bevor Sie fortfahren.",
+    "timeoutTitle": "Der Bildschirmschutz dauert länger als erwartet",
+    "timeoutDescription": "Ihr Arbeitsbereich bleibt geschlossen, während dieselbe Schutzanfrage abgeschlossen wird. Versuchen Sie diese Anfrage erneut, ohne Kontodaten zu öffnen.",
+    "retry": "Bildschirmschutz erneut versuchen"
+  },
   "navigation": {
     "myWork": "Meine Arbeit",
     "work": "Arbeit",
@@ -20,7 +29,12 @@
     "moreTab": "Register Mehr öffnen",
     "themeButton": "Farbschema ändern",
     "openQr": "Kontextbezogenen QR-Scanner öffnen",
-    "stateGallery": "Galerie der Grundzustände"
+    "stateGallery": "Galerie der Grundzustände",
+    "dismissKeyboard": "Tastatur ausblenden"
+  },
+  "validation": {
+    "title": "Markiertes Feld prüfen",
+    "firstErrorMessage": "{{field}} muss korrigiert werden. Korrigieren Sie es, bevor Sie fortfahren."
   },
   "context": {
     "facility": "Standort",
@@ -36,11 +50,21 @@
     "neverSynced": "Noch nie synchronisiert",
     "noActiveRecord": "Kein aktiver Datensatz",
     "saveState": "Datensatzstatus",
-    "heading": "Betriebskontext"
+    "heading": "Betriebskontext",
+    "showDetails": "Konto- und Synchronisierungsdetails",
+    "hideDetails": "Details ausblenden",
+    "details": "Details"
+  },
+  "facilitySelection": {
+    "title": "Standort auswählen",
+    "description": "Wählen Sie den Standort, an dem Sie arbeiten. Neryth prüft Ihren aktuellen Zugriff, bevor Betriebsdaten geöffnet werden.",
+    "confirm": "Ausgewählten Standort verwenden",
+    "confirming": "Standort wird geprüft…",
+    "failed": "Es wurden keine Standortdaten geöffnet. Versuchen Sie es sicher erneut."
   },
   "screens": {
     "myWorkTitle": "Meine Arbeit",
-    "myWorkSubtitle": "Zugewiesene Arbeiten, bereit für den Einsatz",
+    "myWorkSubtitle": "Wähle einen Auftrag und folge den Schritten.",
     "workTitle": "Arbeit",
     "workSubtitle": "Standortbezogene Arbeitsübersicht",
     "assetsTitle": "Anlagen",
@@ -48,7 +72,9 @@
     "inboxTitle": "Posteingang",
     "inboxSubtitle": "Betriebliche Aktualisierungen mit Handlungsbedarf",
     "moreTitle": "Mehr",
-    "moreSubtitle": "Einstellungen und Grundzustände"
+    "moreSubtitle": "Einstellungen und Grundzustände",
+    "devicesTitle": "Geräte",
+    "devicesSubtitle": "Zugriff prüfen und sicher wiederherstellen"
   },
   "actions": {
     "open": "Öffnen",
@@ -103,6 +129,30 @@
       "title": "Lokale Kopie kann veraltet sein",
       "description": "Sie kann geprüft werden, während die App auf Verbindung wartet."
     },
+    "unavailable": {
+      "title": "Daten vorübergehend nicht verfügbar",
+      "description": "Diese Ansicht konnte nicht verifiziert werden. Versuchen Sie es erneut, bevor Sie sich darauf verlassen."
+    },
+    "serverError": {
+      "title": "Server vorübergehend nicht verfügbar",
+      "description": "Die neuesten Daten konnten nicht verifiziert werden. Versuchen Sie es erneut, bevor Sie sich auf diese Ansicht verlassen."
+    },
+    "rateLimited": {
+      "title": "Zu viele Anfragen",
+      "description": "Der Server fordert die App auf, vor dem nächsten Versuch zu warten.",
+      "retryAfter": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_zero": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_one": "In {{time}} Sekunde erneut versuchen.",
+      "retryAfter_two": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_few": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_many": "In {{time}} Sekunden erneut versuchen.",
+      "retryAfter_other": "In {{time}} Sekunden erneut versuchen.",
+      "retryAvailable": "Du kannst es jetzt erneut versuchen."
+    },
+    "signInRequired": {
+      "title": "Anmeldung erforderlich",
+      "description": "Ihre Sitzung kann diese Ansicht nicht mehr bestätigen. Melden Sie sich erneut an, bevor Sie lokale Daten verwenden."
+    },
     "permissionDenied": {
       "title": "Zugriff nicht verfügbar",
       "description": "Rolle oder Standortzuweisung erlaubt diese Ansicht nicht."
@@ -132,6 +182,20 @@
       "description": "Der lokale Datensatz ist intakt und kann fortgesetzt werden."
     }
   },
+  "assignedWorkList": {
+    "title": "Zugewiesene Aufträge",
+    "loading": "Zugewiesene Arbeiten werden geladen…",
+    "empty": "Dieser Anlage sind keine Arbeiten zugewiesen.",
+    "stale": "Zugewiesene Arbeiten konnten nicht aktualisiert werden. Stelle die Verbindung wieder her, bevor du dich auf diese Liste verlässt.",
+    "choose": "Wähle eine Arbeit aus, um sie anzusehen oder fortzusetzen.",
+    "open": "Öffnen",
+    "selected": "Ausgewählt",
+    "openHint": "Wählt genau diese Arbeit aus, ohne sie zu starten",
+    "selectionError": "Diese Arbeit konnte nicht ausgewählt werden. Aktualisiere die Liste und versuche es erneut.",
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Weitere Aufträge",
+    "backToList": "Zugewiesene Aufträge anzeigen"
+  },
   "workExecution": {
     "unlock": {
       "title": "Offline-Arbeit entsperren",
@@ -141,7 +205,18 @@
       "revokedTitle": "Gerätezugriff widerrufen",
       "revokedBody": "Erneut verbinden und anmelden. Lokale Daten werden nicht still gelöscht.",
       "keyUnavailableTitle": "Nachweisschlüssel nicht verfügbar",
-      "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne."
+      "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne.",
+      "biometricInvalidatedTitle": "Biometrische Entsperrung erfordert Aufmerksamkeit",
+      "biometricInvalidatedBody": "Ihre Offline-Arbeit bleibt geschützt. Melden Sie sich erneut mit Ihrem Passwort an, um den Zugriff wiederherzustellen oder Biometrie neu einzurichten.",
+      "biometricRetryTitle": "Biometrische Entsperrung wurde nicht abgeschlossen",
+      "biometricRetryBody": "Ihre Offline-Arbeit bleibt gesperrt. Versuchen Sie die Biometrie erneut oder melden Sie sich online mit Ihrem Passwort an.",
+      "retry": "Biometrie erneut versuchen",
+      "passwordFallback": "Mit Passwort anmelden"
+    },
+    "biometric": {
+      "promptMessage": "Neryth-Offline-Arbeit entsperren",
+      "promptDescription": "Bestätigen Sie Ihre Identität, um Offline-Arbeit auf diesem Gerät zu schützen.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Arbeit öffnen",
@@ -159,7 +234,40 @@
       "capture": "Aufnehmen",
       "replace": "Foto ersetzen",
       "add": "Fotonachweis hinzufügen",
-      "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert."
+      "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert.",
+      "failedTitle": "Foto konnte nicht hinzugefügt werden",
+      "failedBody": "Nehmen Sie ein neues Foto auf und versuchen Sie es erneut."
+    },
+    "evidence": {
+      "title": "Nachweise",
+      "count": "{{count}} von {{maximum}} Nachweisen",
+      "count_zero": "{{count}} von {{maximum}} Nachweisen",
+      "count_one": "{{count}} von {{maximum}} Nachweisen",
+      "count_two": "{{count}} von {{maximum}} Nachweisen",
+      "count_few": "{{count}} von {{maximum}} Nachweisen",
+      "count_many": "{{count}} von {{maximum}} Nachweisen",
+      "count_other": "{{count}} von {{maximum}} Nachweisen",
+      "size": "Größe: {{size}}",
+      "addDocument": "PDF-Dokument hinzufügen",
+      "addSignature": "Unterschrift hinzufügen",
+      "protected": "Der Nachweis ist verschlüsselt auf diesem Gerät gespeichert.",
+      "remove": "Entfernen",
+      "removeNamed": "{{name}} entfernen",
+      "limitReached": "Das Nachweislimit ist erreicht. Das zusätzliche Element wurde sicher verworfen.",
+      "updateFailed": "Die Nachweisliste konnte nicht aktualisiert werden. Erneut versuchen.",
+      "signatureTitle": "Unterschrift erfassen",
+      "signatureDescription": "Im Feld unterschreiben. Die Unterschrift bleibt mit diesem Arbeitsentwurf verschlüsselt.",
+      "signatureAccessibilityGuidance": "Das Zeichnen erfordert direkte Berührung. Screenreader-Nutzende können abbrechen und stattdessen ein Foto oder PDF-Dokument hinzufügen.",
+      "signaturePadLabel": "Zeichenfeld für die Unterschrift",
+      "signaturePadHint": "Mit direkter Berührung im Feld zeichnen.",
+      "useSignature": "Unterschrift verwenden",
+      "clearSignature": "Unterschrift löschen",
+      "signatureFailed": "Die Unterschrift konnte nicht geschützt werden. Erneut versuchen.",
+      "kind": {
+        "PHOTO": "Foto",
+        "FILE": "PDF-Dokument",
+        "SIGNATURE": "Unterschrift"
+      }
     },
     "denied": {
       "VIEWER": "Betrachter dürfen nur lesen. Keine Offline-Änderung wurde erstellt.",
@@ -174,7 +282,10 @@
     },
     "review": {
       "title": "Prüfen und senden",
-      "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}"
+      "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}",
+      "checklistSummary": "{{completed}} Checklistenpunkte abgeschlossen",
+      "elapsedSummary": "Dauer: {{hours}} Std. {{minutes}} Min.",
+      "evidenceSummary": "Geschützte Nachweise: {{count}}"
     },
     "checklist": {
       "item1": "Sicherheitsisolierung bestätigt",
@@ -203,32 +314,49 @@
       "quantityPlaceholder": "Menge"
     },
     "sync": {
-      "title": "Sync-Center"
+      "filterEmpty": "Keine Synchronisierungseinträge entsprechen diesem Filter.",
+      "title": "Sync-Center",
+      "filters": {
+        "ALL": "Alle",
+        "RETRYABLE": "Wiederholen",
+        "CONFLICT": "Konflikt",
+        "REJECTED": "Abgelehnt",
+        "QUARANTINED": "Quarantäne",
+        "RECOVERED": "Wiederhergestellt"
+      },
+      "retryAt": "Wiederholen nach {{time}}",
+      "receiptAt": "Erfasst {{time}}",
+      "outcomes": {
+        "REQUEUED": "Neu eingereiht",
+        "DEFERRED": "Zurückgestellt",
+        "CORRECTION_REQUIRED": "Korrektur bereit zum Bearbeiten",
+        "OMITTED": "Ausgelassen"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Lokaler Entwurf",
+        "label": "Auf diesem Gerät gespeichert",
         "description": "Nur im verschlüsselten Gerätesafe gespeichert."
       },
       "PENDING_EVIDENCE": {
-        "label": "Nachweis ausstehend",
+        "label": "Upload des Nachweises ausstehend",
         "description": "Auf dem Gerät gespeichert; der Nachweis muss vor dem Servervorgang hochgeladen werden."
       },
       "QUEUED": {
-        "label": "Eingereiht",
+        "label": "Warten auf den Versand",
         "description": "Dauerhaft lokal gespeichert; der Server hat es noch nicht erhalten."
       },
       "SYNCING": {
-        "label": "Synchronisierung",
+        "label": "Wird gesendet",
         "description": "Übertragung läuft; die Änderung ist noch nicht angewendet."
       },
       "ACCEPTED": {
-        "label": "Server hat empfangen",
+        "label": "Server verarbeitet",
         "description": "Der Server hat den Vorgang dauerhaft angenommen."
       },
       "APPLIED": {
-        "label": "Angewendet",
-        "description": "Der Server hat den Vorgang angewendet und abgeglichen."
+        "label": "Auf dem Server gespeichert",
+        "description": "Der Server hat die Änderung erfasst. Die betriebliche Freigabe und die Gerätesicherheit müssen separat geprüft werden."
       },
       "RETRYABLE": {
         "label": "Wiederholung geplant",
@@ -253,6 +381,23 @@
       "assetName": "Lenzpumpe BP-04",
       "facility": "Trockendock 2",
       "identity": "Mara Chen · Technikerin"
+    },
+    "guided": {
+      "title": "Nächster Schritt",
+      "progress": "Schritt {{current}} von {{total}}",
+      "questionProgress": "Frage {{current}} von {{total}}",
+      "checks": "Prüfungen",
+      "details": "Auftragsdetails",
+      "evidence": "Nachweise",
+      "review": "Prüfen",
+      "continue": "Nächster Schritt",
+      "previous": "Vorheriger Schritt",
+      "editAnswers": "Antworten bearbeiten",
+      "saveFailed": "Deine Änderungen konnten nicht gespeichert werden. Versuche es erneut.",
+      "savedLocally": "Änderungen werden auf diesem Gerät gespeichert.",
+      "checksAnswered": "{{completed}} von {{total}} Prüfungen beantwortet",
+      "detailsIncomplete": "Fülle die Pflichtfelder mit gültigen Werten aus.",
+      "evidenceRequired": "Füge mindestens einen Nachweis hinzu, um fortzufahren."
     }
   },
   "fixtures": {
@@ -266,9 +411,16 @@
       "workspace": "Arbeitsbereich",
       "identifier": "E-Mail oder Benutzername",
       "password": "Passwort",
-      "error": "Anmeldung fehlgeschlagen ({{code}}).",
       "working": "Anmeldung läuft",
-      "action": "Anmelden"
+      "action": "Anmelden",
+      "validation": {
+        "workspace": "Geben Sie einen Arbeitsbereich mit mindestens 2 Zeichen ein.",
+        "identifier": "Geben Sie eine E-Mail-Adresse oder einen Benutzernamen mit mindestens 2 Zeichen ein.",
+        "password": "Geben Sie Ihr Passwort ein."
+      },
+      "showPassword": "Passwort anzeigen",
+      "hidePassword": "Passwort verbergen",
+      "connectionFailed": "Keine Verbindung. Prüfe deine Internetverbindung und versuche es erneut."
     },
     "assignedWorkUnavailable": {
       "title": "Zugewiesene Arbeit nicht verfügbar",
@@ -279,6 +431,34 @@
       "description": "Arbeit ist wegen geänderten Geräte-, Anlagen- oder Zugriffsrechten gesperrt. Erneut verbinden und anmelden."
     },
     "offlineCachedWork": "Offline — autorisierte Arbeit aus dem Gerätesafe wird angezeigt."
+  },
+  "logoutRecovery": {
+    "shellTitle": "Sicher abmelden",
+    "shellDescription": "Neryth hält Betriebsdaten gesperrt, bis alle Abmeldeschritte abgeschlossen sind.",
+    "signingOutTitle": "Abmeldung läuft",
+    "signingOutDescription": "Der sichere Gerätezugriff wird geschlossen. Lass Neryth noch einen Moment geöffnet.",
+    "localTitle": "Abmeldung erfordert Aufmerksamkeit",
+    "localDescription": "Einige geschützte Daten auf diesem Gerät werden noch geschlossen. Der Betriebszugriff bleibt bis zum erneuten Versuch gesperrt.",
+    "serverTitle": "Serverabmeldung nicht bestätigt",
+    "serverDescription": "Dieses Gerät ist abgemeldet, aber der Server konnte den Widerruf nicht bestätigen. Der Betriebszugriff bleibt während des erneuten Versuchs gesperrt.",
+    "serverRejectedTitle": "Server hat die Abmeldebestätigung abgelehnt",
+    "serverRejectedDescription": "Dieses Gerät ist abgemeldet. Stellen Sie die Verbindung wieder her und versuchen Sie den Widerruf auf dem Server erneut. Wenden Sie sich an den Support, wenn er erneut abgelehnt wird.",
+    "serverRejectedAction": "Serverwiderruf erneut versuchen",
+    "serverTimedOutTitle": "Zeitüberschreitung bei Serverabmeldung",
+    "serverTimedOutDescription": "Dieses Gerät ist abgemeldet. Prüfen Sie Ihre Verbindung und versuchen Sie dann die Serverbestätigung erneut.",
+    "serverTimedOutAction": "Nach Verbindungsprüfung erneut versuchen",
+    "retry": "Sichere Abmeldung wiederholen",
+    "retrying": "Sichere Abmeldung wird wiederholt",
+    "retryFailed": "Die sichere Abmeldung ist noch nicht abgeschlossen. Prüfe die Verbindung und versuche es erneut.",
+    "steps": {
+      "pendingOperations": "Ausstehende Vorgänge schützen",
+      "evidence": "Gespeicherte Nachweise schützen",
+      "session": "Gerätesitzung entfernen",
+      "signing": "Signaturzugriff schließen",
+      "localCache": "Lokalen Kontospeicher leeren",
+      "vault": "Sicheren Speicher sperren",
+      "server": "Serverabmeldung bestätigen"
+    }
   },
   "field": {
     "sectors": {
@@ -386,6 +566,7 @@
       "accessibilityDescription": "Systemschriftgröße, Screenreader, Schaltersteuerung, reduzierte Bewegung und hoher Kontrast werden unterstützt.",
       "deviceRecoveryTitle": "Grenzen der Offline-Wiederherstellung",
       "deviceRecoveryDescription": "Nach der letzten erfolgreichen Synchronisierung gespeicherte Arbeit befindet sich nur auf diesem Gerät. Geht das vollständig offline befindliche Gerät verloren oder wird unbrauchbar, kann diese nicht synchronisierte Arbeit nicht wiederhergestellt werden.",
+      "manageDevices": "Vertrauenswürdige Geräte verwalten",
       "lowStorageTitle": "Wenig Gerätespeicher",
       "lowStorageDescription": "Geben Sie Speicher frei, bevor Sie weitere Nachweise erfassen oder synchronisieren. Vorhandene lokale Arbeit bleibt auf diesem Gerät; löschen Sie keine App-Daten.",
       "actionFailed": "Die Aktion konnte nicht abgeschlossen werden. Lokale Daten wurden nicht unbemerkt entfernt.",
@@ -399,9 +580,22 @@
       "openPrivacy": "Datenschutzrichtlinie öffnen",
       "requestDeletion": "Kontolöschung beantragen",
       "deletionWarning": "Dies widerruft Konto- und Gerätezugriff. Vertraglich nötige Wartungsprüfungen können pseudonymisiert aufbewahrt werden.",
+      "currentPassword": "Aktuelles Passwort",
+      "deletionReason": "Grund (optional)",
       "confirmDeletion": "Löschantrag bestätigen",
+      "deletionAccepted": "Ihr Löschantrag wurde sicher angenommen. Folgen Sie für Aktualisierungen dem eingeschränkten Datenschutzstatus.",
       "deletionFailed": "Löschantrag wurde nicht angenommen. Lokale Daten wurden nicht unbemerkt entfernt.",
-      "signOut": "Abmelden"
+      "signOut": "Abmelden",
+      "biometric": {
+        "title": "Biometrische Offline-Entsperrung",
+        "offDescription": "Standardmäßig aus. Nur nach einer neuen Online-Passwortanmeldung aktivieren.",
+        "enabledDescription": "Biometrie schützt die Offline-Tresorentsperrung auf diesem Gerät. Die Online-Passwortanmeldung bleibt verfügbar.",
+        "invalidatedDescription": "Melden Sie sich erneut mit Ihrem Passwort an. Offline-Tresor und ausstehende Arbeit wurden nicht gelöscht.",
+        "enable": "Biometrische Entsperrung aktivieren",
+        "disable": "Biometrische Entsperrung deaktivieren",
+        "reEnable": "Biometrie erneut einrichten",
+        "actionFailed": "Die biometrischen Einstellungen konnten nicht geändert werden. Ihre lokalen Daten bleiben geschützt."
+      }
     },
     "delivery": {
       "disabled": "Deaktiviert",
@@ -421,6 +615,174 @@
       "ru": "Russisch",
       "zh": "Chinesisch",
       "ar": "Arabisch"
+    }
+  },
+  "devices": {
+    "recoveryTitle": "Geräte- und Offline-Wiederherstellung",
+    "leaseExpiresAt": "Der Offlinezugriff läuft am {{time}} ab",
+    "leaseUnavailable": "Es ist kein geprüftes Ablaufdatum für den Offlinezugriff verfügbar.",
+    "leaseState": "Status des Offlinezugriffs: {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Keine Offlineberechtigung",
+      "VERIFYING": "Wird geprüft",
+      "VALID": "Gültig",
+      "EXPIRED": "Abgelaufen",
+      "AMBIGUOUS": "Nicht prüfbar",
+      "REVOKED": "Gesperrt"
+    },
+    "lostWarning": "Nicht synchronisierte Arbeit befindet sich nur im verschlüsselten Tresor dieses Geräts. Geht das Gerät offline verloren oder wird unbrauchbar, kann diese Arbeit nicht wiederhergestellt werden.",
+    "loading": "Ihre Geräte werden geladen",
+    "offline": "Stellen Sie eine Verbindung her, um Geräte zu prüfen und zu verwalten. Eine Sperrung ist offline nicht möglich; nicht synchronisierte Arbeit auf einem verlorenen Gerät kann nicht wiederhergestellt werden.",
+    "error": "Die Geräte konnten nicht geprüft werden. Es wurde kein Zugriff geändert.",
+    "empty": "Es wurden keine aktiven Geräte zurückgegeben. Stellen Sie erneut eine Verbindung her, bevor Sie sich auf diese Liste verlassen.",
+    "retry": "Geräteprüfung erneut versuchen",
+    "registeredAt": "Registriert: {{time}}",
+    "current": "Dieses Gerät",
+    "other": "Anderes Gerät",
+    "lastVerifiedAt": "Zuletzt geprüft: {{time}}",
+    "neverVerified": "Es ist kein letzter Prüfzeitpunkt verfügbar. Das bedeutet nicht, dass das Gerät online ist.",
+    "platform": "Plattform: {{platform}}",
+    "confirmCurrent": "Wenn Sie dieses Gerät sperren, werden Sie abgemeldet, der Gerätetresor wird gesperrt und ausstehende Synchronisierungen werden angehalten. Nicht synchronisierte Arbeit muss eventuell wiederhergestellt werden.",
+    "confirmOther": "Dieses Gerät verliert den Neryth-Zugriff, sobald der Server die Sperrung bestätigt. Der letzte Prüfzeitpunkt beweist nicht, dass es derzeit online ist.",
+    "revoking": "Gerät wird gesperrt",
+    "confirmRevoke": "Gerätesperrung bestätigen",
+    "revokeCurrent": "Dieses Gerät sperren",
+    "revokeOther": "Gerät sperren",
+    "actionFailed": "Die Geräteaktion wurde nicht bestätigt. Lokale Daten wurden nicht unbemerkt entfernt."
+  },
+  "deliveryNotice": {
+    "invalid": "Dieser Neryth-Link ist ungültig und wurde nicht geöffnet.",
+    "offline": "Stellen Sie vor dem Öffnen dieses Links eine Verbindung her, damit Neryth Ihren aktuellen Zugriff prüfen kann.",
+    "denied": "Dieser Link wurde nicht geöffnet, weil der aktuelle Zugriff nicht geprüft werden konnte.",
+    "unavailable": "Die Zustellung konnte nicht geprüft werden. Es wurde keine Ansicht geöffnet.",
+    "dismiss": "Schließen"
+  },
+  "errors": {
+    "signInFailed": "Die Anmeldung konnte nicht abgeschlossen werden. Prüfen Sie Ihre Angaben und versuchen Sie es erneut.",
+    "accountActionFailed": "Die Kontoaktion konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
+  },
+  "accountDetails": {
+    "lastVerified": "Letzte Überprüfung",
+    "lastVerifiedValue": "Zuletzt überprüft: {{date}}",
+    "cachedStatus": "Zwischengespeichertes Kontoabbild",
+    "roles": {
+      "superAdmin": "Hauptverwaltung",
+      "admin": "Kontoverwaltung",
+      "manager": "Betriebsleitung",
+      "technician": "Techniker",
+      "viewer": "Nur-Lese-Nutzer",
+      "requester": "Anforderer"
+    },
+    "profile": {
+      "title": "Profil",
+      "verifiedDescription": "Identitätsdaten aus dem Kontoabbild, das zum unten angegebenen Zeitpunkt überprüft wurde.",
+      "cachedDescription": "Offline zwischengespeicherte Identitätsdaten. Sie gewähren keinen neuen Zugriff.",
+      "name": "Vollständiger Name",
+      "email": "E-Mail-Adresse",
+      "role": "Benutzerrolle",
+      "facility": "Aktive Anlage"
+    },
+    "subscription": {
+      "activeTitle": "Abbild mit Vollzugriff",
+      "activeDescription": "Dieses Kontoabbild dokumentiert den vollständigen betrieblichen Zugriff zum unten angegebenen Überprüfungszeitpunkt.",
+      "trialTitle": "Abbild des Testzugriffs",
+      "trialDescription": "Diese Testzeiträume wurden in dem zum unten angegebenen Zeitpunkt überprüften Kontoabbild dokumentiert.",
+      "trialStarted": "Testzugriff begann: {{date}}",
+      "trialEnds": "Testzugriff endet: {{date}}",
+      "readOnlyTitle": "Abbild mit Lesezugriff",
+      "readOnlyDescription": "Dieses Kontoabbild dokumentiert den Lesezugriff zum unten angegebenen Überprüfungszeitpunkt.",
+      "readOnlyEnds": "Lesezugriff endet: {{date}}"
+    },
+    "settings": {
+      "title": "Oberflächeneinstellungen",
+      "description": "Diese Auswahl wird auf diesem Gerät gespeichert und nach einem Neustart erneut angewendet.",
+      "language": "Sprache",
+      "theme": "Farbschema",
+      "motion": "Bewegung",
+      "themeOptions": {
+        "system": "Geräteeinstellung verwenden",
+        "light": "Hell",
+        "dark": "Dunkel"
+      },
+      "motionOptions": {
+        "system": "Geräteeinstellung verwenden",
+        "reduce": "Bewegung reduzieren"
+      }
+    }
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Kontozugriff",
+      "description": "Ihr Konto erfordert Aufmerksamkeit, bevor der betriebliche Zugriff fortgesetzt werden kann."
+    },
+    "privacy": {
+      "title": "Zugriff auf Datenschutzstatus",
+      "description": "Diese eingeschränkte Sitzung ist von Betriebsdaten und sicherem Gerätespeicher getrennt.",
+      "guidance": "Betriebsbildschirme sind in dieser Sitzung nicht verfügbar. Fahren Sie nur über den speziellen Datenschutzstatus fort, sobald dieser verfügbar ist.",
+      "expiresAt": "Der eingeschränkte Zugriff endet am {{expiresAt}}.",
+      "lastVerified": "Zuletzt überprüft: {{date}}",
+      "requestedAt": "Löschung beantragt: {{date}}",
+      "retry": "Erneut versuchen",
+      "status": {
+        "loadingTitle": "Status des Löschantrags wird geprüft",
+        "loadingBody": "Der aktuelle Löschantrag wird sicher geprüft. Betriebsdaten bleiben nicht verfügbar.",
+        "noneTitle": "Kein aktiver Löschantrag",
+        "noneBody": "Für diese eingeschränkte Sitzung wurde kein aktueller Löschantrag gefunden.",
+        "receivedTitle": "Löschantrag eingegangen",
+        "receivedBody": "Ihr Löschantrag ist eingegangen. Die Löschung der Daten ist noch nicht abgeschlossen. Hier können Sie den aktuellen Status prüfen.",
+        "processingTitle": "Löschantrag wird bearbeitet",
+        "processingBody": "Die Pseudonymisierung läuft. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
+        "completedTitle": "Pseudonymisierung abgeschlossen",
+        "completedBody": "Ihre identifizierenden Kontodaten wurden pseudonymisiert. Erforderliche rechtliche Prüfverweise bleiben erhalten.",
+        "rejectedTitle": "Löschantrag erfordert Aufmerksamkeit",
+        "rejectedBody": "Der Antrag wurde nicht abgeschlossen. Beenden Sie diese eingeschränkte Sitzung, um den verfügbaren Wiederherstellungsweg zu nutzen.",
+        "unavailableTitle": "Status vorübergehend nicht verfügbar",
+        "unavailableBody": "Der Antragsstatus konnte nicht geladen werden. Versuchen Sie es erneut; Betriebsdaten bleiben nicht verfügbar.",
+        "recoveryTitle": "Statuswiederherstellung erforderlich",
+        "recoveryBody": "Dies ist der letzte überprüfte Beleg, der auf diesem Gerät gespeichert wurde. Authentifizieren Sie sich erneut oder wiederholen Sie die Abfrage, bevor Sie ihn als aktuell ansehen."
+      },
+      "exit": "Eingeschränkte Sitzung beenden"
+    },
+    "actions": {
+      "contactSupport": "Support kontaktieren",
+      "useAnotherAccount": "Anderes Konto verwenden"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Hinweis zum Kontozugriff",
+      "accessibilityValue": "Schreibgeschützter Zugriff",
+      "title": "Schreibgeschützter Zugriff",
+      "description": "Ihre gespeicherten Informationen bleiben verfügbar. Arbeitsänderungen, Anfragen, Wiederherstellungsaktionen und die Benachrichtigungseinrichtung sind pausiert.",
+      "guidance": "Sie können zwischengespeicherte Informationen prüfen, Datenschutzeinstellungen verwalten, die Kontolöschung beantragen oder sich abmelden.",
+      "workMutationPaused": "Diese Arbeit kann geprüft werden, Änderungen sind jedoch pausiert, solange das Konto schreibgeschützt ist.",
+      "requestMutationPaused": "Vorhandene Anfragen können geprüft werden, neue Anfragen sind jedoch pausiert, solange das Konto schreibgeschützt ist.",
+      "actionsPausedTitle": "Änderungen pausiert"
+    },
+    "restrictedGuidance": "Es wurden keine Betriebsdaten und kein sicherer Gerätespeicher geöffnet. Kontaktieren Sie den Support oder verwenden Sie ein anderes Konto.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "E-Mail bestätigen",
+        "description": "Öffnen Sie die Bestätigungsnachricht, schließen Sie die Bestätigung ab und melden Sie sich erneut an."
+      },
+      "approvalPending": {
+        "title": "Genehmigung ausstehend",
+        "description": "Ein Administrator muss dieses Konto genehmigen, bevor der betriebliche Zugriff beginnen kann."
+      },
+      "trialAccessEnded": {
+        "title": "Testzugriff beendet",
+        "description": "Dieses Konto hat keinen betrieblichen Zugriff mehr. Wenden Sie sich für den nächsten freigegebenen Schritt an Administrator oder Support."
+      },
+      "accountSuspended": {
+        "title": "Kontozugriff gesperrt",
+        "description": "Der betriebliche Zugriff für dieses Konto ist pausiert. Wenden Sie sich zur Prüfung an Administrator oder Support."
+      },
+      "userAccessInactive": {
+        "title": "Benutzerzugriff inaktiv",
+        "description": "Dieser Benutzer ist inaktiv und kann keine Betriebsdaten öffnen. Wenden Sie sich zur Prüfung an einen Administrator."
+      },
+      "accessUnavailable": {
+        "title": "Kontozugriff nicht verfügbar",
+        "description": "Neryth konnte den Kontostatus nicht sicher bestätigen. Der betriebliche Zugriff bleibt gesperrt."
+      }
     }
   }
 }

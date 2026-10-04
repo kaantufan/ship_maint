@@ -11,6 +11,7 @@ import {
     STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
     type StorageUploadReservation,
 } from './storageDeletionOutboxService';
+import { lockTenantQuotaBoundary } from './tenantQuotaService';
 
 export class DocumentEvidenceError extends Error {
     constructor(
@@ -57,6 +58,7 @@ export async function createDocumentRevision(
 
     return db.$transaction(async (tx) => {
         await enforceStorageReferenceWriteDeadline(tx);
+        await lockTenantQuotaBoundary(tx, companyId);
         const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
             SELECT "id"
             FROM "documents"

@@ -1,15 +1,19 @@
 # Zero-Cost Customer Pilot Runbook
 
 This runbook is the release authority for the first three to five real Neryth
-customers when no new paid provider, deposit, plan upgrade, or billable AI call
-is authorized. It does not override the exact-SHA deployment, tenant isolation,
-malware scanning, or rollback gates.
+customers when no new paid provider, deposit, plan upgrade, or automatic credit
+purchase is authorized. The owner's existing prepaid OpenAI balance is the only
+approved paid-resource exception: AI stays enabled inside the fixed pilot
+budget, without auto-recharge. This runbook does not override the exact-SHA
+deployment, tenant isolation, malware scanning, AI quality, or rollback gates.
 
 ## Runtime policy
 
-- `AI_ENABLED=false`, `VITE_AI_ENABLED=false`, and `OPENAI_API_KEY=`. Existing
-  RAG jobs are terminally drained without storage or provider access. New AI
-  routes and RAG queue transitions fail closed with `AI_RUNTIME_DISABLED`.
+- `AI_ENABLED=true` and `VITE_AI_ENABLED=true`. OpenAI uses the already-funded
+  owner account with `gpt-4o-mini` and `text-embedding-3-small`; the credential
+  is injected only at runtime. Auto-recharge and new credit purchases remain
+  forbidden. AI fails closed when its credential, configuration, daily token
+  budget, retrieval-quality threshold, or tenant/facility evidence gate fails.
 - `SENDGRID_INVITATION_SMTP_ENABLED=false` and
   `SENDGRID_EVENT_WEBHOOK_ENABLED=false`. Default mail uses the existing Gmail
   SMTP account only; no SendGrid subscription or credit purchase is permitted.
@@ -30,9 +34,16 @@ malware scanning, or rollback gates.
 ## Required production environment
 
 ```dotenv
-AI_ENABLED=false
-OPENAI_API_KEY=
-VITE_AI_ENABLED=false
+AI_ENABLED=true
+OPENAI_API_KEY=<runtime-injected existing prepaid account key>
+VITE_AI_ENABLED=true
+AI_PROVIDER=openai
+OPENAI_CHAT_MODEL=gpt-4o-mini
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+EMBEDDING_DIMENSIONS=1536
+AI_MAX_CONCURRENT=5
+AI_MAX_REQUESTS_PER_MINUTE=60
+AI_TOKEN_BUDGET_PER_DAY=100000
 
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
@@ -76,9 +87,26 @@ its separate manifest-signing private key. Install the puller from the exact
 release checkout:
 
 ```bash
-bash scripts/install-owner-mac-backup-pull.sh
+# Obtain this full fingerprint from the reviewed production signing public key;
+# do not copy it from the remote backup metadata being verified.
+bash scripts/install-owner-mac-recovery-toolchain.sh \
+  --expected-sha <full-40-hex-release-sha>
+bash scripts/install-owner-mac-backup-pull.sh \
+  --signer-fingerprint <full-40-or-64-hex-signing-fingerprint>
 launchctl print "gui/$(id -u)/com.neryth.owner-backup-pull"
 ```
+
+The recovery-toolchain installer must run first from the exact clean release
+checkout. It verifies hash-pinned official sources, builds the dependency-closed
+GPG/Node/PostgreSQL runtime, and publishes the canonical root-owned authority
+used by every subsequent pull and restore verification.
+
+The installer publishes that independent authority once at
+`~/Library/Application Support/NerythBackupPull/backup-signing-fingerprint`
+as an owner-only, single-link file. Pulls fail closed if the file is missing,
+replaced, made readable by another account, or disagrees with production
+metadata. Reinstalling with a different fingerprint is intentionally rejected;
+signing-key rotation requires a separately reviewed recovery procedure.
 
 The owner-Mac recovery key is kept in the dedicated, owner-only
 `~/Library/Application Support/NerythBackupRecovery/gnupg` keyring. Its
@@ -120,8 +148,9 @@ do not redownload or overwrite the set.
    API-contract, i18n, ops-security, and staging-gate suites under Node 22.13.0.
 3. Import only the dedicated recovery **public** key on production. Keep the
    running production storage variables and credentials on `s3`, set
-   `BACKUP_OFFSITE_MODE=owner-mac-pull`, `AI_ENABLED=false`, and
-   `VITE_AI_ENABLED=false`; do not clear the old application credentials yet.
+   `BACKUP_OFFSITE_MODE=owner-mac-pull`, `AI_ENABLED=true`, and
+   `VITE_AI_ENABLED=true`; inject the existing OpenAI credential without
+   enabling auto-recharge, and do not clear the old application credentials yet.
 4. The first transition to this release needs the new free-backup code before
    the application deploy. Fetch the exact release branch and switch the clean
    source checkout to its immutable candidate SHA while leaving every running
@@ -177,8 +206,9 @@ do not redownload or overwrite the set.
    `--verify-local` and require the live volume inventory to match the receipt.
 9. Only after that verification, atomically switch the new release to
    `STORAGE_PROVIDER=local`, set `LOCAL_STORAGE_PRODUCTION_ENABLED=true`, clear
-   the five application S3 variables and `OPENAI_API_KEY`, then recreate only
-   backend and worker without rebuilding. If either readiness check fails,
+   the five application S3 variables while retaining the runtime-injected
+   OpenAI credential, then recreate only backend and worker without rebuilding.
+   If either readiness check fails,
    restore the owner-only pre-cutover env snapshot and recreate the same new
    release with S3; do not roll back to the old image across this config boundary.
 10. Create a fresh `predeploy_*` encrypted set from the running production
@@ -186,8 +216,10 @@ do not redownload or overwrite the set.
    marker reports `offsite_provider=owner-mac-encrypted-pull` for the currently
    running SHA.
 11. Verify ClamAV with safe content and EICAR, then reconcile legacy document
-   malware scans to zero remaining work. Paid RAG reconciliation stays zero and
-   disabled.
+   malware scans to zero remaining work. Run the AI/RAG evaluation gate against
+   the exact candidate and require every configured retrieval, citation,
+   abstention, contradiction, latency, tenant, and facility threshold to pass
+   before serving pilot traffic. Do not lower a threshold to obtain a green run.
 12. Send one reviewed Gmail delivery to the owner-controlled pilot sink and
    confirm the durable outbox state without enabling SendGrid.
 13. Exercise one isolated pilot tenant through login, facility creation, asset,
@@ -205,7 +237,9 @@ GO requires all of the following at the same time:
 - database migrations are current and the app role remains least-privilege;
 - a fresh owner-Mac encrypted backup is acknowledged and a sample decrypt plus
   database/uploads validation succeeds;
-- Gmail SMTP succeeds while both SendGrid flags and all AI flags remain false;
+- Gmail SMTP succeeds while both SendGrid flags remain false;
+- AI is enabled, auto-recharge is disabled at the provider account, the daily
+  token ceiling is enforced, and the exact-candidate AI/RAG quality gate passes;
 - malware scanner signatures are fresh and safe/EICAR behavior is correct;
 - application storage remains below its hard ceiling;
 - exact tenant/facility/RBAC smoke and rollback evidence pass;

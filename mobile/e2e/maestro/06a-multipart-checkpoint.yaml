@@ -1,0 +1,250 @@
+appId: com.neryth.cmms
+name: P1 multipart checkpoint before relaunch
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          clearState: true
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          clearState: false
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- setClipboard: "${MAESTRO_E2E_WORKSPACE}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- setClipboard: "${MAESTRO_E2E_CONFLICT_IDENTIFIER}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-password
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-password
+- setClipboard: "${MAESTRO_E2E_PASSWORD}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-submit
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+    timeout: 60000
+- tapOn:
+    id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+- tapOn:
+    id: facility-selection-confirm
+- extendedWaitUntil:
+    visible:
+      id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}
+    timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: mobile-online-sync-state-complete-stage-complete
+    timeout: 120000
+- tapOn:
+    id: assigned-work-item-${MAESTRO_E2E_MULTIPART_CONFLICT_WORK_ORDER_ID}
+- extendedWaitUntil:
+    visible:
+      id: work-detail
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: start-work
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- tapOn:
+    id: start-work
+- extendedWaitUntil:
+    visible:
+      id: work-runner
+    timeout: 20000
+- tapOn:
+    id: checklist-0-affirmative
+- scrollUntilVisible:
+    element:
+      id: guided-continue
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: guided-continue
+      enabled: true
+    timeout: 20000
+- tapOn:
+    id: guided-continue
+    enabled: true
+- scrollUntilVisible:
+    element:
+      id: meter-input
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: meter-input
+- eraseText
+- inputText: ${MAESTRO_E2E_METER_READING}
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: guided-continue
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: guided-continue
+      enabled: true
+    timeout: 20000
+- tapOn:
+    id: guided-continue
+    enabled: true
+- scrollUntilVisible:
+    element:
+      id: add-document-evidence
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: add-document-evidence
+- extendedWaitUntil:
+    visible:
+      id: evidence-ready
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: review-completion
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: review-completion
+- tapOn:
+    id: offline-submit
+- extendedWaitUntil:
+    visible:
+      id: receipt-pending-evidence
+    timeout: 60000
+- openLink:
+    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+- back
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: expo-router-unmatched
+    commands:
+      - tapOn:
+          text: '^Go back$'
+          enabled: true
+          below:
+            text: '^Unmatched Route$'
+      - assertNotVisible:
+          id: expo-router-unmatched
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: offline-cached-work-label
+    timeout: 60000
+- stopApp

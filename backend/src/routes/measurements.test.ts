@@ -257,16 +257,34 @@ describe('Measurements Routes', () => {
             mockSensorService.createSensorReading.mockRejectedValue(new Error('Service Error'));
 
             const req = createMockReq({
+                requestId: 'request-1',
                 body: {
                     partId: 'part-1',
                     sensorType: 'TEMPERATURE',
                     value: 85.5,
-                    unit: '°C'}});
+                    unit: '°C',
+                    metadata: {
+                        note: 'SENTINEL_CUSTOMER_PRIVATE_NOTE',
+                        harmlessLookingField: 'SENTINEL_PERSONAL_DATA',
+                    }}});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
+            expect(mockLogger.error).toHaveBeenCalledWith(
+                'Failed to create measurement',
+                {
+                    requestId: 'request-1',
+                    companyId: 'company-1',
+                    userId: 'user-1',
+                    errorType: 'Error',
+                }
+            );
+            const serializedLog = JSON.stringify(mockLogger.error.mock.calls);
+            expect(serializedLog).not.toContain('body');
+            expect(serializedLog).not.toContain('SENTINEL_CUSTOMER_PRIVATE_NOTE');
+            expect(serializedLog).not.toContain('SENTINEL_PERSONAL_DATA');
         });
     });
 

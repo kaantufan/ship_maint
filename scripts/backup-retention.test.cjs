@@ -13,7 +13,29 @@ const b2LifecycleLibrary = path.join(root, 'scripts/lib/b2-lifecycle.sh');
 const backupManifestLibrary = path.join(root, 'scripts/lib/backup-manifest.sh');
 const backupScript = path.join(root, 'scripts/backup.sh');
 const backupSource = fs.readFileSync(backupScript, 'utf8');
+const recoveryContract = require('./lib/owner-mac-recovery-contract.cjs');
 const restoreOffsiteScript = path.join(root, 'scripts/restore-offsite.sh');
+const inheritedBackupLockVerification = `/usr/bin/node "\${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \\
+    verify-inherited-backup-lock >/dev/null`;
+const sharedBackupLockBoundary = `if [ "\${NERYTH_BACKUP_LOCK_HELD:-}" != v1 ]; then
+    exec /usr/bin/node "\${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \\
+        run-with-backup-lock backup
+fi
+${inheritedBackupLockVerification}`;
+
+const writeBackupHarnessScript = (file) => {
+  assert.ok(backupSource.includes(sharedBackupLockBoundary));
+  const harnessSource = backupSource.replace(
+    sharedBackupLockBoundary,
+    'mkdir -p "${BACKUP_DIR}"\nchmod 700 "${BACKUP_DIR}"\n'
+      + 'printf \'READ:test-shared-backup-lock\\n\' >/dev/null',
+  );
+  assert.ok(harnessSource.includes(inheritedBackupLockVerification));
+  fs.writeFileSync(file, harnessSource.replaceAll(
+    inheritedBackupLockVerification,
+    'printf \'READ:test-shared-backup-lock-reattest\\n\' >/dev/null',
+  ), { mode: 0o755 });
+};
 
 test('uploads backup uses a stopped-writer-safe one-off volume reader', () => {
   assert.match(
@@ -175,7 +197,7 @@ const createBackupHarness = (prefix) => {
 
   fs.mkdirSync(libraryDirectory, { recursive: true });
   fs.mkdirSync(fakeBinDirectory, { recursive: true });
-  fs.copyFileSync(backupScript, harnessBackupScript);
+  writeBackupHarnessScript(harnessBackupScript);
   fs.copyFileSync(retentionLibrary, path.join(libraryDirectory, 'backup-retention.sh'));
   fs.copyFileSync(b2LifecycleLibrary, path.join(libraryDirectory, 'b2-lifecycle.sh'));
   fs.copyFileSync(backupManifestLibrary, path.join(libraryDirectory, 'backup-manifest.sh'));
@@ -346,7 +368,7 @@ test('failed uploads-stage creation removes temporary and finalized partial set 
     const fingerprint = 'A'.repeat(40);
     fs.mkdirSync(libraryDirectory, { recursive: true });
     fs.mkdirSync(fakeBinDirectory, { recursive: true });
-    fs.copyFileSync(backupScript, harnessBackupScript);
+    writeBackupHarnessScript(harnessBackupScript);
     fs.copyFileSync(retentionLibrary, path.join(libraryDirectory, 'backup-retention.sh'));
     fs.copyFileSync(b2LifecycleLibrary, path.join(libraryDirectory, 'b2-lifecycle.sh'));
     fs.copyFileSync(backupManifestLibrary, path.join(libraryDirectory, 'backup-manifest.sh'));
@@ -499,10 +521,10 @@ test('owner Mac mode remains production-bound without relying on host NODE_ENV',
     assert.equal(fs.existsSync(dockerMarker), true);
     assert.equal(fs.existsSync(rcloneMarker), false);
     assert.match(result.stdout, /ready for the owner Mac pull/);
-    const marker = JSON.parse(fs.readFileSync(
-      path.join(harness.projectDirectory, '.local/state/neryth/last-backup.json'),
-      'utf8',
-    ));
+    const markerPath = path.join(harness.projectDirectory, '.local/state/neryth/last-backup.json');
+    const markerBytes = fs.readFileSync(markerPath);
+    const marker = JSON.parse(markerBytes);
+    assert.deepEqual(markerBytes, recoveryContract.canonicalBytes(marker));
     assert.deepEqual({
       version: marker.version,
       offsiteCommitted: marker.offsite_committed,
@@ -540,7 +562,7 @@ test('scheduled backup skips before storage work while a deploy owns the shared 
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /Scheduled backup skipped because a Neryth deploy is active/);
     assert.equal(fs.existsSync(dockerMarker), false);
-    assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
+    assert.deepEqual(fs.readdirSync(path.join(harness.projectDirectory, 'backups')), []);
   } finally {
     fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
   }

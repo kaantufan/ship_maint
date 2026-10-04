@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { WorkBoard } from '@/components/WorkBoard';
 import i18n from '@/i18n';
+import { MobileApiError } from '@/api/client';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from '@/runtime/fieldOperations';
 
 const mockCompanyId = '00000000-0000-4000-8000-000000000001';
@@ -10,9 +11,13 @@ const mockPrincipalId = '00000000-0000-4000-8000-000000000002';
 const mockFacilityId = '00000000-0000-4000-8000-000000000003';
 const mockWorkOrderId = '00000000-0000-4000-8000-000000000004';
 
-const mockContext: MobileFieldContext = {
+const baseContext: MobileFieldContext = {
   online: true,
   phase: 'READY',
+  accountAccessMode: 'FULL',
+  accountAccessRevision: 'a'.repeat(64),
+  authorizationRevision: 'wire-revision-a',
+  writeAuthority: 'FULL',
   deviceId: '00000000-0000-4000-8000-000000000005',
   principal: { companyId: mockCompanyId, principalId: mockPrincipalId, role: 'MANAGER', authzVersion: 7 },
   facility: {
@@ -39,6 +44,7 @@ const mockContext: MobileFieldContext = {
     realtimeDisabled: false,
   },
 };
+let mockContext = baseContext;
 
 const mockApi = {
   listRequests: jest.fn(async () => ({ requests: [] })),
@@ -76,17 +82,54 @@ const mockApi = {
         reviewComment: null,
       },
       assignee: null,
-      costs: { labor: 0, parts: 0, other: 0, total: 0 },
+      ...(['TECHNICIAN', 'VIEWER'].includes(mockContext.principal?.role ?? '')
+        ? {}
+        : { costs: { labor: 0, parts: 0, other: 0, total: 0 } }),
     },
     timer: null,
     inventoryItems: [],
   })),
-  commandWorkOrder: jest.fn(),
+  commandWorkOrder: jest.fn(async (
+    _workOrderId?: string,
+    _input?: unknown,
+    _signal?: AbortSignal,
+  ): Promise<unknown> => ({
+    review: {
+      workOrderId: mockWorkOrderId,
+      recordId: '00000000-0000-4000-8000-000000000006',
+      command: 'APPROVE',
+      status: 'APPROVED',
+      expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  })),
 };
 
 const mockRuntime = {
   field: new MobileFieldOperationsRuntime({ getApi: () => mockApi as never, getContext: () => mockContext }),
 };
+
+const baseSnapshot = {
+  phase: 'READY',
+  online: true,
+  writeAuthority: 'FULL',
+  accountAccess: { mode: 'FULL' },
+  principal: {
+    protocolVersion: 2,
+    schemaVersion: 1,
+    companyId: mockCompanyId,
+    principalId: mockPrincipalId,
+    email: 'manager@example.test',
+    displayName: 'Manager',
+    role: 'MANAGER',
+    assignedFacilityIds: [mockFacilityId],
+    authzVersion: 7,
+    issuedAt: '2026-08-12T09:00:00.000Z',
+  },
+  activeFacility: baseContext.facility,
+};
+let mockSnapshot = baseSnapshot;
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ recordId: mockWorkOrderId, kind: 'WORK_ORDER' }),
@@ -96,43 +139,205 @@ jest.mock('expo-router', () => ({
 jest.mock('@/runtime/context', () => ({
   useMobileRuntime: () => ({
     runtime: mockRuntime,
-    snapshot: {
-      phase: 'READY',
-      online: true,
-      principal: {
-        protocolVersion: 2,
-        schemaVersion: 1,
-        companyId: mockCompanyId,
-        principalId: mockPrincipalId,
-        email: 'manager@example.test',
-        displayName: 'Manager',
-        role: 'MANAGER',
-        assignedFacilityIds: [mockFacilityId],
-        authzVersion: 7,
-        issuedAt: '2026-08-12T09:00:00.000Z',
-      },
-      activeFacility: mockContext.facility,
-    },
+    snapshot: mockSnapshot,
   }),
 }));
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockContext = baseContext;
+  mockSnapshot = baseSnapshot;
   await i18n.changeLanguage('en');
 });
 
-test('surfaces the production approval boundary and never exposes an enabled mutation', async () => {
+function renderWorkBoard(client = new QueryClient({
+  defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
+})) {
+  return {
+    client,
+    view: render(
+      <QueryClientProvider client={client}>
+        <WorkBoard />
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+async function flushQueryNotifications() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+test('exposes enabled supervisor review controls only with current online write authority', async () => {
+  const { view } = renderWorkBoard();
+
+  await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+  expect(view.getByTestId('work-correction')).toBeDisabled();
+  expect(view.getByTestId('work-review-comment')).toBeOnTheScreen();
+  expect(view.queryByTestId('work-approval-unavailable')).toBeNull();
+});
+
+test('deduplicates same-tick approval taps with one stable idempotency wire and renders only a bounded receipt', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
   });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <WorkBoard />
-    </QueryClientProvider>,
-  );
+  const invalidate = jest.spyOn(client, 'invalidateQueries');
+  let resolve!: (value: unknown) => void;
+  mockApi.commandWorkOrder.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+  const { view } = renderWorkBoard(client);
 
-  await waitFor(() => expect(view.getByTestId('work-approval-unavailable')).toBeOnTheScreen());
-  expect(view.getByTestId('work-approve')).toBeDisabled();
-  expect(view.getByTestId('work-correction')).toBeDisabled();
+  await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+  fireEvent.press(view.getByTestId('work-approve'));
+  fireEvent.press(view.getByTestId('work-approve'));
+  await waitFor(() => expect(mockApi.commandWorkOrder).toHaveBeenCalledTimes(1));
+  const wire = (mockApi.commandWorkOrder.mock.calls[0]?.[1] ?? {}) as Record<string, unknown>;
+  expect(wire).toMatchObject({
+    command: 'APPROVE', expectedVersion: 7, facilityId: mockFacilityId,
+  });
+  expect(wire.idempotencyKey).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
+
+  resolve({
+    review: {
+      workOrderId: mockWorkOrderId,
+      recordId: '00000000-0000-4000-8000-000000000006',
+      command: 'APPROVE', status: 'APPROVED', expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  });
+  await waitFor(() => expect(view.getByTestId('work-review-receipt')).toBeOnTheScreen());
+  expect(view.getByTestId('work-review-receipt')).toHaveTextContent(/Approve field completion/);
+  expect(view.getByTestId('work-review-receipt')).toHaveTextContent(/Recorded/);
+  expect(view.queryByText(mockWorkOrderId)).toBeNull();
+  expect(view.queryByText('00000000-0000-4000-8000-000000000006')).toBeNull();
+  expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ predicate: expect.any(Function) }));
+  const predicate = invalidate.mock.calls.find(
+    (call) => typeof call[0]?.predicate === 'function',
+  )?.[0]?.predicate;
+  const queryKey = (overrides: {
+    companyId?: string;
+    principalId?: string;
+    facilityId?: string;
+    authzVersion?: number;
+    authorizationRevision?: string;
+    deviceId?: string;
+  } = {}) => [
+    'mobile-field', 'work-order',
+    overrides.companyId ?? mockCompanyId,
+    overrides.principalId ?? mockPrincipalId,
+    overrides.facilityId ?? mockFacilityId,
+    overrides.authzVersion ?? 7,
+    overrides.authorizationRevision ?? 'wire-revision-a',
+    overrides.deviceId ?? '00000000-0000-4000-8000-000000000005',
+    'MANAGER', 'capability-fingerprint', 'query-hash',
+  ];
+  expect(predicate?.({ queryKey: queryKey() } as never)).toBe(true);
+  expect(predicate?.({ queryKey: queryKey({ authorizationRevision: 'wire-revision-b' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ deviceId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ companyId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ principalId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ facilityId: '00000000-0000-4000-8000-000000000099' }) } as never)).toBe(false);
+  expect(predicate?.({ queryKey: queryKey({ authzVersion: 8 }) } as never)).toBe(false);
+});
+
+test('normalizes and bounds the correction comment before the one permitted wire call', async () => {
+  mockApi.commandWorkOrder.mockResolvedValueOnce({
+    review: {
+      workOrderId: mockWorkOrderId,
+      recordId: '00000000-0000-4000-8000-000000000006',
+      command: 'REQUEST_CORRECTION', status: 'REJECTED', expectedVersion: 7,
+      reviewedAt: '2026-08-27T08:00:00.000Z',
+    },
+    replayed: false,
+  });
+  const { view } = renderWorkBoard();
+
+  await waitFor(() => expect(view.getByTestId('work-review-comment')).toBeOnTheScreen());
+  fireEvent.changeText(view.getByTestId('work-review-comment'), '  Evidence is incomplete  ');
+  expect(view.getByTestId('work-correction')).toBeEnabled();
+  fireEvent.press(view.getByTestId('work-correction'));
+  await waitFor(() => expect(mockApi.commandWorkOrder).toHaveBeenCalledTimes(1));
+  expect(mockApi.commandWorkOrder.mock.calls[0]?.[1]).toMatchObject({
+    command: 'REQUEST_CORRECTION', reviewComment: 'Evidence is incomplete', expectedVersion: 7,
+  });
+});
+
+test('reuses the stable idempotency key after a lost response', async () => {
+  mockApi.commandWorkOrder
+    .mockRejectedValueOnce(new Error('network response lost'))
+    .mockResolvedValueOnce({
+      review: {
+        workOrderId: mockWorkOrderId,
+        recordId: '00000000-0000-4000-8000-000000000006',
+        command: 'APPROVE', status: 'APPROVED', expectedVersion: 7,
+        reviewedAt: '2026-08-27T08:00:00.000Z',
+      },
+      replayed: true,
+    });
+  const { view } = renderWorkBoard();
+
+  await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+  fireEvent.press(view.getByTestId('work-approve'));
+  await waitFor(() => expect(view.getByText('The work-order command was not applied. Refresh before retrying.')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+  const firstKey = (mockApi.commandWorkOrder.mock.calls[0]?.[1] as { idempotencyKey: string }).idempotencyKey;
+
+  fireEvent.press(view.getByTestId('work-approve'));
+  await waitFor(() => expect(view.getByTestId('work-review-receipt')).toBeOnTheScreen());
+  const secondKey = (mockApi.commandWorkOrder.mock.calls[1]?.[1] as { idempotencyKey: string }).idempotencyKey;
+  expect(secondKey).toBe(firstKey);
+  expect(mockApi.commandWorkOrder).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ['TECHNICIAN', 'work-detail-card'],
+  ['VIEWER', 'work-detail-card'],
+  ['REQUESTER', 'field-loading'],
+] as const)('never exposes supervisor review controls to %s', async (role, terminalState) => {
+  mockContext = { ...baseContext, principal: { ...baseContext.principal!, role } };
+  const { view } = renderWorkBoard();
+  await waitFor(() => expect(view.getByTestId(terminalState)).toBeOnTheScreen());
+  await flushQueryNotifications();
+  expect(view.queryByTestId('work-approve')).toBeNull();
+  expect(view.queryByTestId('work-correction')).toBeNull();
+  },
+);
+
+test.each([
+  ['offline', { online: false }, { online: false }],
+  ['read-only', { accountAccessMode: 'READ_ONLY' as const }, { accountAccess: { mode: 'READ_ONLY' } }],
+  ['stale authority', { writeAuthority: 'FROZEN' as const }, { writeAuthority: 'FROZEN' }],
+] as const)('keeps %s supervisor review fail-closed', async (_state, contextOverride, snapshotOverride) => {
+  mockContext = {
+    ...baseContext,
+    ...contextOverride,
+    principal: { ...baseContext.principal!, role: 'MANAGER' },
+  };
+  mockSnapshot = { ...baseSnapshot, ...snapshotOverride } as typeof baseSnapshot;
+  const { view } = renderWorkBoard();
+
+  if (_state === 'offline') {
+    await waitFor(() => expect(view.getByTestId('field-offline-no-cache')).toBeOnTheScreen());
+    await flushQueryNotifications();
+    expect(view.queryByTestId('work-approve')).toBeNull();
+  } else {
+    await waitFor(() => expect(view.getByTestId('work-approve')).toBeDisabled());
+    fireEvent.press(view.getByTestId('work-approve'));
+  }
   expect(mockApi.commandWorkOrder).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['version conflict', new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'postgres://secret-host/raw-stack', null)],
+  ['authority change', new MobileApiError(401, 'MOBILE_AUTHORIZATION_CHANGED', 'postgres://secret-host/raw-stack', null)],
+  ['network failure', new Error('postgres://secret-host/raw-stack')],
+] as const)('shows reviewed safe copy without leaking a %s error', async (_kind, error) => {
+  mockApi.commandWorkOrder.mockRejectedValueOnce(error);
+  const { view } = renderWorkBoard();
+
+  await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+  fireEvent.press(view.getByTestId('work-approve'));
+  await waitFor(() => expect(view.getByText('The work-order command was not applied. Refresh before retrying.')).toBeOnTheScreen());
+  expect(view.queryByText(/secret-host|raw-stack/)).toBeNull();
 });

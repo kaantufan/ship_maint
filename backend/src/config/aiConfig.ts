@@ -70,6 +70,35 @@ const DEFAULTS = {
 const MAX_TIMER_DELAY_MS = 2147483647;
 /** Prevent environment misconfiguration from authorizing an impractical in-memory queue. */
 const MAX_QUEUED_REQUESTS_HARD_LIMIT = 10000;
+const MAX_EMBEDDING_BATCH_SIZE = 1000;
+const MAX_CHUNK_SIZE = 100000;
+const MAX_AI_CONCURRENCY = 100;
+const MAX_AI_REQUESTS_PER_MINUTE = 10000;
+const MAX_AI_TOKEN_BUDGET_PER_DAY = 100000000;
+
+function readUnsignedInteger(
+    environmentName: string,
+    defaultValue: number,
+    minimum: number,
+    maximum: number,
+    env: NodeJS.ProcessEnv = process.env,
+): number {
+    const rawValue = env[environmentName];
+    if (rawValue !== undefined && !/^(0|[1-9][0-9]*)$/u.test(rawValue)) {
+        throw new Error(
+            `${environmentName} must be an integer between ${minimum} and ${maximum}`,
+        );
+    }
+    const value = rawValue === undefined ? defaultValue : Number(rawValue);
+
+    if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+        throw new Error(
+            `${environmentName} must be an integer between ${minimum} and ${maximum}`,
+        );
+    }
+
+    return value;
+}
 
 function readPositiveInteger(
     environmentName: string,
@@ -77,16 +106,7 @@ function readPositiveInteger(
     maximum: number = Number.MAX_SAFE_INTEGER,
     env: NodeJS.ProcessEnv = process.env
 ): number {
-    const rawValue = env[environmentName];
-    const value = rawValue === undefined ? defaultValue : Number(rawValue);
-
-    if (!Number.isSafeInteger(value) || value <= 0 || value > maximum) {
-        throw new Error(
-            `${environmentName} must be a positive integer no greater than ${maximum}`
-        );
-    }
-
-    return value;
+    return readUnsignedInteger(environmentName, defaultValue, 1, maximum, env);
 }
 
 function readAIQueueConfigEnvironment(env: NodeJS.ProcessEnv = process.env): Pick<
@@ -143,6 +163,36 @@ export function loadAIConfig(): AIConfig {
     }
     const provider = (process.env.AI_PROVIDER as AIProvider) || DEFAULTS.PROVIDER;
     const queueConfig = readAIQueueConfigEnvironment();
+    const embeddingDimensions = readUnsignedInteger(
+        'EMBEDDING_DIMENSIONS',
+        DEFAULTS.EMBEDDING_DIMENSIONS,
+        0,
+        Number.MAX_SAFE_INTEGER,
+    );
+    if (embeddingDimensions !== DEFAULTS.EMBEDDING_DIMENSIONS) {
+        throw new Error(
+            `EMBEDDING_DIMENSIONS must equal ${DEFAULTS.EMBEDDING_DIMENSIONS}`,
+        );
+    }
+    const embeddingBatchSize = readPositiveInteger(
+        'EMBEDDING_BATCH_SIZE',
+        DEFAULTS.BATCH_SIZE,
+        MAX_EMBEDDING_BATCH_SIZE,
+    );
+    const chunkSize = readPositiveInteger(
+        'CHUNK_SIZE',
+        DEFAULTS.CHUNK_SIZE,
+        MAX_CHUNK_SIZE,
+    );
+    const chunkOverlap = readUnsignedInteger(
+        'CHUNK_OVERLAP',
+        DEFAULTS.CHUNK_OVERLAP,
+        0,
+        MAX_CHUNK_SIZE,
+    );
+    if (chunkOverlap >= chunkSize) {
+        throw new Error('CHUNK_OVERLAP must be smaller than CHUNK_SIZE');
+    }
 
     // Validate provider
     const validProviders: AIProvider[] = ['openai', 'anthropic', 'ollama'];
@@ -171,15 +221,27 @@ export function loadAIConfig(): AIConfig {
             chatModel: process.env.OLLAMA_CHAT_MODEL || DEFAULTS.OLLAMA_CHAT_MODEL,
         },
         embeddings: {
-            dimensions: parseInt(process.env.EMBEDDING_DIMENSIONS || String(DEFAULTS.EMBEDDING_DIMENSIONS), 10),
-            batchSize: parseInt(process.env.EMBEDDING_BATCH_SIZE || String(DEFAULTS.BATCH_SIZE), 10),
-            chunkSize: parseInt(process.env.CHUNK_SIZE || String(DEFAULTS.CHUNK_SIZE), 10),
-            chunkOverlap: parseInt(process.env.CHUNK_OVERLAP || String(DEFAULTS.CHUNK_OVERLAP), 10),
+            dimensions: embeddingDimensions,
+            batchSize: embeddingBatchSize,
+            chunkSize,
+            chunkOverlap,
         },
         rateLimit: {
-            maxConcurrent: parseInt(process.env.AI_MAX_CONCURRENT || String(DEFAULTS.MAX_CONCURRENT), 10),
-            maxRequestsPerMinute: parseInt(process.env.AI_MAX_REQUESTS_PER_MINUTE || String(DEFAULTS.MAX_REQUESTS_PER_MINUTE), 10),
-            tokenBudgetPerDay: parseInt(process.env.AI_TOKEN_BUDGET_PER_DAY || String(DEFAULTS.TOKEN_BUDGET_PER_DAY), 10),
+            maxConcurrent: readPositiveInteger(
+                'AI_MAX_CONCURRENT',
+                DEFAULTS.MAX_CONCURRENT,
+                MAX_AI_CONCURRENCY,
+            ),
+            maxRequestsPerMinute: readPositiveInteger(
+                'AI_MAX_REQUESTS_PER_MINUTE',
+                DEFAULTS.MAX_REQUESTS_PER_MINUTE,
+                MAX_AI_REQUESTS_PER_MINUTE,
+            ),
+            tokenBudgetPerDay: readPositiveInteger(
+                'AI_TOKEN_BUDGET_PER_DAY',
+                DEFAULTS.TOKEN_BUDGET_PER_DAY,
+                MAX_AI_TOKEN_BUDGET_PER_DAY,
+            ),
             ...queueConfig,
         },
     };

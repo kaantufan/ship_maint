@@ -109,7 +109,7 @@ Direkt mention'la tetikleyebilirsin:
 ### Hemen yapman gereken
 
 **1. Eski Supabase parolasını rotate et.**
-Git history'deki eski `settings.local.json` commit'lerinde Supabase parolası (`Foqu_438KaanBerk`) gözüküyor. Supabase'i kullanmıyorsan bile, leak olduğunu bilmen lazım:
+Git history'deki eski `settings.local.json` commit'lerinde Supabase parolası (`<SET_A_UNIQUE_PASSWORD; HISTORICAL_SEED_PASSWORD_RETIRED>`) gözüküyor. Supabase'i kullanmıyorsan bile, leak olduğunu bilmen lazım:
 
 ```bash
 # Eğer Supabase hesabı aktif ise: parolasını panel'den değiştir

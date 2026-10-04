@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
-    root: `/private/tmp/neryth-local-storage-prod-${process.pid}`,
+    root: `${process.platform === 'darwin' ? '/private/tmp' : '/tmp'}/neryth-local-storage-prod-${process.pid}`,
 }));
 
 vi.mock('../config', () => ({

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { PLAN_DEFINITIONS } from './planDefinitions';
@@ -23,6 +24,32 @@ export interface PlanUsage {
     gracePeriodEndsAt: Date | null;
 }
 
+type EffectiveLimitCompanySelect = {
+    plan: true,
+    maxUsers: true,
+    maxFacilities: true,
+    features: true,
+    subscriptionEndDate: true,
+    trialEndsAt: true,
+    status: true,
+};
+
+type EffectiveLimitCompany = Prisma.CompanyGetPayload<{
+    select: EffectiveLimitCompanySelect;
+}>;
+
+/** Minimal database capability required to read the company plan limits. */
+export interface EffectiveLimitDb {
+    company: {
+        findUnique(args: {
+            where: { id: string };
+            select: EffectiveLimitCompanySelect;
+        }): Promise<EffectiveLimitCompany | null>;
+    };
+}
+
+type PlanDb = EffectiveLimitDb | Prisma.TransactionClient | typeof prisma;
+
 
 /**
  * Centralized plan enforcement service.
@@ -33,8 +60,8 @@ export class PlanService {
      * Get the effective limits for a company.
      * DB overrides take precedence over plan defaults.
      */
-    async getEffectiveLimits(companyId: string) {
-        const company = await prisma.company.findUnique({
+    async getEffectiveLimits(companyId: string, db: PlanDb = prisma) {
+        const company = await db.company.findUnique({
             where: { id: companyId },
             select: {
                 plan: true,
@@ -44,7 +71,7 @@ export class PlanService {
                 subscriptionEndDate: true,
                 trialEndsAt: true,
                 status: true,
-            },
+            } satisfies EffectiveLimitCompanySelect,
         });
 
         if (!company) throw new Error('Company not found');
@@ -56,6 +83,7 @@ export class PlanService {
             maxUsers: company.maxUsers || planDefaults.maxUsers,
             maxFacilities: company.maxFacilities || planDefaults.maxFacilities,
             maxStorageMB: planDefaults.maxStorageMB,
+            maxAiAssists: planDefaults.maxAiAssists ?? null,
             features: {
                 ...planDefaults.features,
                 ...(typeof company.features === 'object' && company.features !== null ? company.features as Record<string, boolean> : {}),

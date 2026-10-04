@@ -1,57 +1,181 @@
-import { Redirect, Tabs } from 'expo-router';
+import { Redirect, Tabs, useRouter, useSegments } from 'expo-router';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
+import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION, TAB_ICONS } from '@/components/NavigationTab';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
+import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
+import { AppScaffold } from '@/components/AppScaffold';
+import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
+import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
+import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
+
+export { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarHeight,
+  TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
 
 export default function TabLayout() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const { bottom: bottomInset } = useSafeAreaInsets();
+  const tabBarLayout = resolveTabBarLayout({ width, height, fontScale }, bottomInset);
+  const responsiveLayout = resolveResponsiveLayout({ width, height, fontScale }).layout;
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
+  const router = useRouter();
+  const segments = useSegments();
+  const deviceRoute = segments.at(-1) === 'devices';
+  const facilitySelectionRequired = snapshot.phase === 'FACILITY_SELECTION_REQUIRED';
+  const facilityUnavailable = snapshot.phase === 'STALE_AUTHORIZATION'
+    && snapshot.facilitySelection.status === 'UNAVAILABLE'
+    && snapshot.errorCode === 'MOBILE_NO_FACILITY_ACCESS';
 
-  if (!isDevelopmentPreviewEnabled(__DEV__) && ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase)) {
+  const isolatedAccess = snapshot.phase === 'ACCOUNT_ACTION_REQUIRED' || snapshot.phase === 'PRIVACY_STATUS_ONLY';
+  const logoutBlocked = MOBILE_LOGOUT_BLOCKING_PHASES.some((phase) => phase === snapshot.phase);
+  const signInRequired = logoutBlocked
+    || ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'REAUTHENTICATION_REQUIRED'].includes(snapshot.phase);
+  if (isolatedAccess || (!isDevelopmentPreviewEnabled(__DEV__) && signInRequired)) {
     return <Redirect href="/sign-in" />;
   }
 
-  const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION'
+  const blocked = (snapshot.phase === 'STALE_AUTHORIZATION' && !facilityUnavailable)
     || snapshot.phase === 'ERROR';
   return (
     <SecureUnlockGate
-      initialState={blocked ? 'REVOKED' : 'LOCKED'}
+      initialState={blocked
+        ? 'REVOKED'
+        : snapshot.biometricState === 'INVALIDATED'
+          ? 'BIOMETRIC_INVALIDATED'
+          : 'LOCKED'}
       lock={(session) => runtime.lockVault(session)}
-      unlock={() => runtime.unlock()}
+      onPasswordFallback={() => runtime.requestBiometricPasswordFallback()}
+      unlock={() => runtime.unlock({
+        promptMessage: t('workExecution.biometric.promptMessage'),
+        promptDescription: t('workExecution.biometric.promptDescription'),
+        promptSubtitle: t('workExecution.biometric.promptSubtitle'),
+        cancelLabel: t('actions.cancel'),
+      })}
     >
-    <Tabs
-      backBehavior="history"
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: palette.text,
-        tabBarInactiveTintColor: palette.mutedText,
-        tabBarItemStyle: { minHeight: tokens.size.minimumTouchTarget },
-        tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
-        tabBarStyle: {
-          backgroundColor: palette.surface,
-          borderTopColor: palette.border,
-          minHeight: 68,
-          paddingBottom: 8,
-          paddingTop: 8,
-        },
-      }}
-    >
-      {tabRoutes.map((route) => (
-        <Tabs.Screen
-          key={route.id}
-          name={route.route}
-          options={{
-            tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
-            title: t(route.labelKey),
-          }}
-        />
-      ))}
-    </Tabs>
+      {snapshot.phase === 'ACCESS_DISABLED' ? (
+        <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+          <DeviceRecoveryPanel />
+        </AppScaffold>
+      ) : deviceRoute && (facilitySelectionRequired || facilityUnavailable) ? (
+        <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+          <DeviceRecoveryPanel onBack={() => router.back()} />
+        </AppScaffold>
+      ) : facilityUnavailable ? (
+        <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+          <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/devices')} />
+        </AppScaffold>
+      ) : (
+        <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
+          <FacilitySelectionGate>
+            <Tabs
+              initialRouteName="index"
+              backBehavior="history"
+              safeAreaInsets={{ bottom: 0 }}
+              screenOptions={{
+                headerShown: false,
+                tabBarActiveTintColor: palette.focus,
+                tabBarIconStyle: { height: TAB_BAR_GEOMETRY.iconWrapperHeight },
+                tabBarInactiveTintColor: palette.mutedText,
+                tabBarItemStyle: {
+                  borderRadius: tokens.radius.sm,
+                  minHeight: tokens.size.minimumTouchTarget,
+                },
+                tabBarLabelPosition: TAB_BAR_LABEL_POSITION,
+                tabBarStyle: {
+                  backgroundColor: palette.surface,
+                  borderTopColor: palette.border,
+                  ...tabBarLayout,
+                },
+              }}
+            >
+              <Tabs.Screen name="devices" options={{ href: null, tabBarStyle: { display: 'none' } }} />
+              {tabRoutes.map((route) => (
+                <Tabs.Screen
+                  key={route.id}
+                  name={route.route}
+                  options={{
+                    tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
+                    tabBarIcon: ({ focused }) => (
+                      <TabSelectionIndicator
+                        selected={focused}
+                        routeId={route.id as keyof typeof TAB_ICONS}
+                        testID={`tab-selection-${route.id}`}
+                      />
+                    ),
+                    tabBarLabel: ({ color }) => (
+                      <LocalizedTabLabel
+                        color={color}
+                        labelKey={route.labelKey}
+                        testID={`tab-label-${route.id}`}
+                      />
+                    ),
+                    title: t(route.labelKey),
+                  }}
+                />
+              ))}
+            </Tabs>
+          </FacilitySelectionGate>
+          {facilitySelectionRequired ? (
+            <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/devices')} />
+          ) : null}
+        </View>
+      )}
     </SecureUnlockGate>
   );
 }
+
+function FacilityDeviceRecoveryEntry({ onPress }: Readonly<{ onPress(): void }>) {
+  const { t } = useTranslation();
+  const { palette, tokens } = useAppTheme();
+  return (
+    <SafeAreaView edges={['bottom']} style={[styles.recoverySafeArea, { backgroundColor: palette.background }]}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onPress}
+        style={[styles.recoveryAction, {
+          backgroundColor: palette.action,
+          minHeight: tokens.size.minimumTouchTarget,
+        }]}
+        testID="facility-manage-devices"
+      >
+        <Text
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.recoveryLabel, { color: palette.onAction }]}
+        >
+          {t('field.more.manageDevices')}
+        </Text>
+      </Pressable>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  recoveryAction: {
+    alignItems: 'center',
+    borderRadius: 10,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  recoveryLabel: {
+    fontSize: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+    writingDirection: 'auto',
+  },
+  recoverySafeArea: { paddingHorizontal: 16, paddingTop: 8 },
+  tabBoundary: { flex: 1 },
+});

@@ -59,7 +59,7 @@ vi.mock('../config/logger', () => ({
 }));
 
 import { MobileApiError } from '../services/mobileAuthService';
-import router, { createMobilePublicLimiter } from './mobile';
+import router, { createMobilePublicLimiter, mobileLoginLimiterPolicy } from './mobile';
 
 type RouteLayer = {
   route?: {
@@ -125,11 +125,24 @@ describe('mobile route behavior coverage', () => {
     } });
     expect(mocks.auth.issueChallenge).toHaveBeenCalledWith(expect.objectContaining({ platform: 'IOS', identifier: 'crew@example.test' }));
 
+    mocks.auth.login.mockResolvedValue({
+      accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      deviceId: '00000000-0000-4000-8000-000000000003',
+      deviceSessionId: '00000000-0000-4000-8000-000000000004', integrityVerification: 'METADATA_ONLY',
+    });
     await invoke('post', '/auth/login', { body: { challengeToken: 'challenge', identifier: 'crew@example.test', password: 'secret', integritySignals: { verdict: 'ok' } } });
-    expect(mocks.auth.login).toHaveBeenCalledWith(expect.objectContaining({ password: 'secret' }), expect.objectContaining({ requestId: 'request-1' }));
+    expect(mocks.auth.login).toHaveBeenCalledWith(
+      expect.objectContaining({ password: 'secret' }),
+      expect.objectContaining({ requestId: 'request-1' }),
+      1,
+    );
 
     await invoke('post', '/auth/refresh', { body: { refreshToken: 'refresh' } });
-    expect(mocks.auth.refresh).toHaveBeenCalledWith('refresh', expect.objectContaining({ ipAddress: '203.0.113.7' }));
+    expect(mocks.auth.refresh).toHaveBeenCalledWith(
+      'refresh',
+      expect.objectContaining({ ipAddress: '203.0.113.7' }),
+      1,
+    );
   });
 
   it('covers the authenticated device, snapshot, bootstrap, and lease routes', async () => {
@@ -140,7 +153,9 @@ describe('mobile route behavior coverage', () => {
     await invoke('put', '/devices/:deviceId/push-token', { params: { deviceId: 'device-1' }, body: {} });
     await invoke('post', '/bootstrap', { body: {}, headers: { 'x-neryth-mobile-protocol-version': '2' } });
     await invoke('post', '/offline-lease/refresh', { body: { facilityId: FACILITY_ID, requestedDays: 3 }, headers: { 'x-neryth-mobile-protocol-version': '2' } });
-    expect(mocks.authorization.issueLease).toHaveBeenCalledWith(expect.anything(), FACILITY_ID, 3, expect.anything(), 2);
+    expect(mocks.authorization.issueLease).toHaveBeenCalledWith(
+      expect.anything(), FACILITY_ID, 3, expect.anything(), 2, 1,
+    );
   });
 
   it('delegates every field route with a bounded facility and UUID context', async () => {
@@ -203,6 +218,7 @@ describe('mobile route behavior coverage', () => {
   });
 
   it('configures the public limiter with its explicit ceiling and canonical response', () => {
+    expect(mobileLoginLimiterPolicy).toEqual({ loginMax: 5 });
     createMobilePublicLimiter(3);
     const options = mocks.rateLimit.mock.calls.at(-1)![0] as unknown as { max: number; handler: (req: Request, res: Response) => void };
     expect(options.max).toBe(3);
