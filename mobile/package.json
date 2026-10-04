@@ -20,7 +20,7 @@
     "verify:release-config": "node scripts/verify-release-config.cjs",
     "prepare": "npm run build:shared",
     "postprepare": "npm run verify:assets",
-    "postinstall": "patch-package",
+    "postinstall": "patch-package --error-on-fail",
     "prestart": "npm run build:shared",
     "preandroid": "npm run build:shared",
     "preios": "npm run build:shared",

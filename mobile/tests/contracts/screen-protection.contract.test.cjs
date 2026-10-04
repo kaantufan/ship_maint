@@ -20,7 +20,7 @@ test('pins the SDK 57 screen-capture module without adding capture-detection per
   assert.equal(lock.packages['node_modules/expo-screen-capture'].version, '57.0.3');
   assert.deepEqual(pkg.expo?.autolinking?.android?.buildFromSource, ['expo-screen-capture']);
   assert.equal(pkg.devDependencies['patch-package'], '8.0.1');
-  assert.equal(pkg.scripts.postinstall, 'patch-package');
+  assert.equal(pkg.scripts.postinstall, 'patch-package --error-on-fail');
   assert.ok(fs.existsSync(patchPath), 'the pinned native remediation patch is missing');
   const patch = fs.readFileSync(patchPath, 'utf8');
   assert.match(patch, /node_modules\/expo-screen-capture\/android\/src\/main\/java\/expo\/modules\/screencapture\/ScreenCaptureModule\.kt/);
