@@ -147,9 +147,13 @@ function comparableConfig(config, repoRoot) {
   assert.equal(project.repeatEach, 1, 'Repeated tests are forbidden.');
   const comparable = structuredClone(config);
   delete comparable.projects[0].outputDir;
-  if (comparable.metadata?.actualWorkers !== undefined) {
-    assert.equal(comparable.metadata.actualWorkers, 1, 'Actual worker count mismatch.');
-    delete comparable.metadata.actualWorkers;
+  // Playwright adds observed executor counts only during execution. They are
+  // runtime evidence, so attest one worker before comparing collection config.
+  for (const metadata of [comparable.metadata, comparable.projects[0].metadata]) {
+    if (metadata?.actualWorkers !== undefined) {
+      assert.equal(metadata.actualWorkers, 1, 'Actual worker count mismatch.');
+      delete metadata.actualWorkers;
+    }
   }
   return comparable;
 }

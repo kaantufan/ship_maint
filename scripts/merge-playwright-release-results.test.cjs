@@ -17,7 +17,7 @@ const proof = { kind: 'guarded-audit-runtime', databaseFingerprintVerified: true
 function config() {
   return { configFile: path.join(repoRoot, 'playwright.config.ts'), rootDir: path.join(repoRoot, 'tests/e2e'),
     workers: 1, forbidOnly: true, fullyParallel: false, shard: null, maxFailures: 0, metadata: {}, reporter: [['json']],
-    projects: [{ name: 'chromium', testDir: path.join(repoRoot, 'tests/e2e'), retries: 0, repeatEach: 1, outputDir: '/private/run/playwright-full-collection' }] };
+    projects: [{ name: 'chromium', metadata: {}, testDir: path.join(repoRoot, 'tests/e2e'), retries: 0, repeatEach: 1, outputDir: '/private/run/playwright-full-collection' }] };
 }
 
 function fixture() {
@@ -33,7 +33,7 @@ function fixture() {
   const batches = plan.files.map((file, index) => {
     const raw = structuredClone(collection); raw.suites = raw.suites.filter((suite) => suite.file === path.basename(file));
     raw.config.projects[0].outputDir = `/private/run/playwright-full-file-${index + 1}`;
-    raw.config.metadata.actualWorkers = 1;
+    raw.config.projects[0].metadata.actualWorkers = 1;
     let count = 0;
     for (const suite of raw.suites[0].suites) for (const spec of suite.specs) for (const child of spec.tests) {
       child.results = [{ retry: 0, status: 'passed', duration: 10, steps: [{ title: 'real browser assertion' }], stdout: [], stderr: [] }];
@@ -332,4 +332,15 @@ test('opened evidence identity rejects replacement between lstat/open and after 
     return bytes;
   };
   try { assert.throws(() => readPrivateJson(file), /path identity changed|changed while reading: ctimeMs/); } finally { fs.readFileSync = originalRead; }
+});
+
+
+test('execution-only project metadata attests one real worker without weakening configuration comparison', () => {
+  const input = fixture();
+  assert.equal(input.collection.config.projects[0].metadata.actualWorkers, undefined);
+  assert.equal(input.batches[0].raw.config.projects[0].metadata.actualWorkers, 1);
+  assert.deepEqual(merge(input).errors, []);
+  for (const invalid of [0, 2, '1'])
+    assertRejected((value) => value.batches[0].raw.config.projects[0].metadata.actualWorkers = invalid, /Actual worker count mismatch/);
+  assertRejected((value) => value.batches[0].raw.config.projects[0].metadata.unapproved = true, /configuration mismatch/);
 });
