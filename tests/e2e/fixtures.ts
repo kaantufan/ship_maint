@@ -53,6 +53,43 @@ type AuthenticatedSession = {
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
 const guardedPageAccessTokens = new WeakMap<Page, string>();
+const pageSessions = new WeakMap<Page, { user: TestUser; session: AuthenticatedSession }>();
+const authenticationActivity = new WeakMap<Page, {
+    pending: Set<import('@playwright/test').Request>;
+    lastActivity: number;
+}>();
+
+function trackAuthenticationActivity(page: Page): void {
+    if (authenticationActivity.has(page)) return;
+    const activity = { pending: new Set<import('@playwright/test').Request>(), lastActivity: Date.now() };
+    authenticationActivity.set(page, activity);
+    const isHydrationRequest = (request: import('@playwright/test').Request) => (
+        (request.url().includes('/api/auth/refresh') && request.method() === 'POST')
+        || (request.url().includes('/api/auth/me') && request.method() === 'GET')
+    );
+    page.on('request', (request) => {
+        if (!isHydrationRequest(request)) return;
+        activity.pending.add(request);
+        activity.lastActivity = Date.now();
+    });
+    const finished = (request: import('@playwright/test').Request) => {
+        if (activity.pending.delete(request)) activity.lastActivity = Date.now();
+    };
+    page.on('requestfinished', finished);
+    page.on('requestfailed', finished);
+}
+
+async function waitForAuthenticationQuiescence(page: Page): Promise<void> {
+    const activity = authenticationActivity.get(page);
+    if (!activity) return;
+    // A route can render before a background refresh's Set-Cookie is received.
+    // Closing that context or snapshotting its old cookie would make the next
+    // context replay a consumed token. Wait only for auth traffic, not sockets
+    // or unrelated page requests, before retaining the real session snapshot.
+    await expect.poll(() => (
+        activity.pending.size === 0 && Date.now() - activity.lastActivity >= 250
+    ), { timeout: 10_000, intervals: [100], message: 'Session hydration must settle before caching its cookies.' }).toBe(true);
+}
 
 type GuardedReleaseTurnstile = {
     siteKey: string;
@@ -270,6 +307,7 @@ async function refreshCachedSessionSnapshot(
     session: AuthenticatedSession,
 ): Promise<void> {
     try {
+        await waitForAuthenticationQuiescence(page);
         const persistedAuth = await readPersistedAuthenticatedPrincipal(page, session.principal);
         cachedSessions.set(user.email, {
             cookies: await page.context().cookies(),
@@ -330,6 +368,12 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
             'E2E credentials are not configured. Set the required E2E_*_EMAIL and E2E_*_PASSWORD variables; no fallback account is permitted.',
         );
     }
+    trackAuthenticationActivity(page);
+    const priorSession = pageSessions.get(page);
+    if (priorSession && priorSession.user.email !== user.email) {
+        cachedSessions.delete(priorSession.user.email);
+        pageSessions.delete(page);
+    }
     const cached = cachedSessions.get(user.email);
     if (cached) {
         await page.context().addCookies(cached.cookies);
@@ -374,7 +418,10 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
             await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
             await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
             await suppressPostLoginGreeting(page, cached.principal);
-            return { principal: cached.principal, accessToken: cached.accessToken };
+            await waitForAuthenticationQuiescence(page);
+            const session = { principal: cached.principal, accessToken: cached.accessToken };
+            pageSessions.set(page, { user, session });
+            return session;
         } catch (error) {
             console.error(`RELEASE_AUTH_HYDRATION ${JSON.stringify({ refreshStatuses })}`);
             throw error;
@@ -414,6 +461,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     expect(isBoundedJwt(accessToken)).toBe(true);
     await suppressPostLoginGreeting(page, principal as AuthenticatedPrincipal);
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
+    await waitForAuthenticationQuiescence(page);
     const persistedAuth = await readPersistedAuthenticatedPrincipal(
         page,
         principal as AuthenticatedPrincipal,
@@ -424,7 +472,9 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         principal: principal as AuthenticatedPrincipal,
         accessToken: accessToken as string,
     });
-    return { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
+    const session = { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
+    pageSessions.set(page, { user, session });
+    return session;
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
@@ -463,14 +513,25 @@ export async function selectAuditFacility(page: Page, sector: string): Promise<s
     return facilityId!;
 }
 
-export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Page }>({
-    loggedInAdmin: async ({ page }, use) => {
-        const session = await login(page, TEST_USERS.admin);
+export const test = base.extend<{
+    loggedInAdmin: Page;
+    guardedLoggedInAdmin: Page;
+    sessionCacheFinalizer: void;
+}>({
+    sessionCacheFinalizer: [async ({ page }, use) => {
         try {
-            await use(page);
+            await use();
         } finally {
-            await refreshCachedSessionSnapshot(page, TEST_USERS.admin, session);
+            const active = pageSessions.get(page);
+            if (active) {
+                await refreshCachedSessionSnapshot(page, active.user, active.session);
+                pageSessions.delete(page);
+            }
         }
+    }, { auto: true }],
+    loggedInAdmin: async ({ page }, use) => {
+        await login(page, TEST_USERS.admin);
+        await use(page);
     },
     guardedLoggedInAdmin: async ({ page }, use) => {
         // This request is deliberately the first browser-runtime operation:
@@ -483,7 +544,6 @@ export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Pag
         try {
             await use(page);
         } finally {
-            await refreshCachedSessionSnapshot(page, TEST_USERS.admin, { principal, accessToken });
             guardedPageAccessTokens.delete(page);
         }
     },
