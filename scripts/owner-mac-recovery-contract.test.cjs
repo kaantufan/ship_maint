@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const contractPath = path.join(__dirname, 'lib', 'owner-mac-recovery-contract.cjs');
 const contract = require(contractPath);
@@ -464,6 +465,436 @@ test('tool authority pins PostgreSQL 16.15 and the complete isolated GPG agent r
   assert.match(source, /GETINFO pid/);
   assert.match(source, /--no-autostart/);
   assert.match(source, /\/bin\/ps/);
+});
+
+// Load the unchanged contract in an isolated runtime. Every filesystem/process
+// probe below is synthetic; these tests cannot start the owner's real GPG agent.
+function makeGpgAgentLifecycleFixture() {
+  const home = '/Users/neryth-lifecycle-fixture';
+  const keyring = `${home}/Library/Application Support/NerythBackupRecovery/gnupg`;
+  const root = '/opt/neryth/owner-mac-recovery/toolchains/v1';
+  const socket = `${keyring}/S.gpg-agent`;
+  const lock = `${keyring}/.owner-mac-agent-start.lock`;
+  const state = {
+    clock: 0, nodes: new Map(), descriptors: new Map(), calls: [], removals: [],
+    nextInode: 1n, nextDescriptor: 10, processes: [], stdout: '',
+    agentPid: 200, agentUid: 501, agentExecutable: `${root}/bin/gpg-agent`,
+  };
+  const entry = (file, kind, mode, uid, bytes = Buffer.alloc(0)) => {
+    const node = {
+      kind, mode: BigInt(mode), uid: BigInt(uid), dev: 1n, ino: state.nextInode++,
+      nlink: 1n, size: BigInt(bytes.length), mtimeNs: 1n, ctimeNs: 1n, bytes,
+      isFile() { return this.kind === 'file'; },
+      isDirectory() { return this.kind === 'directory'; },
+      isSocket() { return this.kind === 'socket'; },
+      isSymbolicLink() { return this.kind === 'symlink'; },
+    };
+    state.nodes.set(file, node);
+    return node;
+  };
+  const ancestors = (file, uid = 0) => {
+    let current = path.dirname(file);
+    for (;;) {
+      if (!state.nodes.has(current)) entry(current, 'directory', 0o755, uid);
+      if (current === '/') break;
+      current = path.dirname(current);
+    }
+  };
+  ancestors(`${keyring}/.probe`);
+  for (const [file, node] of state.nodes) {
+    if (file === home || file.startsWith(`${home}/`)) node.uid = 501n;
+  }
+  state.nodes.get(keyring).mode = 0o700n;
+  const toolBasenames = {
+    gpg: 'gpg', gpg_agent: 'gpg-agent', gpg_connect_agent: 'gpg-connect-agent',
+    gpgconf: 'gpgconf', node: 'node', pg_restore: 'pg_restore', pinentry: 'pinentry-tty',
+  };
+  const versions = {
+    gpg: 'gpg (GnuPG) 2.5.21', gpg_agent: 'gpg-agent (GnuPG) 2.5.21',
+    gpg_connect_agent: 'gpg-connect-agent (GnuPG) 2.5.21', gpgconf: 'gpgconf (GnuPG) 2.5.21',
+    node: 'v22.13.1', pg_restore: 'pg_restore (PostgreSQL) 16.15',
+    pinentry: 'pinentry-tty (pinentry) 1.3.1',
+  };
+  const tools = Object.fromEntries(Object.entries(toolBasenames).map(([name, basename]) => {
+    const file = `${root}/bin/${basename}`;
+    ancestors(file);
+    const bytes = Buffer.from(`fixture executable ${name}`);
+    entry(file, 'file', 0o555, 0, bytes);
+    return [name, { path: file, sha256: sha256(bytes), version: versions[name] }];
+  }));
+  const runtimeLibrary = `${root}/lib/libfixture.dylib`;
+  ancestors(runtimeLibrary);
+  entry(runtimeLibrary, 'file', 0o444, 0, Buffer.from('fixture library'));
+  const authority = {
+    version: 1, platform: 'darwin-arm64', toolchain: 'neryth-owner-mac-recovery-v1',
+    dependency_policy: 'bundle-only-no-relative-loads-v1',
+    gpg_agent_policy: {
+      version: 1, socket_name: 'S.gpg-agent',
+      process_attestation: 'gpg-connect-agent-getinfo-pid-plus-ps-comm-v1',
+    },
+    postgres_policy: {
+      version: '16.15', pg_restore_version: versions.pg_restore,
+      source_tar_sha256: 'c1575341fa7bd40f5274ea465b34390f4dc64cdd0770af327005caaeb9f6b7ed',
+    },
+    tools,
+    runtime: [...Object.values(tools).map((tool) => ({
+      path: tool.path, sha256: tool.sha256,
+      bytes: state.nodes.get(tool.path).bytes.length, mode: 0o555,
+    })), {
+      path: runtimeLibrary, sha256: sha256(state.nodes.get(runtimeLibrary).bytes),
+      bytes: state.nodes.get(runtimeLibrary).bytes.length, mode: 0o444,
+    }],
+  };
+  entry(`${root}/recovery-tools.json`, 'file', 0o444, 0, contract.canonicalBytes(authority));
+  ancestors('/usr/bin/otool');
+  entry('/usr/bin/otool', 'file', 0o755, 0, Buffer.from('OS verifier'));
+  const error = (code) => Object.assign(new Error(code), { code });
+  const stat = (file) => {
+    state.onStat?.(file);
+    const node = state.nodes.get(file);
+    if (!node) throw error('ENOENT');
+    return { ...node };
+  };
+  const children = (file) => [...state.nodes.keys()]
+    .filter((candidate) => candidate !== file && path.dirname(candidate) === file)
+    .map((candidate) => path.basename(candidate));
+  const fakeFs = {
+    constants: fs.constants, lstatSync: stat,
+    realpathSync: { native: (file) => file },
+    openSync(file) {
+      const descriptor = state.nextDescriptor++;
+      state.descriptors.set(descriptor, { file, offset: 0 });
+      return descriptor;
+    },
+    fstatSync: (descriptor) => stat(state.descriptors.get(descriptor).file),
+    readFileSync: (descriptor) => state.nodes.get(state.descriptors.get(descriptor).file).bytes,
+    readSync(descriptor, buffer, offset, length) {
+      const handle = state.descriptors.get(descriptor);
+      const count = state.nodes.get(handle.file).bytes.copy(buffer, offset,
+        handle.offset, handle.offset + length);
+      handle.offset += count;
+      return count;
+    },
+    closeSync: (descriptor) => state.descriptors.delete(descriptor),
+    readdirSync: children,
+    mkdirSync(file, options) {
+      state.onMkdir?.(file);
+      if (state.nodes.has(file)) throw error('EEXIST');
+      entry(file, 'directory', options.mode, 501);
+    },
+    rmdirSync(file) {
+      assert.equal(children(file).length, 0);
+      state.removals.push(file);
+      state.nodes.delete(file);
+    },
+  };
+  const success = (stdout = '') => ({ status: 0, stdout, stderr: '', signal: null });
+  const runner = (command, args, options) => {
+    state.calls.push({ command, args, options });
+    state.onRun?.(command, args, options);
+    if (command === '/usr/bin/otool') {
+      return success(`${args[1]}:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n`);
+    }
+    const tool = Object.values(tools).find((candidate) => candidate.path === command);
+    if (args[0] === '--version' && tool) return success(`${tool.version}\n`);
+    if (command === tools.gpgconf.path) return success(`${state.socketDiscovery || socket}\n`);
+    if (command === '/bin/ps' && args[0] === '-axo') {
+      return success(state.processes.map((item) => `${item.uid} ${item.pid} ${item.executable}\n`).join(''));
+    }
+    if (command === '/bin/ps' && args.at(-1) === 'args=') {
+      return success(state.processes.find((item) => String(item.pid) === args[1])?.args || '');
+    }
+    if (command === '/bin/ps') return success(`${state.agentUid} ${state.agentExecutable}\n`);
+    if (command === tools.gpg_connect_agent.path) {
+      return state.agentStatus || success(`D ${state.agentPid}\nOK\n`);
+    }
+    if (command === tools.gpg_agent.path) {
+      if (state.onStart) return state.onStart();
+      entry(socket, 'socket', 0o700, 501);
+      return success();
+    }
+    throw new Error(`unexpected fixture command ${command}`);
+  };
+  const fixtureModule = { exports: {} };
+  const fixtureProcess = {
+    getuid: () => 501, platform: 'darwin', arch: 'arm64',
+    stdout: { write: (text) => { state.stdout += text; } },
+    stderr: { write() {} }, env: { GNUPGHOME: '/hostile', DYLD_LIBRARY_PATH: '/hostile' },
+  };
+  const requireFixture = (name) => {
+    if (name === 'node:fs') return fakeFs;
+    if (name === 'node:os') return { homedir: () => home };
+    if (name === 'node:child_process') return { spawnSync: runner };
+    return require(name);
+  };
+  vm.runInNewContext(fs.readFileSync(contractPath, 'utf8'), {
+    require: requireFixture, module: fixtureModule, process: fixtureProcess,
+    Buffer, __dirname: path.dirname(contractPath), Int32Array,
+    SharedArrayBuffer: globalThis.SharedArrayBuffer,
+    Date: class FixtureDate extends Date { static now() { return state.clock; } },
+    Atomics: { wait() { state.clock += 100; state.onWait?.(); } },
+  }, { filename: contractPath });
+  return {
+    state, contract: fixtureModule.exports, home, keyring, socket, lock, tools,
+    entry, success, runtimeLibrary,
+    starts: () => state.calls.filter((call) => call.command === tools.gpg_agent.path
+      && call.args.includes('--daemon')),
+  };
+}
+
+test('agent lifecycle attests a healthy existing runtime without starting or removing anything', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  item.entry(item.socket, 'socket', 0o700, 501);
+  const result = item.contract.ensureTrustedGpgAgentRuntime();
+  assert.equal(result.pid, 200);
+  assert.equal(result.socket, item.socket);
+  assert.equal(item.starts().length, 0);
+  assert.deepEqual(item.state.removals, []);
+  const pidProbe = item.state.calls.find((call) => call.command === item.tools.gpg_connect_agent.path
+    && call.args.includes('GETINFO pid'));
+  assert.ok(pidProbe.args.includes('--no-autostart'));
+});
+
+test('agent cold-start verifies the complete closure and uses one exact pinned process with a minimal environment', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  const result = item.contract.ensureTrustedGpgAgentRuntime();
+  assert.equal(result.pid, 200);
+  assert.equal(item.starts().length, 1);
+  const started = item.starts()[0];
+  assert.deepEqual(Array.from(started.args), [
+    '--options', '/dev/null', '--homedir', item.keyring,
+    '--pinentry-program', item.tools.pinentry.path, '--daemon',
+  ]);
+  assert.deepEqual({ ...started.options.env }, {
+    HOME: item.home, LANG: 'C', LC_ALL: 'C', PATH: '/usr/bin:/bin',
+  });
+  assert.ok(started.options.timeout > 0 && started.options.timeout <= 5000);
+  assert.ok(item.state.calls.findIndex((call) => call.command === '/usr/bin/otool'
+    && call.args[1] === item.runtimeLibrary) < item.state.calls.indexOf(started));
+  assert.deepEqual(item.state.removals, [item.lock]);
+  assert.equal(item.state.nodes.has(item.lock), false);
+  assert.equal(item.state.nodes.has(item.socket), true);
+});
+
+test('lifecycle refuses unsafe or stale existing sockets and untrusted PID identities without starting', () => {
+  const cases = [
+    (item) => item.entry(item.socket, 'symlink', 0o700, 501),
+    (item) => item.entry(item.socket, 'file', 0o600, 501),
+    (item) => item.entry(item.socket, 'socket', 0o777, 501),
+    (item) => item.entry(item.socket, 'socket', 0o700, 502),
+    (item) => { item.entry(item.socket, 'socket', 0o700, 501); item.state.agentUid = 502; },
+    (item) => { item.entry(item.socket, 'socket', 0o700, 501); item.state.agentExecutable = '/hostile/gpg-agent'; },
+    (item) => { item.entry(item.socket, 'socket', 0o700, 501); item.state.agentStatus = item.success('D 200\nD 201\nOK\n'); },
+    (item) => { item.entry(item.socket, 'socket', 0o700, 501); item.state.agentStatus = { status: 1 }; },
+    (item) => {
+      item.entry(item.socket, 'socket', 0o700, 501);
+      item.state.onRun = (command, args) => {
+        if (command === '/bin/ps' && args[0] === '-p') item.entry(item.socket, 'socket', 0o700, 501);
+      };
+    },
+    (item) => {
+      item.entry(item.socket, 'socket', 0o700, 501);
+      item.state.onRun = (command, args) => {
+        if (command === '/bin/ps' && args[0] === '-p') {
+          item.state.nodes.get(item.tools.gpg_agent.path).bytes = Buffer.from('tampered running executable');
+        }
+      };
+    },
+  ];
+  for (const setup of cases) {
+    const item = makeGpgAgentLifecycleFixture();
+    setup(item);
+    const before = item.state.nodes.get(item.socket);
+    assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime());
+    assert.equal(item.starts().length, 0);
+    if (!item.state.onRun) assert.equal(item.state.nodes.get(item.socket), before);
+    assert.deepEqual(item.state.removals, []);
+  }
+});
+
+test('cold-start refuses auxiliary socket residue, pinned processes, and another agent using the keyring', () => {
+  for (const name of ['S.gpg-agent.extra', 'S.gpg-agent.browser', 'S.gpg-agent.ssh', 'S.gpg-agent.unknown']) {
+    const item = makeGpgAgentLifecycleFixture();
+    item.entry(`${item.keyring}/${name}`, 'socket', 0o700, 501);
+    assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime(), /auxiliary socket/);
+    assert.equal(item.starts().length, 0);
+    assert.equal(item.state.nodes.has(`${item.keyring}/${name}`), true);
+  }
+  for (const process of [
+    { uid: 501, pid: 300, executable: '/opt/neryth/owner-mac-recovery/toolchains/v1/bin/gpg-agent' },
+    { uid: 502, pid: 300, executable: '/opt/neryth/owner-mac-recovery/toolchains/v1/bin/gpg-agent' },
+    { uid: 501, pid: 300, executable: '/untrusted/gpg-agent', args: '--homedir /Users/neryth-lifecycle-fixture/Library/Application Support/NerythBackupRecovery/gnupg' },
+  ]) {
+    const item = makeGpgAgentLifecycleFixture();
+    item.state.processes.push(process);
+    assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime(), /already running|already references/);
+    assert.equal(item.starts().length, 0);
+  }
+  const unrelated = makeGpgAgentLifecycleFixture();
+  unrelated.state.processes.push({ uid: 501, pid: 300, executable: '/other/gpg-agent', args: '--homedir /other/keyring' });
+  assert.equal(unrelated.contract.ensureTrustedGpgAgentRuntime().pid, 200);
+});
+
+test('lifecycle serializes concurrent starts and attests the other helper without removing its lock', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  item.entry(item.lock, 'directory', 0o700, 501);
+  item.state.onWait = () => { item.entry(item.socket, 'socket', 0o700, 501); };
+  assert.equal(item.contract.ensureTrustedGpgAgentRuntime().pid, 200);
+  assert.equal(item.starts().length, 0);
+  assert.equal(item.state.nodes.has(item.lock), true);
+  assert.deepEqual(item.state.removals, []);
+});
+
+test('released concurrent startup lock permits exactly one subsequent safe startup', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  item.entry(item.lock, 'directory', 0o700, 501);
+  item.state.onWait = () => { item.state.nodes.delete(item.lock); };
+  assert.equal(item.contract.ensureTrustedGpgAgentRuntime().pid, 200);
+  assert.equal(item.starts().length, 1);
+  assert.deepEqual(item.state.removals, [item.lock]);
+});
+
+test('lock release between EEXIST and inspection retries safely without adopting a foreign lock', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  item.entry(item.lock, 'directory', 0o700, 501);
+  let swapped = false;
+  item.state.onStat = (file) => {
+    if (file === item.lock && !swapped) {
+      swapped = true;
+      item.state.nodes.delete(item.lock);
+    }
+  };
+  assert.equal(item.contract.ensureTrustedGpgAgentRuntime().pid, 200);
+  assert.equal(item.starts().length, 1);
+  assert.deepEqual(item.state.removals, [item.lock]);
+});
+
+test('a replaced startup lock inode is refused and the foreign lock is preserved', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  let foreignLock;
+  item.state.onRun = (command, args) => {
+    if (command === '/bin/ps' && args[0] === '-axo') {
+      foreignLock = item.entry(item.lock, 'directory', 0o700, 501);
+    }
+  };
+  assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime(), /lock is unsafe or changed/);
+  assert.equal(item.starts().length, 0);
+  assert.equal(item.state.nodes.get(item.lock), foreignLock);
+  assert.deepEqual(item.state.removals, []);
+});
+
+test('the startup argument vector and environment survive a real isolated child process', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  let recorded;
+  item.state.onStart = () => {
+    const call = item.starts()[0];
+    const child = spawnSync(process.execPath, [
+      '-e', 'process.stdout.write(JSON.stringify({args:process.argv.slice(1),env:process.env}))',
+      '--', ...call.args,
+    ], { ...call.options });
+    assert.equal(child.status, 0, child.stderr);
+    recorded = JSON.parse(child.stdout);
+    item.entry(item.socket, 'socket', 0o700, 501);
+    return item.success();
+  };
+  assert.equal(item.contract.ensureTrustedGpgAgentRuntime().pid, 200);
+  // Node's Darwin startup may add this CoreFoundation encoding value in
+  // the child itself; the supplied environment remains exactly asserted above.
+  if (Object.hasOwn(recorded.env, '__CF_USER_TEXT_ENCODING')) {
+    assert.equal(process.platform, 'darwin');
+    assert.match(recorded.env.__CF_USER_TEXT_ENCODING, /^0x[0-9A-Fa-f]+:0x[0-9A-Fa-f]+:0x[0-9A-Fa-f]+$/);
+    delete recorded.env.__CF_USER_TEXT_ENCODING;
+  }
+  assert.deepEqual(recorded, {
+    args: ['--options', '/dev/null', '--homedir', item.keyring,
+      '--pinentry-program', item.tools.pinentry.path, '--daemon'],
+    env: { HOME: item.home, LANG: 'C', LC_ALL: 'C', PATH: '/usr/bin:/bin' },
+  });
+});
+
+test('stale or unsafe startup locks refuse within the bound without deleting them', () => {
+  for (const setup of [
+    (item) => item.entry(item.lock, 'directory', 0o700, 501),
+    (item) => item.entry(item.lock, 'directory', 0o777, 501),
+    (item) => item.entry(item.lock, 'directory', 0o700, 502),
+    (item) => item.entry(item.lock, 'symlink', 0o700, 501),
+    (item) => { item.entry(item.lock, 'directory', 0o700, 501); item.entry(`${item.lock}/unknown`, 'file', 0o600, 501); },
+  ]) {
+    const item = makeGpgAgentLifecycleFixture();
+    setup(item);
+    const before = item.state.nodes.get(item.lock);
+    assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime(), /lock|timed out/);
+    assert.ok(item.state.clock <= 10000);
+    assert.equal(item.starts().length, 0);
+    assert.equal(item.state.nodes.get(item.lock), before);
+    assert.deepEqual(item.state.removals, []);
+  }
+});
+
+test('startup failure, timeout and failed post-start attestation never kill or replace the daemon/socket', () => {
+  for (const outcome of [{ status: 1 }, { status: null, error: { code: 'ETIMEDOUT' } }, { status: null, signal: 'SIGTERM' }]) {
+    const item = makeGpgAgentLifecycleFixture();
+    item.state.onStart = () => outcome;
+    assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime(), /startup failed|timed out/);
+    assert.equal(item.starts().length, 1);
+    assert.deepEqual(item.state.removals, [item.lock]);
+  }
+  const noSocket = makeGpgAgentLifecycleFixture();
+  noSocket.state.onStart = () => noSocket.success();
+  assert.throws(() => noSocket.contract.ensureTrustedGpgAgentRuntime(), /startup timed out/);
+  assert.ok(noSocket.state.clock <= 10000);
+  assert.equal(noSocket.starts().length, 1);
+  assert.deepEqual(noSocket.state.removals, [noSocket.lock]);
+
+  const badIdentity = makeGpgAgentLifecycleFixture();
+  badIdentity.state.onStart = () => {
+    badIdentity.entry(badIdentity.socket, 'socket', 0o700, 501);
+    badIdentity.state.agentExecutable = '/hostile/gpg-agent';
+    return badIdentity.success();
+  };
+  assert.throws(() => badIdentity.contract.ensureTrustedGpgAgentRuntime(), /not the pinned executable/);
+  assert.equal(badIdentity.state.nodes.has(badIdentity.socket), true);
+  assert.deepEqual(badIdentity.state.removals, [badIdentity.lock]);
+});
+
+test('closure, keyring and startup socket discovery failures are refused before starting', () => {
+  const cases = [
+    (item) => { item.state.nodes.get(item.runtimeLibrary).bytes = Buffer.from('tampered fixture library'); },
+    (item) => { item.state.nodes.get(item.tools.gpg_agent.path).uid = 501n; },
+    (item) => { item.state.nodes.get(item.keyring).mode = 0o755n; },
+    (item) => { item.state.nodes.get(item.keyring).uid = 502n; },
+    (item) => { item.state.nodes.get(item.keyring).kind = 'symlink'; },
+    (item) => { item.state.socketDiscovery = '/outside/S.gpg-agent'; },
+    (item) => {
+      item.state.onRun = (command, args) => {
+        if (command === '/bin/ps' && args[0] === '-axo') {
+          item.entry(item.keyring, 'directory', 0o700, 501);
+        }
+      };
+    },
+    (item) => {
+      item.state.onRun = (command, args) => {
+        if (command === '/bin/ps' && args[0] === '-axo') item.entry(item.socket, 'socket', 0o700, 501);
+      };
+    },
+  ];
+  for (const setup of cases) {
+    const item = makeGpgAgentLifecycleFixture();
+    setup(item);
+    assert.throws(() => item.contract.ensureTrustedGpgAgentRuntime());
+    assert.equal(item.starts().length, 0);
+  }
+});
+
+test('ensure-local-agent CLI accepts no caller overrides and returns only the attested readiness status', () => {
+  const item = makeGpgAgentLifecycleFixture();
+  for (const args of [['--homedir', '/hostile'], ['--daemon'], ['--toolchain', '/hostile']]) {
+    assert.throws(() => item.contract.main(['ensure-local-agent', ...args]), /accepts no arguments/);
+    assert.equal(item.state.calls.length, 0);
+  }
+  item.contract.main(['ensure-local-agent']);
+  assert.equal(item.state.stdout, 'TRUSTED_LOCAL_AGENT_READY\n');
+  assert.equal(item.starts().length, 1);
 });
 
 test('manifest artifact drift and multiple VALIDSIG records are rejected exactly', (t) => {

@@ -83,6 +83,10 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   assert.match(installerSource, /launchctl bootstrap/);
   assert.match(installerSource, /--signer-fingerprint/);
   assert.match(installerSource, /verify-local-readiness/);
+  assert.ok(pullSource.indexOf('ensure-local-agent') < pullSource.indexOf('METADATA=$(ssh'),
+    'lifecycle refusal must precede every SSH or acknowledgement call');
+  assert.ok(installerSource.indexOf('ensure-local-agent') < installerSource.indexOf('verify-local-readiness'),
+    'the immutable new generation must attest/start the agent before the pure readiness verifier');
   assert.match(installerSource, /recovery commissioning probe failed/i);
   assert.match(installerSource, /GENERATIONS_ROOT/);
   assert.match(installerSource, /\/bin\/mv -n -- "\$GENERATION_STAGING" "\$GENERATION_PATH"/);
@@ -338,6 +342,8 @@ test('a repeated owner Mac pull reverifies the published set without downloading
   const metadata = path.join(project, 'metadata.json');
   const scpCount = path.join(project, 'scp-count');
   const ackCount = path.join(project, 'ack-count');
+  const sshCount = path.join(project, 'ssh-count');
+  const lifecycleFailure = path.join(project, 'lifecycle-failure');
   const signerAuthority = path.join(project, 'Library', 'Application Support',
     'NerythBackupPull', 'backup-signing-fingerprint');
   const recoverySigningKey = path.join(project, 'Library', 'Application Support',
@@ -372,7 +378,10 @@ test('a repeated owner Mac pull reverifies the published set without downloading
     writeExecutable(path.join(libraries, 'owner-mac-recovery-contract.cjs'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const command = process.argv[2];
-if (command === 'verify-and-build-logical-body') process.stdout.write('{"fixture":"verified"}\\n');
+if (command === 'ensure-local-agent') {
+  if (fs.existsSync(${JSON.stringify(lifecycleFailure)})) process.exit(96);
+  process.stdout.write('TRUSTED_LOCAL_AGENT_READY\\n');
+} else if (command === 'verify-and-build-logical-body') process.stdout.write('{"fixture":"verified"}\\n');
 else if (command === 'seal-envelope') {
   const body = fs.readFileSync(process.argv[process.argv.indexOf('--body') + 1], 'utf8').trim();
   const signature = fs.readFileSync(process.argv[process.argv.indexOf('--signature') + 1]).toString('base64');
@@ -415,6 +424,7 @@ else if (command === 'seal-envelope') {
     fs.writeFileSync(metadata, JSON.stringify(metadataValue));
     fs.writeFileSync(scpCount, '0\n');
     fs.writeFileSync(ackCount, '0\n');
+    fs.writeFileSync(sshCount, '0\n');
     fs.mkdirSync(path.dirname(signerAuthority), { recursive: true, mode: 0o700 });
     fs.writeFileSync(signerAuthority, `${fingerprint}\n`, { mode: 0o600 });
     fs.mkdirSync(path.dirname(recoverySigningKey), { recursive: true, mode: 0o700 });
@@ -423,6 +433,8 @@ else if (command === 'seal-envelope') {
 
     writeExecutable(path.join(fakeBin, 'ssh'), `#!/bin/bash
 set -euo pipefail
+count=$(cat "$FAKE_SSH_COUNT")
+printf '%s\\n' "$((count + 1))" > "$FAKE_SSH_COUNT"
 if [[ " $* " == *"describe-backup-for-pull.sh"* ]]; then
   cat "$FAKE_METADATA"
 elif [[ " $* " == *" gpg --batch --armor --export "* ]]; then
@@ -469,6 +481,7 @@ exit 93
         FAKE_METADATA: metadata,
         FAKE_REMOTE: remote,
         FAKE_SCP_COUNT: scpCount,
+        FAKE_SSH_COUNT: sshCount,
         HOME: project,
         NERYTH_OWNER_OFFSITE_BACKUP_ROOT: target,
         NERYTH_TEST_FIXED_PATH: `${fakeBin}:/usr/bin:/bin`,
@@ -476,6 +489,15 @@ exit 93
         PATH: `${fakeBin}:/usr/bin:/bin`,
       },
     });
+
+    fs.writeFileSync(lifecycleFailure, 'refuse\n');
+    const refusedLifecycle = invoke();
+    assert.notEqual(refusedLifecycle.status, 0);
+    assert.equal(fs.readFileSync(sshCount, 'utf8').trim(), '0');
+    assert.equal(fs.readFileSync(scpCount, 'utf8').trim(), '0');
+    assert.equal(fs.readFileSync(ackCount, 'utf8').trim(), '0');
+    assert.equal(fs.existsSync(path.join(target, setId)), false);
+    fs.unlinkSync(lifecycleFailure);
 
     metadataValue.offsite_committed = true;
     fs.writeFileSync(metadata, JSON.stringify(metadataValue));
@@ -524,6 +546,8 @@ test('installer ignores hostile PATH and reconciles an exact SIGKILL transaction
   const launchState = path.join(fixture, 'launch-state');
   const launchLog = path.join(fixture, 'launch.log');
   const crashSentinel = path.join(fixture, 'crashed-once');
+  const lifecycleFailure = path.join(fixture, 'lifecycle-failure');
+  const readinessCalled = path.join(fixture, 'readiness-called');
   const installer = path.join(scripts, 'install-owner-mac-backup-pull.sh');
   const plistDirectory = path.join(home, 'Library', 'LaunchAgents');
   const plist = path.join(plistDirectory, 'com.neryth.owner-backup-pull.plist');
@@ -550,7 +574,13 @@ test('installer ignores hostile PATH and reconciles an exact SIGKILL transaction
   fs.writeFileSync(path.join(libraries, 'backup-manifest.sh'), '# fixture\n', { mode: 0o600 });
   fs.writeFileSync(path.join(libraries, 'owner-mac-recovery-contract.cjs'), `#!/usr/bin/env node
 const fs = require('node:fs');
-if (process.argv[2] === 'verify-local-readiness') process.stdout.write('READY_FOR_REAL_RECOVERY_PROBE\\n');
+if (process.argv[2] === 'ensure-local-agent') {
+  if (fs.existsSync(${JSON.stringify(lifecycleFailure)})) process.exit(96);
+  process.stdout.write('TRUSTED_LOCAL_AGENT_READY\\n');
+} else if (process.argv[2] === 'verify-local-readiness') {
+  fs.writeFileSync(${JSON.stringify(readinessCalled)}, 'verified\\n');
+  process.stdout.write('READY_FOR_REAL_RECOVERY_PROBE\\n');
+}
 else if (process.argv[2] === 'render-allowed-signer') fs.readFileSync(0);
 else process.exit(91);
 `, { mode: 0o600 });
@@ -624,6 +654,19 @@ esac
       PATH: fakeBin,
     },
   });
+
+  fs.writeFileSync(lifecycleFailure, 'refuse\n');
+  const refusedLifecycle = invoke(false);
+  assert.notEqual(refusedLifecycle.status, 0);
+  assert.match(refusedLifecycle.stderr, /agent could not be safely started or attested/);
+  assert.equal(fs.readFileSync(plist, 'utf8'), oldPlist);
+  assert.equal(fs.readFileSync(launchState, 'utf8').trim(), 'loaded');
+  assert.equal(fs.existsSync(launchLog), false);
+  assert.equal(fs.existsSync(readinessCalled), false);
+  assert.equal(fs.existsSync(path.join(installRoot, 'backup-signing-fingerprint')), false);
+  assert.equal(fs.existsSync(path.join(recoveryRoot, 'owner-mac-recovery-ack-ed25519')), false);
+  assert.equal(fs.existsSync(path.join(installRoot, '.install.lock')), false);
+  fs.unlinkSync(lifecycleFailure);
 
   const killed = invoke(true);
   assert.equal(killed.signal, 'SIGKILL', `${killed.stdout}\n${killed.stderr}\nstatus=${killed.status}`);

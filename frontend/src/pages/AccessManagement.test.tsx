@@ -468,10 +468,11 @@ describe('Access Management', () => {
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
 
         await waitFor(() => expect(mockTenantAccessAPI.create).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-        expect(screen.getByTestId('location')).toHaveTextContent('/access-management');
-        expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await waitFor(() => {
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            expect(screen.getByTestId('location')).toHaveAttribute('data-pathname', '/access-management');
+            expect(screen.getByTestId('location')).toHaveAttribute('data-search', '');
+        });
 
         fireEvent.click(screen.getByRole('button', { name: 'Create user' }));
         expect(await screen.findByLabelText('Name')).toHaveValue('');

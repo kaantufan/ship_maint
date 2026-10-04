@@ -77,6 +77,9 @@ if [ ! -f "$RECOVERY_CONTRACT" ] || [ -L "$RECOVERY_CONTRACT" ]; then
     exit 1
 fi
 
+/usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin \
+    "$NODE_BIN" "$RECOVERY_CONTRACT" ensure-local-agent >/dev/null
+
 METADATA=$(ssh "$REMOTE_HOST" "${REMOTE_PROJECT}/scripts/describe-backup-for-pull.sh")
 if ! jq -e '
     .version == 2

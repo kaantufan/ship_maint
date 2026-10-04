@@ -24,6 +24,8 @@ const MAX_FUTURE_SKEW_MILLISECONDS = 60 * 1000;
 const MAX_CIPHERTEXT_BYTES = 1024 * 1024 * 1024 * 1024;
 const MAX_VALIDATION_PLAINTEXT_BYTES = 1024 * 1024 * 1024 * 1024;
 const RECOVERY_GNUPG_HOME = path.join(os.homedir(), 'Library/Application Support/NerythBackupRecovery/gnupg');
+const GPG_AGENT_START_TIMEOUT_MILLISECONDS = 10 * 1000;
+const GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS = 5 * 1000;
 const RECOVERY_TOOLCHAIN_ROOT = '/opt/neryth/owner-mac-recovery/toolchains/v1';
 const RECOVERY_TOOL_AUTHORITY_PATH = `${RECOVERY_TOOLCHAIN_ROOT}/recovery-tools.json`;
 const APPROVED_POSTGRES_CLIENT_VERSION = '16.15';
@@ -489,6 +491,7 @@ function runExact(command, args, options, label) {
   const result = spawnSync(command, args, {
     encoding: 'utf8', maxBuffer: 1024 * 1024,
     env: minimalChildEnvironment(options?.env), input: options?.input,
+    timeout: options?.timeout,
   });
   invariant(result.status === 0, `${label} failed`);
   return result;
@@ -503,9 +506,7 @@ function runExactBinary(command, args, options, label) {
   return result;
 }
 
-function verifyTrustedGpgAgentRuntime({
-  toolchain = verifyTrustedRecoveryToolchain(), gpgHome = RECOVERY_GNUPG_HOME,
-} = {}) {
+function inspectTrustedGpgAgentContext(toolchain, gpgHome) {
   const { authority, tools } = toolchain;
   invariant(authority?.gpg_agent_policy?.socket_name === 'S.gpg-agent'
     && tools?.gpg_agent === RECOVERY_TOOL_PATHS.gpg_agent
@@ -523,11 +524,19 @@ function verifyTrustedGpgAgentRuntime({
 
   const socketOutput = runExact(tools.gpgconf, [
     '--homedir', gpgHome, '--list-dirs', 'agent-socket',
-  ], {}, 'dedicated recovery GPG agent socket discovery').stdout.trim();
+  ], { timeout: GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS },
+  'dedicated recovery GPG agent socket discovery').stdout.trim();
   const expectedSocket = path.join(gpgHome, authority.gpg_agent_policy.socket_name);
   invariant(socketOutput === expectedSocket,
     'dedicated recovery GPG agent socket is outside the exact keyring');
   assertSecureAncestors(expectedSocket, 'dedicated recovery GPG agent socket', null);
+  return Object.freeze({ authority, tools, gpgHome, keyring, expectedSocket });
+}
+
+function verifyTrustedGpgAgentRuntime({
+  toolchain = verifyTrustedRecoveryToolchain(), gpgHome = RECOVERY_GNUPG_HOME,
+} = {}) {
+  const { authority, tools, expectedSocket } = inspectTrustedGpgAgentContext(toolchain, gpgHome);
   const socketBefore = fs.lstatSync(expectedSocket, { bigint: true });
   invariant(socketBefore.isSocket() && !socketBefore.isSymbolicLink()
     && Number(socketBefore.uid) === process.getuid() && socketBefore.nlink === 1n
@@ -536,13 +545,15 @@ function verifyTrustedGpgAgentRuntime({
 
   const agentStatus = runExact(tools.gpg_connect_agent, [
     '--homedir', gpgHome, '--no-autostart', 'GETINFO pid', '/bye',
-  ], {}, 'dedicated recovery GPG agent PID attestation').stdout;
+  ], { timeout: GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS },
+  'dedicated recovery GPG agent PID attestation').stdout;
   const pidLines = agentStatus.split('\n').filter((line) => /^D [1-9][0-9]{0,9}$/.test(line));
   invariant(pidLines.length === 1, 'dedicated recovery GPG agent returned an ambiguous PID');
   const pid = pidLines[0].slice(2);
   const processLine = runExact('/bin/ps', [
     '-p', pid, '-o', 'uid=', '-o', 'comm=',
-  ], {}, 'dedicated recovery GPG agent process attestation').stdout.trim();
+  ], { timeout: GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS },
+  'dedicated recovery GPG agent process attestation').stdout.trim();
   const processMatch = processLine.match(/^([0-9]+)\s+(\/[^\n]+)$/);
   invariant(processMatch && Number(processMatch[1]) === process.getuid()
     && processMatch[2] === tools.gpg_agent,
@@ -559,6 +570,135 @@ function verifyTrustedGpgAgentRuntime({
     && Number(socketAfter.uid) === process.getuid(),
   'dedicated recovery GPG agent socket changed during attestation');
   return Object.freeze({ pid: Number(pid), socket: expectedSocket });
+}
+
+function lstatIfPresent(file) {
+  try {
+    return fs.lstatSync(file, { bigint: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
+function verifyGpgKeyringBinding(context) {
+  const after = fs.lstatSync(context.gpgHome, { bigint: true });
+  invariant(after.isDirectory() && !after.isSymbolicLink()
+    && after.dev === context.keyring.dev && after.ino === context.keyring.ino
+    && Number(after.uid) === process.getuid() && Number(after.mode & 0o777n) === 0o700,
+  'dedicated recovery GPG keyring changed during agent startup');
+  assertSecureAncestors(path.join(context.gpgHome, '.probe'),
+    'dedicated recovery GPG keyring', null);
+}
+
+function inspectGpgAgentStartLock(lock, expected = null) {
+  const actual = fs.lstatSync(lock, { bigint: true });
+  invariant(actual.isDirectory() && !actual.isSymbolicLink()
+    && Number(actual.uid) === process.getuid() && Number(actual.mode & 0o777n) === 0o700
+    && (!expected || (actual.dev === expected.dev && actual.ino === expected.ino))
+    && fs.readdirSync(lock).length === 0,
+  'dedicated recovery GPG agent startup lock is unsafe or changed');
+  assertSecureAncestors(path.join(lock, '.probe'), 'dedicated recovery GPG agent startup lock', null);
+  return actual;
+}
+
+function requireAbsentGpgAgentRuntime(context) {
+  const entries = fs.readdirSync(context.gpgHome);
+  invariant(entries.length <= 4096 && !entries.some((entry) => entry.startsWith('S.gpg-agent')),
+    'dedicated recovery GPG agent has an existing primary or auxiliary socket entry');
+  const lines = runExact('/bin/ps', ['-axo', 'uid=', '-o', 'pid=', '-o', 'comm='],
+    { timeout: GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS },
+    'dedicated recovery GPG agent process inventory').stdout.split('\n').filter((line) => line.trim());
+  for (const line of lines) {
+    const fields = line.match(/^\s*([0-9]+)\s+([1-9][0-9]*)\s+(.+?)\s*$/);
+    invariant(fields, 'dedicated recovery GPG agent process inventory is ambiguous');
+    const executable = fields[3];
+    invariant(executable !== context.tools.gpg_agent,
+      'pinned recovery GPG agent is already running without its attested primary socket');
+    if (path.basename(executable) !== 'gpg-agent') continue;
+    const command = runExact('/bin/ps', ['-p', fields[2], '-o', 'args='],
+      { timeout: GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS },
+      'dedicated recovery GPG agent keyring-use inventory').stdout;
+    invariant(!command.includes(context.gpgHome),
+      'another GPG agent process already references the dedicated recovery keyring');
+  }
+  // Recheck after the process inventory, which runs outside this process.
+  verifyGpgKeyringBinding(context);
+  invariant(!fs.readdirSync(context.gpgHome).some((entry) => entry.startsWith('S.gpg-agent')),
+    'dedicated recovery GPG agent socket appeared during startup preflight');
+}
+
+function ensureTrustedGpgAgentRuntime() {
+  // Starting the agent is a separate lifecycle action; decrypt/readiness verifiers
+  // remain pure and never auto-start, kill, replace, or remove any GPG socket.
+  const toolchain = verifyTrustedRecoveryToolchain();
+  const context = inspectTrustedGpgAgentContext(toolchain, RECOVERY_GNUPG_HOME);
+  const attest = () => {
+    verifyGpgKeyringBinding(context);
+    const result = verifyTrustedGpgAgentRuntime({ toolchain, gpgHome: context.gpgHome });
+    verifyGpgKeyringBinding(context);
+    return result;
+  };
+  if (lstatIfPresent(context.expectedSocket)) return attest();
+
+  const lock = path.join(context.gpgHome, '.owner-mac-agent-start.lock');
+  const deadline = Date.now() + GPG_AGENT_START_TIMEOUT_MILLISECONDS;
+  const wait = () => {
+    invariant(Date.now() < deadline, 'dedicated recovery GPG agent startup timed out');
+    globalThis.Atomics.wait(new Int32Array(new globalThis.SharedArrayBuffer(4)), 0, 0, 100);
+  };
+  let ownedLock;
+  for (;;) {
+    invariant(Date.now() < deadline, 'dedicated recovery GPG agent startup timed out');
+    verifyGpgKeyringBinding(context);
+    try {
+      fs.mkdirSync(lock, { mode: 0o700 });
+      ownedLock = inspectGpgAgentStartLock(lock);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        inspectGpgAgentStartLock(lock);
+      } catch (inspectionError) {
+        if (inspectionError.code !== 'ENOENT') throw inspectionError;
+        // The other helper may have released its lock after mkdir returned
+        // EEXIST. Retry acquisition without deleting or adopting its entry.
+        wait();
+        continue;
+      }
+      if (lstatIfPresent(context.expectedSocket)) return attest();
+      wait();
+    }
+  }
+  try {
+    inspectGpgAgentStartLock(lock, ownedLock);
+    if (lstatIfPresent(context.expectedSocket)) return attest();
+    requireAbsentGpgAgentRuntime(context);
+    inspectGpgAgentStartLock(lock, ownedLock);
+    invariant(Date.now() < deadline, 'dedicated recovery GPG agent startup preflight timed out');
+    const started = spawnSync(context.tools.gpg_agent, [
+      '--options', '/dev/null', '--homedir', context.gpgHome,
+      '--pinentry-program', context.tools.pinentry, '--daemon',
+    ], {
+      encoding: 'utf8', maxBuffer: 1024 * 1024,
+      timeout: Math.min(GPG_AGENT_PROBE_TIMEOUT_MILLISECONDS, deadline - Date.now()),
+      env: minimalChildEnvironment(),
+    });
+    invariant(started.status === 0 && !started.error && !started.signal,
+      'pinned dedicated recovery GPG agent startup failed or timed out');
+    for (;;) {
+      verifyGpgKeyringBinding(context);
+      inspectGpgAgentStartLock(lock, ownedLock);
+      if (lstatIfPresent(context.expectedSocket)) return attest();
+      wait();
+    }
+  } finally {
+    // Only release this invocation's exact empty directory. Stale/foreign locks
+    // and every agent process/socket remain available for explicit recovery.
+    verifyGpgKeyringBinding(context);
+    inspectGpgAgentStartLock(lock, ownedLock);
+    fs.rmdirSync(lock);
+  }
 }
 
 function requireSingleValidSignature(statusText, fingerprint) {
@@ -2001,6 +2141,12 @@ function main(arguments_ = process.argv.slice(2)) {
     process.stdout.write(renderAllowedSigner(publicKeyBytes));
     return;
   }
+  if (command === 'ensure-local-agent') {
+    invariant(arguments_.length === 0, 'ensure-local-agent accepts no arguments');
+    ensureTrustedGpgAgentRuntime();
+    process.stdout.write('TRUSTED_LOCAL_AGENT_READY\n');
+    return;
+  }
   if (command === 'verify-local-readiness') {
     invariant(arguments_.length === 2 && arguments_[0] === '--signer-fingerprint',
       'verify-local-readiness requires the exact pinned signer fingerprint');
@@ -2032,6 +2178,7 @@ module.exports = Object.freeze({
   canonicalBytes,
   commissionInheritedBackupDirectory,
   commissionTrustedBackupDirectory,
+  ensureTrustedGpgAgentRuntime,
   finalizerChildEnvironment,
   main,
   openTrustedBackupLock,

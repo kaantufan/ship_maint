@@ -552,6 +552,10 @@ else
 fi
 
 /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin \
+    "$NODE_BIN" "${GENERATION_LIB}/owner-mac-recovery-contract.cjs" ensure-local-agent >/dev/null \
+    || refuse "Pinned dedicated recovery GPG agent could not be safely started or attested."
+
+/usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin \
     "$NODE_BIN" "${GENERATION_LIB}/owner-mac-recovery-contract.cjs" verify-local-readiness \
     --signer-fingerprint "$SIGNER_FINGERPRINT" >/dev/null \
     || refuse "Root-owned recovery tool authority or dedicated GPG keyring is not commissioned."
