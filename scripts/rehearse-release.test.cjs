@@ -687,13 +687,13 @@ test('guarded isolation verifier rejects stale approval titles and missing faile
     const complete = await verifyResult(envelope);
     assert.equal(complete.status, 0, complete.stderr);
     assert.ok(complete.stdout.includes(`expected=${expectedCount} observed=${expectedCount} skipped=0`));
-    const stale = structuredClone(envelope);
+    const stale = globalThis.structuredClone(envelope);
     findFile(stale, 'backend/src/__tests__/integration/auth-email-lifecycle.postgres.test.ts').assertionResults[0].title = 'stores only a hashed, purpose-bound invitation and consumes it once';
     const staleResult = await verifyResult(stale);
     assert.notEqual(staleResult.status, 0);
     assert.match(staleResult.stderr, /Missing release tests/);
     for (const mutation of ['missing', 'failed', 'pending']) {
-      const altered = structuredClone(envelope);
+      const altered = globalThis.structuredClone(envelope);
       const file = findFile(altered, 'backend/src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts');
       const title = 'allows exact pending scanner recovery while rejecting hostile rescan claims';
       const index = file.assertionResults.findIndex((entry) => entry.title === title);
