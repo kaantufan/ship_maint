@@ -57,11 +57,16 @@ const pageSessions = new WeakMap<Page, { user: TestUser; session: AuthenticatedS
 const authenticationActivity = new WeakMap<Page, {
     pending: Set<import('@playwright/test').Request>;
     lastActivity: number;
+    abortedRefreshes: number;
 }>();
 
 function trackAuthenticationActivity(page: Page): void {
     if (authenticationActivity.has(page)) return;
-    const activity = { pending: new Set<import('@playwright/test').Request>(), lastActivity: Date.now() };
+    const activity = {
+        pending: new Set<import('@playwright/test').Request>(),
+        lastActivity: Date.now(),
+        abortedRefreshes: 0,
+    };
     authenticationActivity.set(page, activity);
     const isHydrationRequest = (request: import('@playwright/test').Request) => (
         (request.url().includes('/api/auth/refresh') && request.method() === 'POST')
@@ -76,7 +81,12 @@ function trackAuthenticationActivity(page: Page): void {
         if (activity.pending.delete(request)) activity.lastActivity = Date.now();
     };
     page.on('requestfinished', finished);
-    page.on('requestfailed', finished);
+    page.on('requestfailed', (request) => {
+        if (request.url().includes('/api/auth/refresh') && request.method() === 'POST') {
+            activity.abortedRefreshes += 1;
+        }
+        finished(request);
+    });
 }
 
 async function waitForAuthenticationQuiescence(page: Page): Promise<void> {
@@ -308,6 +318,15 @@ async function refreshCachedSessionSnapshot(
 ): Promise<void> {
     try {
         await waitForAuthenticationQuiescence(page);
+        const abortedRefreshes = authenticationActivity.get(page)?.abortedRefreshes ?? 0;
+        if (abortedRefreshes > 0) {
+            // The server may have committed a rotation whose Set-Cookie was
+            // lost during navigation. That cookie is no longer safe to carry
+            // into a fresh context; its next use must be a real login.
+            cachedSessions.delete(user.email);
+            console.error(`RELEASE_AUTH_CACHE_DISCARDED ${JSON.stringify({ reason: 'aborted-refresh', abortedRefreshes })}`);
+            return;
+        }
         const persistedAuth = await readPersistedAuthenticatedPrincipal(page, session.principal);
         cachedSessions.set(user.email, {
             cookies: await page.context().cookies(),
