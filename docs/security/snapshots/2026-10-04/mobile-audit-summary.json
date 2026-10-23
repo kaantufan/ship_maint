@@ -1,0 +1,98 @@
+{
+  "observedAt": "2026-10-04T19:29:29.203812+00:00",
+  "sourceSha": "2018e58c93a7919e5147c40bc1abaa1bc5643ca4",
+  "results": [
+    {
+      "scope": "all",
+      "exit": 1,
+      "metadata": {
+        "vulnerabilities": {
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 53,
+          "critical": 0,
+          "total": 53
+        },
+        "dependencies": {
+          "prod": 776,
+          "dev": 380,
+          "optional": 92,
+          "peer": 76,
+          "peerOptional": 0,
+          "total": 1242
+        }
+      },
+      "advisories": {
+        "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm": {
+          "package": "braces",
+          "severity": "high",
+          "range": "<=3.0.3",
+          "fixAvailable": {
+            "name": "patch-package",
+            "version": "6.0.7",
+            "isSemVerMajor": true
+          }
+        },
+        "https://github.com/advisories/GHSA-86w9-cpqp-85rv": {
+          "package": "node-forge",
+          "severity": "high",
+          "range": "<=1.4.0",
+          "fixAvailable": {
+            "name": "expo",
+            "version": "44.0.6",
+            "isSemVerMajor": true
+          }
+        }
+      },
+      "rawSha256": "030a21707fc95bc0bed0f2427d7b24acc814e81765c951e3ae0c788e0681b718"
+    },
+    {
+      "scope": "production",
+      "exit": 1,
+      "metadata": {
+        "vulnerabilities": {
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 47,
+          "critical": 0,
+          "total": 47
+        },
+        "dependencies": {
+          "prod": 776,
+          "dev": 380,
+          "optional": 92,
+          "peer": 76,
+          "peerOptional": 0,
+          "total": 1242
+        }
+      },
+      "advisories": {
+        "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm": {
+          "package": "braces",
+          "severity": "high",
+          "range": "<=3.0.3",
+          "fixAvailable": {
+            "name": "expo",
+            "version": "44.0.6",
+            "isSemVerMajor": true
+          }
+        },
+        "https://github.com/advisories/GHSA-86w9-cpqp-85rv": {
+          "package": "node-forge",
+          "severity": "high",
+          "range": "<=1.4.0",
+          "fixAvailable": {
+            "name": "expo",
+            "version": "44.0.6",
+            "isSemVerMajor": true
+          }
+        }
+      },
+      "rawSha256": "1ff65378790552b81db308f1462137b5be5d6de7bae2d48e1c00ae4a2cd41cbc"
+    }
+  ],
+  "exceptionsAdded": 0,
+  "suppressionsAdded": 0
+}

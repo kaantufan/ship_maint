@@ -1,0 +1,83 @@
+{
+  "status": "completed",
+  "conclusion": "failure",
+  "headSha": "2018e58c93a7919e5147c40bc1abaa1bc5643ca4",
+  "url": "https://github.com/kaantufan/ship_maint/actions/runs/37226613143",
+  "jobs": [
+    {
+      "name": "Landing Quality (SEO, budget, browser)",
+      "conclusion": "success",
+      "failedSteps": []
+    },
+    {
+      "name": "Backend Tests",
+      "conclusion": "success",
+      "failedSteps": []
+    },
+    {
+      "name": "Lint & Type Check",
+      "conclusion": "success",
+      "failedSteps": []
+    },
+    {
+      "name": "Mobile Quality (Expo 57)",
+      "conclusion": "failure",
+      "failedSteps": [
+        "Audit mobile production dependencies and enforce narrow exception"
+      ]
+    },
+    {
+      "name": "Security Scan (npm audit + Trivy)",
+      "conclusion": "success",
+      "failedSteps": []
+    },
+    {
+      "name": "i18n Parity Check (strict)",
+      "conclusion": "success",
+      "failedSteps": []
+    },
+    {
+      "name": "Frontend Tests (vitest)",
+      "conclusion": "success",
+      "failedSteps": []
+    },
+    {
+      "name": "Build",
+      "conclusion": "skipped",
+      "failedSteps": []
+    },
+    {
+      "name": "Docker Build",
+      "conclusion": "skipped",
+      "failedSteps": []
+    }
+  ],
+  "baseHeadProof": [
+    "Backend Tests\tResolve immutable coverage diff base\t2026-10-04T19:01:15.7590585Z   PR_BASE_SHA: ee01784032286d86e2512ef8f3b092d2c2cc12f8",
+    "Backend Tests\tResolve immutable coverage diff base\t2026-10-04T19:01:15.7591508Z   HEAD_SHA: b9d59550b625d917a3c51562b3ddcbe5cc190479",
+    "Frontend Tests (vitest)\tResolve immutable coverage diff base\t2026-10-04T19:03:51.9786911Z   PR_BASE_SHA: ee01784032286d86e2512ef8f3b092d2c2cc12f8",
+    "Frontend Tests (vitest)\tResolve immutable coverage diff base\t2026-10-04T19:03:51.9787869Z   HEAD_SHA: b9d59550b625d917a3c51562b3ddcbe5cc190479"
+  ],
+  "testCounts": [
+    "Backend Tests\tRun tests\t2026-10-04T19:07:06.7306688Z  Test Files  349 passed | 22 skipped (371)",
+    "Backend Tests\tRun tests\t2026-10-04T19:07:06.7367760Z       Tests  6394 passed | 138 skipped (6532)",
+    "Backend Tests\tEnforce AI runtime and release-gate contracts (no provider calls)\t2026-10-04T19:07:33.0031501Z  Test Files  5 passed (5)",
+    "Backend Tests\tEnforce AI runtime and release-gate contracts (no provider calls)\t2026-10-04T19:07:33.0037104Z       Tests  136 passed (136)",
+    "Backend Tests\tRun tests with coverage\t2026-10-04T19:13:13.0558656Z  Test Files  349 passed | 22 skipped (371)",
+    "Backend Tests\tRun tests with coverage\t2026-10-04T19:13:13.0613089Z       Tests  6394 passed | 138 skipped (6532)",
+    "Frontend Tests (vitest)\tRun tests with coverage\t2026-10-04T19:10:40.9063033Z  Test Files  159 passed (159)",
+    "Frontend Tests (vitest)\tRun tests with coverage\t2026-10-04T19:10:40.9082797Z       Tests  2817 passed | 1 skipped (2818)"
+  ],
+  "auditFailure": [
+    "Mobile Quality (Expo 57)\tAudit mobile production dependencies and enforce narrow exception\t\ufeff2026-10-04T19:07:06.0245513Z ##[group]Run npm --prefix shared audit --audit-level=high",
+    "Mobile Quality (Expo 57)\tAudit mobile production dependencies and enforce narrow exception\t2026-10-04T19:07:06.0246506Z npm --prefix shared audit --audit-level=high"
+  ],
+  "actualCiMerge": {
+    "sha": "b9d59550b625d917a3c51562b3ddcbe5cc190479",
+    "tree": "5c6192f8f50fac5a3a524959c7f89f74595c3b08",
+    "parents": [
+      "ee01784032286d86e2512ef8f3b092d2c2cc12f8",
+      "2018e58c93a7919e5147c40bc1abaa1bc5643ca4"
+    ]
+  }
+}

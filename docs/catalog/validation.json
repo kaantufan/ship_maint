@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "review_date": "2026-10-23",
+  "scope": "Documentation, catalog utility and preservation checks only",
+  "documentation_status": "PASS",
+  "catalog_fixture_tests": {
+    "command": "python3 scripts/docs_catalog_test.py",
+    "exit_code": 0,
+    "passed": 25,
+    "failed": 0
+  },
+  "syntax": {
+    "status": "PASS",
+    "files": [
+      "scripts/docs_catalog.py",
+      "scripts/docs_catalog_test.py"
+    ]
+  },
+  "catalog": {
+    "generate_exit_code": 0,
+    "check_exit_code": 0,
+    "document_count": 424,
+    "current_guidance": 16,
+    "dataless": 269,
+    "resident": 155,
+    "scope": "Local path existence and snapshot/hash consistency; no external URL/fragment validation"
+  },
+  "preservation": {
+    "index_listing": {
+      "status": "PASS",
+      "before_sha256": "eba895239d272109c8449d7492b5878893e31fb746b48d0ee68b48f6af3fd4c6",
+      "after_sha256": "eba895239d272109c8449d7492b5878893e31fb746b48d0ee68b48f6af3fd4c6"
+    },
+    "staged_listing": {
+      "status": "PASS",
+      "before_sha256": "f1b91b34c6beb080ce0cbd522147248adfbcfdda880794c620688a87727b86a6",
+      "after_sha256": "f1b91b34c6beb080ce0cbd522147248adfbcfdda880794c620688a87727b86a6"
+    },
+    "preexisting_tracked_metadata": {
+      "status": "PASS",
+      "entries_compared": 2176,
+      "unexpected_changes": [],
+      "scope": "Size, flags, inode/device and mtime; unavailable bytes not read"
+    },
+    "original_entrypoints": [
+      {
+        "path": "docs/archive/2026-10-23-entrypoints/README.original.md",
+        "status": "PASS",
+        "check": "placeholder identity unchanged"
+      },
+      {
+        "path": "docs/archive/2026-10-23-entrypoints/START_HERE.original.md",
+        "status": "PASS",
+        "check": "placeholder identity unchanged"
+      },
+      {
+        "path": "docs/archive/2026-10-23-entrypoints/AGENTS.original.md",
+        "status": "PASS",
+        "check": "original SHA256 matches"
+      },
+      {
+        "path": "docs/archive/2026-10-23-entrypoints/CLAUDE.original.md",
+        "status": "PASS",
+        "check": "original SHA256 matches"
+      }
+    ],
+    "openchamber_recovery": {
+      "status": "PASS",
+      "original_hash_matches": true,
+      "published_hash_matches": true,
+      "credential_pii_lines_absent": [
+        64,
+        66
+      ],
+      "raw_credentials_exported": false,
+      "tool_time_metadata_verified": true
+    },
+    "security_evidence_sources": {
+      "status": "PASS",
+      "external_records": 5,
+      "verbatim_copies": [
+        "docs/security/snapshots/2026-10-04/mobile-audit-summary.json",
+        "docs/security/snapshots/2026-10-04/ci-summary.json",
+        "docs/security/snapshots/2026-10-04/readonly-collector-first-fail.json"
+      ]
+    },
+    "desktop_compatibility_symlink": {
+      "status": "PASS"
+    }
+  },
+  "review": {
+    "independent_architecture_review": "PASS_AFTER_CORRECTION",
+    "corrected_finding": "Do not attribute explicit shared package exports to unavailable main manifest",
+    "independent_security_import_review": "PASS_AFTER_CORRECTION",
+    "additional_corrected_finding": "Artifact part creation/update timestamps separated from actual write-tool start/end"
+  },
+  "application_gates": {
+    "status": "NOT_RUN_BLOCKED_PREREQUISITES",
+    "reason": "Documentation task; main backend/root node_modules absent and required manifests/scripts/source are dataless",
+    "passes_claimed": false
+  },
+  "production": {
+    "connected": false,
+    "deployed": false,
+    "migrated": false,
+    "storage_cutover": false
+  },
+  "cleanup": {
+    "status": "COMPLETED",
+    "executed": true,
+    "candidates": 7,
+    "deleted": 7,
+    "skipped": 0,
+    "errors": 0,
+    "manifest_sha256": "d5608f328f81aadde32defa4a9e13c07d1d32cdb6f714c50200c1609d06962ba",
+    "manifest_preserved": true,
+    "git_index_and_staged_unchanged": true,
+    "receipt": "docs/catalog/cleanup-execution.json",
+    "replay_allowed": false,
+    "postconditions": {
+      "approved_paths_absent": 7,
+      "existing_tracked_metadata_unchanged": 2176,
+      "archive_originals_preserved": 4,
+      "ledger_hashes_match": true,
+      "desktop_compatibility_symlink_preserved": true,
+      "protected_paths_exist": true
+    }
+  },
+  "first_failure_preserved": "docs/catalog/validation-first-fail.json",
+  "publication_precommit": {
+    "authorized_by": "Explicit owner request to commit all pending changes and push",
+    "files": 73,
+    "prior_staged_entries_included": 31,
+    "gitleaks_findings": 0,
+    "independent_publish_review": "NONBLOCKER",
+    "global_whitespace_check": {
+      "exit_code": 2,
+      "status": "LEGACY_FORMATTING_FAIL_PRESERVED",
+      "finding_count": 20,
+      "all_findings_preexisting": true,
+      "original_evidence_bytes_preserved": true
+    },
+    "new_and_refreshed_paths_whitespace_check": "PASS_REQUIRED_BEFORE_COMMIT",
+    "product_build_test_passes_claimed": false
+  }
+}

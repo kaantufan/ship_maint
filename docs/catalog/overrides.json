@@ -1,0 +1,598 @@
+{
+  "schema_version": 1,
+  "as_of": "2026-10-23",
+  "documents": {
+    "README.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "START_HERE.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "AGENTS.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "CLAUDE.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "MEMORY.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/README.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/catalog/README.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/current/PROJECT_STATE.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/current/ARCHITECTURE.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/current/DEVELOPMENT.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/current/REPOSITORY_LAYOUT.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/current/HANDOFF.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/security/README.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "security_index",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/archive/2026-10-23-entrypoints/README.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/reports/2026-10-23-repository-refresh.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "current_guidance",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Maintained guidance authored/reviewed in this refresh; runtime validation boundaries are explicit"
+    },
+    "docs/archive/AUDIT_REPORT_PHASE3_V2.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/COMPETITIVE_ANALYSIS_REPORT.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/DEFICIENCY_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/KIMI_ACTION_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/KIMI_FIX_PLAN_V2.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/LANDING_VIDEO_LIBRARY.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/MULTI_SECTOR_PLAN.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/MULTI_SECTOR_PLAN_V3.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/MULTI_SECTOR_PLAN_V4.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/MULTI_SECTOR_PLAN_V5.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_BUG_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_FIX_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_IMPLEMENTATION_ROADMAP.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_LANDING_V2_MOCKUP.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_SECURITY_REVIEW_12MAY.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_SECURITY_VERIFICATION_12MAY.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_UX_UI_S1_REVISED_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_V7_AUDIT_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_V7_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_V7_UPDATED_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_ZERO_LEAK_APPLIED.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/NERYTH_ZERO_LEAK_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/Neryth_Pitch_Deck.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE1_IMPLEMENTATION_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE2_FINAL_VERIFICATION.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE2_README.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE2_TESTING_SUMMARY.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE2_VERIFICATION_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE3_AUDIT_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE3_COMPLETION_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PHASE3_ROADMAP.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/PRE_LAUNCH_DEFICIENCY_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/SECURITY_REPORT_old.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/TEST_RESULTS_V6.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/TRANSFORMATION_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/WINDOWS_GIT_RESET.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/gdpr.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/landing-cinematic-v3.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/landing-cinematic.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/landing-premium.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/landing.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/privacy.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/robots.txt": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/security.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/landing-page-pre-v7/terms.html": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/prompts/NERYTH_CONTINUE_PROMPT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v71/NERYTH_V71_AUDIT_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v71/NERYTH_V71_IMPLEMENTATION_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v71/NERYTH_V71_README.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v71/NERYTH_V71_SECTOR_TERMINOLOGY_MATRIX.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v71/NERYTH_V71_SMOKE_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v71/NERYTH_V71_TEST_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/archive/v72/NERYTH_V72_SPRINT_SUMMARY.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "archive",
+      "reason": "Pre-existing archive path; retain original evidence, no inference about conclusion validity or completion"
+    },
+    "docs/program-management/README.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/plans/01-completed/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/plans/02-in-progress/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/plans/03-not-started/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/plans/04-status-missing/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/plans/05-historical/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/plans/README.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/01-release-production/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/02-security/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/03-quality-testing/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/04-product-ux/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/05-market-commercial/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/06-operations-incidents/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/07-historical/INDEX.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/reports/README.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "legacy_index",
+      "reason": "Discovery routing superseded; original staged/history content preserved and its statuses not revalidated",
+      "superseded_by": "docs/catalog/README.md"
+    },
+    "docs/program-management/2026-08-19-current-state-summary.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "docs/program-management/2026-08-19-remaining-work-plan.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "NERYTH_QA_AUDIT_V73.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "V7.6_CLEANUP_PLAN.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "V7.2_RELEASE_NOTES.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "SECURITY_BUG_AUDIT_REPORT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "docs/PRODUCTION_VERDICT.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "05-09DURUMRAPOR.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "08-09DURUMRAPOR.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "historical_report_or_plan",
+      "reason": "Earlier source/time snapshot retained; not current release approval and no plan completion inferred"
+    },
+    "docs/archive/2026-10-23-entrypoints/README.original.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "preserved_entrypoint",
+      "reason": "Original content or cloud placeholder preserved before replacement; historical instructions must not drive current work",
+      "superseded_by": "README.md"
+    },
+    "docs/archive/2026-10-23-entrypoints/START_HERE.original.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "preserved_entrypoint",
+      "reason": "Original content or cloud placeholder preserved before replacement; historical instructions must not drive current work",
+      "superseded_by": "README.md"
+    },
+    "docs/archive/2026-10-23-entrypoints/AGENTS.original.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "preserved_entrypoint",
+      "reason": "Original content or cloud placeholder preserved before replacement; historical instructions must not drive current work",
+      "superseded_by": "AGENTS.md"
+    },
+    "docs/archive/2026-10-23-entrypoints/CLAUDE.original.md": {
+      "status": "SUPERSEDED_GUIDANCE",
+      "category": "preserved_entrypoint",
+      "reason": "Original content or cloud placeholder preserved before replacement; historical instructions must not drive current work",
+      "superseded_by": "README.md"
+    },
+    "docs/security/2026-10-10-openchamber-security-report.redacted.md": {
+      "status": "REPORTED_UNTRIAGED",
+      "category": "security_report",
+      "source_date": "2026-10-10",
+      "reviewed_on": "2026-10-23",
+      "reason": "Exact report write artifact recovered and redacted; provider assertions not independently validated; authenticated checks remain planned"
+    },
+    "docs/security/2026-10-10-openchamber-provenance.json": {
+      "status": "REPORTED_UNTRIAGED",
+      "category": "security_provenance",
+      "source_date": "2026-10-10",
+      "reviewed_on": "2026-10-23",
+      "reason": "Exact report write artifact recovered and redacted; provider assertions not independently validated; authenticated checks remain planned"
+    },
+    "docs/security/2026-10-04-release-security-snapshot.md": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "security_release_evidence",
+      "source_date": "2026-10-04",
+      "reviewed_on": "2026-10-23",
+      "reason": "Imported dated evidence; original FAIL/skipped/NO_GO and exact source binding preserved; no live refresh"
+    },
+    "docs/security/snapshots/2026-10-04/mobile-audit-summary.json": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "security_release_evidence",
+      "source_date": "2026-10-04",
+      "reviewed_on": "2026-10-23",
+      "reason": "Imported dated evidence; original FAIL/skipped/NO_GO and exact source binding preserved; no live refresh"
+    },
+    "docs/security/snapshots/2026-10-04/ci-summary.json": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "security_release_evidence",
+      "source_date": "2026-10-04",
+      "reviewed_on": "2026-10-23",
+      "reason": "Imported dated evidence; original FAIL/skipped/NO_GO and exact source binding preserved; no live refresh"
+    },
+    "docs/security/snapshots/2026-10-04/readonly-collector-first-fail.json": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "security_release_evidence",
+      "source_date": "2026-10-04",
+      "reviewed_on": "2026-10-23",
+      "reason": "Imported dated evidence; original FAIL/skipped/NO_GO and exact source binding preserved; no live refresh"
+    },
+    "docs/current/MODULE_MAP.md": {
+      "status": "CURRENT_GUIDANCE",
+      "category": "source_discovery",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Main metadata snapshot; source availability and filename counts only, no capability or test-pass claims"
+    },
+    "docs/catalog/cleanup-proposal.json": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "cleanup_proposal",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Immutable originally proposed manifest retained at the exact approved SHA-256. Original pending field is historical; terminal execution state is cleanup-execution.json."
+    },
+    "docs/catalog/cleanup-execution.json": {
+      "status": "HISTORICAL_SNAPSHOT",
+      "category": "cleanup_execution",
+      "source_date": "2026-10-23",
+      "reviewed_on": "2026-10-23",
+      "reason": "Explicitly approved single-use execution: 7 deleted, 0 skipped, 0 errors; manifest and Git index/staged state preserved. Never replay."
+    }
+  }
+}

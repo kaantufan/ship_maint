@@ -1,0 +1,33 @@
+{
+  "source": {
+    "system": "OpenChamber via OpenCode",
+    "database": "~/.local/share/opencode/opencode.db",
+    "session_id": "ses_edea04e1effenr6y1S1Q6iVUiA",
+    "part_id": "prt_125f3689c001hsnlOpLtwYmgs3",
+    "original_report_path": "/tmp/neryth_hack/SECURITY_REPORT.md",
+    "original_path_exists": false,
+    "original_sha256": "bb91371f59353285fca2c36f752a5886992a8bccdd14c19e048c269489695f53",
+    "original_bytes": 8112,
+    "original_line_count": 95,
+    "part_created_utc": "2026-10-10T13:14:31.452000+00:00",
+    "part_updated_utc": "2026-10-10T13:15:09.847000+00:00",
+    "tool_started_utc": "2026-10-10T13:15:09.830000+00:00",
+    "tool_completed_utc": "2026-10-10T13:15:09.846000+00:00"
+  },
+  "recovered_on": "2026-10-23",
+  "status": "REPORTED_UNTRIAGED",
+  "redacted_original_lines": [
+    64,
+    66
+  ],
+  "redacted_body_sha256": "838899e9599bde20f3a71543f918207d7d8ced6b71a5078a204e7628f7c67c9e",
+  "published_sha256": "7b7041bf63a7590b81ee68e69ba59a01687922fcba6c20abfb0c61bd5442d3b1",
+  "finding_counts_as_reported": {
+    "high": 4,
+    "medium": 8,
+    "low": 7
+  },
+  "tested_full_sha": null,
+  "test_execution_during_import": false,
+  "raw_credential_exported": false
+}

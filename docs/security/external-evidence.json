@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "imported_on": "2026-10-23",
+  "records": [
+    {
+      "source_local_path": "/Users/kaantufan/.codex/state/plugins/codex-security/scans/neryth-native-signature-20261003/artifacts-4e39fbf4a5f0f57724507270ef9a7df86e2e90b8647cd9a08b39f715a2e55e91/artifacts/20261004/mobile-audit-2018e58c-fresh-summary-20261004.json",
+      "published_path": "docs/security/snapshots/2026-10-04/mobile-audit-summary.json",
+      "sha256": "fcf2a9f80e17ab503cc9646c87a5b1a46498561eb9390dafe869fc9f790af06d",
+      "copied_verbatim": true,
+      "source_date": "2026-10-04",
+      "observed_live_on_import": false
+    },
+    {
+      "source_local_path": "/Users/kaantufan/.codex/state/plugins/codex-security/scans/neryth-native-signature-20261003/artifacts-4e39fbf4a5f0f57724507270ef9a7df86e2e90b8647cd9a08b39f715a2e55e91/artifacts/20261004/ci-2018e58c-37226613143-summary.json",
+      "published_path": "docs/security/snapshots/2026-10-04/ci-summary.json",
+      "sha256": "f69aa854459a6cfd9716a1a2e41e2314ec57852b63ced4c2b67f1b54fef3eb37",
+      "copied_verbatim": true,
+      "source_date": "2026-10-04",
+      "observed_live_on_import": false
+    },
+    {
+      "source_local_path": "/Users/kaantufan/.codex/state/plugins/codex-security/scans/neryth-native-signature-20261003/artifacts-4e39fbf4a5f0f57724507270ef9a7df86e2e90b8647cd9a08b39f715a2e55e91/artifacts/20261004/production-operator-handoff-readonly-first-fail-20261004.json",
+      "published_path": "docs/security/snapshots/2026-10-04/readonly-collector-first-fail.json",
+      "sha256": "fea1a569b6ecb3ea72221d9d6d2fadf6292318f7ee17df8ff6325cb240bb5fae",
+      "copied_verbatim": true,
+      "source_date": "2026-10-04",
+      "observed_live_on_import": false
+    },
+    {
+      "source_local_path": "/Users/kaantufan/.codex/state/plugins/codex-security/scans/neryth-native-signature-20261003/artifacts-4e39fbf4a5f0f57724507270ef9a7df86e2e90b8647cd9a08b39f715a2e55e91/artifacts/20261004/production-release-final-20261004-operator-handoff.md",
+      "published_path": null,
+      "sha256": "9aa8d4970653fbbb122a0e54b7c872062d4fb31969f4eb5da93d664153bb8df6",
+      "copied_verbatim": false,
+      "reason": "Kept at original evidence location; synopsis only, preserve private operational content and original references",
+      "source_date": "2026-10-04",
+      "observed_live_on_import": false
+    },
+    {
+      "source_local_path": "/Users/kaantufan/.codex/state/plugins/codex-security/scans/neryth-native-signature-20261003/artifacts-4e39fbf4a5f0f57724507270ef9a7df86e2e90b8647cd9a08b39f715a2e55e91/artifacts/20261004/mobile-release-boundary-20261004.md",
+      "published_path": null,
+      "sha256": "9df22103cc02c094afdb75c4eee44f72691ea0fe4f7bd59f56edcaf4bfbcf982",
+      "copied_verbatim": false,
+      "reason": "Kept at original evidence location; synopsis only, preserve private operational content and original references",
+      "source_date": "2026-10-04",
+      "observed_live_on_import": false
+    }
+  ],
+  "production_connection_performed": false
+}

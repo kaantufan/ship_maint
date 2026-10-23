@@ -1,0 +1,11 @@
+{
+  "observed_on": "2026-10-23",
+  "scope": "Documentation catalog bootstrap",
+  "command": "python3 scripts/docs_catalog.py generate --date 2026-10-23",
+  "exit_code": 1,
+  "status": "FAIL_PRESERVED",
+  "error": "Superseding target does not safely exist: docs/catalog/DOCUMENT_CATALOG.md",
+  "cause": "Legacy-index overrides referenced the generated catalog before first generation",
+  "correction": "Point supersession to the maintained docs/catalog/README.md portal; retain generated catalog as the portal destination",
+  "production_mutation_performed": false
+}

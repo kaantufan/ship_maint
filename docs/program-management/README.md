@@ -1,0 +1,58 @@
+# Neryth Plan ve Rapor Merkezi
+
+**Katalog tarihi:** 2026-08-19
+**Repo snapshotı:** `server_switch@a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054`
+**Canlı production SHA:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
+
+Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan tek bir kanonik navigasyon katmanında toplar. Kaynak belgeler yerinde bırakılmıştır; böylece kirli çalışma ağacındaki kullanıcı dosyaları, nested worktree'ler ve tarihsel bağlantılar bozulmaz.
+
+## Başlangıç noktaları
+
+- [Güncel durum özet raporu](2026-08-19-current-state-summary.md)
+- [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md)
+- [Plan durum kataloğu](plans/README.md)
+- [Rapor konu kataloğu](reports/README.md)
+- [Sınıflandırma kuralları](inventory/CLASSIFICATION_RULES.md)
+- [Worktree registry](inventory/WORKTREE_REGISTRY.md)
+
+## Dosya düzeni
+
+```text
+docs/program-management/
+├── README.md
+├── 2026-08-19-current-state-summary.md
+├── 2026-08-19-remaining-work-plan.md
+├── inventory/
+│   ├── CLASSIFICATION_RULES.md
+│   └── WORKTREE_REGISTRY.md
+├── plans/
+│   ├── 01-completed/
+│   ├── 02-in-progress/
+│   ├── 03-not-started/
+│   ├── 04-status-missing/
+│   └── 05-historical/
+└── reports/
+    ├── 01-release-production/
+    ├── 02-security/
+    ├── 03-quality-testing/
+    ├── 04-product-ux/
+    ├── 05-market-commercial/
+    ├── 06-operations-incidents/
+    └── 07-historical/
+```
+
+## Okuma kuralı
+
+1. Önce güncel durum özetini oku.
+2. Bir işin ayrıntısı için plan durum kataloğuna git.
+3. Eski bir PASS/FAIL iddiasını güncel production hükmü sayma; rapor indeksindeki durum sinyali yalnız belge içeriğinin kaba göstergesidir.
+4. Yeni çalışma açarken kalan işler planındaki sıra, kanıt ve rollback sınırını kullan.
+5. Fiziksel dosya taşıma ancak temiz bir dokümantasyon branch'inde referans taraması ve link doğrulamasıyla yapılır.
+
+## Kapsam sınırı
+
+- Katalog, ana repo içindeki kanonik Markdown/HTML/office plan ve raporları kapsar.
+- Nested worktree kopyaları tekrar sayılmaz; worktree registry'de görünür tutulur.
+- Production OpenAI pilot planı, canlı release worktree'sinde ana repodan daha güncel olduğu için tek dış kanonik plan olarak dahil edilmiştir.
+- SendGrid ücretli aktivasyonu kullanıcı kararıyla kapsam dışıdır ve kalan iş olarak gösterilmez.
+- Bu katalog oluşturulurken production, provider, DNS, veri tabanı veya ödeme mutasyonu yapılmamıştır.
