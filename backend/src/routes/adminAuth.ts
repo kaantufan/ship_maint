@@ -57,6 +57,16 @@ const TRUSTED_DEVICE_COOKIE = 'admin_trusted_device';
 const ADMIN_COOKIE_PATH = '/api';
 const ADMIN_MFA_CHALLENGE_ISSUER = 'neryth-admin-mfa';
 const ADMIN_MFA_CHALLENGE_AUDIENCE = 'neryth-admin-mfa-verify';
+// Platform-admin passwords are provisioned with at least this many characters.
+// Shorter submissions are rejected as ordinary invalid credentials so the
+// login response never discloses the password policy.
+const ADMIN_PASSWORD_MIN_LENGTH = 12;
+// Pre-computed bcrypt hash of a random 32-byte string nobody knows. Compared
+// when the administrator does not exist or is inactive so those branches cost
+// the same bcrypt work as a wrong password and cannot be told apart by timing.
+// Generated with: bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12)
+// Cost factor MUST match the admin password hash cost (12, routes/admin.ts).
+const ADMIN_DUMMY_BCRYPT_HASH = '$2a$12$Ha3fBWoemZ..DrNHq/NLsOa66JIoDH1kZVYD3O1B8cxexkmM14N5C';
 
 interface AdminMfaChallengePayload extends jwt.JwtPayload {
     purpose: 'admin-mfa';
@@ -163,8 +173,33 @@ function requestUserAgent(req: Request): string | null {
     return typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 512) : null;
 }
 
+/**
+ * Every unauthenticated platform-admin login step is served only on the admin
+ * domain in production. Returns true when the response has been sent.
+ */
+function rejectOutsideAdminDomain(req: Request, res: Response): boolean {
+    if (config.nodeEnv === 'production' && !req.isAdminDomain) {
+        res.status(403).json({ success: false, error: { code: 'ADMIN_DOMAIN_REQUIRED', message: 'Admin login is only available on the admin domain.' } });
+        return true;
+    }
+    return false;
+}
+
 function respondAdminAuthUnavailable(res: Response): void {
     res.status(503).json({ success: false, error: { code: 'ADMIN_AUTH_UNAVAILABLE', message: 'Administrator sign-in is temporarily unavailable.' } });
+}
+
+/**
+ * Compare against the stored hash, or the dummy hash when there is none, so
+ * unknown and inactive administrators take the same bcrypt time as a wrong
+ * password.
+ */
+async function adminPasswordMatches(
+    admin: { isActive: boolean; passwordHash: string } | null,
+    password: string,
+): Promise<boolean> {
+    const matches = await bcrypt.compare(password, admin?.passwordHash ?? ADMIN_DUMMY_BCRYPT_HASH);
+    return Boolean(admin?.isActive) && matches && password.length >= ADMIN_PASSWORD_MIN_LENGTH;
 }
 
 /** Post-success bookkeeping must never turn an issued session into an error. */
@@ -205,17 +240,16 @@ function redactedAuditedStepUp(action: string, safePath: string) {
 
 router.post('/admin/login',
     body('email').isEmail().normalizeEmail(),
-    body('password').isLength({ min: 12 }).custom(isBcryptCompatiblePassword),
+    // Shape only: the minimum length is enforced as an ordinary credential
+    // failure below so this response never reveals the password policy.
+    body('password').isString().isLength({ min: 1 }),
     async (req: Request, res: Response) => {
         try {
+            if (rejectOutsideAdminDomain(req, res)) return;
             const errors = validationResult(req);
             const password = req.body.password;
-            if (!errors.isEmpty() || !isBcryptCompatiblePassword(password)) {
+            if (!errors.isEmpty() || !isBcryptCompatiblePassword(password) || password.length === 0) {
                 res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Email and password are required.' } });
-                return;
-            }
-            if (config.nodeEnv === 'production' && !req.isAdminDomain) {
-                res.status(403).json({ success: false, error: { code: 'ADMIN_DOMAIN_REQUIRED', message: 'Admin login is only available on the admin domain.' } });
                 return;
             }
 
@@ -235,7 +269,10 @@ router.post('/admin/login',
             }
 
             const admin = await prisma.adminUser.findUnique({ where: { email } });
-            if (!admin || !admin.isActive || !(await bcrypt.compare(password, admin.passwordHash))) {
+            // Always run bcrypt (against the dummy hash when needed) before
+            // branching on whether the administrator exists.
+            const passwordAccepted = await adminPasswordMatches(admin, password);
+            if (!admin || !passwordAccepted) {
                 await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
                 return;
@@ -329,6 +366,7 @@ router.post('/admin/login/totp',
     body('totpCode').matches(/^\d{6}$/),
     body('rememberDevice').optional().isBoolean(),
     async (req: Request, res: Response) => {
+        if (rejectOutsideAdminDomain(req, res)) return;
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
             res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A valid authenticator code is required.' } });
@@ -416,6 +454,7 @@ router.post('/admin/login/recovery/verify',
     body('challengeToken').isString().isLength({ min: 40, max: 4096 }),
     body('recoveryCode').isString().isLength({ min: 16, max: 32 }),
     async (req: Request, res: Response) => {
+        if (rejectOutsideAdminDomain(req, res)) return;
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
             res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A valid recovery code is required.' } });
@@ -471,6 +510,7 @@ router.post('/admin/login/recovery/verify',
 
 router.post('/admin/login/passkey/verify', body('loginId').isUUID(), async (req: Request, res: Response) => {
     try {
+        if (rejectOutsideAdminDomain(req, res)) return;
         const errors = validationResult(req);
         if (!errors.isEmpty() || !req.body.response) {
             res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A login challenge and passkey response are required.' } });
@@ -493,13 +533,15 @@ router.post('/admin/login/passkey/verify', body('loginId').isUUID(), async (req:
 
 router.post('/admin/login/recovery',
     body('email').isEmail().normalizeEmail(),
-    body('password').isLength({ min: 12 }).custom(isBcryptCompatiblePassword),
+    // Shape only, as on /admin/login: the length policy is a credential failure.
+    body('password').isString().isLength({ min: 1 }),
     body('recoveryCode').isLength({ min: 8, max: 32 }),
     async (req: Request, res: Response) => {
         try {
+            if (rejectOutsideAdminDomain(req, res)) return;
             const errors = validationResult(req);
             const password = req.body.password;
-            if (!errors.isEmpty() || !isBcryptCompatiblePassword(password)) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Recovery input is invalid.' } }); return; }
+            if (!errors.isEmpty() || !isBcryptCompatiblePassword(password) || password.length === 0) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Recovery input is invalid.' } }); return; }
             const email = String(req.body.email).toLowerCase();
             const ipAddress = requestIp(req);
             const limit = await checkAdminLoginLimit(email, ipAddress);
@@ -514,7 +556,8 @@ router.post('/admin/login/recovery',
                 return;
             }
             const admin = await prisma.adminUser.findUnique({ where: { email }, include: { recoveryCodes: { where: { usedAt: null } } } });
-            if (!admin || !admin.isActive || !(await bcrypt.compare(password, admin.passwordHash))) {
+            const passwordAccepted = await adminPasswordMatches(admin, password);
+            if (!admin || !passwordAccepted) {
                 await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }
