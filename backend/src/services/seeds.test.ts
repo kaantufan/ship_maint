@@ -50,7 +50,7 @@ const { mockPrisma } = vi.hoisted(() => {
                 update: vi.fn(),
                 deleteMany: createDeleteMany(),
             },
-            activityLog: { deleteMany: createDeleteMany() },
+            activityLog: { create: vi.fn().mockResolvedValue({}), deleteMany: createDeleteMany() },
             workOrderChecklist: { deleteMany: createDeleteMany() },
             runningHoursLog: { deleteMany: createDeleteMany() },
             billOfMaterial: { deleteMany: createDeleteMany() },
@@ -577,6 +577,7 @@ describe('seedDemoData (MANUFACTURING sector)', () => {
 
 describe('clearDemoData', () => {
     const companyId = 'company-clear';
+    const actor = { userId: 'admin-1', userNameSnapshot: 'Ada Admin', ipAddress: '203.0.113.5' };
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -587,13 +588,13 @@ describe('clearDemoData', () => {
     });
 
     it('deletes stock movements first', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes movement then command before inventory item inside the tenant transaction', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.stockMovement.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
         expect(mockPrisma.inventoryCommand.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
@@ -605,61 +606,90 @@ describe('clearDemoData', () => {
     });
 
     it('deletes notifications', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.notification.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
-    it('deletes activity logs', async () => {
-        await clearDemoData(companyId);
+    it('N-7: never deletes activity/audit log rows', async () => {
+        await clearDemoData(companyId, actor);
 
-        expect(mockPrisma.activityLog.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+        expect(mockPrisma.activityLog.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('N-7: records an attributable activity entry inside the clear transaction', async () => {
+        mockPrisma.facility.deleteMany.mockResolvedValueOnce({ count: 2 });
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'user-a', updatedAt: new Date() }]);
+
+        await clearDemoData(companyId, { ...actor, isGodSession: false });
+
+        expect(mockPrisma.activityLog.create).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.activityLog.create).toHaveBeenCalledWith({
+            data: {
+                action: 'DELETE',
+                entityType: 'DemoData',
+                entityId: companyId,
+                description: 'Demo data cleared after password re-authentication',
+                metadata: {
+                    reauthenticated: true,
+                    deletedFacilityCount: 2,
+                    affectedUserCount: 1,
+                    isGodSession: false,
+                },
+                userId: 'admin-1',
+                userNameSnapshot: 'Ada Admin',
+                companyId,
+                ipAddress: '203.0.113.5',
+            },
+        });
+        expect(mockPrisma.facility.deleteMany.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.activityLog.create.mock.invocationCallOrder[0]);
     });
 
     it('deletes work order checklists', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes work orders', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.workOrder.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes maintenance records', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.maintenanceRecord.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes inventory items', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.inventoryItem.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes suppliers', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.supplier.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes parts', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.part.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes systems', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.system.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes facilities', async () => {
-        await clearDemoData(companyId);
+        await clearDemoData(companyId, actor);
 
         expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
@@ -672,7 +702,7 @@ describe('clearDemoData', () => {
             { id: 'user-b', updatedAt: secondUpdatedAt },
         ]);
 
-        const result = await clearDemoData(companyId);
+        const result = await clearDemoData(companyId, actor);
 
         expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
         expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(1, {

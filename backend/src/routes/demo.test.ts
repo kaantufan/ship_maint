@@ -1,0 +1,190 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockReq, createMockRes } from '../__tests__/helpers';
+
+const mocks = vi.hoisted(() => ({
+    getTenantPrisma: vi.fn(),
+    invalidateUserCache: vi.fn(),
+    disconnectPersonnelSockets: vi.fn(),
+    clearDemoData: vi.fn(),
+    seedDemoData: vi.fn(),
+    checkAccountLock: vi.fn(),
+    recordLoginAttempt: vi.fn(),
+    bcryptCompare: vi.fn(),
+}));
+
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: mocks.getTenantPrisma,
+}));
+vi.mock('../middleware/auth', () => ({
+    invalidateUserCache: mocks.invalidateUserCache,
+}));
+vi.mock('../socket/socketServer', () => ({
+    disconnectPersonnelSockets: mocks.disconnectPersonnelSockets,
+}));
+vi.mock('../middleware', () => ({
+    authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+    requireRole: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
+}));
+vi.mock('../services/demoSeedService', () => ({
+    clearDemoData: mocks.clearDemoData,
+    seedDemoData: mocks.seedDemoData,
+}));
+vi.mock('../services/authService', () => ({
+    authService: {
+        checkAccountLock: mocks.checkAccountLock,
+        recordLoginAttempt: mocks.recordLoginAttempt,
+    },
+}));
+vi.mock('bcryptjs', () => ({
+    default: { compare: mocks.bcryptCompare },
+}));
+
+import router from './demo';
+
+function getHandler(method: string, path: string) {
+    const layer = (router as any).stack.find((candidate: any) => (
+        candidate.route?.path === path && candidate.route.methods[method]
+    ));
+    if (!layer) throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+    return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+const ADMIN = {
+    id: 'admin-1',
+    email: 'admin@trial.example',
+    name: 'Ada Admin',
+    role: 'ADMIN',
+    companyId: 'company-trial',
+};
+
+function createDb(status = 'trial') {
+    return {
+        company: { findFirst: vi.fn().mockResolvedValue({ status }) },
+        user: {
+            findFirst: vi.fn().mockResolvedValue({
+                id: ADMIN.id,
+                email: ADMIN.email,
+                name: ADMIN.name,
+                passwordHash: '$2a$12$storedhash',
+            }),
+        },
+    };
+}
+
+function clearRequest(body: unknown) {
+    return createMockReq({
+        method: 'DELETE',
+        ip: '203.0.113.5',
+        body: body as any,
+        user: ADMIN as any,
+        headers: { 'content-type': 'application/json', 'user-agent': 'vitest' },
+    });
+}
+
+describe('DELETE /demo/clear (N-7 step-up)', () => {
+    const handler = getHandler('delete', '/clear');
+    let db: ReturnType<typeof createDb>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        db = createDb();
+        mocks.getTenantPrisma.mockReturnValue(db);
+        mocks.checkAccountLock.mockResolvedValue({ locked: false });
+        mocks.recordLoginAttempt.mockResolvedValue(undefined);
+        mocks.clearDemoData.mockResolvedValue({ affectedUserIds: ['tech-1'] });
+        mocks.bcryptCompare.mockResolvedValue(true);
+    });
+
+    it.each([
+        ['no body', undefined],
+        ['an empty body', {}],
+        ['an empty password', { currentPassword: '' }],
+        ['a non-string password', { currentPassword: 12345678 }],
+        ['an over-long password', { currentPassword: 'x'.repeat(73) }],
+    ])('rejects %s before touching data', async (_label, body) => {
+        const res = createMockRes();
+
+        await handler(clearRequest(body), res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('CURRENT_PASSWORD_REQUIRED');
+        expect(mocks.bcryptCompare).not.toHaveBeenCalled();
+        expect(mocks.clearDemoData).not.toHaveBeenCalled();
+    });
+
+    it('rejects a wrong password with 403, records a failed attempt, and clears nothing', async () => {
+        mocks.bcryptCompare.mockResolvedValue(false);
+        const res = createMockRes();
+
+        await handler(clearRequest({ currentPassword: 'WrongPass123' }), res);
+
+        // 403, not 401: the SPA refresh-and-retry interceptor must not fire.
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('CURRENT_PASSWORD_INVALID');
+        expect(mocks.bcryptCompare).toHaveBeenCalledWith('WrongPass123', '$2a$12$storedhash');
+        expect(mocks.recordLoginAttempt).toHaveBeenCalledWith(
+            ADMIN.email, '203.0.113.5', false, ADMIN.companyId, 'vitest',
+        );
+        expect(mocks.clearDemoData).not.toHaveBeenCalled();
+    });
+
+    it('refuses to act as an unthrottled password oracle once the lockout trips', async () => {
+        mocks.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 60_000, scope: 'source' });
+        const res = createMockRes();
+
+        await handler(clearRequest({ currentPassword: 'Guess12345' }), res);
+
+        expect(res.statusCode).toBe(429);
+        expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
+        expect(mocks.checkAccountLock).toHaveBeenCalledWith(ADMIN.email, ADMIN.companyId, '203.0.113.5');
+        expect(mocks.bcryptCompare).not.toHaveBeenCalled();
+        expect(mocks.clearDemoData).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the account has no password hash', async () => {
+        db.user.findFirst.mockResolvedValue({ id: ADMIN.id, email: ADMIN.email, name: ADMIN.name, passwordHash: '' });
+        const res = createMockRes();
+
+        await handler(clearRequest({ currentPassword: 'AnyPass123' }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(mocks.clearDemoData).not.toHaveBeenCalled();
+    });
+
+    it('keeps the trial-tenant guard ahead of password verification', async () => {
+        db = createDb('active');
+        mocks.getTenantPrisma.mockReturnValue(db);
+        const res = createMockRes();
+
+        await handler(clearRequest({ currentPassword: 'StrongPass123' }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error).toBe('Demo clear is only allowed on trial tenants');
+        expect(mocks.bcryptCompare).not.toHaveBeenCalled();
+        expect(mocks.clearDemoData).not.toHaveBeenCalled();
+    });
+
+    it('clears demo data after a successful re-authentication and attributes the audit entry', async () => {
+        const res = createMockRes();
+
+        await handler(clearRequest({ currentPassword: 'StrongPass123' }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(db.user.findFirst).toHaveBeenCalledWith({
+            where: { id: ADMIN.id },
+            select: { id: true, email: true, name: true, passwordHash: true },
+        });
+        expect(mocks.clearDemoData).toHaveBeenCalledWith(ADMIN.companyId, {
+            userId: ADMIN.id,
+            userNameSnapshot: ADMIN.name,
+            ipAddress: '203.0.113.5',
+            isGodSession: false,
+        });
+        expect(mocks.recordLoginAttempt).not.toHaveBeenCalled();
+        expect(mocks.invalidateUserCache).toHaveBeenCalledWith('tech-1');
+        expect(mocks.disconnectPersonnelSockets).toHaveBeenCalledWith(
+            ADMIN.companyId, ['tech-1'], 'demo-assignments-cleared',
+        );
+    });
+});

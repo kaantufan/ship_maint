@@ -1,10 +1,14 @@
 import { Router, Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
 import {authenticate, requireRole} from '../middleware';
 import { seedDemoData, clearDemoData, DemoSector } from '../services/demoSeedService';
 import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { authService } from '../services/authService';
+import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
+import { buildErrorResponse } from '../utils/errors';
 
 const DEMO_SECTORS: DemoSector[] = ['MARITIME', 'MANUFACTURING'];
 
@@ -52,10 +56,23 @@ router.post('/seed', async (req: Request, res: Response) => {
 // ============================================
 // CLEAR DEMO DATA
 // ============================================
+// Irreversible bulk delete: requires a fresh password re-authentication in the
+// request body (`{ currentPassword }`), not just a live session. Wrong
+// passwords count as failed logins for the caller's network so the endpoint
+// cannot be used as an unthrottled password oracle by a stolen session.
 router.delete('/clear', async (req: Request, res: Response) => {
     try {
         const companyId = req.user!.companyId;
         const db = getTenantPrisma(companyId);
+
+        const currentPassword: unknown = req.body?.currentPassword;
+        if (!isBcryptCompatiblePassword(currentPassword) || currentPassword.length === 0) {
+            res.status(400).json(buildErrorResponse(
+                'CURRENT_PASSWORD_REQUIRED',
+                'Confirm your current password to clear demo data',
+            ));
+            return;
+        }
 
         // Guard: only allow wiping ALL company data on trial tenants (or when explicitly
         // overridden via env for controlled ops use). Prevents accidental catastrophic
@@ -71,7 +88,41 @@ router.delete('/clear', async (req: Request, res: Response) => {
             return;
         }
 
-        const { affectedUserIds } = await clearDemoData(companyId);
+        const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
+        const userAgent = req.headers['user-agent'] || '';
+        const actor = await db.user.findFirst({
+            where: { id: req.user!.id },
+            select: { id: true, email: true, name: true, passwordHash: true },
+        });
+        if (!actor) {
+            res.status(403).json(buildErrorResponse('REAUTHENTICATION_FAILED', 'Re-authentication failed'));
+            return;
+        }
+        const lock = await authService.checkAccountLock(actor.email, companyId, ipAddress);
+        if (lock.locked) {
+            res.status(429).json(buildErrorResponse(
+                'ACCOUNT_LOCKED',
+                'Too many failed password attempts. Try again later.',
+            ));
+            return;
+        }
+        // 403 (not 401): a wrong re-auth password must not look like an
+        // expired session to the client's refresh-and-retry interceptor.
+        if (!actor.passwordHash || !(await bcrypt.compare(currentPassword, actor.passwordHash))) {
+            await authService.recordLoginAttempt(actor.email, ipAddress, false, companyId, userAgent);
+            res.status(403).json(buildErrorResponse(
+                'CURRENT_PASSWORD_INVALID',
+                'Current password is incorrect',
+            ));
+            return;
+        }
+
+        const { affectedUserIds } = await clearDemoData(companyId, {
+            userId: actor.id,
+            userNameSnapshot: actor.name,
+            ipAddress,
+            isGodSession: req.isGodSession === true,
+        });
         for (const userId of affectedUserIds) invalidateUserCache(userId);
         disconnectPersonnelSockets(
             companyId,
