@@ -296,7 +296,7 @@ function validateMobilePayloadStructure(req: Request, res: Response, next: NextF
     }
     if (verdict === 'FORBIDDEN_KEY') {
         logger.warn('Mobile prototype-pollution key rejected', {
-            requestId: (req as any).requestId || '',
+            requestId: req.requestId || '',
             method: req.method,
             path: req.path,
             ip: req.ip,

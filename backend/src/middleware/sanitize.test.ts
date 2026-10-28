@@ -200,13 +200,14 @@ describe('mobile API exemption', () => {
     });
 
     it('allows contract-depth mobile payloads but rejects excessive depth with a mobile error', () => {
-        let allowed: any = 'leaf';
+        type NestedPayload = string | { nested: NestedPayload };
+        let allowed: NestedPayload = 'leaf';
         for (let i = 0; i < 20; i++) allowed = { nested: allowed };
         const ok = mobileReq(allowed);
         validatePayloadStructure(ok.req, ok.res, ok.next);
         expect(ok.wasNextCalled()).toBe(true);
 
-        let tooDeep: any = 'leaf';
+        let tooDeep: NestedPayload = 'leaf';
         for (let i = 0; i < 40; i++) tooDeep = { nested: tooDeep };
         const rejected = mobileReq(tooDeep);
         validatePayloadStructure(rejected.req, rejected.res, rejected.next);

@@ -1,6 +1,6 @@
 import { prisma } from '../config/database';
 import { config } from '../config';
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
 import crypto from 'crypto';
 import net from 'net';
 import bcrypt from 'bcryptjs';
@@ -352,7 +352,7 @@ export class AuthService {
                 securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload,
             config.jwtSecret,
-            { algorithm: 'HS256', expiresIn: config.jwtAccessExpiresIn as any },
+            { algorithm: 'HS256', expiresIn: config.jwtAccessExpiresIn as SignOptions['expiresIn'] },
         );
         const refreshTokenValue = crypto.randomBytes(64).toString('hex');
         const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);

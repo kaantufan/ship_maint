@@ -1,5 +1,7 @@
+import type { Request } from 'express';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
+import type { MockResponse } from '../__tests__/helpers/mockExpress';
 
 const mocks = vi.hoisted(() => ({
     getTenantPrisma: vi.fn(),
@@ -41,15 +43,25 @@ vi.mock('bcryptjs', () => ({
 
 import router from './demo';
 
+type DemoRouteHandler = (req: Request, res: MockResponse) => Promise<void> | void;
+type DemoRouteLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: DemoRouteHandler }>;
+    };
+};
+
 function getHandler(method: string, path: string) {
-    const layer = (router as any).stack.find((candidate: any) => (
+    const expressRouter = router as unknown as { stack: DemoRouteLayer[] };
+    const layer = expressRouter.stack.find((candidate) => (
         candidate.route?.path === path && candidate.route.methods[method]
     ));
-    if (!layer) throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+    if (!layer?.route) throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
     return layer.route.stack[layer.route.stack.length - 1].handle;
 }
 
-const ADMIN = {
+const ADMIN: NonNullable<Request['user']> = {
     id: 'admin-1',
     email: 'admin@trial.example',
     name: 'Ada Admin',
@@ -75,8 +87,8 @@ function clearRequest(body: unknown) {
     return createMockReq({
         method: 'DELETE',
         ip: '203.0.113.5',
-        body: body as any,
-        user: ADMIN as any,
+        body,
+        user: ADMIN,
         headers: { 'content-type': 'application/json', 'user-agent': 'vitest' },
     });
 }

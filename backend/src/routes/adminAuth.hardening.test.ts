@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { AdminAuthLevel } from '@prisma/client';
 
 const mocks = vi.hoisted(() => {
@@ -76,20 +76,53 @@ import {
 const PASSWORD = 'StrongPassword123!';
 const SHORT_PASSWORD = 'Short1!pass'; // 11 characters
 
-function stack(path: string): any[] {
-    const layer = (router as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods.post);
-    if (!layer) throw new Error(`Missing POST ${path}`);
-    return layer.route.stack.map((entry: any) => entry.handle);
+/** The request fixture plus any per-test overrides (e.g. `isAdminDomain`). */
+type MockAdminRequest = ReturnType<typeof request> & Record<string, unknown>;
+
+/** The error envelope (plus rate-limit hint) these tests read back from the routes. */
+interface AdminAuthResponseBody {
+    error: { code: string; message: string };
+    retryAfterMs?: number;
+}
+
+interface MockAdminResponse {
+    statusCode: number;
+    body: AdminAuthResponseBody | undefined;
+    status: Mock<(statusCode: number) => MockAdminResponse>;
+    json: Mock<(body: AdminAuthResponseBody) => MockAdminResponse>;
+    cookie: Mock<() => MockAdminResponse>;
+    clearCookie: Mock<() => MockAdminResponse>;
+}
+
+/** Route middleware as registered; express-validator chains also expose `run`. */
+type AdminRouteHandler = ((req: MockAdminRequest, res: MockAdminResponse) => unknown) & {
+    run?: (req: MockAdminRequest) => Promise<unknown>;
+};
+
+/** Runtime shape of an Express 4 router layer (`route.methods` is untyped upstream). */
+type AdminRouteLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: AdminRouteHandler }>;
+    };
+};
+
+function stack(path: string): AdminRouteHandler[] {
+    const expressRouter = router as unknown as { stack: AdminRouteLayer[] };
+    const layer = expressRouter.stack.find((entry) => entry.route?.path === path && entry.route.methods.post);
+    if (!layer?.route) throw new Error(`Missing POST ${path}`);
+    return layer.route.stack.map((entry) => entry.handle);
 }
 
 /** Runs the route's express-validator chains, then its handler. */
-async function invoke(path: string, req: any) {
+async function invoke(path: string, req: MockAdminRequest) {
     const handlers = stack(path);
     for (const validator of handlers.slice(0, -1)) {
         if (typeof validator.run === 'function') await validator.run(req);
     }
     const res = response();
-    await handlers.at(-1)(req, res);
+    await handlers[handlers.length - 1](req, res);
     return res;
 }
 
@@ -99,14 +132,14 @@ function request(overrides: Record<string, unknown> = {}) {
         params: {}, query: {}, body: {}, headers: {}, cookies: {}, ip: '203.0.113.10', requestId: 'request-1',
         get: vi.fn(() => undefined),
         ...overrides,
-    } as any;
+    };
 }
 
-function response() {
-    const res: any = {
+function response(): MockAdminResponse {
+    const res: MockAdminResponse = {
         statusCode: 200, body: undefined,
         status: vi.fn((statusCode: number) => { res.statusCode = statusCode; return res; }),
-        json: vi.fn((body: unknown) => { res.body = body; return res; }),
+        json: vi.fn((body: AdminAuthResponseBody) => { res.body = body; return res; }),
         cookie: vi.fn(() => res), clearCookie: vi.fn(() => res),
     };
     return res;
@@ -158,7 +191,7 @@ describe('N-3: admin password checks do constant bcrypt work', () => {
         mocks.tx.adminUser.findUnique.mockResolvedValueOnce(null);
         const res = await invoke(path, request({ body: { email: 'missing@example.invalid', password: PASSWORD, recoveryCode: 'CODE-ONE-TIME' } }));
         expect(res.statusCode).toBe(401);
-        expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+        expect(res.body?.error.code).toBe('INVALID_CREDENTIALS');
         expect(mocks.compare).toHaveBeenCalledTimes(1);
         expect(mocks.compare).toHaveBeenCalledWith(PASSWORD, expect.stringMatching(/^\$2a\$12\$.{53}$/));
     });
@@ -167,7 +200,7 @@ describe('N-3: admin password checks do constant bcrypt work', () => {
         mocks.tx.adminUser.findUnique.mockResolvedValueOnce({ id: 'admin-1', isActive: false, passwordHash, recoveryCodes: [] });
         const res = await invoke(path, request({ body: { email: 'admin@example.invalid', password: PASSWORD, recoveryCode: 'CODE-ONE-TIME' } }));
         expect(res.statusCode).toBe(401);
-        expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+        expect(res.body?.error.code).toBe('INVALID_CREDENTIALS');
         expect(mocks.compare).toHaveBeenCalledWith(PASSWORD, passwordHash);
         expect(mocks.createAdminSession).not.toHaveBeenCalled();
     });
@@ -177,7 +210,7 @@ describe('O-4: short passwords get the generic credential response', () => {
     it.each(['/admin/login', '/admin/login/recovery'])('returns INVALID_CREDENTIALS, not INVALID_INPUT, for an 11-character password on %s', async (path) => {
         const res = await invoke(path, request({ body: { email: 'admin@example.invalid', password: SHORT_PASSWORD, recoveryCode: 'CODE-ONE-TIME' } }));
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' });
+        expect(res.body?.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' });
         expect(mocks.verifyTurnstile).toHaveBeenCalled();
         expect(mocks.compare).toHaveBeenCalledTimes(1);
     });
@@ -204,7 +237,7 @@ describe('O-4: short passwords get the generic credential response', () => {
     ])('keeps request-shape validation for a %s password', async (_label, passwordField) => {
         const res = await invoke('/admin/login', request({ body: { email: 'admin@example.invalid', ...passwordField } }));
         expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('INVALID_INPUT');
+        expect(res.body?.error.code).toBe('INVALID_INPUT');
         expect(mocks.verifyTurnstile).not.toHaveBeenCalled();
     });
 });
@@ -222,7 +255,7 @@ describe('N-6: every admin login step requires the admin domain in production', 
         mocks.config.nodeEnv = 'production';
         const res = await invoke(path, request({ body, isAdminDomain: false }));
         expect(res.statusCode).toBe(403);
-        expect(res.body.error.code).toBe('ADMIN_DOMAIN_REQUIRED');
+        expect(res.body?.error.code).toBe('ADMIN_DOMAIN_REQUIRED');
         expect(mocks.verifyTurnstile).not.toHaveBeenCalled();
         expect(mocks.compare).not.toHaveBeenCalled();
         expect(mocks.tx.adminUser.findUnique).not.toHaveBeenCalled();
@@ -239,7 +272,7 @@ describe('N-6: every admin login step requires the admin domain in production', 
         }));
         // No Redis in this process: the production attempt store fails closed.
         expect(res.statusCode).toBe(503);
-        expect(res.body.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
+        expect(res.body?.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
     });
 });
 
@@ -248,7 +281,7 @@ describe('admin attempt store fails closed in production', () => {
         mocks.config.nodeEnv = 'production';
         const res = await invoke('/admin/login', request({ isAdminDomain: true, body: { email: 'admin@example.invalid', password: PASSWORD } }));
         expect(res.statusCode).toBe(503);
-        expect(res.body.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
+        expect(res.body?.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
         expect(mocks.verifyTurnstile).not.toHaveBeenCalled();
         expect(mocks.compare).not.toHaveBeenCalled();
     });
@@ -258,7 +291,7 @@ describe('admin attempt store fails closed in production', () => {
         const token = issueAdminMfaChallenge(totpAdmin);
         const res = await invoke('/admin/login/totp', { ...totpRequest(token), isAdminDomain: true });
         expect(res.statusCode).toBe(503);
-        expect(res.body.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
+        expect(res.body?.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
         expect(mocks.verifyTotp).not.toHaveBeenCalled();
         expect(mocks.createAdminSession).not.toHaveBeenCalled();
         expect(res.cookie).not.toHaveBeenCalled();
@@ -269,12 +302,12 @@ describe('O-5: per-administrator cross-IP password cap', () => {
     it('locks the administrator email on a fresh IP after credential failures from many IPs', async () => {
         for (let index = 0; index < ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL; index += 1) {
             const res = await invoke('/admin/login', request({ ip: `198.51.100.${index}`, body: { email: 'admin@example.invalid', password: 'WrongPassword123!' } }));
-            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(res.body?.error.code).toBe('INVALID_CREDENTIALS');
         }
         mocks.verifyTurnstile.mockClear();
         const res = await invoke('/admin/login', request({ ip: '192.0.2.77', body: { email: 'admin@example.invalid', password: PASSWORD } }));
         expect(res.statusCode).toBe(429);
-        expect(res.body.error.code).toBe('ADMIN_LOGIN_RATE_LIMITED');
+        expect(res.body?.error.code).toBe('ADMIN_LOGIN_RATE_LIMITED');
         expect(mocks.verifyTurnstile).not.toHaveBeenCalled();
     });
 
@@ -282,7 +315,7 @@ describe('O-5: per-administrator cross-IP password cap', () => {
         mocks.verifyTurnstile.mockResolvedValue({ success: false });
         for (let index = 0; index < ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL * 2; index += 1) {
             const res = await invoke('/admin/login', request({ ip: `198.51.100.${index}`, body: { email: 'admin@example.invalid', password: PASSWORD } }));
-            expect(res.body.error.code).toBe('TURNSTILE_FAILED');
+            expect(res.body?.error.code).toBe('TURNSTILE_FAILED');
         }
         mocks.verifyTurnstile.mockResolvedValue({ success: true });
         const res = await invoke('/admin/login', request({ ip: '192.0.2.77', body: { email: 'admin@example.invalid', password: PASSWORD } }));
@@ -299,7 +332,7 @@ describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
         mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 102 });
         const replay = await invoke('/admin/login/totp', totpRequest(token, '654321'));
         expect(replay.statusCode).toBe(401);
-        expect(replay.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(replay.body?.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
         expect(mocks.createAdminSession).toHaveBeenCalledTimes(1);
     });
 
@@ -318,12 +351,12 @@ describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
         mocks.verifyTotp.mockReturnValue({ valid: false });
         for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE; attempt += 1) {
             const res = await invoke('/admin/login/totp', totpRequest(token));
-            expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+            expect(res.body?.error.code).toBe('ADMIN_TOTP_INVALID');
         }
         mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 101 });
         const res = await invoke('/admin/login/totp', totpRequest(token));
         expect(res.statusCode).toBe(401);
-        expect(res.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(res.body?.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
         expect(mocks.createAdminSession).not.toHaveBeenCalled();
     });
 
@@ -332,13 +365,13 @@ describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
         for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
             const token = issueAdminMfaChallenge(totpAdmin);
             const res = await invoke('/admin/login/totp', totpRequest(token, '123456', `198.51.100.${attempt}`));
-            expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+            expect(res.body?.error.code).toBe('ADMIN_TOTP_INVALID');
         }
         mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 101 });
         const totp = await invoke('/admin/login/totp', totpRequest(issueAdminMfaChallenge(totpAdmin), '123456', '192.0.2.77'));
         expect(totp.statusCode).toBe(429);
-        expect(totp.body.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
-        expect(totp.body.retryAfterMs).toBeGreaterThan(0);
+        expect(totp.body?.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
+        expect(totp.body?.retryAfterMs).toBeGreaterThan(0);
 
         const recovery = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(issueAdminMfaChallenge(totpAdmin)));
         expect(recovery.statusCode).toBe(429);
@@ -355,7 +388,7 @@ describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
         mocks.findRecoveryCode.mockResolvedValue({ id: 'recovery-2', codeHash: 'hash-2' });
         const second = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token, 'EEEE-FFFF-GGGG-HHHH'));
         expect(second.statusCode).toBe(401);
-        expect(second.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(second.body?.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
         expect(mocks.tx.adminRecoveryCode.updateMany).toHaveBeenCalledTimes(1);
     });
 
@@ -364,11 +397,11 @@ describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
         mocks.findRecoveryCode.mockResolvedValue(null);
         for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE; attempt += 1) {
             const res = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token));
-            expect(res.body.error.code).toBe('RECOVERY_CODE_INVALID');
+            expect(res.body?.error.code).toBe('RECOVERY_CODE_INVALID');
         }
         mocks.findRecoveryCode.mockResolvedValue({ id: 'recovery-1', codeHash: 'hash-1' });
         const res = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token));
-        expect(res.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(res.body?.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
         expect(mocks.createAdminSession).not.toHaveBeenCalled();
     });
 
@@ -380,7 +413,7 @@ describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
         );
         const res = await invoke('/admin/login/totp', totpRequest(legacy));
         expect(res.statusCode).toBe(401);
-        expect(res.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(res.body?.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
         expect(mocks.verifyTotp).not.toHaveBeenCalled();
     });
 });
@@ -395,12 +428,12 @@ describe('passkey login MFA accounting', () => {
         mocks.verifyAuthentication.mockRejectedValue(new AdminPasskeyAuthenticationError('ADMIN_WEBAUTHN_VERIFICATION_FAILED', 'admin-1'));
         for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
             const res = await invoke('/admin/login/passkey/verify', passkeyRequest());
-            expect(res.body.error.code).toBe('ADMIN_WEBAUTHN_FAILED');
+            expect(res.body?.error.code).toBe('ADMIN_WEBAUTHN_FAILED');
         }
         mocks.verifyAuthentication.mockResolvedValue({ adminUserId: 'admin-1', credentialId: 'credential-row', newCounter: 2 });
         const res = await invoke('/admin/login/passkey/verify', passkeyRequest());
         expect(res.statusCode).toBe(429);
-        expect(res.body.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
+        expect(res.body?.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
         expect(mocks.createAdminSession).not.toHaveBeenCalled();
     });
 

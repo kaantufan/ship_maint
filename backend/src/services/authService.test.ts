@@ -1079,7 +1079,8 @@ describe('AuthService', () => {
 
         /** Emulates the bounded, newest-first, 24h-window query. */
         function seed(rows: Array<{ ipAddress: string; createdAt: Date }>) {
-            mockPrisma.loginAttempt.findMany.mockImplementation(async (args: any) => (
+            type FailureWindowQuery = { where: { createdAt: { gte: Date } }; take: number };
+            mockPrisma.loginAttempt.findMany.mockImplementation(async (args: FailureWindowQuery) => (
                 rows
                     .filter((row) => row.createdAt >= args.where.createdAt.gte)
                     .slice(0, args.take)
@@ -1251,7 +1252,7 @@ describe('AuthService', () => {
         });
 
         it.each([undefined, null, '', '  ', 'unknown'])('returns null for %j', (input) => {
-            expect(loginSourceNetworkKey(input as any)).toBeNull();
+            expect(loginSourceNetworkKey(input)).toBeNull();
         });
     });
 

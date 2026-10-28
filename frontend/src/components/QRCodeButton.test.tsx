@@ -18,7 +18,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('framer-motion', () => ({
     AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
     motion: new Proxy({}, {
-        get: (_target, property: string) => ({ children, ...props }: any) => {
+        get: (_target, property: string) => ({ children, ...props }: { children?: React.ReactNode; [prop: string]: unknown }) => {
             const { initial, animate, exit, transition, ...domProps } = props;
             void initial; void animate; void exit; void transition;
             return React.createElement(property, domProps, children);

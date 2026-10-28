@@ -681,9 +681,12 @@ describe('Branding Routes', () => {
                 supportUrl: 'https://support.acme.com',
                 updatedAt: new Date('2026-08-12T10:00:00.000Z')});
 
-            const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
-            (req as any).tenantId = 'tenant-acme';
-            (req as any).tenantSubdomain = 'acme';
+            const req = createMockReq({
+                params: {},
+                query: { subdomain: 'acme' },
+                tenantId: 'tenant-acme',
+                tenantSubdomain: 'acme',
+            });
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
@@ -705,7 +708,7 @@ describe('Branding Routes', () => {
 
             const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
             const res = createMockRes();
-            (res as any).set = vi.fn().mockReturnValue(res);
+            Object.assign(res, { set: vi.fn().mockReturnValue(res) });
 
             await handler(req, res);
 
@@ -717,11 +720,9 @@ describe('Branding Routes', () => {
         });
 
         it('returns default branding for an inactive or unknown host tenant', async () => {
-            const globalPrisma = prisma as any;
-            globalPrisma.company.findFirst.mockResolvedValue(null);
+            vi.mocked(prisma.company.findFirst).mockResolvedValue(null);
 
-            const req = createMockReq({ params: {}, query: {} });
-            (req as any).tenantId = 'tenant-gone';
+            const req = createMockReq({ params: {}, query: {}, tenantId: 'tenant-gone' });
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
@@ -735,8 +736,7 @@ describe('Branding Routes', () => {
             const globalPrisma = prisma as any;
             globalPrisma.company.findFirst.mockRejectedValue(new Error('DB error'));
 
-            const req = createMockReq({ params: {}, query: {} });
-            (req as any).tenantId = 'tenant-acme';
+            const req = createMockReq({ params: {}, query: {}, tenantId: 'tenant-acme' });
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
@@ -2456,7 +2456,8 @@ describe('Scan Routes', () => {
         ])('redirects %s scans to the SPA scan resolver', async (entityType, entityId) => {
             const req = createMockReq({ params: { entityType, entityId }, query: {} });
             const res = createMockRes();
-            (res as any).redirect = vi.fn();
+            const redirect = vi.fn();
+            Object.assign(res, { redirect });
 
             await handler(req, res);
 
@@ -2464,7 +2465,7 @@ describe('Scan Routes', () => {
                 302,
                 expect.stringMatching(new RegExp(`/scan/${entityType}/${entityId}$`))
             );
-            expect((res as any).redirect.mock.calls[0][1]).not.toContain('/facilities/');
+            expect(redirect.mock.calls[0][1]).not.toContain('/facilities/');
         });
 
         it('returns 400 for invalid entity type', async () => {
@@ -2472,14 +2473,15 @@ describe('Scan Routes', () => {
                 params: { entityType: 'invalid', entityId: 'abc' },
                 query: {}});
             const res = createMockRes();
-            (res as any).send = vi.fn().mockReturnValue(res);
+            const send = vi.fn().mockReturnValue(res);
+            Object.assign(res, { send });
             (res as any).redirect = vi.fn();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
             expect(res.body).toEqual({ success: false, error: { code: 'INVALID_QR_CODE', message: 'Invalid QR code' } });
-            expect((res as any).send).not.toHaveBeenCalled();
+            expect(send).not.toHaveBeenCalled();
         });
     });
 });

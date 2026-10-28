@@ -30,8 +30,12 @@ function getErrorMessage(error: any, fallback: string) {
 
 // The server spends an MFA challenge after too many failures or on completion;
 // retrying the same challenge can never succeed, so restart from the password step.
-function isSpentChallenge(error: any) {
-    return error?.response?.data?.error?.code === 'ADMIN_MFA_CHALLENGE_INVALID';
+function isSpentChallenge(error: unknown) {
+    if (!error || typeof error !== 'object') return false;
+    const payload = (error as { response?: { data?: { error?: unknown } } }).response?.data?.error;
+    return !!payload
+        && typeof payload === 'object'
+        && (payload as { code?: unknown }).code === 'ADMIN_MFA_CHALLENGE_INVALID';
 }
 
 export default function AdminLogin() {
