@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { redactEvidence } from './redact-evidence.mjs';
 import {
   boundedRun, readAutoFillState, verifyAutoFillIdentity, setupIosAutoFill,
-  validateAutoFillEvidence,
+  validateAutoFillEvidence, MAX_COMMAND_ATTEMPTS, SETUP_BUDGET_SECONDS, SPAWN_GRACE_SECONDS,
 } from './ios-autofill-setup.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -109,7 +109,7 @@ test('tablet ownership accepts only the exact profile, device type, name, runtim
   assert.throws(() => verifyAutoFillIdentity(runRoot, nonce, tabletIdentity, duplicate), /AUTOFILL/);
 });
 
-function fixture(t, initial = true, failure = '', processResult = null, processStage = 'flow-open', ownedIdentity = identity) {
+function fixture(t, initial = true, failure = '', processResult = null, processStage = 'flow-open', ownedIdentity = identity, now = undefined) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-autofill-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
@@ -170,11 +170,13 @@ function fixture(t, initial = true, failure = '', processResult = null, processS
   const execute = () => setupIosAutoFill(runRoot, nonce, { io,
     run: (command, args, options) => boundedRun(command, args, { ...options,
       spawn: () => {
-        if (processResult && options.stage === processStage) return processResult;
+        const injected = typeof processResult === 'function' ? processResult(options) : processResult;
+        if (injected && options.stage === processStage) return injected;
         return { status: 0, signal: null, stdout: run(command, args, options), stderr: Buffer.from('private stream sentinel') };
       },
     }),
     onCommandDiagnostic: (record) => published.push(record),
+    ...(now ? { now } : {}),
     environment: { PATH: '/usr/bin:/bin', JAVA_HOME: '/known/java17', HOME: '/preserved-user-home',
       MAESTRO_E2E_PASSWORD: 'must-not-pass' } });
   return { root, io, calls, execute, published };
@@ -245,11 +247,13 @@ test('CLI diagnostics preserve a version timeout with fixed metadata and no comm
   const value = fixture(t, true, '', { status: 124, signal: null,
     stdout: Buffer.from('private output'), stderr: Buffer.from('private error') }, 'maestro-version');
   assert.throws(value.execute, /IOS_AUTOFILL_SETUP_REJECTED:maestro-version/);
+  const records = value.published.filter((entry) => entry.stage === 'maestro-version');
+  assert.deepEqual(records.map((entry) => entry.attempt), [1, 2]);
   const record = value.published.at(-1);
   assert.equal(record.event, 'ios_setup_command');
   assert.equal(record.stage, 'maestro-version');
   assert.equal(record.status, 124);
-  assert.deepEqual(Object.keys(record).sort(), ['event', 'schemaVersion', 'stage', 'status', 'signal',
+  assert.deepEqual(Object.keys(record).sort(), ['event', 'schemaVersion', 'stage', 'attempt', 'status', 'signal',
     'errorCode', 'elapsedMilliseconds', 'metadataValid'].sort());
   assert.doesNotMatch(JSON.stringify(value.published), /private output|private error|must-not-pass|AAAA/);
 });
@@ -415,7 +419,7 @@ test('screenshot permission repair never follows symbolic or shared hard links',
   }
 });
 
-const diagnosticKeys = ['schemaVersion', 'stage', 'status', 'signal', 'errorCode', 'elapsedMilliseconds', 'metadataValid'];
+const diagnosticKeys = ['schemaVersion', 'stage', 'attempt', 'status', 'signal', 'errorCode', 'elapsedMilliseconds', 'metadataValid'];
 
 test('disable and reopen deadlines still reject setup before VERIFIED evidence', (t) => {
   for (const stage of ['flow-disable', 'flow-reopen']) {
@@ -440,7 +444,7 @@ test('successful commands retain only allowlisted metadata in exclusive private 
     const file = path.join(output, name); const raw = fs.readFileSync(file, 'utf8');
     const diagnostic = JSON.parse(raw);
     assert.deepEqual(Object.keys(diagnostic), diagnosticKeys);
-    assert.equal(diagnostic.schemaVersion, 1);
+    assert.equal(diagnostic.schemaVersion, 1); assert.equal(diagnostic.attempt, 1);
     assert.equal(diagnostic.status, 0); assert.equal(diagnostic.signal, null);
     assert.equal(diagnostic.errorCode, null); assert.equal(diagnostic.metadataValid, true);
     assert.ok(Number.isSafeInteger(diagnostic.elapsedMilliseconds) && diagnostic.elapsedMilliseconds >= 0);
@@ -548,6 +552,8 @@ test('bounded runner measures elapsed time and preserves the existing deadline a
       assert.equal(args[2], 'maestro'); assert.equal(args[3], 'private-arg');
       assert.equal(options.maxBuffer, 1024 * 1024);
       assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+      assert.equal(options.timeout, (180 + SPAWN_GRACE_SECONDS) * 1000);
+      assert.equal(options.killSignal, 'SIGKILL');
       return { status: 0, signal: null, stdout: Buffer.from('output remains available to caller'), stderr: Buffer.from('private-stderr') };
     },
   });
@@ -555,4 +561,102 @@ test('bounded runner measures elapsed time and preserves the existing deadline a
   assert.equal(diagnostic.metadataValid, true);
   assert.equal(output.toString(), 'output remains available to caller');
   assert.doesNotMatch(JSON.stringify(diagnostic), /private|output remains/);
+});
+
+test('a failed Settings open is retried once with a reinstalled driver and keeps per-attempt evidence', (t) => {
+  let failures = 1;
+  const value = fixture(t, true, '', (options) => (options.stage === 'flow-open' && failures-- > 0
+    ? { status: 1, signal: null } : null));
+  const result = value.execute();
+  assert.equal(result.status, 'VERIFIED');
+  const opens = value.calls.filter((call) => call.args.some((arg) => arg.endsWith('/open.yaml')));
+  // The failed first attempt is injected below the recording fake, so only the retry is recorded.
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0].args.includes('--no-reinstall-driver'), false);
+  assert.ok(opens[0].args.some((arg) => arg.endsWith('/open-attempt-2')));
+  const output = path.join(value.root, 'native/autofill-setup');
+  const first = JSON.parse(fs.readFileSync(path.join(output, 'command-flow-open.json'), 'utf8'));
+  const second = JSON.parse(fs.readFileSync(path.join(output, 'command-flow-open-attempt-2.json'), 'utf8'));
+  assert.deepEqual([first.attempt, first.status, second.attempt, second.status], [1, 1, 2, 0]);
+  assert.ok(fs.statSync(path.join(output, 'open')).isDirectory());
+  assert.deepEqual(value.published.filter((entry) => entry.stage === 'flow-open').map((entry) => entry.attempt), [1, 2]);
+});
+
+test('persistent command failures stop after the bounded attempt count', (t) => {
+  for (const stage of ['flow-open', 'hierarchy-before', 'flow-reopen', 'hierarchy-after-reopen']) {
+    const value = fixture(t, true, '', { status: 124, signal: null }, stage);
+    assert.throws(value.execute, new RegExp(`^Error: IOS_AUTOFILL_SETUP_REJECTED:${stage}$`));
+    const attempts = value.published.filter((entry) => entry.stage === stage);
+    assert.equal(attempts.length, MAX_COMMAND_ATTEMPTS);
+    assert.ok(attempts.every((entry) => entry.status === 124));
+    assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/result.json')), false);
+  }
+});
+
+test('the disable flow and live ownership checks are never retried', (t) => {
+  for (const stage of ['flow-disable', 'device-inventory']) {
+    const value = fixture(t, true, '', { status: 1, signal: null }, stage);
+    assert.throws(value.execute, new RegExp(`^Error: IOS_AUTOFILL_SETUP_REJECTED:${stage}$`));
+    assert.equal(value.published.filter((entry) => entry.stage === stage).length, 1);
+    assert.equal(fs.existsSync(path.join(value.root, 'native/autofill-setup/after.json')), false);
+  }
+});
+
+test('readback validation and diagnostic contract failures are not retried', (t) => {
+  const ambiguous = fixture(t, true, 'ambiguous');
+  assert.throws(ambiguous.execute, /IOS_AUTOFILL_SETUP_REJECTED:hierarchy-before/);
+  assert.equal(ambiguous.calls.filter((call) => call.args.includes('hierarchy')).length, 1);
+  const invalid = fixture(t, true, '', { status: 0, signal: 'private signal' });
+  assert.throws(invalid.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:flow-open$/);
+  assert.equal(invalid.published.filter((entry) => entry.stage === 'flow-open').length, 1);
+});
+
+test('attempt deadlines are capped by the setup budget and an exhausted budget rejects without a retry', (t) => {
+  // Each recorded command advances the fake clock; the first open consumes most of the budget.
+  let clock = 0;
+  const deadlines = [];
+  const value = fixture(t, true, '', (options) => {
+    if (options.stage !== 'flow-open') return null;
+    deadlines.push(options.timeoutSeconds);
+    clock += (SETUP_BUDGET_SECONDS - 40) * 1000;
+    return { status: 124, signal: null };
+  }, 'flow-open', identity, () => clock);
+  assert.throws(value.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:flow-open$/);
+  // 40 seconds remained for the retry, so its deadline is capped below 180.
+  assert.deepEqual(deadlines, [180, 40]);
+  assert.equal(value.published.filter((entry) => entry.stage === 'flow-open').length, 2);
+  const starved = [];
+  let starvedClock = 0;
+  const noRetry = fixture(t, true, '', (options) => {
+    if (options.stage !== 'flow-open') return null;
+    starved.push(options.timeoutSeconds);
+    starvedClock += (SETUP_BUDGET_SECONDS - 10) * 1000;
+    return { status: 124, signal: null };
+  }, 'flow-open', identity, () => starvedClock);
+  assert.throws(noRetry.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:flow-open$/);
+  // Fewer than 30 seconds remained, so no retry was started.
+  assert.deepEqual(starved, [180]);
+  // The first clock read starts the budget; later reads leave 100 seconds.
+  const late = (remaining) => { let reads = 0; return () => (reads++ === 0 ? 0 : (SETUP_BUDGET_SECONDS - remaining) * 1000); };
+  const capped = fixture(t, true, '', null, 'flow-open', identity, late(100));
+  capped.execute();
+  const flows = capped.calls.filter((call) => call.args.includes('test'));
+  assert.ok(flows.every((call) => call.options.timeoutSeconds === 100));
+  const exhausted = fixture(t, true, '', null, 'flow-open', identity, late(5));
+  assert.throws(exhausted.execute, /^Error: IOS_AUTOFILL_SETUP_REJECTED:device-inventory$/);
+  assert.equal(exhausted.calls.length, 0);
+});
+
+test('a detached descendant holding the output pipe cannot hold a command past its hard bound', () => {
+  let diagnostic;
+  const started = Date.now();
+  // The command exits immediately but leaves a background process that keeps
+  // the inherited stdout open, as a detached simulator driver helper can.
+  assert.throws(() => boundedRun('/bin/bash', ['-c', 'sleep 8 & exit 0'], {
+    stage: 'flow-open', env: { PATH: '/usr/bin:/bin' }, timeoutSeconds: 1, graceSeconds: 1,
+    onDiagnostic: (entry) => { diagnostic = entry; },
+  }), /IOS_AUTOFILL_SETUP_REJECTED/);
+  assert.ok(Date.now() - started < 6000);
+  assert.equal(diagnostic.errorCode, 'ETIMEDOUT');
+  assert.equal(diagnostic.metadataValid, true);
 });

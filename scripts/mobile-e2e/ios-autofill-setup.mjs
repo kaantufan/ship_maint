@@ -118,15 +118,25 @@ const COMMAND_ERRORS = new Set(['E2BIG', 'EACCES', 'EAGAIN', 'EBADF', 'EFAULT', 
   'EMFILE', 'ENFILE', 'ENOENT', 'ENOEXEC', 'ENOMEM', 'ENOBUFS', 'ENOTDIR', 'EPERM', 'ETIMEDOUT',
   'ERR_CHILD_PROCESS_STDIO_MAXBUFFER']);
 
+// The bounded shell runner kills its own process tree at the deadline, but a
+// descendant that detached (for example an XCTest driver helper) can keep the
+// inherited stdio pipes open after the runner exits. spawnSync then waits for
+// EOF indefinitely. Node's own timeout closes our pipe ends even when the
+// direct child has already exited, so it is the hard outer bound per command.
+export const SPAWN_GRACE_SECONDS = 15;
+
 export function boundedRun(command, args, { env, timeoutSeconds, stage, onDiagnostic,
-  spawn = spawnSync, now = () => performance.now() }) {
-  if (!COMMAND_STAGES.has(stage) || typeof onDiagnostic !== 'function') fail();
+  spawn = spawnSync, now = () => performance.now(), graceSeconds = SPAWN_GRACE_SECONDS }) {
+  if (!COMMAND_STAGES.has(stage) || typeof onDiagnostic !== 'function'
+      || !Number.isSafeInteger(timeoutSeconds) || timeoutSeconds < 1
+      || !Number.isSafeInteger(graceSeconds) || graceSeconds < 1) fail();
   const started = now();
   let result;
   try {
     result = spawn('/bin/bash', [path.resolve(directory, '../lib/run-bounded-command.sh'),
       String(timeoutSeconds), command, ...args], {
       env, encoding: null, maxBuffer: MAX_JSON, stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: (timeoutSeconds + graceSeconds) * 1000, killSignal: 'SIGKILL',
     });
   } catch (error) {
     result = { status: null, signal: null, error };
@@ -151,9 +161,23 @@ export function boundedRun(command, args, { env, timeoutSeconds, stage, onDiagno
   return result.stdout;
 }
 
+// Read-only probes and idempotent Settings navigation may be retried once after
+// a command failure (exit, deadline, signal). The disable flow is never
+// retried: its outcome is re-observed through the hierarchy readback instead.
+// Readback validation failures are never retried either.
+export const MAX_COMMAND_ATTEMPTS = 2;
+// The runner bounds the whole setup at 720 seconds. Keep every attempt inside a
+// smaller budget so a failure is reported by this script, not by an outer kill.
+export const SETUP_BUDGET_SECONDS = 660;
+const MIN_ATTEMPT_SECONDS = 30;
+const RETRIABLE_STAGES = new Set(['maestro-version', 'flow-open', 'hierarchy-before',
+  'hierarchy-after', 'flow-reopen', 'hierarchy-after-reopen']);
+
 export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, environment = process.env,
-  onCommandDiagnostic = () => {} } = {}) {
+  onCommandDiagnostic = () => {}, now = () => performance.now() } = {}) {
   let stage = 'ownership';
+  const setupStarted = now();
+  if (!Number.isFinite(setupStarted)) throw new Error(`IOS_AUTOFILL_SETUP_REJECTED:${stage}`);
   try {
     if (!/^[0-9a-f]{32,64}$/.test(nonce ?? '') || runRoot !== `/private/tmp/neryth-mobile-e2e.${nonce}`) fail();
     const native = path.join(runRoot, 'native');
@@ -167,10 +191,19 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     const env = { PATH: environment.PATH, JAVA_HOME: environment.JAVA_HOME,
       HOME: environment.HOME, TMPDIR: `${output}/`, LANG: 'tr_TR.UTF-8', LC_ALL: 'tr_TR.UTF-8',
       MAESTRO_CLI_NO_ANALYTICS: '1' };
-    const execute = (command, args, timeoutSeconds = 90) => {
+    const attemptTimeout = (timeoutSeconds) => {
+      const elapsed = now() - setupStarted;
+      if (!Number.isFinite(elapsed) || elapsed < 0) fail();
+      const remaining = Math.floor(SETUP_BUDGET_SECONDS - (elapsed / 1000));
+      if (remaining < Math.min(timeoutSeconds, MIN_ATTEMPT_SECONDS)) fail();
+      return Math.min(timeoutSeconds, remaining);
+    };
+    let commandFailed = false;
+    const executeAttempt = (command, args, timeoutSeconds, attempt) => {
       let recorded = false;
+      commandFailed = false;
       const bytes = run(command, args, {
-        env, timeoutSeconds, stage,
+        env, timeoutSeconds: attemptTimeout(timeoutSeconds), stage,
         onDiagnostic: (diagnostic) => {
           if (recorded || !COMMAND_STAGES.has(stage)
               || !exact(diagnostic, ['schemaVersion', 'stage', 'status', 'signal', 'errorCode', 'elapsedMilliseconds', 'metadataValid'])
@@ -180,18 +213,34 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
               || !(diagnostic.errorCode === null || diagnostic.errorCode === 'UNKNOWN' || COMMAND_ERRORS.has(diagnostic.errorCode))
               || !(diagnostic.elapsedMilliseconds === null || (Number.isSafeInteger(diagnostic.elapsedMilliseconds) && diagnostic.elapsedMilliseconds >= 0))
               || typeof diagnostic.metadataValid !== 'boolean') fail();
-          const file = path.join(output, `command-${stage}.json`);
-          const record = { schemaVersion: 1, stage, status: diagnostic.status, signal: diagnostic.signal,
+          const file = path.join(output, attempt === 1 ? `command-${stage}.json` : `command-${stage}-attempt-${attempt}.json`);
+          const record = { schemaVersion: 1, stage, attempt, status: diagnostic.status, signal: diagnostic.signal,
             errorCode: diagnostic.errorCode, elapsedMilliseconds: diagnostic.elapsedMilliseconds, metadataValid: diagnostic.metadataValid };
           io.writeFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' });
           privatePath(io, file, false);
           onCommandDiagnostic({ event: 'ios_setup_command', ...record });
           recorded = true;
-          if (!diagnostic.metadataValid || diagnostic.elapsedMilliseconds === null || diagnostic.status !== 0 || diagnostic.signal !== null || diagnostic.errorCode !== null) fail();
+          if (!diagnostic.metadataValid || diagnostic.elapsedMilliseconds === null) fail();
+          if (diagnostic.status !== 0 || diagnostic.signal !== null || diagnostic.errorCode !== null) {
+            // Only a well-formed, recorded command failure is eligible for retry.
+            commandFailed = true;
+            fail();
+          }
         },
       });
       if (!recorded) fail();
       return bytes;
+    };
+    // `args` may depend on the attempt number (driver reinstall on retry).
+    const execute = (command, args, timeoutSeconds = 90) => {
+      const attempts = RETRIABLE_STAGES.has(stage) ? MAX_COMMAND_ATTEMPTS : 1;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return executeAttempt(command, typeof args === 'function' ? args(attempt) : args, timeoutSeconds, attempt);
+        } catch (error) {
+          if (!commandFailed || attempt >= attempts) throw error;
+        }
+      }
     };
     stage = 'device-inventory';
     verifyAutoFillIdentity(runRoot, nonce, identity,
@@ -200,13 +249,16 @@ export function setupIosAutoFill(runRoot, nonce, { io = fs, run = boundedRun, en
     if (execute('maestro', ['--version'], 60).toString('utf8').trim() !== '2.8.0') fail();
     const flow = (name) => {
       stage = `flow-${name}`;
-      const stageOutput = path.join(output, name); io.mkdirSync(stageOutput, { mode: 0o700 });
       // Each CLI invocation starts XCTest even when driver reinstall is skipped.
-      // Keep its startup allowance consistent within the outer 720-second bound.
-      execute('maestro', ['--device', identity.udid, 'test',
-        ...(name === 'open' ? [] : ['--no-reinstall-driver']),
-        '--test-output-dir', stageOutput, path.join(directory, 'ios-autofill', `${name}.yaml`)],
-      180);
+      // Keep its startup allowance consistent within the setup budget. A retry
+      // reinstalls the driver, since a wedged driver is the usual failure.
+      execute('maestro', (attempt) => {
+        const stageOutput = path.join(output, attempt === 1 ? name : `${name}-attempt-${attempt}`);
+        io.mkdirSync(stageOutput, { mode: 0o700 });
+        return ['--device', identity.udid, 'test',
+          ...(name === 'open' || attempt > 1 ? [] : ['--no-reinstall-driver']),
+          '--test-output-dir', stageOutput, path.join(directory, 'ios-autofill', `${name}.yaml`)];
+      }, 180);
     };
     const snapshot = (name) => {
       stage = `hierarchy-${name}`;
