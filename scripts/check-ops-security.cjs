@@ -219,6 +219,20 @@ for (const [scope, startMarker, endMarker] of [
     `The ${scope} scope must import the SPA static-asset contract once, ahead of its index.html fallback`,
   );
 }
+{
+  const landing = landingBlockForAssets();
+  const landingMatcher = (name) => {
+    const match = landing.match(new RegExp(`@${name} \\{([^}]*)\\}`));
+    return match ? match[1].split('\n').map((line) => line.trim()).filter(Boolean).sort() : [];
+  };
+  const landingMissing = landing.match(/handle @landing_assets_missing \{([^}]*)\}/)?.[1] || '';
+  requireMatch(
+    sameLines(landingMatcher('landing_assets'), ['path /assets/*', 'file']) &&
+      sameLines(landingMatcher('landing_assets_missing'), ['path /assets/*', 'not file']) &&
+      uncacheable404(landingMissing),
+    'Missing landing /assets/* files must return an uncacheable 404, never the immutable asset header',
+  );
+}
 function landingBlockForAssets() {
   const start = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
   const end = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', start);

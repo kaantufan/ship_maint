@@ -190,12 +190,25 @@
 
     # Hashed landing assets are immutable. They are regenerated with a new
     # filename whenever their bytes change, so Cloudflare can safely retain
-    # them for a year.
-    @landing_assets path /assets/*
+    # them for a year. A missing asset must not inherit that header, or the
+    # edge would retain the 404 for a year after the file is published.
+    @landing_assets {
+        path /assets/*
+        file
+    }
     handle @landing_assets {
         header Cache-Control "public, max-age=31536000, immutable"
         header CDN-Cache-Control "public, max-age=31536000, immutable"
         file_server
+    }
+    @landing_assets_missing {
+        path /assets/*
+        not file
+    }
+    handle @landing_assets_missing {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
     }
 
     # HTML, gateways and compatibility pages must not remain stale at the

@@ -119,6 +119,15 @@ for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
   });
 }
 
+test('landing asset contract rejects an immutable header on missing landing assets', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/(@landing_assets \{\s*path \/assets\/\*)\s*file\s*\}/, '$1\n    }');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Missing landing \/assets\/\* files must return an uncacheable 404/);
+});
+
 test('SPA static-asset contract rejects an SPA index.html fallback for missing assets', () => {
   const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
   const changed = source.replace(
