@@ -13,6 +13,7 @@ import {
 import { drainStorageDeletionOutbox } from './storageDeletionOutboxService';
 import { runSubscriptionLifecycleReconciliation } from '../workers/subscriptionLifecycleWorker';
 import { drainSelfServiceVerificationCommands } from './selfServiceVerificationCommandService';
+import { purgeExpiredErrorTrackingLogs } from './errorTrackingRetentionService';
 
 let boss: PgBoss | null = null;
 
@@ -26,6 +27,7 @@ const JOBS = {
     STORAGE_DELETION_RECONCILE: 'storage-deletion-reconcile',
     SUBSCRIPTION_LIFECYCLE_RECONCILE: 'subscription-lifecycle-reconcile',
     SELF_SERVICE_VERIFICATION_COMMANDS: 'self-service-verification-commands',
+    ERROR_TRACKING_RETENTION: 'error-tracking-retention',
 } as const;
 
 /**
@@ -197,6 +199,16 @@ async function registerJobHandlers(): Promise<void> {
         logger.info('Job completed: self-service verification commands', { result });
     });
 
+    await boss.work(JOBS.ERROR_TRACKING_RETENTION, { localConcurrency: 1 }, async () => {
+        try {
+            const result = await purgeExpiredErrorTrackingLogs();
+            logger.info('Job completed: error tracking retention', { result });
+        } catch (error) {
+            logger.error('Job failed: error tracking retention', { error });
+            throw error;
+        }
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -238,6 +250,11 @@ async function scheduleRecurringJobs(): Promise<void> {
     });
 
     await boss.schedule(JOBS.SELF_SERVICE_VERIFICATION_COMMANDS, '* * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    // Expire ErrorTrackingLog rows older than the retention window daily.
+    await boss.schedule(JOBS.ERROR_TRACKING_RETENTION, '30 3 * * *', {}, {
         tz: 'UTC',
     });
 
