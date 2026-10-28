@@ -7,7 +7,7 @@
  * Includes progress tracking for large document processing.
  */
 
-import { RecursiveCharacterTextSplitter } from 'langchain/text_splitter';
+import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 import type { Embeddings } from '@langchain/core/embeddings';
 import type { Document as DocumentInterface } from '@langchain/core/documents';
 import { createEmbeddingModel, withRateLimit, AIProviderError } from './aiProviderService';
