@@ -1,7 +1,7 @@
 {
     "name": "@neryth/backend",
     "version": "1.0.0-v7.2",
-    "description": "Neryth \u2014 Backend API",
+    "description": "Neryth — Backend API",
     "main": "dist/index.js",
     "scripts": {
         "prepare:shared": "tsc -p ../shared/tsconfig.json",
@@ -86,7 +86,7 @@
         "mammoth": "^1.9.0",
         "mathjs": "^12.0.0",
         "multer": "^2.5.0",
-        "nodemailer": "^10.0.12",
+        "nodemailer": "^10.1.7",
         "otplib": "^13.3.0",
         "pdf-parse": "^1.1.1",
         "pg-boss": "12.11.2",

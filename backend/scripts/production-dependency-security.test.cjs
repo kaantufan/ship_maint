@@ -13,7 +13,7 @@ const reviewedVersions = Object.freeze({
   'body-parser': '1.20.9',
   qs: '6.16.1',
   multer: '2.5.0',
-  nodemailer: '10.0.12',
+  nodemailer: '10.1.7',
   'ip-address': '10.7.4',
   undici: '7.30.1',
   sharp: '0.35.5',
@@ -64,7 +64,7 @@ test('direct dependency ranges retain the reviewed security minimum and Node flo
 test('security contract rejects each superseded version, including nested copies', () => {
   for (const [name, versions] of Object.entries({
     express: ['4.22.2'], 'body-parser': ['1.20.6', '1.20.8'], qs: ['6.15.2', '6.16.0'], multer: ['2.3.0', '2.4.0'],
-    nodemailer: ['9.1.1'], 'ip-address': ['10.4.0', '10.5.1', '10.7.0', '10.7.2', '10.7.3'], undici: ['7.29.0', '7.29.1'],
+    nodemailer: ['9.1.1', '10.0.12'], 'ip-address': ['10.4.0', '10.5.1', '10.7.0', '10.7.2', '10.7.3'], undici: ['7.29.0', '7.29.1'],
     sharp: ['0.35.4'], 'proxy-addr': ['2.0.7'], dompurify: ['3.4.13', '3.4.16'],
     'follow-redirects': ['1.16.0'], 'source-map-js': ['1.2.1'],
   })) {
