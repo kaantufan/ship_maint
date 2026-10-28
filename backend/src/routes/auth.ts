@@ -1389,20 +1389,28 @@ router.get('/verify-email', (req: Request, res: Response) => {
     }
 });
 
+function sendInvalidVerificationToken(res: Response): void {
+    res.status(400).json(buildErrorResponse(
+        'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+        'Invalid or expired verification token',
+    ));
+}
+
 // ============================================
 // VERIFY EMAIL — atomically consumes the email token and issues a bound setup challenge
 // ============================================
 router.post('/verify-email',
-    body('token').isLength({ min: 10 }),
+    body('token').isString().isLength({ min: 10 }),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json(buildErrorResponse('INVALID_TOKEN', 'Invalid token'));
+            const token: unknown = req.body?.token;
+            // Malformed, unknown, consumed and expired tokens share one
+            // response so the endpoint cannot be used to probe token state.
+            if (!errors.isEmpty() || typeof token !== 'string') {
+                sendInvalidVerificationToken(res);
                 return;
             }
-
-            const { token } = req.body;
 
             const now = new Date();
             const signedRouting = verifyInvitationRoutingToken(token, now);
@@ -1423,10 +1431,7 @@ router.post('/verify-email',
                     });
 
             if (!user) {
-                res.status(400).json(buildErrorResponse(
-                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
-                    'Invalid or expired verification token',
-                ));
+                sendInvalidVerificationToken(res);
                 return;
             }
 
@@ -1484,10 +1489,7 @@ router.post('/verify-email',
                 });
             });
             if (!verifiedState) {
-                res.status(400).json(buildErrorResponse(
-                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
-                    'Invalid or expired verification token',
-                ));
+                sendInvalidVerificationToken(res);
                 return;
             }
             invalidateUserCache(verifiedState.id);
@@ -1549,16 +1551,20 @@ router.post('/verify-email',
 // SET PASSWORD — completes registration after /verify-email (P0-3)
 // ============================================
 router.post('/set-password',
-    body('setupToken').isLength({ min: 20 }),
-    body('password').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
+    body('setupToken').isString().isLength({ min: 20 }),
+    body('password').isString().notEmpty(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
+            const setupToken: unknown = req.body?.setupToken;
+            const password: unknown = req.body?.password;
+            // A malformed request (missing/non-string fields, truncated setup
+            // token) gets a generic message; the password policy is only
+            // described once a well-formed request carries a weak password.
+            if (!errors.isEmpty() || typeof setupToken !== 'string' || typeof password !== 'string') {
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Invalid request' } });
                 return;
             }
-            const { setupToken, password } = req.body;
             if (!satisfiesPasswordPolicy(password)) {
                 res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
                 return;
