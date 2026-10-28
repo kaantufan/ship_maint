@@ -43,6 +43,15 @@ test('normalized backend proxy contract accepts all twelve proxies including the
   assert.equal(result.status, 0, result.messages);
 });
 
+test('normalized backend proxy contract rejects a retained client X-Forwarded-Host', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^[ \t]*header_up X-Forwarded-Host \{host\}\n/m, '');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /X-Forwarded-Host/);
+});
+
 test('normalized backend proxy contract rejects a missing import hidden by a decoy comment', () => {
   const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
   const changed = source.replace('            import backend_proxy_headers', '            # missing normalized contract')

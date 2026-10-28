@@ -165,6 +165,10 @@ for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
   );
 }
 requireMatch(
+  landingCaddy.includes('header_up X-Forwarded-Host {host}'),
+  'Backend proxy contract must overwrite X-Forwarded-Host with the routed Host',
+);
+requireMatch(
   !landingCaddy.includes('{http.request.header.CF-Connecting-IP}'),
   'Raw client-supplied CF-Connecting-IP must never reach a backend proxy',
 );

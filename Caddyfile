@@ -92,10 +92,14 @@
 # Every backend route receives one normalized client identity. This includes
 # uploads and sockets: Express middleware runs before route dispatch, so
 # leaving the original CF-Connecting-IP on either path would reopen spoofing.
+# Caddy keeps an incoming X-Forwarded-Host from trusted Cloudflare peers, and
+# Express (trust proxy) resolves req.hostname from it, so pin it to the routed
+# Host to keep tenant and admin-domain resolution bound to the real host.
 (backend_proxy_headers) {
     header_up CF-Connecting-IP {client_ip}
     header_up X-Real-IP {client_ip}
     header_up X-Forwarded-For {client_ip}
+    header_up X-Forwarded-Host {host}
 }
 
 # Fixed Neryth hosts are published through Cloudflare, so accepting a public
