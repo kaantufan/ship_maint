@@ -5,6 +5,7 @@ import { qrAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { Printer, QrCode, X, CheckSquare, Square, Buildings, Gear as Cog, Wrench } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
+import { buildQrSheetPrintDocument } from '../lib/qrPrintDocument';
 
 interface QRPrintSheetProps {
     facilityId?: string;
@@ -87,44 +88,14 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                 return;
             }
 
-            const labelsHtml = printLabels.map((label: any, i: number) => `
-                <div class="label">
-                    <img src="${dataUrls[i]}" width="80" height="80" alt="${(label.name || '').replace(/"/g, '&quot;')}" />
-                    <div class="label-name">${label.name}</div>
-                    <div class="label-subtitle">${label.subtitle || label.type.toUpperCase()}</div>
-                </div>
-            `).join('');
-
-            printWindow.document.write(`
-                <html>
-                <head>
-                    <title>QR Labels - ${labelsData?.facility?.name || ''}</title>
-                    <style>
-                        @page { margin: 10mm; size: A4; }
-                        body { font-family: Arial, sans-serif; margin: 0; padding: 0; }
-                        .header { text-align: center; margin-bottom: 16px; border-bottom: 1px solid #ddd; padding-bottom: 8px; }
-                        .header h1 { font-size: 16px; margin: 0; }
-                        .header p { font-size: 11px; color: #666; margin: 4px 0 0; }
-                        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-                        .label {
-                            border: 1px solid #ddd; border-radius: 4px; padding: 8px;
-                            text-align: center; page-break-inside: avoid;
-                        }
-                        .label img { width: 80px; height: 80px; }
-                        .label-name { font-size: 9px; font-weight: bold; margin-top: 4px; word-break: break-word; line-height: 1.2; }
-                        .label-subtitle { font-size: 8px; color: #888; margin-top: 2px; }
-                        @media print { .no-print { display: none; } }
-                    </style>
-                </head>
-                <body onload="window.print()">
-                    <div class="header">
-                        <h1>QR Labels — ${labelsData?.facility?.name || ''}</h1>
-                        <p>${printLabels.length} labels • ${new Date().toLocaleDateString('en-US')}</p>
-                    </div>
-                    <div class="grid" id="label-grid">${labelsHtml}</div>
-                </body>
-                </html>
-            `);
+            // Label and facility names are tenant-controlled — the builder
+            // escapes every interpolated value before document.write.
+            printWindow.document.write(buildQrSheetPrintDocument({
+                facilityName: labelsData?.facility?.name,
+                labels: printLabels,
+                dataUrls,
+                dateText: new Date().toLocaleDateString('en-US'),
+            }));
             printWindow.document.close();
         } catch {
             toast.error(i18t('qrPrint.popupBlocked'));
