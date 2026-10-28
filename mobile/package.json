@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "ensure:shared": "node -e \"const fs=require('node:fs');const file='../shared/node_modules/zod/package.json';const ready=fs.existsSync('../shared/node_modules/typescript/bin/tsc')&&fs.existsSync(file)&&JSON.parse(fs.readFileSync(file,'utf8')).version.startsWith('3.');process.exit(ready?0:1)\" || npm ci --prefix ../shared --ignore-scripts --no-audit --no-fund",
+    "ensure:shared": "node -e \"const fs=require('node:fs');const file='../shared/node_modules/zod/package.json';const ready=fs.existsSync('../shared/node_modules/typescript/bin/tsc')&&fs.existsSync(file)&&JSON.parse(fs.readFileSync(file,'utf8')).version.startsWith('4.');process.exit(ready?0:1)\" || npm ci --prefix ../shared --ignore-scripts --no-audit --no-fund",
     "build:shared": "npm run ensure:shared && npm --prefix ../shared run build",
     "verify:assets": "node scripts/verify-bundled-assets.cjs",
     "verify:e2e-release-boundary": "node scripts/verify-e2e-release-boundary.cjs",
