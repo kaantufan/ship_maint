@@ -150,3 +150,77 @@ describe('validatePayloadStructure middleware', () => {
         expect(res.statusCode).toBe(400);
     });
 });
+
+describe('mobile API exemption', () => {
+    function mobileReq(body: unknown, url = '/api/v1/mobile/sync/batches') {
+        const ctx = mockReqResNext({ body });
+        ctx.req.originalUrl = url;
+        ctx.req.path = url;
+        return ctx;
+    }
+
+    it('never rewrites signed mobile bodies or rejects field text that looks like SQL/XSS', () => {
+        const body = {
+            payload: {
+                comment: ' pressure > 5 bar ',
+                markup: '<b>x</b><script>alert(1)</script>',
+                hash: 'Pump #',
+                dashes: 'line --',
+                sqlish: "a' OR '1'='1",
+                handler: 'onload=x',
+                traversal: '../../x',
+                'key with spaces': 'kept',
+            },
+        };
+        const snapshot = JSON.stringify(body);
+        const { req, res, next, wasNextCalled } = mobileReq(body);
+        sanitizeInput(req, res, next);
+        expect(wasNextCalled()).toBe(true);
+        expect(req.body).toBe(body);
+        expect(JSON.stringify(req.body)).toBe(snapshot);
+    });
+
+    it('matches the mobile prefix case-insensitively, like Express routing', () => {
+        const body = { payload: { comment: 'a > b' } };
+        const { req, res, next } = mobileReq(body, '/API/V1/Mobile/sync/batches?x=1');
+        sanitizeInput(req, res, next);
+        expect(req.body.payload.comment).toBe('a > b');
+    });
+
+    it('keeps sanitizing non-mobile routes that merely share a prefix', () => {
+        const { req, res, next } = mobileReq({ name: 'a > b' }, '/api/v1/mobilefoo');
+        sanitizeInput(req, res, next);
+        expect(req.body.name).toBe('a &gt; b');
+    });
+
+    it('allows mobile bodies above the browser 500,000-character ceiling', () => {
+        const { req, res, next, wasNextCalled } = mobileReq({ payload: { note: 'x'.repeat(600_000) } });
+        validatePayloadStructure(req, res, next);
+        expect(wasNextCalled()).toBe(true);
+    });
+
+    it('allows contract-depth mobile payloads but rejects excessive depth with a mobile error', () => {
+        let allowed: any = 'leaf';
+        for (let i = 0; i < 20; i++) allowed = { nested: allowed };
+        const ok = mobileReq(allowed);
+        validatePayloadStructure(ok.req, ok.res, ok.next);
+        expect(ok.wasNextCalled()).toBe(true);
+
+        let tooDeep: any = 'leaf';
+        for (let i = 0; i < 40; i++) tooDeep = { nested: tooDeep };
+        const rejected = mobileReq(tooDeep);
+        validatePayloadStructure(rejected.req, rejected.res, rejected.next);
+        expect(rejected.wasNextCalled()).toBe(false);
+        expect(rejected.res.statusCode).toBe(400);
+        expect(rejected.res.body.error.code).toBe('MOBILE_PAYLOAD_TOO_DEEP');
+    });
+
+    it('rejects prototype-pollution keys in mobile bodies without mutating them', () => {
+        const body = JSON.parse('{"payload":{"nested":{"__proto__":{"polluted":true}}}}');
+        const { req, res, next, wasNextCalled } = mobileReq(body);
+        validatePayloadStructure(req, res, next);
+        expect(wasNextCalled()).toBe(false);
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({ error: { code: 'MOBILE_REQUEST_INVALID', message: 'Mobile request contains a forbidden key' } });
+    });
+});
