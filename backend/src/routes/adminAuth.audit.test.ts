@@ -29,6 +29,10 @@ const mocks = vi.hoisted(() => {
         checkLoginLimit: vi.fn(),
         recordLoginFailure: vi.fn(),
         clearLoginFailures: vi.fn(),
+        checkMfaAttempt: vi.fn(),
+        recordMfaFailure: vi.fn(),
+        consumeMfaChallenge: vi.fn(),
+        clearMfaFailures: vi.fn(),
         createRecoveryCodes: vi.fn(),
         createTotpEnrollment: vi.fn(),
         findRecoveryCode: vi.fn(),
@@ -57,19 +61,31 @@ vi.mock('../middleware/auth', () => ({
     authenticateAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
     requireAdminStepUp: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('../services/adminPasskeyService', () => ({
-    createAdminAuthenticationChallenge: vi.fn(),
-    createAdminPasskeyRegistrationOptions: vi.fn(),
-    verifyAdminAuthentication: mocks.verifyAuthentication,
-    verifyAdminPasskeyRegistration: mocks.verifyRegistration,
-}));
+vi.mock('../services/adminPasskeyService', async () => {
+    const actual = await vi.importActual<typeof import('../services/adminPasskeyService')>('../services/adminPasskeyService');
+    return {
+        AdminPasskeyAuthenticationError: actual.AdminPasskeyAuthenticationError,
+        createAdminAuthenticationChallenge: vi.fn(),
+        createAdminPasskeyRegistrationOptions: vi.fn(),
+        verifyAdminAuthentication: mocks.verifyAuthentication,
+        verifyAdminPasskeyRegistration: mocks.verifyRegistration,
+    };
+});
 vi.mock('../services/adminSessionService', () => ({
     createAdminSession: mocks.createAdminSession, rotateRefreshToken: mocks.rotateRefreshToken,
 }));
-vi.mock('../services/adminRateLimitService', () => ({
-    checkAdminLoginLimit: mocks.checkLoginLimit,
-    clearAdminLoginFailures: mocks.clearLoginFailures, recordAdminLoginFailure: mocks.recordLoginFailure,
-}));
+vi.mock('../services/adminRateLimitService', async () => {
+    const actual = await vi.importActual<typeof import('../services/adminRateLimitService')>('../services/adminRateLimitService');
+    return {
+        AdminAuthAttemptStoreUnavailableError: actual.AdminAuthAttemptStoreUnavailableError,
+        checkAdminLoginLimit: mocks.checkLoginLimit,
+        clearAdminLoginFailures: mocks.clearLoginFailures, recordAdminLoginFailure: mocks.recordLoginFailure,
+        checkAdminMfaAttempt: mocks.checkMfaAttempt,
+        recordAdminMfaFailure: mocks.recordMfaFailure,
+        consumeAdminMfaChallenge: mocks.consumeMfaChallenge,
+        clearAdminMfaFailures: mocks.clearMfaFailures,
+    };
+});
 vi.mock('../services/turnstileService', () => ({ verifyTurnstile: mocks.verifyTurnstile }));
 vi.mock('../services/adminTotpService', async () => {
     const actual = await vi.importActual<typeof import('../services/adminTotpService')>('../services/adminTotpService');
@@ -177,6 +193,12 @@ describe('admin auth security mutation audit', () => {
         mocks.rotateRefreshToken.mockReset();
         mocks.checkLoginLimit.mockReset();
         mocks.checkLoginLimit.mockReturnValue({ allowed: true });
+        mocks.recordLoginFailure.mockResolvedValue(undefined);
+        mocks.clearLoginFailures.mockResolvedValue(undefined);
+        mocks.checkMfaAttempt.mockResolvedValue({ allowed: true, retryAfterMs: 0 });
+        mocks.recordMfaFailure.mockResolvedValue(undefined);
+        mocks.consumeMfaChallenge.mockResolvedValue(true);
+        mocks.clearMfaFailures.mockResolvedValue(undefined);
     });
 
     it('completes platform admin login with email and password without a passkey challenge', async () => {
