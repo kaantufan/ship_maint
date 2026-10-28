@@ -21,6 +21,7 @@ import {
     verifyAdminPasskeyRegistration,
 } from '../services/adminPasskeyService';
 import {
+    AdminAuthAttemptStoreUnavailableError,
     checkAdminLoginLimit,
     clearAdminLoginFailures,
     recordAdminLoginFailure,
@@ -162,6 +163,22 @@ function requestUserAgent(req: Request): string | null {
     return typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 512) : null;
 }
 
+function respondAdminAuthUnavailable(res: Response): void {
+    res.status(503).json({ success: false, error: { code: 'ADMIN_AUTH_UNAVAILABLE', message: 'Administrator sign-in is temporarily unavailable.' } });
+}
+
+/** Post-success bookkeeping must never turn an issued session into an error. */
+async function bestEffort(work: Promise<void>, operation: string): Promise<void> {
+    try {
+        await work;
+    } catch (error) {
+        logger.warn('Admin auth attempt bookkeeping failed', {
+            operation,
+            reason: error instanceof Error ? error.name : 'unknown',
+        });
+    }
+}
+
 class AdminAuthMutationError extends Error {
     constructor(
         readonly statusCode: number,
@@ -204,7 +221,7 @@ router.post('/admin/login',
 
             const email = String(req.body.email).toLowerCase();
             const ipAddress = requestIp(req);
-            const limit = checkAdminLoginLimit(email, ipAddress);
+            const limit = await checkAdminLoginLimit(email, ipAddress);
             if (!limit.allowed) {
                 res.status(429).json({ success: false, error: { code: 'ADMIN_LOGIN_RATE_LIMITED', message: 'Too many login attempts.' }, retryAfterMs: limit.retryAfterMs });
                 return;
@@ -212,19 +229,19 @@ router.post('/admin/login',
 
             const turnstile = await verifyTurnstile(req.body.turnstileToken, ipAddress, 'admin-login');
             if (!turnstile.success) {
-                recordAdminLoginFailure(email, ipAddress);
+                await recordAdminLoginFailure(email, ipAddress, 'bot');
                 res.status(401).json({ success: false, error: { code: 'TURNSTILE_FAILED', message: 'Bot verification failed.' } });
                 return;
             }
 
             const admin = await prisma.adminUser.findUnique({ where: { email } });
             if (!admin || !admin.isActive || !(await bcrypt.compare(password, admin.passwordHash))) {
-                recordAdminLoginFailure(email, ipAddress);
+                await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
                 return;
             }
 
-            clearAdminLoginFailures(email, ipAddress);
+            await bestEffort(clearAdminLoginFailures(email, ipAddress), 'clear-login-failures');
 
             if (admin.totpEnabled) {
                 if (!admin.totpSecret) {
@@ -296,6 +313,11 @@ router.post('/admin/login',
                 },
             });
         } catch (error) {
+            if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+                logger.warn('Admin password step refused: attempt store unavailable', { requestId: req.requestId });
+                respondAdminAuthUnavailable(res);
+                return;
+            }
             logger.error('Admin password step failed', { error: error instanceof Error ? error.message : 'unknown' });
             res.status(500).json({ success: false, error: { code: 'ADMIN_LOGIN_FAILED', message: 'Admin login failed.' } });
         }
@@ -370,7 +392,7 @@ router.post('/admin/login/totp',
                 setTrustedDeviceCookie(res, result.trusted.token, result.trusted.device.expiresAt);
             }
             setSessionCookies(res, result.created.session.id, result.created.refreshToken);
-            clearAdminLoginFailures(result.admin.email, requestIp(req));
+            await bestEffort(clearAdminLoginFailures(result.admin.email, requestIp(req)), 'clear-login-failures');
             res.json({
                 success: true,
                 data: {
@@ -480,39 +502,44 @@ router.post('/admin/login/recovery',
             if (!errors.isEmpty() || !isBcryptCompatiblePassword(password)) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Recovery input is invalid.' } }); return; }
             const email = String(req.body.email).toLowerCase();
             const ipAddress = requestIp(req);
-            const limit = checkAdminLoginLimit(email, ipAddress);
+            const limit = await checkAdminLoginLimit(email, ipAddress);
             if (!limit.allowed) {
                 res.status(429).json({ success: false, error: { code: 'ADMIN_LOGIN_RATE_LIMITED', message: 'Too many login attempts.' }, retryAfterMs: limit.retryAfterMs });
                 return;
             }
             const turnstile = await verifyTurnstile(req.body.turnstileToken, ipAddress, 'admin-login');
             if (!turnstile.success) {
-                recordAdminLoginFailure(email, ipAddress);
+                await recordAdminLoginFailure(email, ipAddress, 'bot');
                 res.status(401).json({ success: false, error: { code: 'TURNSTILE_FAILED', message: 'Bot verification failed.' } });
                 return;
             }
             const admin = await prisma.adminUser.findUnique({ where: { email }, include: { recoveryCodes: { where: { usedAt: null } } } });
             if (!admin || !admin.isActive || !(await bcrypt.compare(password, admin.passwordHash))) {
-                recordAdminLoginFailure(email, ipAddress);
+                await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }
             const candidate = await findMatchingAdminRecoveryCode(admin.recoveryCodes, String(req.body.recoveryCode));
             if (!candidate) {
-                recordAdminLoginFailure(email, ipAddress);
+                await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_INVALID', message: 'Recovery code is invalid or already used.' } });
                 return;
             }
             const consumed = await prisma.adminRecoveryCode.updateMany({ where: { id: candidate.id, usedAt: null }, data: { usedAt: new Date() } });
             if (consumed.count !== 1) {
-                recordAdminLoginFailure(email, ipAddress);
+                await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_REUSED', message: 'Recovery code is invalid or already used.' } });
                 return;
             }
-            clearAdminLoginFailures(email, ipAddress);
+            await bestEffort(clearAdminLoginFailures(email, ipAddress), 'clear-login-failures');
             const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.RECOVERY, userAgent: requestUserAgent(req), ipAddress });
             setSessionCookies(res, created.session.id, created.refreshToken);
             res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, created.session), recoveryRestricted: true, user: publicAdmin(admin) } });
         } catch (error) {
+            if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+                logger.warn('Admin recovery login refused: attempt store unavailable', { requestId: req.requestId });
+                respondAdminAuthUnavailable(res);
+                return;
+            }
             logger.warn('Admin recovery login failed', { reason: error instanceof Error ? error.message : 'unknown' });
             res.status(401).json({ success: false, error: { code: 'RECOVERY_LOGIN_FAILED', message: 'Recovery login failed.' } });
         }
