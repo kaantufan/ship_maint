@@ -53,6 +53,21 @@ test('rejects stale policy-chain metadata and whitespace-only lock changes', asy
   await assert.rejects(() => validate({ lockRaw: Buffer.concat([lockRaw, Buffer.from('\n')]) }), /lock digest drifted/u);
 });
 
+test('rejects a reintroduced pre-11.1.1 uuid copy or a dropped uuid override', async () => {
+  for (const uuidPath of ['node_modules/uuid', 'node_modules/xcode/node_modules/uuid']) {
+    const alteredLock = structuredClone(lock);
+    alteredLock.packages[uuidPath] = { version: '7.0.3' };
+    const alteredRaw = Buffer.from(JSON.stringify(alteredLock));
+    const alteredPolicy = structuredClone(policy);
+    alteredPolicy.remediation.mobileLockSha256 = createHash('sha256').update(alteredRaw).digest('hex');
+    await assert.rejects(() => validate({ policy: alteredPolicy, lock: alteredLock, lockRaw: alteredRaw }),
+      /uuid override must resolve exactly 11\.1\.1/u);
+  }
+  const { uuid: _uuid, ...overrides } = packageManifest.overrides;
+  await assert.rejects(() => validate({ packageManifest: { ...packageManifest, overrides } }),
+    /uuid override must remain pinned to 11\.1\.1/u);
+});
+
 test('correct Expo provenance cannot accept a high finding or an audit exception', async () => {
   const highAudit = structuredClone(syntheticCleanAudit);
   highAudit.vulnerabilities['unreviewed-high'] = { name: 'unreviewed-high', severity: 'high', via: [] };

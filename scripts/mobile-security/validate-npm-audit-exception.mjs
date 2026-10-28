@@ -64,7 +64,12 @@ export function validateAuditRemediation({ policy, packageManifest, lockRaw, loc
   for (const [path, version] of chain) if (lock?.packages?.[path]?.version !== version) errors.push(`mobile lock resolved ${path} at ${lock?.packages?.[path]?.version ?? 'missing'}, expected ${version}`);
   if (lock?.packages?.['node_modules/expo']?.dependencies?.['@expo/metro'] !== '~56.0.2') errors.push('Expo to @expo/metro dependency edge drifted');
   if (lock?.packages?.['node_modules/@expo/metro']?.dependencies?.metro !== '0.84.5') errors.push('@expo/metro to Metro dependency edge drifted');
-  if (lock?.packages?.['node_modules/uuid']?.version !== '11.1.1') errors.push('mobile uuid override must resolve exactly 11.1.1');
+  // xcode 4 no longer depends on uuid, so the lock may hold no copy at all; the
+  // override stays as a guard and any locked copy must still be exactly 11.1.1.
+  if (packageManifest?.overrides?.uuid !== '11.1.1') errors.push('mobile uuid override must remain pinned to 11.1.1');
+  for (const [path, entry] of Object.entries(lock?.packages ?? {})) {
+    if ((path === 'node_modules/uuid' || path.endsWith('/node_modules/uuid')) && entry?.version !== '11.1.1') errors.push('mobile uuid override must resolve exactly 11.1.1');
+  }
   if (lock?.packages?.['node_modules/@expo/metro/node_modules/metro']?.dependencies?.['image-size'] !== undefined) errors.push('Expo Metro must not reintroduce the image-size parser');
   if (lock?.packages?.['node_modules/metro']?.dependencies?.['image-size'] !== '^1.0.2') errors.push('React Native Metro image-size compatibility edge drifted');
   const vulnerabilities = Object.entries(audit?.vulnerabilities ?? {});
