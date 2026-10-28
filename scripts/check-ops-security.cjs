@@ -158,6 +158,72 @@ for (const [scope, startMarker, endMarker] of [
     );
   }
 }
+const spaAssetSnippetStart = landingCaddy.indexOf('(spa_static_assets) {');
+const spaAssetSnippetEnd = spaAssetSnippetStart >= 0 ? landingCaddy.indexOf('\n}\n', spaAssetSnippetStart) : -1;
+const spaAssetSnippet = spaAssetSnippetStart >= 0 && spaAssetSnippetEnd > spaAssetSnippetStart
+  ? landingCaddy.slice(spaAssetSnippetStart, spaAssetSnippetEnd)
+  : '';
+const spaHandleBody = (matcher) => {
+  const match = spaAssetSnippet.match(new RegExp(`^([ \\t]*)handle @${matcher} \\{([\\s\\S]*?)^\\1\\}`, 'm'));
+  return match ? match[2] : null;
+};
+const spaMatcherLines = (matcher) => {
+  const match = spaAssetSnippet.match(new RegExp(`^[ \\t]*@${matcher} \\{([^}]*)\\}`, 'm'));
+  return match ? match[1].split('\n').map((line) => line.trim()).filter(Boolean).sort() : [];
+};
+const sameLines = (actual, expected) => JSON.stringify(actual) === JSON.stringify([...expected].sort());
+const spaAssetFile = spaHandleBody('spa_asset_file');
+const spaAssetMissing = spaHandleBody('spa_asset_missing');
+const spaSourceMaps = spaHandleBody('source_maps');
+const uncacheable404 = (body) => body !== null &&
+  body.includes('header Cache-Control "no-store"') &&
+  body.includes('header CDN-Cache-Control "no-store"') &&
+  /^[ \t]*respond 404[ \t]*$/m.test(body) &&
+  !/file_server|try_files|index\.html/.test(body);
+requireMatch(
+  /@source_maps path \*\.map\b/.test(spaAssetSnippet) && uncacheable404(spaSourceMaps),
+  'SPA source maps must always return an uncacheable 404, never the index.html fallback',
+);
+requireMatch(
+  sameLines(spaMatcherLines('spa_asset_file'), ['path /assets/*', 'not path *.map', 'file']) &&
+    spaAssetFile !== null &&
+    spaAssetFile.includes('header Cache-Control "public, max-age=31536000, immutable"') &&
+    spaAssetFile.includes('header CDN-Cache-Control "public, max-age=31536000, immutable"') &&
+    /^[ \t]*file_server[ \t]*$/m.test(spaAssetFile) &&
+    !/try_files|index\.html/.test(spaAssetFile),
+  'Existing SPA /assets/* files must be served directly with a one-year immutable cache',
+);
+requireMatch(
+  sameLines(spaMatcherLines('spa_asset_missing'), ['path /assets/*', 'not path *.map', 'not file']) &&
+    uncacheable404(spaAssetMissing),
+  'Missing SPA /assets/* files must return an uncacheable 404 instead of the SPA fallback',
+);
+const spaAssetImports = (source) => (source.match(/^[ \t]*import spa_static_assets[ \t]*$/gm) || []).length;
+requireMatch(
+  spaAssetImports(landingCaddy) === 3 && spaAssetImports(landingBlockForAssets()) === 0,
+  'Only the app, wildcard, and custom-domain SPA blocks may import the SPA static-asset contract',
+);
+for (const [scope, startMarker, endMarker] of [
+  ['app', 'app.{$APP_DOMAIN:localhost} {', '*.{$APP_DOMAIN:localhost} {'],
+  ['wildcard', '*.{$APP_DOMAIN:localhost} {', ':443 {'],
+  ['custom-domain', ':443 {', null],
+]) {
+  const start = landingCaddy.indexOf(startMarker);
+  const end = endMarker === null ? landingCaddy.length : landingCaddy.indexOf(endMarker, start + startMarker.length);
+  const block = start >= 0 && end > start ? landingCaddy.slice(start, end) : '';
+  const imports = block.match(/^[ \t]*import spa_static_assets[ \t]*$/gm) || [];
+  const importIndex = block.search(/^[ \t]*import spa_static_assets[ \t]*$/m);
+  const fallbackIndex = block.indexOf('try_files {path} /index.html');
+  requireMatch(
+    imports.length === 1 && importIndex >= 0 && fallbackIndex > importIndex,
+    `The ${scope} scope must import the SPA static-asset contract once, ahead of its index.html fallback`,
+  );
+}
+function landingBlockForAssets() {
+  const start = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
+  const end = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', start);
+  return start >= 0 && end > start ? landingCaddy.slice(start, end) : '';
+}
 for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
   requireMatch(
     landingCaddy.includes(`header_up ${header} {client_ip}`),

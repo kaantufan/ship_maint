@@ -70,6 +70,48 @@
     }
 }
 
+# ═══════════════════════════════════════════════════════════════════
+# REUSABLE SNIPPET — SPA static assets (O-6 / D-2, 28 Oct 2026)
+# ═══════════════════════════════════════════════════════════════════
+# Vite emits content-hashed files under /assets/, so an existing asset can be
+# cached for a year by browsers and Cloudflare (otherwise Cloudflare applies
+# its default 4h TTL). A missing asset or any source map must be a real,
+# uncacheable 404 instead of the SPA index.html fallback with 200: that
+# fallback breaks chunk-load error handling, and a cached HTML body for a
+# hashed asset URL would poison clients until the edge TTL expires. Source
+# maps are never published. The `file` matcher splits existing and missing
+# assets so the immutable header never lands on an error response.
+#
+# Used in the app, wildcard and custom-domain blocks via `import spa_static_assets`.
+(spa_static_assets) {
+    @source_maps path *.map
+    handle @source_maps {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
+    }
+    @spa_asset_file {
+        path /assets/*
+        not path *.map
+        file
+    }
+    handle @spa_asset_file {
+        header Cache-Control "public, max-age=31536000, immutable"
+        header CDN-Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+    @spa_asset_missing {
+        path /assets/*
+        not path *.map
+        not file
+    }
+    handle @spa_asset_missing {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
+    }
+}
+
 # Keep the landing header contract in one place so ordinary responses and
 # file-server errors cannot drift. Caddy's deferred header operations do not
 # run when a later handler returns an error, so the error route imports the
@@ -226,6 +268,9 @@ app.{$APP_DOMAIN:localhost} {
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
+    # Immutable hashed assets; missing assets and source maps are real 404s.
+    import spa_static_assets
+
     # robots.txt — block all crawlers from app subdomain
     handle /robots.txt {
         respond "User-agent: *
@@ -314,6 +359,9 @@ Disallow: /
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
+    # Immutable hashed assets; missing assets and source maps are real 404s.
+    import spa_static_assets
+
     @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {
         header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
@@ -375,6 +423,9 @@ Disallow: /
 
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
+
+    # Immutable hashed assets; missing assets and source maps are real 404s.
+    import spa_static_assets
 
     @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {

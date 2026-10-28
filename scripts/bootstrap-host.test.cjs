@@ -98,6 +98,90 @@ for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
   });
 }
 
+test('SPA static-asset contract accepts immutable assets with real 404s on every SPA scope', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  assert.equal((source.match(/^[ \t]*import spa_static_assets$/gm) || []).length, 3);
+  const result = checkProxyContract(source);
+  assert.equal(result.status, 0, result.messages);
+});
+
+for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
+  test(`SPA static-asset contract rejects a missing asset import on the ${scope} scope`, () => {
+    const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+    let seen = 0;
+    const changed = source.replace(/^([ \t]*)import spa_static_assets$/gm, (match, indent) => (
+      seen++ === index ? `${indent}# import spa_static_assets` : match
+    )) + '\n    import spa_static_assets\n';
+    assert.equal(seen, 3);
+    const result = checkProxyContract(changed);
+    assert.notEqual(result.status, 0);
+    assert.match(result.messages, new RegExp(`The ${scope} scope must import the SPA static-asset contract`));
+  });
+}
+
+test('SPA static-asset contract rejects an SPA index.html fallback for missing assets', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(
+    /(handle @spa_asset_missing \{[\s\S]*?)respond 404/,
+    '$1try_files {path} /index.html\n        file_server',
+  );
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Missing SPA \/assets\/\* files must return an uncacheable 404/);
+});
+
+test('SPA static-asset contract rejects an immutable cache header on the missing-asset 404', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(
+    /(handle @spa_asset_missing \{\n[ \t]*)header Cache-Control "no-store"/,
+    '$1header Cache-Control "public, max-age=31536000, immutable"',
+  );
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Missing SPA \/assets\/\* files/);
+});
+
+test('SPA static-asset contract rejects serving existing assets without the immutable cache', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace('header Cache-Control "public, max-age=31536000, immutable"\n        header CDN-Cache-Control', 'header CDN-Cache-Control');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /one-year immutable cache/);
+});
+
+test('SPA static-asset contract rejects an existing-asset matcher that no longer requires the file', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/(@spa_asset_file \{[\s\S]*?)\n[ \t]*file\n/, '$1\n');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /one-year immutable cache/);
+});
+
+test('SPA static-asset contract rejects source maps falling through to the SPA fallback', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^[ \t]*@source_maps path \*\.map\n/m, '');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /SPA source maps must always return an uncacheable 404/);
+});
+
+test('SPA static-asset contract rejects importing the SPA asset rules into the landing block', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(
+    /(\{\$APP_DOMAIN:localhost\} \{\n[ \t]*import cloudflare_origin_only\n)/,
+    '$1    import spa_static_assets\n',
+  );
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Only the app, wildcard, and custom-domain SPA blocks/);
+});
+
 function inventory(overrides = {}) {
   return {
     schemaVersion: 1,
