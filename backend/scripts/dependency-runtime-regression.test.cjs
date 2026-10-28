@@ -47,6 +47,23 @@ test('oversized IPv6 input is rejected with a bounded diagnostic in an isolated 
   `, 2_000), { rejected: true, validControl: true });
 });
 
+test('IPv6 zone identifiers are located in linear time (GHSA-rxp7-6hxx-x8q5)', { timeout: 4_000 }, () => {
+  // ip-address <= 10.7.3 retried RE_ZONE_STRING from every '%' that a trailing line terminator
+  // disqualified: 32 KiB of '%' took several seconds there and stays in single milliseconds on 10.7.4.
+  assert.deepEqual(runIsolated(String.raw`
+    const assert = require('node:assert/strict');
+    const { Address6, AddressError } = require('ip-address');
+    for (const hostile of ['%'.repeat(32_768) + '\n', 'fe80::1' + '%'.repeat(32_768) + '\n']) {
+      assert.throws(() => new Address6(hostile), AddressError);
+      assert.equal(Address6.isValid(hostile), false);
+    }
+    const zoned = new Address6('fe80::1%eth0');
+    assert.equal(zoned.zone, '%eth0');
+    assert.equal(zoned.correctForm(), 'fe80::1');
+    console.log(JSON.stringify({ linear: true, zoneControl: true }));
+  `, 2_000), { linear: true, zoneControl: true });
+});
+
 test('Engine.IO rejects mismatched upgrade revisions and preserves a real EIO4 upgrade and heartbeat', { timeout: 7_000 }, () => {
   assert.deepEqual(runIsolated(String.raw`
     const assert = require('node:assert/strict');
