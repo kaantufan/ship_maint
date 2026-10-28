@@ -457,7 +457,7 @@ describe('AuthService', () => {
                     securityVersion: 1,
                 },
                 'test-secret-minimum-16-chars!!',
-                { expiresIn: '15m' }
+                { algorithm: 'HS256', expiresIn: '15m' }
             );
         });
 

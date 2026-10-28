@@ -231,7 +231,7 @@ export class AuthService {
                 securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload,
             config.jwtSecret,
-            { expiresIn: config.jwtAccessExpiresIn as any },
+            { algorithm: 'HS256', expiresIn: config.jwtAccessExpiresIn as any },
         );
         const refreshTokenValue = crypto.randomBytes(64).toString('hex');
         const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);
@@ -661,6 +661,7 @@ export class AuthService {
                 authzVersion,
                 securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload, config.jwtSecret, {
+                algorithm: 'HS256',
                 expiresIn: config.jwtAccessExpiresIn as any,
             });
             const replacement = await tx.refreshToken.create({

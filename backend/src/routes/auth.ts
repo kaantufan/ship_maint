@@ -663,7 +663,9 @@ router.post('/logout', async (req: Request, res: Response) => {
                 type?: string;
             } | undefined;
             try {
-                decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                decoded = jwt.verify(accessToken, config.jwtSecret, {
+                    algorithms: ['HS256'],
+                }) as {
                     userId?: string;
                     companyId?: string;
                     type?: string;
@@ -1517,7 +1519,7 @@ router.post('/verify-email',
                     authzVersion: buildUserAuthorizationVersion(verifiedState as any),
                 },
                 config.jwtSecret,
-                { expiresIn: '30m' }
+                { algorithm: 'HS256', expiresIn: '30m' }
             );
 
             logger.info('Email verified, setup token issued', { userId: verifiedState.id });
@@ -1559,7 +1561,9 @@ router.post('/set-password',
 
             let payload: any;
             try {
-                payload = jwt.verify(setupToken, config.jwtSecret);
+                payload = jwt.verify(setupToken, config.jwtSecret, {
+                    algorithms: ['HS256'],
+                });
             } catch {
                 res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token is invalid or expired' } });
                 return;

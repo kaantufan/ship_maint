@@ -182,7 +182,9 @@ export const authenticate = async (
             return;
         }
 
-        const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
+        const decoded = jwt.verify(token, config.jwtSecret, {
+            algorithms: ['HS256'],
+        }) as JwtPayload;
 
         // Verify cheaply before consulting Redis; otherwise arbitrary garbage
         // handshakes/requests become an unauthenticated Redis workload.

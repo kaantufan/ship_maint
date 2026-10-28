@@ -2179,7 +2179,7 @@ describe('Auth Routes', () => {
                     authzVersion: expect.any(String),
                 }),
                 expect.any(String),
-                { expiresIn: '30m' },
+                { algorithm: 'HS256', expiresIn: '30m' },
             );
         });
 
