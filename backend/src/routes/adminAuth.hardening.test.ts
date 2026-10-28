@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminAuthLevel } from '@prisma/client';
 
@@ -49,18 +50,25 @@ vi.mock('../services/adminTotpService', async () => {
     const actual = await vi.importActual<typeof import('../services/adminTotpService')>('../services/adminTotpService');
     return { ...actual, verifyAdminTotp: mocks.verifyTotp, findMatchingAdminRecoveryCode: mocks.findRecoveryCode };
 });
-vi.mock('../services/adminPasskeyService', () => ({
-    createAdminAuthenticationChallenge: vi.fn(),
-    createAdminPasskeyRegistrationOptions: vi.fn(),
-    verifyAdminAuthentication: mocks.verifyAuthentication,
-    verifyAdminPasskeyRegistration: vi.fn(),
-}));
+vi.mock('../services/adminPasskeyService', async () => {
+    const actual = await vi.importActual<typeof import('../services/adminPasskeyService')>('../services/adminPasskeyService');
+    return {
+        AdminPasskeyAuthenticationError: actual.AdminPasskeyAuthenticationError,
+        createAdminAuthenticationChallenge: vi.fn(),
+        createAdminPasskeyRegistrationOptions: vi.fn(),
+        verifyAdminAuthentication: mocks.verifyAuthentication,
+        verifyAdminPasskeyRegistration: vi.fn(),
+    };
+});
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn() } }));
 
-import router from './adminAuth';
+import router, { issueAdminMfaChallenge } from './adminAuth';
+import { AdminPasskeyAuthenticationError } from '../services/adminPasskeyService';
 import {
     ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL,
     ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL_IP,
+    ADMIN_MFA_MAX_FAILURES_PER_ADMIN,
+    ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE,
     checkAdminLoginLimit,
     resetAdminRateLimitsForTesting,
 } from '../services/adminRateLimitService';
@@ -104,6 +112,22 @@ function response() {
     return res;
 }
 
+const totpAdmin = {
+    id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
+    securityVersion: 4, isActive: true, totpEnabled: true, totpSecret: 'encrypted-secret', totpLastUsedStep: 100,
+    recoveryCodes: [{ id: 'recovery-1', codeHash: 'hash-1' }],
+};
+
+const totpRequest = (challengeToken: string, totpCode = '123456', ip = '203.0.113.10') => request({
+    path: '/admin/login/totp', originalUrl: '/api/v1/auth/admin/login/totp', ip,
+    body: { challengeToken, totpCode },
+});
+
+const recoveryVerifyRequest = (challengeToken: string, recoveryCode = 'AAAA-BBBB-CCCC-DDDD') => request({
+    path: '/admin/login/recovery/verify', originalUrl: '/api/v1/auth/admin/login/recovery/verify',
+    body: { challengeToken, recoveryCode },
+});
+
 let passwordHash: string;
 
 beforeEach(async () => {
@@ -117,6 +141,7 @@ beforeEach(async () => {
         id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
         securityVersion: 1, isActive: true, totpEnabled: false, passwordHash, recoveryCodes: [{ id: 'recovery-1', codeHash: 'hash-1' }],
     });
+    mocks.tx.adminUser.findFirst.mockResolvedValue(totpAdmin);
     mocks.tx.adminUser.updateMany.mockResolvedValue({ count: 1 });
     mocks.tx.adminUser.update.mockResolvedValue({ id: 'admin-1' });
     mocks.tx.adminRecoveryCode.updateMany.mockResolvedValue({ count: 1 });
@@ -227,6 +252,17 @@ describe('admin attempt store fails closed in production', () => {
         expect(mocks.verifyTurnstile).not.toHaveBeenCalled();
         expect(mocks.compare).not.toHaveBeenCalled();
     });
+
+    it('refuses TOTP completion without Redis and issues no session', async () => {
+        mocks.config.nodeEnv = 'production';
+        const token = issueAdminMfaChallenge(totpAdmin);
+        const res = await invoke('/admin/login/totp', { ...totpRequest(token), isAdminDomain: true });
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+        expect(mocks.createAdminSession).not.toHaveBeenCalled();
+        expect(res.cookie).not.toHaveBeenCalled();
+    });
 });
 
 describe('O-5: per-administrator cross-IP password cap', () => {
@@ -250,6 +286,131 @@ describe('O-5: per-administrator cross-IP password cap', () => {
         }
         mocks.verifyTurnstile.mockResolvedValue({ success: true });
         const res = await invoke('/admin/login', request({ ip: '192.0.2.77', body: { email: 'admin@example.invalid', password: PASSWORD } }));
+        expect(res.statusCode).toBe(200);
+    });
+});
+
+describe('N-2: admin MFA challenges are single-use and failure-capped', () => {
+    it('rejects a second completion of an already completed challenge', async () => {
+        const token = issueAdminMfaChallenge(totpAdmin);
+        const first = await invoke('/admin/login/totp', totpRequest(token));
+        expect(first.statusCode).toBe(200);
+
+        mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 102 });
+        const replay = await invoke('/admin/login/totp', totpRequest(token, '654321'));
+        expect(replay.statusCode).toBe(401);
+        expect(replay.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(mocks.createAdminSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets only one of two concurrent completions of the same challenge issue a session', async () => {
+        const token = issueAdminMfaChallenge(totpAdmin);
+        const results = await Promise.all([
+            invoke('/admin/login/totp', totpRequest(token)),
+            invoke('/admin/login/totp', totpRequest(token)),
+        ]);
+        expect(results.map((res) => res.statusCode).sort()).toEqual([200, 401]);
+        expect(mocks.createAdminSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('spends a challenge after the per-challenge failure cap even if the next code is correct', async () => {
+        const token = issueAdminMfaChallenge(totpAdmin);
+        mocks.verifyTotp.mockReturnValue({ valid: false });
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE; attempt += 1) {
+            const res = await invoke('/admin/login/totp', totpRequest(token));
+            expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+        }
+        mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 101 });
+        const res = await invoke('/admin/login/totp', totpRequest(token));
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(mocks.createAdminSession).not.toHaveBeenCalled();
+    });
+
+    it('locks the administrator across fresh challenges, IPs and MFA methods after the per-admin cap', async () => {
+        mocks.verifyTotp.mockReturnValue({ valid: false });
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
+            const token = issueAdminMfaChallenge(totpAdmin);
+            const res = await invoke('/admin/login/totp', totpRequest(token, '123456', `198.51.100.${attempt}`));
+            expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+        }
+        mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 101 });
+        const totp = await invoke('/admin/login/totp', totpRequest(issueAdminMfaChallenge(totpAdmin), '123456', '192.0.2.77'));
+        expect(totp.statusCode).toBe(429);
+        expect(totp.body.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
+        expect(totp.body.retryAfterMs).toBeGreaterThan(0);
+
+        const recovery = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(issueAdminMfaChallenge(totpAdmin)));
+        expect(recovery.statusCode).toBe(429);
+        const passkey = await invoke('/admin/login/passkey/verify', request({ body: { loginId: '6f1c1f8e-6a4e-4b8a-9f43-1d7c5d2b9a10', response: { id: 'credential' } } }));
+        expect(passkey.statusCode).toBe(429);
+        expect(mocks.createAdminSession).not.toHaveBeenCalled();
+        expect(mocks.tx.adminRecoveryCode.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('makes the challenge single-use for recovery-code completion too', async () => {
+        const token = issueAdminMfaChallenge(totpAdmin);
+        const first = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token));
+        expect(first.statusCode).toBe(200);
+        mocks.findRecoveryCode.mockResolvedValue({ id: 'recovery-2', codeHash: 'hash-2' });
+        const second = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token, 'EEEE-FFFF-GGGG-HHHH'));
+        expect(second.statusCode).toBe(401);
+        expect(second.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(mocks.tx.adminRecoveryCode.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts wrong recovery codes against the challenge budget', async () => {
+        const token = issueAdminMfaChallenge(totpAdmin);
+        mocks.findRecoveryCode.mockResolvedValue(null);
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE; attempt += 1) {
+            const res = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token));
+            expect(res.body.error.code).toBe('RECOVERY_CODE_INVALID');
+        }
+        mocks.findRecoveryCode.mockResolvedValue({ id: 'recovery-1', codeHash: 'hash-1' });
+        const res = await invoke('/admin/login/recovery/verify', recoveryVerifyRequest(token));
+        expect(res.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(mocks.createAdminSession).not.toHaveBeenCalled();
+    });
+
+    it('rejects challenge tokens that carry no jti', async () => {
+        const legacy = jwt.sign(
+            { purpose: 'admin-mfa', adminId: 'admin-1', securityVersion: 4 },
+            mocks.config.adminJwtSecret,
+            { algorithm: 'HS256', expiresIn: '5m', issuer: 'neryth-admin-mfa', audience: 'neryth-admin-mfa-verify' },
+        );
+        const res = await invoke('/admin/login/totp', totpRequest(legacy));
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_MFA_CHALLENGE_INVALID');
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+    });
+});
+
+describe('passkey login MFA accounting', () => {
+    const passkeyRequest = () => request({
+        path: '/admin/login/passkey/verify', originalUrl: '/api/v1/auth/admin/login/passkey/verify',
+        body: { loginId: '6f1c1f8e-6a4e-4b8a-9f43-1d7c5d2b9a10', response: { id: 'credential' } },
+    });
+
+    it('counts failed assertions against the administrator and then refuses a valid one', async () => {
+        mocks.verifyAuthentication.mockRejectedValue(new AdminPasskeyAuthenticationError('ADMIN_WEBAUTHN_VERIFICATION_FAILED', 'admin-1'));
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
+            const res = await invoke('/admin/login/passkey/verify', passkeyRequest());
+            expect(res.body.error.code).toBe('ADMIN_WEBAUTHN_FAILED');
+        }
+        mocks.verifyAuthentication.mockResolvedValue({ adminUserId: 'admin-1', credentialId: 'credential-row', newCounter: 2 });
+        const res = await invoke('/admin/login/passkey/verify', passkeyRequest());
+        expect(res.statusCode).toBe(429);
+        expect(res.body.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
+        expect(mocks.createAdminSession).not.toHaveBeenCalled();
+    });
+
+    it('does not attribute failures that happen before a challenge is resolved', async () => {
+        mocks.verifyAuthentication.mockRejectedValue(new Error('ADMIN_WEBAUTHN_CHALLENGE_INVALID'));
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
+            await invoke('/admin/login/passkey/verify', passkeyRequest());
+        }
+        mocks.verifyAuthentication.mockResolvedValue({ adminUserId: 'admin-1', credentialId: 'credential-row', newCounter: 2 });
+        const res = await invoke('/admin/login/passkey/verify', passkeyRequest());
         expect(res.statusCode).toBe(200);
     });
 });

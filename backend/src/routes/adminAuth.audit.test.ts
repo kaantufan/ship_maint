@@ -61,12 +61,16 @@ vi.mock('../middleware/auth', () => ({
     authenticateAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
     requireAdminStepUp: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('../services/adminPasskeyService', () => ({
-    createAdminAuthenticationChallenge: vi.fn(),
-    createAdminPasskeyRegistrationOptions: vi.fn(),
-    verifyAdminAuthentication: mocks.verifyAuthentication,
-    verifyAdminPasskeyRegistration: mocks.verifyRegistration,
-}));
+vi.mock('../services/adminPasskeyService', async () => {
+    const actual = await vi.importActual<typeof import('../services/adminPasskeyService')>('../services/adminPasskeyService');
+    return {
+        AdminPasskeyAuthenticationError: actual.AdminPasskeyAuthenticationError,
+        createAdminAuthenticationChallenge: vi.fn(),
+        createAdminPasskeyRegistrationOptions: vi.fn(),
+        verifyAdminAuthentication: mocks.verifyAuthentication,
+        verifyAdminPasskeyRegistration: mocks.verifyRegistration,
+    };
+});
 vi.mock('../services/adminSessionService', () => ({
     createAdminSession: mocks.createAdminSession, rotateRefreshToken: mocks.rotateRefreshToken,
 }));

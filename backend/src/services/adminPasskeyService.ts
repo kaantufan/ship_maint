@@ -19,6 +19,19 @@ const REGISTRATION_CHALLENGE_PREFIX = 'admin:webauthn:registration:';
 const memoryChallenges = new Map<string, { adminUserId: string; challenge: string; expiresAt: number }>();
 const memoryRegistrationChallenges = new Map<string, { adminUserId: string; sessionId: string; challenge: string; expiresAt: number }>();
 
+/**
+ * A passkey assertion failed after its challenge was consumed. Carries the
+ * administrator the challenge was issued to so callers can account the failed
+ * MFA attempt against that administrator.
+ */
+export class AdminPasskeyAuthenticationError extends Error {
+    constructor(message: string, readonly adminUserId: string) {
+        super(message);
+        this.name = 'AdminPasskeyAuthenticationError';
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
 export interface AdminLoginChallenge {
     loginId: string;
     adminUserId: string;
@@ -117,6 +130,21 @@ export async function verifyAdminAuthentication(
 ): Promise<{ adminUserId: string; credentialId: string; newCounter: number }> {
     const challenge = await consumeChallenge(loginId);
     if (!challenge) throw new Error('ADMIN_WEBAUTHN_CHALLENGE_INVALID');
+    try {
+        return await verifyAgainstChallenge(challenge, response, db);
+    } catch (error) {
+        throw new AdminPasskeyAuthenticationError(
+            error instanceof Error ? error.message : 'ADMIN_WEBAUTHN_VERIFICATION_FAILED',
+            challenge.adminUserId,
+        );
+    }
+}
+
+async function verifyAgainstChallenge(
+    challenge: { adminUserId: string; challenge: string },
+    response: AuthenticationResponseJSON,
+    db: AdminPasskeyWriteClient,
+): Promise<{ adminUserId: string; credentialId: string; newCounter: number }> {
 
     const credentialId = Buffer.from(response.rawId, 'base64url');
     const credential = await db.adminWebAuthnCredential.findUnique({ where: { credentialId } });

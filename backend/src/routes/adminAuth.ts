@@ -15,6 +15,7 @@ import {
     rotateRefreshToken,
 } from '../services/adminSessionService';
 import {
+    AdminPasskeyAuthenticationError,
     createAdminAuthenticationChallenge,
     createAdminPasskeyRegistrationOptions,
     verifyAdminAuthentication,
@@ -22,9 +23,15 @@ import {
 } from '../services/adminPasskeyService';
 import {
     AdminAuthAttemptStoreUnavailableError,
+    type AdminMfaAttemptContext,
+    type AdminMfaDecision,
     checkAdminLoginLimit,
+    checkAdminMfaAttempt,
     clearAdminLoginFailures,
+    clearAdminMfaFailures,
+    consumeAdminMfaChallenge,
     recordAdminLoginFailure,
+    recordAdminMfaFailure,
 } from '../services/adminRateLimitService';
 import {
     AdminAuditPersistenceError,
@@ -67,11 +74,21 @@ const ADMIN_PASSWORD_MIN_LENGTH = 12;
 // Generated with: bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12)
 // Cost factor MUST match the admin password hash cost (12, routes/admin.ts).
 const ADMIN_DUMMY_BCRYPT_HASH = '$2a$12$Ha3fBWoemZ..DrNHq/NLsOa66JIoDH1kZVYD3O1B8cxexkmM14N5C';
+// Failure codes that represent a wrong or replayed second factor and therefore
+// count toward the per-challenge and per-administrator MFA budgets.
+const ADMIN_MFA_FAILURE_CODES = new Set([
+    'ADMIN_TOTP_INVALID',
+    'ADMIN_TOTP_REPLAYED',
+    'RECOVERY_CODE_INVALID',
+    'RECOVERY_CODE_REUSED',
+]);
 
 interface AdminMfaChallengePayload extends jwt.JwtPayload {
     purpose: 'admin-mfa';
     adminId: string;
     securityVersion: number;
+    jti: string;
+    exp: number;
 }
 
 function publicAdmin(admin: { id: string; email: string; name: string; role: string }) {
@@ -135,10 +152,16 @@ export function verifyAdminMfaChallenge(token: string): AdminMfaChallengePayload
     }) as AdminMfaChallengePayload;
     if (decoded.purpose !== 'admin-mfa'
         || typeof decoded.adminId !== 'string'
-        || typeof decoded.securityVersion !== 'number') {
+        || typeof decoded.securityVersion !== 'number'
+        || typeof decoded.jti !== 'string'
+        || typeof decoded.exp !== 'number') {
         throw new Error('Invalid admin MFA challenge');
     }
     return decoded;
+}
+
+function mfaAttemptContext(challenge: AdminMfaChallengePayload): AdminMfaAttemptContext & { jti: string } {
+    return { adminId: challenge.adminId, jti: challenge.jti, expiresAtMs: challenge.exp * 1000 };
 }
 
 export function issueAdminAccessToken(admin: {
@@ -189,6 +212,14 @@ function respondAdminAuthUnavailable(res: Response): void {
     res.status(503).json({ success: false, error: { code: 'ADMIN_AUTH_UNAVAILABLE', message: 'Administrator sign-in is temporarily unavailable.' } });
 }
 
+function respondMfaAttemptRefused(res: Response, decision: Extract<AdminMfaDecision, { allowed: false }>): void {
+    if (decision.reason === 'ADMIN_LOCKED') {
+        res.status(429).json({ success: false, error: { code: 'ADMIN_MFA_RATE_LIMITED', message: 'Too many verification attempts.' }, retryAfterMs: decision.retryAfterMs });
+        return;
+    }
+    res.status(401).json({ success: false, error: { code: 'ADMIN_MFA_CHALLENGE_INVALID', message: 'Verification challenge is no longer valid. Sign in again.' } });
+}
+
 /**
  * Compare against the stored hash, or the dummy hash when there is none, so
  * unknown and inactive administrators take the same bcrypt time as a wrong
@@ -212,6 +243,11 @@ async function bestEffort(work: Promise<void>, operation: string): Promise<void>
             reason: error instanceof Error ? error.name : 'unknown',
         });
     }
+}
+
+async function recordMfaFailureIfApplicable(context: AdminMfaAttemptContext | undefined, code: string): Promise<void> {
+    if (!context || !ADMIN_MFA_FAILURE_CODES.has(code)) return;
+    await bestEffort(recordAdminMfaFailure(context), 'record-mfa-failure');
 }
 
 class AdminAuthMutationError extends Error {
@@ -372,8 +408,17 @@ router.post('/admin/login/totp',
             res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A valid authenticator code is required.' } });
             return;
         }
+        let attempt: (AdminMfaAttemptContext & { jti: string }) | undefined;
         try {
             const challenge = verifyAdminMfaChallenge(String(req.body.challengeToken));
+            attempt = mfaAttemptContext(challenge);
+            const decision = await checkAdminMfaAttempt(attempt);
+            if (!decision.allowed) {
+                logger.warn('Admin authenticator login refused', { code: decision.reason, requestId: req.requestId });
+                respondMfaAttemptRefused(res, decision);
+                return;
+            }
+            const consumable = attempt;
             const now = new Date();
             const result = await prisma.$transaction(async (tx) => {
                 const admin = await tx.adminUser.findFirst({
@@ -394,6 +439,12 @@ router.post('/admin/login/totp',
                 });
                 if (!verified.valid) {
                     throw new AdminAuthMutationError(401, 'ADMIN_TOTP_INVALID', 'Authenticator code is invalid or already used.');
+                }
+                // Single-use challenge: claim it before any session exists so
+                // a concurrent request with the same challenge cannot also
+                // complete. A claimed-but-rolled-back challenge stays spent.
+                if (!(await consumeAdminMfaChallenge(consumable))) {
+                    throw new AdminAuthMutationError(401, 'ADMIN_MFA_CHALLENGE_INVALID', 'Authenticator verification failed.');
                 }
                 const accepted = await tx.adminUser.updateMany({
                     where: {
@@ -431,6 +482,7 @@ router.post('/admin/login/totp',
             }
             setSessionCookies(res, result.created.session.id, result.created.refreshToken);
             await bestEffort(clearAdminLoginFailures(result.admin.email, requestIp(req)), 'clear-login-failures');
+            await bestEffort(clearAdminMfaFailures(result.admin.id), 'clear-mfa-failures');
             res.json({
                 success: true,
                 data: {
@@ -441,9 +493,15 @@ router.post('/admin/login/totp',
                 },
             });
         } catch (error) {
+            if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+                logger.warn('Admin authenticator login refused: attempt store unavailable', { requestId: req.requestId });
+                respondAdminAuthUnavailable(res);
+                return;
+            }
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'ADMIN_MFA_CHALLENGE_INVALID', 'Authenticator verification failed.');
+            await recordMfaFailureIfApplicable(attempt, failure.code);
             logger.warn('Admin authenticator login failed', { code: failure.code, requestId: req.requestId });
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
         }
@@ -460,8 +518,17 @@ router.post('/admin/login/recovery/verify',
             res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A valid recovery code is required.' } });
             return;
         }
+        let attempt: (AdminMfaAttemptContext & { jti: string }) | undefined;
         try {
             const challenge = verifyAdminMfaChallenge(String(req.body.challengeToken));
+            attempt = mfaAttemptContext(challenge);
+            const decision = await checkAdminMfaAttempt(attempt);
+            if (!decision.allowed) {
+                logger.warn('Admin challenge recovery refused', { code: decision.reason, requestId: req.requestId });
+                respondMfaAttemptRefused(res, decision);
+                return;
+            }
+            const consumable = attempt;
             const admin = await prisma.adminUser.findFirst({
                 where: { id: challenge.adminId, securityVersion: challenge.securityVersion, isActive: true, totpEnabled: true },
                 include: { recoveryCodes: { where: { usedAt: null } } },
@@ -472,6 +539,11 @@ router.post('/admin/login/recovery/verify',
 
             const now = new Date();
             const created = await prisma.$transaction(async (tx) => {
+                // Claim the single-use challenge before burning the recovery
+                // code so a concurrent request cannot spend a second code.
+                if (!(await consumeAdminMfaChallenge(consumable))) {
+                    throw new AdminAuthMutationError(401, 'ADMIN_MFA_CHALLENGE_INVALID', 'Recovery verification failed.');
+                }
                 const consumed = await tx.adminRecoveryCode.updateMany({
                     where: { id: matching.id, adminUserId: admin.id, usedAt: null },
                     data: { usedAt: now },
@@ -489,6 +561,7 @@ router.post('/admin/login/recovery/verify',
                 }, tx);
             }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
             setSessionCookies(res, created.session.id, created.refreshToken);
+            await bestEffort(clearAdminMfaFailures(admin.id), 'clear-mfa-failures');
             res.json({
                 success: true,
                 data: {
@@ -499,9 +572,15 @@ router.post('/admin/login/recovery/verify',
                 },
             });
         } catch (error) {
+            if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+                logger.warn('Admin challenge recovery refused: attempt store unavailable', { requestId: req.requestId });
+                respondAdminAuthUnavailable(res);
+                return;
+            }
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'RECOVERY_LOGIN_FAILED', 'Recovery verification failed.');
+            await recordMfaFailureIfApplicable(attempt, failure.code);
             logger.warn('Admin challenge recovery failed', { code: failure.code, requestId: req.requestId });
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
         }
@@ -517,6 +596,15 @@ router.post('/admin/login/passkey/verify', body('loginId').isUUID(), async (req:
             return;
         }
         const result = await verifyAdminAuthentication(req.body.loginId, req.body.response);
+        // The WebAuthn challenge is single-use (consumed above); the
+        // administrator is only known once it is consumed, so the shared MFA
+        // budget is enforced here, before any session is issued.
+        const decision = await checkAdminMfaAttempt({ adminId: result.adminUserId });
+        if (!decision.allowed) {
+            logger.warn('Admin passkey login refused', { code: decision.reason, requestId: req.requestId });
+            respondMfaAttemptRefused(res, decision);
+            return;
+        }
         const admin = await prisma.adminUser.findUnique({ where: { id: result.adminUserId } });
         if (!admin || !admin.isActive) {
             res.status(401).json({ success: false, error: { code: 'ADMIN_INACTIVE', message: 'Admin account is inactive.' } });
@@ -524,8 +612,17 @@ router.post('/admin/login/passkey/verify', body('loginId').isUUID(), async (req:
         }
         const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN, userAgent: requestUserAgent(req), ipAddress: requestIp(req), stepUpAt: new Date() });
         setSessionCookies(res, created.session.id, created.refreshToken);
+        await bestEffort(clearAdminMfaFailures(admin.id), 'clear-mfa-failures');
         res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, created.session), user: publicAdmin(admin) } });
     } catch (error) {
+        if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+            logger.warn('Admin passkey login refused: attempt store unavailable', { requestId: req.requestId });
+            respondAdminAuthUnavailable(res);
+            return;
+        }
+        if (error instanceof AdminPasskeyAuthenticationError) {
+            await bestEffort(recordAdminMfaFailure({ adminId: error.adminUserId }), 'record-mfa-failure');
+        }
         logger.warn('Admin passkey verification failed', { reason: error instanceof Error ? error.message : 'unknown' });
         res.status(401).json({ success: false, error: { code: 'ADMIN_WEBAUTHN_FAILED', message: 'Passkey verification failed.' } });
     }
@@ -561,19 +658,27 @@ router.post('/admin/login/recovery',
                 await recordAdminLoginFailure(email, ipAddress);
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }
+            const mfaDecision = await checkAdminMfaAttempt({ adminId: admin.id });
+            if (!mfaDecision.allowed) {
+                respondMfaAttemptRefused(res, mfaDecision);
+                return;
+            }
             const candidate = await findMatchingAdminRecoveryCode(admin.recoveryCodes, String(req.body.recoveryCode));
             if (!candidate) {
                 await recordAdminLoginFailure(email, ipAddress);
+                await bestEffort(recordAdminMfaFailure({ adminId: admin.id }), 'record-mfa-failure');
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_INVALID', message: 'Recovery code is invalid or already used.' } });
                 return;
             }
             const consumed = await prisma.adminRecoveryCode.updateMany({ where: { id: candidate.id, usedAt: null }, data: { usedAt: new Date() } });
             if (consumed.count !== 1) {
                 await recordAdminLoginFailure(email, ipAddress);
+                await bestEffort(recordAdminMfaFailure({ adminId: admin.id }), 'record-mfa-failure');
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_REUSED', message: 'Recovery code is invalid or already used.' } });
                 return;
             }
             await bestEffort(clearAdminLoginFailures(email, ipAddress), 'clear-login-failures');
+            await bestEffort(clearAdminMfaFailures(admin.id), 'clear-mfa-failures');
             const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.RECOVERY, userAgent: requestUserAgent(req), ipAddress });
             setSessionCookies(res, created.session.id, created.refreshToken);
             res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, created.session), recoveryRestricted: true, user: publicAdmin(admin) } });
