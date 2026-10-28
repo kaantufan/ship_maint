@@ -26,7 +26,7 @@ test('@expo/cli resolves the single fixed zod 4 copy through a scoped override',
   const lock = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package-lock.json')));
   const copies = Object.entries(lock.packages).filter(([key]) => key === 'node_modules/zod' || key.endsWith('/node_modules/zod'));
   assert.deepEqual(copies.map(([key, entry]) => [key, entry.version]), [['node_modules/zod', '4.6.7']]);
-  assert.equal(lock.packages['node_modules/expo'].version, '57.0.26');
+  assert.equal(lock.packages['node_modules/expo'].version, '57.0.31');
   const zodPackage = cliRequire.resolve('zod/package.json');
   assert.equal(zodPackage, path.join(mobileRoot, 'node_modules/zod/package.json'));
   assert.equal(JSON.parse(fs.readFileSync(zodPackage)).version, '4.6.7');

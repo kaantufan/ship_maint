@@ -138,7 +138,7 @@ const MAX_RELEASE_PACKAGE_BYTES = MAX_RELEASE_APK_BYTES + MAX_RELEASE_AAB_BYTES;
 
 const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
   schemaVersion: 1,
-  expoVersion: '57.0.26',
+  expoVersion: '57.0.31',
   unmodifiedBytes: 8192,
   unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
   patchedBytes: 8265,
@@ -146,9 +146,9 @@ const ANDROID_TEMPLATE_PROVENANCE = Object.freeze({
 });
 
 const ANDROID_PACKAGE_LOCK_ENTRY = Object.freeze({
-  version: '57.0.3',
-  resolved: 'https://registry.npmjs.org/expo-screen-capture/-/expo-screen-capture-57.0.3.tgz',
-  integrity: 'sha512-EpTd6tBgX2nWKJUvYDIrnsC2xWGJnlOLqN48EzLwPTQlbbwDUeWwt+4RDZOyFkWCa67XiUbrzIEOJApNBVZSow==',
+  version: '57.0.4',
+  resolved: 'https://registry.npmjs.org/expo-screen-capture/-/expo-screen-capture-57.0.4.tgz',
+  integrity: 'sha512-08+bHhNnEKABCNB687LMYQPhVL200exgCqNdHnEkAo0UyS+SN8k+lh9w9bJ+tAmYpGa76o+hRYMqwpv7oBPEOA==',
   license: 'MIT',
   peerDependencies: { expo: '*', react: '*' },
 });
@@ -157,18 +157,18 @@ export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
   schemaVersion: 1,
   package: {
     name: 'expo-screen-capture',
-    version: '57.0.3',
+    version: '57.0.4',
     lock: {
       relativePath: 'mobile/package-lock.json',
       packagePath: 'node_modules/expo-screen-capture',
-      entrySha256: 'e480a6c37dc63aea1da24d87e8ca9954d64218ab750ec4c1eb05c287550c0dd7',
+      entrySha256: '4e938d7bb1bec5197e10f20f1ea9f9d364f446ef692667494348a64e84605009',
       ...ANDROID_PACKAGE_LOCK_ENTRY,
     },
     installed: [
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/android/build.gradle',
         bytes: 311,
-        sha256: '6232636f10d40013fb7c8238b5e1909247d786245bbbf72ffb79abc50fa7a27f',
+        sha256: 'd28b775efaa18b02e13d0cc33545219ef85b6ae57e15112005e919f06bd87e9f',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml',
@@ -197,143 +197,143 @@ export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/build/ScreenCapture.js',
-        bytes: 8539,
-        sha256: 'bf6ba2c2d600f2df00aa4b2de9205693f2530797fa2501400dde714089d85474',
+        bytes: 8765,
+        sha256: '521b928866088a6c6cf9ba82e89283ad139412c9fdecb169dd39846ee3e50bea',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/expo-module.config.json',
         bytes: 372,
-        sha256: '82516fbff1ee2380a95f6221d320240287f39706a55a7e20c32705702d8dd230',
+        sha256: '5ed87aa2918cad3b0249e2a04cf11b49d297967205e5c8d9cf1524dcad0cf0b6',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3-sources.jar',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4-sources.jar',
         bytes: 3683,
         sha256: '523bb4157d2d87571c9392390ab3d5cfd3a7fc74b91c0145f93a16930c32a0f7',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3-sources.jar.md5',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4-sources.jar.md5',
         bytes: 32,
         sha256: '03783a576792c31e43fb676e5ba9825d2bcc4850bce874aab9b77f720f0e3565',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3-sources.jar.sha1',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4-sources.jar.sha1',
         bytes: 40,
         sha256: 'c90f14e34b4a51991a24cc4aa0332fdcface453caa4b97c6d95475e34e14347a',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3-sources.jar.sha256',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4-sources.jar.sha256',
         bytes: 64,
         sha256: 'fe6d6737f371d30544bb18f0cb58892030c891460e51ccffd05d5ee80a691f23',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3-sources.jar.sha512',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4-sources.jar.sha512',
         bytes: 128,
         sha256: '83b36cd79e18122e47f890cd831f5b78647684c192b0dc438573c531762c3901',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.aar',
         bytes: 29264,
         sha256: '37128441084ec294ca575577ec2fa571975111f6529bf5173b099a3c5477eeb1',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar.md5',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.aar.md5',
         bytes: 32,
         sha256: '38876866035df73e91e924e49726af74fbfeb9f79f00a116d73ac0202432a646',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar.sha1',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.aar.sha1',
         bytes: 40,
         sha256: '71bd0672ac7c24f004f2615e46c959ca6674b21396a7a70b1444fca3d4cf7ace',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar.sha256',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.aar.sha256',
         bytes: 64,
         sha256: '16f76e223504df9a7afcc0b1d46bdd6a61894f5b218d3a0cee0fc004806bbb87',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar.sha512',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.aar.sha512',
         bytes: 128,
         sha256: '4e34c7dbdb66aa51976c75c0be274f6ed9b96377494ab50bb3cb3a689c811da1',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.module',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.module',
         bytes: 3488,
-        sha256: '8e41dd9519b31680faabb9b73b0a7a6c2c982d327922b82202c3d936a1c44646',
+        sha256: '7c9b972291b56dceeafb839e48a8e02ed43c81495fb362e08599c93db8599d94',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.module.md5',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.module.md5',
         bytes: 32,
-        sha256: 'a1509812be32e6e5f64b22fb56cfeafbea90222631c0c59da37dafa130cce474',
+        sha256: 'd020109f5abb8d32f5a5466d44d80f5ea23456dbca31db65a14ce70e958adc1f',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.module.sha1',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.module.sha1',
         bytes: 40,
-        sha256: '60eee808e998b3b3d9a0e4e4b37da74ee53a35f20767bf47f2b43febeaf8ace6',
+        sha256: '5b1fafffaeacaab5a748e974504ca02f0ec482c50ef1b2420a32b56172b68c95',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.module.sha256',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.module.sha256',
         bytes: 64,
-        sha256: '720521298f61d485dcb5fc986001845aebe62e169d8401672a6f9cdd9a7287c5',
+        sha256: '7e64e0c42ab8029fb5adee2df0769773e9ef63c367ff30f9ce28f83b04b12e26',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.module.sha512',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.module.sha512',
         bytes: 128,
-        sha256: 'b26b452566d21f9185d7cea31a541276b3dfa2bb73ea4bc7c13f08b3400d2c4e',
+        sha256: '0f6119ffdfa35714e594ea15298f72d930c26d06e3249e7854100d1c9259961e',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.pom',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.pom',
         bytes: 2408,
-        sha256: '8a3496f6f34cc49a0994536fae06ced9e831a3a6232445749e3186c6d782eff7',
+        sha256: '4ecd19ae51027011a99b531a69d38b58597c813a0b0815523ea2fcc3f4a6ae8a',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.pom.md5',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.pom.md5',
         bytes: 32,
-        sha256: '44d14984db8c763262949d05ca8a8af60cedc2f3e477e4586717523c72d2f1a7',
+        sha256: '6adc760b6519c5917d84ce945c6d59780a69ff746588dbf2b6b69e230b945599',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.pom.sha1',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.pom.sha1',
         bytes: 40,
-        sha256: '5f8a364866b48107b8851eda8506d2d9343526ee88426c92a258cfedb9c8c360',
+        sha256: '372ecdac3e23e5207d3dbcc4cfdd9320f86aeda3d6f40f3cab4e3f5831d5b5a6',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.pom.sha256',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.pom.sha256',
         bytes: 64,
-        sha256: '6ec4a61801e496dc0457b5ab16b582768d0ed319796808f27d8cefbe296db955',
+        sha256: '57247d1f323885254a3ce3758fbcf7a4819a3238ab573a28141f5b1855c6fa2e',
       },
       {
-        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.pom.sha512',
+        relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.pom.sha512',
         bytes: 128,
-        sha256: '24395ed3c312f68b944b7a86700f8d28930aa24f06480426c9afcafccecb9685',
+        sha256: 'dd12c249624277795aefa29342e65990eb9c5d95d9bc466df1a67f2cb9ab2285',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml',
         bytes: 353,
-        sha256: '04fcfb002f184055d1ace0180b3a37da9d8dd938709ff31199557550245f2cd5',
+        sha256: '447283d53151e07c4baf0c1f50772afd406f1eb474808311db995b0edb4cb357',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.md5',
         bytes: 32,
-        sha256: '2046d70fe74fb4cb518fc4a69b61546684f2f1eb71f0e63f862153b8c52b6433',
+        sha256: '18311187105506131e510c9f2f1e683c6ea213aabfeb9b1d78503c0b97453bb7',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.sha1',
         bytes: 40,
-        sha256: '7f94e17effc5950188cfada1d2793d6e31e1adc730ed22b4d0f056c88f5ceeb7',
+        sha256: '086f32e922ec9a4e8115a3be720074675f0cadc3a4ea26dcbb78a3c28586a9b9',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.sha256',
         bytes: 64,
-        sha256: 'c3a532dfe3c1ded1478cbe91dd57d99de8929b14864922e496aca17ed0340275',
+        sha256: 'f7f06d98d6af1e1113563f60a407deb12de56d3dda3851aeacf2bbb8f00b22a6',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/maven-metadata.xml.sha512',
         bytes: 128,
-        sha256: '7dd3bbab24375bc2c821a9cc192e48e024159c9b55e0e4758db7414e6d22adaa',
+        sha256: '7900cea3ca0db0f9b31fb551e5c92d152e287772e2e8ef9824be711e8778f846',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/package.json',
         bytes: 1212,
-        sha256: 'af09822fd648e6c4ab39fae9a0d0943c341fc53971306db9e8e1af4095ea74c6',
+        sha256: 'f1523e7c0e19da1540216a948fe83a66329e268f5281c547224c0d1877695884',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/src/ExpoScreenCapture.ts',
@@ -347,8 +347,8 @@ export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/src/ScreenCapture.ts',
-        bytes: 8792,
-        sha256: '821e4f2590467082b541d7d96294988595274de9f79090872074f6c574fa0ca4',
+        bytes: 8974,
+        sha256: '5d258c5a80a50db9dfb539fef9f78a206a05b6905dd2df536df73d6c92a978e2',
       },
       {
         relativePath: 'mobile/node_modules/expo-screen-capture/tsconfig.json',
@@ -357,7 +357,7 @@ export const ANDROID_PACKAGE_PROVENANCE = Object.freeze({
       },
     ],
     patch: {
-      relativePath: 'mobile/patches/expo-screen-capture+57.0.3.patch',
+      relativePath: 'mobile/patches/expo-screen-capture+57.0.4.patch',
       bytes: 4432,
       sha256: '352db276383726513e52a6336b28495f8ef205f8ea17a53bc7578135b432b7c3',
     },

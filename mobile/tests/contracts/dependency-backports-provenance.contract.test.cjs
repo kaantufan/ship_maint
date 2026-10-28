@@ -52,7 +52,7 @@ test('upstream library backports retain original package identities and unfilter
   assert.deepEqual(fs.readdirSync(path.join(mobileRoot, 'patches')).filter(name => name.startsWith('node-forge+')), []);
   assert.equal(JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'))).scripts.postinstall, 'patch-package --error-on-fail');
   const lock = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package-lock.json')));
-  assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, 'package-lock.json'))), 'f34fa9462b35dc998a13eb2a4a863ecb83dfb4d52ab1468c0aab245c6b683ec8');
+  assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, 'package-lock.json'))), '7951d9c97b10c41169822fc73a96a23049e569431afd54c15b28522409a6c7a6');
   const policy = JSON.parse(fs.readFileSync(path.join(mobileRoot, '../docs/mobile-v1/security/dependency-exceptions.json')));
   assert.deepEqual(policy.exceptions, []);
   for (const record of provenance.packages) {

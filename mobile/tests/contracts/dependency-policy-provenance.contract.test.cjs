@@ -24,16 +24,16 @@ async function validate(overrides = {}) {
   return validateAuditRemediation({ policy, packageManifest, lockRaw, lock, audit: syntheticCleanAudit, ...overrides });
 }
 
-test('approved Expo 57.0.26 provenance accepts a synthetic zero-finding audit without an exception', async () => {
-  assert.equal(packageManifest.dependencies.expo, '~57.0.26');
-  assert.equal(lock.packages['node_modules/expo'].version, '57.0.26');
+test('approved Expo 57.0.31 provenance accepts a synthetic zero-finding audit without an exception', async () => {
+  assert.equal(packageManifest.dependencies.expo, '~57.0.31');
+  assert.equal(lock.packages['node_modules/expo'].version, '57.0.31');
   assert.deepEqual(policy.exceptions, []);
   const result = await validate();
   assert.equal(result.lockDigest, createHash('sha256').update(lockRaw).digest('hex'));
   assert.equal(result.remediationId, 'NERYTH-MOB-DEP-001-REMEDIATED');
 });
 
-for (const version of ['57.0.25', '57.0.27']) {
+for (const version of ['57.0.30', '57.0.32']) {
   test(`rejects resolved Expo ${version} even when the altered lock digest is correctly re-pinned`, async () => {
     const alteredLock = structuredClone(lock);
     alteredLock.packages['node_modules/expo'].version = version;
@@ -42,13 +42,13 @@ for (const version of ['57.0.25', '57.0.27']) {
     alteredPolicy.remediation.mobileLockSha256 = createHash('sha256').update(alteredRaw).digest('hex');
     alteredPolicy.remediation.resolvedChain.find(entry => entry.path === 'node_modules/expo').version = version;
     await assert.rejects(() => validate({ policy: alteredPolicy, lock: alteredLock, lockRaw: alteredRaw }),
-      /mobile lock resolved node_modules\/expo .* expected 57\.0\.26/u);
+      /mobile lock resolved node_modules\/expo .* expected 57\.0\.31/u);
   });
 }
 
 test('rejects stale policy-chain metadata and whitespace-only lock changes', async () => {
   const stalePolicy = structuredClone(policy);
-  stalePolicy.remediation.resolvedChain.find(entry => entry.path === 'node_modules/expo').version = '57.0.25';
+  stalePolicy.remediation.resolvedChain.find(entry => entry.path === 'node_modules/expo').version = '57.0.30';
   await assert.rejects(() => validate({ policy: stalePolicy }), /chain record drifted/u);
   await assert.rejects(() => validate({ lockRaw: Buffer.concat([lockRaw, Buffer.from('\n')]) }), /lock digest drifted/u);
 });

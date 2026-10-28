@@ -14,10 +14,10 @@ test('pins the SDK 57 screen-capture module without adding capture-detection per
   const dependencySource = read(
     'node_modules/expo-screen-capture/android/src/main/java/expo/modules/screencapture/ScreenCaptureModule.kt',
   );
-  const patchPath = path.join(mobileRoot, 'patches/expo-screen-capture+57.0.3.patch');
+  const patchPath = path.join(mobileRoot, 'patches/expo-screen-capture+57.0.4.patch');
 
-  assert.equal(pkg.dependencies['expo-screen-capture'], '~57.0.3');
-  assert.equal(lock.packages['node_modules/expo-screen-capture'].version, '57.0.3');
+  assert.equal(pkg.dependencies['expo-screen-capture'], '~57.0.4');
+  assert.equal(lock.packages['node_modules/expo-screen-capture'].version, '57.0.4');
   assert.deepEqual(pkg.expo?.autolinking?.android?.buildFromSource, ['expo-screen-capture']);
   assert.equal(pkg.devDependencies['patch-package'], '8.0.1');
   assert.equal(pkg.scripts.postinstall, 'patch-package --error-on-fail');

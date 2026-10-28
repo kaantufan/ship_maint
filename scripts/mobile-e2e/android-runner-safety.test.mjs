@@ -1246,7 +1246,7 @@ test('Android release closes a directory fd after triple close EIO and remains r
   }
 });
 
-test('Android Gradle template provenance binds Expo 57.0.26 and exact CNG source inventory', () => {
+test('Android Gradle template provenance binds Expo 57.0.31 and exact CNG source inventory', () => {
   const { manifest, entry, unmodified, patched } = derivedExpo57BuildTemplate;
   const expectedSources = new Map(manifest.cng.inputs.map((input) => [
     input.relativePath,
@@ -1263,7 +1263,7 @@ test('Android Gradle template provenance binds Expo 57.0.26 and exact CNG source
     const bytes = fs.readFileSync(path.join(repository, relative));
     assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), expectedSha256, relative);
   }
-  assert.equal(manifest.expo.version, '57.0.26');
+  assert.equal(manifest.expo.version, '57.0.31');
   assert.equal(entry.length, 8188);
   assert.equal(crypto.createHash('sha256').update(entry).digest('hex'), manifest.expo.templateTarball.entrySha256);
   assert.equal(unmodified.length, manifest.cng.output.bytes);
