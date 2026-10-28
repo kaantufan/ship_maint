@@ -379,7 +379,7 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         if (challenge?.eligible) {
             let lock: Awaited<ReturnType<typeof dependencies.checkAccountLock>>;
             try {
-                lock = await dependencies.checkAccountLock(lockKey, challenge.companyId);
+                lock = await dependencies.checkAccountLock(lockKey, challenge.companyId, context.ipAddress);
             } catch {
                 await bcrypt.compare(input.password, DUMMY_BCRYPT_HASH);
                 await padPublicResponse(startedAt);

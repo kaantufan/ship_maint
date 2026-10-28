@@ -509,6 +509,7 @@ describe('mobile auth service hostile boundaries', () => {
         });
         expect(harness.transaction).toHaveBeenCalledOnce();
         expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        expect(harness.checkAccountLock).toHaveBeenCalledWith(expect.any(String), COMPANY_ID, '127.0.0.1');
         if (!('accessToken' in result)) throw new Error('expected contract-v2 access token');
         expect(harness.service.tokenService.verifyAccessToken(
             result.accessToken,
