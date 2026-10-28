@@ -10,21 +10,25 @@ const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'
 
 const reviewedVersions = Object.freeze({
   express: '4.22.3',
-  'body-parser': '1.20.8',
-  qs: '6.16.0',
-  multer: '2.4.0',
+  'body-parser': '1.20.9',
+  qs: '6.16.1',
+  multer: '2.5.0',
   nodemailer: '10.0.12',
   'ip-address': '10.7.2',
-  undici: '7.29.1',
-  sharp: '0.35.4',
+  undici: '7.30.1',
+  sharp: '0.35.5',
   '@xmldom/xmldom': '0.8.15',
   'js-yaml': '4.3.2',
+  'proxy-addr': '2.0.8',
+  dompurify: '3.4.17',
+  'follow-redirects': '1.16.1',
+  'source-map-js': '1.2.2',
 });
 
 // Bull Board already uses a separate Express 5 / body-parser 2 dependency branch.
 const retainedParallelVersions = Object.freeze({
   express: ['5.2.1'],
-  'body-parser': ['2.3.0'],
+  'body-parser': ['2.4.0'],
 });
 
 function assertReviewedCopies(packages, name, version) {
@@ -59,8 +63,10 @@ test('direct dependency ranges retain the reviewed security minimum and Node flo
 
 test('security contract rejects each superseded version, including nested copies', () => {
   for (const [name, versions] of Object.entries({
-    express: ['4.22.2'], 'body-parser': ['1.20.6'], qs: ['6.15.2'], multer: ['2.3.0'],
-    nodemailer: ['9.1.1'], 'ip-address': ['10.4.0', '10.5.1', '10.7.0'], undici: ['7.29.0'],
+    express: ['4.22.2'], 'body-parser': ['1.20.6', '1.20.8'], qs: ['6.15.2', '6.16.0'], multer: ['2.3.0', '2.4.0'],
+    nodemailer: ['9.1.1'], 'ip-address': ['10.4.0', '10.5.1', '10.7.0'], undici: ['7.29.0', '7.29.1'],
+    sharp: ['0.35.4'], 'proxy-addr': ['2.0.7'], dompurify: ['3.4.13', '3.4.16'],
+    'follow-redirects': ['1.16.0'], 'source-map-js': ['1.2.1'],
   })) {
     const expected = reviewedVersions[name];
     for (const version of versions) {
