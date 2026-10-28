@@ -147,9 +147,9 @@ for (const [scope, startMarker, endMarker] of [
   const start = landingCaddy.indexOf(startMarker);
   const end = endMarker === null ? landingCaddy.length : landingCaddy.indexOf(endMarker, start + startMarker.length);
   const handlers = start >= 0 && end > start
-    ? [...landingCaddy.slice(start, end).matchAll(/^([ \t]*)handle[ \t]+(\/(?:api|mobile-private|uploads|socket\.io)\/\*)[ \t]*\{([\s\S]*?)^\1\}/gm)]
+    ? [...landingCaddy.slice(start, end).matchAll(/^([ \t]*)handle[ \t]+(\/(?:api|mobile-private|uploads|ws)\/\*)[ \t]*\{([\s\S]*?)^\1\}/gm)]
     : [];
-  for (const route of ['/api/*', '/mobile-private/*', '/uploads/*', '/socket.io/*']) {
+  for (const route of ['/api/*', '/mobile-private/*', '/uploads/*', '/ws/*']) {
     const matches = handlers.filter((handler) => handler[2] === route);
     requireMatch(
       matches.length === 1 &&
@@ -158,6 +158,15 @@ for (const [scope, startMarker, endMarker] of [
     );
   }
 }
+// Socket.IO only answers on its configured engine path. The proxy above, the
+// server and both clients must agree on /ws or real-time silently degrades.
+requireMatch(
+  /path:\s*'\/ws',/.test(read('backend/src/socket/socketServer.ts')) &&
+    /const SOCKET_PATH = '\/ws';/.test(read('frontend/src/hooks/useSocket.ts')) &&
+    /path:\s*'\/ws',/.test(read('mobile/src/delivery/realtime.ts')) &&
+    !/handle[ \t]+\/socket\.io\//.test(landingCaddy),
+  'Socket.IO server, web client, mobile client and Caddy proxy must share the /ws engine path',
+);
 const spaAssetSnippetStart = landingCaddy.indexOf('(spa_static_assets) {');
 const spaAssetSnippetEnd = spaAssetSnippetStart >= 0 ? landingCaddy.indexOf('\n}\n', spaAssetSnippetStart) : -1;
 const spaAssetSnippet = spaAssetSnippetStart >= 0 && spaAssetSnippetEnd > spaAssetSnippetStart

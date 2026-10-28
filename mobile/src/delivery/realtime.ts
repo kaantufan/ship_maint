@@ -124,7 +124,7 @@ export class MobileRealtimeClient {
     }
     if (this.stopped) return;
     const socket = io(new URL('/mobile', this.dependencies.apiOrigin).toString(), {
-      path: '/socket.io',
+      path: '/ws',
       transports: ['websocket'],
       upgrade: false,
       reconnection: false,

@@ -322,8 +322,9 @@ Disallow: /
         }
     }
 
-    # Socket.io (real-time WO comments)
-    handle /socket.io/* {
+    # Socket.IO real-time (web WO comments and the mobile namespace). The
+    # server, web client and mobile client all use the /ws engine path.
+    handle /ws/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
@@ -397,7 +398,7 @@ Disallow: /
             import backend_proxy_headers
         }
     }
-    handle /socket.io/* {
+    handle /ws/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
@@ -462,7 +463,7 @@ Disallow: /
             import backend_proxy_headers
         }
     }
-    handle /socket.io/* {
+    handle /ws/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }

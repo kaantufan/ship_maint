@@ -381,7 +381,7 @@ describe('mobile realtime acknowledgement boundaries', () => {
     await flush();
 
     expect(mockIo).toHaveBeenCalledWith('https://api.neryth.example/mobile', expect.objectContaining({
-      path: '/socket.io', transports: ['websocket'], upgrade: false, reconnection: false,
+      path: '/ws', transports: ['websocket'], upgrade: false, reconnection: false,
     }));
     fixture.socket.trigger('connect');
     expect(fixture.socket.timeout).toHaveBeenCalledWith(10_000);
