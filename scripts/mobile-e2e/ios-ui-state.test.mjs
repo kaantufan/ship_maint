@@ -13,6 +13,10 @@ test('projects only the closed sign-out action IDs without UI payload', () => {
   assert.deepEqual(projectHierarchy(Buffer.from(JSON.stringify(tree('sign-out', [tree('more-action-error')])))),
     ['more-action-error', 'sign-out']);
   assert.deepEqual(projectHierarchy(Buffer.from(JSON.stringify(tree('sign-out-private')))), []);
+  // A displaced sign-out tap that armed the adjacent deletion form is visible by fixed ID only.
+  assert.deepEqual(projectHierarchy(Buffer.from(JSON.stringify(tree('deletion-form', [tree('arm-deletion')])))),
+    ['arm-deletion', 'deletion-form']);
+  assert.deepEqual(projectHierarchy(Buffer.from(JSON.stringify(tree('deletion-current-password')))), []);
 });
 
 test('startup projection records only exact public launcher labels and protection state IDs', () => {

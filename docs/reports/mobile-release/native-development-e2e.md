@@ -114,15 +114,55 @@ substitute for a completed native scenario receipt.
 An iOS phone attempt at the earlier exact source snapshot was blocked before
 native scenarios because Xcode 26.6 exposed the iOS 26.5 simulator SDK while
 the installed simulator runtime was iOS 26.1. No platform component was
-downloaded or installed, and no iOS native claim was made.
+downloaded or installed, and no iOS native claim was made. That historical
+record remains phone `BLOCKED_ENVIRONMENT` by SDK/runtime mismatch with tablet
+`NOT_RUN` and no receipt.
+
+After the iOS 26.5 runtime was installed, two iOS phone runs on 2026-10-28 at
+exact source SHA `2018e58c93a7919e5147c40bc1abaa1bc5643ca4` failed and produced
+no `DEVELOPMENT_BUILD_PASS` receipt:
+
+- Run `9264ae845056b33a930071db8472ad19` passed the startup probes, 01 and 02,
+  and failed 03 at its iOS actor-boundary sign-out. The server held the exact
+  applied baseline (3 completed batches, 7 applied operations), but the
+  settings journal recorded only `MOUNT` (no `LOGOUT_PRESS_IN`) and the failure
+  screenshot shows the account-deletion form armed. The sign-out tap landed on
+  the adjacent deletion arm control: while the realtime channel kept failing,
+  every reconnect attempt briefly reported an error-free `connecting` status,
+  so the delivery card's needs-action label disappeared and reappeared and
+  reflowed every control below it between Maestro locating sign-out and
+  tapping it. The realtime client now keeps an unrecovered failure through
+  reconnect attempts until the channel is ready again
+  (`85719a3b2365d480b8d036ca4b665ac195822476`).
+- Run `575d595d3fd6b92ed0f44bfab2cb9017` stopped before the application at
+  `IOS_AUTOFILL_SETUP_REJECTED:flow-open` after a 3,634,876 ms command record.
+  The host entered clamshell sleep during that stage (pmset: 14:40 to 15:42
+  local). AutoFill setup commands now carry a hard per-command bound that
+  closes inherited pipes, read-only probes and idempotent Settings navigation
+  retry once after a recorded command failure, and all attempts share a
+  660-second budget (`aca2c60d96daa36e4bc96f5da91c8e8a837dc641`).
+
+At exact source SHA `86f0685f3359fae76d65a133c9ca8a358d708b7b` both iOS
+Simulator profiles produced validated receipts with all ten ordered stages
+passing, fixture cleanup and `verify-zero` passing, the hostile PostgreSQL race
+probe passing 6/6, and every claim (`physicalDevice`, `storeRelease`,
+`biometric`, `airplaneMode`) false. The phone run's AutoFill `flow-open` failed
+once (status 1) and passed on its bounded retry. Both receipts were revalidated
+with `--require-pass` against the retained redacted evidence.
+
+The Android Emulator could not be attempted on this host: the Android SDK has
+build-tools, platform-tools and platforms but no emulator binary or system
+image, and no SDK component was downloaded or installed.
 
 | Evidence | Current status |
 |---|---|
 | Fixture binding contract | `8fedb36ce98864e6c88ea4d1c53e1a73a447b012`; focused source gates passed; live PostgreSQL `NOT_RUN` |
 | Runner/receipt v2 contract | Hardened through `11f4760713123a311a676c954606f1faa3b6ca20`; full source suite 168/168 and retained Android release package scan passed |
-| iOS Simulator phone/tablet | Phone `BLOCKED_ENVIRONMENT` by SDK/runtime mismatch; tablet `NOT_RUN`; no receipt |
-| Android Emulator phone/tablet | Phone `INTERRUPTED_NO_RECEIPT` after release scan, emulator boot and Maestro 01 start; tablet `NOT_RUN` |
-| Overall development-build claim | `NOT_ESTABLISHED`; no `DEVELOPMENT_BUILD_PASS` receipt was produced |
+| iOS Simulator phone (earlier) | `2018e58c93a7919e5147c40bc1abaa1bc5643ca4`: run `9264ae845056b33a930071db8472ad19` `FAILED` at 03 `reconnect` (displaced sign-out tap); run `575d595d3fd6b92ed0f44bfab2cb9017` `FAILED` at AutoFill `flow-open` during host sleep; no receipt |
+| iOS Simulator phone | `DEVELOPMENT_BUILD_PASS` at `86f0685f3359fae76d65a133c9ca8a358d708b7b`, run `cc3bb6ff51931cc6c5508a51a84fac06`, receipt SHA-256 `8ddfee2bb233c1b0ee6b6349c9654751c7bab651662903d530c43922eb942dc2`; stages 01–09 (10/10) `PASS` |
+| iOS Simulator tablet | `DEVELOPMENT_BUILD_PASS` at `86f0685f3359fae76d65a133c9ca8a358d708b7b`, run `f0471b2dc3c36793c8a09dbf0c3ded27`, receipt SHA-256 `21ce0d18352a3ef9bc5f033f8962814e6ca650b9f3624a0ab8bb08ea852fca58`; stages 01–09 (10/10) `PASS` |
+| Android Emulator phone/tablet | Phone `INTERRUPTED_NO_RECEIPT` after release scan, emulator boot and Maestro 01 start; tablet `NOT_RUN`; on the 2026-10-28 host `BLOCKED_ENVIRONMENT` (no emulator or system image installed) |
+| Overall development-build claim | iOS Simulator phone and tablet `DEVELOPMENT_BUILD_PASS` (development evidence only); Android `NOT_ESTABLISHED`, no Android `DEVELOPMENT_BUILD_PASS` receipt was produced |
 
 ## External residuals
 
