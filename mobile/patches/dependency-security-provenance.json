@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
-  "reviewed": "2026-10-04",
+  "reviewed": "2026-10-28",
   "strategy": "Apply only immutable upstream PR library hunks with patch-package; retain original registry package names, versions, lock integrity and unfiltered npm audit findings. This is a local mitigation pending upstream published releases, not an audit exception.",
-  "scope": "Node CommonJS glob and RSA verification entry points used by Metro/Jest/Expo tooling. Forge prebuilt dist browser bundles are not modified or claimed remediated.",
+  "scope": "Node CommonJS glob entry points used by Metro/Jest/Expo tooling.",
   "packages": [
     {
       "name": "braces",
@@ -60,39 +60,7 @@
           "patchedSha256": "49dc2d8bafa74f34715a18a845bcb82ce66caaf3bab4cf117998e06b1f9a50a9"
         }
       ]
-    },
-    {
-      "name": "node-forge",
-      "version": "1.4.0",
-      "advisory": "GHSA-86w9-cpqp-85rv",
-      "registry": {
-        "tarball": "https://registry.npmjs.org/node-forge/-/node-forge-1.4.0.tgz",
-        "integrity": "sha512-LarFH0+6VfriEhqMMcLX2F7SwSXeWwnEAJEsYm5QKWchiVYVvJyV9v7UDvUv+w5HO23ZpQTXDv/GxdDdMyOuoQ==",
-        "tarballSha256": "bf9d7ca0d774235354697bd4b5e642af6505e7ce2066762c3b855138cf870820"
-      },
-      "upstream": {
-        "repository": "https://github.com/digitalbazaar/forge",
-        "pullRequest": "https://github.com/digitalbazaar/forge/pull/1152",
-        "commit": "ceba34402e329f0365134f23fe19898756527d65",
-        "diffSha256": "a8a629a1c4e69932a0b075f28651c4e8d36703dfd75faf9928c61ac52bb2fa13"
-      },
-      "patch": {
-        "path": "patches/node-forge+1.4.0.patch",
-        "sha256": "f4767ba799194c3327d7e31301ae4b4a47954690bde9f1347b475c30e002ef8f"
-      },
-      "license": {
-        "fixture": "tests/fixtures/dependency-backports/node-forge-1.4.0/LICENSE",
-        "sha256": "f63ff0e4e239244aa79280da2dd4811a0469e5e201caf5cbc0d97c3a1dff8e82"
-      },
-      "files": [
-        {
-          "path": "lib/rsa.js",
-          "fixture": "tests/fixtures/dependency-backports/node-forge-1.4.0/lib/rsa.js.source",
-          "pristineSha256": "fd4740238145ec26470eb3f06a627c72039538ce1307dbdce40521f94dfd0a50",
-          "patchedSha256": "acc22e5d36e27832c34e02dd3933aad7977d45b047eead5016520735efedc9c5"
-        }
-      ]
     }
   ],
-  "limitations": "This upstream hunk-only mitigation has not closed the strict npm HIGH audit gate. Independent review also observed a malformed NULL-parameter representation accepted by the patched Node parser; exploitability and complete ASN.1 conformance remain unverified. Do not treat this patch as a full package security fix or a production release approval."
+  "limitations": "This upstream hunk-only mitigation is not a published braces release. GHSA-vfj7-8cjw-p6xm was withdrawn on 2026-10-23 and braces has no release after 3.0.3, so npm audit no longer reports it; the depth-guard backport is retained as defense in depth until an upstream release ships the fix. node-forge was moved to the upstream 1.4.2 registry release (canonical DigestInfo verification from 1.4.1) and is no longer patched. Do not treat this patch as a full package security fix or a production release approval."
 }

@@ -16,11 +16,6 @@ const pins = {
     advisory: 'GHSA-vfj7-8cjw-p6xm',
     files: ['lib/compile.js', 'lib/constants.js', 'lib/expand.js', 'lib/parse.js', 'lib/stringify.js'],
   },
-  'node-forge': {
-    version: '1.4.0', commit: 'ceba34402e329f0365134f23fe19898756527d65',
-    patchSha256: 'f4767ba799194c3327d7e31301ae4b4a47954690bde9f1347b475c30e002ef8f',
-    advisory: 'GHSA-86w9-cpqp-85rv', files: ['lib/rsa.js'],
-  },
 };
 function stagePristine(t, record, corrupt = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-dependency-patch-'));
@@ -36,8 +31,8 @@ function stagePristine(t, record, corrupt = false) {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
     const pristine = fs.readFileSync(path.join(mobileRoot, file.fixture));
     assert.equal(sha256(pristine), file.pristineSha256);
-    fs.writeFileSync(target, corrupt && file.path === 'lib/rsa.js'
-      ? pristine.toString('utf8').replace('obj.value.length !== 2)', 'obj.value.length !== 99)') : pristine);
+    fs.writeFileSync(target, corrupt && file.path === 'lib/constants.js'
+      ? pristine.toString('utf8').replace('  MAX_LENGTH: 10000,', '  MAX_LENGTH: 99999,') : pristine);
   }
   fs.copyFileSync(path.join(mobileRoot, record.patch.path), path.join(root, record.patch.path));
   return { root, moduleRoot };
@@ -50,13 +45,14 @@ function applyPatch(root) {
 }
 
 test('upstream library backports retain original package identities and unfiltered audit policy', () => {
-  assert.equal(sha256(provenanceRaw), 'e663ab9d0f44a8bb557fcd94246de87311e9d4f706b5d977713b2eff50d9808f');
+  assert.equal(sha256(provenanceRaw), '01e83cdba8c61de7488347e0bb47f12cc5380bbc1ce24ec688eaa14ad06d6f21');
   assert.equal(provenance.schemaVersion, 1);
   assert.equal(provenance.owner, 'Neryth mobile platform maintainer (Kaan Tufan)');
-  assert.deepEqual(provenance.packages.map(record => record.name), ['braces', 'node-forge']);
+  assert.deepEqual(provenance.packages.map(record => record.name), ['braces']);
+  assert.deepEqual(fs.readdirSync(path.join(mobileRoot, 'patches')).filter(name => name.startsWith('node-forge+')), []);
   assert.equal(JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json'))).scripts.postinstall, 'patch-package --error-on-fail');
   const lock = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package-lock.json')));
-  assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, 'package-lock.json'))), '7fad8192c536916264afb95108b1258d77451582610b9f177bfbbb1d63cee882');
+  assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, 'package-lock.json'))), 'f34fa9462b35dc998a13eb2a4a863ecb83dfb4d52ab1468c0aab245c6b683ec8');
   const policy = JSON.parse(fs.readFileSync(path.join(mobileRoot, '../docs/mobile-v1/security/dependency-exceptions.json')));
   assert.deepEqual(policy.exceptions, []);
   for (const record of provenance.packages) {
@@ -95,8 +91,8 @@ for (const record of provenance.packages) {
   });
 }
 
-test('patch-package rejects a changed RSA verification prerequisite', t => {
-  const staged = stagePristine(t, provenance.packages.find(record => record.name === 'node-forge'), true);
+test('patch-package rejects a changed brace-expansion prerequisite', t => {
+  const staged = stagePristine(t, provenance.packages.find(record => record.name === 'braces'), true);
   const result = applyPatch(staged.root);
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr || result.stdout);

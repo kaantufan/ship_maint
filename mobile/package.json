@@ -121,7 +121,11 @@
       "decode-uri-component": "0.5.0"
     },
     "shell-quote": "1.11.0",
-    "source-map-js": "1.2.2"
+    "source-map-js": "1.2.2",
+    "node-forge": "1.4.2",
+    "@expo/cli": {
+      "zod": "$zod"
+    }
   },
   "engines": {
     "node": ">=22.13.0"
