@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import express, { type Response } from 'express';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
-import { _setMobileMutationAuthorizerForTesting, csrfProtection, csrfTokenSetter } from './csrf';
+import { _setMobileMutationAuthorizerForTesting, csrfProtection, csrfTokenSetter, mobileMutationAuthPolicy } from './csrf';
+import { MobileApiError } from '../services/mobileAuthService';
 
 const PUBLIC_POST_PATHS = [
     '/api/auth/login',
@@ -265,8 +266,50 @@ describe('csrfProtection', () => {
 
         await csrfProtection(req, expressResponse(res), next);
 
-        expect(authorizer).toHaveBeenCalledWith(req);
+        expect(authorizer).toHaveBeenCalledWith(req, 'STANDARD');
         expect(next).toHaveBeenCalledOnce();
+        _setMobileMutationAuthorizerForTesting();
+    });
+
+    it('authorizes device revocation with the DEVICE_RECOVERY policy its route uses', async () => {
+        const authorizer = vi.fn().mockResolvedValue({ accessToken: 'verified-mobile-token' });
+        _setMobileMutationAuthorizerForTesting(authorizer);
+        for (const path of [
+            '/api/v1/mobile/devices/00000000-0000-4000-8000-000000000001',
+            '/api/v1/mobile/devices/00000000-0000-4000-8000-000000000001/',
+            '/API/V1/Mobile/Devices/00000000-0000-4000-8000-000000000001',
+        ]) {
+            authorizer.mockClear();
+            const req = createMockReq({ method: 'DELETE', path, cookies: {}, headers: { authorization: 'Bearer t' } });
+            const next = vi.fn();
+            await csrfProtection(req, expressResponse(createMockRes()), next);
+            expect(authorizer).toHaveBeenCalledWith(req, 'DEVICE_RECOVERY');
+            expect(next).toHaveBeenCalledOnce();
+        }
+        _setMobileMutationAuthorizerForTesting();
+    });
+
+    it('keeps every other mobile mutation on the STANDARD policy', () => {
+        expect(mobileMutationAuthPolicy('DELETE', '/api/v1/mobile/devices/abc')).toBe('DEVICE_RECOVERY');
+        expect(mobileMutationAuthPolicy('delete', '/api/v1/mobile/devices/abc')).toBe('DEVICE_RECOVERY');
+        expect(mobileMutationAuthPolicy('POST', '/api/v1/mobile/devices')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('PUT', '/api/v1/mobile/devices/abc/push-token')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('DELETE', '/api/v1/mobile/devices/abc/push-token')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('DELETE', '/api/v1/mobile/attachments/abc')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('POST', '/api/v1/mobile/devices/abc')).toBe('STANDARD');
+    });
+
+    it('preserves the classified mobile authorization status so the client can refresh or retry', async () => {
+        for (const [status, code] of [[401, 'MOBILE_TOKEN_INVALID'], [403, 'MOBILE_ACCESS_DISABLED'], [503, 'MOBILE_AUTH_UNAVAILABLE']] as const) {
+            _setMobileMutationAuthorizerForTesting(vi.fn().mockRejectedValue(new MobileApiError(status, code, 'classified')));
+            const req = createMockReq({ method: 'POST', path: '/api/v1/mobile/bootstrap', cookies: {}, headers: { authorization: 'Bearer t' } });
+            const res = createMockRes();
+            const next = vi.fn();
+            await csrfProtection(req, expressResponse(res), next);
+            expect(next).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(status);
+            expect(res.body).toEqual({ error: { code, message: 'classified' } });
+        }
         _setMobileMutationAuthorizerForTesting();
     });
 
