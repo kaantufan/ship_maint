@@ -31,7 +31,62 @@ export function mobileExpectedEntityType(operationType: string): string | null {
     : null;
 }
 
-const UUIDSchema = z.string().uuid();
+/*
+ * Wire formats keep the exact acceptance rules the contract had under zod 3.
+ * zod 4's `uuid()` enforces RFC 9562 version/variant nibbles, its `email()` and
+ * `datetime()` use different patterns, and its `url()` trims and rewrites the
+ * parsed value. `z.guid()` is zod 4's name for the zod 3 any-hex 8-4-4-4-12 rule; the
+ * other legacy rules are spelled out below so the accepted set cannot drift.
+ */
+const UUIDSchema = z.guid();
+const LEGACY_EMAIL_PATTERN = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+const EmailSchema = z.string().regex(LEGACY_EMAIL_PATTERN, 'Invalid email');
+const LEGACY_DATE_PATTERN_SOURCE = '((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29'
+  + '|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))';
+/** Seconds and fractions are optional; the offset colon is optional and its digits are not range-checked. */
+const LEGACY_OFFSET_DATETIME_PATTERN = new RegExp(
+  `^${LEGACY_DATE_PATTERN_SOURCE}T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d+)?)?(Z|([+-]\\d{2}:?\\d{2}))$`,
+);
+const OffsetDateTimeSchema = z.string().regex(LEGACY_OFFSET_DATETIME_PATTERN, 'Invalid datetime');
+
+function isParseableUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Accepts anything the WHATWG URL parser accepts and returns the input unchanged. */
+const UrlStringSchema = z.string().refine(isParseableUrl, 'Invalid url');
+
+/**
+ * zod 3 `.int()` accepted every integral number; zod 4 `.int()` also rejects
+ * integers beyond Number.MAX_SAFE_INTEGER. Fields without a safe upper bound
+ * use this rule so their accepted range is unchanged.
+ */
+function integralNumber() {
+  return z.number().refine(Number.isInteger, 'Expected integer, received float');
+}
+
+/**
+ * zod 3 validated an own `__proto__` entry (as produced by JSON.parse) like any
+ * other record entry before dropping it from the output. zod 4 skips it without
+ * validation, so the entry is checked here and a hostile value still fails closed.
+ */
+function legacyRecord<Key extends z.core.$ZodRecordKey, Value extends z.ZodType>(keySchema: Key, valueSchema: Value) {
+  return z.preprocess((input, context) => {
+    const entry = input !== null && typeof input === 'object'
+      ? Object.getOwnPropertyDescriptor(input, '__proto__')
+      : undefined;
+    if (entry && (!z.safeParse(keySchema, '__proto__').success || !z.safeParse(valueSchema, entry.value).success)) {
+      context.addIssue({ code: 'custom', path: ['__proto__'], message: 'Invalid record entry' });
+    }
+    return input;
+  }, z.record(keySchema, valueSchema));
+}
+
 const CanonicalUUIDSchema = UUIDSchema.refine((value) => value === value.toLowerCase(), 'Expected a lowercase UUID');
 const SHA256Schema = z.string().regex(/^[a-f0-9]{64}$/, 'Expected a lowercase SHA-256 hash');
 const NonEmptyStringSchema = z.string().trim().min(1);
@@ -109,7 +164,7 @@ const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(
 export const IsoTimestampSchema = z.string().superRefine((value, context) => {
   const match = ISO_TIMESTAMP_PATTERN.exec(value);
   if (!match || Number.isNaN(Date.parse(value))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a parseable RFC 3339 timestamp' });
+    context.addIssue({ code: 'custom', message: 'Expected a parseable RFC 3339 timestamp' });
     return;
   }
 
@@ -123,7 +178,7 @@ export const IsoTimestampSchema = z.string().superRefine((value, context) => {
     || Number(minute) > 59
     || Number(second) > 59
   ) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a valid RFC 3339 timestamp' });
+    context.addIssue({ code: 'custom', message: 'Expected a valid RFC 3339 timestamp' });
   }
 });
 
@@ -136,10 +191,10 @@ const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.boolean(),
   z.null(),
   z.array(JsonValueSchema),
-  z.record(JsonValueSchema),
+  legacyRecord(z.string(), JsonValueSchema),
 ]));
 
-const JsonObjectSchema = z.record(JsonValueSchema);
+const JsonObjectSchema = legacyRecord(z.string(), JsonValueSchema);
 
 function utf8ByteLength(value: JsonValue): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -148,7 +203,7 @@ function utf8ByteLength(value: JsonValue): number {
 function addPayloadSizeIssue(value: JsonValue, context: z.RefinementCtx, label: string): void {
   if (utf8ByteLength(value) > MOBILE_MAX_PAYLOAD_BYTES) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: `${label} must not exceed ${MOBILE_MAX_PAYLOAD_BYTES} UTF-8 bytes`,
     });
   }
@@ -172,12 +227,12 @@ export const MobilePrincipalSnapshotSchema = z.object({
   schemaVersion: VersionSchema,
   companyId: UUIDSchema,
   principalId: UUIDSchema,
-  email: z.string().email(),
+  email: EmailSchema,
   displayName: NonEmptyStringSchema.max(256),
   role: MobileRoleSchema,
   assignedFacilityIds: z.array(UUIDSchema).min(1).superRefine((facilityIds, context) => {
     if (new Set(facilityIds).size !== facilityIds.length) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Assigned facilities must be unique' });
+      context.addIssue({ code: 'custom', message: 'Assigned facilities must be unique' });
     }
   }),
   authzVersion: VersionSchema,
@@ -190,22 +245,22 @@ export const FacilityCapabilityManifestSchema = z.object({
   companyId: UUIDSchema,
   facilityId: UUIDSchema,
   sector: NonEmptyStringSchema.max(128),
-  capabilities: z.record(NonEmptyStringSchema.max(128), z.boolean()),
-  terminology: z.record(NonEmptyStringSchema.max(128), NonEmptyStringSchema.max(256)),
+  capabilities: legacyRecord(NonEmptyStringSchema.max(128), z.boolean()),
+  terminology: legacyRecord(NonEmptyStringSchema.max(128), NonEmptyStringSchema.max(256)),
   authzVersion: VersionSchema,
   issuedAt: IsoTimestampSchema,
 }).strict();
 
 export const MobileWorkspaceResponseSchema = z.object({
   workspaceToken: z.string().min(1),
-  expiresInSeconds: z.number().int().positive(),
+  expiresInSeconds: integralNumber().positive(),
   next: z.literal('CHALLENGE'),
 }).strict();
 
 export const MobileChallengeResponseSchema = z.object({
   challenge: z.string().min(1),
   challengeToken: z.string().min(1),
-  expiresInSeconds: z.number().int().positive(),
+  expiresInSeconds: integralNumber().positive(),
   integrityVerification: z.literal('METADATA_ONLY'),
 }).strict();
 
@@ -213,7 +268,7 @@ export const MobileTokenResponseSchema = z.object({
   accessToken: z.string().min(1),
   refreshToken: z.string().min(1),
   tokenType: z.literal('Bearer'),
-  expiresInSeconds: z.number().int().positive(),
+  expiresInSeconds: integralNumber().positive(),
 }).strict();
 
 export const MobileLoginResponseSchema = MobileTokenResponseSchema.extend({
@@ -225,7 +280,7 @@ export const MobileLoginResponseSchema = MobileTokenResponseSchema.extend({
 export const MobilePrivacyLoginResponseSchema = z.object({
   privacyStatusToken: z.string().min(1),
   tokenType: z.literal('Bearer'),
-  expiresInSeconds: z.number().int().positive(),
+  expiresInSeconds: integralNumber().positive(),
   access: z.literal('PRIVACY_STATUS_ONLY'),
 }).strict();
 
@@ -258,14 +313,14 @@ export const MobileDeviceListResponseSchema = z.object({
   const ids = new Set(response.devices.map((device) => device.deviceId));
   if (ids.size !== response.devices.length) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['devices'],
       message: 'Mobile device identities must be unique',
     });
   }
   if (response.devices.filter((device) => device.isCurrent).length !== 1) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['devices'],
       message: 'Exactly one mobile device must be current',
     });
@@ -287,23 +342,23 @@ export const MobileAccountAccessModeSchema = z.enum(['FULL', 'READ_ONLY', 'BLOCK
 
 export const MobileAccountAccessRevisionSchema = z.string().length(64).regex(/^[a-f0-9]{64}$/);
 
-const NormalizedSupportEmailSchema = z.string().email().refine(
+const NormalizedSupportEmailSchema = EmailSchema.refine(
   (value) => value === value.trim().toLowerCase(),
   'Expected a normalized support email',
 );
-const NormalizedSupportUrlSchema = z.string().url().superRefine((value, context) => {
+const NormalizedSupportUrlSchema = UrlStringSchema.superRefine((value, context) => {
   let normalized: URL;
   try {
     normalized = new URL(value);
   } catch {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a normalized support URL' });
+    context.addIssue({ code: 'custom', message: 'Expected a normalized support URL' });
     return;
   }
   if (!['http:', 'https:'].includes(normalized.protocol)
     || normalized.username
     || normalized.password
     || normalized.toString() !== value) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a normalized HTTP(S) support URL' });
+    context.addIssue({ code: 'custom', message: 'Expected a normalized HTTP(S) support URL' });
   }
 });
 
@@ -313,28 +368,28 @@ export const MobileAccountAccessDatesSchema = z.object({
   readOnlyEndsAt: IsoTimestampSchema.nullable(),
 }).strict().superRefine((dates, context) => {
   if ((dates.trialStartedAt === null) !== (dates.trialEndsAt === null)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Trial dates must both be present or both be null' });
+    context.addIssue({ code: 'custom', message: 'Trial dates must both be present or both be null' });
     return;
   }
   if (dates.trialStartedAt !== null
     && dates.trialEndsAt !== null
     && Date.parse(dates.trialEndsAt) <= Date.parse(dates.trialStartedAt)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trialEndsAt'], message: 'Trial end must be after trial start' });
+    context.addIssue({ code: 'custom', path: ['trialEndsAt'], message: 'Trial end must be after trial start' });
   }
 });
 
 const MobileTrialAccountAccessDatesSchema = MobileAccountAccessDatesSchema.superRefine((dates, context) => {
   if (dates.trialStartedAt === null) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trialStartedAt'], message: 'Trial start is required' });
+    context.addIssue({ code: 'custom', path: ['trialStartedAt'], message: 'Trial start is required' });
   }
   if (dates.trialEndsAt === null) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['trialEndsAt'], message: 'Trial end is required' });
+    context.addIssue({ code: 'custom', path: ['trialEndsAt'], message: 'Trial end is required' });
   }
 });
 
 const MobileGraceAccountAccessDatesSchema = MobileAccountAccessDatesSchema.superRefine((dates, context) => {
   if (dates.readOnlyEndsAt === null) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['readOnlyEndsAt'], message: 'Read-only end is required' });
+    context.addIssue({ code: 'custom', path: ['readOnlyEndsAt'], message: 'Read-only end is required' });
   }
 });
 
@@ -429,10 +484,10 @@ export const OfflineAuthorizationLeaseSchema = z.object({
   allowedOperationTypes: z.array(NonEmptyStringSchema.max(128)).min(1),
 }).strict().superRefine((lease, context) => {
   if (Date.parse(lease.expiresAt) <= Date.parse(lease.issuedAt)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['expiresAt'], message: 'Lease expiry must be after issuance' });
+    context.addIssue({ code: 'custom', path: ['expiresAt'], message: 'Lease expiry must be after issuance' });
   }
   if (new Set(lease.allowedOperationTypes).size !== lease.allowedOperationTypes.length) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['allowedOperationTypes'], message: 'Allowed operation types must be unique' });
+    context.addIssue({ code: 'custom', path: ['allowedOperationTypes'], message: 'Allowed operation types must be unique' });
   }
 });
 
@@ -447,9 +502,9 @@ export const MobileMeResponseSchema = z.object({
   facilities: z.array(MobileFacilityEntrySchema),
   authorizationRevision: z.string().min(1),
   protocolSupport: z.object({
-    current: z.number().int(),
-    minimum: z.number().int(),
-    supported: z.array(z.number().int()),
+    current: integralNumber(),
+    minimum: integralNumber(),
+    supported: z.array(integralNumber()),
   }).strict(),
   killSwitches: z.object({
     mobileAccessDisabled: z.boolean(),
@@ -464,8 +519,8 @@ export const MobileMeResponseSchema = z.object({
     integrityProviderVerified: z.boolean(),
   }).strict(),
   offlineLeasePolicy: z.object({
-    defaultDays: z.number().int().positive(),
-    maximumDays: z.number().int().positive(),
+    defaultDays: integralNumber().positive(),
+    maximumDays: integralNumber().positive(),
     requiresCurrentAuthorization: z.boolean(),
   }).strict(),
 }).strict();
@@ -532,7 +587,7 @@ function isMobileMeAuthorityGraphCoherent(
 
 function addMobileAuthorityGraphIssue(context: z.RefinementCtx): void {
   context.addIssue({
-    code: z.ZodIssueCode.custom,
+    code: 'custom',
     message: MOBILE_AUTHORITY_GRAPH_MISMATCH,
   });
 }
@@ -586,7 +641,7 @@ export enum MobileOperationState {
   QUARANTINED = 'QUARANTINED',
 }
 
-export const MobileOperationStateSchema = z.nativeEnum(MobileOperationState);
+export const MobileOperationStateSchema = z.enum(MobileOperationState);
 
 export const MobileOperationEnvelopeSchema = z.object({
   protocolVersion: VersionSchema,
@@ -612,10 +667,10 @@ export const MobileOperationEnvelopeSchema = z.object({
   state: z.literal(MobileOperationState.QUEUED),
 }).strict().superRefine((operation, context) => {
   if (operation.dependencyIds.includes(operation.opId)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencyIds'], message: 'An operation cannot depend on itself' });
+    context.addIssue({ code: 'custom', path: ['dependencyIds'], message: 'An operation cannot depend on itself' });
   }
   if (new Set(operation.dependencyIds).size !== operation.dependencyIds.length) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencyIds'], message: 'Operation dependencies must be unique' });
+    context.addIssue({ code: 'custom', path: ['dependencyIds'], message: 'Operation dependencies must be unique' });
   }
   addPayloadSizeIssue(operation.payload, context, 'Operation payload');
 });
@@ -657,7 +712,7 @@ export const MobileSyncBatchRequestSchema = z.object({
 }).strict().superRefine((batch, context) => {
   const operationIds = new Set(batch.operations.map((operation) => operation.opId));
   if (operationIds.size !== batch.operations.length) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Operation IDs must be unique within a batch' });
+    context.addIssue({ code: 'custom', path: ['operations'], message: 'Operation IDs must be unique within a batch' });
   }
 
   for (const [index, operation] of batch.operations.entries()) {
@@ -674,7 +729,7 @@ export const MobileSyncBatchRequestSchema = z.object({
     for (const field of consistencyFields) {
       if (operation[field] !== batch[field]) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['operations', index, field],
           message: `Operation ${field} must match the batch`,
         });
@@ -684,7 +739,7 @@ export const MobileSyncBatchRequestSchema = z.object({
     for (const dependency of operation.dependencyIds) {
       if (!operationIds.has(dependency)) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['operations', index, 'dependencyIds'],
           message: 'Operation dependencies must reference operations in the same batch',
         });
@@ -693,12 +748,12 @@ export const MobileSyncBatchRequestSchema = z.object({
   }
 
   if (hasDependencyCycle(batch.operations)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Operation dependencies must not contain a cycle' });
+    context.addIssue({ code: 'custom', path: ['operations'], message: 'Operation dependencies must not contain a cycle' });
   }
 
   if (aggregatePayloadUtf8ByteLength(batch.operations.map((operation) => operation.payload)) > MOBILE_MAX_PAYLOAD_BYTES) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['operations'],
       message: `Batch payloads must not exceed ${MOBILE_MAX_PAYLOAD_BYTES} UTF-8 bytes`,
     });
@@ -750,12 +805,12 @@ export const MobileSyncBatchReceiptResponseSchema = z.object({
 
 export const MobileChangeSequenceSchema = z.string().superRefine((value, context) => {
   if (value.length > 19 || !/^[1-9][0-9]*$/.test(value)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a positive decimal sequence' });
+    context.addIssue({ code: 'custom', message: 'Expected a positive decimal sequence' });
     return;
   }
 
   if (BigInt(value) > 9_223_372_036_854_775_807n) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Sequence exceeds PostgreSQL BIGINT' });
+    context.addIssue({ code: 'custom', message: 'Sequence exceeds PostgreSQL BIGINT' });
   }
 });
 
@@ -799,7 +854,7 @@ export enum MobileEvidenceKind {
   SIGNATURE = 'SIGNATURE',
 }
 
-export const MobileEvidenceKindSchema = z.nativeEnum(MobileEvidenceKind);
+export const MobileEvidenceKindSchema = z.enum(MobileEvidenceKind);
 
 const MOBILE_V2_EVIDENCE_MIME_TYPES: Readonly<Record<MobileEvidenceKind, string>> = Object.freeze({
   [MobileEvidenceKind.PHOTO]: 'image/jpeg',
@@ -814,7 +869,7 @@ function addEvidenceKindIssues(
   if (value.protocolVersion >= 2) {
     if (!value.evidenceKind) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['evidenceKind'],
         message: 'Protocol v2 requires an evidence kind',
       });
@@ -822,14 +877,14 @@ function addEvidenceKindIssues(
     }
     if (MOBILE_V2_EVIDENCE_MIME_TYPES[value.evidenceKind] !== value.mimeType) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['mimeType'],
         message: 'Evidence MIME type does not match its kind',
       });
     }
   } else if (value.evidenceKind !== undefined) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['evidenceKind'],
       message: 'Protocol v1 preserves the legacy attachment shape',
     });
@@ -854,14 +909,14 @@ export const MobileAttachmentInitRequestSchema = z.object({
   if (request.protocolVersion >= 2) {
     if (!request.clientEvidenceId) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['clientEvidenceId'],
         message: 'Protocol v2 requires a client evidence ID',
       });
     }
     if (!request.idempotencyKey) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['idempotencyKey'],
         message: 'Protocol v2 requires an idempotency key',
       });
@@ -882,7 +937,7 @@ export const MobileAttachmentCompleteRequestSchema = z.object({
   for (let index = 1; index < request.parts.length; index += 1) {
     if (request.parts[index].partNumber <= request.parts[index - 1].partNumber) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['parts', index, 'partNumber'],
         message: 'Multipart parts must have unique, strictly increasing part numbers',
       });
@@ -913,7 +968,7 @@ export const MobileAttachmentDescriptorSchema = z.object({
   mimeType: MimeTypeSchema,
   byteSize: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sha256: SHA256Schema,
-  state: z.nativeEnum(MobileAttachmentState),
+  state: z.enum(MobileAttachmentState),
   createdAt: IsoTimestampSchema,
 }).strict().superRefine(addEvidenceKindIssues);
 
@@ -922,18 +977,18 @@ const MobileMultipartIntentPartSchema = z.object({
   byteStart: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   byteEndExclusive: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   byteLength: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
-  url: z.string().url().refine((value) => value.startsWith('https://')),
-  headers: z.record(z.string(), z.string()).optional(),
+  url: UrlStringSchema.refine((value) => value.startsWith('https://')),
+  headers: legacyRecord(z.string(), z.string()).optional(),
 }).strict().superRefine((part, context) => {
   const rangeValues = [part.byteStart, part.byteEndExclusive, part.byteLength];
   const present = rangeValues.filter((value) => value !== undefined).length;
   if (present !== 0 && present !== rangeValues.length) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Multipart range fields must be supplied together' });
+    context.addIssue({ code: 'custom', message: 'Multipart range fields must be supplied together' });
   }
   if (present === rangeValues.length
     && part.byteEndExclusive! - part.byteStart! !== part.byteLength) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['byteLength'],
       message: 'Multipart byte length must equal its exclusive range',
     });
@@ -942,7 +997,7 @@ const MobileMultipartIntentPartSchema = z.object({
 
 export const MobileMultipartIntentSchema = z.object({
   uploadId: z.string().min(1).max(4_096),
-  expiresAt: z.string().datetime({ offset: true }),
+  expiresAt: OffsetDateTimeSchema,
   parts: z.array(MobileMultipartIntentPartSchema).min(1).max(10_000),
 }).strict().superRefine((intent, context) => {
   const hasRanges = intent.parts[0]?.byteStart !== undefined;
@@ -950,14 +1005,14 @@ export const MobileMultipartIntentSchema = z.object({
     const part = intent.parts[index];
     if (part.partNumber !== index + 1) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['parts', index, 'partNumber'],
         message: 'Multipart parts must be ordered and contiguous from part one',
       });
     }
     if ((part.byteStart !== undefined) !== hasRanges) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['parts', index],
         message: 'Multipart range manifest must be consistently present',
       });
@@ -966,7 +1021,7 @@ export const MobileMultipartIntentSchema = z.object({
       const expectedStart = index === 0 ? 0 : intent.parts[index - 1].byteEndExclusive;
       if (part.byteStart !== expectedStart) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['parts', index, 'byteStart'],
           message: 'Multipart byte ranges must be contiguous from zero',
         });
@@ -980,7 +1035,7 @@ export const MobileAttachmentInitResponseSchema = z.object({
   multipartIntent: MobileMultipartIntentSchema.nullable(),
   initializationStatus: z.enum(['READY', 'PENDING', 'TERMINAL']),
   retryable: z.boolean(),
-  retryAfterSeconds: z.number().int().positive().optional(),
+  retryAfterSeconds: integralNumber().positive().optional(),
 }).strict().superRefine((response, context) => {
   const parts = response.multipartIntent?.parts;
   if (!parts) return;
@@ -988,7 +1043,7 @@ export const MobileAttachmentInitResponseSchema = z.object({
     if (parts.some((part) => part.byteStart === undefined
       || part.byteEndExclusive === undefined || part.byteLength === undefined)) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['multipartIntent', 'parts'],
         message: 'Protocol v2 requires an exact multipart byte-range manifest',
       });
@@ -996,7 +1051,7 @@ export const MobileAttachmentInitResponseSchema = z.object({
     }
     if (parts[parts.length - 1].byteEndExclusive !== response.descriptor.byteSize) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['multipartIntent', 'parts', parts.length - 1, 'byteEndExclusive'],
         message: 'Multipart range manifest must cover the declared attachment size',
       });
@@ -1004,7 +1059,7 @@ export const MobileAttachmentInitResponseSchema = z.object({
   } else if (parts.some((part) => part.byteStart !== undefined
     || part.byteEndExclusive !== undefined || part.byteLength !== undefined)) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['multipartIntent', 'parts'],
       message: 'Protocol v1 preserves the legacy multipart intent shape',
     });
@@ -1038,14 +1093,14 @@ export const MobileAttachmentCompleteResponseSchema = z.object({
 }).strict().superRefine((receipt, context) => {
   if (receipt.available !== (receipt.state === 'AVAILABLE')) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['available'],
       message: 'Availability must match server state',
     });
   }
   if (receipt.state === 'AVAILABLE' && receipt.scannerStatus !== 'CLEAN') {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['scannerStatus'],
       message: 'Available evidence must be scanner-clean',
     });
@@ -1061,7 +1116,7 @@ export const MobilePushRegistrationSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
   deviceId: UUIDSchema,
-  platform: z.nativeEnum(MobilePushPlatform),
+  platform: z.enum(MobilePushPlatform),
   token: NonEmptyStringSchema.max(4_096),
   registeredAt: IsoTimestampSchema,
 }).strict();
@@ -1226,14 +1281,14 @@ export const MobileDeepLinkAuthorizationRequestSchema = z.object({
 }).strict().superRefine((value, context) => {
   if (value.target !== 'INBOX' && !value.recordId) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['recordId'],
       message: 'The selected deep-link target requires a record ID',
     });
   }
   if (value.target === 'INBOX' && value.recordId !== undefined) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['recordId'],
       message: 'Inbox deep links do not accept a record ID',
     });
@@ -1287,14 +1342,14 @@ export const MobileRealtimeSubscriptionSchema = z.object({
 }).strict().superRefine((value, context) => {
   if (value.topic === 'WORK_ORDER' && !value.recordId) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['recordId'],
       message: 'Work-order subscriptions require a record ID',
     });
   }
   if (value.topic === 'INBOX' && value.recordId !== undefined) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['recordId'],
       message: 'Inbox subscriptions do not accept a record ID',
     });
@@ -1443,10 +1498,10 @@ export const MobileSyncRecoveryCommandResponseSchema = z.object({
 
 export const MobileOperationalProjectionSchema = z.object({
   facilityId: UUIDSchema,
-  workByStatus: z.record(NonEmptyStringSchema.max(64), z.number().int().min(0)),
-  pendingApprovals: z.number().int().min(0),
-  syncAttention: z.number().int().min(0),
-  outOfStockItems: z.number().int().min(0),
+  workByStatus: legacyRecord(NonEmptyStringSchema.max(64), integralNumber().min(0)),
+  pendingApprovals: integralNumber().min(0),
+  syncAttention: integralNumber().min(0),
+  outOfStockItems: integralNumber().min(0),
   generatedAt: IsoTimestampSchema,
 }).strict();
 
@@ -1464,7 +1519,7 @@ export const MobileDeepLinkAuthorizationResponseSchema = z.object({
 
 export const MobilePushRegistrationResponseSchema = z.object({
   deviceId: UUIDSchema,
-  platform: z.nativeEnum(MobilePushPlatform),
+  platform: z.enum(MobilePushPlatform),
   status: z.literal('REGISTERED'),
 }).strict();
 
@@ -1489,7 +1544,7 @@ function addDeletionCompletionTruthIssue(
 ): void {
   if (value.pseudonymizationComplete !== (value.status === 'COMPLETED')) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['pseudonymizationComplete'],
       message: 'Deletion completion flag does not match the authoritative status',
     });
@@ -1503,7 +1558,7 @@ export const MobileDeletionRequestCreateResponseSchema = MobileDeletionRequestSt
   replayed: z.boolean(),
   privacyStatusToken: NonEmptyStringSchema.max(16_384),
   tokenType: z.literal('Bearer'),
-  expiresInSeconds: z.number().int().positive(),
+  expiresInSeconds: integralNumber().positive(),
   access: z.literal('PRIVACY_STATUS_ONLY'),
 }).strict().superRefine(addDeletionCompletionTruthIssue);
 
@@ -1525,7 +1580,7 @@ export const MobileWorkOrderCommandResponseSchema = z.union([
       || (response.review.command === 'REQUEST_CORRECTION' && response.review.status === 'REJECTED');
     if (!matches) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['review', 'status'],
         message: 'Review command and status do not match',
       });

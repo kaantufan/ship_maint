@@ -29,7 +29,7 @@
     "test:legacy-barrel": "node scripts/legacy-barrel-resolution-check.mjs"
   },
   "dependencies": {
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^5.9.2",
