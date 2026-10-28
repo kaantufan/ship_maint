@@ -560,4 +560,44 @@ describe('mobile realtime acknowledgement boundaries', () => {
     expect(JSON.stringify(reconnect.onStatus.mock.calls)).not.toContain(secret);
     reconnect.realtime.stop();
   });
+
+  test('keeps an unrecovered failure visible through reconnect attempts until the channel is ready', async () => {
+    const fixture = client();
+    fixture.realtime.start();
+    await flush();
+    expect(fixture.onStatus.mock.calls).toEqual([['connecting']]);
+
+    // Each reconnect attempt must keep reporting the unrecovered failure. A
+    // transient error-free "connecting" would toggle the needs-action label and
+    // reflow every control below it while the user is about to tap.
+    let socket = fixture.socket;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      socket.trigger('connect_error', new Error('transport refused'));
+      socket = new MockSocket();
+      mockIo.mockReturnValueOnce(socket);
+      jest.runOnlyPendingTimers();
+      await flush();
+    }
+    expect(mockIo).toHaveBeenCalledTimes(4);
+    expect(fixture.onStatus.mock.calls.slice(1)).toEqual(
+      Array.from({ length: 6 }, () => ['connecting', 'MOBILE_REALTIME_CONNECT_FAILED']),
+    );
+
+    socket.acknowledgements.set('subscribe', { ok: true });
+    socket.trigger('connect');
+    expect(fixture.onStatus).toHaveBeenLastCalledWith('ready');
+
+    // Recovery clears the retained failure: a later drop starts a fresh record.
+    socket.trigger('disconnect', 'transport close');
+    expect(fixture.onStatus).toHaveBeenLastCalledWith('connecting', 'MOBILE_REALTIME_DISCONNECTED');
+    fixture.realtime.stop();
+    expect(fixture.onStatus).toHaveBeenLastCalledWith('disabled');
+
+    fixture.onStatus.mockClear();
+    mockIo.mockReturnValueOnce(new MockSocket());
+    fixture.realtime.start();
+    await flush();
+    expect(fixture.onStatus.mock.calls).toEqual([['connecting']]);
+    fixture.realtime.stop();
+  });
 });
