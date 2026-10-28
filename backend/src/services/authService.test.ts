@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { UserRole } from '@prisma/client';
 import crypto from 'crypto';
 import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
@@ -117,6 +117,8 @@ import {
     AuthService,
     authService,
     DeviceLimitReachedError,
+    LOGIN_LOCKOUT_POLICY,
+    loginSourceNetworkKey,
     RefreshAlreadyRotatedError,
     REFRESH_ROTATION_RETRY_GRACE_MS,
 } from './authService';
@@ -457,7 +459,7 @@ describe('AuthService', () => {
                     securityVersion: 1,
                 },
                 'test-secret-minimum-16-chars!!',
-                { expiresIn: '15m' }
+                { algorithm: 'HS256', expiresIn: '15m' }
             );
         });
 
@@ -1059,87 +1061,197 @@ describe('AuthService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('checkAccountLock', () => {
-        it('should return unlocked when there are no recent failures', async () => {
-            (mockPrisma as any).loginAttempt.count.mockResolvedValue(0);
+        const NOW = new Date('2026-10-28T12:00:00.000Z').getTime();
+        const MIN = 60 * 1000;
+        const ATTACKER = '203.0.113.7';
+        const VICTIM = '198.51.100.20';
 
-            const result = await service.checkAccountLock('user@test.com', 'company-1');
-            expect(result).toEqual({ locked: false });
+        /** Builds newest-first failure rows as the DB query returns them. */
+        function failures(...groups: Array<{ ip: string; count: number; ageMs?: number; spacingMs?: number }>) {
+            const rows = groups.flatMap(({ ip, count, ageMs = MIN, spacingMs = 1000 }) => (
+                Array.from({ length: count }, (_, i) => ({
+                    ipAddress: ip,
+                    createdAt: new Date(NOW - ageMs - i * spacingMs),
+                }))
+            ));
+            return rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        }
+
+        /** Emulates the bounded, newest-first, 24h-window query. */
+        function seed(rows: Array<{ ipAddress: string; createdAt: Date }>) {
+            mockPrisma.loginAttempt.findMany.mockImplementation(async (args: any) => (
+                rows
+                    .filter((row) => row.createdAt >= args.where.createdAt.gte)
+                    .slice(0, args.take)
+            ));
+        }
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(NOW);
         });
 
-        it('should return unlocked when failures are below threshold (4 failures)', async () => {
-            (mockPrisma as any).loginAttempt.count.mockResolvedValue(4);
-
-            const result = await service.checkAccountLock('user@test.com', 'company-1');
-            expect(result).toEqual({ locked: false });
+        afterEach(() => {
+            vi.useRealTimers();
         });
 
-        it('should lock for 15 minutes after 5 failures in 15 minutes', async () => {
-            (mockPrisma as any).loginAttempt.count.mockResolvedValue(5);
-
-            const result = await service.checkAccountLock('user@test.com', 'company-1');
-            expect(result).toEqual({
-                locked: true,
-                retryAfterMs: 15 * 60 * 1000,
-            });
+        it('returns unlocked when there are no recent failures', async () => {
+            seed([]);
+            await expect(service.checkAccountLock('user@test.com', 'company-1', VICTIM))
+                .resolves.toEqual({ locked: false });
         });
 
-        it('should lock for 15 minutes when 9 failures in 15 minutes (below second tier)', async () => {
-            (mockPrisma as any).loginAttempt.count.mockResolvedValue(9);
+        it('reads a bounded, newest-first, tenant-scoped failure window for the normalized identifier', async () => {
+            seed([]);
+            await service.checkAccountLock('  User@Test.COM  ', 'company-2', VICTIM);
 
-            const result = await service.checkAccountLock('user@test.com', 'company-1');
-            expect(result).toEqual({
-                locked: true,
-                retryAfterMs: 15 * 60 * 1000,
-            });
-        });
-
-        it('should lock for 1 hour after 10+ failures in 15 min when 1hr count is also >= 10', async () => {
-            // First count call (15-min window) returns 10
-            // Second count call (1-hour window) returns 10
-            (mockPrisma as any).loginAttempt.count
-                .mockResolvedValueOnce(10) // recentFailures (15 min)
-                .mockResolvedValueOnce(10); // hourFailures (1 hour)
-
-            const result = await service.checkAccountLock('user@test.com', 'company-1');
-            expect(result).toEqual({
-                locked: true,
-                retryAfterMs: 60 * 60 * 1000,
-            });
-        });
-
-        it('should still lock for 15 minutes when 10+ in 15min but hourly count is < 10', async () => {
-            // First count (15 min) = 10, second count (1 hour) = 8
-            (mockPrisma as any).loginAttempt.count
-                .mockResolvedValueOnce(10)
-                .mockResolvedValueOnce(8);
-
-            const result = await service.checkAccountLock('user@test.com', 'company-1');
-            expect(result).toEqual({
-                locked: true,
-                retryAfterMs: 15 * 60 * 1000,
-            });
-        });
-
-        it('should lock for exactly the boundary value of 5 failures', async () => {
-            (mockPrisma as any).loginAttempt.count.mockResolvedValue(5);
-
-            const result = await service.checkAccountLock('another@test.com', 'company-2');
-            expect(result.locked).toBe(true);
-        });
-
-        it('counts only the normalized identifier inside the selected tenant', async () => {
-            mockPrisma.loginAttempt.count.mockResolvedValue(0);
-
-            await service.checkAccountLock('  User@Test.COM  ', 'company-2');
-
-            expect(mockPrisma.loginAttempt.count).toHaveBeenCalledWith({
+            expect(mockPrisma.loginAttempt.findMany).toHaveBeenCalledWith({
                 where: {
                     email: 'user@test.com',
                     companyId: 'company-2',
                     success: false,
-                    createdAt: { gte: expect.any(Date) },
+                    createdAt: { gte: new Date(NOW - 24 * 60 * MIN) },
                 },
+                select: { ipAddress: true, createdAt: true },
+                orderBy: { createdAt: 'desc' },
+                take: 100,
             });
+        });
+
+        it('N-4: five failures from one network do not lock the real user on another network', async () => {
+            seed(failures({ ip: ATTACKER, count: 5 }));
+
+            await expect(service.checkAccountLock('user@test.com', 'company-1', VICTIM))
+                .resolves.toEqual({ locked: false });
+            const attacker = await service.checkAccountLock('user@test.com', 'company-1', ATTACKER);
+            expect(attacker).toMatchObject({ locked: true, scope: 'source' });
+        });
+
+        it('keeps the per-source progressive limit: 4 failures pass, the 5th in 15 minutes locks', async () => {
+            seed(failures({ ip: ATTACKER, count: 4 }));
+            await expect(service.checkAccountLock('user@test.com', 'company-1', ATTACKER))
+                .resolves.toEqual({ locked: false });
+
+            seed(failures({ ip: ATTACKER, count: 5, ageMs: MIN, spacingMs: 0 }));
+            await expect(service.checkAccountLock('user@test.com', 'company-1', ATTACKER))
+                .resolves.toEqual({ locked: true, retryAfterMs: 14 * MIN, scope: 'source' });
+        });
+
+        it('escalates the per-source lock to one hour at 10 failures in an hour', async () => {
+            // Spread over 50 minutes, so the 15-minute tier is not tripped.
+            seed(failures({ ip: ATTACKER, count: 10, ageMs: 5 * MIN, spacingMs: 5 * MIN }));
+            const result = await service.checkAccountLock('user@test.com', 'company-1', ATTACKER);
+            // The 10th newest failure is 50 minutes old -> 10 minutes left.
+            expect(result).toEqual({ locked: true, retryAfterMs: 10 * MIN, scope: 'source' });
+        });
+
+        it('caps a single network at 20 failures per day so it cannot exhaust the account budget', async () => {
+            seed(failures({ ip: ATTACKER, count: 20, ageMs: 2 * 60 * MIN, spacingMs: 30 * MIN }));
+            const result = await service.checkAccountLock('user@test.com', 'company-1', ATTACKER);
+            expect(result).toMatchObject({ locked: true, scope: 'source' });
+            await expect(service.checkAccountLock('user@test.com', 'company-1', VICTIM))
+                .resolves.toEqual({ locked: false });
+        });
+
+        it('groups an IPv4 /24 so rotating addresses inside one allocation shares one budget', async () => {
+            seed(Array.from({ length: 5 }, (_, i) => ({
+                ipAddress: `203.0.113.${10 + i}`,
+                createdAt: new Date(NOW - MIN - i * 1000),
+            })));
+            await expect(service.checkAccountLock('user@test.com', 'company-1', '203.0.113.200'))
+                .resolves.toMatchObject({ locked: true, scope: 'source' });
+            await expect(service.checkAccountLock('user@test.com', 'company-1', '203.0.114.1'))
+                .resolves.toEqual({ locked: false });
+        });
+
+        it('groups an IPv6 /64 regardless of textual form', async () => {
+            seed(failures({ ip: '2001:db8:1:2::a', count: 5 }));
+            await expect(service.checkAccountLock('user@test.com', 'company-1', '2001:0db8:0001:0002:ffff::1'))
+                .resolves.toMatchObject({ locked: true, scope: 'source' });
+            await expect(service.checkAccountLock('user@test.com', 'company-1', '2001:db8:1:3::a'))
+                .resolves.toEqual({ locked: false });
+        });
+
+        it('lets the real user in from a new network under a distributed attack below the global ceiling', async () => {
+            // 29 failures in the last hour spread over many networks: every
+            // attacker network may be locked, but the account is not.
+            const rows = Array.from({ length: 29 }, (_, i) => ({
+                ipAddress: `10.${i}.0.1`,
+                createdAt: new Date(NOW - MIN - i * MIN),
+            }));
+            seed(rows);
+            await expect(service.checkAccountLock('user@test.com', 'company-1', VICTIM))
+                .resolves.toEqual({ locked: false });
+        });
+
+        it('locks every source once the hourly account-wide ceiling is reached', async () => {
+            const rows = Array.from({ length: 30 }, (_, i) => ({
+                ipAddress: `10.${i}.0.1`,
+                createdAt: new Date(NOW - MIN - i * MIN),
+            }));
+            seed(rows);
+            const result = await service.checkAccountLock('user@test.com', 'company-1', VICTIM);
+            // 30th newest failure is 30 minutes old -> 30 minutes remain.
+            expect(result).toEqual({ locked: true, retryAfterMs: 30 * MIN, scope: 'account' });
+        });
+
+        it('locks every source once the daily account-wide ceiling is reached', async () => {
+            // 100 failures over ~25 networks spread across 23 hours: no
+            // hourly or per-source tier trips, only the daily account cap.
+            const rows = Array.from({ length: 100 }, (_, i) => ({
+                ipAddress: `10.${i % 25}.0.1`,
+                createdAt: new Date(NOW - MIN - i * 13 * MIN),
+            }));
+            seed(rows);
+            const result = await service.checkAccountLock('user@test.com', 'company-1', VICTIM);
+            expect(result).toMatchObject({ locked: true, scope: 'account' });
+            expect(result.retryAfterMs).toBeGreaterThan(0);
+        });
+
+        it('falls back to strict account-wide counting when the caller has no client address', async () => {
+            seed(failures({ ip: ATTACKER, count: 5 }));
+            await expect(service.checkAccountLock('user@test.com', 'company-1'))
+                .resolves.toMatchObject({ locked: true, scope: 'source' });
+            await expect(service.checkAccountLock('user@test.com', 'company-1', 'unknown'))
+                .resolves.toMatchObject({ locked: true, scope: 'source' });
+        });
+
+        it('unlocks once the triggering failures age out of their window', async () => {
+            seed(failures({ ip: ATTACKER, count: 5, ageMs: 16 * MIN, spacingMs: 0 }));
+            await expect(service.checkAccountLock('user@test.com', 'company-1', ATTACKER))
+                .resolves.toEqual({ locked: false });
+        });
+
+        it('keeps the account-wide ceiling well above the per-source limits', () => {
+            const source = Object.fromEntries(LOGIN_LOCKOUT_POLICY.source.map((r) => [r.windowMs, r.maxFailures]));
+            for (const rule of LOGIN_LOCKOUT_POLICY.account) {
+                expect(rule.maxFailures).toBeGreaterThanOrEqual(2 * (source[rule.windowMs] ?? 0));
+            }
+            // Brute-force budget per account per day must not exceed the old
+            // account-wide policy (~10 per hour).
+            const daily = LOGIN_LOCKOUT_POLICY.account.find((r) => r.windowMs === 24 * 60 * MIN);
+            expect(daily?.maxFailures).toBeLessThanOrEqual(240);
+        });
+    });
+
+    describe('loginSourceNetworkKey', () => {
+        it.each([
+            ['203.0.113.7', 'v4:203.0.113'],
+            ['::ffff:203.0.113.7', 'v4:203.0.113'],
+            ['::ffff:cb00:7107', 'v4:203.0.113'],
+            ['2001:db8::1', 'v6:2001:0db8:0000:0000'],
+            ['2001:0DB8:0000:0000:ffff::1', 'v6:2001:0db8:0000:0000'],
+            ['[2001:db8:1:2::5]', 'v6:2001:0db8:0001:0002'],
+            ['fe80::1%eth0', 'v6:fe80:0000:0000:0000'],
+            ['64:ff9b::203.0.113.7', 'v6:0064:ff9b:0000:0000'],
+            ['::1', 'v6:0000:0000:0000:0000'],
+            ['garbage', 'raw:garbage'],
+        ])('%s -> %s', (input, expected) => {
+            expect(loginSourceNetworkKey(input)).toBe(expected);
+        });
+
+        it.each([undefined, null, '', '  ', 'unknown'])('returns null for %j', (input) => {
+            expect(loginSourceNetworkKey(input as any)).toBeNull();
         });
     });
 

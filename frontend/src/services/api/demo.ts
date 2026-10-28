@@ -5,8 +5,9 @@ export const demoAPI = {
         const { data } = await api.post('/demo/seed', sector ? { sector } : {});
         return data;
     },
-    clearDemoData: async () => {
-        const { data } = await api.delete('/demo/clear');
+    /** Irreversible: the backend requires a fresh password re-authentication. */
+    clearDemoData: async (currentPassword: string) => {
+        const { data } = await api.delete('/demo/clear', { data: { currentPassword } });
         return data;
     },
     completeOnboarding: async () => {

@@ -475,7 +475,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                ip: '127.0.0.1',
+                ip: '203.0.113.9',
                 headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
@@ -483,7 +483,8 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(429);
             expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
-            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1');
+            // N-4: the lockout is evaluated for the caller's own network.
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1', '203.0.113.9');
         });
 
         it('requires an organization before any shared-host user lookup', async () => {
@@ -2179,7 +2180,7 @@ describe('Auth Routes', () => {
                     authzVersion: expect.any(String),
                 }),
                 expect.any(String),
-                { expiresIn: '30m' },
+                { algorithm: 'HS256', expiresIn: '30m' },
             );
         });
 
@@ -2282,6 +2283,32 @@ describe('Auth Routes', () => {
             expect(tenantDb.user.updateMany.mock.calls[0][0].data.status).toBeUndefined();
             expect(tenantDb.company.updateMany).not.toHaveBeenCalled();
             expect(mockJwt.sign).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['a short token', { token: 'short' }],
+            ['a missing token', {}],
+            ['a non-string token', { token: 12345678901234 }],
+            ['an object token', { token: { $gt: '' } }],
+        ])('Y-4: returns the same invalid-or-expired error for %s', async (_label, body) => {
+            mockPrisma.user.findFirst.mockResolvedValue(null);
+            const malformedReq = createMockReq({ method: 'POST', body });
+            const malformedRes = buildRes();
+            await runRouteStack('post', '/verify-email', malformedReq, malformedRes);
+
+            const unknownReq = createMockReq({
+                method: 'POST',
+                body: { token: 'a-token-that-is-long-enough-but-unknown' },
+            });
+            const unknownRes = buildRes();
+            await runRouteStack('post', '/verify-email', unknownReq, unknownRes);
+
+            expect(malformedRes.statusCode).toBe(400);
+            expect(malformedRes.body).toEqual(unknownRes.body);
+            expect(malformedRes.body.error).toEqual({
+                code: 'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+                message: 'Invalid or expired verification token',
+            });
         });
 
         it('should handle internal error in verify-email', async () => {
@@ -2462,6 +2489,59 @@ describe('Auth Routes', () => {
             expect(res.body.error.code).toBe('INVALID_INPUT');
             expect(mockJwt.verify).not.toHaveBeenCalled();
             expect(mockBcrypt.hash).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['an empty body', {}],
+            ['a missing password', { setupToken: 'a-setup-token-long-enough-for-validation' }],
+            ['a non-string password', { setupToken: 'a-setup-token-long-enough-for-validation', password: 12345678 }],
+            ['a truncated setup token', { setupToken: 'short', password: 'weak' }],
+            ['a non-string setup token', { setupToken: ['x'.repeat(30)], password: 'StrongPass123' }],
+        ])('O-4: returns a generic error without the password policy for %s', async (_label, body) => {
+            const req = createMockReq({ method: 'POST', body });
+            const res = buildRes();
+
+            await runRouteStack('post', '/set-password', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({ code: 'INVALID_INPUT', message: 'Invalid request' });
+            expect(JSON.stringify(res.body)).not.toMatch(/uppercase|lowercase|UTF-8|8-72/i);
+            expect(mockJwt.verify).not.toHaveBeenCalled();
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+        });
+
+        it('O-4: still explains the policy for a well-formed request with a weak password', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'a-setup-token-long-enough-for-validation', password: 'alllowercase1' },
+            });
+            const res = buildRes();
+
+            await runRouteStack('post', '/set-password', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_INPUT');
+            expect(res.body.error.message).toBe(PASSWORD_POLICY_MESSAGE);
+            expect(mockJwt.verify).not.toHaveBeenCalled();
+        });
+
+        it('N-8: verifies the setup token with a pinned HS256 algorithm', async () => {
+            mockJwt.verify.mockImplementationOnce(() => { throw new Error('invalid algorithm'); });
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'a-setup-token-long-enough-for-validation', password: 'StrongPass123' },
+            });
+            const res = buildRes();
+
+            await runRouteStack('post', '/set-password', req, res);
+
+            expect(mockJwt.verify).toHaveBeenCalledWith(
+                'a-setup-token-long-enough-for-validation',
+                expect.any(String),
+                { algorithms: ['HS256'] },
+            );
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_TOKEN');
         });
 
         it('rejects a setup challenge after the verified email changes', async () => {
@@ -3363,7 +3443,7 @@ describe('Auth Routes', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1');
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1', expect.any(String));
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
@@ -3439,7 +3519,7 @@ describe('Auth Routes', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2');
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2', expect.any(String));
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
@@ -3472,11 +3552,13 @@ describe('Auth Routes', () => {
             1,
             'duplicate@example.com',
             'company-1',
+            expect.any(String),
         );
         expect(mockAuthService.checkAccountLock).toHaveBeenNthCalledWith(
             2,
             'duplicate@example.com',
             'company-2',
+            expect.any(String),
         );
     });
 

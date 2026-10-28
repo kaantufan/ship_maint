@@ -309,6 +309,7 @@ router.post('/login',
                 const directLock = await authService.checkAccountLock(
                     workspaceLogin.candidate.email,
                     workspaceLogin.candidate.companyId,
+                    ipAddress,
                 );
                 if (directLock.locked) {
                     res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
@@ -336,15 +337,19 @@ router.post('/login',
                 return;
             }
 
-            // Account lockout is tenant-scoped. The separate route limiter
-            // remains IP-scoped and covers invalid or missing organizations.
-            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId);
+            // Account lockout is tenant-scoped and counted per (account,
+            // client network) plus a higher account-wide ceiling, so failures
+            // from one network cannot lock the real user out everywhere. The
+            // separate route limiter remains IP-scoped and covers invalid or
+            // missing organizations.
+            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId, ipAddress);
             if (lockCheck.locked) {
-                const retryMinutes = Math.ceil((lockCheck.retryAfterMs || 0) / 60000);
+                const retryMinutes = Math.max(1, Math.ceil((lockCheck.retryAfterMs || 0) / 60000));
                 logger.warn('Account locked due to too many failed attempts', {
                     identifier,
                     companyId: authenticationCompanyId,
                     ipAddress,
+                    lockScope: lockCheck.scope,
                 });
                 res.status(429).json(buildErrorResponse(
                     'ACCOUNT_LOCKED',
@@ -537,7 +542,9 @@ router.post('/select-workspace',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId);
+            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
+            const userAgent = req.headers['user-agent'] || '';
+            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId, ipAddress);
             if (selectionLock.locked) {
                 clearWorkspaceLoginNonceCookie(res);
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
@@ -554,8 +561,6 @@ router.post('/select-workspace',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
-            const userAgent = req.headers['user-agent'] || '';
             await authService.recordLoginAttempt(tokens.user.email, ipAddress, true, tokens.user.companyId, userAgent);
             clearWorkspaceLoginNonceCookie(res);
             sendAuthenticatedLoginResponse(res, tokens);
@@ -663,7 +668,9 @@ router.post('/logout', async (req: Request, res: Response) => {
                 type?: string;
             } | undefined;
             try {
-                decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                decoded = jwt.verify(accessToken, config.jwtSecret, {
+                    algorithms: ['HS256'],
+                }) as {
                     userId?: string;
                     companyId?: string;
                     type?: string;
@@ -1382,20 +1389,28 @@ router.get('/verify-email', (req: Request, res: Response) => {
     }
 });
 
+function sendInvalidVerificationToken(res: Response): void {
+    res.status(400).json(buildErrorResponse(
+        'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+        'Invalid or expired verification token',
+    ));
+}
+
 // ============================================
 // VERIFY EMAIL — atomically consumes the email token and issues a bound setup challenge
 // ============================================
 router.post('/verify-email',
-    body('token').isLength({ min: 10 }),
+    body('token').isString().isLength({ min: 10 }),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json(buildErrorResponse('INVALID_TOKEN', 'Invalid token'));
+            const token: unknown = req.body?.token;
+            // Malformed, unknown, consumed and expired tokens share one
+            // response so the endpoint cannot be used to probe token state.
+            if (!errors.isEmpty() || typeof token !== 'string') {
+                sendInvalidVerificationToken(res);
                 return;
             }
-
-            const { token } = req.body;
 
             const now = new Date();
             const signedRouting = verifyInvitationRoutingToken(token, now);
@@ -1416,10 +1431,7 @@ router.post('/verify-email',
                     });
 
             if (!user) {
-                res.status(400).json(buildErrorResponse(
-                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
-                    'Invalid or expired verification token',
-                ));
+                sendInvalidVerificationToken(res);
                 return;
             }
 
@@ -1477,10 +1489,7 @@ router.post('/verify-email',
                 });
             });
             if (!verifiedState) {
-                res.status(400).json(buildErrorResponse(
-                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
-                    'Invalid or expired verification token',
-                ));
+                sendInvalidVerificationToken(res);
                 return;
             }
             invalidateUserCache(verifiedState.id);
@@ -1517,7 +1526,7 @@ router.post('/verify-email',
                     authzVersion: buildUserAuthorizationVersion(verifiedState as any),
                 },
                 config.jwtSecret,
-                { expiresIn: '30m' }
+                { algorithm: 'HS256', expiresIn: '30m' }
             );
 
             logger.info('Email verified, setup token issued', { userId: verifiedState.id });
@@ -1542,16 +1551,20 @@ router.post('/verify-email',
 // SET PASSWORD — completes registration after /verify-email (P0-3)
 // ============================================
 router.post('/set-password',
-    body('setupToken').isLength({ min: 20 }),
-    body('password').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
+    body('setupToken').isString().isLength({ min: 20 }),
+    body('password').isString().notEmpty(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
+            const setupToken: unknown = req.body?.setupToken;
+            const password: unknown = req.body?.password;
+            // A malformed request (missing/non-string fields, truncated setup
+            // token) gets a generic message; the password policy is only
+            // described once a well-formed request carries a weak password.
+            if (!errors.isEmpty() || typeof setupToken !== 'string' || typeof password !== 'string') {
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Invalid request' } });
                 return;
             }
-            const { setupToken, password } = req.body;
             if (!satisfiesPasswordPolicy(password)) {
                 res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
                 return;
@@ -1559,7 +1572,9 @@ router.post('/set-password',
 
             let payload: any;
             try {
-                payload = jwt.verify(setupToken, config.jwtSecret);
+                payload = jwt.verify(setupToken, config.jwtSecret, {
+                    algorithms: ['HS256'],
+                });
             } catch {
                 res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token is invalid or expired' } });
                 return;

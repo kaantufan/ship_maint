@@ -1,5 +1,5 @@
 import { prisma } from '../config/database';
-import { CriticalLevel, Sector, NotificationType, Prisma } from '@prisma/client';
+import { CriticalLevel, LogAction, Sector, NotificationType, Prisma } from '@prisma/client';
 import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
@@ -588,10 +588,24 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     };
 }
 
+export interface DemoClearActor {
+    userId: string;
+    userNameSnapshot: string;
+    ipAddress: string;
+    isGodSession?: boolean;
+}
+
 /**
  * Clears all demo/generated data for a company, keeping the company, admin user, and defaults.
+ *
+ * Activity log rows are never deleted: they are the tenant's audit trail and
+ * must survive a demo reset. The clear itself is recorded in the same
+ * transaction, so a successful wipe always leaves an attributable entry.
  */
-export async function clearDemoData(companyId: string): Promise<{ affectedUserIds: string[] }> {
+export async function clearDemoData(
+    companyId: string,
+    actor: DemoClearActor,
+): Promise<{ affectedUserIds: string[] }> {
     const db = getTenantPrisma(companyId);
     const affectedUserIds = await db.$transaction(async (tx: any) => {
         const affectedUsers = await tx.user.findMany({
@@ -621,7 +635,6 @@ export async function clearDemoData(companyId: string): Promise<{ affectedUserId
         await tx.stockMovement.deleteMany({ where: { companyId } });
         await tx.inventoryCommand.deleteMany({ where: { companyId } });
         await tx.notification.deleteMany({ where: { companyId } });
-        await tx.activityLog.deleteMany({ where: { companyId } });
         await tx.workOrderChecklist.deleteMany({ where: { companyId } });
         await tx.workOrder.deleteMany({ where: { companyId } });
         await tx.maintenanceRecord.deleteMany({ where: { companyId } });
@@ -637,7 +650,7 @@ export async function clearDemoData(companyId: string): Promise<{ affectedUserId
         await tx.supplier.deleteMany({ where: { companyId } });
         await tx.part.deleteMany({ where: { companyId } });
         await tx.system.deleteMany({ where: { companyId } });
-        await tx.facility.deleteMany({ where: { companyId } });
+        const deletedFacilities = await tx.facility.deleteMany({ where: { companyId } });
 
         for (const user of affectedUsers) {
             const touched = await tx.user.updateMany({
@@ -648,6 +661,25 @@ export async function clearDemoData(companyId: string): Promise<{ affectedUserId
                 throw new Error(`Personnel authorization changed during demo clear: ${user.id}`);
             }
         }
+
+        await tx.activityLog.create({
+            data: {
+                action: LogAction.DELETE,
+                entityType: 'DemoData',
+                entityId: companyId,
+                description: 'Demo data cleared after password re-authentication',
+                metadata: {
+                    reauthenticated: true,
+                    deletedFacilityCount: deletedFacilities?.count ?? 0,
+                    affectedUserCount: affectedUsers.length,
+                    isGodSession: actor.isGodSession === true,
+                },
+                userId: actor.userId,
+                userNameSnapshot: actor.userNameSnapshot,
+                companyId,
+                ipAddress: actor.ipAddress,
+            },
+        });
         return affectedUsers.map(({ id }: { id: string }) => id);
     }, { timeout: 30_000 });
 
