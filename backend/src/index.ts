@@ -184,7 +184,7 @@ const releaseGeneralRateLimitMax = (
 ) ? 10_000 : 500;
 
 const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
-    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl)
+    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/totp|admin\/recovery-codes|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl)
     || /^\/api(?:\/v1)?\/register(?:\/|\?|$)/.test(requestUrl);
 
 const generalLimiter = rateLimit({
@@ -209,15 +209,47 @@ const generalLimiter = rateLimit({
     validate: false,
 });
 
-const authLimiter = rateLimit({
+// Platform-admin endpoints are served on the admin host, where every caller
+// resolves to the `global` tenant. Key them by client address in their own
+// namespace. Address rotation is bounded by the Redis-backed per-administrator
+// caps in adminRateLimitService, not by this edge limiter.
+const adminAuthKeyGenerator = (req: express.Request): string =>
+    `admin:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+
+// Second-factor completion steps. Their failures are also capped per challenge
+// and per administrator (cross-IP) in services/adminRateLimitService.ts.
+const isAdminMfaLoginPath = (requestUrl: string): boolean =>
+    /^\/api(?:\/v1)?\/auth\/admin\/login\/(?:totp|recovery\/verify|passkey\/verify)(?:\/|\?|$)/.test(requestUrl);
+
+// Per-IP edge limiter for one authentication surface. Each surface gets its
+// own instance (and therefore its own in-memory counter store) so failures on
+// one surface — e.g. tenant logins from a shared NAT — can never exhaust the
+// budget of another, such as platform-admin login. These counters are
+// process-local; the security-relevant per-account and per-challenge limits
+// for platform admins are Redis-backed in adminRateLimitService.
+const createAuthAttemptLimiter = (
+    keyGenerator: (req: express.Request) => string,
+    skip?: (req: express.Request) => boolean,
+) => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
     message: { success: false, error: 'Too many login attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator,
+    ...(skip ? { skip } : {}),
     validate: false,
 });
+
+const tenantLoginLimiter = createAuthAttemptLimiter(tenantKeyGenerator);
+const workspaceSelectionLimiter = createAuthAttemptLimiter(tenantKeyGenerator);
+// Mounted on the /admin/login prefix, which also matches the MFA sub-steps;
+// those are counted by adminMfaLimiter instead of the password budget.
+const adminPasswordLoginLimiter = createAuthAttemptLimiter(
+    adminAuthKeyGenerator,
+    (req) => isAdminMfaLoginPath(req.originalUrl),
+);
+const adminMfaLimiter = createAuthAttemptLimiter(adminAuthKeyGenerator);
 
 // P3-03 hardening (12 May 2026): track origin-less requests for visibility.
 // Server-to-server, mobile apps, and curl legitimately have no Origin header,
@@ -418,24 +450,33 @@ const refreshLimiter = rateLimit({
 //   We now mount each limiter on both prefixes. When the legacy `/` mount in
 //   routes/index.ts:196 is removed, the corresponding entries below can also drop.
 app.use('/api', generalLimiter);
-app.use('/api/auth/login', authLimiter);
-app.use('/api/v1/auth/login', authLimiter);
-app.use('/api/auth/select-workspace', authLimiter);
-app.use('/api/v1/auth/select-workspace', authLimiter);
-app.use('/api/auth/admin/login', authLimiter);
-app.use('/api/v1/auth/admin/login', authLimiter);
+app.use('/api/auth/login', tenantLoginLimiter);
+app.use('/api/v1/auth/login', tenantLoginLimiter);
+app.use('/api/auth/select-workspace', workspaceSelectionLimiter);
+app.use('/api/v1/auth/select-workspace', workspaceSelectionLimiter);
+// Admin password login and password+recovery-code login (/admin/login/recovery).
+app.use('/api/auth/admin/login', adminPasswordLoginLimiter);
+app.use('/api/v1/auth/admin/login', adminPasswordLoginLimiter);
+// Admin MFA completion: TOTP, challenge recovery code, passkey.
+app.use('/api/auth/admin/login/totp', adminMfaLimiter);
+app.use('/api/v1/auth/admin/login/totp', adminMfaLimiter);
+app.use('/api/auth/admin/login/recovery/verify', adminMfaLimiter);
+app.use('/api/v1/auth/admin/login/recovery/verify', adminMfaLimiter);
+app.use('/api/auth/admin/login/passkey/verify', adminMfaLimiter);
+app.use('/api/v1/auth/admin/login/passkey/verify', adminMfaLimiter);
 app.use('/api/auth/forgot-password', forgotPasswordLimiter);
 app.use('/api/v1/auth/forgot-password', forgotPasswordLimiter);
 app.use('/api/auth/reset-password', resetPasswordLimiter);
 app.use('/api/v1/auth/reset-password', resetPasswordLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
 app.use('/api/v1/auth/refresh', refreshLimiter);
-// Brute-force protection for admin authenticator/recovery verification and
-// email-verify / set-password. Both public API aliases share the same limiter.
-app.use('/api/auth/admin/totp', authLimiter);
-app.use('/api/v1/auth/admin/totp', authLimiter);
-app.use('/api/auth/admin/recovery-codes', authLimiter);
-app.use('/api/v1/auth/admin/recovery-codes', authLimiter);
+// Brute-force protection for authenticated admin authenticator/recovery-code
+// verification and email-verify / set-password. Both public API aliases share
+// the same limiter.
+app.use('/api/auth/admin/totp', adminMfaLimiter);
+app.use('/api/v1/auth/admin/totp', adminMfaLimiter);
+app.use('/api/auth/admin/recovery-codes', adminMfaLimiter);
+app.use('/api/v1/auth/admin/recovery-codes', adminMfaLimiter);
 app.use('/api/auth/verify-email', verifyEmailLimiter);
 app.use('/api/v1/auth/verify-email', verifyEmailLimiter);
 app.use('/api/auth/set-password', setPasswordLimiter);
