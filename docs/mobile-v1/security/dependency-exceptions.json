@@ -12,7 +12,7 @@
       "GHSA-w3rx-r6r6-pgpr",
       "GHSA-5p2g-fcmc-qvqq"
     ],
-    "mobileLockSha256": "7fad8192c536916264afb95108b1258d77451582610b9f177bfbbb1d63cee882",
+    "mobileLockSha256": "a4c744f039a7144325c6157afd90a6fc2e58f13092a327939e33ee62cb1bed6c",
     "resolvedChain": [
       {
         "path": "node_modules/expo",

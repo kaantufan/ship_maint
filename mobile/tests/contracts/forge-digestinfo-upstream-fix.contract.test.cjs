@@ -7,9 +7,24 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const test = require('node:test');
 const mobileRoot = path.resolve(__dirname, '../..');
+const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const forge = require(path.join(mobileRoot, 'node_modules/node-forge'));
 const expo = require(path.join(mobileRoot, 'node_modules/@expo/code-signing-certificates'));
-const record = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'patches/dependency-security-provenance.json'))).packages.find(item => item.name === 'node-forge');
+// GHSA-86w9-cpqp-85rv (CVE-2026-85393) and the non-canonical DigestInfo report GHSA-6qrw-m8cv-hcxf are fixed
+// upstream in node-forge 1.4.1 (canonical DER DigestInfo re-encoding); 1.4.2 only restores Buffer input to pem.decode.
+const upstream = {
+  version: '1.4.2',
+  tarball: 'https://registry.npmjs.org/node-forge/-/node-forge-1.4.2.tgz',
+  integrity: 'sha512-rRtAR5XLJ8gCKd9du4qrKAsgCG1ObGP4gLeNJMa4vYSeq4bmBMOJk5IHkrviBV0q7uoAJlVd8HEQYQSVUb4FGQ==',
+  rsaSha256: '6632e195295ce76f6bb9131ee770dcd6cc1ee4ffac7906302208b00faf95a87f',
+};
+// The pristine 1.4.0 lib/rsa.js is kept only as the regression reference that reproduces the original acceptance.
+const original = {
+  fixture: 'tests/fixtures/dependency-backports/node-forge-1.4.0/lib/rsa.js.source',
+  sha256: 'fd4740238145ec26470eb3f06a627c72039538ce1307dbdce40521f94dfd0a50',
+  license: 'tests/fixtures/dependency-backports/node-forge-1.4.0/LICENSE',
+  licenseSha256: 'f63ff0e4e239244aa79280da2dd4811a0469e5e201caf5cbc0d97c3a1dff8e82',
+};
 const fixture = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'tests/fixtures/dependency-backports/node-forge-1.4.0/nested-digestalgorithm.json')));
 const invalidDigestInfo = /does not contain a valid RSASSA-PKCS1-v1_5 DigestInfo/u;
 const pair = crypto.generateKeyPairSync('rsa', {
@@ -24,27 +39,32 @@ function stageOriginal(t) {
   for (const name of ['node-forge', '@expo/code-signing-certificates']) {
     fs.cpSync(path.join(mobileRoot, 'node_modules', name), path.join(root, 'node_modules', name), { recursive: true });
   }
-  for (const file of record.files) {
-    fs.copyFileSync(path.join(mobileRoot, file.fixture), path.join(root, 'node_modules/node-forge', file.path));
-  }
+  const source = fs.readFileSync(path.join(mobileRoot, original.fixture));
+  assert.equal(sha256(source), original.sha256);
+  fs.writeFileSync(path.join(root, 'node_modules/node-forge/lib/rsa.js'), source);
   return {
     forge: require(path.join(root, 'node_modules/node-forge')),
     expo: require(path.join(root, 'node_modules/@expo/code-signing-certificates')),
   };
 }
-function nestedDigestSignature(module, digest, { includeNull = true, extra = 'octet' } = {}) {
+function signDigestInfo(der) {
+  return crypto.privateEncrypt({ key: pair.privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+    Buffer.from(der, 'binary')).toString('binary');
+}
+function digestInfoDer(module, digest, { includeNull = true, extra = 'octet', nullContent = '' } = {}) {
   const asn1 = module.asn1;
   const universal = (type, constructed, value) => asn1.create(asn1.Class.UNIVERSAL, type, constructed, value);
   const algorithm = [universal(asn1.Type.OID, false, asn1.oidToDer(module.pki.oids.sha256).getBytes())];
-  if (includeNull) algorithm.push(universal(asn1.Type.NULL, false, ''));
+  if (includeNull) algorithm.push(universal(asn1.Type.NULL, false, nullContent));
   if (extra === 'octet') algorithm.push(universal(asn1.Type.OCTETSTRING, false, 'injected unconsumed data'));
   if (extra === 'integer') algorithm.push(universal(asn1.Type.INTEGER, false, '\x01'));
-  const digestInfo = universal(asn1.Type.SEQUENCE, true, [
+  return asn1.toDer(universal(asn1.Type.SEQUENCE, true, [
     universal(asn1.Type.SEQUENCE, true, algorithm),
     universal(asn1.Type.OCTETSTRING, false, digest),
-  ]);
-  return crypto.privateEncrypt({ key: pair.privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
-    Buffer.from(asn1.toDer(digestInfo).getBytes(), 'binary')).toString('binary');
+  ])).getBytes();
+}
+function nestedDigestSignature(module, digest, options) {
+  return signDigestInfo(digestInfoDer(module, digest, options));
 }
 function fixtures(module, certificateTools) {
   const keyPair = certificateTools.convertKeyPairPEMToKeyPair({ privateKeyPEM: pair.privateKey, publicKeyPEM: pair.publicKey });
@@ -66,9 +86,30 @@ function fixtures(module, certificateTools) {
   return { keyPair, certificate, csr, invalidCertificate: decodedInvalidCertificate, invalidCsr: decodedInvalidCsr };
 }
 
-test('default and optional RSA verification reject the upstream malformed signature accepted by the published source', t => {
-  const original = stageOriginal(t).forge;
-  for (const [module, accepted] of [[original, true], [forge, false]]) {
+test('node-forge resolves the unmodified upstream registry release with no local patch', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package.json')));
+  assert.equal(manifest.overrides['node-forge'], upstream.version);
+  const lock = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package-lock.json')));
+  const copies = Object.entries(lock.packages).filter(([key]) => key === 'node_modules/node-forge' || key.endsWith('/node_modules/node-forge'));
+  assert.deepEqual(copies.map(([key]) => key), ['node_modules/node-forge']);
+  const [[, locked]] = copies;
+  assert.equal(locked.version, upstream.version);
+  assert.equal(locked.resolved, upstream.tarball);
+  assert.equal(locked.integrity, upstream.integrity);
+  assert.equal(locked.link, undefined);
+  assert.deepEqual(fs.readdirSync(path.join(mobileRoot, 'patches')).filter(name => name.startsWith('node-forge+')), []);
+  const provenance = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'patches/dependency-security-provenance.json')));
+  assert.equal(provenance.packages.some(record => record.name === 'node-forge'), false);
+  const installed = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'node_modules/node-forge/package.json')));
+  assert.equal(installed.name, 'node-forge');
+  assert.equal(installed.version, upstream.version);
+  assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, 'node_modules/node-forge/lib/rsa.js'))), upstream.rsaSha256);
+  assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, original.license))), original.licenseSha256);
+});
+
+test('default and optional RSA verification reject the upstream malformed signature accepted by the 1.4.0 source', t => {
+  const staged = stageOriginal(t).forge;
+  for (const [module, accepted] of [[staged, true], [forge, false]]) {
     const publicKey = module.pki.rsa.setPublicKey(new module.jsbn.BigInteger(fixture.publicModulusHex, 16), new module.jsbn.BigInteger(fixture.publicExponent));
     const digest = module.md.sha256.create().update(fixture.message).digest().getBytes();
     const signature = module.util.hexToBytes(fixture.malformedSignatureHex);
@@ -105,14 +146,31 @@ test('nested OID/NULL/octet and OID/integer variants reject while optional NULL 
   assert.equal(keys.publicKey.verify('explicit raw signing control', raw, 'NONE'), true);
 });
 
+test('non-canonical DigestInfo encodings accepted by the 1.4.0 source are rejected upstream', t => {
+  const staged = stageOriginal(t).forge;
+  for (const [module, accepted] of [[staged, true], [forge, false]]) {
+    const publicKey = module.pki.publicKeyFromPem(pair.publicKey);
+    const digest = module.md.sha256.create().update('Neryth canonical DigestInfo control').digest().getBytes();
+    const canonical = digestInfoDer(module, digest, { extra: 'none' });
+    assert.equal(publicKey.verify(digest, signDigestInfo(canonical)), true);
+    // NULL parameters with content (left open by the former local backport) and a non-minimal outer length.
+    const nullWithContent = digestInfoDer(module, digest, { extra: 'none', nullContent: '\x00\x00' });
+    const nonMinimalLength = canonical[0] + '\x81' + canonical.slice(1);
+    for (const der of [nullWithContent, nonMinimalLength]) {
+      if (accepted) assert.equal(publicKey.verify(digest, signDigestInfo(der)), true);
+      else assert.throws(() => publicKey.verify(digest, signDigestInfo(der)), invalidDigestInfo);
+    }
+  }
+});
+
 test('parsed certificate/CSR and actual Expo code-signing verification sinks close the original acceptance', t => {
-  const original = stageOriginal(t);
-  const old = fixtures(original.forge, original.expo);
+  const staged = stageOriginal(t);
+  const old = fixtures(staged.forge, staged.expo);
   assert.equal(old.invalidCertificate.verify(old.invalidCertificate), true);
   assert.equal(old.invalidCsr.verify(), true);
-  assert.doesNotThrow(() => original.expo.validateSelfSignedCertificate(old.invalidCertificate, old.keyPair));
+  assert.doesNotThrow(() => staged.expo.validateSelfSignedCertificate(old.invalidCertificate, old.keyPair));
   // CA-chain rejection depends on separate trust/CA constraints; this contract covers direct and Expo sinks.
-  assert.doesNotThrow(() => original.expo.generateDevelopmentCertificateFromCSR(old.keyPair.privateKey, old.certificate, old.invalidCsr, 'app-regression', 'scope-regression'));
+  assert.doesNotThrow(() => staged.expo.generateDevelopmentCertificateFromCSR(old.keyPair.privateKey, old.certificate, old.invalidCsr, 'app-regression', 'scope-regression'));
   const current = fixtures(forge, expo);
   assert.throws(() => current.invalidCertificate.verify(current.invalidCertificate), invalidDigestInfo);
   assert.throws(() => current.invalidCsr.verify(), invalidDigestInfo);
@@ -122,16 +180,19 @@ test('parsed certificate/CSR and actual Expo code-signing verification sinks clo
   // Expo code-signing certificates have critical extensions outside generic forge CA-chain support.
   const malformedSigner = module => ({ sign: digest => nestedDigestSignature(module, digest.digest().getBytes()) });
   const buffer = Buffer.from('malformed Expo signer output control');
-  assert.doesNotThrow(() => original.expo.signBufferRSASHA256AndVerify(malformedSigner(original.forge), old.certificate, buffer));
+  assert.doesNotThrow(() => staged.expo.signBufferRSASHA256AndVerify(malformedSigner(staged.forge), old.certificate, buffer));
   assert.throws(() => expo.signBufferRSASHA256AndVerify(malformedSigner(forge), current.certificate, buffer), invalidDigestInfo);
   assert.equal(current.csr.verify(), true);
   const development = expo.generateDevelopmentCertificateFromCSR(current.keyPair.privateKey, current.certificate, current.csr, 'app-regression', 'scope-regression');
   assert.equal(current.certificate.verify(development), true);
   const signed = expo.signBufferRSASHA256AndVerify(current.keyPair.privateKey, current.certificate, Buffer.from('legitimate Expo manifest'));
   assert.equal(crypto.verify('sha256', Buffer.from('legitimate Expo manifest'), pair.publicKey, Buffer.from(signed, 'base64')), true);
+  // 1.4.2 restores Buffer input to pem.decode, which certificate PEM tooling may pass.
+  const pem = expo.convertCertificateToCertificatePEM(current.certificate);
+  assert.deepEqual(forge.pem.decode(Buffer.from(pem)).map(message => message.type), ['CERTIFICATE']);
 });
 
-test('Expo CLI and certificate tooling resolve the pinned patched Node CJS entry, without claiming browser dist remediation', () => {
+test('Expo CLI and certificate tooling resolve the single upstream Node CJS entry', () => {
   const expoRoot = path.dirname(require.resolve(path.join(mobileRoot, 'node_modules/expo/package.json')));
   const cliRequire = createRequire(path.join(expoRoot, 'node_modules/@expo/cli/main.js'));
   const certificateRequire = createRequire(require.resolve(path.join(mobileRoot, 'node_modules/@expo/code-signing-certificates')));
@@ -141,5 +202,4 @@ test('Expo CLI and certificate tooling resolve the pinned patched Node CJS entry
   assert.equal(certificateRequire.resolve('node-forge'), expected);
   assert.equal(cliRequire('node-forge'), forge);
   assert.equal(certificateRequire('node-forge'), forge);
-  assert.match(JSON.parse(fs.readFileSync(path.join(mobileRoot, 'patches/dependency-security-provenance.json'))).scope, /dist browser bundles are not modified/u);
 });
