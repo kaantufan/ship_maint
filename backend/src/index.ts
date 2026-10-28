@@ -18,6 +18,7 @@ import { cutoverWriteGuard, errorHandler, errorTracker, notFoundHandler, resolve
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { apiRateLimitHandler, mobileMutationLimiter } from './middleware/mobileMutationRateLimit';
+import { mobileJsonBody, mobileResponseBoundary } from './middleware/mobileBoundary';
 import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
@@ -321,11 +322,21 @@ app.get('/robots.txt', (_req: Request, res: Response) => {
     res.type('text/plain').send('User-agent: *\nDisallow: /\n');
 });
 
+// Native mobile boundary. Every later rejection of an /api/v1/mobile request
+// (body parsing, payload checks, tenant resolution, limiters, CSRF, the error
+// handler) must carry the contract headers and the canonical mobile error
+// body. The contract-sized mobile parser runs before the generic parser, which
+// then skips the already-parsed body; non-mobile limits are unchanged.
+app.use(mobileResponseBoundary);
+app.use(mobileJsonBody);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Input sanitization — after body parsers, before any route handling
+// Input sanitization — after body parsers, before any route handling.
+// Mobile bodies are signed and schema-validated: validatePayloadStructure
+// applies contract-aligned structure limits and sanitizeInput never mutates
+// them (see middleware/sanitize.ts).
 app.use(enforceJsonContentType);
 app.use(validatePayloadStructure);
 app.use(sanitizeInput);
