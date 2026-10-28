@@ -99,7 +99,7 @@ test('native documentation bounds the server batch digest evidence without a rec
   assert.match(report, /must not claim an independent exact wire-digest recomputation/);
 });
 
-test('native evidence status is pinned to committed source gates without fabricating a native pass', () => {
+test('native evidence status is pinned to committed source gates and exact native receipts', () => {
   const report = readRepository('docs/reports/mobile-release/native-development-e2e.md');
   assert.match(report, /8fedb36ce98864e6c88ea4d1c53e1a73a447b012/);
   assert.match(report, /bd429d966df7c6aab631fb8fc45f43123d1ff970/);
@@ -112,10 +112,19 @@ test('native evidence status is pinned to committed source gates without fabrica
   assert.match(report, /11f4760713123a311a676c954606f1faa3b6ca20/);
   assert.match(report, /full runner source[\s\S]{0,20}168\/168/);
   assert.match(report, /runner exited with status 130/);
-  assert.match(report, /iOS Simulator phone\/tablet \| Phone `BLOCKED_ENVIRONMENT`[\s\S]{0,80}tablet `NOT_RUN`/);
+  assert.match(report, /phone `BLOCKED_ENVIRONMENT` by SDK\/runtime mismatch with tablet\n`NOT_RUN` and no receipt/);
+  // Earlier failed iOS runs stay recorded next to the passing receipts.
+  assert.match(report, /iOS Simulator phone \(earlier\) \| `2018e58c93a7919e5147c40bc1abaa1bc5643ca4`: run `9264ae845056b33a930071db8472ad19` `FAILED`[\s\S]{0,120}run `575d595d3fd6b92ed0f44bfab2cb9017` `FAILED`[\s\S]{0,80}no receipt/);
+  for (const [profile, nonce, receipt] of [
+    ['phone', 'cc3bb6ff51931cc6c5508a51a84fac06', '8ddfee2bb233c1b0ee6b6349c9654751c7bab651662903d530c43922eb942dc2'],
+    ['tablet', 'f0471b2dc3c36793c8a09dbf0c3ded27', '21ce0d18352a3ef9bc5f033f8962814e6ca650b9f3624a0ab8bb08ea852fca58'],
+  ]) {
+    assert.match(report, new RegExp(`\\| iOS Simulator ${profile} \\| \`DEVELOPMENT_BUILD_PASS\` at \`86f0685f3359fae76d65a133c9ca8a358d708b7b\`, run \`${nonce}\`, receipt SHA-256 \`${receipt}\`; stages 01–09 \\(10\\/10\\) \`PASS\` \\|`));
+  }
   assert.match(report, /Android Emulator phone\/tablet \| Phone `INTERRUPTED_NO_RECEIPT`[\s\S]{0,100}tablet `NOT_RUN`/);
   assert.match(report, /interrupted run produced no valid receipt/);
-  assert.match(report, /`NOT_ESTABLISHED`; no `DEVELOPMENT_BUILD_PASS` receipt was produced/);
+  assert.match(report, /Android `NOT_ESTABLISHED`, no Android `DEVELOPMENT_BUILD_PASS` receipt was produced/);
+  assert.match(report, /iOS Simulator phone and tablet `DEVELOPMENT_BUILD_PASS` \(development evidence only\)/);
 });
 
 test('release docs link development evidence without weakening the external receipt gate', () => {
