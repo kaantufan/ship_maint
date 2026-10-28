@@ -2765,7 +2765,8 @@
         "passkeyFailed": "Passkey doğrulaması başarısız.",
         "authenticatorFailed": "Authenticator kodu doğrulanamadı.",
         "recoveryFailed": "Kurtarma tamamlanamadı.",
-        "webauthnUnavailable": "Bu cihaz passkey desteklemiyor."
+        "webauthnUnavailable": "Bu cihaz passkey desteklemiyor.",
+        "challengeExpired": "Bu doğrulama adımının süresi doldu. Lütfen yeniden giriş yapın."
       }
     },
     "security": {

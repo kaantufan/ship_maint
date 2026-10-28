@@ -2765,7 +2765,8 @@
         "passkeyFailed": "Passkey verification failed.",
         "authenticatorFailed": "인증 앱 코드를 확인하지 못했습니다.",
         "recoveryFailed": "Recovery could not be completed.",
-        "webauthnUnavailable": "This browser or device does not support passkeys."
+        "webauthnUnavailable": "This browser or device does not support passkeys.",
+        "challengeExpired": "이 인증 단계가 만료되었습니다. 다시 로그인해 주세요."
       }
     },
     "security": {

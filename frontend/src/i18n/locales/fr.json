@@ -2765,7 +2765,8 @@
         "passkeyFailed": "Passkey verification failed.",
         "authenticatorFailed": "Le code de l’authentificateur n’a pas pu être vérifié.",
         "recoveryFailed": "Recovery could not be completed.",
-        "webauthnUnavailable": "This browser or device does not support passkeys."
+        "webauthnUnavailable": "This browser or device does not support passkeys.",
+        "challengeExpired": "Cette étape de vérification a expiré. Veuillez vous reconnecter."
       }
     },
     "security": {

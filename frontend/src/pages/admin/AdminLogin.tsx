@@ -28,6 +28,12 @@ function getErrorMessage(error: any, fallback: string) {
     return fallback;
 }
 
+// The server spends an MFA challenge after too many failures or on completion;
+// retrying the same challenge can never succeed, so restart from the password step.
+function isSpentChallenge(error: any) {
+    return error?.response?.data?.error?.code === 'ADMIN_MFA_CHALLENGE_INVALID';
+}
+
 export default function AdminLogin() {
     const navigate = useNavigate();
     const { t } = useTranslation();
@@ -91,6 +97,11 @@ export default function AdminLogin() {
             adminLogin(result.accessToken, result.user, { authLevel: result.authLevel ?? 'PASSWORD_TOTP', recoveryRestricted: false });
             navigate('/admin');
         } catch (loginError: unknown) {
+            if (isSpentChallenge(loginError)) {
+                returnToCredentials();
+                setError(t('admin.login.errors.challengeExpired'));
+                return;
+            }
             setError(getErrorMessage(loginError, t('admin.login.errors.authenticatorFailed')));
         } finally {
             setLoading(false);
@@ -106,6 +117,11 @@ export default function AdminLogin() {
             adminLogin(result.accessToken, result.user, { authLevel: 'RECOVERY', recoveryRestricted: true });
             navigate('/admin/security');
         } catch (loginError: unknown) {
+            if (isSpentChallenge(loginError)) {
+                returnToCredentials();
+                setError(t('admin.login.errors.challengeExpired'));
+                return;
+            }
             setError(getErrorMessage(loginError, t('admin.login.errors.recoveryFailed')));
         } finally {
             setLoading(false);

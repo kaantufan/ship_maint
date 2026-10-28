@@ -2765,7 +2765,8 @@
         "passkeyFailed": "Passkey verification failed.",
         "authenticatorFailed": "无法验证身份验证器代码。",
         "recoveryFailed": "Recovery could not be completed.",
-        "webauthnUnavailable": "This browser or device does not support passkeys."
+        "webauthnUnavailable": "This browser or device does not support passkeys.",
+        "challengeExpired": "此验证步骤已过期，请重新登录。"
       }
     },
     "security": {

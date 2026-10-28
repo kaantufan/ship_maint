@@ -2765,7 +2765,8 @@
         "passkeyFailed": "Passkey verification failed.",
         "authenticatorFailed": "تعذّر التحقق من رمز تطبيق المصادقة.",
         "recoveryFailed": "Recovery could not be completed.",
-        "webauthnUnavailable": "This browser or device does not support passkeys."
+        "webauthnUnavailable": "This browser or device does not support passkeys.",
+        "challengeExpired": "انتهت صلاحية خطوة التحقق هذه. يُرجى تسجيل الدخول مرة أخرى."
       }
     },
     "security": {

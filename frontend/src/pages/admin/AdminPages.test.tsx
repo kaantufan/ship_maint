@@ -306,6 +306,29 @@ describe('Admin authentication shell', () => {
         expect(screen.getByTestId('location')).toHaveTextContent('/admin');
     });
 
+    it('restarts at the password step when the server reports a spent MFA challenge', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            mfaRequired: true,
+            method: 'TOTP',
+            challengeToken: 'spent-challenge',
+        });
+        mocks.adminAuthAPI.verifyTotp.mockRejectedValue({
+            response: { status: 401, data: { error: { code: 'ADMIN_MFA_CHALLENGE_INVALID', message: 'Verification challenge is no longer valid. Sign in again.' } } },
+        });
+        renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        expect(await screen.findByText('admin.login.authenticatorTitle')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('admin.login.authenticatorCode'), { target: { value: '123456' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.verifyAuthenticator' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('admin.login.errors.challengeExpired');
+        expect(screen.getByRole('button', { name: 'auth.signIn' })).toBeInTheDocument();
+        expect(screen.queryByLabelText('admin.login.authenticatorCode')).not.toBeInTheDocument();
+    });
+
     it('uses one recovery code to enter the restricted security screen', async () => {
         mocks.adminAuthAPI.login.mockResolvedValue({
             mfaRequired: true,
