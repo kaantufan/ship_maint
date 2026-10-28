@@ -12,7 +12,7 @@ const {
     mockValidateBrandingAsset,
 } = vi.hoisted(() => ({
     mockPrisma: {
-        company: { findUnique: vi.fn(), update: vi.fn() },
+        company: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
         $queryRaw: vi.fn(),
         $transaction: vi.fn(),
     },
@@ -158,6 +158,7 @@ describe('public branding route', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockPrisma.company.findUnique.mockResolvedValue(company);
+        mockPrisma.company.findFirst.mockResolvedValue(company);
         mockPrisma.company.update.mockResolvedValue(company);
         mockPrisma.$queryRaw.mockResolvedValue([{ id: 'tenant-1' }]);
         mockPrisma.$transaction.mockImplementation(
@@ -179,7 +180,9 @@ describe('public branding route', () => {
 
         await publicHandler()(req, res);
 
-        expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'tenant-1' } }));
+        expect(mockPrisma.company.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'tenant-1', isActive: true, status: { not: 'suspended' } },
+        }));
         expect(res.body?.data).toMatchObject({ companyName: 'Acme Maritime', subdomain: 'acme', logoUrl: 'https://signed.example/logo.png' });
         expect(res.body?.data?.brandingVersion).toMatch(/^[A-Za-z0-9_-]{20,}$/);
         expect(res.headers['Cache-Control']).toBe('public, max-age=0, must-revalidate');
@@ -211,6 +214,48 @@ describe('public branding route', () => {
         expect(res.statusCode).toBe(404);
         expect(res.body).toEqual(expect.objectContaining({ success: false }));
         expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+        expect(mockPrisma.company.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('ignores a query label on a host without a resolved tenant (no tenant enumeration)', async () => {
+        const req = { query: { subdomain: 'acme' }, headers: {} } as unknown as BrandingRequest;
+        const res = response();
+
+        await publicHandler()(req, res);
+
+        expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+        expect(mockPrisma.company.findFirst).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(200);
+        expect(res.body?.data).toMatchObject({ appTitle: 'Neryth', brandingVersion: 'default-v1' });
+        expect(res.body?.data).not.toHaveProperty('companyName');
+        expect(res.body?.data).not.toHaveProperty('supportEmail');
+    });
+
+    it('falls back to default branding when the host tenant is inactive or suspended', async () => {
+        mockPrisma.company.findFirst.mockResolvedValueOnce(null);
+        const req: BrandingRequest = { query: {}, tenantId: 'tenant-1', tenantSubdomain: 'acme', headers: {} };
+        const res = response();
+
+        await publicHandler()(req, res);
+
+        expect(res.body?.data).toMatchObject({ appTitle: 'Neryth', brandingVersion: 'default-v1' });
+        expect(res.body?.data).not.toHaveProperty('companyName');
+        expect(mockStorage.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it('never returns supportEmail from the public endpoint', async () => {
+        mockPrisma.company.findFirst.mockResolvedValueOnce({
+            ...company, supportEmail: 'help@acme.example', supportUrl: 'https://help.acme.example',
+        });
+        const req: BrandingRequest = { query: { subdomain: 'acme' }, tenantId: 'tenant-1', tenantSubdomain: 'acme', headers: {} };
+        const res = response();
+
+        await publicHandler()(req, res);
+
+        const selectArg = mockPrisma.company.findFirst.mock.calls[0][0] as { select: Record<string, boolean> };
+        expect(selectArg.select).not.toHaveProperty('supportEmail');
+        expect(res.body?.data).not.toHaveProperty('supportEmail');
+        expect(res.body?.data).toMatchObject({ companyName: 'Acme Maritime', supportUrl: 'https://help.acme.example' });
     });
 
     it('atomically swaps a branding asset and durably deletes the previous object', async () => {
