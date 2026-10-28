@@ -309,6 +309,7 @@ router.post('/login',
                 const directLock = await authService.checkAccountLock(
                     workspaceLogin.candidate.email,
                     workspaceLogin.candidate.companyId,
+                    ipAddress,
                 );
                 if (directLock.locked) {
                     res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
@@ -336,15 +337,19 @@ router.post('/login',
                 return;
             }
 
-            // Account lockout is tenant-scoped. The separate route limiter
-            // remains IP-scoped and covers invalid or missing organizations.
-            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId);
+            // Account lockout is tenant-scoped and counted per (account,
+            // client network) plus a higher account-wide ceiling, so failures
+            // from one network cannot lock the real user out everywhere. The
+            // separate route limiter remains IP-scoped and covers invalid or
+            // missing organizations.
+            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId, ipAddress);
             if (lockCheck.locked) {
-                const retryMinutes = Math.ceil((lockCheck.retryAfterMs || 0) / 60000);
+                const retryMinutes = Math.max(1, Math.ceil((lockCheck.retryAfterMs || 0) / 60000));
                 logger.warn('Account locked due to too many failed attempts', {
                     identifier,
                     companyId: authenticationCompanyId,
                     ipAddress,
+                    lockScope: lockCheck.scope,
                 });
                 res.status(429).json(buildErrorResponse(
                     'ACCOUNT_LOCKED',
@@ -537,7 +542,9 @@ router.post('/select-workspace',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId);
+            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
+            const userAgent = req.headers['user-agent'] || '';
+            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId, ipAddress);
             if (selectionLock.locked) {
                 clearWorkspaceLoginNonceCookie(res);
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
@@ -554,8 +561,6 @@ router.post('/select-workspace',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
-            const userAgent = req.headers['user-agent'] || '';
             await authService.recordLoginAttempt(tokens.user.email, ipAddress, true, tokens.user.companyId, userAgent);
             clearWorkspaceLoginNonceCookie(res);
             sendAuthenticatedLoginResponse(res, tokens);

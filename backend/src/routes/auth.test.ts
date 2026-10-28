@@ -475,7 +475,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                ip: '127.0.0.1',
+                ip: '203.0.113.9',
                 headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
@@ -483,7 +483,8 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(429);
             expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
-            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1');
+            // N-4: the lockout is evaluated for the caller's own network.
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1', '203.0.113.9');
         });
 
         it('requires an organization before any shared-host user lookup', async () => {
@@ -3363,7 +3364,7 @@ describe('Auth Routes', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1');
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1', expect.any(String));
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
@@ -3439,7 +3440,7 @@ describe('Auth Routes', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2');
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2', expect.any(String));
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
@@ -3472,11 +3473,13 @@ describe('Auth Routes', () => {
             1,
             'duplicate@example.com',
             'company-1',
+            expect.any(String),
         );
         expect(mockAuthService.checkAccountLock).toHaveBeenNthCalledWith(
             2,
             'duplicate@example.com',
             'company-2',
+            expect.any(String),
         );
     });
 
