@@ -1,5 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import logger from '../config/logger';
+import {
+    MOBILE_MAX_JSON_DEPTH,
+    inspectMobileJsonStructure,
+    isMobileApiRequest,
+    mobileBoundaryErrorBody,
+} from './mobileBoundary';
 
 // ─── XSS & Injection Prevention Middleware ─────────────────────────────
 
@@ -145,6 +151,17 @@ function sanitizeDeep(input: unknown, depth = 0): unknown {
 export function sanitizeInput(req: Request, res: Response, next: NextFunction): void {
     const requestId = (req as any).requestId || '';
 
+    // Native mobile operations are Ed25519-signed over their exact canonical
+    // JSON, and every mobile route validates input with strict shared zod
+    // schemas. Rewriting strings or keys here would invalidate signatures, and
+    // the SQL/XSS heuristics reject legitimate field text ("pressure > 5 bar",
+    // "Pump #"). Mobile bodies are therefore never mutated; only the
+    // non-mutating prototype-pollution guard applies (validatePayloadStructure).
+    if (isMobileApiRequest(req)) {
+        next();
+        return;
+    }
+
     try {
         // --- SQL Injection Detection (log + block) ---
         const rawBody = JSON.stringify(req.body);
@@ -222,6 +239,10 @@ export function enforceJsonContentType(req: Request, res: Response, next: NextFu
  * Adds another layer of protection against payload-based DoS.
  */
 export function validatePayloadStructure(req: Request, res: Response, next: NextFunction): void {
+    if (isMobileApiRequest(req)) {
+        validateMobilePayloadStructure(req, res, next);
+        return;
+    }
     if (req.body && typeof req.body === 'object') {
         const bodyStr = JSON.stringify(req.body);
         // Block extremely large payloads (express.json limit handles bytes,
@@ -252,4 +273,36 @@ function getObjectDepth(obj: unknown, current = 0): number {
         }
     }
     return maxDepth;
+}
+
+/**
+ * Mobile bodies are byte-bounded by the contract-sized mobile JSON parser
+ * (MOBILE_MAX_REQUEST_BODY_BYTES), so only structure is checked here: a
+ * contract-aligned depth limit and prototype-pollution keys. The body is
+ * rejected, never rewritten, so signed bytes stay intact.
+ */
+function validateMobilePayloadStructure(req: Request, res: Response, next: NextFunction): void {
+    if (!req.body || typeof req.body !== 'object') {
+        next();
+        return;
+    }
+    const verdict = inspectMobileJsonStructure(req.body, MOBILE_MAX_JSON_DEPTH);
+    if (verdict === 'TOO_DEEP') {
+        res.status(400).json(mobileBoundaryErrorBody(
+            'MOBILE_PAYLOAD_TOO_DEEP',
+            `Mobile request body must not nest deeper than ${MOBILE_MAX_JSON_DEPTH} levels`,
+        ));
+        return;
+    }
+    if (verdict === 'FORBIDDEN_KEY') {
+        logger.warn('Mobile prototype-pollution key rejected', {
+            requestId: (req as any).requestId || '',
+            method: req.method,
+            path: req.path,
+            ip: req.ip,
+        });
+        res.status(400).json(mobileBoundaryErrorBody('MOBILE_REQUEST_INVALID', 'Mobile request contains a forbidden key'));
+        return;
+    }
+    next();
 }

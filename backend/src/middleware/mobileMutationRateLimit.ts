@@ -1,15 +1,12 @@
 import type { Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { mobileErrorBody } from './mobileAuth';
+import { isMobileApiRequest } from './mobileBoundary';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-function isMobileApiPath(requestUrl: string): boolean {
-    return /^\/api\/v1\/mobile(?:\/|\?|$)/.test(requestUrl);
-}
-
 export function apiRateLimitHandler(req: Request, res: Response): void {
-    if (isMobileApiPath(req.originalUrl)) {
+    if (isMobileApiRequest(req)) {
         res.status(429).json(mobileErrorBody('MOBILE_RATE_LIMITED', 'Too many mobile requests; try again later'));
         return;
     }

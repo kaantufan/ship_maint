@@ -9,7 +9,7 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { MobileApiError } from '../services/mobileAuthService';
-import { mobileErrorBody, resolveMobileAuth } from './mobileAuth';
+import { mobileErrorBody, resolveMobileAuth, resolveMobileDeviceRecoveryAuth } from './mobileAuth';
 
 const CSRF_COOKIE_NAME = 'csrf-token';
 const CSRF_HEADER_NAME = 'x-csrf-token';
@@ -42,11 +42,37 @@ const CSRF_EXEMPT_ROUTES = new Set([
 ]);
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-let mobileMutationAuthorizer: typeof resolveMobileAuth = resolveMobileAuth;
+
+export type MobileMutationAuthPolicy = 'STANDARD' | 'DEVICE_RECOVERY';
+type MobileMutationAuthorizer = (
+    req: Request,
+    policy: MobileMutationAuthPolicy,
+) => ReturnType<typeof resolveMobileAuth>;
+
+const defaultMobileMutationAuthorizer: MobileMutationAuthorizer = (req, policy) => (
+    policy === 'DEVICE_RECOVERY' ? resolveMobileDeviceRecoveryAuth(req) : resolveMobileAuth(req)
+);
+let mobileMutationAuthorizer: MobileMutationAuthorizer = defaultMobileMutationAuthorizer;
 
 /** @internal Focused middleware tests only. */
-export function _setMobileMutationAuthorizerForTesting(authorizer?: typeof resolveMobileAuth): void {
-    mobileMutationAuthorizer = authorizer ?? resolveMobileAuth;
+export function _setMobileMutationAuthorizerForTesting(authorizer?: MobileMutationAuthorizer): void {
+    mobileMutationAuthorizer = authorizer ?? defaultMobileMutationAuthorizer;
+}
+
+// Mobile mutations whose route authenticates with the DEVICE_RECOVERY policy
+// (routes/mobile.ts: authenticateMobileDeviceRecovery). The CSRF boundary must
+// apply the same policy, otherwise a user whose mobile access was disabled
+// could never revoke a device. Matched against the exact method and the
+// normalized (lower-cased, trailing-slash-free) path.
+const MOBILE_DEVICE_RECOVERY_MUTATIONS: ReadonlyArray<{ method: string; path: RegExp }> = [
+    { method: 'DELETE', path: /^\/api\/v1\/mobile\/devices\/[^/]+$/ },
+];
+
+export function mobileMutationAuthPolicy(method: string, normalizedPath: string): MobileMutationAuthPolicy {
+    const upperMethod = method.toUpperCase();
+    return MOBILE_DEVICE_RECOVERY_MUTATIONS.some((entry) => (
+        entry.method === upperMethod && entry.path.test(normalizedPath)
+    )) ? 'DEVICE_RECOVERY' : 'STANDARD';
 }
 
 function normalizePath(value: string): string {
@@ -93,13 +119,21 @@ export async function csrfProtection(req: Request, res: Response, next: NextFunc
     // Native mutations can never bypass CSRF merely by presenting a bearer
     // shape. Validate mobile token type, current authorization, and the active
     // bound device before skipping browser cookie validation.
-    if (normalizePath(req.path).startsWith('/api/v1/mobile/')) {
+    const mobilePath = normalizePath(req.path);
+    if (mobilePath.startsWith('/api/v1/mobile/')) {
         try {
-            await mobileMutationAuthorizer(req);
+            await mobileMutationAuthorizer(req, mobileMutationAuthPolicy(method, mobilePath));
             return next();
         } catch (error) {
-            const code = error instanceof MobileApiError ? error.code : 'MOBILE_CSRF_BOUNDARY_REJECTED';
-            res.status(403).json(mobileErrorBody(code, 'Verified mobile device authorization is required'));
+            // Preserve the authorization outcome the route itself would have
+            // produced (e.g. 401 MOBILE_TOKEN_INVALID drives the native
+            // refresh-and-retry path; 503 is retryable). Anything that is not a
+            // classified mobile authorization error stays a generic 403.
+            if (error instanceof MobileApiError && error.statusCode >= 400 && error.statusCode <= 599) {
+                res.status(error.statusCode).json(mobileErrorBody(error.code, error.message));
+                return;
+            }
+            res.status(403).json(mobileErrorBody('MOBILE_CSRF_BOUNDARY_REJECTED', 'Verified mobile device authorization is required'));
             return;
         }
     }
