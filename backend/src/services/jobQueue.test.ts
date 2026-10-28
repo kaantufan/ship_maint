@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
         setSendGridMonitorReady: vi.fn().mockResolvedValue(undefined),
         drainStorageDeletionOutbox: vi.fn().mockResolvedValue(undefined),
         drainSelfServiceVerificationCommands: vi.fn().mockResolvedValue({ claimed: 0, completed: 0, retried: 0, failed: 0 }),
+        purgeExpiredErrorTrackingLogs: vi.fn().mockResolvedValue({ deleted: 0, batches: 0, complete: true }),
         logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     };
 });
@@ -44,6 +45,9 @@ vi.mock('./storageDeletionOutboxService', () => ({
 }));
 vi.mock('./selfServiceVerificationCommandService', () => ({
     drainSelfServiceVerificationCommands: mocks.drainSelfServiceVerificationCommands,
+}));
+vi.mock('./errorTrackingRetentionService', () => ({
+    purgeExpiredErrorTrackingLogs: mocks.purgeExpiredErrorTrackingLogs,
 }));
 
 import { enqueueJob, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
@@ -108,6 +112,15 @@ describe('job queue procurement outbox worker', () => {
         );
         await verificationCommandCall![2]();
         expect(mocks.drainSelfServiceVerificationCommands).toHaveBeenCalledOnce();
+
+        expect(mocks.boss.createQueue).toHaveBeenCalledWith(JOBS.ERROR_TRACKING_RETENTION);
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.ERROR_TRACKING_RETENTION, '30 3 * * *', {}, { tz: 'UTC' });
+        const retentionCall = mocks.boss.work.mock.calls.find(
+            (call: unknown[]) => call[0] === JOBS.ERROR_TRACKING_RETENTION,
+        );
+        expect(retentionCall?.[1]).toEqual({ localConcurrency: 1 });
+        await retentionCall![2]();
+        expect(mocks.purgeExpiredErrorTrackingLogs).toHaveBeenCalledOnce();
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();

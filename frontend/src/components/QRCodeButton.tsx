@@ -6,6 +6,7 @@ import { queryKeys } from '../services/queryKeys';
 import { QrCode, DownloadSimple as Download, X, Copy, Check } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { buildQrSinglePrintDocument } from '../lib/qrPrintDocument';
 
 interface QRCodeButtonProps {
     entityType: 'facility' | 'system' | 'part';
@@ -70,16 +71,14 @@ export default function QRCodeButton({
         if (!qrInfo?.pngDataUrl) return;
         const printWindow = window.open('', '_blank', 'width=400,height=500');
         if (!printWindow) return;
-        printWindow.document.write(`
-            <html>
-            <head><title>${t('qr.title')} - ${qrInfo.entityName || entityId}</title></head>
-            <body style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;font-family:sans-serif;">
-                <img src="${qrInfo.pngDataUrl}" style="width:250px;height:250px;" />
-                <p style="margin-top:16px;font-size:14px;font-weight:bold;">${qrInfo.entityName || ''}</p>
-                <p style="font-size:11px;color:#666;">${entityType.toUpperCase()}</p>
-            </body>
-            </html>
-        `);
+        // Entity names are tenant-controlled — the builder escapes every value.
+        printWindow.document.write(buildQrSinglePrintDocument({
+            title: t('qr.title'),
+            entityName: qrInfo.entityName,
+            entityId,
+            entityType,
+            pngDataUrl: qrInfo.pngDataUrl,
+        }));
         printWindow.document.close();
         printWindow.onload = () => {
             printWindow.print();

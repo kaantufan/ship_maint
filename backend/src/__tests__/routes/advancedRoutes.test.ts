@@ -666,10 +666,11 @@ describe('Branding Routes', () => {
             expect(res.body.data.appTitle).toBe('Neryth');
         });
 
-        it('returns company branding for valid subdomain', async () => {
+        it('returns company branding for the host-resolved tenant', async () => {
             const globalPrisma = prisma as any;
-            globalPrisma.company.findUnique.mockResolvedValue({
+            globalPrisma.company.findFirst.mockResolvedValue({
                 name: 'Acme Shipping',
+                subdomain: 'acme',
                 logoUrl: 'branding/logo.png',
                 primaryColor: '#FF0000',
                 secondaryColor: '#00FF00',
@@ -677,9 +678,30 @@ describe('Branding Routes', () => {
                 loginBgImage: null,
                 faviconUrl: null,
                 appTitle: 'AcmeMaint',
-                supportEmail: 'support@acme.com',
                 supportUrl: 'https://support.acme.com',
                 updatedAt: new Date('2026-08-12T10:00:00.000Z')});
+
+            const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
+            (req as any).tenantId = 'tenant-acme';
+            (req as any).tenantSubdomain = 'acme';
+            const res = createMockRes();
+            (res as any).set = vi.fn().mockReturnValue(res);
+
+            await handler(req, res);
+
+            expect(globalPrisma.company.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: 'tenant-acme', isActive: true, status: { not: 'suspended' } },
+            }));
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.companyName).toBe('Acme Shipping');
+            expect(res.body.data.primaryColor).toBe('#FF0000');
+            expect(res.body.data).not.toHaveProperty('supportEmail');
+        });
+
+        it('ignores a subdomain query without a host-resolved tenant', async () => {
+            const globalPrisma = prisma as any;
+            globalPrisma.company.findFirst.mockClear();
+            globalPrisma.company.findUnique.mockClear();
 
             const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
             const res = createMockRes();
@@ -687,16 +709,19 @@ describe('Branding Routes', () => {
 
             await handler(req, res);
 
+            expect(globalPrisma.company.findFirst).not.toHaveBeenCalled();
+            expect(globalPrisma.company.findUnique).not.toHaveBeenCalled();
             expect(res.body.success).toBe(true);
-            expect(res.body.data.companyName).toBe('Acme Shipping');
-            expect(res.body.data.primaryColor).toBe('#FF0000');
+            expect(res.body.data.primaryColor).toBe('#0f766e');
+            expect(res.body.data).not.toHaveProperty('companyName');
         });
 
-        it('returns default branding for unknown subdomain', async () => {
+        it('returns default branding for an inactive or unknown host tenant', async () => {
             const globalPrisma = prisma as any;
-            globalPrisma.company.findUnique.mockResolvedValue(null);
+            globalPrisma.company.findFirst.mockResolvedValue(null);
 
-            const req = createMockReq({ params: {}, query: { subdomain: 'unknown' } });
+            const req = createMockReq({ params: {}, query: {} });
+            (req as any).tenantId = 'tenant-gone';
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
@@ -708,16 +733,18 @@ describe('Branding Routes', () => {
 
         it('returns 500 on database error', async () => {
             const globalPrisma = prisma as any;
-            globalPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
+            globalPrisma.company.findFirst.mockRejectedValue(new Error('DB error'));
 
-            const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
+            const req = createMockReq({ params: {}, query: {} });
+            (req as any).tenantId = 'tenant-acme';
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not retrieve branding data');
+            expect(res.body.error).toEqual({ code: 'BRANDING_FETCH_FAILED', message: 'Could not retrieve branding data' });
+            globalPrisma.company.findFirst.mockResolvedValue(null);
         });
     });
 
@@ -2422,38 +2449,12 @@ describe('Scan Routes', () => {
     describe('GET /:entityType/:entityId', () => {
         const handler = getRouteHandler(scanRouter, 'get', '/:entityType/:entityId');
 
-        it('redirects facility scan to correct frontend URL', async () => {
-            const req = createMockReq({
-                params: { entityType: 'facility', entityId: '11111111-1111-1111-1111-111111111111' },
-                query: {}});
-            const res = createMockRes();
-            // The redirect in scan.ts uses (statusCode, url) pattern
-            (res as any).redirect = vi.fn((statusOrUrl: any, url?: any) => {
-                if (url) {
-                    (res as any).statusCode = statusOrUrl;
-                    (res as any).redirectUrl = url;
-                } else {
-                    (res as any).statusCode = 302;
-                    (res as any).redirectUrl = statusOrUrl;
-                }
-            });
-
-            await handler(req, res);
-
-            expect((res as any).redirect).toHaveBeenCalledWith(
-                302,
-                expect.stringContaining('/facilities/11111111-1111-1111-1111-111111111111')
-            );
-            expect((res as any).redirect).toHaveBeenCalledWith(
-                302,
-                expect.stringContaining('scan=facility')
-            );
-        });
-
-        it('redirects system scan to facilities URL', async () => {
-            const req = createMockReq({
-                params: { entityType: 'system', entityId: '22222222-2222-2222-2222-222222222222' },
-                query: {}});
+        it.each([
+            ['facility', '11111111-1111-1111-1111-111111111111'],
+            ['system', '22222222-2222-2222-2222-222222222222'],
+            ['part', '33333333-3333-3333-3333-333333333333'],
+        ])('redirects %s scans to the SPA scan resolver', async (entityType, entityId) => {
+            const req = createMockReq({ params: { entityType, entityId }, query: {} });
             const res = createMockRes();
             (res as any).redirect = vi.fn();
 
@@ -2461,23 +2462,9 @@ describe('Scan Routes', () => {
 
             expect((res as any).redirect).toHaveBeenCalledWith(
                 302,
-                expect.stringContaining('/facilities/22222222-2222-2222-2222-222222222222')
+                expect.stringMatching(new RegExp(`/scan/${entityType}/${entityId}$`))
             );
-        });
-
-        it('redirects part scan to facilities URL', async () => {
-            const req = createMockReq({
-                params: { entityType: 'part', entityId: '33333333-3333-3333-3333-333333333333' },
-                query: {}});
-            const res = createMockRes();
-            (res as any).redirect = vi.fn();
-
-            await handler(req, res);
-
-            expect((res as any).redirect).toHaveBeenCalledWith(
-                302,
-                expect.stringContaining('/facilities/33333333-3333-3333-3333-333333333333')
-            );
+            expect((res as any).redirect.mock.calls[0][1]).not.toContain('/facilities/');
         });
 
         it('returns 400 for invalid entity type', async () => {
@@ -2491,7 +2478,8 @@ describe('Scan Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect((res as any).send).toHaveBeenCalledWith('Invalid QR code');
+            expect(res.body).toEqual({ success: false, error: { code: 'INVALID_QR_CODE', message: 'Invalid QR code' } });
+            expect((res as any).send).not.toHaveBeenCalled();
         });
     });
 });

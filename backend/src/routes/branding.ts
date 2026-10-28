@@ -2,7 +2,7 @@
  * Branding Routes — White-Label Branding API
  * 
  * Public:
- *   GET  /api/branding/public?subdomain=xxx  — Branding data for login page (no auth required)
+ *   GET  /api/branding/public  — Host-resolved branding for login page (no auth required)
  * 
  * Authenticated (ADMIN):
  *   GET  /api/branding           — Get branding settings for own company
@@ -244,13 +244,46 @@ async function processBrandingDeletions(
 }
 
 /**
- * GET /branding/public?subdomain=xxx
+ * Public branding payload for a host without a resolved tenant. Support
+ * contact details are deliberately absent from every public response.
+ */
+const PUBLIC_DEFAULT_BRANDING = {
+    primaryColor: DEFAULT_BRANDING.primaryColor,
+    secondaryColor: DEFAULT_BRANDING.secondaryColor,
+    accentColor: DEFAULT_BRANDING.accentColor,
+    appTitle: DEFAULT_BRANDING.appTitle,
+    logoUrl: null,
+    faviconUrl: null,
+    loginBgImage: null,
+    supportUrl: null,
+};
+
+function sendDefaultPublicBranding(res: Response): void {
+    publicCacheHeaders(res, 'default-v1').json({
+        success: true,
+        data: { ...PUBLIC_DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
+}
+
+/**
+ * GET /branding/public[?subdomain=xxx]
  * Public endpoint — no auth required.
  * Returns branding data for login page rendering.
+ *
+ * Tenant identity is resolved ONLY from the request Host (req.tenantId set by
+ * tenantResolver). The optional `subdomain` query label is a consistency
+ * check for tenant hosts and is never used as a lookup key: on the shared
+ * app host (no host-resolved tenant) default branding is returned, so the
+ * endpoint cannot be used to enumerate tenants. Inactive or suspended
+ * tenants fall back to default branding, and supportEmail is never exposed
+ * unauthenticated (it is available from the authenticated GET /branding).
  * Cache-Control: must revalidate (responses contain time-bounded signed URLs).
  */
 router.get('/public', async (req: Request, res: Response) => {
     try {
+        if (!req.tenantId) {
+            return sendDefaultPublicBranding(res);
+        }
+
         const rawSubdomain = typeof req.query.subdomain === 'string'
             ? req.query.subdomain
             : undefined;
@@ -259,8 +292,7 @@ router.get('/public', async (req: Request, res: Response) => {
             : parseOrganizationCode(rawSubdomain) || undefined;
 
         if (
-            req.tenantId
-            && requestedSubdomain
+            requestedSubdomain
             && requestedSubdomain !== req.tenantSubdomain?.toLowerCase()
         ) {
             // Never let a tenant host render another tenant's identity. This
@@ -268,15 +300,8 @@ router.get('/public', async (req: Request, res: Response) => {
             return res.status(404).json({ success: false, error: { code: 'BRANDING_NOT_FOUND', message: 'Branding not found' } });
         }
 
-        if (!requestedSubdomain && !req.tenantId) {
-            // Return default branding
-            return publicCacheHeaders(res, 'default-v1').json({
-                success: true,
-                data: { ...DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
-        }
-
-        const company = await prisma.company.findUnique({
-            where: req.tenantId ? { id: req.tenantId } : { subdomain: requestedSubdomain },
+        const company = await prisma.company.findFirst({
+            where: { id: req.tenantId, isActive: true, status: { not: 'suspended' } },
             select: {
                 name: true,
                 subdomain: true,
@@ -287,14 +312,11 @@ router.get('/public', async (req: Request, res: Response) => {
                 loginBgImage: true,
                 faviconUrl: true,
                 appTitle: true,
-                supportEmail: true,
                 supportUrl: true,
                 updatedAt: true}}) as BrandingRecord | null;
 
         if (!company) {
-            return publicCacheHeaders(res, 'default-v1').json({
-                success: true,
-                data: { ...DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
+            return sendDefaultPublicBranding(res);
         }
 
         const version = brandingVersion(company);
@@ -330,12 +352,11 @@ router.get('/public', async (req: Request, res: Response) => {
                 logoUrl: logoSignedUrl,
                 faviconUrl: faviconSignedUrl,
                 loginBgImage: loginBgSignedUrl,
-                supportEmail: company.supportEmail,
                 supportUrl: company.supportUrl,
                 brandingVersion: version}});
     } catch (error) {
         logger.error('Error fetching public branding:', error);
-        res.status(500).json({ success: false, error: 'Could not retrieve branding data' });
+        res.status(500).json({ success: false, error: { code: 'BRANDING_FETCH_FAILED', message: 'Could not retrieve branding data' } });
     }
 });
 
