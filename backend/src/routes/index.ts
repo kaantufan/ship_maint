@@ -28,6 +28,7 @@ import bomRoutes from './bom';
 import fleetRoutes, { requireFleetFacility } from './fleet';
 import qrCodeRoutes from './qrCodes';
 import scanRoutes from './scan';
+import errorReportRoutes from './errorReport';
 import registrationRoutes from './registration';
 import subscriptionRoutes from './subscription';
 import demoRoutes from './demo';
@@ -66,8 +67,6 @@ import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
-import rateLimit from 'express-rate-limit';
-import logger from '../config/logger';
 import { isCoreRequestPlaneReady } from '../services/coreReadiness';
 
 const router = Router();
@@ -133,34 +132,9 @@ router.get('/internal/check-domain', checkDomainHandler);
 router.use('/register', registrationRoutes);
 router.use('/scan', scanRoutes);
 
-// Frontend error reporting (no auth — must capture errors during auth failures)
-const errorReportLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 30,
-    standardHeaders: true,
-    legacyHeaders: false});
-router.post('/error-report', errorReportLimiter, async (req, res) => {
-    try {
-        const { type, severity, message, stackTrace, endpoint, metadata } = req.body;
-        if (!message || typeof message !== 'string') {
-            return res.status(400).json({ success: false, error: 'message is required' });
-        }
-        await prisma.errorTrackingLog.create({
-            data: {
-                type: String(type || 'FRONTEND_ERROR').slice(0, 50),
-                severity: ['info', 'warning', 'error', 'critical'].includes(severity) ? severity : 'error',
-                message: String(message).slice(0, 2000),
-                stackTrace: stackTrace ? String(stackTrace).slice(0, 5000) : null,
-                endpoint: endpoint ? String(endpoint).slice(0, 255) : null,
-                ipAddress: req.ip || null,
-                userAgent: req.headers['user-agent']?.slice(0, 500) || null,
-                metadata: metadata && typeof metadata === 'object' ? metadata : null}});
-        res.json({ success: true });
-    } catch (error) {
-        logger.error('Failed to log frontend error', { error });
-        res.status(500).json({ success: false });
-    }
-});
+// Frontend error reporting (no auth — must capture errors during auth failures).
+// Body size, metadata shape, per-IP and global limits live in ./errorReport.
+router.use('/error-report', errorReportRoutes);
 
 // ============================================
 // API v1 routes (current version)
