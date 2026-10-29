@@ -32,3 +32,20 @@ Local reproducible probe artifacts are preserved under the approved `T/opencode`
 - [ ] Start a new clean canonical iOS run. Require all10UI flows, the unchanged authoritative attachment/hash/audit verifier, push-race tests and independent PASS-receipt validation. If the app's actual output differs from the oracle, retain failure and investigate the divergence rather than blindly repinning again.
 
 The source fixture and Android expectations remain unchanged. Publishing still requires complete ancestry and secret review.
+
+## 2026-10-29 addendum: expo-image-manipulator 57.0.21 repin
+
+The Expo SDK 57.0.31 patch set (`7ca0822836d2e457d82e3a6ad35c5927d569e30e`) moved `expo-image-manipulator` from 57.0.20 to 57.0.21. Canonical iOS phone run `4f2a9d6a12de0405874fde1e121fcc08` at that commit passed all ten UI flows, and the final verifier then rejected the attachment at the pinned-hash comparison after upload, scan (`CLEAN`) and completion had passed. The actual object hash was not retained, so it was not guessed from the failure.
+
+The divergence is in upstream source, not in Neryth code. 57.0.21 rewrote `ios/Transformers/ImageFixOrientationTransformer.swift` (expo/expo#50011): an image that is already `.up` is now returned as decoded (`image.scale == 1 ? image : UIImage(cgImage:)`) instead of always being redrawn through a `CGContext`. The original pin above was derived explicitly from that always-applied CGContext normalization. `loadImage` (a readable local file goes through `UIImage(data:)`) and `saveImage` (`jpegData(compressionQuality: 0.9)`) are byte-identical between 57.0.20 and 57.0.21; the only other iOS source change removes now-unused exception classes.
+
+An independent oracle compiled both transformer variants verbatim, apart from inlining the renderer helper, into one iOS 26.5 simulator binary (Xcode 26.6/17F113, `arm64-apple-ios26.5-simulator`). It loaded the unchanged 270-byte source with `UIImage(data:)`, which reported orientation `.up`, scale 1 and a 16x16 size, and encoded at 0.9. Two fresh identity-owned iPhone 17 Pro simulators each ran it twice, and both were deleted afterwards. The current production `stripReencodedJpegMetadata` (`mobile/src/evidence/jpegMetadata.ts`) and `inspectSanitizedJpeg` (`mobile/src/evidence/jpeg.ts`) were transpiled unchanged and run on every output. All four runs agreed:
+
+| Boundary | Bytes | SHA256 |
+|---|---:|---|
+| 57.0.20 control: CGContext-normalized UIKit JPEG at 0.9 |842|`374d713448a6358d0e6f63dc2c0c6b2aa4b383ecd968175c41bea7c3bdb6b830`|
+| 57.0.20 control: production metadata-stripped, inspected JPEG |642|`7504403c4ddd969e3b062ba8f4830ddc527ec589fc213de37c381a1067bac291`|
+| 57.0.21: up-oriented pass-through UIKit JPEG at 0.9 |783|`0dac6492f90a1cfc44dc794fcfe847ed36355efa1c3ecb47d7bc6cc4e21201fd`|
+| 57.0.21: production metadata-stripped, inspected JPEG |641|`9c6c1e70712880196c23cffb2e6e541888a60ca07fc29a64ccaba19e49442cef`|
+
+The control rows reproduce the earlier independent pre-strip and post-strip pins byte for byte, which validates the oracle. `inspectSanitizedJpeg` classifies the 57.0.21 output as `PHOTO_REENCODED_METADATA_REMOVED`. Only `expectedSanitizedSha256` in `mobile/e2e/fixtures/ios-camera-v1.json` and its two regression pins change. The source fixture, the Android pin, production image handling and every verifier check stay as they were. The repin counts only once a new canonical iOS run passes the unchanged attachment verifier against it.

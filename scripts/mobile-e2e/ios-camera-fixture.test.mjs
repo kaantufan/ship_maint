@@ -17,8 +17,11 @@ test('iOS camera pin binds the unchanged public source and independently observe
   assert.equal(manifest.exifExpected, false);
   // This is a pin regression, not a substitute for the independent native oracle
   // or the canonical verifier's declared/observed/stored-object hash equality.
-  assert.equal(manifest.expectedSanitizedSha256, '7504403c4ddd969e3b062ba8f4830ddc527ec589fc213de37c381a1067bac291');
-  assert.notEqual(manifest.expectedSanitizedSha256, '374d713448a6358d0e6f63dc2c0c6b2aa4b383ecd968175c41bea7c3bdb6b830');
+  // expo-image-manipulator 57.0.21 no longer redraws up-oriented images through
+  // CGContext, so the pre-strip encoding and this post-strip pin moved together.
+  assert.equal(manifest.expectedSanitizedSha256, '9c6c1e70712880196c23cffb2e6e541888a60ca07fc29a64ccaba19e49442cef');
+  assert.notEqual(manifest.expectedSanitizedSha256, '0dac6492f90a1cfc44dc794fcfe847ed36355efa1c3ecb47d7bc6cc4e21201fd');
+  assert.notEqual(manifest.expectedSanitizedSha256, '7504403c4ddd969e3b062ba8f4830ddc527ec589fc213de37c381a1067bac291');
   assert.match(read('mobile/src/evidence/native.ts'), /manipulateAsync\(uri, \[\], \{\s*base64: false,\s*compress: 0\.9,\s*format: SaveFormat.JPEG,/);
   assert.match(read('mobile/src/evidence/pipeline.ts'), /stripReencodedJpegMetadata\(preparedBytes\)/);
 });

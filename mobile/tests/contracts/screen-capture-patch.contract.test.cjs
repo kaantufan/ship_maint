@@ -12,7 +12,7 @@ const modulePath = 'android/src/main/java/expo/modules/screencapture/ScreenCaptu
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 test('patch-package reconstructs the reviewed Kotlin module from the locked upstream source', async () => {
-  // This MIT-licensed 57.0.2 fixture matches the 57.0.3 tarball byte-for-byte;
+  // This MIT-licensed 57.0.2 fixture matches the 57.0.3 and 57.0.4 tarballs byte-for-byte;
   // no installed or patched bytes seed the test.
   const pristine = fs.readFileSync(path.join(mobileRoot, 'tests/fixtures/expo-screen-capture-57.0.2/ScreenCaptureModule.kt'));
   assert.equal(sha256(pristine), 'eeec42e01668a5cd931c20120ca24d62a7bcb7b9a0253c7d075c23f6bb0bc93e');
@@ -32,15 +32,15 @@ test('patch-package reconstructs the reviewed Kotlin module from the locked upst
     fs.mkdirSync(path.join(root, 'patches'));
     fs.writeFileSync(moduleFile, pristine);
     fs.writeFileSync(path.join(packageRoot, 'package.json'), JSON.stringify({
-      name: 'expo-screen-capture', version: '57.0.3',
+      name: 'expo-screen-capture', version: '57.0.4',
     }));
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({
       name: 'neryth-native-patch-regression', private: true,
-      dependencies: { 'expo-screen-capture': '57.0.3' },
+      dependencies: { 'expo-screen-capture': '57.0.4' },
     }));
     fs.copyFileSync(
-      path.join(mobileRoot, 'patches/expo-screen-capture+57.0.3.patch'),
-      path.join(root, 'patches/expo-screen-capture+57.0.3.patch'),
+      path.join(mobileRoot, 'patches/expo-screen-capture+57.0.4.patch'),
+      path.join(root, 'patches/expo-screen-capture+57.0.4.patch'),
     );
     const result = spawnSync(process.execPath, [
       path.join(mobileRoot, 'node_modules/patch-package/index.js'), '--error-on-fail',

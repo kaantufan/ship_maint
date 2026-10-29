@@ -23,7 +23,7 @@ test('Expo font is declared directly at the SDK bundled patch level', () => {
   assert.equal(manifest.dependencies['expo-font'], bundled['expo-font']);
   assert.equal(bundled['expo-font'], '~57.0.4');
   assert.equal(dependencyPackage(fromMobile, 'expo-font').metadata.version, '57.0.4');
-  assert.equal(expo.version, '57.0.26');
+  assert.equal(expo.version, '57.0.31');
 });
 
 test('each locked js-yaml major stays on its fixed compatible release and preserves its API', () => {

@@ -59,7 +59,7 @@ test('source registry covers complete Task8C inputs and excludes generated or se
     'mobile/src/sync/trustedClock.ts',
     'mobile/tests/kernel/trusted-clock.test.ts',
     'mobile/app.config.js',
-    'mobile/patches/expo-screen-capture+57.0.3.patch',
+    'mobile/patches/expo-screen-capture+57.0.4.patch',
     'scripts/lib/run-bounded-command.sh',
   ]) assert.equal(isConsumedSourcePath(required), true, `missing consumed source: ${required}`);
   for (const excluded of [
@@ -75,7 +75,7 @@ test('Android package provenance binds lock, installed manifest/native bytes and
   try {
     for (const relativePath of [
       'mobile/package-lock.json',
-      'mobile/patches/expo-screen-capture+57.0.3.patch',
+      'mobile/patches/expo-screen-capture+57.0.4.patch',
       ...ANDROID_PACKAGE_PROVENANCE.package.installed.map(({ relativePath: file }) => file),
     ]) {
       const target = path.join(root, relativePath);
@@ -96,7 +96,7 @@ test('Android package provenance binds lock, installed manifest/native bytes and
       'mobile/node_modules/expo-screen-capture/expo-module.config.json',
       'mobile/node_modules/expo-screen-capture/build/ScreenCapture.js',
       'mobile/node_modules/expo-screen-capture/src/ScreenCapture.ts',
-      'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.3/expo.modules.screencapture-57.0.3.aar',
+      'mobile/node_modules/expo-screen-capture/local-maven-repo/host/exp/exponent/expo.modules.screencapture/57.0.4/expo.modules.screencapture-57.0.4.aar',
     ]) assert.ok(captured.package.installed.some(({ relativePath }) => relativePath === required), `missing package input: ${required}`);
     const rootExecutable = path.join(root, 'mobile/node_modules/expo-screen-capture/react-native.config.js');
     fs.writeFileSync(rootExecutable, 'module.exports = {}\n');
@@ -395,7 +395,7 @@ function addAndroidNativeEvidence(state) {
   });
   write('android-build-template-provenance.json', {
     schemaVersion: 1,
-    expoVersion: '57.0.26',
+    expoVersion: '57.0.31',
     unmodifiedBytes: 8192,
     unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
     patchedBytes: 8265,
