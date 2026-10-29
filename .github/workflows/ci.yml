@@ -54,6 +54,10 @@ jobs:
 
       - name: Type check backend
         working-directory: backend
+        # Checking src plus tests needs ~2.2 GB of heap, above Node's ~2 GB
+        # default on this runner; the production build graph stays ~1.5 GB.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit
 
       - name: Lint backend
