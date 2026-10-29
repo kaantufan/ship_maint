@@ -150,6 +150,34 @@ probe passing 6/6, and every claim (`physicalDevice`, `storeRelease`,
 once (status 1) and passed on its bounded retry. Both receipts were revalidated
 with `--require-pass` against the retained redacted evidence.
 
+The Expo SDK 57.0.31 patch set (expo 57.0.31 with the matching module
+patches) was re-proven on 2026-10-29. Three iOS runs at that source preceded
+the passes:
+
+- Run `4f2a9d6a12de0405874fde1e121fcc08` at
+  `7ca0822836d2e457d82e3a6ad35c5927d569e30e` (phone) passed all ten UI flows.
+  The final verifier then rejected the attachment at the pinned sanitized
+  camera hash. The cause is upstream: expo-image-manipulator 57.0.21 no longer
+  redraws an already-up image through `CGContext`. An independent simulator
+  oracle reproduced the old pin through the 57.0.20 path and gave the new
+  641-byte pin through the 57.0.21 path. The repin is recorded in
+  [the camera pin provenance](../../mobile-uiux/2026-09-22/ios-camera-pin-provenance.md)
+  (`0dafe756893fe20483e46f8fc1356dbf497cef67`). No verifier check changed.
+- Tablet run `59bcece6c046bd63d254f42716f68398` at `0dafe756` passed 01–03
+  and failed 04 `account`: `production-sign-in` was not visible after the
+  sign-out tap. The settings journal recorded only `MOUNT`, so the tap
+  reached no control (no `LOGOUT_PRESS_IN`, and the deletion form was not
+  armed). The same step had passed in that run's stage 03. An unchanged
+  rerun passed. This is retained as an intermittent tap with no receipt; it
+  is not counted as a pass.
+
+At exact source SHA `0dafe756893fe20483e46f8fc1356dbf497cef67` both iOS
+Simulator profiles produced validated receipts. All ten ordered stages passed,
+the unchanged attachment verifier accepted the new camera pin, fixture cleanup
+and `verify-zero` passed, the hostile PostgreSQL race probe passed 6/6, and
+every claim was false. Both receipts were revalidated with `--require-pass`
+against the retained redacted evidence.
+
 The Android Emulator could not be attempted on this host: the Android SDK has
 build-tools, platform-tools and platforms but no emulator binary or system
 image, and no SDK component was downloaded or installed.
@@ -161,8 +189,11 @@ image, and no SDK component was downloaded or installed.
 | iOS Simulator phone (earlier) | `2018e58c93a7919e5147c40bc1abaa1bc5643ca4`: run `9264ae845056b33a930071db8472ad19` `FAILED` at 03 `reconnect` (displaced sign-out tap); run `575d595d3fd6b92ed0f44bfab2cb9017` `FAILED` at AutoFill `flow-open` during host sleep; no receipt |
 | iOS Simulator phone | `DEVELOPMENT_BUILD_PASS` at `86f0685f3359fae76d65a133c9ca8a358d708b7b`, run `cc3bb6ff51931cc6c5508a51a84fac06`, receipt SHA-256 `8ddfee2bb233c1b0ee6b6349c9654751c7bab651662903d530c43922eb942dc2`; stages 01–09 (10/10) `PASS` |
 | iOS Simulator tablet | `DEVELOPMENT_BUILD_PASS` at `86f0685f3359fae76d65a133c9ca8a358d708b7b`, run `f0471b2dc3c36793c8a09dbf0c3ded27`, receipt SHA-256 `21ce0d18352a3ef9bc5f033f8962814e6ca650b9f3624a0ab8bb08ea852fca58`; stages 01–09 (10/10) `PASS` |
+| iOS Simulator (Expo 57.0.31, failed attempts) | `7ca0822836d2e457d82e3a6ad35c5927d569e30e` phone run `4f2a9d6a12de0405874fde1e121fcc08` `FAILED` at the pinned sanitized camera hash after 10/10 UI flows (upstream image-manipulator 57.0.21 encoding change; repinned from an independent oracle); `0dafe756893fe20483e46f8fc1356dbf497cef67` tablet run `59bcece6c046bd63d254f42716f68398` `FAILED` at 04 `account` (sign-out tap reached no control); no receipt |
+| iOS Simulator phone (Expo 57.0.31) | `DEVELOPMENT_BUILD_PASS` at `0dafe756893fe20483e46f8fc1356dbf497cef67`, run `68a3ce45901ffaf3e99220d8d00efc4c`, receipt SHA-256 `e096f0a33424b346e23dac75595403392504342b2a17ac9ae73531b4d1765a68`; stages 01–09 (10/10) `PASS` |
+| iOS Simulator tablet (Expo 57.0.31) | `DEVELOPMENT_BUILD_PASS` at `0dafe756893fe20483e46f8fc1356dbf497cef67`, run `2732993415cfd0349566111a496b7515`, receipt SHA-256 `ed22ca6fbfb5cf71affa3a62abaa8086810ab517e5ab4801a84050017d4843b2`; stages 01–09 (10/10) `PASS` |
 | Android Emulator phone/tablet | Phone `INTERRUPTED_NO_RECEIPT` after release scan, emulator boot and Maestro 01 start; tablet `NOT_RUN`; on the 2026-10-28 host `BLOCKED_ENVIRONMENT` (no emulator or system image installed) |
-| Overall development-build claim | iOS Simulator phone and tablet `DEVELOPMENT_BUILD_PASS` (development evidence only); Android `NOT_ESTABLISHED`, no Android `DEVELOPMENT_BUILD_PASS` receipt was produced |
+| Overall development-build claim | iOS Simulator phone and tablet `DEVELOPMENT_BUILD_PASS` (development evidence only), latest at Expo 57.0.31 source `0dafe756893fe20483e46f8fc1356dbf497cef67`; Android `NOT_ESTABLISHED`, no Android `DEVELOPMENT_BUILD_PASS` receipt was produced |
 
 ## External residuals
 
