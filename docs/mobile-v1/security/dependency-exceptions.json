@@ -1,6 +1,38 @@
 {
-  "schemaVersion": 2,
-  "exceptions": [],
+  "schemaVersion": 3,
+  "exceptions": [
+    {
+      "id": "NERYTH-MOB-DEP-002-DEEPMERGE-NO-FIX",
+      "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+      "approved": "2026-10-29",
+      "expires": "2027-01-31",
+      "advisory": "GHSA-gcqx-w48m-w2h4",
+      "severity": "low",
+      "package": "deepmerge@4.3.1",
+      "registryIntegrity": "sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==",
+      "scope": "Expo config/prebuild and Jest tooling only (@expo/config, jest-config); absent from the shipped iOS bundle source map",
+      "findings": [
+        "@expo/cli",
+        "@expo/config",
+        "@expo/local-build-cache-provider",
+        "@expo/metro-config",
+        "@expo/prebuild-config",
+        "@jest/core",
+        "@testing-library/react-native",
+        "create-jest",
+        "deepmerge",
+        "expo",
+        "expo-router",
+        "jest",
+        "jest-cli",
+        "jest-config",
+        "jest-expo",
+        "jest-watch-typeahead"
+      ],
+      "reason": "No deepmerge release outside the advisory range exists (4.3.1 is the latest); 4.1.x predates the inherited-key guard",
+      "reviewCondition": "Remove when a deepmerge release outside >=4.2.0 <=4.3.1 is published or on the expiry date, whichever is first"
+    }
+  ],
   "remediation": {
     "id": "NERYTH-MOB-DEP-001-REMEDIATED",
     "owner": "Neryth mobile platform maintainer (Kaan Tufan)",

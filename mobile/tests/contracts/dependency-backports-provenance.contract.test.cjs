@@ -54,7 +54,7 @@ test('upstream library backports retain original package identities and unfilter
   const lock = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'package-lock.json')));
   assert.equal(sha256(fs.readFileSync(path.join(mobileRoot, 'package-lock.json'))), '7951d9c97b10c41169822fc73a96a23049e569431afd54c15b28522409a6c7a6');
   const policy = JSON.parse(fs.readFileSync(path.join(mobileRoot, '../docs/mobile-v1/security/dependency-exceptions.json')));
-  assert.deepEqual(policy.exceptions, []);
+  assert.deepEqual(policy.exceptions.map(exception => exception.id), ['NERYTH-MOB-DEP-002-DEEPMERGE-NO-FIX']);
   for (const record of provenance.packages) {
     const pin = pins[record.name];
     assert.equal(record.version, pin.version);
