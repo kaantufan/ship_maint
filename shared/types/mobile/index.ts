@@ -1038,7 +1038,9 @@ export const MobileAttachmentInitResponseSchema = z.object({
   retryAfterSeconds: integralNumber().positive().optional(),
 }).strict().superRefine((response, context) => {
   const parts = response.multipartIntent?.parts;
-  if (!parts) return;
+  // An empty manifest is already rejected by the parts .min(1) issue; the
+  // range checks below index the last part and must not run on it.
+  if (!parts || parts.length === 0) return;
   if (response.descriptor.protocolVersion >= 2) {
     if (parts.some((part) => part.byteStart === undefined
       || part.byteEndExclusive === undefined || part.byteLength === undefined)) {
