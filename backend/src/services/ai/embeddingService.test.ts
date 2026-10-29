@@ -65,7 +65,7 @@ vi.mock('../../config/aiConfig', () => ({
 
 vi.mock('./aiProviderService', () => mockAIProviderService);
 
-vi.mock('langchain/text_splitter', () => ({
+vi.mock('@langchain/textsplitters', () => ({
     RecursiveCharacterTextSplitter: mockTextSplitter,
 }));
 

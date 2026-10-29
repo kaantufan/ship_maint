@@ -18,11 +18,17 @@ const reviewedVersions = Object.freeze({
   undici: '7.30.1',
   sharp: '0.35.5',
   '@xmldom/xmldom': '0.8.15',
-  'js-yaml': '4.3.2',
   'proxy-addr': '2.0.8',
   dompurify: '3.4.17',
   'follow-redirects': '1.16.1',
   'source-map-js': '1.2.2',
+  // GHSA-mrhx-c7xc-m3w5 has no zod 3 fix; every consumer (shared, LangChain, OpenAI, chromium-bidi) shares zod 4.
+  zod: '4.6.7',
+});
+
+// Packages that left the production graph with LangChain 0.3 stay pinned by override if they return.
+const reviewedWhenPresent = Object.freeze({
+  'js-yaml': '4.3.2',
 });
 
 // Bull Board already uses a separate Express 5 / body-parser 2 dependency branch.
@@ -53,6 +59,17 @@ for (const [name, version] of Object.entries(reviewedVersions)) {
   });
 }
 
+for (const [name, version] of Object.entries(reviewedWhenPresent)) {
+  test(`${name} stays overridden to the reviewed version and any locked copy uses it`, () => {
+    assert.equal(manifest.overrides[name], version);
+    const copies = Object.entries(lock.packages).filter(([entry]) => entry.endsWith(`/node_modules/${name}`)
+      || entry === `node_modules/${name}`);
+    for (const [entry, item] of copies) {
+      assert.equal(item.version, version, `${entry} must be locked to reviewed ${name} ${version}`);
+    }
+  });
+}
+
 test('direct dependency ranges retain the reviewed security minimum and Node floor', () => {
   for (const name of ['express', 'multer', 'nodemailer']) {
     assert.equal(manifest.dependencies[name], `^${reviewedVersions[name]}`);
@@ -66,7 +83,7 @@ test('security contract rejects each superseded version, including nested copies
     express: ['4.22.2'], 'body-parser': ['1.20.6', '1.20.8'], qs: ['6.15.2', '6.16.0'], multer: ['2.3.0', '2.4.0'],
     nodemailer: ['9.1.1', '10.0.12'], 'ip-address': ['10.4.0', '10.5.1', '10.7.0', '10.7.2', '10.7.3'], undici: ['7.29.0', '7.29.1'],
     sharp: ['0.35.4'], 'proxy-addr': ['2.0.7'], dompurify: ['3.4.13', '3.4.16'],
-    'follow-redirects': ['1.16.0'], 'source-map-js': ['1.2.1'],
+    'follow-redirects': ['1.16.0'], 'source-map-js': ['1.2.1'], zod: ['3.25.76', '4.6.5'],
   })) {
     const expected = reviewedVersions[name];
     for (const version of versions) {
@@ -120,10 +137,6 @@ test('selected modules retain the backend runtime API contracts', async () => {
   assert.equal(typeof multer, 'function');
   assert.equal(typeof multer.memoryStorage, 'function');
   assert.equal(typeof multer({ storage: multer.memoryStorage() }).single('file'), 'function');
-
-  const yaml = require('js-yaml');
-  assert.deepEqual(yaml.load('enabled: true\ncount: 2'), { enabled: true, count: 2 });
-  assert.throws(() => yaml.load('value: !!js/function >\n  function() {}'), /unknown tag/i);
 
   const nodemailer = require('nodemailer');
   assert.equal(typeof nodemailer.createTransport, 'function');

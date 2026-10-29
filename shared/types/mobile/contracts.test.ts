@@ -767,6 +767,14 @@ describe('mobile runtime contracts', () => {
       multipartIntent: { uploadId: 'opaque', expiresAt: TIMESTAMP, parts: [{ partNumber: 1, url: 'http://storage.test/part' }] },
       initializationStatus: 'READY', retryable: false,
     }).success).toBe(false);
+    // An empty v2 manifest must be a parse failure, never a thrown TypeError.
+    const emptyManifest = MobileAttachmentInitResponseSchema.safeParse({
+      descriptor,
+      multipartIntent: { uploadId: 'opaque-upload-id', expiresAt: '2026-08-05T10:30:00.000Z', parts: [] },
+      initializationStatus: 'READY', retryable: false,
+    });
+    expect(emptyManifest.success).toBe(false);
+    expect(emptyManifest.error?.issues.some((issue) => issue.path.join('.') === 'multipartIntent.parts')).toBe(true);
 
     expect(MobileSyncBatchReceiptResponseSchema.safeParse({
       protocolVersion: 2, schemaVersion: 1, batchId: IDS.batchId, status: 'ACCEPTED', replayed: false,

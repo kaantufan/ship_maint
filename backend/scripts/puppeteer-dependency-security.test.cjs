@@ -8,13 +8,13 @@ const packageJson = require(path.join(__dirname, '..', 'package.json'));
 const packageLock = require(path.join(__dirname, '..', 'package-lock.json'));
 
 const EXPECTED_PUPPETEER = Object.freeze({
-  version: '25.3.0',
-  integrity: 'sha512-fm+wpUr2oigH1PXZvwgATrM2tYWHMDG8ASzTEe9uukCye4X5Ldx1K5BTHPFKITrIWvQQAQ256d1NpbEveBcKjA==',
+  version: '25.15.0',
+  integrity: 'sha512-DEk7S2tlBDp4+iXdnHjFmMofoqVftlz1JO4eyE+oBSiQIfIVTYq8hWF1EsjmRvD49chxGX3oKQT5hX2dnIIDdg==',
 });
 
 const EXPECTED_BROWSERS = Object.freeze({
-  version: '3.0.6',
-  integrity: 'sha512-B/gKoqlFkzhvzsI6jo9K1cZz9o5ypviVv/xu8CwA4grZzyVwN+XfkT+tu8T1zrauuEXv6VhS2oGX+6NL95WcKA==',
+  version: '3.2.5',
+  integrity: 'sha512-UoCo3Pynbm37aLEEoydSiG+t24ui7sLD40+07CKxzxNy4PpSowJMkvlLIiV67XjP1lMVynhQVnuwlTABqBH8LQ==',
 });
 
 test('pins the provenance-bound Puppeteer dependency pair', () => {
