@@ -20,7 +20,7 @@ const reviewedVersions = Object.freeze({
   '@xmldom/xmldom': '0.8.15',
   'proxy-addr': '2.0.8',
   dompurify: '3.4.17',
-  'follow-redirects': '1.16.1',
+  'follow-redirects': '1.16.2',
   'source-map-js': '1.2.2',
   // GHSA-mrhx-c7xc-m3w5 has no zod 3 fix; every consumer (shared, LangChain, OpenAI, chromium-bidi) shares zod 4.
   zod: '4.6.7',
@@ -83,7 +83,7 @@ test('security contract rejects each superseded version, including nested copies
     express: ['4.22.2'], 'body-parser': ['1.20.6', '1.20.8'], qs: ['6.15.2', '6.16.0'], multer: ['2.3.0', '2.4.0'],
     nodemailer: ['9.1.1', '10.0.12'], 'ip-address': ['10.4.0', '10.5.1', '10.7.0', '10.7.2', '10.7.3'], undici: ['7.29.0', '7.29.1'],
     sharp: ['0.35.4'], 'proxy-addr': ['2.0.7'], dompurify: ['3.4.13', '3.4.16'],
-    'follow-redirects': ['1.16.0'], 'source-map-js': ['1.2.1'], zod: ['3.25.76', '4.6.5'],
+    'follow-redirects': ['1.16.0', '1.16.1'], 'source-map-js': ['1.2.1'], zod: ['3.25.76', '4.6.5'],
   })) {
     const expected = reviewedVersions[name];
     for (const version of versions) {
