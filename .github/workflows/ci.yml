@@ -515,11 +515,21 @@ jobs:
         working-directory: mobile
         run: npm run test:contract
 
+      # Validate against the pinned SDK's own dependency map: the online check
+      # turns red whenever Expo publishes a patch (even hours-old ones we must
+      # not adopt yet), which is freshness, not correctness or security.
       - name: Validate Expo dependency and native configuration
         working-directory: mobile
+        env:
+          EXPO_OFFLINE: '1'
         run: |
           npx --yes expo-doctor@1.20.1
           npx expo config --type public >/dev/null
+
+      - name: Report newer Expo SDK patch releases (non-blocking)
+        working-directory: mobile
+        continue-on-error: true
+        run: npx expo install --check
 
       - name: Generate native projects and verify Apple privacy manifest
         working-directory: mobile
