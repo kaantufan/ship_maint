@@ -121,7 +121,7 @@ vi.mock('../middleware', () => ({
 }));
 
 vi.mock('../middleware/adminAuthorization', () => ({
-    requireAdminPermission: (permission: string) => Object.assign((_req: any, _res: any, next: any) => next(), { permission }),
+    requireAdminPermission: (permission: string) => Object.assign((_req: unknown, _res: unknown, next: () => void) => next(), { permission }),
     requireAuditedAdminPermission: (_permission: string, action: string) => {
         guardBindings.permission.push(action);
         return (_req: any, _res: any, next: any) => next();

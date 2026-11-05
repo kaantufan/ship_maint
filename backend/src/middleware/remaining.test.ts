@@ -485,7 +485,7 @@ describe('authenticateApiKey middleware', () => {
             company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {}, ...lifecycle },
         });
 
-        await authenticateApiKey(req, res as any, next);
+        await authenticateApiKey(req, res as never, next);
 
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('TENANT_SUSPENDED');

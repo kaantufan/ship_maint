@@ -22,11 +22,14 @@ describe('v1 route composition', () => {
     });
 
     it.each(['certificates', 'surveys', 'compliance'])('keeps REQUESTER below the %s VIEWER floor', (module) => {
-        const v1Layer = (router as any).stack.find((layer: any) => String(layer.regexp).includes('v1'));
-        const layers = v1Layer.handle.stack.filter((layer: any) => String(layer.regexp).includes(`\\/${module}\\/`));
+        type Layer = { regexp: RegExp; handle: ((req: unknown, res: unknown, next: () => void) => void) & { stack?: Layer[] } };
+        const v1Layer = (router as unknown as { stack: Layer[] }).stack.find((layer) => String(layer.regexp).includes('v1'))!;
+        const layers = v1Layer.handle.stack!.filter((layer) => String(layer.regexp).includes(`\\/${module}\\/`));
         const roleGate = layers[1].handle;
         const run = (role: string) => {
-            const res: any = { status: vi.fn(() => res), json: vi.fn(() => res) };
+            const res = { status: vi.fn(), json: vi.fn() };
+            res.status.mockReturnValue(res);
+            res.json.mockReturnValue(res);
             const next = vi.fn();
             roleGate({ user: { role } }, res, next);
             return { res, next };

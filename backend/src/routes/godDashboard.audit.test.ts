@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
     const db = {
         refreshToken: { findMany: vi.fn(), updateMany: vi.fn() },
         user: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), count: vi.fn() },
+        adminAuditLog: { create: vi.fn() },
         godAuditLog: { create: vi.fn() },
         $transaction: vi.fn(),
     };
@@ -152,7 +153,7 @@ describe('god dashboard audit trail', () => {
     });
 
     it('requires a fresh step-up for god user mutations', async () => {
-        mocks.db.adminAuditLog = { create: vi.fn().mockResolvedValue({ id: 'denial-1' }) } as never;
+        mocks.db.adminAuditLog.create.mockResolvedValue({ id: 'denial-1' });
         const base = await start(new Date(Date.now() - 60 * 60_000));
         const res = await fetch(`${base}/users/${USER_ID}/deactivate`, { method: 'PUT' });
         expect(res.status).toBe(403);

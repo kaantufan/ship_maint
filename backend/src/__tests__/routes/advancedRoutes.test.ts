@@ -2182,10 +2182,15 @@ describe('BOM Routes', () => {
 describe('Running Hours Routes', () => {
     describe('POST /:partId/running-hours role floor', () => {
         it('refuses readings from roles below TECHNICIAN', () => {
-            const layer = runningHoursRouter.stack.find((entry: any) => entry.route?.path === '/:partId/running-hours' && entry.route.methods.post);
-            const roleGate = layer.route.stack[1].handle;
+            type Gate = (req: unknown, res: unknown, next: () => void) => void;
+            type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Gate }> } };
+            const layer = (runningHoursRouter as unknown as { stack: Layer[] }).stack
+                .find((entry) => entry.route?.path === '/:partId/running-hours' && entry.route.methods.post);
+            const roleGate = layer!.route!.stack[1].handle;
             const run = (role: string) => {
-                const res: any = { status: vi.fn(() => res), json: vi.fn(() => res) };
+                const res = { status: vi.fn(), json: vi.fn() };
+                res.status.mockReturnValue(res);
+                res.json.mockReturnValue(res);
                 const next = vi.fn();
                 roleGate({ user: { role } }, res, next);
                 return { res, next };
