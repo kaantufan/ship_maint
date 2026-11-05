@@ -13,7 +13,7 @@ vi.mock('../config/tenantPrisma', () => ({
   })),
 }));
 
-import { assertWorkOrderAccess } from './facilityAccess';
+import { assertFacilityAccess, assertWorkOrderAccess } from './facilityAccess';
 
 describe('assertWorkOrderAccess selected-facility contract', () => {
   beforeEach(() => {
@@ -34,6 +34,17 @@ describe('assertWorkOrderAccess selected-facility contract', () => {
       where: { id: 'work-order-a', facilityId: 'facility-b' },
       select: { facilityId: true },
     });
+    expect(mocks.facilityAssignmentFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('assertFacilityAccess input type', () => {
+  it.each([UserRole.TECHNICIAN, UserRole.ADMIN])('refuses an object facility filter for %s without querying', async (role) => {
+    mocks.facilityAssignmentFindFirst.mockClear().mockResolvedValue({ id: 'assignment-1' });
+    const user = { id: 'user-1', role, companyId: 'company-1' };
+    for (const operator of [{ not: 'facility-x' }, { in: ['facility-x'] }, ['facility-x'], 5]) {
+      expect(await assertFacilityAccess(user, operator as never)).toBe(false);
+    }
     expect(mocks.facilityAssignmentFindFirst).not.toHaveBeenCalled();
   });
 });

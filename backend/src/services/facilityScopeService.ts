@@ -275,7 +275,8 @@ export async function assertEntityFacilityAccess(
     facilityId: string | null | undefined,
     resolvedFacilityIds?: string[] | null
 ): Promise<void> {
-    if (!facilityId) {
+    // An object (e.g. { not: 'x' }) from a body or extended query is a filter, not an id.
+    if (!facilityId || typeof facilityId !== 'string') {
         throw new FacilityScopeError(
             403,
             'FACILITY_ACCESS_DENIED',

@@ -33,6 +33,9 @@ export async function assertFacilityAccess(
     user: FacilityUser,
     facilityId: string | null | undefined
 ): Promise<boolean> {
+    // Request bodies and extended query strings can carry objects such as
+    // { not: 'x' }; as a Prisma filter that would match any facility.
+    if (facilityId != null && typeof facilityId !== 'string') return false;
     const db = getTenantPrisma(user.companyId);
 
     if (isAdminRole(user.role)) {
