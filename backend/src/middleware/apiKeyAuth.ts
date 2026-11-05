@@ -17,6 +17,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { planService } from '../services/planService';
 import { companyIdFromApiKey, normalizeApiKeyScope, prefixFromApiKey } from '../services/apiKeyScope';
 import logger from '../config/logger';
+import { COMPANY_AUTHENTICATION_STATE_SELECT, isCompanyAuthenticationEligible } from '../utils/userAuthorizationVersion';
 
 // Extend Express Request for API key auth
 declare global {
@@ -124,9 +125,9 @@ export const authenticateApiKey = async (
             include: {
                 company: {
                     select: {
+                        ...COMPANY_AUTHENTICATION_STATE_SELECT,
                         id: true,
                         name: true,
-                        isActive: true,
                         plan: true,
                         features: true,
                     },
@@ -139,8 +140,9 @@ export const authenticateApiKey = async (
             return;
         }
 
-        // Check company is active
-        if (!apiKey.company.isActive) {
+        // Same tenant lifecycle gate as interactive login: suspended, expired
+        // subscription and expired trial companies cannot use their keys.
+        if (!isCompanyAuthenticationEligible(apiKey.company)) {
             reject(403, 'TENANT_SUSPENDED', 'Company account is suspended');
             return;
         }

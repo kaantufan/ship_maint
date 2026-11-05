@@ -462,13 +462,34 @@ describe('authenticateApiKey middleware', () => {
             rateLimit: 1000,
             expiresAt: null,
             permissions: ['read:facilities'],
-            company: { id: 'c-1', name: 'TestCo', isActive: false, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: false, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
 
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
         expect(res.body.error.message).toContain('suspended');
+    });
+
+    it.each([
+        ['suspended', { status: 'suspended' }],
+        ['subscription expired', { subscriptionEndDate: new Date(Date.now() - 86_400_000) }],
+        ['trial expired', { status: 'trial', trialEndsAt: new Date(Date.now() - 86_400_000) }],
+    ])('returns 403 for a %s company even with a valid key', async (_label, lifecycle) => {
+        const req = createMockReq({ headers: { authorization: 'Bearer gemi_abc1234defgh' } });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        mockPrisma.apiKey.findFirst.mockResolvedValue({
+            id: 'ak-1', prefix: 'gemi_abc1234', keyHash: 'hash', companyId: 'c-1',
+            name: 'Test Key', rateLimit: 1000, expiresAt: null, permissions: [],
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {}, ...lifecycle },
+        });
+
+        await authenticateApiKey(req, res as any, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('TENANT_SUSPENDED');
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('returns 403 when plan does not include apiAccess feature', async () => {
@@ -481,7 +502,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-1', prefix: 'gemi_abc1234', keyHash: 'hash', companyId: 'c-1',
             name: 'Test Key', rateLimit: 1000, expiresAt: null, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'basic', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'basic', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(false);
 
@@ -504,7 +525,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-1', prefix: 'gemi_abc1234', keyHash: 'hash', companyId: 'c-1',
             name: 'Test Key', rateLimit: 1000, expiresAt: pastDate, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
 
@@ -524,7 +545,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-1', prefix: 'gemi_abc1234', keyHash: '$2a$10$invalid', companyId: 'c-1',
             name: 'Test Key', rateLimit: 1000, expiresAt: null, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(false);
@@ -546,7 +567,7 @@ describe('authenticateApiKey middleware', () => {
             id: 'ak-1', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'My API Key', rateLimit: 1000, expiresAt: null,
             permissions: ['read:facilities', 'write:facilities'],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
@@ -571,7 +592,7 @@ describe('authenticateApiKey middleware', () => {
             id: 'ak-1', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'Key', rateLimit: 1000, expiresAt: null,
             permissions: ['read:facilities', 'read:systems'],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
@@ -592,7 +613,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-headers', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'Key', rateLimit: 500, expiresAt: null, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
@@ -612,7 +633,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-track', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'Key', rateLimit: 1000, expiresAt: null, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
@@ -641,7 +662,7 @@ describe('authenticateApiKey middleware', () => {
         const apiKeyData = {
             id: keyId, prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'Key', rateLimit: 1, expiresAt: null, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         };
 
         mockPrisma.apiKey.findFirst.mockResolvedValue(apiKeyData);
@@ -692,7 +713,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-email', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'IntegrationKey', rateLimit: 1000, expiresAt: null, permissions: [],
-            company: { id: 'c-1', name: 'Acme Corp', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'Acme Corp', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
@@ -712,7 +733,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-null-perms', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'Key', rateLimit: 1000, expiresAt: null, permissions: null,
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
@@ -736,7 +757,7 @@ describe('authenticateApiKey middleware', () => {
         mockPrisma.apiKey.findFirst.mockResolvedValue({
             id: 'ak-future', prefix: 'gemi_abc1234', keyHash: '$2a$10$valid', companyId: 'c-1',
             name: 'Key', rateLimit: 1000, expiresAt: futureDate, permissions: [],
-            company: { id: 'c-1', name: 'TestCo', isActive: true, plan: 'enterprise', features: {} },
+            company: { id: 'c-1', name: 'TestCo', isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, plan: 'enterprise', features: {} },
         });
         mockPlanService.canUseFeature.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(true);
