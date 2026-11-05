@@ -17,14 +17,19 @@ assert.ok([0, 1].includes(auditResult.status), auditResult.stderr);
 const audit = JSON.parse(auditResult.stdout);
 
 const cleanAudit = { vulnerabilities: {}, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } } };
-const [deepmerge] = approvedAuditExceptions;
+const [deepmerge, glob, minimatch] = approvedAuditExceptions;
 const beforeExpiry = Date.parse('2026-11-15T00:00:00.000Z');
+const approvedMessage = /only the approved audit exceptions/u;
 
-test('live audit is accepted only through the approved deepmerge exception', () => {
+test('live audit is accepted only through the approved exceptions', () => {
   const result = validateAuditRemediation({ policy, packageManifest, lockRaw, lock, audit, now: beforeExpiry });
   assert.equal(result.remediationId, 'NERYTH-MOB-DEP-001-REMEDIATED');
-  for (const name of Object.keys(audit.vulnerabilities)) assert.ok(deepmerge.findings.includes(name), name);
-  assert.deepEqual(result.exceptionIds, result.auditFindings ? [deepmerge.id] : []);
+  assert.deepEqual(approvedAuditExceptions.map((exception) => exception.advisory),
+    ['GHSA-gcqx-w48m-w2h4', 'GHSA-3g3m-2fjr-6pw4', 'GHSA-g3hv-75wg-m249']);
+  for (const name of Object.keys(audit.vulnerabilities)) {
+    assert.ok(approvedAuditExceptions.some((exception) => exception.findings.includes(name)), name);
+  }
+  assert.deepEqual(result.exceptionIds, result.auditFindings ? approvedAuditExceptions.map((exception) => exception.id) : []);
 });
 
 test('a clean audit still passes and reports no exception in use', () => {
@@ -33,11 +38,13 @@ test('a clean audit still passes and reports no exception in use', () => {
   assert.deepEqual(result.exceptionIds, []);
 });
 
-test('the deepmerge exception fails closed on expiry, scope, advisory, and lock drift', () => {
+test('the exceptions fail closed on expiry, scope, advisory, severity, and lock drift', () => {
   const validate = (overrides) => validateAuditRemediation({ policy, packageManifest, lockRaw, lock, audit, now: beforeExpiry, ...overrides });
+  assert.throws(() => validate({ now: Date.parse('2027-01-06T00:00:00.000Z') }), /GLOB-ABORT-NO-IN-MAJOR-FIX expired on 2027-01-05/u);
   assert.throws(() => validate({ now: Date.parse('2027-02-01T00:00:00.000Z') }), /expired on 2027-01-31/u);
-  assert.throws(() => validate({ policy: { ...policy, exceptions: [{ ...deepmerge, expires: '2099-01-01' }] } }), /only the approved deepmerge audit exception/u);
-  assert.throws(() => validate({ policy: { ...policy, exceptions: [] } }), /only the approved deepmerge audit exception/u);
+  assert.throws(() => validate({ policy: { ...policy, exceptions: [{ ...deepmerge, expires: '2099-01-01' }, glob, minimatch] } }), approvedMessage);
+  assert.throws(() => validate({ policy: { ...policy, exceptions: [deepmerge] } }), approvedMessage);
+  assert.throws(() => validate({ policy: { ...policy, exceptions: [] } }), approvedMessage);
 
   const foreignFinding = globalThis.structuredClone(audit);
   foreignFinding.vulnerabilities['unreviewed-low'] = { name: 'unreviewed-low', severity: 'low', via: ['deepmerge'] };
@@ -49,15 +56,26 @@ test('the deepmerge exception fails closed on expiry, scope, advisory, and lock 
   foreignAdvisory.vulnerabilities.deepmerge.via.push({ name: 'deepmerge', severity: 'low', url: 'https://github.com/advisories/GHSA-0000-0000-0000' });
   assert.throws(() => validate({ audit: foreignAdvisory }), /advisory outside its approved exception/u);
 
+  // A low-only exception cannot absorb a finding that escalates to moderate.
   const escalated = globalThis.structuredClone(audit);
   escalated.vulnerabilities.deepmerge.severity = 'moderate';
   escalated.metadata.vulnerabilities.low -= 1;
-  escalated.metadata.vulnerabilities.moderate = 1;
+  escalated.metadata.vulnerabilities.moderate += 1;
   assert.throws(() => validate({ audit: escalated }), /deepmerge is not covered/u);
+
+  // No exception ever covers a high finding.
+  const high = globalThis.structuredClone(audit);
+  high.vulnerabilities.minimatch.severity = 'high';
+  high.metadata.vulnerabilities.moderate -= 1;
+  high.metadata.vulnerabilities.high = 1;
+  assert.throws(() => validate({ audit: high }), /minimatch is not covered/u);
 
   const secondCopy = globalThis.structuredClone(lock);
   secondCopy.packages['node_modules/jest-config/node_modules/deepmerge'] = { ...lock.packages['node_modules/deepmerge'] };
-  assert.throws(() => validate({ lock: secondCopy }), /exactly one registry deepmerge@4\.3\.1 lock copy/u);
+  assert.throws(() => validate({ lock: secondCopy }), /reviewed registry deepmerge lock copies/u);
+  const globDrift = globalThis.structuredClone(lock);
+  globDrift.packages['node_modules/glob'] = { ...lock.packages['node_modules/glob'], version: '13.0.5' };
+  assert.throws(() => validate({ lock: globDrift }), /reviewed registry glob lock copies/u);
 });
 
 test('advisory, exception, lock, override, and registry-integrity drift each fail closed', () => {
@@ -66,7 +84,7 @@ test('advisory, exception, lock, override, and registry-integrity drift each fai
   injectedAudit.metadata.vulnerabilities.high = 1;
   injectedAudit.metadata.vulnerabilities.total = 1;
   assert.throws(() => validateAuditRemediation({ policy, packageManifest, lockRaw, lock, audit: injectedAudit, now: beforeExpiry }), /unreviewed-high is not covered/u);
-  assert.throws(() => validateAuditRemediation({ policy: { ...policy, exceptions: ['GHSA-0000-0000-0000'] }, packageManifest, lockRaw, lock, audit, now: beforeExpiry }), /only the approved deepmerge audit exception/u);
+  assert.throws(() => validateAuditRemediation({ policy: { ...policy, exceptions: ['GHSA-0000-0000-0000'] }, packageManifest, lockRaw, lock, audit, now: beforeExpiry }), approvedMessage);
   assert.throws(() => validateAuditRemediation({ policy, packageManifest, lockRaw: Buffer.concat([lockRaw, Buffer.from('\n')]), lock, audit }), /lock digest drifted/u);
   assert.throws(() => validateAuditRemediation({ policy, packageManifest: { ...packageManifest, dependencies: { ...packageManifest.dependencies, 'image-size': '1.2.1' } }, lockRaw, lock, audit }), /official image-size 2.0.3/u);
   assert.throws(() => validateAuditRemediation({ policy: { ...policy, remediation: { ...policy.remediation, registryIntegrity: 'sha512-invalid' } }, packageManifest, lockRaw, lock, audit }), /registry integrity drifted/u);

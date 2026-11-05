@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "exceptions": [
     {
       "id": "NERYTH-MOB-DEP-002-DEEPMERGE-NO-FIX",
@@ -8,20 +8,21 @@
       "expires": "2027-01-31",
       "advisory": "GHSA-gcqx-w48m-w2h4",
       "severity": "low",
-      "package": "deepmerge@4.3.1",
-      "registryIntegrity": "sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==",
+      "package": "deepmerge",
+      "lockCopies": [
+        {
+          "path": "node_modules/deepmerge",
+          "version": "4.3.1",
+          "integrity": "sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A=="
+        }
+      ],
       "scope": "Expo config/prebuild and Jest tooling only (@expo/config, jest-config); absent from the shipped iOS bundle source map",
       "findings": [
-        "@expo/cli",
         "@expo/config",
-        "@expo/local-build-cache-provider",
-        "@expo/metro-config",
-        "@expo/prebuild-config",
         "@jest/core",
         "@testing-library/react-native",
         "create-jest",
         "deepmerge",
-        "expo",
         "expo-router",
         "jest",
         "jest-cli",
@@ -31,6 +32,105 @@
       ],
       "reason": "No deepmerge release outside the advisory range exists (4.3.1 is the latest); 4.1.x predates the inherited-key guard",
       "reviewCondition": "Remove when a deepmerge release outside >=4.2.0 <=4.3.1 is published or on the expiry date, whichever is first"
+    },
+    {
+      "id": "NERYTH-MOB-DEP-003-GLOB-ABORT-NO-IN-MAJOR-FIX",
+      "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+      "approved": "2026-11-05",
+      "expires": "2027-01-05",
+      "advisory": "GHSA-3g3m-2fjr-6pw4",
+      "severity": "moderate",
+      "package": "glob",
+      "lockCopies": [
+        {
+          "path": "node_modules/@jest/reporters/node_modules/glob",
+          "version": "7.2.3",
+          "integrity": "sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q=="
+        },
+        {
+          "path": "node_modules/glob",
+          "version": "13.0.6",
+          "integrity": "sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw=="
+        },
+        {
+          "path": "node_modules/jest-config/node_modules/glob",
+          "version": "7.2.3",
+          "integrity": "sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q=="
+        },
+        {
+          "path": "node_modules/jest-runtime/node_modules/glob",
+          "version": "7.2.3",
+          "integrity": "sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q=="
+        },
+        {
+          "path": "node_modules/test-exclude/node_modules/glob",
+          "version": "7.2.3",
+          "integrity": "sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q=="
+        }
+      ],
+      "scope": "Expo CLI/config/fingerprint file discovery over developer-controlled patterns; absent from the shipped iOS bundle source map",
+      "findings": [
+        "@expo/cli",
+        "@expo/config",
+        "@expo/config-plugins",
+        "@expo/fingerprint",
+        "@expo/metro-config",
+        "expo",
+        "glob"
+      ],
+      "reason": "Fixed only in glob 14.0.2, a new major that the pinned Expo SDK 57 tooling does not declare (it requires ^13); the AbortSignal path needs caller-supplied cancellation",
+      "reviewCondition": "Remove when Expo SDK 57 tooling accepts a glob release outside >=9.0.0 <=14.0.1 or on the expiry date, whichever is first"
+    },
+    {
+      "id": "NERYTH-MOB-DEP-004-MINIMATCH-GLOBPARTS-NO-IN-MAJOR-FIX",
+      "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+      "approved": "2026-11-05",
+      "expires": "2027-01-05",
+      "advisory": "GHSA-g3hv-75wg-m249",
+      "severity": "moderate",
+      "package": "minimatch",
+      "lockCopies": [
+        {
+          "path": "node_modules/@expo/fingerprint/node_modules/minimatch",
+          "version": "10.2.6",
+          "integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="
+        },
+        {
+          "path": "node_modules/@typescript-eslint/typescript-estree/node_modules/minimatch",
+          "version": "10.2.6",
+          "integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="
+        },
+        {
+          "path": "node_modules/glob/node_modules/minimatch",
+          "version": "10.2.6",
+          "integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="
+        },
+        {
+          "path": "node_modules/minimatch",
+          "version": "3.1.5",
+          "integrity": "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="
+        }
+      ],
+      "scope": "Expo tooling and typescript-eslint pattern matching over developer-controlled globs; absent from the shipped iOS bundle source map",
+      "findings": [
+        "@expo/cli",
+        "@expo/config",
+        "@expo/config-plugins",
+        "@expo/fingerprint",
+        "@expo/metro-config",
+        "expo",
+        "@typescript-eslint/eslint-plugin",
+        "@typescript-eslint/parser",
+        "@typescript-eslint/type-utils",
+        "@typescript-eslint/typescript-estree",
+        "@typescript-eslint/utils",
+        "eslint-config-expo",
+        "eslint-plugin-expo",
+        "glob",
+        "minimatch"
+      ],
+      "reason": "Fixed only in minimatch 11.0.1, a new major (with a new transitive dependency) that Expo SDK 57 and typescript-eslint do not declare; amplification needs attacker-controlled patterns",
+      "reviewCondition": "Remove when the Expo and typescript-eslint chains accept a minimatch release outside >=7.0.0 <11.0.1 or on the expiry date, whichever is first"
     }
   ],
   "remediation": {
@@ -44,7 +144,7 @@
       "GHSA-w3rx-r6r6-pgpr",
       "GHSA-5p2g-fcmc-qvqq"
     ],
-    "mobileLockSha256": "7951d9c97b10c41169822fc73a96a23049e569431afd54c15b28522409a6c7a6",
+    "mobileLockSha256": "4aac6f95c90b97a4a558c893adae5d8ac4668381b327b941644da7c9237372f9",
     "resolvedChain": [
       {
         "path": "node_modules/expo",

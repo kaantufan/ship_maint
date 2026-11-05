@@ -25,29 +25,73 @@ const expectedControls = [
   'mobile/tests/contracts/asset-hardening.contract.test.cjs',
   'mobile/tests/contracts/image-size-remediation.contract.test.cjs',
 ];
-// The only accepted audit exception. It is pinned here, not just in the policy
-// file, so widening it needs a reviewed validator change: one advisory with no
-// fixed release, one locked copy, and the exact low findings it propagates to.
-const deepmergeIntegrity = 'sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==';
-const deepmergeFindings = [
-  '@expo/cli', '@expo/config', '@expo/local-build-cache-provider', '@expo/metro-config',
-  '@expo/prebuild-config', '@jest/core', '@testing-library/react-native', 'create-jest', 'deepmerge',
-  'expo', 'expo-router', 'jest', 'jest-cli', 'jest-config', 'jest-expo', 'jest-watch-typeahead',
-];
-export const approvedAuditExceptions = Object.freeze([Object.freeze({
+// The accepted audit exceptions are pinned here, not just in the policy file,
+// so widening one needs a reviewed validator change. Each covers one advisory
+// with no in-major fix, the exact lock copies of its package, and the exact
+// findings it propagates to; high and critical findings are never accepted.
+const owner = 'Neryth mobile platform maintainer (Kaan Tufan)';
+const glob7Integrity = 'sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==';
+const minimatch10Integrity = 'sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==';
+const expoGlobFindings = ['@expo/cli', '@expo/config', '@expo/config-plugins', '@expo/fingerprint', '@expo/metro-config', 'expo'];
+const deepFreeze = (value) => {
+  for (const nested of Object.values(value)) if (nested && typeof nested === 'object') deepFreeze(nested);
+  return Object.freeze(value);
+};
+export const approvedAuditExceptions = deepFreeze([{
   id: 'NERYTH-MOB-DEP-002-DEEPMERGE-NO-FIX',
-  owner: 'Neryth mobile platform maintainer (Kaan Tufan)',
+  owner,
   approved: '2026-10-29',
   expires: '2027-01-31',
   advisory: 'GHSA-gcqx-w48m-w2h4',
   severity: 'low',
-  package: 'deepmerge@4.3.1',
-  registryIntegrity: deepmergeIntegrity,
+  package: 'deepmerge',
+  lockCopies: [{ path: 'node_modules/deepmerge', version: '4.3.1', integrity: 'sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==' }],
   scope: 'Expo config/prebuild and Jest tooling only (@expo/config, jest-config); absent from the shipped iOS bundle source map',
-  findings: deepmergeFindings,
+  findings: ['@expo/config', '@jest/core', '@testing-library/react-native', 'create-jest', 'deepmerge', 'expo-router',
+    'jest', 'jest-cli', 'jest-config', 'jest-expo', 'jest-watch-typeahead'],
   reason: 'No deepmerge release outside the advisory range exists (4.3.1 is the latest); 4.1.x predates the inherited-key guard',
   reviewCondition: 'Remove when a deepmerge release outside >=4.2.0 <=4.3.1 is published or on the expiry date, whichever is first',
-})]);
+}, {
+  id: 'NERYTH-MOB-DEP-003-GLOB-ABORT-NO-IN-MAJOR-FIX',
+  owner,
+  approved: '2026-11-05',
+  expires: '2027-01-05',
+  advisory: 'GHSA-3g3m-2fjr-6pw4',
+  severity: 'moderate',
+  package: 'glob',
+  lockCopies: [
+    { path: 'node_modules/@jest/reporters/node_modules/glob', version: '7.2.3', integrity: glob7Integrity },
+    { path: 'node_modules/glob', version: '13.0.6', integrity: 'sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==' },
+    { path: 'node_modules/jest-config/node_modules/glob', version: '7.2.3', integrity: glob7Integrity },
+    { path: 'node_modules/jest-runtime/node_modules/glob', version: '7.2.3', integrity: glob7Integrity },
+    { path: 'node_modules/test-exclude/node_modules/glob', version: '7.2.3', integrity: glob7Integrity },
+  ],
+  scope: 'Expo CLI/config/fingerprint file discovery over developer-controlled patterns; absent from the shipped iOS bundle source map',
+  findings: [...expoGlobFindings, 'glob'],
+  reason: 'Fixed only in glob 14.0.2, a new major that the pinned Expo SDK 57 tooling does not declare (it requires ^13); the AbortSignal path needs caller-supplied cancellation',
+  reviewCondition: 'Remove when Expo SDK 57 tooling accepts a glob release outside >=9.0.0 <=14.0.1 or on the expiry date, whichever is first',
+}, {
+  id: 'NERYTH-MOB-DEP-004-MINIMATCH-GLOBPARTS-NO-IN-MAJOR-FIX',
+  owner,
+  approved: '2026-11-05',
+  expires: '2027-01-05',
+  advisory: 'GHSA-g3hv-75wg-m249',
+  severity: 'moderate',
+  package: 'minimatch',
+  lockCopies: [
+    { path: 'node_modules/@expo/fingerprint/node_modules/minimatch', version: '10.2.6', integrity: minimatch10Integrity },
+    { path: 'node_modules/@typescript-eslint/typescript-estree/node_modules/minimatch', version: '10.2.6', integrity: minimatch10Integrity },
+    { path: 'node_modules/glob/node_modules/minimatch', version: '10.2.6', integrity: minimatch10Integrity },
+    { path: 'node_modules/minimatch', version: '3.1.5', integrity: 'sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w==' },
+  ],
+  scope: 'Expo tooling and typescript-eslint pattern matching over developer-controlled globs; absent from the shipped iOS bundle source map',
+  findings: [...expoGlobFindings, '@typescript-eslint/eslint-plugin', '@typescript-eslint/parser', '@typescript-eslint/type-utils',
+    '@typescript-eslint/typescript-estree', '@typescript-eslint/utils', 'eslint-config-expo', 'eslint-plugin-expo', 'glob', 'minimatch'],
+  reason: 'Fixed only in minimatch 11.0.1, a new major (with a new transitive dependency) that Expo SDK 57 and typescript-eslint do not declare; amplification needs attacker-controlled patterns',
+  reviewCondition: 'Remove when the Expo and typescript-eslint chains accept a minimatch release outside >=7.0.0 <11.0.1 or on the expiry date, whichever is first',
+}]);
+
+const severityRank = { low: 1, moderate: 2 };
 
 function exceptionExpired(exception, now) {
   return !(now <= Date.parse(`${exception.expires}T23:59:59.999Z`));
@@ -61,26 +105,26 @@ function auditFindingErrors(audit, exceptions) {
     return ['mobile audit must be completely clean with explicit numeric zero severity totals'];
   }
   const entries = Object.entries(vulnerabilities);
-  const permitted = new Map(exceptions.flatMap((exception) => exception.findings.map((name) => [name, exception])));
   const errors = [];
   for (const [name, entry] of entries) {
-    const exception = permitted.get(name);
-    if (!exception || entry?.name !== name || entry?.severity !== exception.severity || !Array.isArray(entry?.via)) {
+    const covering = exceptions.filter((exception) => exception.findings.includes(name));
+    const allowedRank = Math.max(0, ...covering.map((exception) => severityRank[exception.severity]));
+    if (!covering.length || entry?.name !== name || !(severityRank[entry?.severity] <= allowedRank) || !Array.isArray(entry?.via)) {
       errors.push(`mobile audit finding ${name} is not covered by an approved exception`);
       continue;
     }
     for (const via of entry.via) {
-      const coveredAdvisory = via && typeof via === 'object'
-        && via.name === exception.package.split('@')[0] && via.severity === exception.severity
-        && via.url === `https://github.com/advisories/${exception.advisory}`;
+      const coveredAdvisory = via && typeof via === 'object' && covering.some((exception) => via.name === exception.package
+        && via.severity === exception.severity && via.url === `https://github.com/advisories/${exception.advisory}`);
       if (!(typeof via === 'string' ? Object.hasOwn(vulnerabilities, via) : coveredAdvisory)) {
         errors.push(`mobile audit finding ${name} carries an advisory outside its approved exception`);
       }
     }
   }
-  if (['info', 'moderate', 'high', 'critical'].some((severity) => totals[severity] !== 0)
-    || totals.low !== entries.length || totals.total !== entries.length) {
-    errors.push('mobile audit totals must match only approved low findings');
+  const count = (severity) => entries.filter(([, entry]) => entry?.severity === severity).length;
+  if (['info', 'high', 'critical'].some((severity) => totals[severity] !== 0)
+    || totals.low !== count('low') || totals.moderate !== count('moderate') || totals.total !== entries.length) {
+    errors.push('mobile audit totals must match only approved low and moderate findings');
   }
   return errors;
 }
@@ -106,18 +150,19 @@ export function validateAuditRemediation({ policy, packageManifest, lockRaw, loc
   if (JSON.stringify(remediation?.advisories) !== JSON.stringify(expectedAdvisories)) errors.push('dependency remediation advisory list drifted');
   if (JSON.stringify(remediation?.requiredControls) !== JSON.stringify(expectedControls)) errors.push('dependency remediation control list drifted');
   if (typeof remediation?.strategy !== 'string' || !remediation.strategy.trim()) errors.push('dependency remediation strategy is missing');
-  if (policy?.schemaVersion !== 3 || !Array.isArray(policy?.exceptions)
+  if (policy?.schemaVersion !== 4 || !Array.isArray(policy?.exceptions)
     || JSON.stringify(policy.exceptions) !== JSON.stringify(approvedAuditExceptions)) {
-    errors.push('dependency policy may contain only the approved deepmerge audit exception');
+    errors.push('dependency policy may contain only the approved audit exceptions');
   }
   for (const exception of approvedAuditExceptions) {
     if (exceptionExpired(exception, now)) errors.push(`audit exception ${exception.id} expired on ${exception.expires}`);
-    const [name, version] = exception.package.split('@');
+    const name = exception.package;
     const copies = Object.entries(lock?.packages ?? {})
-      .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));
-    if (copies.length !== 1 || copies[0][0] !== `node_modules/${name}` || copies[0][1]?.link === true
-      || copies[0][1]?.version !== version || copies[0][1]?.integrity !== exception.registryIntegrity) {
-      errors.push(`audit exception ${exception.id} requires exactly one registry ${exception.package} lock copy`);
+      .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`))
+      .map(([path, entry]) => ({ path, version: entry?.version, integrity: entry?.link === true ? 'link' : entry?.integrity }))
+      .sort((left, right) => left.path.localeCompare(right.path));
+    if (JSON.stringify(copies) !== JSON.stringify(exception.lockCopies)) {
+      errors.push(`audit exception ${exception.id} requires exactly the reviewed registry ${name} lock copies`);
     }
   }
   if (remediation?.id !== 'NERYTH-MOB-DEP-001-REMEDIATED' || remediation?.package !== 'image-size@2.0.3') errors.push('official image-size remediation identity drifted');

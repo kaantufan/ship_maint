@@ -27,7 +27,7 @@ async function validate(overrides = {}) {
 test('approved Expo 57.0.31 provenance accepts a synthetic zero-finding audit without an exception', async () => {
   assert.equal(packageManifest.dependencies.expo, '~57.0.31');
   assert.equal(lock.packages['node_modules/expo'].version, '57.0.31');
-  assert.deepEqual(policy.exceptions.map(exception => exception.id), ['NERYTH-MOB-DEP-002-DEEPMERGE-NO-FIX']);
+  assert.deepEqual(policy.exceptions.map(exception => exception.id), ['NERYTH-MOB-DEP-002-DEEPMERGE-NO-FIX', 'NERYTH-MOB-DEP-003-GLOB-ABORT-NO-IN-MAJOR-FIX', 'NERYTH-MOB-DEP-004-MINIMATCH-GLOBPARTS-NO-IN-MAJOR-FIX']);
   const result = await validate();
   assert.equal(result.lockDigest, createHash('sha256').update(lockRaw).digest('hex'));
   assert.equal(result.remediationId, 'NERYTH-MOB-DEP-001-REMEDIATED');
@@ -74,5 +74,5 @@ test('correct Expo provenance cannot accept a high finding or an unapproved audi
   highAudit.metadata.vulnerabilities.high = 1;
   highAudit.metadata.vulnerabilities.total = 1;
   await assert.rejects(() => validate({ audit: highAudit }), /unreviewed-high is not covered/u);
-  await assert.rejects(() => validate({ policy: { ...policy, exceptions: ['unreviewed-high'] } }), /only the approved deepmerge audit exception/u);
+  await assert.rejects(() => validate({ policy: { ...policy, exceptions: ['unreviewed-high'] } }), /only the approved audit exceptions/u);
 });

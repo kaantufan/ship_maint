@@ -19,7 +19,7 @@ test('router keeps query-string 7 and resolves the reviewed decoder through its 
   const fromQuery = createRequire(fromMobile.resolve('query-string'));
   const decoderEntry = fromQuery.resolve('decode-uri-component');
   const decoderPackage = JSON.parse(readFileSync(join(dirname(decoderEntry), 'package.json'), 'utf8'));
-  assert.equal(decoderPackage.version, '0.5.0');
+  assert.equal(decoderPackage.version, '0.5.1');
   assert.equal(fromMobile('query-string/package.json').version, '7.1.3');
   assert.match(fromMobile('expo-router/package.json').version, /^57\./u);
   assert.equal(typeof fromQuery('decode-uri-component').default, 'function');
