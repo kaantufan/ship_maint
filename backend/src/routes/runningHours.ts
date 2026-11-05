@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { requireRole } from '../middleware/requireRole';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateRunningHoursLog } from '../middleware';
@@ -39,6 +40,8 @@ function sendRunningHoursError(
  */
 router.post('/:partId/running-hours',
     authenticate,
+    // Readings drive PM due-state, so recording them is a technician action as for maintenance records.
+    requireRole('TECHNICIAN'),
     validateRunningHoursLog,
     async (req: Request, res: Response) => {
         try {

@@ -2180,6 +2180,22 @@ describe('BOM Routes', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Running Hours Routes', () => {
+    describe('POST /:partId/running-hours role floor', () => {
+        it('refuses readings from roles below TECHNICIAN', () => {
+            const layer = runningHoursRouter.stack.find((entry: any) => entry.route?.path === '/:partId/running-hours' && entry.route.methods.post);
+            const roleGate = layer.route.stack[1].handle;
+            const run = (role: string) => {
+                const res: any = { status: vi.fn(() => res), json: vi.fn(() => res) };
+                const next = vi.fn();
+                roleGate({ user: { role } }, res, next);
+                return { res, next };
+            };
+            expect(run('VIEWER').res.status).toHaveBeenCalledWith(403);
+            expect(run('REQUESTER').next).not.toHaveBeenCalled();
+            expect(run('TECHNICIAN').next).toHaveBeenCalledOnce();
+        });
+    });
+
     describe('GET /:partId/running-hours', () => {
         const handler = getRouteHandler(runningHoursRouter, 'get', '/:partId/running-hours');
 
