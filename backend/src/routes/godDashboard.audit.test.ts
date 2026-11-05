@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
     const db = {
         refreshToken: { findMany: vi.fn(), updateMany: vi.fn() },
-        user: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+        user: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), count: vi.fn() },
         godAuditLog: { create: vi.fn() },
         $transaction: vi.fn(),
     };
@@ -24,11 +24,14 @@ import godRouter from './godDashboard';
 const USER_ID = '6c1f0b8e-2a3d-4c5e-8f9a-0b1c2d3e4f5a';
 let server: http.Server | undefined;
 
-async function start(): Promise<string> {
+async function start(stepUpAt: Date = new Date()): Promise<string> {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
         req.adminUser = { id: 'admin-1', email: 'admin@example.com', role: 'PLATFORM_ADMIN' } as typeof req.adminUser;
+        req.adminSessionId = 'session-1';
+        req.adminAuthLevel = 'PASSWORD_TOTP' as typeof req.adminAuthLevel;
+        req.adminStepUpAt = stepUpAt;
         next();
     });
     app.use('/god', godRouter);
@@ -146,5 +149,26 @@ describe('god dashboard audit trail', () => {
         const res = await fetch(`${base}/users/${USER_ID}/deactivate`, { method: 'PUT' });
 
         expect(res.status).toBe(500);
+    });
+
+    it('requires a fresh step-up for god user mutations', async () => {
+        mocks.db.adminAuditLog = { create: vi.fn().mockResolvedValue({ id: 'denial-1' }) } as never;
+        const base = await start(new Date(Date.now() - 60 * 60_000));
+        const res = await fetch(`${base}/users/${USER_ID}/deactivate`, { method: 'PUT' });
+        expect(res.status).toBe(403);
+        expect(mocks.db.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses to deactivate or demote the last active tenant administrator', async () => {
+        mocks.db.user.findUnique.mockResolvedValue({ id: USER_ID, name: 'Ada', email: 'ada@example.com', role: 'ADMIN', isActive: true, companyId: 'c-1' });
+        mocks.db.user.count.mockResolvedValue(1);
+        const base = await start();
+        const deactivate = await fetch(`${base}/users/${USER_ID}/deactivate`, { method: 'PUT' });
+        expect(deactivate.status).toBe(409);
+        const demote = await fetch(`${base}/users/${USER_ID}`, {
+            method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'VIEWER' }),
+        });
+        expect(demote.status).toBe(409);
+        expect(mocks.db.$transaction).not.toHaveBeenCalled();
     });
 });

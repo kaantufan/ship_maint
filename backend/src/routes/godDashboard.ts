@@ -3,6 +3,7 @@ import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
+import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
 import os from 'os';
 
 const router = Router();
@@ -33,6 +34,19 @@ const requirePlatformAdmin = (req: Request, res: Response, next: NextFunction): 
     next();
 };
 router.use(requirePlatformAdmin);
+
+// Same invariant as adminTenantUserService: a tenant keeps one active approved ADMIN.
+// shortcut: counted outside a row lock, so two concurrent demotions can race; move to adminTenantUserService if god edits grow.
+async function wouldRemoveLastActiveAdmin(user: { companyId: string; role: string; isActive: boolean }, change: { role?: string; isActive?: boolean }): Promise<boolean> {
+    if (user.role !== 'ADMIN' || !user.isActive) return false;
+    if (change.isActive !== false && (change.role === undefined || change.role === 'ADMIN')) return false;
+    const activeAdmins = await prisma.user.count({
+        where: { companyId: user.companyId, role: 'ADMIN', status: 'APPROVED', isActive: true, deletedAt: null },
+    });
+    return activeAdmins <= 1;
+}
+
+const lastAdminBody = { success: false, error: { code: 'LAST_ACTIVE_ADMIN_REQUIRED', message: 'A tenant must keep at least one active administrator.' } };
 
 // ============================================
 // GOD AUDIT TRAIL
@@ -397,6 +411,7 @@ router.get('/sessions', async (req: Request, res: Response) => {
 // POST /api/admin/god/users/:id/approve — Approve a PENDING user (god-level)
 router.post('/users/:id/approve',
     param('id').isUUID(),
+    requireAuditedAdminStepUp('GOD_USER_APPROVE'),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -775,6 +790,7 @@ router.get('/facilities',
 // PUT /api/admin/god/users/:id — God-level user update (name, role, isActive)
 router.put('/users/:id',
     param('id').isUUID(),
+    requireAuditedAdminStepUp('GOD_USER_UPDATE'),
     body('name').optional().isString().isLength({ min: 2, max: 100 }),
     body('role').optional().isIn(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
     body('isActive').optional().isBoolean(),
@@ -803,6 +819,10 @@ router.put('/users/:id',
 
             if (Object.keys(updateData).length === 0) {
                 res.status(400).json({ success: false, error: 'No update fields provided' });
+                return;
+            }
+            if (await wouldRemoveLastActiveAdmin(user, updateData)) {
+                res.status(409).json(lastAdminBody);
                 return;
             }
 
@@ -854,6 +874,7 @@ router.put('/users/:id',
 // PUT /api/admin/god/users/:id/deactivate — Soft deactivate user
 router.put('/users/:id/deactivate',
     param('id').isUUID(),
+    requireAuditedAdminStepUp('GOD_USER_DEACTIVATE'),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -864,7 +885,7 @@ router.put('/users/:id/deactivate',
 
             const user = await prisma.user.findUnique({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, isActive: true, companyId: true }
+                select: { id: true, name: true, email: true, role: true, isActive: true, companyId: true }
             });
 
             if (!user) {
@@ -874,6 +895,11 @@ router.put('/users/:id/deactivate',
 
             if (!user.isActive) {
                 res.json({ success: true, data: user, message: 'User already deactivated' });
+                return;
+            }
+
+            if (await wouldRemoveLastActiveAdmin(user, { isActive: false })) {
+                res.status(409).json(lastAdminBody);
                 return;
             }
 
