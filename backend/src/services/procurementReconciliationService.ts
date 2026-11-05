@@ -78,13 +78,19 @@ async function reconcileInventory(
 
 export async function reconcileProcurement(
   db: TenantPrismaClient,
-  input: { companyId: string; purchaseOrderId?: string; facilityId?: string } | string,
+  input: { companyId: string; purchaseOrderId?: string; facilityId?: string; facilityIds?: string[] } | string,
 ): Promise<ProcurementReconciliationReport> {
   const companyId = typeof input === 'string' ? input : input.companyId;
   const purchaseOrderId = typeof input === 'string' ? undefined : input.purchaseOrderId;
   const facilityId = typeof input === 'string' ? undefined : input.facilityId;
+  // Non-admin callers pass their assigned facilities; undefined means company-wide.
+  const facilityIds = typeof input === 'string' ? undefined : input.facilityIds;
   const drifts: ReconciliationDrift[] = [];
-  const where: Record<string, unknown> = { companyId, ...(purchaseOrderId ? { id: purchaseOrderId } : {}), ...(facilityId ? { facilityId } : {}) };
+  const where: Record<string, unknown> = {
+    companyId,
+    ...(purchaseOrderId ? { id: purchaseOrderId } : {}),
+    ...(facilityId ? { facilityId } : facilityIds ? { facilityId: { in: facilityIds } } : {}),
+  };
   const orders = await db.purchaseOrder.findMany({
     where,
     include: {
