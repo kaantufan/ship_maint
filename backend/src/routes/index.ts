@@ -66,6 +66,8 @@ import mobileRoutes from './mobile';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
+import { requireRole } from '../middleware/requireRole';
+import { UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 import { isCoreRequestPlaneReady } from '../services/coreReadiness';
 
@@ -209,9 +211,10 @@ v1.use('/predictions', predictionRoutes);
 v1.use('/measurements', measurementRoutes);
 v1.use('/reports', reportRoutes);
 v1.use('/demo', demoRoutes);
-v1.use('/certificates', authenticate, facilityResolver, checkFacilityFeature('CERTIFICATES'), certificateRoutes);
-v1.use('/surveys', authenticate, facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
-v1.use('/compliance', authenticate, facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
+// REQUESTER is below these modules' VIEWER floor (and cannot see costs), as in capabilityService.
+v1.use('/certificates', authenticate, requireRole(UserRole.VIEWER), facilityResolver, checkFacilityFeature('CERTIFICATES'), certificateRoutes);
+v1.use('/surveys', authenticate, requireRole(UserRole.VIEWER), facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
+v1.use('/compliance', authenticate, requireRole(UserRole.VIEWER), facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
 v1.use('/purchase-orders', purchaseOrderRoutes);
 v1.use('/material-requests', materialRequestRoutes);
 v1.use('/procurement-inbox', procurementInboxRoutes);
