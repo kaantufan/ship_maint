@@ -121,7 +121,7 @@ vi.mock('../middleware', () => ({
 }));
 
 vi.mock('../middleware/adminAuthorization', () => ({
-    requireAdminPermission: () => (_req: any, _res: any, next: any) => next(),
+    requireAdminPermission: (permission: string) => Object.assign((_req: any, _res: any, next: any) => next(), { permission }),
     requireAuditedAdminPermission: (_permission: string, action: string) => {
         guardBindings.permission.push(action);
         return (_req: any, _res: any, next: any) => next();
@@ -1972,6 +1972,16 @@ describe('Admin Routes', () => {
     // ==========================================
     describe('GET /audit-logs', () => {
         const handler = getHandler('get', '/audit-logs');
+
+        it('requires the security permission and caps the page size', async () => {
+            expect((getHandlers('get', '/audit-logs')[0] as { permission?: string }).permission).toBe('security.read');
+            mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
+            mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+            const res = createMockRes();
+            await handler(buildAdminReq({ method: 'GET', query: { page: '-3', pageSize: '100000' } }), res);
+            expect(mockPrisma.adminAuditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 0, take: 100 }));
+            expect(res.body.pageSize).toBe(100);
+        });
 
         it('should return paginated audit logs', async () => {
             const logs = [

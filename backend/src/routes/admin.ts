@@ -1572,10 +1572,12 @@ router.delete('/tenants/:id/domains/:domainId', requireAuditedAdminPermission('t
 // AUDIT LOG
 // ============================================
 
-router.get('/audit-logs', requireAdminPermission('activity.read'), async (req: Request, res: Response) => {
+// The admin audit log carries admin emails, IPs and action metadata, so it is a
+// security record rather than general activity that support staff may read.
+router.get('/audit-logs', requireAdminPermission('security.read'), async (req: Request, res: Response) => {
     try {
-        const page = parseInt(req.query.page as string) || 1;
-        const pageSize = parseInt(req.query.pageSize as string) || 50;
+        const page = Math.max(1, parseInt(req.query.page as string) || 1);
+        const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 50));
         const companyId = req.query.companyId as string;
         const action = req.query.action as string;
 
