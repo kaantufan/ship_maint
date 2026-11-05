@@ -8,7 +8,7 @@ import QRCode from 'qrcode';
 import { config } from '../config';
 import { prisma } from '../config/database';
 import { authenticateAdmin } from '../middleware/auth';
-import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
+import { DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS, requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
 import { verifyTurnstile } from '../services/turnstileService';
 import {
     createAdminSession,
@@ -1258,12 +1258,29 @@ router.delete('/admin/sessions/:sessionId', authenticateAdmin, redactedAuditedSt
     }
 });
 
+// Enrolling a passkey refreshes step-up, so an admin who already has a second
+// factor must prove it first (as TOTP setup does); otherwise a hijacked session
+// with a stale step-up could mint its own step-up and keep a persistent passkey.
+async function rejectPasskeyEnrollmentWithoutStepUp(req: Request, res: Response): Promise<boolean> {
+    if (req.adminAuthLevel === AdminAuthLevel.RECOVERY) return false;
+    const [admin, passkeys] = await Promise.all([
+        prisma.adminUser.findUnique({ where: { id: req.adminUser!.id }, select: { totpEnabled: true } }),
+        prisma.adminWebAuthnCredential.count({ where: { adminUserId: req.adminUser!.id } }),
+    ]);
+    if (!admin?.totpEnabled && passkeys === 0) return false;
+    const stepUpAt = req.adminStepUpAt;
+    if (stepUpAt && Date.now() - stepUpAt.getTime() <= DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS) return false;
+    res.status(403).json({ success: false, error: { code: 'ADMIN_STEP_UP_REQUIRED', message: 'Verify your existing authenticator before adding a passkey.' } });
+    return true;
+}
+
 router.post('/admin/passkeys/options', authenticateAdmin, async (req: Request, res: Response) => {
     if (!req.adminUser || !req.adminSessionId) {
         res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
         return;
     }
     try {
+        if (await rejectPasskeyEnrollmentWithoutStepUp(req, res)) return;
         const options = await createAdminPasskeyRegistrationOptions(req.adminUser, req.adminSessionId);
         res.json({ success: true, data: options });
     } catch (error) {
@@ -1278,6 +1295,7 @@ router.post('/admin/passkeys/verify', authenticateAdmin, async (req: Request, re
         return;
     }
     try {
+        if (await rejectPasskeyEnrollmentWithoutStepUp(req, res)) return;
         const { admin, session } = await prisma.$transaction(async (tx) => {
             await verifyAdminPasskeyRegistration(
                 req.body.loginId,

@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
         },
         adminUser: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
         adminTrustedDevice: { create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-        adminWebAuthnCredential: { deleteMany: vi.fn() },
+        adminWebAuthnCredential: { deleteMany: vi.fn(), count: vi.fn().mockResolvedValue(0) },
         adminRecoveryCode: {
             findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn(),
         },

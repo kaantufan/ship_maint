@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => {
         adminUser: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
         adminRecoveryCode: { updateMany: vi.fn() },
         adminTrustedDevice: { create: vi.fn() },
+        adminWebAuthnCredential: { count: vi.fn() },
     };
     return {
         tx,
@@ -29,6 +30,7 @@ vi.mock('../config/database', () => ({
         adminUser: mocks.tx.adminUser,
         adminRecoveryCode: mocks.tx.adminRecoveryCode,
         adminTrustedDevice: mocks.tx.adminTrustedDevice,
+        adminWebAuthnCredential: mocks.tx.adminWebAuthnCredential,
     },
 }));
 vi.mock('bcryptjs', async () => {
@@ -63,7 +65,7 @@ vi.mock('../services/adminPasskeyService', async () => {
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn() } }));
 
 import router, { issueAdminMfaChallenge } from './adminAuth';
-import { AdminPasskeyAuthenticationError } from '../services/adminPasskeyService';
+import { AdminPasskeyAuthenticationError, createAdminPasskeyRegistrationOptions, verifyAdminPasskeyRegistration } from '../services/adminPasskeyService';
 import {
     ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL,
     ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL_IP,
@@ -445,5 +447,44 @@ describe('passkey login MFA accounting', () => {
         mocks.verifyAuthentication.mockResolvedValue({ adminUserId: 'admin-1', credentialId: 'credential-row', newCounter: 2 });
         const res = await invoke('/admin/login/passkey/verify', passkeyRequest());
         expect(res.statusCode).toBe(200);
+    });
+});
+
+describe('passkey enrollment requires a fresh step-up once a second factor exists', () => {
+    const enrollment = (overrides: Record<string, unknown> = {}) => request({
+        path: '/admin/passkeys/options', adminUser: { id: 'admin-1', email: 'admin@neryth.test' }, adminSessionId: 'session-1',
+        adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP, adminStepUpAt: new Date(Date.now() - 20 * 60_000),
+        body: { loginId: 'login-1', response: { id: 'credential' } }, ...overrides,
+    });
+
+    beforeEach(() => {
+        mocks.tx.adminUser.findUnique.mockResolvedValue({ totpEnabled: true });
+        mocks.tx.adminWebAuthnCredential.count.mockResolvedValue(0);
+        vi.mocked(createAdminPasskeyRegistrationOptions).mockReset().mockResolvedValue({ challenge: 'c' } as never);
+        vi.mocked(verifyAdminPasskeyRegistration).mockReset();
+    });
+
+    it.each(['/admin/passkeys/options', '/admin/passkeys/verify'])('rejects %s with a stale step-up', async (path) => {
+        const res = await invoke(path, enrollment());
+        expect(res.statusCode).toBe(403);
+        expect(res.body?.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
+        expect(createAdminPasskeyRegistrationOptions).not.toHaveBeenCalled();
+        expect(verifyAdminPasskeyRegistration).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the existing factor is a passkey', async () => {
+        mocks.tx.adminUser.findUnique.mockResolvedValue({ totpEnabled: false });
+        mocks.tx.adminWebAuthnCredential.count.mockResolvedValue(1);
+        const res = await invoke('/admin/passkeys/options', enrollment());
+        expect(res.statusCode).toBe(403);
+    });
+
+    it('allows a fresh step-up and a first-factor enrollment', async () => {
+        const fresh = await invoke('/admin/passkeys/options', enrollment({ adminStepUpAt: new Date() }));
+        expect(fresh.json).toHaveBeenCalledWith({ success: true, data: { challenge: 'c' } });
+        mocks.tx.adminUser.findUnique.mockResolvedValue({ totpEnabled: false });
+        const first = await invoke('/admin/passkeys/options', enrollment());
+        expect(first.json).toHaveBeenLastCalledWith({ success: true, data: { challenge: 'c' } });
+        expect(createAdminPasskeyRegistrationOptions).toHaveBeenCalledTimes(2);
     });
 });
