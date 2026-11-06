@@ -2705,7 +2705,9 @@
       "loginRateLimited": "Demasiados intentos de inicio de sesión. Espere unos minutos e inténtelo de nuevo.",
       "authUnavailable": "El inicio de sesión de administrador no está disponible temporalmente. Inténtelo de nuevo en breve.",
       "permissionDenied": "Su rol de administrador no permite esta acción.",
-      "lastActiveAdminRequired": "Este inquilino debe conservar al menos un administrador activo."
+      "lastActiveAdminRequired": "Este inquilino debe conservar al menos un administrador activo.",
+      "ownershipChallengeFailed": "No se encontró el registro TXT de propiedad. Revise el registro DNS e inténtelo de nuevo.",
+      "ownershipChallengeExpired": "El desafío de propiedad ha caducado. Elimine el dominio y vuelva a añadirlo."
     },
     "userDetail": {
       "colWorkOrderTitle": "Título de la Orden de Trabajo",
@@ -3138,7 +3140,9 @@
         "verified": "Verificado",
         "verify": "Verificar",
         "noDomains": "No hay dominios personalizados configurados.",
-        "addDomain": "Añadir Dominio"
+        "addDomain": "Añadir Dominio",
+        "dnsInstructionsTitle": "Publique estos registros DNS y luego seleccione Verificar.",
+        "dnsChallengeShownOnce": "El valor TXT solo se muestra una vez. Cópielo ahora."
       },
       "activate": "Activar",
       "suspend": "Suspender",

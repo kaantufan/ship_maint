@@ -2705,7 +2705,9 @@
       "loginRateLimited": "محاولات تسجيل دخول كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.",
       "authUnavailable": "تسجيل دخول المسؤول غير متاح مؤقتًا. حاول مرة أخرى بعد قليل.",
       "permissionDenied": "دور المسؤول الخاص بك لا يسمح بهذا الإجراء.",
-      "lastActiveAdminRequired": "يجب أن يحتفظ هذا المستأجر بمسؤول نشط واحد على الأقل."
+      "lastActiveAdminRequired": "يجب أن يحتفظ هذا المستأجر بمسؤول نشط واحد على الأقل.",
+      "ownershipChallengeFailed": "لم يتم العثور على سجل TXT لإثبات الملكية. تحقق من سجل DNS ثم حاول مرة أخرى.",
+      "ownershipChallengeExpired": "انتهت صلاحية تحدي الملكية. أزل النطاق ثم أضفه مرة أخرى."
     },
     "userDetail": {
       "colWorkOrderTitle": "عنوان أمر العمل",
@@ -3134,7 +3136,9 @@
         "verified": "موثّق",
         "verify": "توثيق",
         "noDomains": "لم يتم تهيئة أي نطاقات مخصصة.",
-        "addDomain": "إضافة نطاق"
+        "addDomain": "إضافة نطاق",
+        "dnsInstructionsTitle": "انشر سجلات DNS هذه، ثم اختر تحقق.",
+        "dnsChallengeShownOnce": "تُعرض قيمة TXT مرة واحدة فقط. انسخها الآن."
       },
       "activate": "تفعيل",
       "suspend": "تعليق",

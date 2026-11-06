@@ -2705,7 +2705,9 @@
       "loginRateLimited": "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
       "authUnavailable": "O login de administrador está temporariamente indisponível. Tente novamente em breve.",
       "permissionDenied": "Sua função de administrador não permite esta ação.",
-      "lastActiveAdminRequired": "Este locatário deve manter pelo menos um administrador ativo."
+      "lastActiveAdminRequired": "Este locatário deve manter pelo menos um administrador ativo.",
+      "ownershipChallengeFailed": "O registro TXT de propriedade não foi encontrado. Verifique o registro DNS e tente novamente.",
+      "ownershipChallengeExpired": "O desafio de propriedade expirou. Remova o domínio e adicione-o novamente."
     },
     "userDetail": {
       "colWorkOrderTitle": "Título da Ordem de Serviço",
@@ -3134,7 +3136,9 @@
         "verified": "Verificado",
         "verify": "Verificar",
         "noDomains": "Nenhum domínio personalizado configurado.",
-        "addDomain": "Adicionar Domínio"
+        "addDomain": "Adicionar Domínio",
+        "dnsInstructionsTitle": "Publique estes registros DNS e depois selecione Verificar.",
+        "dnsChallengeShownOnce": "O valor TXT é mostrado apenas uma vez. Copie-o agora."
       },
       "activate": "Ativar",
       "suspend": "Suspender",

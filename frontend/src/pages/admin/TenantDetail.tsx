@@ -31,6 +31,17 @@ interface TenantDomain {
     verifiedAt: string | null;
 }
 
+interface DnsRecord {
+    type: string;
+    name: string;
+    value: string;
+}
+
+interface DomainInstructions {
+    record: DnsRecord;
+    ownershipChallenge: DnsRecord;
+}
+
 interface TenantDetail {
     id: string;
     name: string;
@@ -98,6 +109,8 @@ export default function TenantDetailPage() {
     const [impersonateOpen, setImpersonateOpen] = useState(false);
     const [confirmPassword, setConfirmPassword] = useState('');
     const [removeTarget, setRemoveTarget] = useState<TenantDomain | null>(null);
+    // The ownership TXT value is returned only by the add call; the server keeps just its hash.
+    const [dnsInstructions, setDnsInstructions] = useState<DomainInstructions | null>(null);
     const [dialogError, setDialogError] = useState<string | null>(null);
     const [tenantUsers, setTenantUsers] = useState<AdminTenantUserRecord[]>([]);
     const [tenantUsersPage, setTenantUsersPage] = useState(1);
@@ -256,6 +269,7 @@ export default function TenantDetailPage() {
             const result = await tenantsAPI.addDomain(id, newDomain.trim().toLowerCase());
             if (!result?.success) throw new Error(t('common.couldNotCreate'));
             setNewDomain('');
+            setDnsInstructions(result.instructions ?? null);
             toast.success(t('common.added'));
             await loadTenant();
         } catch (domainError) {
@@ -273,6 +287,7 @@ export default function TenantDetailPage() {
             const result = await tenantsAPI.verifyDomain(id, domainId);
             if (!result?.success) throw new Error(t('admin.tenants.detail.domainVerifyFailed'));
             toast.success(t('admin.tenants.detail.domainVerified'));
+            setDnsInstructions(null);
             await loadTenant();
         } catch (verifyError) {
             setError(adminErrorMessage(verifyError, t, t('admin.tenants.detail.domainVerifyFailed')));
@@ -290,6 +305,7 @@ export default function TenantDetailPage() {
             const result = await tenantsAPI.removeDomain(id, removeTarget.id);
             if (!result?.success) throw new Error(t('common.couldNotDelete'));
             setRemoveTarget(null);
+            setDnsInstructions(null);
             toast.success(t('common.deleted'));
             await loadTenant();
         } catch (removeError) {
@@ -426,6 +442,7 @@ export default function TenantDetailPage() {
             {import.meta.env.VITE_ENABLE_CUSTOM_DOMAINS === 'true' && <section className="card p-5 sm:p-6">
                 <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="label mb-1">{t('admin.tenants.detail.customDomains')}</p><h2 className="text-lg font-semibold text-n-text">{tenant.name}</h2></div><Globe size={22} className="text-n-accent" aria-hidden="true" /></div>
                 {domains.length > 0 ? <div className="space-y-2">{domains.map((domain) => <div key={domain.id} className="flex flex-col gap-3 rounded-btn border border-n-border bg-n-bg p-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="truncate font-mono text-sm text-n-text">{domain.domain}</p><span className={`badge mt-2 ${isVerified(domain) ? 'badge-success' : 'badge-warning'}`}>{isVerified(domain) ? <><CheckCircle size={12} aria-hidden="true" />{t('admin.tenants.detail.verified')}</> : t('personnel.pending')}</span></div><div className="flex gap-2"><Button variant="ghost" size="sm" disabled={Boolean(isVerified(domain)) || domainLoading === domain.id} loading={domainLoading === domain.id && !isVerified(domain)} onClick={() => void handleVerifyDomain(domain.id)}>{t('admin.tenants.detail.verify')}</Button><Button variant="ghost" size="sm" className="text-n-crit" disabled={domainLoading === domain.id} onClick={() => { setDialogError(null); setRemoveTarget(domain); }} leftIcon={<Trash size={14} aria-hidden="true" />}>{t('common.remove')}</Button></div></div>)}</div> : <div className="rounded-btn border border-dashed border-n-border px-4 py-8 text-center text-sm text-n-muted">{t('admin.tenants.detail.noDomains')}</div>}
+                {dnsInstructions && <div className="mt-4 rounded-btn border border-n-accent/30 bg-n-accent/10 p-4 text-sm" role="status"><p className="font-semibold text-n-text">{t('admin.tenants.detail.dnsInstructionsTitle')}</p><p className="mt-1 text-xs text-n-muted">{t('admin.tenants.detail.dnsChallengeShownOnce')}</p><dl className="mt-3 space-y-2 font-mono text-xs">{[dnsInstructions.record, dnsInstructions.ownershipChallenge].map((record) => <div key={`${record.type}-${record.name}`} className="break-all"><dt className="text-n-muted">{record.type} {record.name}</dt><dd className="text-n-text">{record.value}</dd></div>)}</dl></div>}
                 <form onSubmit={handleAddDomain} className="mt-5 flex flex-col gap-2 sm:flex-row"><label htmlFor="new-domain" className="sr-only">{t('admin.tenants.detail.customDomains')}</label><input id="new-domain" type="text" inputMode="url" className="input flex-1" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} disabled={domainLoading === 'new'} /><Button type="submit" disabled={!newDomain.trim()} loading={domainLoading === 'new'} leftIcon={<Plus size={15} aria-hidden="true" />}>{t('admin.tenants.detail.addDomain')}</Button></form>
             </section>}
 

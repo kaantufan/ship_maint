@@ -2705,7 +2705,9 @@
       "loginRateLimited": "Çok fazla giriş denemesi yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
       "authUnavailable": "Yönetici girişi geçici olarak kullanılamıyor. Kısa süre sonra tekrar deneyin.",
       "permissionDenied": "Yönetici rolünüz bu işleme izin vermiyor.",
-      "lastActiveAdminRequired": "Bu tenant en az bir aktif yöneticiye sahip olmalıdır."
+      "lastActiveAdminRequired": "Bu tenant en az bir aktif yöneticiye sahip olmalıdır.",
+      "ownershipChallengeFailed": "Sahiplik TXT kaydı bulunamadı. DNS kaydını kontrol edip tekrar deneyin.",
+      "ownershipChallengeExpired": "Sahiplik doğrulamasının süresi doldu. Alan adını kaldırıp yeniden ekleyin."
     },
     "userDetail": {
       "colWorkOrderTitle": "İş Emri Başlığı",
@@ -3138,7 +3140,9 @@
         "verified": "Doğrulandı",
         "verify": "Doğrula",
         "noDomains": "Yapılandırılmış özel alan adı yok.",
-        "addDomain": "Alan Adı Ekle"
+        "addDomain": "Alan Adı Ekle",
+        "dnsInstructionsTitle": "Bu DNS kayıtlarını yayınlayın, ardından Doğrula'yı seçin.",
+        "dnsChallengeShownOnce": "TXT değeri yalnızca bir kez gösterilir. Şimdi kopyalayın."
       },
       "activate": "Etkinleştir",
       "suspend": "Askıya Al",

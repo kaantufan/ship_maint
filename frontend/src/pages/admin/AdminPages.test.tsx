@@ -623,6 +623,21 @@ describe('Tenant detail', () => {
         await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-3', { action: 'REACTIVATE', reason: 'Access revalidated' }));
     });
 
+    it('shows the one-time DNS ownership record returned when a domain is added', async () => {
+        mocks.tenantsAPI.addDomain.mockResolvedValueOnce({
+            success: true,
+            instructions: {
+                record: { type: 'CNAME', name: 'new.northwind.test', value: 'neryth.test' },
+                ownershipChallenge: { type: 'TXT', name: '_neryth-challenge.new.northwind.test', value: 'one-time-token' },
+            },
+        });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        fireEvent.change(await screen.findByLabelText('admin.tenants.detail.customDomains'), { target: { value: 'new.northwind.test' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.addDomain' }));
+        expect(await screen.findByText('one-time-token')).toBeInTheDocument();
+        expect(screen.getByText('TXT _neryth-challenge.new.northwind.test')).toBeInTheDocument();
+    });
+
     it('explains why the final active tenant administrator cannot be suspended', async () => {
         mocks.adminTenantUsersAPI.updateAccess.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'LAST_ACTIVE_ADMIN_REQUIRED', message: 'The tenant user access change could not be completed.' } } } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);

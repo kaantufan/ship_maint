@@ -169,6 +169,8 @@ const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
     ADMIN_AUTH_UNAVAILABLE: 'admin.errors.authUnavailable',
     ADMIN_PERMISSION_DENIED: 'admin.errors.permissionDenied',
     LAST_ACTIVE_ADMIN_REQUIRED: 'admin.errors.lastActiveAdminRequired',
+    OWNERSHIP_CHALLENGE_FAILED: 'admin.errors.ownershipChallengeFailed',
+    OWNERSHIP_CHALLENGE_EXPIRED: 'admin.errors.ownershipChallengeExpired',
     INVALID_CREDENTIALS: 'admin.login.errors.passwordStepFailed',
     ADMIN_TOTP_INVALID: 'admin.login.errors.authenticatorFailed',
     ADMIN_TOTP_REPLAYED: 'admin.login.errors.authenticatorFailed',
