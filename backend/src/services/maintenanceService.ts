@@ -358,9 +358,12 @@ function hasMaintenanceReviewRights(
     rank: { canApprove?: boolean } | null | undefined,
     policy: ReviewMaintenanceAuthorizationPolicy,
 ): boolean {
+    // Web rule: tenant admin or a rank with canApprove. The mobile (work-order RBAC) policy
+    // keeps its role floor on top, so mobile never approves what web would refuse.
+    const webRule = isTenantAdmin(role) || rank?.canApprove === true;
     return policy === 'WORK_ORDER_RBAC'
-        ? getRoleCapabilities(role).canApproveWorkOrders
-        : isTenantAdmin(role) || rank?.canApprove === true;
+        ? getRoleCapabilities(role).canApproveWorkOrders && webRule
+        : webRule;
 }
 
 export async function reviewMaintenanceRecordInTransaction(
