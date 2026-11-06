@@ -1141,6 +1141,7 @@
         }
       },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
+      "permissionsLabel": "Permissions",
       "namePlaceholder": "Chief Engineer",
       "deleteTitle": "Delete Rank",
       "deleteMessage": "Are you sure you want to delete this rank?",
@@ -3381,7 +3382,12 @@
   "qr": {
     "title": "QR Code",
     "print": "Print",
-    "loadError": "Failed to load QR code."
+    "loadError": "Failed to load QR code.",
+    "pngDownloaded": "PNG downloaded",
+    "svgDownloaded": "SVG downloaded",
+    "urlCopied": "URL copied",
+    "copyFailed": "Copy failed",
+    "copyUrl": "Copy URL"
   },
   "trial": {
     "expired": "Your evaluation period has ended.",

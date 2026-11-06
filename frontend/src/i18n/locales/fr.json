@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "Cochez les cases pour accorder des autorisations à ce grade",
+      "permissionsLabel": "Autorisations",
       "level": "Niveau",
       "count": "{{count}} grade(s) défini(s)",
       "new": "Nouveau grade",
@@ -3381,7 +3382,12 @@
   "qr": {
     "title": "Code QR",
     "print": "Imprimer",
-    "loadError": "Échec du chargement du code QR."
+    "loadError": "Échec du chargement du code QR.",
+    "pngDownloaded": "PNG téléchargé",
+    "svgDownloaded": "SVG téléchargé",
+    "urlCopied": "URL copiée",
+    "copyFailed": "Échec de la copie",
+    "copyUrl": "Copier l'URL"
   },
   "trial": {
     "expired": "Votre période d’évaluation est terminée.",

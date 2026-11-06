@@ -1088,6 +1088,7 @@
         }
       },
       "permissionsHint": "Kreuzen Sie Kontrollkästchen an, um diesem Rang Berechtigungen zu erteilen",
+      "permissionsLabel": "Berechtigungen",
       "title": "Ränge",
       "noPermissions": "Keine Berechtigungen"
     },
@@ -3381,7 +3382,12 @@
   "qr": {
     "title": "QR-Code",
     "print": "Drucken",
-    "loadError": "QR-Code konnte nicht geladen werden."
+    "loadError": "QR-Code konnte nicht geladen werden.",
+    "pngDownloaded": "PNG heruntergeladen",
+    "svgDownloaded": "SVG heruntergeladen",
+    "urlCopied": "URL kopiert",
+    "copyFailed": "Kopieren fehlgeschlagen",
+    "copyUrl": "URL kopieren"
   },
   "trial": {
     "expired": "Ihr Evaluierungszeitraum ist abgelaufen.",

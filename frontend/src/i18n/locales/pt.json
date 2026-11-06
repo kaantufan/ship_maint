@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "Marque as caixas de seleção para conceder permissões a este cargo",
+      "permissionsLabel": "Permissões",
       "level": "Nível",
       "count": "{{count}} cargo(s) definido(s)",
       "new": "Novo cargo",
@@ -3377,7 +3378,12 @@
   "qr": {
     "title": "Código QR",
     "print": "Imprimir",
-    "loadError": "Falha ao carregar o código QR."
+    "loadError": "Falha ao carregar o código QR.",
+    "pngDownloaded": "PNG baixado",
+    "svgDownloaded": "SVG baixado",
+    "urlCopied": "URL copiado",
+    "copyFailed": "Falha ao copiar",
+    "copyUrl": "Copiar URL"
   },
   "trial": {
     "expired": "Seu período de avaliação terminou.",

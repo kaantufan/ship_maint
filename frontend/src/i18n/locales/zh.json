@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "勾选复选框以授予此职级权限",
+      "permissionsLabel": "权限",
       "level": "级别",
       "count": "已定义{{count}}个职级",
       "new": "新建职级",
@@ -3377,7 +3378,12 @@
   "qr": {
     "title": "二维码",
     "print": "打印",
-    "loadError": "二维码加载失败。"
+    "loadError": "二维码加载失败。",
+    "pngDownloaded": "PNG 已下载",
+    "svgDownloaded": "SVG 已下载",
+    "urlCopied": "URL 已复制",
+    "copyFailed": "复制失败",
+    "copyUrl": "复制 URL"
   },
   "trial": {
     "expired": "您的评估期已结束。",

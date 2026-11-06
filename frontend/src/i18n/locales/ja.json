@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "チェックボックスをオンにしてこのランクに権限を付与します",
+      "permissionsLabel": "権限",
       "level": "レベル",
       "count": "{{count}}件のランクが定義済み",
       "new": "新規ランク",
@@ -3381,7 +3382,12 @@
   "qr": {
     "title": "QRコード",
     "print": "印刷",
-    "loadError": "QRコードを読み込めませんでした。"
+    "loadError": "QRコードを読み込めませんでした。",
+    "pngDownloaded": "PNGをダウンロードしました",
+    "svgDownloaded": "SVGをダウンロードしました",
+    "urlCopied": "URLをコピーしました",
+    "copyFailed": "コピーに失敗しました",
+    "copyUrl": "URLをコピー"
   },
   "trial": {
     "expired": "評価期間が終了しました。",

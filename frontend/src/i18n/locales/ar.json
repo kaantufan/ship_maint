@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "ضع علامة في مربعات الاختيار لمنح الصلاحيات لهذه الرتبة",
+      "permissionsLabel": "الصلاحيات",
       "level": "المستوى",
       "count": "{{count}} رتبة معرّفة",
       "new": "رتبة جديدة",
@@ -3377,7 +3378,12 @@
   "qr": {
     "title": "رمز QR",
     "print": "طباعة",
-    "loadError": "فشل تحميل رمز QR."
+    "loadError": "فشل تحميل رمز QR.",
+    "pngDownloaded": "تم تنزيل PNG",
+    "svgDownloaded": "تم تنزيل SVG",
+    "urlCopied": "تم نسخ الرابط",
+    "copyFailed": "فشل النسخ",
+    "copyUrl": "نسخ الرابط"
   },
   "trial": {
     "expired": "انتهت فترة التقييم الخاصة بك.",

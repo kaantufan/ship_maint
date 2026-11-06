@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "Marque las casillas para otorgar permisos a este rango",
+      "permissionsLabel": "Permisos",
       "level": "Nivel",
       "count": "{{count}} rango(s) definido(s)",
       "new": "Nuevo rango",
@@ -3381,7 +3382,12 @@
   "qr": {
     "title": "Código QR",
     "print": "Imprimir",
-    "loadError": "Error al cargar el código QR."
+    "loadError": "Error al cargar el código QR.",
+    "pngDownloaded": "PNG descargado",
+    "svgDownloaded": "SVG descargado",
+    "urlCopied": "URL copiada",
+    "copyFailed": "Error al copiar",
+    "copyUrl": "Copiar URL"
   },
   "trial": {
     "expired": "Tu periodo de evaluación ha finalizado.",

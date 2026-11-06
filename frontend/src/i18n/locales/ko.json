@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "체크박스를 선택하여 이 직급에 권한을 부여합니다",
+      "permissionsLabel": "권한",
       "level": "레벨",
       "count": "{{count}}개 직급 정의됨",
       "new": "새 직급",
@@ -3381,7 +3382,12 @@
   "qr": {
     "title": "QR 코드",
     "print": "인쇄",
-    "loadError": "QR 코드를 불러올 수 없습니다."
+    "loadError": "QR 코드를 불러올 수 없습니다.",
+    "pngDownloaded": "PNG를 다운로드했습니다",
+    "svgDownloaded": "SVG를 다운로드했습니다",
+    "urlCopied": "URL을 복사했습니다",
+    "copyFailed": "복사에 실패했습니다",
+    "copyUrl": "URL 복사"
   },
   "trial": {
     "expired": "평가 기간이 종료되었습니다.",

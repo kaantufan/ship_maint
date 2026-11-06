@@ -37,6 +37,13 @@ const typeConfig = {
     },
 };
 
+// Work-order actions carry the raw type enum as subtitle.
+const WORK_ORDER_TYPE_KEYS: Record<string, string> = {
+    PLANNED: 'workOrders.planned',
+    CORRECTIVE: 'workOrders.corrective',
+    EMERGENCY: 'workOrders.emergency',
+};
+
 export default function LastActions({ actions }: LastActionsProps) {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -94,7 +101,9 @@ export default function LastActions({ actions }: LastActionsProps) {
                                     </span>
                                     <span className="text-n-muted/30">&middot;</span>
                                     <span className="text-[11px] text-n-muted">
-                                        {action.subtitle}
+                                        {action.type === 'workOrder' && WORK_ORDER_TYPE_KEYS[action.subtitle]
+                                            ? t(WORK_ORDER_TYPE_KEYS[action.subtitle])
+                                            : action.subtitle}
                                     </span>
                                     {action.facilityName && (
                                         <>

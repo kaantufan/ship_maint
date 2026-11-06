@@ -1,11 +1,14 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import toast from 'react-hot-toast';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import QRCodeButton from './QRCodeButton';
 
 const PAYLOAD = '<img src=x onerror="alert(1)">';
 const mockGetQRInfo = vi.fn();
+
+vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../services/api', () => ({
     qrAPI: { getQRInfo: (...args: unknown[]) => mockGetQRInfo(...args) },
@@ -68,5 +71,24 @@ describe('QRCodeButton print', () => {
         const doc = new DOMParser().parseFromString(written, 'text/html');
         expect(doc.querySelector('[onerror]')).toBeNull();
         expect(doc.querySelectorAll('img')).toHaveLength(1);
+    });
+
+    it('shows translated toast keys instead of hardcoded English', async () => {
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={queryClient}>
+                <QRCodeButton entityType="system" entityId="id-1" entityName="Pump" />
+            </QueryClientProvider>,
+        );
+        vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }));
+        const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        fireEvent.click(screen.getByRole('button', { name: /qr\.title/ }));
+        fireEvent.click(await screen.findByText('SVG'));
+        expect(toast.success).toHaveBeenCalledWith('qr.svgDownloaded');
+
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+        fireEvent.click(screen.getByTitle('qr.copyUrl'));
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('qr.copyFailed'));
+        clickSpy.mockRestore();
     });
 });
