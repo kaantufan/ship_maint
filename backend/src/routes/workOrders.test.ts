@@ -184,6 +184,21 @@ describe('GET / - list work orders', () => {
         expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
     });
 
+    it('falls back to safe pagination for invalid page and limit values', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+        const req = createMockReq({ user: createMockUser(), query: { page: '0', limit: '100000' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mockPrisma.workOrder.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({ skip: 0, take: 100 }),
+        );
+        expect(res.body.pagination).toEqual(expect.objectContaining({ page: 1, limit: 100 }));
+    });
+
     it('should return paginated work orders for admin', async () => {
         const workOrders = [buildWorkOrder(), buildWorkOrder()];
         mockPrisma.workOrder.findMany.mockResolvedValue(workOrders);

@@ -175,6 +175,23 @@ describe('Maintenance Routes', () => {
             expect(res.body.pagination.limit).toBe(10);
         });
 
+        it('falls back to the first page for page=0 instead of a negative skip', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                query: { page: '0', limit: 'abc' }});
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({ skip: 0, take: 20 }),
+            );
+            expect(res.statusCode).toBe(200);
+        });
+
         it('filters by partId', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);

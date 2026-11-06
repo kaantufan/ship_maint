@@ -7,6 +7,7 @@ import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityI
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -112,8 +113,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             priority,
             facilityId,
             assignedToId,
-            page = 1,
-            limit = 20,
+            page: rawPage,
+            limit: rawLimit,
             search
         } = req.query;
 
@@ -173,7 +174,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = parsePositiveInteger(rawPage, 1, 1_000_000);
+        const limit = parsePositiveInteger(rawLimit, 20, 100);
+        const skip = (page - 1) * limit;
 
         // RBAC rule #1 (run-2 #19) — REQUESTER must not see technician assignments.
         const listInclude: any = {

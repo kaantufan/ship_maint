@@ -3,6 +3,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { UserRole, Sector } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import cache, { cacheKey } from '../config/cache';
 import {
     FacilityScopeError,
@@ -269,7 +270,8 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const { days = 30, facilityId } = req.query;
+        const { facilityId } = req.query;
+        const days = parsePositiveInteger(req.query.days, 30, 365);
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
         if (facilityId) {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
@@ -387,7 +389,8 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const { limit = 10, facilityId } = req.query;
+        const { facilityId } = req.query;
+        const limit = parsePositiveInteger(req.query.limit, 10, 100);
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
         if (facilityId) {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
