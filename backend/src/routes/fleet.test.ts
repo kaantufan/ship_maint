@@ -296,6 +296,20 @@ describe('fleet selected-facility isolation', () => {
         expect(mocks.getTenantPrisma).toHaveBeenCalledWith(COMPANY_ID);
     });
 
+    it('rejects REQUESTER in the mounted chain before facility resolution or cache', async () => {
+        mocks.authenticate.mockImplementationOnce((req: any, _res: unknown, next: () => void) => {
+            req.user = { id: 'requester-a', companyId: COMPANY_ID, role: 'REQUESTER' };
+            next();
+        });
+
+        const mountedResponse = await fetchMountedFleetOverview(FACILITY_A);
+
+        expect(mountedResponse.status).toBe(403);
+        expect(mocks.facilityResolver).not.toHaveBeenCalled();
+        expect(mocks.cacheGet).not.toHaveBeenCalled();
+        expect(mocks.getTenantPrisma).not.toHaveBeenCalled();
+    });
+
     it('scopes every overview, health, alerts and comparison read to resolved X-Facility-ID=A', async () => {
         for (const path of ['/overview', '/health-scores', '/alerts', '/comparison']) {
             const res = response();

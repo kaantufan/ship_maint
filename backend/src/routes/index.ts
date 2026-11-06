@@ -189,6 +189,7 @@ v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
 v1.use(
     '/fleet',
     authenticate,
+    requireRole(UserRole.VIEWER),
     facilityResolver,
     requireFleetFacility,
     checkFacilityFeature('FLEET'),
