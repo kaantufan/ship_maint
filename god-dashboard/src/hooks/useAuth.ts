@@ -11,6 +11,10 @@ function startSession(login: (token: string, admin: AdminUser) => void, session:
   if (session.mfaSetupRequired) {
     throw new Error('Set up an authenticator app in the admin console before using the god dashboard.');
   }
+  // Mirrors requirePlatformAdmin on /admin/god; other roles would only see failed requests.
+  if (session.user.role !== 'PLATFORM_ADMIN') {
+    throw new Error('The god dashboard requires the PLATFORM_ADMIN role.');
+  }
   login(session.accessToken, session.user);
 }
 
