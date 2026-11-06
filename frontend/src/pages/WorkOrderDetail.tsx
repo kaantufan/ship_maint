@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -268,12 +269,12 @@ export default function WorkOrderDetail() {
 
     const formatDate = (dateStr?: string) => {
         if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' });
+        return new Date(dateStr).toLocaleDateString(i18n.language, { day: '2-digit', month: 'long', year: 'numeric' });
     };
 
     const formatDateTime = (dateStr?: string) => {
         if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleString('en-US', {
+        return new Date(dateStr).toLocaleString(i18n.language, {
             day: '2-digit', month: '2-digit', year: 'numeric',
             hour: '2-digit', minute: '2-digit'
         });
