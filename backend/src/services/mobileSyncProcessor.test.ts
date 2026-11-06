@@ -5,6 +5,7 @@ import {
     buildUserAuthorizationVersion,
 } from '../utils/userAuthorizationVersion';
 import * as inventoryService from './inventoryService';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 import * as accountAuthorityService from './mobileAccountAuthorityService';
 import {
     applyMobileOperation,
@@ -17,6 +18,8 @@ const USER_ID = '00000000-0000-4000-8000-000000000002';
 const FACILITY_ID = '00000000-0000-4000-8000-000000000003';
 const ENTITY_ID = '00000000-0000-4000-8000-000000000004';
 const actor = { id: USER_ID, companyId: COMPANY_ID, name: 'Crew', role: UserRole.TECHNICIAN };
+
+vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
 
 vi.mock('./inventoryService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./inventoryService')>();
@@ -254,6 +257,7 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
 
 describe('mobile durable-sync processor', () => {
     beforeEach(() => {
+        vi.mocked(notifyMobileRecordChanged).mockClear();
         vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockReset();
         vi.mocked(accountAuthorityService.lockMobileAccountAuthority).mockResolvedValue(accountAuthority() as never);
     });
@@ -594,6 +598,58 @@ describe('mobile durable-sync processor', () => {
         expect(state.db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'APPLIED', serverVersion: expect.any(String) }),
         }));
+    });
+
+    it('notifies assignee and creator only after a status transition commits, excluding the actor', async () => {
+        const state = processorDatabase({
+            operationOverrides: { operationType: 'WORK_ORDER_START', payload: { expectedVersion: 4 } },
+        });
+        state.db.$transaction.mockImplementation(async (work: unknown) => {
+            const result = await (work as (transaction: typeof state.db) => Promise<unknown>)(state.db);
+            expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+            return result;
+        });
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await processor.processOperation(COMPANY_ID, 'receipt-id');
+
+        expect(notifyMobileRecordChanged).toHaveBeenCalledTimes(1);
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: COMPANY_ID,
+            facilityId: FACILITY_ID,
+            workOrderId: ENTITY_ID,
+            userIds: [USER_ID, 'requester-id'],
+            actorId: USER_ID,
+        });
+    });
+
+    it('sends nothing for non-transition operations, lost claims, rollbacks or terminal outcomes', async () => {
+        const comment = processorDatabase();
+        await createMobileSyncProcessor({ tenantDb: () => comment.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+            .processOperation(COMPANY_ID, 'receipt-id');
+
+        const replay = processorDatabase({ operationOverrides: { operationType: 'WORK_ORDER_START', payload: { expectedVersion: 4 } } });
+        replay.db.mobileSyncOperation.updateMany.mockResolvedValueOnce({ count: 0 });
+        await createMobileSyncProcessor({ tenantDb: () => replay.db as never })
+            .processOperation(COMPANY_ID, 'receipt-id');
+
+        const rolledBack = processorDatabase({
+            operationOverrides: { operationType: 'WORK_ORDER_START', payload: { expectedVersion: 4 } },
+            transactionError: new Error('serialization failure'),
+        });
+        await createMobileSyncProcessor({ tenantDb: () => rolledBack.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+            .processOperation(COMPANY_ID, 'receipt-id');
+
+        const conflict = processorDatabase({
+            operationOverrides: { operationType: 'WORK_ORDER_START', payload: { expectedVersion: 99 } },
+        });
+        await createMobileSyncProcessor({ tenantDb: () => conflict.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+            .processOperation(COMPANY_ID, 'receipt-id');
+
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
     });
 
     it('drains an exact pre-bump legacy batch without minting a replacement fingerprint', async () => {

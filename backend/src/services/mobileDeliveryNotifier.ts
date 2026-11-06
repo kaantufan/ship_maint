@@ -20,6 +20,8 @@ export type MobileRecordChange = {
     workOrderId?: string;
     /** Candidate recipients; each is re-checked against live tenant, facility and entity scope. */
     userIds: ReadonlyArray<string | null | undefined>;
+    /** Also address the facility's managers and tenant admins (e.g. a new request awaiting review). */
+    includeFacilityReviewers?: boolean;
     /** The user who caused the change never needs to be told about it. */
     actorId?: string;
 };
@@ -89,12 +91,33 @@ export function createMobileDeliveryNotifier(dependencies: NotifierDependencies)
         }
     }
 
+    function tenantReviewers(companyId: string, facilityId: string) {
+        // Candidates only; deliverTo still applies the live facility and visibility gate per user.
+        return dependencies.tenantDb(companyId).user.findMany({
+            where: {
+                companyId,
+                isActive: true,
+                deletedAt: null,
+                OR: [
+                    { role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] } },
+                    { role: UserRole.MANAGER, facilityAssignments: { some: { facilityId } } },
+                ],
+            },
+            select: { id: true },
+            orderBy: { id: 'asc' },
+            take: MAX_RECIPIENTS,
+        });
+    }
+
     /** Never rejects: delivery is best effort and must not affect the originating request. */
     async function notifyRecordChanged(change: MobileRecordChange): Promise<void> {
         try {
             const facilityId = change.facilityId;
             if (!facilityId) return;
-            const recipients = [...new Set(change.userIds)]
+            const reviewerIds = change.includeFacilityReviewers
+                ? (await tenantReviewers(change.companyId, facilityId)).map((reviewer) => reviewer.id)
+                : [];
+            const recipients = [...new Set([...change.userIds, ...reviewerIds])]
                 .filter((id): id is string => Boolean(id) && id !== change.actorId)
                 .slice(0, MAX_RECIPIENTS);
             await Promise.all(recipients.map((userId) => deliverTo(change, facilityId, userId).catch((error) => {

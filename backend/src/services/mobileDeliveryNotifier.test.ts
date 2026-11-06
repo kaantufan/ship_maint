@@ -24,6 +24,7 @@ function setup(options: { role?: Role; assignments?: string[]; features?: object
             findFirst: vi.fn().mockResolvedValue(options.user === false ? null : {
                 id: USER, companyId: COMPANY, role, rank: null,
             }),
+            findMany: vi.fn().mockResolvedValue([{ id: USER }, { id: OTHER }]),
         },
         company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY, features: options.features ?? {} }) },
         facilityAssignment: {
@@ -124,6 +125,38 @@ describe('mobile delivery notifier', () => {
         await notifier.notifyRecordChanged({ ...change, workOrderId: undefined });
         expect(db.workOrder.findFirst).not.toHaveBeenCalled();
         expect(push.mock.calls[0]![2]).toEqual({ protocolVersion: 2, eventId: EVENT, eventType: 'RECORD_CHANGED' });
+    });
+
+    it('addresses facility managers and tenant admins for a new request, still gating each one', async () => {
+        const { notifier, db, publish } = setup({ role: 'MANAGER' });
+        await notifier.notifyRecordChanged({ ...change, userIds: [], includeFacilityReviewers: true, actorId: OTHER });
+        expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                companyId: COMPANY,
+                isActive: true,
+                deletedAt: null,
+                OR: [
+                    { role: { in: ['ADMIN', 'SUPER_ADMIN'] } },
+                    { role: 'MANAGER', facilityAssignments: { some: { facilityId: FACILITY } } },
+                ],
+            },
+            take: 20,
+        }));
+        // OTHER is the actor; USER passes the live facility and visibility checks.
+        expect(publish).toHaveBeenCalledTimes(1);
+        expect(publish).toHaveBeenCalledWith(`mobile:${COMPANY}:${FACILITY}:inbox:${USER}`, expect.objectContaining({
+            deepLinkHint: { target: 'WORK_ORDER', recordId: WORK_ORDER },
+        }));
+
+        const unassigned = setup({ role: 'MANAGER', assignments: [OTHER] });
+        await unassigned.notifier.notifyRecordChanged({ ...change, userIds: [], includeFacilityReviewers: true });
+        expect(unassigned.publish).not.toHaveBeenCalled();
+    });
+
+    it('does not look up reviewers unless asked', async () => {
+        const { notifier, db } = setup();
+        await notifier.notifyRecordChanged(change);
+        expect(db.user.findMany).not.toHaveBeenCalled();
     });
 
     it('is a safe no-op for push when no provider is configured, and still publishes realtime', async () => {

@@ -9,6 +9,7 @@ import {
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
+import { notifyMobileRecordChanged, type MobileRecordChange } from './mobileDeliveryNotifier';
 import {
     lockMobileAccountAuthority,
     type MobileAccountAuthority,
@@ -42,6 +43,11 @@ type ProcessorBatch = {
     leaseId: string;
     status: string;
 };
+const STATUS_TRANSITION_OPERATION_TYPES = new Set([
+    'WORK_ORDER_START',
+    'WORK_ORDER_PAUSE',
+    'WORK_ORDER_COMPLETION_SUBMIT',
+]);
 const DATABASE_CDC_OPERATION_TYPES = new Set([
     'WORK_ORDER_START',
     'WORK_ORDER_PAUSE',
@@ -911,8 +917,12 @@ export function createMobileSyncProcessor(dependencies: {
         });
         if (claimed.count !== 1) return null;
 
+        // Filled inside the transaction, sent only after it commits. Cleared per attempt so a
+        // rolled-back or quarantined run, or a replay that never claims, notifies nobody.
+        const committedNotices: MobileRecordChange[] = [];
         try {
-            return await db.$transaction(async (tx) => {
+            const outcome = await db.$transaction(async (tx) => {
+                committedNotices.length = 0;
                 // Prisma's interactive transaction preserves the tenant
                 // extension at runtime but exposes an omitted-client type.
                 const tenantTransaction = tx as unknown as TenantPrismaClient;
@@ -1036,8 +1046,19 @@ export function createMobileSyncProcessor(dependencies: {
                     data: { status: 'APPLIED', serverVersion: result.serverVersion, processedAt: authority.databaseNow, lockedAt: null, lockToken: null, errorCode: null, errorMessage: null },
                 });
                 if (finalized.count !== 1) throw new Error('Mobile operation processing lease was lost');
+                if (STATUS_TRANSITION_OPERATION_TYPES.has(operation.operationType)) {
+                    committedNotices.push({
+                        companyId,
+                        facilityId: operation.facilityId,
+                        workOrderId: operation.entityId,
+                        userIds: parentWorkOrders.flatMap((workOrder) => [workOrder.assignedToId, workOrder.createdById]),
+                        actorId: actor.id,
+                    });
+                }
                 return { state: 'APPLIED', opId: operation.opId };
             });
+            for (const notice of committedNotices) notifyMobileRecordChanged(notice);
+            return outcome;
         } catch (error) {
             const terminal = expectedOutcome(error);
             if (terminal) {

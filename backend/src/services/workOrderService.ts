@@ -638,6 +638,8 @@ export async function updateWorkOrder(
         return workOrder;
     });
 
+    notifyPreviousAssignee(existing, input.assignedToId, user);
+
     if (assignmentNotification) {
         sendNotificationSafe(
             assignmentNotification.recipientId,
@@ -1009,6 +1011,8 @@ export async function assignWorkOrder(
         return workOrder;
     });
 
+    notifyPreviousAssignee(existing, assignedToId, user);
+
     if (assignedToId && assignedToId !== user.id) {
         sendNotificationSafe(
             assignedToId,
@@ -1284,6 +1288,24 @@ function workOrderNotificationAction(workOrder: { id: string; facilityId: string
         actionUrl: `/work-orders/${workOrder.id}`,
         ...(workOrder.facilityId ? { facilityId: workOrder.facilityId } : {}),
     };
+}
+
+/**
+ * The previous assignee can no longer see the work order, so a hint would be denied on tap.
+ * Send a hint-less refresh instead so their inbox drops it. Post-commit, best effort.
+ */
+function notifyPreviousAssignee(
+    existing: { facilityId: string | null; assignedToId: string | null },
+    newAssigneeId: string | null | undefined,
+    user: { id: string; companyId: string }
+): void {
+    if (newAssigneeId === undefined || !existing.assignedToId || existing.assignedToId === newAssigneeId) return;
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: existing.facilityId,
+        userIds: [existing.assignedToId],
+        actorId: user.id,
+    });
 }
 
 /** Fire-and-forget notification — never throws */
