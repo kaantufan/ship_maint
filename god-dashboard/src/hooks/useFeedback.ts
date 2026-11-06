@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import api from '@/api/client';
 import type { Feedback, PaginatedResponse } from '@/types/api';
 
@@ -29,24 +29,5 @@ export function useFeedbackList(params?: FeedbackParams) {
       };
     },
     retry: 1,
-  });
-}
-
-export function useUpdateFeedback() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      id,
-      data: updateData,
-    }: {
-      id: string;
-      data: { status?: string; adminNote?: string };
-    }) => {
-      const { data } = await api.patch(`/feedback/${id}`, updateData);
-      return data.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['feedback'] });
-    },
   });
 }
