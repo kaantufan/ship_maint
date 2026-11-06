@@ -287,7 +287,8 @@ export default function WorkOrderDetail() {
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     };
 
-    const isOverdue = workOrder?.dueDate && !isFinished && new Date(workOrder.dueDate) < new Date();
+    // Drafts and paused (ON_HOLD) orders are not overdue, matching the list and stats.
+    const isOverdue = workOrder?.dueDate && ['OPEN', 'IN_PROGRESS'].includes(workOrder.status) && new Date(workOrder.dueDate) < new Date();
 
     if (loading) {
         return (

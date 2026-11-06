@@ -599,7 +599,7 @@ describe('operational facility scope', () => {
         });
         expect(db.workOrder.count).toHaveBeenCalledWith({
             where: {
-                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                status: { in: ['OPEN', 'IN_PROGRESS', 'ON_HOLD'] },
                 deletedAt: null,
                 facilityId: { in: ['facility-1'] },
             },

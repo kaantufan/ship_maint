@@ -234,4 +234,23 @@ describe('WorkOrders direct create guard', () => {
         // The requested page must reach the API params, not just the label.
         expect(queryState.workOrdersKey?.[2]).toEqual(expect.objectContaining({ page: 2 }));
     });
+
+    it('flags only OPEN/IN_PROGRESS rows as overdue and gives ON_HOLD its own Kanban column', () => {
+        const past = '2020-01-01T00:00:00.000Z';
+        const row = (id: string, status: string) => ({
+            id, workOrderNumber: id, type: 'CORRECTIVE', priority: 'LOW', status, title: `${status} order`,
+            dueDate: past, checklist: [], createdAt: past,
+        });
+        queryState.workOrders = {
+            workOrders: [row('wo-open', 'OPEN'), row('wo-draft', 'DRAFT'), row('wo-hold', 'ON_HOLD')],
+            stats: null,
+        };
+        renderFor(makeUser('ADMIN'), '/work-orders');
+
+        const overdueRows = screen.getAllByRole('link').filter((link) => within(link).queryByText('status.OVERDUE'));
+        expect(overdueRows.map((link) => link.getAttribute('href'))).toEqual(['/work-orders/wo-open']);
+
+        fireEvent.click(screen.getByRole('button', { name: 'workOrders.kanbanView' }));
+        expect(screen.getByRole('link', { name: /ON_HOLD order/ })).toHaveAttribute('href', '/work-orders/wo-hold');
+    });
 });

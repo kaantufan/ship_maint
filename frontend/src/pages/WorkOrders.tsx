@@ -28,6 +28,7 @@ const STATUS_KEYS: Record<string, string> = {
     DRAFT: 'workOrders.draft',
     OPEN: 'workOrders.open',
     IN_PROGRESS: 'workOrders.inProgress',
+    ON_HOLD: 'status.ON_HOLD',
     COMPLETED: 'workOrders.completed',
     CANCELLED: 'workOrders.cancelled',
 };
@@ -186,7 +187,8 @@ export default function WorkOrders() {
 
     const isOverdue = (wo: WorkOrder) => {
         if (!wo.dueDate) return false;
-        if (['COMPLETED', 'CANCELLED'].includes(wo.status)) return false;
+        // Matches the overdue stat: drafts and paused (ON_HOLD) orders are not overdue.
+        if (!['OPEN', 'IN_PROGRESS'].includes(wo.status)) return false;
         return new Date(wo.dueDate) < new Date();
     };
 
@@ -202,7 +204,7 @@ export default function WorkOrders() {
     };
 
     // Kanban columns
-    const kanbanColumns = ['OPEN', 'IN_PROGRESS', 'COMPLETED'];
+    const kanbanColumns = ['OPEN', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
 
     return (
         <div className="space-y-6">
@@ -441,7 +443,7 @@ export default function WorkOrders() {
                 </div>
             ) : (
                 /* KANBAN VIEW */
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                     {kanbanColumns.map((colStatus) => {
                         const colWOs = workOrders.filter(wo => wo.status === colStatus);
                         return (

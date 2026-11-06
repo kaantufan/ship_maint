@@ -173,10 +173,10 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             }),
             lowStockPromise,
             quarantinedInventoryPromise,
-            // Open work orders count
+            // Open work orders count — ON_HOLD is still open work, just paused
             db.workOrder.count({
                 where: {
-                    status: { in: ['OPEN', 'IN_PROGRESS'] },
+                    status: { in: ['OPEN', 'IN_PROGRESS', 'ON_HOLD'] },
                     deletedAt: null,
                     ...(facilityId
                         ? { facilityId }

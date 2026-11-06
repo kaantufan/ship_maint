@@ -1019,7 +1019,8 @@ export async function getWorkOrderStats(db: TenantPrismaClient, facilityId?: str
         : {};
     const [draft, open, inProgress, completed, overdue] = await Promise.all([
         db.workOrder.count({ where: { status: 'DRAFT', deletedAt: null, ...facilityScope } }),
-        db.workOrder.count({ where: { status: 'OPEN', deletedAt: null, ...facilityScope } }),
+        // ON_HOLD is still open work; it is paused, so it never counts as overdue below.
+        db.workOrder.count({ where: { status: { in: ['OPEN', 'ON_HOLD'] }, deletedAt: null, ...facilityScope } }),
         db.workOrder.count({ where: { status: 'IN_PROGRESS', deletedAt: null, ...facilityScope } }),
         db.workOrder.count({
             where: {
