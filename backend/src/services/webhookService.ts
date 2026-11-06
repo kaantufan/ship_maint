@@ -240,7 +240,20 @@ export async function registerWebhookWorker(): Promise<void> {
       logger.warn('Webhook job missing payload', { subscriptionId: job.data?.subscriptionId });
       return;
     }
-    await deliverWebhook(job.data);
+    // The queued copy of url/secret is a snapshot: re-read the live subscription so a
+    // delete, disable or repoint stops/redirects already queued first attempts and retries.
+    const live = await getTenantPrisma(job.data.companyId).webhookSubscription.findFirst({
+      where: { id: job.data.subscriptionId, isActive: true },
+    });
+    if (!live) {
+      logger.info('Webhook delivery skipped: subscription deleted or inactive', {
+        companyId: job.data.companyId,
+        subscriptionId: job.data.subscriptionId,
+        deliveryId: job.data.deliveryId,
+      });
+      return;
+    }
+    await deliverWebhook({ ...job.data, url: live.url, secret: live.secret });
   });
   logger.info('Webhook delivery worker registered');
 }
