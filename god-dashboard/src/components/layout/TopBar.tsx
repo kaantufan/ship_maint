@@ -40,7 +40,7 @@ export const TopBar: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search vessels, logs, or personnel..."
+            placeholder="Search companies, logs, or personnel..."
             className="w-full pl-10 pr-4 py-2 border-none rounded-full text-sm transition-all font-body"
             style={{ backgroundColor: 'var(--cm-surface-container-high)', color: 'var(--cm-on-surface)' }}
           />

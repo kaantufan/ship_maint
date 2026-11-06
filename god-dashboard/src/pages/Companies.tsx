@@ -241,7 +241,7 @@ const Companies: React.FC = () => {
           <div className="flex items-start justify-between">
             <div className="flex-1">
               <p className="text-text-on-surface-variant text-sm font-medium mb-2">
-                Fleet Total
+                Platform Total
               </p>
               <p className="text-3xl font-bold text-secondary tracking-tight">
                 {formatNumber(totalCompanies)}
@@ -724,7 +724,7 @@ const Companies: React.FC = () => {
             label="Company Name"
             value={formName}
             onChange={(e) => setFormName(e.target.value)}
-            placeholder="Acme Maritime Ltd."
+            placeholder="Acme Operations Ltd."
             required
           />
           <Input

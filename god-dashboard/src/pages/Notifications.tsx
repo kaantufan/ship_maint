@@ -131,7 +131,7 @@ const Notifications: React.FC = () => {
           Notifications Center
         </h1>
         <p className="mt-2 text-text-on-surface-variant font-body">
-          Critical alerts and updates from your maritime ecosystem...
+          Critical alerts and updates across all tenants...
         </p>
       </div>
 
@@ -215,7 +215,7 @@ const Notifications: React.FC = () => {
                               className="bg-emerald-500/20 text-emerald-600 border border-emerald-500/30 hover:bg-emerald-500/30 font-body"
                             >
                               <span className="material-symbols-outlined text-sm">visibility</span>
-                              View Vessel Status
+                              View Facility Status
                             </Button>
                             <Button
                               variant="ghost"

@@ -35,7 +35,7 @@ export const Sidebar: React.FC = () => {
             Neryth
           </h1>
           <p className="text-[10px] uppercase tracking-widest font-bold" style={{ color: 'var(--cm-sidebar-accent)' }}>
-            Maritime Platform
+            Platform Admin
           </p>
         </div>
       </div>
@@ -86,7 +86,7 @@ export const Sidebar: React.FC = () => {
               {adminUser?.name ?? 'Admin User'}
             </p>
             <p className="text-[10px] truncate" style={{ color: 'var(--cm-sidebar-accent)' }}>
-              {adminUser?.role?.replace('PLATFORM_', '') ?? 'Fleet Commander'}
+              {adminUser?.role?.replace('PLATFORM_', '') ?? 'Platform Admin'}
             </p>
           </div>
         </div>
