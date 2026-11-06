@@ -35,6 +35,13 @@ requireMatch(
     !productionCompose.includes('--maxmemory-policy allkeys-lru'),
   'Production Redis must use noeviction so BullMQ job keys cannot be silently evicted',
 );
+for (const service of ['backend', 'worker']) {
+  const block = productionCompose.slice(productionCompose.indexOf(`  ${service}:`)).split(/\n  \S/)[0];
+  requireMatch(
+    /deploy:\n\s+resources:\n\s+limits:\n\s+memory: 2G\b/.test(block),
+    `Production ${service} must keep an explicit 2G memory limit so a leak cannot starve ClamAV, Postgres or the host`,
+  );
+}
 requireMatch(
   (productionCompose.match(/CUTOVER_WRITE_MODE: \$\{CUTOVER_WRITE_MODE:-blocked\}/g) || []).length === 2,
   'Backend and worker must both receive the fail-closed cutover write mode',
@@ -149,6 +156,13 @@ for (const [scope, startMarker, endMarker] of [
   const handlers = start >= 0 && end > start
     ? [...landingCaddy.slice(start, end).matchAll(/^([ \t]*)handle[ \t]+(\/(?:api|mobile-private|uploads|ws)\/\*)[ \t]*\{([\s\S]*?)^\1\}/gm)]
     : [];
+  const scopeSource = start >= 0 && end > start ? landingCaddy.slice(start, end) : '';
+  const internalDenyImports = [...scopeSource.matchAll(/^[ \t]*import block_internal_api[ \t]*$/gm)];
+  const apiHandlerIndex = scopeSource.search(/^[ \t]*handle[ \t]+\/api\/\*[ \t]*\{/m);
+  requireMatch(
+    internalDenyImports.length === 1 && apiHandlerIndex > internalDenyImports[0].index,
+    `The ${scope} scope must import the /api/internal 404 block before its /api/* backend proxy`,
+  );
   for (const route of ['/api/*', '/mobile-private/*', '/uploads/*', '/ws/*']) {
     const matches = handlers.filter((handler) => handler[2] === route);
     requireMatch(
@@ -158,6 +172,12 @@ for (const [scope, startMarker, endMarker] of [
     );
   }
 }
+const internalDenySnippet = landingCaddy.match(/^\(block_internal_api\) \{([\s\S]*?)^\}/m)?.[1] || '';
+requireMatch(
+  /^[ \t]*@internal_api path \/api\/internal \/api\/internal\/\*[ \t]*$/m.test(internalDenySnippet) &&
+    /^[ \t]*handle @internal_api \{\s*respond 404\s*\}/m.test(internalDenySnippet),
+  'Public Caddy sites must answer /api/internal and /api/internal/* with 404 (on-demand TLS ask reaches the backend directly)',
+);
 // Socket.IO only answers on its configured engine path. The proxy above, the
 // server and both clients must agree on /ws or real-time silently degrades.
 requireMatch(
