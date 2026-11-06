@@ -127,9 +127,9 @@
       "newSourceFilesMustAppearInLcov": true,
       "ratchetMetrics": ["lines"],
       "baseline": {
-        "lines": 0,
-        "functions": 0,
-        "branches": 0
+        "lines": 24.55,
+        "functions": 20.17,
+        "branches": 18.64
       },
       "target": {
         "lines": 80,
