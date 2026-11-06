@@ -18,8 +18,7 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('../services/api', () => ({ certificatesAPI: mocks.certificatesAPI }));
 vi.mock('../store/authStore', () => ({
     useAuthStore: () => ({ user: { role: 'ADMIN' } }),
-    isAdmin: () => true,
-    hasPermission: () => true,
+    canWriteWithPermission: () => true,
 }));
 vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facility: 'Vessel' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));

@@ -15,7 +15,7 @@ import EmptyState from '../components/EmptyState';
 import HintButton from '../components/HintButton';
 import { certificatesAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import toast from 'react-hot-toast';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
@@ -64,7 +64,7 @@ export default function Certificates() {
   const [statusFilter, setStatusFilter] = useState('');
   const [facilityFilter, setFacilityFilter] = useState('');
 
-  const canCreate = hasPermission(user, 'CERTIFICATE_CREATE') || isAdmin(user);
+  const canCreate = canWriteWithPermission(user, 'CERTIFICATE_CREATE');
 
   // Fetch certificates
   const { data: certificatesData, isLoading: loading } = useQuery({
