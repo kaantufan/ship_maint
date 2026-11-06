@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { formatISO } from 'date-fns';
 import api from '../services/client';
 import { isAdmin, useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -242,9 +243,11 @@ export function formatSavedReportDate(report: Pick<SavedReport, 'generatedAt' | 
     return Number.isFinite(date.getTime()) ? date.toLocaleDateString() : '—';
 }
 
-function getPresetRange(preset: 'last30d' | 'last90d' | 'ytd' | 'lastYear'): { from: string; to: string } {
-    const today = new Date();
-    const to = today.toISOString().split('T')[0];
+// Local calendar date; toISOString() would shift to the previous day east of UTC.
+const toLocalDateInput = (date: Date) => formatISO(date, { representation: 'date' });
+
+export function getPresetRange(preset: 'last30d' | 'last90d' | 'ytd' | 'lastYear', today = new Date()): { from: string; to: string } {
+    const to = toLocalDateInput(today);
     let from: Date;
 
     switch (preset) {
@@ -264,7 +267,7 @@ function getPresetRange(preset: 'last30d' | 'last90d' | 'ytd' | 'lastYear'): { f
             break;
     }
 
-    return { from: from.toISOString().split('T')[0], to };
+    return { from: toLocalDateInput(from), to };
 }
 
 export default function Reports() {
