@@ -535,9 +535,16 @@ describe('updateWorkOrder', () => {
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            {
+                workOrderId: existing.id,
+                // The bell opens the work order; the authorizer checks the facility snapshot.
+                actionUrl: `/work-orders/${existing.id}`,
+                ...(existing.facilityId ? { facilityId: existing.facilityId } : {}),
+                workOrderNumber: existing.workOrderNumber,
+            },
             testUser.companyId
         );
+        expect(existing.facilityId).toBeTruthy();
     });
 
     it('invalidates every linked document scan and embedding on a facility move', async () => {

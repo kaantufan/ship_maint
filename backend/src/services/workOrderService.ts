@@ -450,7 +450,7 @@ export async function createWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${workOrder.workOrderNumber} - ${input.title}`,
-            { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
+            { ...workOrderNotificationAction(workOrder), workOrderNumber: workOrder.workOrderNumber },
             user.companyId
         );
     }
@@ -643,7 +643,7 @@ export async function updateWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             assignmentNotification.message,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber },
             user.companyId
         );
     }
@@ -836,7 +836,7 @@ export async function completeWorkOrder(
             'WORK_ORDER_COMPLETED',
             'Work Order Completed',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id },
+            { ...workOrderNotificationAction(existing) },
             user.companyId
         );
     }
@@ -998,7 +998,7 @@ export async function assignWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber },
             user.companyId
         );
     }
@@ -1258,6 +1258,15 @@ export async function getTechnicianSuggestions(
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────
+
+/** Deep link the notification bell opens; facilityId lets the authorizer detect scope changes. */
+function workOrderNotificationAction(workOrder: { id: string; facilityId: string | null }) {
+    return {
+        workOrderId: workOrder.id,
+        actionUrl: `/work-orders/${workOrder.id}`,
+        ...(workOrder.facilityId ? { facilityId: workOrder.facilityId } : {}),
+    };
+}
 
 /** Fire-and-forget notification — never throws */
 function sendNotificationSafe(
