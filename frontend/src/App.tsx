@@ -8,6 +8,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
 import RequireFeature from './components/RequireFeature';
 import RequireCapability, { RequireNavigation } from './components/RequireCapability';
+import AccessDenied from './components/AccessDenied';
 import { CAPABILITY_KEYS } from './config/capabilityRegistry';
 import {
     bootstrapSessionFromCookies,
@@ -154,6 +155,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     const token = useAuthStore((state) => state.token);
     const anonymousBootstrapStarted = useRef(false);
     const [anonymousBootstrapFailed, setAnonymousBootstrapFailed] = useState(false);
+    const location = useLocation();
 
     useEffect(() => {
         if (!persistenceHydrated || !isAuthenticated || !user || token) return;
@@ -197,7 +199,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
     if (!isAuthenticated || !user) {
         return anonymousBootstrapFailed
-            ? <Navigate to="/login" replace />
+            ? <Navigate to="/login" replace state={{ from: location }} />
             : <PageLoader />;
     }
 
@@ -255,6 +257,13 @@ function SubscriptionRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+/** Shift reads are VIEWER+ on the API (shiftHandoverService SHIFT_READ_ROLES); REQUESTER would only see a load error. */
+function ShiftHandoverRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+    if (!isRoleAtLeast(user, 'VIEWER')) return <AccessDenied />;
+    return <RequireNavigation navigationId="work-orders">{children}</RequireNavigation>;
+}
+
 // Personnel Manager Route — ADMIN / SUPER_ADMIN or rank with canManagePersonnel
 function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="personnel">{children}</RequireNavigation>;
@@ -295,7 +304,7 @@ export function TenantRoutes() {
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="shift-handover" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><ShiftHandover /></AnimatedPage></RequireNavigation>} />
+                <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
@@ -405,7 +414,7 @@ export function FullRoutes() {
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="shift-handover" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><ShiftHandover /></AnimatedPage></RequireNavigation>} />
+                <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />

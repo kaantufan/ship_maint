@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -17,7 +18,7 @@ import {
 } from '@phosphor-icons/react';
 import { certificatesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useAuthStore, canWriteWithPermission } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import toast from 'react-hot-toast';
@@ -84,8 +85,8 @@ export default function CertificateDetail() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const canEdit = hasPermission(user, 'CERTIFICATE_UPDATE') || isAdmin(user);
-  const canDelete = hasPermission(user, 'CERTIFICATE_DELETE') || isAdmin(user);
+  const canEdit = canWriteWithPermission(user, 'CERTIFICATE_UPDATE');
+  const canDelete = canWriteWithPermission(user, 'CERTIFICATE_DELETE');
 
   // Fetch certificate
   const { data: certificateData, isLoading: loading } = useQuery({
@@ -98,7 +99,7 @@ export default function CertificateDetail() {
 
   const formatDate = (dateStr?: string | null) => {
     if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString('en-US', {
+    return new Date(dateStr).toLocaleDateString(i18n.language, {
       day: '2-digit',
       month: 'long',
       year: 'numeric',

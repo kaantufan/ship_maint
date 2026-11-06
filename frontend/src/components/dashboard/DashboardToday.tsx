@@ -91,7 +91,7 @@ export default function DashboardToday({
           <CardHeader
             title={t('dashboard.criticalAttention')}
             icon={<AlertTriangle size={17} className="text-n-crit" />}
-            action={prioritizedOverdue.length > 0 ? <Badge variant="danger">{prioritizedOverdue.length}</Badge> : undefined}
+            action={prioritizedOverdue.length > 0 ? <Badge variant="danger">{overdue.length}</Badge> : undefined}
           />
           <CardContent>
             {prioritizedOverdue.length === 0 ? <EmptyState kind="critical" /> : (
@@ -120,7 +120,7 @@ export default function DashboardToday({
             <CardHeader
               title={t('dashboard.actionCenter')}
               icon={<Inbox size={17} className="text-n-accent" />}
-              action={prioritizedActions.length > 0 ? <Badge variant="default">{prioritizedActions.length}</Badge> : undefined}
+              action={prioritizedActions.length > 0 ? <Badge variant="default">{actionItems.length}</Badge> : undefined}
             />
             <CardContent>
               {prioritizedActions.length === 0 ? <EmptyState kind="actions" /> : (
@@ -149,7 +149,7 @@ export default function DashboardToday({
           <CardHeader
             title={t('dashboard.upcomingTasks')}
             icon={<Clock size={17} className="text-n-accent" />}
-            action={prioritizedUpcoming.length > 0 ? <Badge variant="default">{prioritizedUpcoming.length}</Badge> : undefined}
+            action={prioritizedUpcoming.length > 0 ? <Badge variant="default">{upcoming.length}</Badge> : undefined}
           />
           <CardContent>
             {prioritizedUpcoming.length === 0 ? <EmptyState kind="upcoming" /> : (

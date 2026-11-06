@@ -39,9 +39,9 @@ vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ materialRequests: 'Material Requests' }),
 }));
 
-function renderPage() {
+function renderPage(path = '/material-requests') {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests']}><MaterialRequests /></MemoryRouter></QueryClientProvider>);
+    return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><MaterialRequests /></MemoryRouter></QueryClientProvider>);
 }
 
 describe('MaterialRequests', () => {
@@ -77,6 +77,14 @@ describe('MaterialRequests', () => {
         expect(await screen.findByText('Urgent gasket')).toBeInTheDocument();
         expect(screen.queryByText('Do not leak PO')).not.toBeInTheDocument();
         expect(procurementInboxAPI.list).toHaveBeenCalledWith({ view: 'pending-approvals', facilityId: 'facility-1' });
+    });
+
+    it('shows own requests when a non-approver follows a pending-approvals link', async () => {
+        renderPage('/material-requests?view=pending-approvals');
+
+        expect(await screen.findByText('Need filters')).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'My requests' })).toHaveAttribute('aria-selected', 'true');
+        expect(procurementInboxAPI.list).not.toHaveBeenCalled();
     });
 
     it('validates quantities, merges duplicate draft lines, and submits the request', async () => {

@@ -1,3 +1,5 @@
+import i18next from 'i18next';
+
 type ApiErrorBody = {
     error?: string | { code?: unknown; message?: unknown };
     errorCode?: unknown;
@@ -27,4 +29,18 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
         && typeof body.error.message === 'string'
     ) return body.error.message;
     return fallback;
+}
+
+/**
+ * Backend messages are English. Show the translated `errors.<CODE>` when the
+ * locale has one; otherwise non-English users get the generic translated error.
+ */
+export function localizeApiErrorMessage(code: unknown, message: string): string {
+    const key = typeof code === 'string' ? `errors.${code}` : '';
+    if (key && i18next.exists(key)) return i18next.t(key);
+    const language = i18next.resolvedLanguage || i18next.language;
+    if (language && !language.startsWith('en') && i18next.exists('errors.generic')) {
+        return i18next.t('errors.generic');
+    }
+    return message;
 }

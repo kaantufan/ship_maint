@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
   slaAPI: {
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => ({
     update: vi.fn(),
   },
   toast: { success: vi.fn(), error: vi.fn() },
-  auth: { user: { id: 'admin-1', role: 'ADMIN' as 'ADMIN' | 'MANAGER' | 'SUPER_ADMIN' } },
+  auth: { user: { id: 'admin-1', role: 'ADMIN' as 'ADMIN' | 'MANAGER' | 'SUPER_ADMIN' | 'TECHNICIAN' | 'VIEWER' } },
   facility: { currentFacilityId: 'facility-1', currentFacility: { id: 'facility-1', name: 'Plant', sector: 'DEFAULT', slaEnabled: true } },
 }));
 
@@ -156,6 +157,22 @@ describe('SLAs accessible workflows', () => {
     renderPage();
     expect(mocks.slaAPI.list).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'New SLA' })).not.toBeInTheDocument();
+  });
+
+  it.each(['VIEWER', 'TECHNICIAN'] as const)('%s gets the standard access-denied state instead of an empty create prompt', (role) => {
+    mocks.auth.user = { id: `${role.toLowerCase()}-1`, role };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <SLAs />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('Create first SLA')).not.toBeInTheDocument();
+    expect(mocks.slaAPI.list).not.toHaveBeenCalled();
+    expect(mocks.slaAPI.breaches).not.toHaveBeenCalled();
   });
 
   it.each(['MANAGER', 'SUPER_ADMIN'] as const)('%s sees status breaches without admin config/list affordances', async (role) => {

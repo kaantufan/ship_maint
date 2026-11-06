@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
+import { localizeApiErrorMessage } from '../lib/apiError';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
@@ -46,10 +47,11 @@ function readLoginErrorMessage(error: unknown, fallback: string): string {
     }
 
     const responseError = error.response.data.error;
+    // Login 401s skip the client normalizer, so localize structured errors here.
     const message = typeof responseError === 'string'
         ? responseError
         : isRecord(responseError) && typeof responseError.message === 'string'
-            ? responseError.message
+            ? localizeApiErrorMessage(responseError.code, responseError.message)
             : '';
     const normalized = message.trim();
     return normalized.length > 0 && normalized.length <= 512 ? normalized : fallback;
@@ -57,6 +59,7 @@ function readLoginErrorMessage(error: unknown, fallback: string): string {
 
 export default function Login() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { t } = useTranslation();
     const login = useAuthStore((state) => state.login);
     const beginWorkspaceSelection = useAuthStore((state) => state.beginWorkspaceSelection);
@@ -157,7 +160,9 @@ export default function Login() {
                 } else {
                     login(response.data.accessToken, response.data.user);
                     toast.success(t('auth.welcomeMessage'));
-                    navigate('/');
+                    // Return to the protected deep link (QR scan, notification) that sent us here.
+                    const from = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from;
+                    navigate(from ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}` : '/');
                 }
             } else {
                 const message = t('auth.loginFailed');

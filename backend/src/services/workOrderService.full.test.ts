@@ -535,9 +535,16 @@ describe('updateWorkOrder', () => {
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            {
+                workOrderId: existing.id,
+                // The bell opens the work order; the authorizer checks the facility snapshot.
+                actionUrl: `/work-orders/${existing.id}`,
+                ...(existing.facilityId ? { facilityId: existing.facilityId } : {}),
+                workOrderNumber: existing.workOrderNumber,
+            },
             testUser.companyId
         );
+        expect(existing.facilityId).toBeTruthy();
     });
 
     it('invalidates every linked document scan and embedding on a facility move', async () => {
@@ -1234,6 +1241,17 @@ describe('getWorkOrderStats', () => {
         await getWorkOrderStats(db);
 
         expect(db.workOrder.count).toHaveBeenCalledTimes(5);
+    });
+
+    it('counts ON_HOLD as open but only OPEN/IN_PROGRESS as overdue', async () => {
+        db.workOrder.count.mockResolvedValue(0);
+
+        await getWorkOrderStats(db);
+
+        const wheres = db.workOrder.count.mock.calls.map(([args]: any[]) => args.where);
+        expect(wheres[1].status).toEqual({ in: ['OPEN', 'ON_HOLD'] });
+        expect(wheres[4].status).toEqual({ in: ['OPEN', 'IN_PROGRESS'] });
+        expect(wheres[4].dueDate).toBeDefined();
     });
 });
 

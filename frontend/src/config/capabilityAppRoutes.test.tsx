@@ -119,6 +119,9 @@ vi.mock('../pages/Compliance', () => ({
 vi.mock('../pages/ComplianceDetail', () => ({
     default: () => <div data-testid="authorized-feature-page">compliance-detail</div>,
 }));
+vi.mock('../pages/ShiftHandover', () => ({
+    default: () => <div data-testid="authorized-feature-page">shift-handover</div>,
+}));
 vi.mock('../pages/Login', () => ({ default: () => <div data-testid="login-page">login</div> }));
 vi.mock('../pages/Register', () => ({ default: () => <div data-testid="register-page">register</div> }));
 vi.mock('../pages/NotFound', () => ({ default: () => <div data-testid="not-found-page">not found</div> }));
@@ -403,6 +406,26 @@ describe('App route-tree capability fidelity', () => {
 
         expect(await screen.findByRole('alert')).toBeInTheDocument();
         expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+    });
+
+    it('denies /shift-handover to REQUESTER even with work-orders.read, matching the VIEWER API floor', async () => {
+        capabilityState.capabilities = { 'work-orders.read': true };
+        capabilityState.hasAuthoritativeSnapshot = true;
+        window.history.pushState({}, '', '/shift-handover');
+        render(<App />);
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+    });
+
+    it('opens /shift-handover for VIEWER', async () => {
+        capabilityState.capabilities = { 'work-orders.read': true };
+        capabilityState.hasAuthoritativeSnapshot = true;
+        useAuthStore.setState((state) => ({ user: { ...state.user!, role: 'VIEWER' } }));
+        window.history.pushState({}, '', '/shift-handover');
+        render(<App />);
+
+        expect(await screen.findByTestId('authorized-feature-page')).toHaveTextContent('shift-handover');
     });
 
     it('requires a selected facility before entering the canonical /assets route', async () => {

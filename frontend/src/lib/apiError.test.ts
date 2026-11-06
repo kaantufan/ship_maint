@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { apiErrorCode, apiErrorMessage } from './apiError';
+import i18next from 'i18next';
+import en from '../i18n/locales/en.json';
+import tr from '../i18n/locales/tr.json';
+import { apiErrorCode, apiErrorMessage, localizeApiErrorMessage } from './apiError';
 
 describe('apiError helpers', () => {
     it('extracts canonical and legacy error codes in priority order', () => {
@@ -50,5 +53,20 @@ describe('apiError helpers', () => {
         { response: { data: { error: { message: 500 } } } },
     ])('uses the caller fallback for a non-message payload: %j', (error) => {
         expect(apiErrorMessage(error, 'Fallback')).toBe('Fallback');
+    });
+});
+
+describe('localizeApiErrorMessage', () => {
+    it('translates known codes and hides untranslated English backend text outside English', async () => {
+        await i18next.init({ lng: 'tr', fallbackLng: 'en', resources: { en: { translation: en }, tr: { translation: tr } } });
+
+        expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'Bot verification failed. Refresh the page and try again.'))
+            .toBe(tr.errors.TURNSTILE_FAILED);
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'Quantity exceeds stock')).toBe(tr.errors.generic);
+        expect(localizeApiErrorMessage(undefined, 'Request failed')).toBe(tr.errors.generic);
+
+        await i18next.changeLanguage('en');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'Quantity exceeds stock')).toBe('Quantity exceeds stock');
+        expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'raw')).toBe(en.errors.TURNSTILE_FAILED);
     });
 });

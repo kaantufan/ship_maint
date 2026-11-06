@@ -71,6 +71,7 @@ import Reports, {
     MAX_CLIENT_EXPORT_BYTES,
     formatFileSize,
     formatSavedReportDate,
+    getPresetRange,
     normalizeGeneratedReport,
     serializeGeneratedReport,
 } from './Reports';
@@ -405,5 +406,20 @@ describe('Reports facility and role enforcement', () => {
 
         anchorClick.mockRestore();
         vi.unstubAllGlobals();
+    });
+});
+
+describe('getPresetRange', () => {
+    it('uses local calendar dates east of UTC', () => {
+        const previousTz = process.env.TZ;
+        process.env.TZ = 'Europe/Istanbul';
+        try {
+            // 01:30 in Istanbul is still the previous day in UTC.
+            const today = new Date(2026, 0, 15, 1, 30);
+            expect(getPresetRange('ytd', today)).toEqual({ from: '2026-01-01', to: '2026-01-15' });
+            expect(getPresetRange('lastYear', today).from).toBe('2025-01-01');
+        } finally {
+            process.env.TZ = previousTz;
+        }
     });
 });

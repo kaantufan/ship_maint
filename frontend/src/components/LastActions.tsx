@@ -15,7 +15,7 @@ interface RecentAction {
     title: string;
     subtitle: string;
     facilityName: string;
-    performedBy: string;
+    performedBy: string | null;
     performedAt: string;
     status: string;
 }
@@ -35,6 +35,13 @@ const typeConfig = {
         color: 'text-n-warn',
         label: 'Work Order',
     },
+};
+
+// Work-order actions carry the raw type enum as subtitle.
+const WORK_ORDER_TYPE_KEYS: Record<string, string> = {
+    PLANNED: 'workOrders.planned',
+    CORRECTIVE: 'workOrders.corrective',
+    EMERGENCY: 'workOrders.emergency',
 };
 
 export default function LastActions({ actions }: LastActionsProps) {
@@ -89,12 +96,18 @@ export default function LastActions({ actions }: LastActionsProps) {
                                     {action.title}
                                 </p>
                                 <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                    <span className="text-[11px] font-medium text-n-accent">
-                                        {action.performedBy}
-                                    </span>
-                                    <span className="text-n-muted/30">&middot;</span>
+                                    {action.performedBy && (
+                                        <>
+                                            <span className="text-[11px] font-medium text-n-accent">
+                                                {action.performedBy}
+                                            </span>
+                                            <span className="text-n-muted/30">&middot;</span>
+                                        </>
+                                    )}
                                     <span className="text-[11px] text-n-muted">
-                                        {action.subtitle}
+                                        {action.type === 'workOrder' && WORK_ORDER_TYPE_KEYS[action.subtitle]
+                                            ? t(WORK_ORDER_TYPE_KEYS[action.subtitle])
+                                            : action.subtitle}
                                     </span>
                                     {action.facilityName && (
                                         <>

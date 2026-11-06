@@ -96,11 +96,11 @@ export default function Facilities() {
         mutationFn: (facility: FacilityForm) => facilitiesAPI.create(facility),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.all() });
-            toast.success(`${t.facility} added`);
+            toast.success(i18t('facilities.addedToast', { facility: t.facility }));
             closeModal();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || `Could not add ${t.facility}`);
+            toast.error(error.response?.data?.error || i18t('facilities.addFailed', { facility: t.facility }));
         }
     });
 
@@ -108,11 +108,11 @@ export default function Facilities() {
         mutationFn: ({ id, data }: { id: string; data: FacilityForm }) => facilitiesAPI.update(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.all() });
-            toast.success(`${t.facility} updated`);
+            toast.success(i18t('facilities.updatedToast', { facility: t.facility }));
             closeModal();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || `Could not update ${t.facility}`);
+            toast.error(error.response?.data?.error || i18t('facilities.updateFailed', { facility: t.facility }));
         }
     });
 
@@ -120,11 +120,11 @@ export default function Facilities() {
         mutationFn: (id: string) => facilitiesAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.all() });
-            toast.success(`${t.facility} deleted`);
+            toast.success(i18t('facilities.deletedToast', { facility: t.facility }));
             setDeleteId(null);
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || `Could not delete ${t.facility}`);
+            toast.error(error.response?.data?.error || i18t('facilities.deleteFailed', { facility: t.facility }));
         }
     });
 

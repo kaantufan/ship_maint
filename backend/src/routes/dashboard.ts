@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
-import { UserRole, Sector } from '@prisma/client';
+import { UserRole, Sector, CertificateStatus } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import cache, { cacheKey } from '../config/cache';
@@ -174,10 +174,10 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             }),
             lowStockPromise,
             quarantinedInventoryPromise,
-            // Open work orders count
+            // Open work orders count — ON_HOLD is still open work, just paused
             db.workOrder.count({
                 where: {
-                    status: { in: ['OPEN', 'IN_PROGRESS'] },
+                    status: { in: ['OPEN', 'IN_PROGRESS', 'ON_HOLD'] },
                     deletedAt: null,
                     ...(facilityId
                         ? { facilityId }
@@ -190,6 +190,8 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             db.certificate.count({
                 where: {
                     expiryDate: { gte: now, lte: certExpiryWindow },
+                    // Same live set as getExpiringCertificates; renewed/suspended records no longer expire.
+                    status: { in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON] },
                     ...(facilityId
                         ? { facilityId }
                         : (accessibleFacilityIds !== null
@@ -421,10 +423,14 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
             take: Number(limit)
         });
 
+        // REQUESTER never sees who performed the work (personnel data).
+        const hidePerformer = user.role === UserRole.REQUESTER;
         const activities = recentRecords.map(record => ({
             id: record.id,
             type: 'maintenance',
-            description: `${record.performedBy?.name ?? record.performedByNameSnapshot ?? 'Unknown'} - ${record.part.name} maintenance`,
+            description: hidePerformer
+                ? `${record.part.name} maintenance`
+                : `${record.performedBy?.name ?? record.performedByNameSnapshot ?? 'Unknown'} - ${record.part.name} maintenance`,
             facility: record.part.system.facility.name,
             status: record.status,
             date: record.createdAt
@@ -502,6 +508,8 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
                 take: 10}),
         ]);
 
+        // REQUESTER never sees who performed the work; non-admin cache keys are per user.
+        const hidePerformer = user.role === UserRole.REQUESTER;
         // Merge and sort by date
         const actions = [
             ...recentMaintenance.map(m => ({
@@ -512,7 +520,7 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
                     : m.workDescription,
                 subtitle: m.part.name,
                 facilityName: m.part.system.facility.name,
-                performedBy: m.performedBy?.name ?? m.performedByNameSnapshot ?? 'Unknown',
+                performedBy: hidePerformer ? null : (m.performedBy?.name ?? m.performedByNameSnapshot ?? 'Unknown'),
                 performedAt: m.createdAt,
                 status: m.status})),
             ...recentWorkOrders.map(wo => ({
@@ -521,7 +529,7 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
                 title: wo.title,
                 subtitle: wo.type,
                 facilityName: wo.facility?.name || '',
-                performedBy: wo.createdBy?.name ?? wo.createdByNameSnapshot ?? 'Unknown',
+                performedBy: hidePerformer ? null : (wo.createdBy?.name ?? wo.createdByNameSnapshot ?? 'Unknown'),
                 performedAt: wo.createdAt,
                 status: wo.status})),
         ]

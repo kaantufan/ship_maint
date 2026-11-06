@@ -9,6 +9,7 @@ const queryState = vi.hoisted(() => ({
     workOrders: undefined as any,
     facilities: undefined as any,
     personnel: undefined as any,
+    workOrdersKey: undefined as readonly unknown[] | undefined,
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -17,7 +18,10 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
             const root = queryKey[0];
-            if (root === 'workOrders') return { data: queryState.workOrders, isLoading: false };
+            if (root === 'workOrders') {
+                queryState.workOrdersKey = queryKey;
+                return { data: queryState.workOrders, isLoading: false };
+            }
             if (root === 'facilities') return { data: queryState.facilities, isLoading: false };
             if (root === 'personnel') return { data: queryState.personnel, isLoading: false };
             return { data: undefined, isLoading: false };
@@ -216,5 +220,37 @@ describe('WorkOrders direct create guard', () => {
 
         expect(screen.queryByTestId('work-order-create-modal')).toBeNull();
         await waitFor(() => expect(screen.getByTestId('location')).not.toHaveTextContent('create=true'));
+    });
+
+    it('pages through work orders beyond the API page size', () => {
+        queryState.workOrders = { workOrders: [], pagination: { page: 1, limit: 20, total: 45, pages: 3 }, stats: null };
+        renderFor(makeUser('ADMIN'), '/work-orders');
+
+        expect(screen.getByText(/1 - 20 common\.of 45/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.previous' })).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
+        expect(screen.getByText(/21 - 40 common\.of 45/)).toBeInTheDocument();
+        // The requested page must reach the API params, not just the label.
+        expect(queryState.workOrdersKey?.[2]).toEqual(expect.objectContaining({ page: 2 }));
+    });
+
+    it('flags only OPEN/IN_PROGRESS rows as overdue and gives ON_HOLD its own Kanban column', () => {
+        const past = '2020-01-01T00:00:00.000Z';
+        const row = (id: string, status: string) => ({
+            id, workOrderNumber: id, type: 'CORRECTIVE', priority: 'LOW', status, title: `${status} order`,
+            dueDate: past, checklist: [], createdAt: past,
+        });
+        queryState.workOrders = {
+            workOrders: [row('wo-open', 'OPEN'), row('wo-draft', 'DRAFT'), row('wo-hold', 'ON_HOLD')],
+            stats: null,
+        };
+        renderFor(makeUser('ADMIN'), '/work-orders');
+
+        const overdueRows = screen.getAllByRole('link').filter((link) => within(link).queryByText('status.OVERDUE'));
+        expect(overdueRows.map((link) => link.getAttribute('href'))).toEqual(['/work-orders/wo-open']);
+
+        fireEvent.click(screen.getByRole('button', { name: 'workOrders.kanbanView' }));
+        expect(screen.getByRole('link', { name: /ON_HOLD order/ })).toHaveAttribute('href', '/work-orders/wo-hold');
     });
 });

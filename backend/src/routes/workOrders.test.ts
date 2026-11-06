@@ -582,6 +582,34 @@ describe('GET /:id - get work order detail', () => {
         expect(res.body.data).not.toHaveProperty('totalCost');
     });
 
+    it('hides who completed or performed work from requesters but not from viewers', async () => {
+        const wo = () => buildWorkOrder({
+            id: 'wo-1',
+            facilityId: 'facility-1',
+            completedById: 'tech-1',
+            completedByNameSnapshot: 'Ada Tech',
+            completedBy: { id: 'tech-1', name: 'Ada Tech' },
+            checklist: [{ id: 'c-1', isCompleted: true, completedById: 'tech-1', completedBy: { id: 'tech-1', name: 'Ada Tech' } }],
+            documents: [],
+            stockMovements: [{ id: 'm-1', performedById: 'tech-1', performedBy: { id: 'tech-1', name: 'Ada Tech' } }],
+        });
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo());
+        const requesterRes = createMockRes();
+        await handler(createMockReq({ user: createMockUser({ role: UserRole.REQUESTER }), params: { id: 'wo-1' } }), requesterRes);
+        expect(requesterRes.statusCode).toBe(200);
+        expect(JSON.stringify(requesterRes.body)).not.toContain('Ada Tech');
+        expect(JSON.stringify(requesterRes.body)).not.toContain('tech-1');
+        expect(requesterRes.body.data.checklist[0].isCompleted).toBe(true);
+
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo());
+        const viewerRes = createMockRes();
+        await handler(createMockReq({ user: createMockUser({ role: UserRole.VIEWER }), params: { id: 'wo-1' } }), viewerRes);
+        expect(viewerRes.body.data.completedBy).toEqual({ id: 'tech-1', name: 'Ada Tech' });
+        expect(viewerRes.body.data.checklist[0].completedBy).toEqual({ id: 'tech-1', name: 'Ada Tech' });
+    });
+
     it('should return 404 when work order not found', async () => {
         mockPrisma.workOrder.findFirst.mockResolvedValue(null);
 

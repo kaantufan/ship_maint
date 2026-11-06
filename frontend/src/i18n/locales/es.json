@@ -1081,6 +1081,7 @@
         }
       },
       "permissionsHint": "Marque las casillas para otorgar permisos a este rango",
+      "permissionsLabel": "Permisos",
       "level": "Nivel",
       "count": "{{count}} rango(s) definido(s)",
       "new": "Nuevo rango",
@@ -1225,7 +1226,23 @@
     "PERSONNEL_NOT_FOUND": "Personal no encontrado",
     "PERSONNEL_RANK_FORBIDDEN": "No tiene permiso para gestionar personal con este rango",
     "PERSONNEL_FETCH_FAILED": "No se pudo obtener el personal",
-    "tryAgainOrSupport": "Inténtalo de nuevo o contacta con soporte si el problema persiste."
+    "tryAgainOrSupport": "Inténtalo de nuevo o contacta con soporte si el problema persiste.",
+    "TURNSTILE_FAILED": "La verificación anti-bots ha fallado. Recarga la página e inténtalo de nuevo.",
+    "INVALID_CREDENTIALS": "Correo electrónico o contraseña incorrectos.",
+    "VALIDATION_ERROR": "Algunos campos no son válidos. Revisa el formulario e inténtalo de nuevo.",
+    "INVALID_INPUT": "Los datos enviados no son válidos.",
+    "NOT_FOUND": "No se encontró el registro solicitado.",
+    "INTERNAL_ERROR": "Algo salió mal en nuestro servidor. Inténtalo de nuevo.",
+    "FORBIDDEN": "No tienes permiso para realizar esta acción.",
+    "INSUFFICIENT_ROLE": "Tu rol no permite esta acción.",
+    "FACILITY_ACCESS_DENIED": "No tienes acceso a esta instalación.",
+    "FACILITY_NOT_FOUND": "Instalación no encontrada.",
+    "NO_FACILITY_CONTEXT": "Selecciona primero una instalación.",
+    "RATE_LIMITED": "Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",
+    "NOT_AUTHENTICATED": "Tu sesión ha finalizado. Vuelve a iniciar sesión.",
+    "INVENTORY_VERSION_CONFLICT": "Otra persona modificó este registro. Actualiza e inténtalo de nuevo.",
+    "FACILITY_FORBIDDEN": "No tienes acceso a esta instalación.",
+    "PROCUREMENT_VERSION_CONFLICT": "Otra persona modificó este registro. Actualiza e inténtalo de nuevo."
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",
@@ -2620,6 +2637,7 @@
     "DRAFT": "Borrador",
     "OPEN": "Abierto",
     "IN_PROGRESS": "En curso",
+    "ON_HOLD": "En espera",
     "COMPLETED": "Completado",
     "CANCELLED": "Cancelado",
     "CRITICAL": "Crítico",
@@ -3381,7 +3399,12 @@
   "qr": {
     "title": "Código QR",
     "print": "Imprimir",
-    "loadError": "Error al cargar el código QR."
+    "loadError": "Error al cargar el código QR.",
+    "pngDownloaded": "PNG descargado",
+    "svgDownloaded": "SVG descargado",
+    "urlCopied": "URL copiada",
+    "copyFailed": "Error al copiar",
+    "copyUrl": "Copiar URL"
   },
   "trial": {
     "expired": "Tu periodo de evaluación ha finalizado.",

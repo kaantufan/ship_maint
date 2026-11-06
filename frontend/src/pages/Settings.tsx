@@ -453,7 +453,7 @@ function RanksTab() {
                     
                     {/* Permissions Grid */}
                     <div>
-                        <label className="label">{i18t('settings.ranks.permissions', 'Permissions')}</label>
+                        <label className="label">{i18t('settings.ranks.permissionsLabel', 'Permissions')}</label>
                         <p className="text-xs text-n-muted mb-3">{i18t('settings.ranks.permissionsHint', 'Tick checkboxes to grant permissions to this rank')}</p>
                         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-card border border-n-border/50">
                             {RANK_PERMISSIONS.map((perm) => {

@@ -3,6 +3,7 @@ import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
 import { assertOnlineForMutation } from '../db/offlinePolicy';
+import { localizeApiErrorMessage } from '../lib/apiError';
 
 declare module 'axios' {
     interface AxiosRequestConfig {
@@ -202,7 +203,9 @@ api.interceptors.response.use(
         // so React Query treats them as errors instead of passing error objects to components.
         if (response.data?.success === false && response.data?.error) {
             const errObj = response.data.error;
-            const message = typeof errObj === 'string' ? errObj : errObj?.message || 'Request failed';
+            const message = typeof errObj === 'string'
+                ? errObj
+                : localizeApiErrorMessage(errObj?.code, errObj?.message || 'Request failed');
             const err = Object.assign(new Error(message), {
                 response,
                 code: typeof errObj === 'object' && errObj !== null && 'code' in errObj
@@ -279,7 +282,10 @@ api.interceptors.response.use(
         if (error.response?.data?.error && typeof error.response.data.error === 'object') {
             const structured = error.response.data.error;
             error.response.data.errorCode = structured.code;
-            error.response.data.error = structured.message || structured.code || 'An error occurred';
+            error.response.data.error = localizeApiErrorMessage(
+                structured.code,
+                structured.message || structured.code || 'An error occurred',
+            );
         }
 
         return Promise.reject(error);
