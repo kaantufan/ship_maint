@@ -38,6 +38,7 @@ import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from '.
 import { isAttestedReleaseRehearsalAdminLoopback } from './middleware/releaseRehearsalAdmin';
 import { retireMalwareScannedSignedLinks } from './middleware/documentDownloadProtection';
 import { mountMobilePrivateUploads } from './routes/mobilePrivateUploads';
+import { checkDomainHandler } from './routes/admin';
 
 // Validate configuration
 validateConfig();
@@ -403,6 +404,12 @@ app.use((req, _res, next) => {
     }
     next();
 });
+
+// Caddy's on-demand TLS `ask` calls http://backend:3001 directly, so its Host
+// is the Compose service name. The tenant resolver would treat that as an
+// unknown custom domain and answer 404 before the handler runs, denying every
+// certificate. The handler only reads the queried domain, never req.hostname.
+app.get('/api/internal/check-domain', checkDomainHandler);
 
 // Tenant resolution BEFORE rate limiting so tenantId is available for key generator
 app.use(resolveTenant);
