@@ -20,6 +20,16 @@ const Skeleton: React.FC<{ className?: string }> = ({ className = '' }) => (
   <div className={`animate-pulse rounded-xl bg-n-panel-alt ${className}`} />
 );
 
+// Must match the tenant UserRole values accepted by /admin/god/personnel and PUT /admin/god/users/:id.
+const TENANT_ROLE_OPTIONS = [
+  { value: 'SUPER_ADMIN', label: 'Super Admin' },
+  { value: 'ADMIN', label: 'Admin' },
+  { value: 'MANAGER', label: 'Manager' },
+  { value: 'TECHNICIAN', label: 'Technician' },
+  { value: 'VIEWER', label: 'Viewer' },
+  { value: 'REQUESTER', label: 'Requester' },
+];
+
 const PersonnelTracking: React.FC = () => {
   /* ---- state ---- */
   const [page, setPage] = useState(1);
@@ -363,8 +373,7 @@ const PersonnelTracking: React.FC = () => {
             },
             options: [
               { value: '', label: 'All Roles' },
-              { value: 'SYSTEM_ADMIN', label: 'System Admin' },
-              { value: 'PERSONNEL', label: 'Personnel' },
+              ...TENANT_ROLE_OPTIONS,
             ],
           },
           {
@@ -618,8 +627,9 @@ const PersonnelTracking: React.FC = () => {
                     onChange={(e) => setEditRole(e.target.value)}
                     className="w-full h-9 rounded-lg bg-surface-container-low px-3 text-sm text-[color:var(--cm-on-surface)] border border-[color:var(--cm-outline-variant)] focus:border-primary/50 focus:ring-1 focus:ring-primary/20 outline-none transition-all appearance-none"
                   >
-                    <option value="SYSTEM_ADMIN">System Admin</option>
-                    <option value="PERSONNEL">Personnel</option>
+                    {TENANT_ROLE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
                   </select>
                 </div>
                 <div className="flex gap-2 pt-2">
