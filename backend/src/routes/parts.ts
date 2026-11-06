@@ -489,7 +489,7 @@ router.post('/',
                 meta: error?.meta,
                 stack: error?.stack?.split('\n').slice(0, 5).join('\n')
             });
-            res.status(500).json({ success: false, error: 'Failed to create part', details: error?.message });
+            res.status(500).json({ error: { code: 'PART_CREATE_FAILED', message: 'Failed to create part' } });
         }
     }
 );

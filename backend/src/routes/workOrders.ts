@@ -3,10 +3,11 @@ import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess, assertWorkOrderAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -112,8 +113,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             priority,
             facilityId,
             assignedToId,
-            page = 1,
-            limit = 20,
+            page: rawPage,
+            limit: rawLimit,
             search
         } = req.query;
 
@@ -173,7 +174,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = parsePositiveInteger(rawPage, 1, 1_000_000);
+        const limit = parsePositiveInteger(rawLimit, 20, 100);
+        const skip = (page - 1) * limit;
 
         // RBAC rule #1 (run-2 #19) — REQUESTER must not see technician assignments.
         const listInclude: any = {
@@ -236,6 +239,13 @@ router.get('/repeat-check',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { partId, title, days } = req.query;
+
+            if (!(await getAccessiblePartFacilityId(user, partId as string))) {
+                res.status(403).json({
+                    error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this part' }
+                });
+                return;
+            }
 
             const result = await findRepeatIssueAlert(
                 db,
@@ -312,6 +322,8 @@ router.get('/assignable-personnel',
 // ============================================
 router.get('/technician-suggestions',
     authenticate,
+    requireRole('TECHNICIAN'),
+    hasPermission('WORK_ORDER_MANAGE'),
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
@@ -538,6 +550,12 @@ router.post('/:id/complete',
     validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const updated = await completeWorkOrder(db, req.params.id, req.body, user);
@@ -559,6 +577,12 @@ router.patch('/:id/assign',
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;

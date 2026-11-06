@@ -184,6 +184,21 @@ describe('GET / - list work orders', () => {
         expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
     });
 
+    it('falls back to safe pagination for invalid page and limit values', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+        const req = createMockReq({ user: createMockUser(), query: { page: '0', limit: '100000' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mockPrisma.workOrder.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({ skip: 0, take: 100 }),
+        );
+        expect(res.body.pagination).toEqual(expect.objectContaining({ page: 1, limit: 100 }));
+    });
+
     it('should return paginated work orders for admin', async () => {
         const workOrders = [buildWorkOrder(), buildWorkOrder()];
         mockPrisma.workOrder.findMany.mockResolvedValue(workOrders);
@@ -425,6 +440,59 @@ describe('GET /technician-suggestions', () => {
             partId: undefined,
             limit: 2
         });
+    });
+});
+
+describe('GET /technician-suggestions - role guard', () => {
+    it('blocks REQUESTER before technician data is loaded', () => {
+        const roleGuard = getRouteMiddleware(router, 'get', '/technician-suggestions', 1);
+        const req = createMockReq({ user: createMockUser({ role: 'REQUESTER' as any }) });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        roleGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(next).not.toHaveBeenCalled();
+    });
+});
+
+// =====================================================================
+// GET /repeat-check - Facility-scoped repeat issue alert
+// =====================================================================
+describe('GET /repeat-check', () => {
+    const handler = getRouteHandler(router, 'get', '/repeat-check');
+
+    it('rejects a part in a facility outside the caller scope', async () => {
+        mockPrisma.part.findFirst.mockResolvedValue({ system: { facilityId: 'facility-foreign' } });
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+        const req = createMockReq({
+            user: createMockPersonnel(),
+            query: { partId: 'part-foreign', title: 'Pump leak' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_FORBIDDEN');
+        expect(findRepeatIssueAlert).not.toHaveBeenCalled();
+    });
+
+    it('returns the alert for a part in an accessible facility', async () => {
+        mockPrisma.part.findFirst.mockResolvedValue({ system: { facilityId: 'facility-1' } });
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        (findRepeatIssueAlert as any).mockResolvedValue({ hasRepeat: false, count: 0 });
+        const req = createMockReq({
+            user: createMockPersonnel(),
+            query: { partId: 'part-1', title: 'Pump leak' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(findRepeatIssueAlert).toHaveBeenCalledWith(mockPrisma, 'company-1', 'part-1', 'Pump leak', 90);
     });
 });
 
@@ -844,6 +912,17 @@ describe('POST /:id/complete - complete work order', () => {
         );
     });
 
+    it('rejects an invalid completion body before calling the service', async () => {
+        invalidRequest([{ msg: 'version is required for optimistic locking', path: 'version' }]);
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(completeWorkOrder).not.toHaveBeenCalled();
+    });
+
     it('should handle BusinessRuleError as appropriate status', async () => {
         (completeWorkOrder as any).mockRejectedValue(
             new BusinessRuleError('Cannot complete: checklist items incomplete'),
@@ -884,6 +963,17 @@ describe('PATCH /:id/assign - assign work order', () => {
         expect(assignWorkOrder).toHaveBeenCalledWith(
             mockPrisma, 'wo-1', 'tech-1', 0, expect.any(Object),
         );
+    });
+
+    it('rejects a missing assignee instead of silently unassigning', async () => {
+        invalidRequest([{ msg: 'assignedToId is required', path: 'assignedToId' }]);
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { version: 0 } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(assignWorkOrder).not.toHaveBeenCalled();
     });
 
     it('should handle service error during assignment', async () => {

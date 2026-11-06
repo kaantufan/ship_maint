@@ -149,6 +149,22 @@ describe('component facility visibility', () => {
     });
 });
 
+describe('POST /parts failure response', () => {
+    it('does not echo database error details to the client', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        db.part.create.mockRejectedValue(new Error('Foreign key constraint failed on the field: `parts_systemId_fkey (index)`'));
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), body: { name: 'Pump', systemId: 'system-1' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'PART_CREATE_FAILED', message: 'Failed to create part' } });
+    });
+});
+
 describe('PUT /parts/:id optimistic concurrency', () => {
     it('allows exactly one update for two requests carrying the same observed version', async () => {
         const companyId = 'company-1';

@@ -91,3 +91,33 @@ describe('POST /feedback notification delivery', () => {
         expect(JSON.stringify(mocks.logger.error.mock.calls)).not.toContain(secret);
     });
 });
+
+describe('feedback admin visibility', () => {
+    function handler(method: string, path: string) {
+        const layer = (feedbackRouter as any).stack.find((l: any) => l.route?.path === path && l.route.methods[method]);
+        return layer.route.stack[layer.route.stack.length - 1].handle;
+    }
+
+    beforeEach(() => vi.clearAllMocks());
+
+    it('lets SUPER_ADMIN list the whole tenant feedback inbox and delete others\' feedback', async () => {
+        const db = {
+            feedback: {
+                findMany: vi.fn().mockResolvedValue([]),
+                count: vi.fn().mockResolvedValue(0),
+                findFirst: vi.fn().mockResolvedValue({ id: 'feedback-1', userId: 'someone-else' }),
+                delete: vi.fn().mockResolvedValue({}),
+            },
+        };
+        mocks.getTenantPrisma.mockReturnValue(db);
+        const user = { id: 'owner-1', companyId: 'company-1', role: 'SUPER_ADMIN' };
+        const json = vi.fn();
+        const res: any = { status: vi.fn(() => res), json };
+
+        await handler('get', '/')({ user, query: {} }, res);
+        expect(db.feedback.findMany.mock.calls[0][0].where).not.toHaveProperty('userId');
+
+        await handler('delete', '/:id')({ user, params: { id: 'feedback-1' } }, res);
+        expect(db.feedback.delete).toHaveBeenCalledWith({ where: { id: 'feedback-1' } });
+    });
+});

@@ -6,6 +6,7 @@ import { authenticate, validateMaintenanceCreate, validateMaintenanceReview, val
 import { requireRole } from '../middleware/requireRole';
 import { Prisma, UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     createMaintenanceRecord,
     updateMaintenanceRecord,
@@ -112,8 +113,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             q,
             fromDate,
             toDate,
-            page = 1,
-            limit = 20
+            page: rawPage,
+            limit: rawLimit
         } = req.query;
         const isRequester = user.role === UserRole.REQUESTER;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
@@ -195,7 +196,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             ];
         }
 
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = parsePositiveInteger(rawPage, 1, 1_000_000);
+        const limit = parsePositiveInteger(rawLimit, 20, 100);
+        const skip = (page - 1) * limit;
 
         const [records, total] = await Promise.all([
             db.maintenanceRecord.findMany({
