@@ -263,6 +263,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
             track(socket, auth);
             const state: RealtimeSocketState = { auth, rooms: new Map() };
             socketStates.set(socket, state);
+            logger.info('Mobile realtime connected', { socketId: socket.id, deviceId: auth.device.id });
             const eventBudget = { startedAt: now(), count: 0 };
             const consumeEventBudget = (): boolean => {
                 const currentTime = now();
@@ -283,9 +284,10 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                 expiryTimer.unref?.();
             };
             scheduleExpiry();
-            socket.on('disconnect', () => {
+            socket.on('disconnect', (reason?: string) => {
                 clearTimeout(expiryTimer);
                 untrack(socket);
+                logger.info('Mobile realtime disconnected', { socketId: socket.id, reason });
             });
 
             socket.on('auth:refresh', async (value: unknown, acknowledge: (value: unknown) => void = () => undefined) => {
@@ -369,6 +371,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                     const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(currentPrincipal, parsed.data);
                     await socket.join(authorized.room);
                     state.rooms.set(authorized.room, parsed.data);
+                    logger.info('Mobile realtime subscribed', { socketId: socket.id, topic: parsed.data.topic });
                     acknowledge({ ok: true, topic: parsed.data.topic, recordId: parsed.data.recordId ?? null });
                 } catch (error) {
                     logger.warn('Mobile realtime subscription rejected', {
