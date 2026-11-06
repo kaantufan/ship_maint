@@ -363,6 +363,26 @@ describe('fleet selected-facility isolation', () => {
         expect(mocks.globalFacilityAssignments).not.toHaveBeenCalled();
     });
 
+    it('ranks critical alerts ahead of older high-severity alerts', async () => {
+        const day = 24 * 60 * 60 * 1000;
+        mocks.db.part.findMany.mockResolvedValue([{
+            id: 'part-a', name: 'Pump', criticality: 'MEDIUM',
+            nextMaintenanceDate: new Date(Date.now() - 20 * day),
+            system: { name: 'Cooling', facility: { id: FACILITY_A, name: 'Facility A' } },
+        }]);
+        mocks.db.certificate.findMany.mockResolvedValue([{
+            id: 'cert-a', name: 'Class certificate', category: 'CLASS',
+            expiryDate: new Date(Date.now() - 1 * day),
+            facility: { id: FACILITY_A, name: 'Facility A' },
+        }]);
+        const res = response();
+
+        await getHandler('/alerts')(request(FACILITY_A), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.map((alert: any) => alert.severity)).toEqual(['critical', 'high']);
+    });
+
     it.each(['/overview', '/health-scores', '/alerts', '/comparison'])(
         'rejects GET %s without resolved facility context before database or cache access',
         async (path) => {
