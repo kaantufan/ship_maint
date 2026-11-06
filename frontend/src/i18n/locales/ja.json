@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "会話を始めましょう！",
   "workOrders_comments_userTyping": "{{name}}が入力中...",
   "workOrders_comments_peopleTyping": "{{count}}人が入力中...",
+  "impersonation": {
+    "handoffStarting": "代理ログインセッションを開始しています…",
+    "handoffFailed": "この代理ログインリンクは無効、使用済み、または期限切れです。管理コンソールから代理ログインをやり直してください。"
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "セキュリティのため、この操作を確認するには再度サインインしてください。",
+      "mfaRateLimited": "検証の試行回数が多すぎます。数分待ってから再度お試しください。",
+      "loginRateLimited": "サインインの試行回数が多すぎます。数分待ってから再度お試しください。",
+      "authUnavailable": "管理者サインインは一時的に利用できません。しばらくしてから再度お試しください。",
+      "permissionDenied": "ご利用の管理者ロールではこの操作は許可されていません。",
+      "lastActiveAdminRequired": "このテナントには少なくとも1人の有効な管理者が必要です。",
+      "ownershipChallengeFailed": "所有権確認用の TXT レコードが見つかりません。DNS レコードを確認して再度お試しください。",
+      "ownershipChallengeExpired": "所有権の確認期限が切れました。ドメインを削除して再度追加してください。"
+    },
     "userDetail": {
       "colWorkOrderTitle": "作業指示書のタイトル",
       "noWorksForSearch": "検索に一致する作業指示書がありません。",
@@ -3148,7 +3162,9 @@
         "verified": "検証済み",
         "verify": "検証",
         "noDomains": "カスタムドメインが設定されていません。",
-        "addDomain": "ドメインを追加"
+        "addDomain": "ドメインを追加",
+        "dnsInstructionsTitle": "これらの DNS レコードを公開してから、「検証」を選択してください。",
+        "dnsChallengeShownOnce": "TXT の値は一度だけ表示されます。今すぐコピーしてください。"
       },
       "activate": "有効化",
       "suspend": "停止",

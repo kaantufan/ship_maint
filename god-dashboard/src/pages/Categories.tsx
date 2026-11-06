@@ -61,7 +61,7 @@ const Categories: React.FC = () => {
             System Taxonomy
           </h1>
           <p style={{ color: C.onSurfaceVariant }} className="max-w-2xl">
-            Manage technical classifications for vessel maintenance, equipment lifecycles, and personnel certifications.
+            Manage technical classifications for asset maintenance, equipment lifecycles, and personnel certifications.
           </p>
         </div>
         <button className="px-6 py-3 text-white font-semibold rounded-lg opacity-50 cursor-not-allowed"

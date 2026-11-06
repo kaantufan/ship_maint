@@ -162,11 +162,47 @@ function extractAdminData<T>(payload: AdminApiEnvelope<T> | T): T {
     return payload as T;
 }
 
-function redirectToAdminLogin() {
+const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
+    ADMIN_STEP_UP_REQUIRED: 'admin.errors.stepUpRequired',
+    ADMIN_MFA_RATE_LIMITED: 'admin.errors.mfaRateLimited',
+    ADMIN_LOGIN_RATE_LIMITED: 'admin.errors.loginRateLimited',
+    ADMIN_AUTH_UNAVAILABLE: 'admin.errors.authUnavailable',
+    ADMIN_PERMISSION_DENIED: 'admin.errors.permissionDenied',
+    LAST_ACTIVE_ADMIN_REQUIRED: 'admin.errors.lastActiveAdminRequired',
+    OWNERSHIP_CHALLENGE_FAILED: 'admin.errors.ownershipChallengeFailed',
+    OWNERSHIP_CHALLENGE_EXPIRED: 'admin.errors.ownershipChallengeExpired',
+    INVALID_CREDENTIALS: 'admin.login.errors.passwordStepFailed',
+    ADMIN_TOTP_INVALID: 'admin.login.errors.authenticatorFailed',
+    ADMIN_TOTP_REPLAYED: 'admin.login.errors.authenticatorFailed',
+    RECOVERY_CODE_INVALID: 'admin.login.errors.recoveryFailed',
+    RECOVERY_CODE_REUSED: 'admin.login.errors.recoveryFailed',
+};
+
+/** Translated text for known admin API error codes, else the server message or the fallback. */
+export function adminErrorMessage(error: unknown, t: (key: string) => string, fallback: string): string {
+    const payload = (error as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+    if (typeof payload === 'string') return payload;
+    if (payload && typeof payload === 'object') {
+        const { code, message } = payload as { code?: unknown; message?: unknown };
+        if (typeof code === 'string' && ADMIN_ERROR_MESSAGE_KEYS[code]) return t(ADMIN_ERROR_MESSAGE_KEYS[code]);
+        if (typeof message === 'string') return message;
+    }
+    return fallback;
+}
+
+/** Only same-app admin paths may be used as a post-login destination. */
+export function safeAdminReturnPath(path: string | null): string | null {
+    return path && /^\/admin(\/|$)/.test(path) && !path.startsWith('/admin/login') ? path : null;
+}
+
+function redirectToAdminLogin(reason?: 'step-up') {
     if (typeof window === 'undefined') return;
-    if (!window.location.pathname.startsWith('/admin')) return;
-    if (window.location.pathname.startsWith('/admin/login')) return;
-    window.location.assign('/admin/login');
+    const { pathname } = window.location;
+    if (!pathname.startsWith('/admin')) return;
+    if (pathname.startsWith('/admin/login')) return;
+    window.location.assign(reason
+        ? `/admin/login?${new URLSearchParams({ reason, next: pathname })}`
+        : '/admin/login');
 }
 
 export function isAdminBootstrapRoute(url?: string) {
@@ -263,7 +299,12 @@ adminApi.interceptors.response.use(
             : undefined;
         if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED') {
             useAdminStore.getState().adminLogout();
-            redirectToAdminLogin();
+            redirectToAdminLogin('step-up');
+        }
+        // Incomplete MFA enrollment (e.g. a spent recovery code) closes the whole control plane;
+        // switch the layout to its security-only mode instead of failing every page.
+        if (status === 403 && errorCode === 'ADMIN_MFA_ENROLLMENT_REQUIRED') {
+            useAdminStore.getState().adminSyncSession({ isRecoveryRestricted: true });
         }
 
         // Bootstrap probes must be handled by their owning state machine. A

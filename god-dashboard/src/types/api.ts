@@ -2,7 +2,7 @@ export interface AdminUser {
   id: string;
   email: string;
   name: string;
-  role: 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
+  role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
   isActive: boolean;
   lastLoginAt: string | null;
   createdAt: string;
@@ -38,7 +38,7 @@ export interface User {
   email: string;
   username: string | null;
   name: string;
-  role: 'SYSTEM_ADMIN' | 'PERSONNEL';
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   isActive: boolean;
   companyId: string;

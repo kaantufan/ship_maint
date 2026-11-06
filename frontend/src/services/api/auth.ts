@@ -135,6 +135,11 @@ export const authAPI = {
         const { data } = await api.post('/auth/refresh', {});
         return data;
     },
+    /** Trade a one-time admin impersonation handoff code for the impersonation session. */
+    exchangeImpersonation: async (code: string): Promise<{ token: string; user: User; companyName: string }> => {
+        const { data } = await api.post('/auth/impersonation/exchange', { code });
+        return data.data;
+    },
     logout: async () => {
         await api.post('/auth/logout');
     },

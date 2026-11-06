@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Buildings, CheckCircle, ShieldCheck, UserPlus, WarningCircle } from '@phosphor-icons/react';
 import { Button } from '../../components/ui/button';
-import { tenantsAPI } from '../../services/adminApi';
+import { adminErrorMessage, tenantsAPI } from '../../services/adminApi';
 
 interface TenantCreateForm {
     name: string;
@@ -73,8 +73,7 @@ export default function TenantCreate() {
             if (!companyId) throw new Error(t('admin.tenants.create.error'));
             navigate(`/admin/tenants/${companyId}`);
         } catch (createError: unknown) {
-            const apiError = (createError as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
-            setError(typeof apiError === 'string' ? apiError : apiError && typeof apiError === 'object' && 'message' in apiError && typeof apiError.message === 'string' ? apiError.message : t('admin.tenants.create.error'));
+            setError(adminErrorMessage(createError, t, t('admin.tenants.create.error')));
         } finally {
             setLoading(false);
         }

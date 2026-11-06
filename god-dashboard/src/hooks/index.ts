@@ -1,4 +1,4 @@
-export { useLogin } from './useAuth';
+export { useLogin, useVerifyTotp } from './useAuth';
 
 export {
   useDashboardOverview,
@@ -34,7 +34,7 @@ export {
   useCompanyUsersAnalytics,
 } from './useAnalytics';
 
-export { useFeedbackList, useUpdateFeedback } from './useFeedback';
+export { useFeedbackList } from './useFeedback';
 
 export { useActivityLogs, useGodSessions } from './useAudit';
 

@@ -12,7 +12,8 @@ import {
     Warning,
     X,
 } from '@phosphor-icons/react';
-import { tenantsAPI } from '../../services/adminApi';
+import { adminErrorMessage, tenantsAPI } from '../../services/adminApi';
+import { useAdminCan } from '../../store/adminStore';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -54,6 +55,7 @@ function PlanBadge({ plan, t }: { plan: string; t: (key: string) => string }) {
 
 export default function TenantList() {
     const { t, i18n } = useTranslation();
+    const canManage = useAdminCan('tenant.manage');
     const [params, setParams] = useSearchParams();
     const requestedPage = Number(params.get('page') || '1');
     const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
@@ -123,8 +125,8 @@ export default function TenantList() {
             setPendingAction(null);
             setReason('');
             await loadTenants();
-        } catch {
-            setActionError(t('common.operationFailed'));
+        } catch (actionFailure) {
+            setActionError(adminErrorMessage(actionFailure, t, t('common.operationFailed')));
         } finally {
             setActionLoading(false);
         }
@@ -145,7 +147,7 @@ export default function TenantList() {
                     <h1 className="text-2xl font-semibold tracking-tight text-n-text sm:text-3xl">{t('admin.nav.tenants')}</h1>
                     <p className="mt-1 text-sm text-n-muted">{summary}</p>
                 </div>
-                <Link to="/admin/tenants/new"><Button leftIcon={<Plus size={17} aria-hidden="true" />}>{t('admin.tenants.list.newTenant')}</Button></Link>
+                {canManage && <Link to="/admin/tenants/new"><Button leftIcon={<Plus size={17} aria-hidden="true" />}>{t('admin.tenants.list.newTenant')}</Button></Link>}
             </div>
 
             <section className="card p-4">
@@ -194,13 +196,13 @@ export default function TenantList() {
                                         <td><StatusBadge tenant={tenant} t={t} /></td>
                                         <td className="text-n-text-sub">{tenant._count.users}</td>
                                         <td className="text-n-muted">{dateFormatter.format(new Date(tenant.createdAt))}</td>
-                                        <td><div className="flex items-center gap-1"><Link to={`/admin/tenants/${tenant.id}`} className="icon-button" aria-label={t('common.details')}><ArrowRight size={16} aria-hidden="true" /></Link>{tenant.suspendedAt || tenant.status === 'suspended' ? <button type="button" className="icon-button text-n-ok" onClick={() => setPendingAction({ type: 'activate', tenant })} aria-label={t('admin.tenants.activate')}><Play size={16} aria-hidden="true" /></button> : <button type="button" className="icon-button text-n-crit" onClick={() => setPendingAction({ type: 'suspend', tenant })} aria-label={t('admin.tenants.suspend')}><Pause size={16} aria-hidden="true" /></button>}</div></td>
+                                        <td><div className="flex items-center gap-1"><Link to={`/admin/tenants/${tenant.id}`} className="icon-button" aria-label={t('common.details')}><ArrowRight size={16} aria-hidden="true" /></Link>{!canManage ? null : tenant.suspendedAt || tenant.status === 'suspended' ? <button type="button" className="icon-button text-n-ok" onClick={() => setPendingAction({ type: 'activate', tenant })} aria-label={t('admin.tenants.activate')}><Play size={16} aria-hidden="true" /></button> : <button type="button" className="icon-button text-n-crit" onClick={() => setPendingAction({ type: 'suspend', tenant })} aria-label={t('admin.tenants.suspend')}><Pause size={16} aria-hidden="true" /></button>}</div></td>
                                     </tr>)}
                                 </tbody>
                             </table>
                         </div>
                         <div className="divide-y divide-n-border md:hidden">
-                            {tenants.map((tenant) => <div key={tenant.id} className="space-y-3 p-4"><div className="flex items-start justify-between gap-3"><Link to={`/admin/tenants/${tenant.id}`} className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-btn bg-n-accent/10 text-n-accent"><Buildings size={17} aria-hidden="true" /></span><span className="min-w-0"><span className="block truncate font-semibold text-n-text">{tenant.name}</span><span className="block truncate text-xs text-n-muted">{tenant.subdomain}</span></span></Link><StatusBadge tenant={tenant} t={t} /></div><div className="grid grid-cols-3 gap-2 text-xs"><div className="rounded-btn bg-n-bg p-2"><span className="block text-n-muted">{t('admin.tenants.plan')}</span><span className="mt-1 block"><PlanBadge plan={tenant.plan} t={t} /></span></div><div className="rounded-btn bg-n-bg p-2"><span className="block text-n-muted">{t('nav.facilities')}</span><span className="mt-1 block font-semibold text-n-text">{tenant._count.facilities}</span></div><div className="rounded-btn bg-n-bg p-2"><span className="block text-n-muted">{t('admin.tenants.maxUsers')}</span><span className="mt-1 block font-semibold text-n-text">{tenant._count.users}</span></div></div><div className="flex justify-end"><Button variant="ghost" size="sm" rightIcon={<ArrowRight size={15} aria-hidden="true" />} onClick={() => setPendingAction({ type: tenant.suspendedAt || tenant.status === 'suspended' ? 'activate' : 'suspend', tenant })}>{tenant.suspendedAt || tenant.status === 'suspended' ? t('admin.tenants.activate') : t('admin.tenants.suspend')}</Button></div></div>)}
+                            {tenants.map((tenant) => <div key={tenant.id} className="space-y-3 p-4"><div className="flex items-start justify-between gap-3"><Link to={`/admin/tenants/${tenant.id}`} className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-btn bg-n-accent/10 text-n-accent"><Buildings size={17} aria-hidden="true" /></span><span className="min-w-0"><span className="block truncate font-semibold text-n-text">{tenant.name}</span><span className="block truncate text-xs text-n-muted">{tenant.subdomain}</span></span></Link><StatusBadge tenant={tenant} t={t} /></div><div className="grid grid-cols-3 gap-2 text-xs"><div className="rounded-btn bg-n-bg p-2"><span className="block text-n-muted">{t('admin.tenants.plan')}</span><span className="mt-1 block"><PlanBadge plan={tenant.plan} t={t} /></span></div><div className="rounded-btn bg-n-bg p-2"><span className="block text-n-muted">{t('nav.facilities')}</span><span className="mt-1 block font-semibold text-n-text">{tenant._count.facilities}</span></div><div className="rounded-btn bg-n-bg p-2"><span className="block text-n-muted">{t('admin.tenants.maxUsers')}</span><span className="mt-1 block font-semibold text-n-text">{tenant._count.users}</span></div></div>{canManage && <div className="flex justify-end"><Button variant="ghost" size="sm" rightIcon={<ArrowRight size={15} aria-hidden="true" />} onClick={() => setPendingAction({ type: tenant.suspendedAt || tenant.status === 'suspended' ? 'activate' : 'suspend', tenant })}>{tenant.suspendedAt || tenant.status === 'suspended' ? t('admin.tenants.activate') : t('admin.tenants.suspend')}</Button></div>}</div>)}
                         </div>
                     </>
                 )}

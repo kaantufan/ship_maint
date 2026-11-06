@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "¡Inicia la conversación!",
   "workOrders_comments_userTyping": "{{name}} está escribiendo...",
   "workOrders_comments_peopleTyping": "{{count}} personas están escribiendo...",
+  "impersonation": {
+    "handoffStarting": "Iniciando la sesión de suplantación…",
+    "handoffFailed": "Este enlace de suplantación no es válido, ya se usó o ha caducado. Inicie la suplantación de nuevo desde la consola de administración."
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "Por su seguridad, vuelva a iniciar sesión para confirmar esta acción.",
+      "mfaRateLimited": "Demasiados intentos de verificación. Espere unos minutos e inténtelo de nuevo.",
+      "loginRateLimited": "Demasiados intentos de inicio de sesión. Espere unos minutos e inténtelo de nuevo.",
+      "authUnavailable": "El inicio de sesión de administrador no está disponible temporalmente. Inténtelo de nuevo en breve.",
+      "permissionDenied": "Su rol de administrador no permite esta acción.",
+      "lastActiveAdminRequired": "Este inquilino debe conservar al menos un administrador activo.",
+      "ownershipChallengeFailed": "No se encontró el registro TXT de propiedad. Revise el registro DNS e inténtelo de nuevo.",
+      "ownershipChallengeExpired": "El desafío de propiedad ha caducado. Elimine el dominio y vuelva a añadirlo."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Título de la Orden de Trabajo",
       "noWorksForSearch": "Ninguna orden de trabajo coincide con tu búsqueda.",
@@ -3148,7 +3162,9 @@
         "verified": "Verificado",
         "verify": "Verificar",
         "noDomains": "No hay dominios personalizados configurados.",
-        "addDomain": "Añadir Dominio"
+        "addDomain": "Añadir Dominio",
+        "dnsInstructionsTitle": "Publique estos registros DNS y luego seleccione Verificar.",
+        "dnsChallengeShownOnce": "El valor TXT solo se muestra una vez. Cópielo ahora."
       },
       "activate": "Activar",
       "suspend": "Suspender",

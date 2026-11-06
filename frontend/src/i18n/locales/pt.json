@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "Inicie a conversa!",
   "workOrders_comments_userTyping": "{{name}} está digitando...",
   "workOrders_comments_peopleTyping": "{{count}} pessoas estão digitando...",
+  "impersonation": {
+    "handoffStarting": "Iniciando a sessão de personificação…",
+    "handoffFailed": "Este link de personificação é inválido, já foi usado ou expirou. Inicie a personificação novamente no console de administração."
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "Para sua segurança, entre novamente para confirmar esta ação.",
+      "mfaRateLimited": "Muitas tentativas de verificação. Aguarde alguns minutos e tente novamente.",
+      "loginRateLimited": "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
+      "authUnavailable": "O login de administrador está temporariamente indisponível. Tente novamente em breve.",
+      "permissionDenied": "Sua função de administrador não permite esta ação.",
+      "lastActiveAdminRequired": "Este locatário deve manter pelo menos um administrador ativo.",
+      "ownershipChallengeFailed": "O registro TXT de propriedade não foi encontrado. Verifique o registro DNS e tente novamente.",
+      "ownershipChallengeExpired": "O desafio de propriedade expirou. Remova o domínio e adicione-o novamente."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Título da Ordem de Serviço",
       "noWorksForSearch": "Nenhuma ordem de serviço corresponde à sua busca.",
@@ -3144,7 +3158,9 @@
         "verified": "Verificado",
         "verify": "Verificar",
         "noDomains": "Nenhum domínio personalizado configurado.",
-        "addDomain": "Adicionar Domínio"
+        "addDomain": "Adicionar Domínio",
+        "dnsInstructionsTitle": "Publique estes registros DNS e depois selecione Verificar.",
+        "dnsChallengeShownOnce": "O valor TXT é mostrado apenas uma vez. Copie-o agora."
       },
       "activate": "Ativar",
       "suspend": "Suspender",

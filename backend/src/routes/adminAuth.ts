@@ -9,6 +9,7 @@ import { config } from '../config';
 import { prisma } from '../config/database';
 import { authenticateAdmin } from '../middleware/auth';
 import { DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS, requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
+import { ADMIN_ROLE_PERMISSIONS } from '../config/adminPermissions';
 import { verifyTurnstile } from '../services/turnstileService';
 import {
     createAdminSession,
@@ -867,7 +868,9 @@ router.post('/admin/session/logout-all', authenticateAdmin, redactedAuditedStepU
 });
 
 router.get('/admin/me', authenticateAdmin, async (req: Request, res: Response) => {
-    res.json({ success: true, data: { user: req.adminUser, authLevel: req.adminAuthLevel, sessionId: req.adminSessionId } });
+    // The SPA hides controls by this list; the routes still enforce every permission.
+    const permissions = req.adminUser ? ADMIN_ROLE_PERMISSIONS[req.adminUser.role] ?? [] : [];
+    res.json({ success: true, data: { user: { ...req.adminUser, permissions }, authLevel: req.adminAuthLevel, sessionId: req.adminSessionId } });
 });
 
 router.get('/admin/security', authenticateAdmin, async (req: Request, res: Response) => {

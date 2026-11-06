@@ -215,14 +215,14 @@ const Analytics: React.FC = () => {
       <nav className="text-xs text-n-muted flex items-center gap-2">
         <span>Dashboard</span>
         <span className="text-n-text-sub">/</span>
-        <span>Fleet Performance Intelligence</span>
+        <span>Platform Performance</span>
       </nav>
 
       {/* Title & Period Selector */}
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-4xl font-extrabold font-headline tracking-tighter text-primary">
-            Fleet Performance Intelligence
+            Platform Performance
           </h1>
         </div>
         <div className="flex items-center gap-3">
@@ -296,8 +296,8 @@ const Analytics: React.FC = () => {
               </div>
               <div className="flex items-center gap-4 mt-4">
                 <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: 'var(--cm-chart-1)' }} /><span className="text-xs" style={{ color: 'var(--cm-on-surface-variant)' }}>Full Maintenance</span><span className="text-xs font-bold" style={{ color: 'var(--cm-on-surface)' }}>45%</span></div>
-                <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: 'var(--cm-chart-2)' }} /><span className="text-xs" style={{ color: 'var(--cm-on-surface-variant)' }}>Engine Overhaul</span><span className="text-xs font-bold" style={{ color: 'var(--cm-on-surface)' }}>25%</span></div>
-                <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: 'var(--cm-chart-3)' }} /><span className="text-xs" style={{ color: 'var(--cm-on-surface-variant)' }}>Hazardous Systems</span><span className="text-xs font-bold" style={{ color: 'var(--cm-on-surface)' }}>15%</span></div>
+                <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: 'var(--cm-chart-2)' }} /><span className="text-xs" style={{ color: 'var(--cm-on-surface-variant)' }}>Corrective</span><span className="text-xs font-bold" style={{ color: 'var(--cm-on-surface)' }}>25%</span></div>
+                <div className="flex items-center gap-1.5"><div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: 'var(--cm-chart-3)' }} /><span className="text-xs" style={{ color: 'var(--cm-on-surface-variant)' }}>Inspection</span><span className="text-xs font-bold" style={{ color: 'var(--cm-on-surface)' }}>15%</span></div>
               </div>
             </div>
           )}
@@ -333,7 +333,7 @@ const Analytics: React.FC = () => {
         {/* Fleet Expansion Trend */}
         <div className="glass-card ghost-border rounded-2xl p-6">
           <h2 className="text-base font-semibold font-headline text-n-text mb-4">
-            Fleet Expansion Trend
+            Growth Trend
           </h2>
           <div className="space-y-4">
             <div className="flex items-end justify-between">
@@ -345,14 +345,14 @@ const Analytics: React.FC = () => {
               </div>
               <div className="text-right">
                 <div className="text-2xl font-bold text-secondary">1,204</div>
-                <p className="text-xs text-n-muted">Active Vessels</p>
+                <p className="text-xs text-n-muted">Active Facilities</p>
               </div>
             </div>
             {userGrowthData.length > 0 && (
               <GodLineChart
                 data={userGrowthData}
                 lines={[
-                  { dataKey: 'users', color: 'var(--n-primary)', name: 'Vessels' },
+                  { dataKey: 'users', color: 'var(--n-primary)', name: 'Users' },
                 ]}
                 xAxisKey="label"
                 height={180}
@@ -378,7 +378,7 @@ const Analytics: React.FC = () => {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-n-muted border-b border-n-text/5">
-                  <th className="py-4 px-6 font-semibold font-body text-xs uppercase tracking-wide">Vessel ID</th>
+                  <th className="py-4 px-6 font-semibold font-body text-xs uppercase tracking-wide">Company</th>
                   <th className="py-4 px-6 font-semibold font-body text-xs uppercase tracking-wide">Category</th>
                   <th className="py-4 px-6 font-semibold font-body text-xs uppercase tracking-wide">Assigned Company</th>
                   <th className="py-4 px-6 font-semibold font-body text-xs uppercase tracking-wide">Completion</th>

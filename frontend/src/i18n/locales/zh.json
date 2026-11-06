@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "开始对话吧！",
   "workOrders_comments_userTyping": "{{name}} 正在输入...",
   "workOrders_comments_peopleTyping": "{{count}} 人正在输入...",
+  "impersonation": {
+    "handoffStarting": "正在启动模拟会话…",
+    "handoffFailed": "此模拟链接无效、已使用或已过期。请从管理控制台重新开始模拟。"
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "为了您的安全，请重新登录以确认此操作。",
+      "mfaRateLimited": "验证尝试次数过多。请等待几分钟后重试。",
+      "loginRateLimited": "登录尝试次数过多。请等待几分钟后重试。",
+      "authUnavailable": "管理员登录暂时不可用。请稍后重试。",
+      "permissionDenied": "您的管理员角色不允许执行此操作。",
+      "lastActiveAdminRequired": "该租户必须保留至少一名活跃管理员。",
+      "ownershipChallengeFailed": "未找到所有权 TXT 记录。请检查 DNS 记录后重试。",
+      "ownershipChallengeExpired": "所有权验证已过期。请删除该域名后重新添加。"
+    },
     "userDetail": {
       "colWorkOrderTitle": "工单标题",
       "noWorksForSearch": "没有符合搜索条件的工单。",
@@ -3144,7 +3158,9 @@
         "verified": "已验证",
         "verify": "验证",
         "noDomains": "未配置自定义域名。",
-        "addDomain": "添加域名"
+        "addDomain": "添加域名",
+        "dnsInstructionsTitle": "发布这些 DNS 记录，然后选择“验证”。",
+        "dnsChallengeShownOnce": "TXT 值只显示一次。请立即复制。"
       },
       "activate": "启用",
       "suspend": "暂停",

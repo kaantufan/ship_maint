@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import { Prisma, SelfServiceEnrollmentStatus, SubscriptionStatus } from '@prisma/client';
@@ -27,6 +26,12 @@ import {
     normalizeOrganizationCode,
 } from '../utils/organizationCode';
 import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
+import {
+    IMPERSONATION_TOKEN_TTL,
+    ImpersonationHandoffUnavailableError,
+    impersonationHandoffUrl,
+    issueImpersonationHandoff,
+} from '../services/impersonationHandoffService';
 import {
     createOwnershipChallenge,
     CustomDomainError,
@@ -1042,7 +1047,7 @@ router.post('/tenants/:id/activate', requireAuditedAdminPermission('tenant.manag
 const impersonateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
-    message: { success: false, error: 'Too many impersonation attempts, slow down' },
+    message: { success: false, error: { code: 'IMPERSONATE_RATE_LIMITED', message: 'Too many impersonation attempts, slow down' } },
     standardHeaders: true,
     legacyHeaders: false,
     validate: false});
@@ -1051,31 +1056,20 @@ const impersonateLimiter = rateLimit({
 // Requires PLATFORM_ADMIN role and password re-verification
 router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.impersonate', 'IMPERSONATE'), requireAuditedAdminStepUp('IMPERSONATE'), impersonateLimiter, async (req: Request, res: Response) => {
     try {
-        // Only PLATFORM_ADMIN can impersonate
-        if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
-            if (req.adminUser && !await auditCoreAdminFailure(req, {
-                action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
-            }, 'IMPERSONATE_ROLE_REQUIRED')) {
-                respondAdminAuditUnavailable(res);
-                return;
-            }
-            res.status(403).json({ success: false, error: 'Impersonation requires PLATFORM_ADMIN role' });
-            return;
-        }
-
+        // Role authority is the tenant.impersonate permission enforced at the route.
         // Re-authentication: admin must provide their password to confirm identity
         const { confirmPassword } = req.body;
         if (!isBcryptCompatiblePassword(confirmPassword)) {
-            res.status(400).json({ success: false, error: 'Password confirmation required for impersonation' });
+            res.status(400).json({ success: false, error: { code: 'IMPERSONATE_PASSWORD_REQUIRED', message: 'Password confirmation required for impersonation' } });
             return;
         }
 
         const adminRecord = await prisma.adminUser.findUnique({
-            where: { id: req.adminUser.id },
-            select: { passwordHash: true }
+            where: { id: req.adminUser!.id },
+            select: { passwordHash: true, securityVersion: true }
         });
         if (!adminRecord) {
-            res.status(401).json({ success: false, error: 'Admin user not found' });
+            res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin user not found' } });
             return;
         }
 
@@ -1084,14 +1078,14 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
             // Log failed re-auth attempt
             await prisma.godAuditLog.create({
                 data: {
-                    adminUserId: req.adminUser.id,
+                    adminUserId: req.adminUser!.id,
                     action: 'IMPERSONATE_FAILED',
                     targetCompanyId: req.params.id,
                     description: `Failed impersonation re-authentication attempt`,
                     ipAddress: req.ip || 'unknown',
                     userAgent: req.headers['user-agent'] || undefined}
             });
-            res.status(403).json({ success: false, error: 'Password verification failed' });
+            res.status(403).json({ success: false, error: { code: 'IMPERSONATE_PASSWORD_INVALID', message: 'Password verification failed' } });
             return;
         }
 
@@ -1106,7 +1100,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                 respondAdminAuditUnavailable(res);
                 return;
             }
-            res.status(404).json({ success: false, error: 'Tenant not found' });
+            res.status(404).json({ success: false, error: { code: 'TENANT_NOT_FOUND', message: 'Tenant not found' } });
             return;
         }
 
@@ -1132,7 +1126,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                     respondAdminAuditUnavailable(res);
                     return;
                 }
-                res.status(404).json({ success: false, error: 'Target user not found or inactive' });
+                res.status(404).json({ success: false, error: { code: 'TARGET_USER_NOT_FOUND', message: 'Target user not found or inactive' } });
                 return;
             }
         } else {
@@ -1154,24 +1148,26 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                     respondAdminAuditUnavailable(res);
                     return;
                 }
-                res.status(404).json({ success: false, error: 'No active admin found for this tenant' });
+                res.status(404).json({ success: false, error: { code: 'TENANT_ADMIN_NOT_FOUND', message: 'No active admin found for this tenant' } });
                 return;
             }
         }
 
-        const token = jwt.sign(
-            {
-                userId: targetUser.id,
-                email: targetUser.email,
-                role: targetUser.role,
-                companyId: targetUser.companyId,
-                type: 'impersonation',
-                godAdminId: req.adminUser!.id,
-                isGodSession: true
-            },
-            config.jwtSecret,
-            { expiresIn: '15m' }
-        );
+        const impersonatedUser = {
+            id: targetUser.id,
+            email: targetUser.email,
+            name: targetUser.name,
+            role: targetUser.role,
+            companyId: targetUser.companyId,
+        };
+        // The admin host only ever sees a one-time code; the tenant app exchanges it for the token.
+        const handoff = await issueImpersonationHandoff({
+            godAdminId: req.adminUser!.id,
+            godSecurityVersion: adminRecord.securityVersion,
+            companyId: company.id,
+            companyName: company.name,
+            user: impersonatedUser,
+        });
 
         // Log to GodAuditLog (NOT AdminAuditLog — invisible to tenants)
         await prisma.godAuditLog.create({
@@ -1194,20 +1190,18 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
         res.json({
             success: true,
             data: {
-                token,
-                user: {
-                    id: targetUser.id,
-                    email: targetUser.email,
-                    name: targetUser.name,
-                    role: targetUser.role,
-                    companyId: targetUser.companyId,
-                    companyName: company.name
-                },
+                url: impersonationHandoffUrl(handoff.code),
+                handoffExpiresAt: handoff.expiresAt.toISOString(),
+                user: { ...impersonatedUser, companyName: company.name },
                 subdomain: company.subdomain,
-                expiresIn: '15m'
+                expiresIn: IMPERSONATION_TOKEN_TTL
             }
         });
     } catch (error) {
+        if (error instanceof ImpersonationHandoffUnavailableError) {
+            res.status(503).json({ success: false, error: { code: 'IMPERSONATE_HANDOFF_UNAVAILABLE', message: 'Impersonation is temporarily unavailable.' } });
+            return;
+        }
         logger.error('Impersonate error', { error });
         if (!await auditCoreAdminFailure(req, {
             action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
@@ -1215,7 +1209,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
             respondAdminAuditUnavailable(res);
             return;
         }
-        res.status(500).json({ success: false, error: 'Impersonation failed' });
+        res.status(500).json({ success: false, error: { code: 'IMPERSONATE_FAILED', message: 'Impersonation failed' } });
     }
 });
 

@@ -330,9 +330,8 @@ describe('authenticate middleware', () => {
         expect(res.body.error.code).toBe('INVALID_TOKEN_TYPE');
     });
 
-    it('fails closed when impersonation authority changes later in the JWT issue second', async () => {
-        const issuedAt = 1_752_448_000;
-        const token = jwt.sign({
+    function signImpersonation(claims: Record<string, unknown> = {}) {
+        return jwt.sign({
             userId: 'u1',
             email: 'test@test.com',
             role: 'ADMIN',
@@ -340,26 +339,49 @@ describe('authenticate middleware', () => {
             type: 'impersonation',
             isGodSession: true,
             godAdminId: 'god-1',
-            iat: issuedAt,
+            godSecurityVersion: 3,
+            ...claims,
         }, 'test-secret-key-at-least-16-chars');
-        mockPrisma.adminUser.findUnique.mockResolvedValue({
-            isActive: true,
-            role: 'PLATFORM_ADMIN',
-            updatedAt: new Date(issuedAt * 1_000 + 500),
-        });
-        const req = createMockReq({
-            headers: { authorization: `Bearer ${token}` },
-            cookies: {},
-        });
+    }
+
+    async function authenticateImpersonation(token: string) {
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
         const res = createMockRes();
         const { next } = createMockNext();
-
         await authenticate(req, res as any, next);
+        return { res, next };
+    }
+
+    it.each([
+        ['the admin security version moved', { isActive: true, role: 'PLATFORM_ADMIN', securityVersion: 4 }],
+        ['the admin was deactivated', { isActive: false, role: 'PLATFORM_ADMIN', securityVersion: 3 }],
+        ['the admin role lost tenant.impersonate', { isActive: true, role: 'PLATFORM_SUPPORT', securityVersion: 3 }],
+    ])('fails closed when %s', async (_label, godAdmin) => {
+        mockPrisma.adminUser.findUnique.mockResolvedValue(godAdmin);
+
+        const { res, next } = await authenticateImpersonation(signImpersonation());
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error.code).toBe('IMPERSONATION_REVOKED');
         expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(next).not.toHaveBeenCalled();
+    });
+
+    it('rejects impersonation tokens without the admin security version claim', async () => {
+        const { res } = await authenticateImpersonation(signImpersonation({ godSecurityVersion: undefined }));
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('INVALID_TOKEN');
+        expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('keeps an impersonation session when routine admin writes (e.g. a new login) touch the admin row', async () => {
+        mockPrisma.adminUser.findUnique.mockResolvedValue({ isActive: true, role: 'SUPER_ADMIN', securityVersion: 3 });
+
+        await authenticateImpersonation(signImpersonation());
+
+        // Passed the god-authority gate and moved on to loading the impersonated user.
+        expect(mockPrisma.user.findFirst).toHaveBeenCalled();
     });
 
     it('returns 401 for inactive user', async () => {

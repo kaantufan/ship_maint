@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "Lancez la conversation !",
   "workOrders_comments_userTyping": "{{name}} est en train d'écrire...",
   "workOrders_comments_peopleTyping": "{{count}} personnes sont en train d'écrire...",
+  "impersonation": {
+    "handoffStarting": "Démarrage de la session d’usurpation…",
+    "handoffFailed": "Ce lien d’usurpation est invalide, déjà utilisé ou expiré. Relancez l’usurpation depuis la console d’administration."
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "Pour votre sécurité, reconnectez-vous pour confirmer cette action.",
+      "mfaRateLimited": "Trop de tentatives de vérification. Patientez quelques minutes puis réessayez.",
+      "loginRateLimited": "Trop de tentatives de connexion. Patientez quelques minutes puis réessayez.",
+      "authUnavailable": "La connexion administrateur est temporairement indisponible. Réessayez sous peu.",
+      "permissionDenied": "Votre rôle d’administrateur ne permet pas cette action.",
+      "lastActiveAdminRequired": "Ce locataire doit conserver au moins un administrateur actif.",
+      "ownershipChallengeFailed": "L’enregistrement TXT de propriété est introuvable. Vérifiez l’enregistrement DNS et réessayez.",
+      "ownershipChallengeExpired": "Le défi de propriété a expiré. Supprimez le domaine puis ajoutez-le à nouveau."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Titre de l'ordre de travail",
       "noWorksForSearch": "Aucun ordre de travail ne correspond à votre recherche.",
@@ -3148,7 +3162,9 @@
         "verified": "Vérifié",
         "verify": "Vérifier",
         "noDomains": "Aucun domaine personnalisé configuré.",
-        "addDomain": "Ajouter un domaine"
+        "addDomain": "Ajouter un domaine",
+        "dnsInstructionsTitle": "Publiez ces enregistrements DNS, puis sélectionnez Vérifier.",
+        "dnsChallengeShownOnce": "La valeur TXT n’est affichée qu’une seule fois. Copiez-la maintenant."
       },
       "activate": "Activer",
       "suspend": "Suspendre",

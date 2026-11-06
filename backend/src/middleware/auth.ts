@@ -22,6 +22,7 @@ import {
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import { buildErrorResponse } from '../utils/errors';
+import { hasAdminPermission } from '../config/adminPermissions';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
 // Short-lived user cache to avoid hitting DB on every single API call
@@ -145,6 +146,7 @@ interface JwtPayload {
     type?: 'user' | 'admin' | 'impersonation';
     godAdminId?: string;
     isGodSession?: boolean;
+    godSecurityVersion?: number;
     authzVersion?: string;
     securityVersion?: number;
     iat?: number;
@@ -221,23 +223,21 @@ export const authenticate = async (
         // does not yet mint authzVersion, so this narrowly scoped token type
         // is exempt from the regular-user fingerprint comparison below.
         if (isGodImpersonation) {
-            if (typeof decoded.iat !== 'number') {
-                res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation issue time'));
+            if (typeof decoded.godSecurityVersion !== 'number') {
+                res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation claims'));
                 return;
             }
             const godAdmin = await prisma.adminUser.findUnique({
                 where: { id: decoded.godAdminId },
-                select: { isActive: true, role: true, updatedAt: true },
+                select: { isActive: true, role: true, securityVersion: true },
             });
-            // JWT iat has only second precision. Treat every authorization
-            // mutation timestamp inside the issue second as newer; allowing a
-            // same-second update creates a deterministic revocation bypass.
-            const tokenIssueSecond = decoded.iat * 1_000;
+            // securityVersion moves only on credential/MFA changes, so routine
+            // admin row writes (e.g. lastLoginAt on every login) keep live sessions.
             if (
                 !godAdmin
                 || !godAdmin.isActive
-                || godAdmin.role !== 'PLATFORM_ADMIN'
-                || godAdmin.updatedAt.getTime() >= tokenIssueSecond
+                || !hasAdminPermission(godAdmin.role, 'tenant.impersonate')
+                || godAdmin.securityVersion !== decoded.godSecurityVersion
             ) {
                 res.status(401).json(buildErrorResponse(
                     'IMPERSONATION_REVOKED',

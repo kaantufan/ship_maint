@@ -100,4 +100,21 @@ describe('adminAuth access tokens', () => {
         expect(res.statusCode).toBe(400);
         expect(res.body.error.code).toBe('INVALID_INPUT');
     });
+
+    it('lists the role permissions on /admin/me so the SPA can hide refused controls', async () => {
+        type GetLayer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> }> } };
+        const layer = (adminAuthRouter as unknown as { stack: GetLayer[] }).stack.find(
+            (candidate) => candidate.route?.path === '/admin/me' && candidate.route.methods.get,
+        );
+        const handler = layer!.route!.stack.at(-1)!.handle;
+        const res = createMockRes();
+        await handler(createMockReq({
+            adminUser: { id: 'admin-1', email: 'support@neryth.test', name: 'Support', role: 'PLATFORM_SUPPORT' },
+        }), res);
+
+        const { permissions } = (res.body as { data: { user: { permissions: string[] } } }).data.user;
+        expect(permissions).toContain('tenant.read');
+        expect(permissions).not.toContain('tenant.manage');
+        expect(permissions).not.toContain('tenant.impersonate');
+    });
 });

@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "Start the conversation!",
   "workOrders_comments_userTyping": "{{name}} is typing...",
   "workOrders_comments_peopleTyping": "{{count}} people are typing...",
+  "impersonation": {
+    "handoffStarting": "Starting the impersonation session…",
+    "handoffFailed": "This impersonation link is invalid, already used or expired. Start impersonation again from the admin console."
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "For your security, sign in again to confirm this action.",
+      "mfaRateLimited": "Too many verification attempts. Wait a few minutes and try again.",
+      "loginRateLimited": "Too many sign-in attempts. Wait a few minutes and try again.",
+      "authUnavailable": "Administrator sign-in is temporarily unavailable. Try again shortly.",
+      "permissionDenied": "Your admin role does not allow this action.",
+      "lastActiveAdminRequired": "This tenant must keep at least one active administrator.",
+      "ownershipChallengeFailed": "The ownership TXT record was not found. Check the DNS record and try again.",
+      "ownershipChallengeExpired": "The ownership challenge has expired. Remove the domain and add it again."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Work Order Title",
       "noWorksForSearch": "No work orders match your search.",
@@ -3148,7 +3162,9 @@
         "verified": "Verified",
         "verify": "Verify",
         "noDomains": "No custom domains configured.",
-        "addDomain": "Add Domain"
+        "addDomain": "Add Domain",
+        "dnsInstructionsTitle": "Publish these DNS records, then select Verify.",
+        "dnsChallengeShownOnce": "The TXT value is shown only once. Copy it now."
       },
       "activate": "Activate",
       "suspend": "Suspend",

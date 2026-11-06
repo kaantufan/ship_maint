@@ -2716,7 +2716,21 @@
   "workOrders_comments_emptyHint": "Starten Sie die Unterhaltung!",
   "workOrders_comments_userTyping": "{{name}} schreibt gerade...",
   "workOrders_comments_peopleTyping": "{{count}} Personen schreiben gerade...",
+  "impersonation": {
+    "handoffStarting": "Imitationssitzung wird gestartet…",
+    "handoffFailed": "Dieser Imitationslink ist ungültig, bereits verwendet oder abgelaufen. Starten Sie die Imitation erneut in der Admin-Konsole."
+  },
   "admin": {
+    "errors": {
+      "stepUpRequired": "Melden Sie sich zu Ihrer Sicherheit erneut an, um diese Aktion zu bestätigen.",
+      "mfaRateLimited": "Zu viele Verifizierungsversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+      "loginRateLimited": "Zu viele Anmeldeversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+      "authUnavailable": "Die Administratoranmeldung ist vorübergehend nicht verfügbar. Versuchen Sie es in Kürze erneut.",
+      "permissionDenied": "Ihre Administratorrolle erlaubt diese Aktion nicht.",
+      "lastActiveAdminRequired": "Dieser Mandant muss mindestens einen aktiven Administrator behalten.",
+      "ownershipChallengeFailed": "Der TXT-Eintrag zum Eigentumsnachweis wurde nicht gefunden. Prüfen Sie den DNS-Eintrag und versuchen Sie es erneut.",
+      "ownershipChallengeExpired": "Der Eigentumsnachweis ist abgelaufen. Entfernen Sie die Domain und fügen Sie sie erneut hinzu."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Arbeitsauftragstitel",
       "noWorksForSearch": "Keine Arbeitsaufträge entsprechen Ihrer Suche.",
@@ -3148,7 +3162,9 @@
         "verified": "Verifiziert",
         "verify": "Verifizieren",
         "noDomains": "Keine benutzerdefinierten Domains konfiguriert.",
-        "addDomain": "Domain hinzufügen"
+        "addDomain": "Domain hinzufügen",
+        "dnsInstructionsTitle": "Veröffentlichen Sie diese DNS-Einträge und wählen Sie dann Verifizieren.",
+        "dnsChallengeShownOnce": "Der TXT-Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt."
       },
       "activate": "Aktivieren",
       "suspend": "Sperren",

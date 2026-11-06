@@ -107,6 +107,20 @@ vi.mock('bcryptjs', () => ({
 vi.mock('jsonwebtoken', () => ({
     default: mockJwt}));
 
+const handoffMocks = vi.hoisted(() => {
+    class ImpersonationHandoffUnavailableError extends Error {}
+    return {
+        ImpersonationHandoffUnavailableError,
+        issueImpersonationHandoff: vi.fn(),
+    };
+});
+vi.mock('../services/impersonationHandoffService', () => ({
+    IMPERSONATION_TOKEN_TTL: '15m',
+    ImpersonationHandoffUnavailableError: handoffMocks.ImpersonationHandoffUnavailableError,
+    issueImpersonationHandoff: handoffMocks.issueImpersonationHandoff,
+    impersonationHandoffUrl: (code: string) => `https://app.test-platform.com/impersonate#code=${code}`,
+}));
+
 vi.mock('dns', () => ({
     default: { resolveCname: mockResolveCname, resolveTxt: mockResolveTxt },
     resolveCname: mockResolveCname,
@@ -1232,19 +1246,23 @@ describe('Admin Routes', () => {
                 ...overrides});
         }
 
-        it('should generate an impersonation token for the tenant admin', async () => {
-            const company = { id: 't-1', name: 'Acme Corp', subdomain: 'acme' };
-            const targetUser = {
-                id: 'tenant-admin-1',
-                email: 'admin@acme.com',
-                name: 'Acme Admin',
-                role: 'ADMIN',
-                companyId: 't-1',
-                isActive: true,
-                rank: null};
+        beforeEach(() => {
+            handoffMocks.issueImpersonationHandoff.mockReset();
+            handoffMocks.issueImpersonationHandoff.mockResolvedValue({ code: 'one-time-code', expiresAt: new Date('2026-11-06T12:01:00.000Z') });
+        });
 
-            // Mock password re-verification
-            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+        const company = { id: 't-1', name: 'Acme Corp', subdomain: 'acme' };
+        const targetUser = {
+            id: 'tenant-admin-1',
+            email: 'admin@acme.com',
+            name: 'Acme Admin',
+            role: 'ADMIN',
+            companyId: 't-1',
+            isActive: true,
+            rank: null};
+
+        it('returns a one-time tenant-app handoff instead of a token', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw', securityVersion: 4 });
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.company.findUnique.mockResolvedValue(company);
             mockPrisma.user.findFirst.mockResolvedValue(targetUser);
@@ -1256,19 +1274,17 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(res.body.data.token).toBe('mock-impersonation-token');
-            expect(res.body.data.user.id).toBe('tenant-admin-1');
-            expect(res.body.data.user.email).toBe('admin@acme.com');
-            expect(res.body.data.user.companyName).toBe('Acme Corp');
+            expect(res.body.data.token).toBeUndefined();
+            expect(res.body.data.url).toBe('https://app.test-platform.com/impersonate#code=one-time-code');
+            expect(res.body.data.user).toMatchObject({ id: 'tenant-admin-1', email: 'admin@acme.com', companyName: 'Acme Corp' });
             expect(res.body.data.subdomain).toBe('acme');
             expect(res.body.data.expiresIn).toBe('15m');
-            expect(mockJwt.sign).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    userId: 'tenant-admin-1',
-                    type: 'impersonation'}),
-                'test-secret-key-at-least-16-chars',
-                { expiresIn: '15m' }
-            );
+            expect(handoffMocks.issueImpersonationHandoff).toHaveBeenCalledWith(expect.objectContaining({
+                godSecurityVersion: 4,
+                companyId: 't-1',
+                user: expect.objectContaining({ id: 'tenant-admin-1', role: 'ADMIN' }),
+            }));
+            expect(mockJwt.sign).not.toHaveBeenCalled();
             expect(mockPrisma.godAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -1277,19 +1293,36 @@ describe('Admin Routes', () => {
             );
         });
 
-        it('should return 403 when not PLATFORM_ADMIN', async () => {
-            const req = buildAdminReq({
-                method: 'POST',
-                params: { id: 't-1' },
-                body: { confirmPassword: 'pw' },
-                // Default MOCK_ADMIN_USER has role SUPER_ADMIN, not PLATFORM_ADMIN
-            });
+        it('lets any role holding tenant.impersonate (SUPER_ADMIN) impersonate', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw', securityVersion: 1 });
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockPrisma.company.findUnique.mockResolvedValue(company);
+            mockPrisma.user.findFirst.mockResolvedValue(targetUser);
+
+            // Default MOCK_ADMIN_USER is SUPER_ADMIN; the route gate is the permission matrix.
+            const req = buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: { confirmPassword: 'pw' } });
             const res = createMockRes();
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Impersonation requires PLATFORM_ADMIN role');
+            expect(res.statusCode).toBe(200);
+            expect(res.body.data.url).toContain('#code=');
+        });
+
+        it('returns 503 when the handoff store is unavailable', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw', securityVersion: 1 });
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockPrisma.company.findUnique.mockResolvedValue(company);
+            mockPrisma.user.findFirst.mockResolvedValue(targetUser);
+            handoffMocks.issueImpersonationHandoff.mockRejectedValueOnce(new handoffMocks.ImpersonationHandoffUnavailableError());
+
+            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body.error.code).toBe('IMPERSONATE_HANDOFF_UNAVAILABLE');
         });
 
         it('should return 400 when confirmPassword missing', async () => {
@@ -1303,7 +1336,7 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Password confirmation required for impersonation');
+            expect(res.body.error.code).toBe('IMPERSONATE_PASSWORD_REQUIRED');
         });
 
         it('should return 403 when password verification fails', async () => {
@@ -1316,7 +1349,7 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Password verification failed');
+            expect(res.body.error.code).toBe('IMPERSONATE_PASSWORD_INVALID');
             // Should log failed re-auth attempt
             expect(mockPrisma.godAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -1336,7 +1369,7 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Tenant not found');
+            expect(res.body.error.code).toBe('TENANT_NOT_FOUND');
         });
 
         it('should return 404 when no active admin found for tenant', async () => {
@@ -1351,7 +1384,7 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('No active admin found for this tenant');
+            expect(res.body.error.code).toBe('TENANT_ADMIN_NOT_FOUND');
         });
 
         it('should return 500 on internal error', async () => {
@@ -1365,7 +1398,7 @@ describe('Admin Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Impersonation failed');
+            expect(res.body.error.code).toBe('IMPERSONATE_FAILED');
         });
     });
 
