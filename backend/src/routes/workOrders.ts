@@ -48,14 +48,31 @@ const requesterRestrictedFields = [
     'totalCost',
 ] as const;
 
+// Who did the work is personnel data; REQUESTER sees only that it was done.
+const requesterRestrictedPersonFields = ['completedBy', 'completedById', 'completedByNameSnapshot', 'performedBy', 'performedById', 'performedByNameSnapshot'] as const;
+
+function withoutPersonFields(row: unknown): unknown {
+    if (!row || typeof row !== 'object') return row;
+    const safeRow = { ...(row as Record<string, unknown>) };
+    for (const field of requesterRestrictedPersonFields) {
+        delete safeRow[field];
+    }
+    return safeRow;
+}
+
 function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder: T, role: UserRole): T {
     if (role !== UserRole.REQUESTER) return workOrder;
 
-    const safeWorkOrder = { ...workOrder };
+    const safeWorkOrder = withoutPersonFields(workOrder) as Record<string, unknown>;
     for (const field of requesterRestrictedFields) {
         delete safeWorkOrder[field];
     }
-    return safeWorkOrder;
+    for (const nested of ['checklist', 'stockMovements'] as const) {
+        if (Array.isArray(safeWorkOrder[nested])) {
+            safeWorkOrder[nested] = (safeWorkOrder[nested] as unknown[]).map(withoutPersonFields);
+        }
+    }
+    return safeWorkOrder as T;
 }
 
 // ─── Error helper ──────────────────────────────────────────────────────

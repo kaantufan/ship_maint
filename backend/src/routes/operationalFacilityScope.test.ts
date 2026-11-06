@@ -500,6 +500,28 @@ describe('operational facility scope', () => {
             .toBeUndefined();
     });
 
+    it('hides performer names from REQUESTER dashboard activity feeds', async () => {
+        const requester = { ...manager, id: 'requester-activity-1', role: UserRole.REQUESTER };
+        const record = {
+            id: 'record-1', workDescription: 'Changed filter', createdAt: new Date(), status: 'APPROVED',
+            performedBy: { name: 'Ada Tech' }, performedByNameSnapshot: 'Ada Tech',
+            part: { name: 'Pump', system: { facility: { name: 'Dock' } } },
+        };
+        db.maintenanceRecord.findMany.mockResolvedValueOnce([record]).mockResolvedValueOnce([record]);
+        db.workOrder.findMany.mockResolvedValueOnce([
+            { id: 'wo-1', title: 'Fix pump', type: 'CORRECTIVE', status: 'OPEN', createdAt: new Date(), facility: { name: 'Dock' }, createdBy: { name: 'Ada Tech' } },
+        ]);
+
+        const activityRes = makeResponse();
+        await getRouteHandler(dashboardRouter, 'get', '/activity')({ user: requester, query: {} } as any, activityRes);
+        const actionsRes = makeResponse();
+        await getRouteHandler(dashboardRouter, 'get', '/recent-actions')({ user: requester, query: {} } as any, actionsRes);
+
+        expect(activityRes.body.data[0].description).toBe('Pump maintenance');
+        expect(actionsRes.body.data.map((action: any) => action.performedBy)).toEqual([null, null]);
+        expect(JSON.stringify([activityRes.body, actionsRes.body])).not.toContain('Ada Tech');
+    });
+
     it('does not request assignment projections for REQUESTER component detail', async () => {
         db.part.findFirst.mockResolvedValueOnce({ id: 'part-1', system: { facilityId: 'facility-1' } });
 

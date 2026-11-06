@@ -27,4 +27,15 @@ describe('LastActions', () => {
         expect(screen.getByText('workOrders.planned')).toBeInTheDocument();
         expect(screen.queryAllByText('PLANNED')).toHaveLength(1);
     });
+
+    it('omits the performer when the API hides it (REQUESTER)', () => {
+        const { container } = render(
+            <MemoryRouter>
+                <LastActions actions={[{ ...base, performedBy: null, id: 'w1', type: 'workOrder', title: 'Fix pump', subtitle: 'PLANNED' }]} />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('Fix pump')).toBeInTheDocument();
+        expect(container.textContent).not.toMatch(/Ayse|null/);
+    });
 });
