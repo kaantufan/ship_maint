@@ -22,6 +22,7 @@ import {
 } from '@/i18n/fieldLabels';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from '@/runtime/fieldOperations';
+import { useDeliveryStore } from '@/store/deliveryStore';
 import { useUIStore } from '@/store/uiStore';
 import * as developmentE2e from '@/e2e/developmentE2e';
 
@@ -537,6 +538,20 @@ test('sign-out rejection records a fixed event and preserves the existing action
   expect(view.getByTestId('more-action-error')).not.toHaveTextContent('private runtime detail');
   diagnostic.mockRestore();
   enabled.mockRestore();
+  view.unmount();
+});
+
+test('delivery card reserves its needs-action row so a status flap never reflows the controls below it', () => {
+  const view = renderWithQuery(<MorePanel />);
+  const card = within(view.getByTestId('delivery-settings'));
+  // Healthy: the row is laid out but hidden from the accessibility tree.
+  expect(card.queryByText('Needs action')).toBeNull();
+  expect(card.getAllByText('Needs action', { includeHiddenElements: true })).toHaveLength(1);
+  act(() => { useDeliveryStore.getState().setRealtime('connecting', 'MOBILE_REALTIME_DISCONNECTED'); });
+  // Failing: the real label takes the reserved slot instead of adding a second row.
+  expect(card.getAllByText('Needs action', { includeHiddenElements: true })).toHaveLength(1);
+  expect(card.getByText('Needs action')).toBeOnTheScreen();
+  act(() => { useDeliveryStore.getState().reset(); });
   view.unmount();
 });
 
