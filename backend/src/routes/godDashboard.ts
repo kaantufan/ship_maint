@@ -37,8 +37,9 @@ router.use(requirePlatformAdmin);
 
 // Same invariant as adminTenantUserService: a tenant keeps one active approved ADMIN.
 // shortcut: counted outside a row lock, so two concurrent demotions can race; move to adminTenantUserService if god edits grow.
-async function wouldRemoveLastActiveAdmin(user: { companyId: string; role: string; isActive: boolean }, change: { role?: string; isActive?: boolean }): Promise<boolean> {
-    if (user.role !== 'ADMIN' || !user.isActive) return false;
+async function wouldRemoveLastActiveAdmin(user: { companyId: string; role: string; status: string; isActive: boolean }, change: { role?: string; isActive?: boolean }): Promise<boolean> {
+    // Only an approved active ADMIN is part of the counted set.
+    if (user.role !== 'ADMIN' || user.status !== 'APPROVED' || !user.isActive) return false;
     if (change.isActive !== false && (change.role === undefined || change.role === 'ADMIN')) return false;
     const activeAdmins = await prisma.user.count({
         where: { companyId: user.companyId, role: 'ADMIN', status: 'APPROVED', isActive: true, deletedAt: null },
@@ -804,7 +805,7 @@ router.put('/users/:id',
 
             const user = await prisma.user.findUnique({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, role: true, isActive: true, companyId: true }
+                select: { id: true, name: true, email: true, role: true, status: true, isActive: true, companyId: true }
             });
 
             if (!user) {
@@ -885,7 +886,7 @@ router.put('/users/:id/deactivate',
 
             const user = await prisma.user.findUnique({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, role: true, isActive: true, companyId: true }
+                select: { id: true, name: true, email: true, role: true, status: true, isActive: true, companyId: true }
             });
 
             if (!user) {

@@ -161,7 +161,7 @@ describe('god dashboard audit trail', () => {
     });
 
     it('refuses to deactivate or demote the last active tenant administrator', async () => {
-        mocks.db.user.findUnique.mockResolvedValue({ id: USER_ID, name: 'Ada', email: 'ada@example.com', role: 'ADMIN', isActive: true, companyId: 'c-1' });
+        mocks.db.user.findUnique.mockResolvedValue({ id: USER_ID, name: 'Ada', email: 'ada@example.com', role: 'ADMIN', status: 'APPROVED', isActive: true, companyId: 'c-1' });
         mocks.db.user.count.mockResolvedValue(1);
         const base = await start();
         const deactivate = await fetch(`${base}/users/${USER_ID}/deactivate`, { method: 'PUT' });
@@ -171,5 +171,18 @@ describe('god dashboard audit trail', () => {
         });
         expect(demote.status).toBe(409);
         expect(mocks.db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('does not count a pending ADMIN as the last active administrator', async () => {
+        mocks.db.user.findUnique.mockResolvedValue({ id: USER_ID, name: 'Ada', email: 'ada@example.com', role: 'ADMIN', status: 'PENDING', isActive: true, companyId: 'c-1' });
+        mocks.db.user.count.mockResolvedValue(1);
+        mocks.db.user.update.mockReturnValue('user-update-op');
+        mocks.db.refreshToken.updateMany.mockReturnValue('revoke-op');
+        mocks.db.godAuditLog.create.mockReturnValue('audit-op');
+        mocks.db.$transaction.mockResolvedValue([{ id: USER_ID, name: 'Ada', email: 'ada@example.com', isActive: false, companyId: 'c-1' }, { count: 0 }, { id: 'audit-4' }]);
+        const base = await start();
+        const res = await fetch(`${base}/users/${USER_ID}/deactivate`, { method: 'PUT' });
+        expect(res.status).toBe(200);
+        expect(mocks.db.user.count).not.toHaveBeenCalled();
     });
 });
