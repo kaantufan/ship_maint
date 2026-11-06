@@ -2621,6 +2621,7 @@
     "DRAFT": "Entwurf",
     "OPEN": "Offen",
     "IN_PROGRESS": "In Arbeit",
+    "ON_HOLD": "Angehalten",
     "COMPLETED": "Abgeschlossen",
     "CANCELLED": "Storniert",
     "CRITICAL": "Kritisch",

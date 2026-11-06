@@ -2621,6 +2621,7 @@
     "DRAFT": "Borrador",
     "OPEN": "Abierto",
     "IN_PROGRESS": "En curso",
+    "ON_HOLD": "En espera",
     "COMPLETED": "Completado",
     "CANCELLED": "Cancelado",
     "CRITICAL": "Crítico",

@@ -2621,6 +2621,7 @@
     "DRAFT": "草稿",
     "OPEN": "开放",
     "IN_PROGRESS": "进行中",
+    "ON_HOLD": "已暂停",
     "COMPLETED": "已完成",
     "CANCELLED": "已取消",
     "CRITICAL": "紧急",

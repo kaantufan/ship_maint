@@ -47,6 +47,7 @@ const STATUS_MAP: Record<string, BadgeSpec> = {
     DRAFT:       { label: 'Draft',       icon: FileText, tone: 'muted' },
     OPEN:        { label: 'Open',        icon: Circle,   tone: 'accent' },
     IN_PROGRESS: { label: 'In Progress', icon: Loader2,  tone: 'accent' },
+    ON_HOLD:     { label: 'On Hold',     icon: PauseCircle, tone: 'warn' },
     COMPLETED:   { label: 'Completed',   icon: CheckCheck, tone: 'ok' },
     CANCELLED:   { label: 'Cancelled',   icon: Ban,      tone: 'muted' },
 

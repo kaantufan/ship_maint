@@ -2621,6 +2621,7 @@
     "DRAFT": "Taslak",
     "OPEN": "Açık",
     "IN_PROGRESS": "Devam Ediyor",
+    "ON_HOLD": "Askıda",
     "COMPLETED": "Tamamlandı",
     "CANCELLED": "İptal",
     "CRITICAL": "Kritik",
