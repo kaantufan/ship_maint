@@ -1,6 +1,7 @@
 import puppeteer from 'puppeteer-core';
 import chromium from '@sparticuz/chromium';
 import logger from '../../config/logger';
+import { HttpError } from '../../utils/errors';
 
 export interface PDFOptions {
   companyName?: string;
@@ -8,6 +9,41 @@ export interface PDFOptions {
   headerText?: string;
   format?: 'A4' | 'Letter';
   footerText?: string;
+}
+
+// Every call launches a full Chromium (hundreds of MiB). The report/PO routes call
+// this inside the shared API process, so cap live browsers and the wait queue
+// instead of letting one tenant's parallel exports exhaust memory for everyone.
+// shortcut: process-local and not tenant-fair; add a per-tenant share if PDF
+// exports become a contended feature.
+const MAX_CONCURRENT_BROWSERS = Math.max(1, Number.parseInt(process.env.PDF_MAX_CONCURRENT_BROWSERS || '', 10) || 2);
+const MAX_QUEUED_PDFS = 8;
+let runningBrowsers = 0;
+const pdfWaiters: Array<() => void> = [];
+
+export class PdfCapacityError extends HttpError {
+  constructor() {
+    super(503, 'PDF_CAPACITY_EXCEEDED', 'PDF generation capacity is temporarily unavailable. Please retry shortly.');
+    this.name = 'PdfCapacityError';
+  }
+}
+
+async function acquirePdfSlot(): Promise<() => void> {
+  if (runningBrowsers >= MAX_CONCURRENT_BROWSERS) {
+    if (pdfWaiters.length >= MAX_QUEUED_PDFS) throw new PdfCapacityError();
+    // The releasing call hands its slot straight to the next waiter.
+    await new Promise<void>((resolve) => pdfWaiters.push(resolve));
+  } else {
+    runningBrowsers += 1;
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = pdfWaiters.shift();
+    if (next) next();
+    else runningBrowsers -= 1;
+  };
 }
 
 /**
@@ -25,6 +61,7 @@ export async function generatePDF(htmlContent: string, options: PDFOptions = {})
 
   const pageFormat = format === 'Letter' ? 'Letter' : 'A4';
 
+  const releaseSlot = await acquirePdfSlot();
   let browser;
   try {
     // Detect system chromium (Alpine: /usr/bin/chromium-browser).
@@ -86,8 +123,12 @@ export async function generatePDF(htmlContent: string, options: PDFOptions = {})
     logger.error('Failed to generate PDF', { error, companyName });
     throw new Error(`PDF generation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   } finally {
-    if (browser) {
-      await browser.close();
+    try {
+      if (browser) {
+        await browser.close();
+      }
+    } finally {
+      releaseSlot();
     }
   }
 }
