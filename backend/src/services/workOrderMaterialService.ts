@@ -646,9 +646,17 @@ function serializeMaterialLine(line: any) {
     };
 }
 
-function serializeStockMovement(movement: any) {
+type DecimalInput = Parameters<typeof decimalToString>[0];
+type StockMovementRow = Record<string, unknown> & { quantity: DecimalInput; previousStock: DecimalInput; newStock: DecimalInput };
+
+function serializeStockMovement(movement: StockMovementRow, role: UserRole) {
+    // Who performed the work is personnel data REQUESTER must not see (same rule as work-order detail).
+    const visible = { ...movement };
+    if (role === UserRole.REQUESTER) {
+        for (const field of ['performedBy', 'performedById', 'performedByNameSnapshot']) delete visible[field];
+    }
     return {
-        ...movement,
+        ...visible,
         quantity: decimalToString(movement.quantity),
         previousStock: decimalToString(movement.previousStock),
         newStock: decimalToString(movement.newStock),
@@ -686,7 +694,7 @@ export async function getWorkOrderMaterials(
     return {
         workOrder: { id: workOrder.id, title: workOrder.title, status: workOrder.status, facilityId: workOrder.facilityId },
         lines: lines.map(serializeMaterialLine),
-        movements: movements.map(serializeStockMovement),
+        movements: movements.map((movement) => serializeStockMovement(movement, actor.role)),
         bomApplied: Boolean(bomCommand),
         bomAppliedAt: bomCommand?.completedAt?.toISOString() ?? null,
     };

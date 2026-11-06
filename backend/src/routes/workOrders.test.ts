@@ -815,6 +815,57 @@ describe('PUT /:id - update work order', () => {
         expect(res.body.data).toEqual(updated);
     });
 
+    it('rejects an assignee change from a rank with only WORK_ORDER_CREATE', async () => {
+        const personnel = createMockPersonnel({
+            rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] },
+        });
+        const req = createMockReq({
+            user: personnel,
+            params: { id: 'wo-1' },
+            body: { assignedToId: personnel.id, version: 0 }});
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(updateWorkOrder).not.toHaveBeenCalled();
+    });
+
+    it('rejects an explicit unassign from a rank with only WORK_ORDER_CREATE', async () => {
+        const personnel = createMockPersonnel({
+            rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] },
+        });
+        const req = createMockReq({
+            user: personnel,
+            params: { id: 'wo-1' },
+            body: { assignedToId: null, version: 0 }});
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(updateWorkOrder).not.toHaveBeenCalled();
+    });
+
+    it('allows a create-only rank to edit other fields and a MANAGE rank to reassign', async () => {
+        vi.mocked(updateWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'wo-1' }) as never);
+        const createOnly = createMockPersonnel({
+            rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] },
+        });
+        const manager = createMockPersonnel({
+            rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_MANAGE'] },
+        });
+
+        const editRes = createMockRes();
+        await handler(createMockReq({ user: createOnly, params: { id: 'wo-1' }, body: { title: 'x', version: 0 } }), editRes);
+        const assignRes = createMockRes();
+        await handler(createMockReq({ user: manager, params: { id: 'wo-1' }, body: { assignedToId: 'tech-9', version: 0 } }), assignRes);
+
+        expect(editRes.statusCode).toBe(200);
+        expect(assignRes.statusCode).toBe(200);
+        expect(updateWorkOrder).toHaveBeenCalledTimes(2);
+    });
+
     it('should return 400 on validation failure', async () => {
         invalidRequest();
 
