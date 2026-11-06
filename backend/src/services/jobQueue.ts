@@ -1,5 +1,6 @@
 import { PgBoss } from 'pg-boss';
 import { config } from '../config';
+import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { checkMaintenanceNotifications } from '../utils/notifications';
 import { generatePlannedWorkOrders } from '../utils/workOrderScheduler';
@@ -43,9 +44,16 @@ export async function initJobQueue(): Promise<void> {
     try {
         // Close an already-enabled sender before any partial queue startup.
         await setSendGridMonitorReady(false);
+        // Deploys create the pgboss schema as the database owner and grant the
+        // least-privilege app role CREATE only inside it. pg-boss's own
+        // CREATE SCHEMA IF NOT EXISTS also needs database-level CREATE, which
+        // that role deliberately lacks, so only let pg-boss create a missing one.
+        const [pgBossSchema] = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+            SELECT to_regnamespace('pgboss') IS NOT NULL AS "exists"`;
         boss = new PgBoss({
             connectionString: config.databaseUrl,
             schema: 'pgboss',
+            createSchema: !pgBossSchema?.exists,
         });
 
         // Error handling

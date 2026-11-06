@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => {
         boss,
         PgBoss: vi.fn(function () { return boss; }),
         config: { databaseUrl: 'postgres://test' },
+        queryRaw: vi.fn().mockResolvedValue([{ exists: true }]),
         drainNotificationOutbox: vi.fn().mockResolvedValue({ processed: 0 }),
         checkMaintenanceNotifications: vi.fn().mockResolvedValue(undefined),
         generatePlannedWorkOrders: vi.fn().mockResolvedValue(undefined),
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('pg-boss', () => ({ PgBoss: mocks.PgBoss }));
 vi.mock('../config', () => ({ config: mocks.config }));
+vi.mock('../config/database', () => ({ prisma: { $queryRaw: mocks.queryRaw } }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('../utils/notifications', () => ({ checkMaintenanceNotifications: mocks.checkMaintenanceNotifications }));
 vi.mock('../utils/workOrderScheduler', () => ({ generatePlannedWorkOrders: mocks.generatePlannedWorkOrders }));
@@ -64,12 +66,31 @@ describe('job queue procurement outbox worker', () => {
         mocks.drainNotificationOutbox.mockResolvedValue({ processed: 0 });
         mocks.runSendGridDeliverabilityMonitor.mockResolvedValue({ metrics: { transactionalEvents24h: 3 } });
         mocks.setSendGridMonitorReady.mockResolvedValue(undefined);
+        mocks.queryRaw.mockResolvedValue([{ exists: true }]);
+    });
+
+    it('lets pg-boss create its schema only when the deploy has not provisioned it', async () => {
+        mocks.queryRaw.mockResolvedValueOnce([{ exists: false }]);
+        await initJobQueue();
+        await stopJobQueue();
+
+        expect(mocks.PgBoss).toHaveBeenCalledWith({
+            connectionString: 'postgres://test',
+            schema: 'pgboss',
+            createSchema: true,
+        });
     });
 
     it('registers, schedules, executes, enqueues, and gracefully stops the outbox worker', async () => {
         await initJobQueue();
 
-        expect(mocks.PgBoss).toHaveBeenCalledWith({ connectionString: 'postgres://test', schema: 'pgboss' });
+        // A provisioned schema must not trigger CREATE SCHEMA, which needs
+        // database-level CREATE that the least-privilege app role lacks.
+        expect(mocks.PgBoss).toHaveBeenCalledWith({
+            connectionString: 'postgres://test',
+            schema: 'pgboss',
+            createSchema: false,
+        });
         expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(1, false);
         expect(mocks.setSendGridMonitorReady).toHaveBeenNthCalledWith(2, true);
         expect(mocks.runSendGridDeliverabilityMonitor).toHaveBeenCalledOnce();
