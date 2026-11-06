@@ -158,7 +158,9 @@ export async function listCertificates(
             ...cert,
             calculatedStatus,
             daysUntilExpiry,
-            needsUpdate: cert.status !== calculatedStatus,
+            needsUpdate: cert.status !== calculatedStatus
+                && cert.status !== CertificateStatus.RENEWED
+                && cert.status !== CertificateStatus.SUSPENDED,
         };
     });
 
@@ -487,8 +489,9 @@ export async function checkExpiryStatus(
     prisma: TenantPrismaClient,
     companyId: string
 ): Promise<number> {
+    // RENEWED and SUSPENDED are set by people, not derived from the expiry date.
     const certificates = await prisma.certificate.findMany({
-        where: { companyId },
+        where: { companyId, status: { notIn: [CertificateStatus.RENEWED, CertificateStatus.SUSPENDED] } },
     });
 
     let updatedCount = 0;
