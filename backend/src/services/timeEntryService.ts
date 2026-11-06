@@ -2,10 +2,21 @@ import { TenantPrismaClient } from '../config/tenantPrisma';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { getAccessibleFacilityIds, resolveWorkOrderParent } from './facilityScopeService';
+import { isRoleAtLeast } from '../config/rbac';
 
 // ============================================
 // Types & Interfaces
 // ============================================
+
+/**
+ * Labour rates are MANAGER+ data. totalCost is duration x rate, so it is hidden with it
+ * (otherwise the rate is one division away).
+ */
+export function redactTimeEntryRates<T extends object>(entry: T, role: UserRole): T {
+    if (isRoleAtLeast(role, UserRole.MANAGER)) return entry;
+    const { hourlyRate: _rate, totalCost: _cost, ...rest } = entry as T & { hourlyRate?: unknown; totalCost?: unknown };
+    return rest as T;
+}
 
 export interface TimeEntry {
     id: string;

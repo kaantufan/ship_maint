@@ -12,18 +12,34 @@ import {
 /**
  * Dangerous HTML tags and patterns commonly used in XSS attacks.
  * We strip these rather than encoding to keep data clean for API consumers.
+ *
+ * This is defence in depth, not the XSS control: output encoding in the clients
+ * (React escaping, encoded email templates) is what prevents script execution. The
+ * handler patterns only match whole attribute names (a word start, via (?<!\w)), so
+ * text such as "Conditions=3" is stored as typed instead of being mangled.
  */
 const XSS_PATTERNS: RegExp[] = [
-    /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi,
-    /<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi,
-    /<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi,
-    /<embed\b[^>]*>/gi,
-    /<link\b[^>]*>/gi,
     /javascript\s*:/gi,
     /vbscript\s*:/gi,
     /data\s*:\s*text\/html/gi,
-    /on\w+\s*=\s*["'][^"']*["']/gi, // onclick="...", onerror="..." etc.
-    /on\w+\s*=\s*[^\s>]+/gi,        // onclick=alert(1)
+    // (?<!\w) keeps these linear: without it every "on" inside one long word
+    // is a fresh start that rescans the rest of the word (quadratic, pre-auth).
+    /(?<!\w)on\w+\s*=\s*["'][^"']*["']/gi, // onclick="...", onerror="..." etc.
+    /(?<!\w)on\w+\s*=\s*[^\s>]+/gi,        // onclick=alert(1)
+];
+
+/**
+ * Tag blocks removed by scanning forward once. A regex that rescans to the end
+ * of the string for every opener without a terminator is quadratic on input
+ * like "<script<script<script...". shortcut: matches the first terminator after
+ * each opener (same result as the old lazy patterns), no nesting awareness.
+ */
+const XSS_BLOCK_PATTERNS: Array<{ open: RegExp; close: RegExp }> = [
+    { open: /<script\b/gi, close: /<\/script>/gi },
+    { open: /<iframe\b/gi, close: /<\/iframe>/gi },
+    { open: /<object\b/gi, close: /<\/object>/gi },
+    { open: /<embed\b/gi, close: />/g },
+    { open: /<link\b/gi, close: />/g },
 ];
 
 /**
@@ -33,7 +49,9 @@ const XSS_PATTERNS: RegExp[] = [
 const SQL_INJECTION_PATTERNS: RegExp[] = [
     /(\b(UNION\s+(ALL\s+)?SELECT|INSERT\s+INTO|DELETE\s+FROM|DROP\s+(TABLE|DATABASE)|ALTER\s+TABLE|EXEC(\s+|\()sp_|xp_)\b)/gi,
     /(--|#|\/\*)\s*$/gm,                    // SQL single-line / multi-line comment terminators at end
-    /'\s*(OR|AND)\s+'?\d*'?\s*=\s*'?\d*/gi, // ' OR '1'='1
+    // Only tested for a match, so the trailing optional operand is dropped and the
+    // optional operand is split so \s+ and \s* cannot overlap (was quadratic).
+    /'\s*(OR|AND)\s+(?:(?:'\d*'?|\d+'?)\s*)?=/gi, // ' OR '1'='1
     /;\s*(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE|EXEC)\b/gi,
 ];
 
@@ -53,8 +71,28 @@ const NOSQL_INJECTION_KEYS = ['$gt', '$gte', '$lt', '$lte', '$ne', '$in', '$nin'
  * Strip XSS-dangerous patterns from a string value.
  * Returns cleaned string.
  */
+function stripTagBlocks(value: string, open: RegExp, close: RegExp): string {
+    let out = '';
+    let pos = 0;
+    open.lastIndex = 0;
+    let opener: RegExpExecArray | null;
+    while ((opener = open.exec(value)) !== null) {
+        close.lastIndex = opener.index + opener[0].length;
+        const closer = close.exec(value);
+        // No terminator after this opener means none after any later opener.
+        if (!closer) break;
+        out += value.slice(pos, opener.index);
+        pos = closer.index + closer[0].length;
+        open.lastIndex = pos;
+    }
+    return out + value.slice(pos);
+}
+
 function stripXSS(value: string): string {
     let clean = value;
+    for (const { open, close } of XSS_BLOCK_PATTERNS) {
+        clean = stripTagBlocks(clean, open, close);
+    }
     for (const pattern of XSS_PATTERNS) {
         clean = clean.replace(pattern, '');
     }

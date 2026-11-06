@@ -68,7 +68,7 @@ function domainDb(workOrderOverrides: Record<string, unknown> = {}) {
         },
         maintenanceRecord: { create: vi.fn().mockResolvedValue({ id: 'maintenance-record' }) },
         workOrderChecklist: {
-            findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, isCompleted: false }),
+            findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, isCompleted: false, workOrder: { status: 'IN_PROGRESS' } }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         part: {
@@ -310,6 +310,8 @@ describe('mobile durable-sync processor', () => {
 
         for (const [operationType, payload, workOrderOverrides, expected] of cases) {
             const tx = domainDb(workOrderOverrides);
+            // Completion looks up an unchecked item; none may exist for it to apply.
+            if (operationType === 'WORK_ORDER_COMPLETION_SUBMIT') tx.workOrderChecklist.findFirst.mockResolvedValue(null);
             const entityType = operationType === 'CHECKLIST_ITEM_CAS'
                 ? 'WorkOrderChecklist'
                 : operationType === 'MEASUREMENT_APPEND' ? 'Part' : 'WorkOrder';
@@ -365,6 +367,39 @@ describe('mobile durable-sync processor', () => {
         }, { batch: { protocolVersion: 2 } }) as never, actor)).rejects.toMatchObject({
             state: 'REJECTED', code: 'MOBILE_ATTACHMENT_KIND_MISMATCH',
         });
+    });
+
+    it('enforces the web completion and checklist invariants on offline operations', async () => {
+        const completion = operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never;
+
+        const openChecklist = domainDb({ status: 'IN_PROGRESS' });
+        await expect(applyMobileOperation(openChecklist as never, completion, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_COMPLETION_REQUIRED' });
+        expect(openChecklist.workOrderChecklist.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { workOrderId: ENTITY_ID, isCompleted: false },
+        }));
+        expect(openChecklist.workOrder.updateMany).not.toHaveBeenCalled();
+
+        const runningTimer = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+        runningTimer.workOrderChecklist.findFirst.mockResolvedValue(null);
+        runningTimer.timeEntry.findFirst.mockResolvedValue({ id: 'active-timer' });
+        await expect(applyMobileOperation(runningTimer as never, completion, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_COMPLETION_REQUIRED' });
+        expect(runningTimer.timeEntry.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { workOrderId: ENTITY_ID, companyId: COMPANY_ID, endTime: null },
+        }));
+        expect(runningTimer.maintenanceRecord.create).not.toHaveBeenCalled();
+        expect(runningTimer.workOrder.updateMany).not.toHaveBeenCalled();
+
+        for (const status of ['COMPLETED', 'CANCELLED']) {
+            const terminal = domainDb();
+            terminal.workOrderChecklist.findFirst.mockResolvedValue({ id: ENTITY_ID, isCompleted: true, workOrder: { status } });
+            await expect(applyMobileOperation(terminal as never, operation('CHECKLIST_ITEM_CAS', {
+                workOrderId: ENTITY_ID, expectedCompleted: true, newCompleted: false,
+            }, { entityType: 'WorkOrderChecklist' }) as never, actor))
+                .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+            expect(terminal.workOrderChecklist.updateMany).not.toHaveBeenCalled();
+        }
     });
 
     it('writes facility, assignee and redacted requester change events', async () => {

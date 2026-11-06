@@ -18,6 +18,7 @@ import { prisma } from '../config/database';
 import { getRedisConnection } from '../queues';
 import { encryptSecret, decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
+import { COMPANY_AUTHENTICATION_STATE_SELECT, isCompanyAuthenticationEligible } from '../utils/userAuthorizationVersion';
 
 const router = Router();
 
@@ -321,7 +322,8 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                 id: true,
                 secretHash: true,
                 companyId: true,
-                facilityId: true}});
+                facilityId: true,
+                company: { select: COMPANY_AUTHENTICATION_STATE_SELECT }}});
 
         if (!integration) {
             res.status(404).json({ success: false, error: 'Integration not found or disabled' });
@@ -347,6 +349,13 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
             return;
         }
 
+        // Same tenant lifecycle gate as interactive login and API keys (checked only after the
+        // signature so tenant state is not an oracle for unsigned callers).
+        if (!isCompanyAuthenticationEligible(integration.company)) {
+            res.status(403).json({ success: false, error: 'Company account is suspended' });
+            return;
+        }
+
         // H5 — optional freshness check: when the (signed) body carries a timestamp,
         // reject deliveries older than 5 minutes. Backward-compatible: integrators that
         // do not send a timestamp are unaffected.
@@ -360,7 +369,9 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
 
         // H5 — replay protection: a verified signature is accepted at most once within
         // the freshness window, so a captured-and-replayed request is rejected.
-        if (await isWebhookReplay(`webhook:replay:${integration.id}:${signature}`)) {
+        // Hex is case-insensitive: key on the lower-cased digest so a re-cased copy of a
+        // captured signature cannot mint a fresh replay key.
+        if (await isWebhookReplay(`webhook:replay:${integration.id}:${signature.toLowerCase()}`)) {
             res.status(409).json({ success: false, error: 'Duplicate webhook delivery (replay detected)' });
             return;
         }

@@ -173,6 +173,16 @@ describe('god dashboard audit trail', () => {
         expect(mocks.db.$transaction).not.toHaveBeenCalled();
     });
 
+    it('refuses to promote a tenant user to the unmanageable tenant SUPER_ADMIN role', async () => {
+        const base = await start();
+        const res = await fetch(`${base}/users/${USER_ID}`, {
+            method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'SUPER_ADMIN' }),
+        });
+        expect(res.status).toBe(400);
+        expect(mocks.db.user.findUnique).not.toHaveBeenCalled();
+        expect(mocks.db.$transaction).not.toHaveBeenCalled();
+    });
+
     it('does not count a pending ADMIN as the last active administrator', async () => {
         mocks.db.user.findUnique.mockResolvedValue({ id: USER_ID, name: 'Ada', email: 'ada@example.com', role: 'ADMIN', status: 'PENDING', isActive: true, companyId: 'c-1' });
         mocks.db.user.count.mockResolvedValue(1);

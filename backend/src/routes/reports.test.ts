@@ -58,6 +58,12 @@ vi.mock('../services/reporting/reportExporter', () => ({
   exportToPDF: mockExportToPDF,
 }));
 
+vi.mock('../services/reporting/pdfGenerator', () => ({
+  PdfCapacityError: class PdfCapacityError extends Error {
+    readonly code = 'PDF_CAPACITY_EXCEEDED';
+  },
+}));
+
 vi.mock('../config/logger', () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -65,6 +71,7 @@ vi.mock('../config/logger', () => ({
 import reportsRouter from './reports';
 import { FacilityScopeError } from '../services/facilityScopeService';
 import { ReportExportLimitError } from '../services/reporting/reportExporter';
+import { PdfCapacityError } from '../services/reporting/pdfGenerator';
 
 function createReportDb() {
   return {
@@ -884,5 +891,23 @@ describe('saved report isolation', () => {
       },
     });
     expect(JSON.stringify(res.body)).not.toContain('internal size detail');
+  });
+
+  it('returns 503 with Retry-After when the PDF browser pool is saturated', async () => {
+    db.report.findFirst.mockResolvedValue(savedReport());
+    mockExportToPDF.mockRejectedValueOnce(new (PdfCapacityError as new () => Error)());
+    const handler = getHandler('get', '/:id/export/:format');
+    const req = createMockReq({
+      user: createMockUser({ role: UserRole.VIEWER }),
+      params: { id: 'report-1', format: 'pdf' },
+    });
+    const res = createResponse();
+    res.setHeader = vi.fn();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(503);
+    expect(res.body.error.code).toBe('PDF_CAPACITY_EXCEEDED');
+    expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '5');
   });
 });

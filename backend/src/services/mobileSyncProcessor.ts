@@ -293,6 +293,21 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
     if (workOrder.status !== 'IN_PROGRESS' || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order must still be IN_PROGRESS at the expected version');
     }
+    // Same completion preconditions as workOrderService.completeWorkOrder.
+    const openChecklistItem = await tx.workOrderChecklist.findFirst({
+        where: { workOrderId: workOrder.id, isCompleted: false },
+        select: { id: true },
+    });
+    if (openChecklistItem) {
+        fail('CONFLICT', 'WORK_ORDER_COMPLETION_REQUIRED', 'Complete every checklist item before completing the work order');
+    }
+    const activeTimer = await tx.timeEntry.findFirst({
+        where: { workOrderId: workOrder.id, companyId: actor.companyId, endTime: null },
+        select: { id: true },
+    });
+    if (activeTimer) {
+        fail('CONFLICT', 'WORK_ORDER_COMPLETION_REQUIRED', 'Stop every active timer before completing the work order');
+    }
     let maintenanceRecordId: string | null = null;
     if (workOrder.partId) {
         const workDescription = payload.workDescription === undefined
@@ -348,9 +363,13 @@ async function applyChecklistCas(tx: TenantPrismaClient, operation: MobileSyncOp
                 ...technicianEntityScope(actor),
             },
         },
-        select: { id: true, isCompleted: true },
+        select: { id: true, isCompleted: true, workOrder: { select: { status: true } } },
     });
     if (!checklist) fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'Checklist item was not found in the authorized facility');
+    // Same rule as workOrderService.assertChecklistMutable: terminal work orders keep their checklist.
+    if (checklist.workOrder.status === 'COMPLETED' || checklist.workOrder.status === 'CANCELLED') {
+        fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Checklist cannot change on a completed or cancelled work order');
+    }
     if (checklist.isCompleted !== payload.expectedCompleted) {
         fail('CONFLICT', 'CHECKLIST_CAS_CONFLICT', 'Checklist item changed since it was read');
     }

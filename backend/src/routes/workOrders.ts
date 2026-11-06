@@ -5,6 +5,7 @@ import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import { isAdminRole } from '../config/rbac';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
@@ -521,6 +522,13 @@ router.put('/:id',
             }
 
             const user = req.user!;
+            // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
+            if (req.body.assignedToId !== undefined
+                && !isAdminRole(user.role)
+                && !user.rank?.permissions?.includes('WORK_ORDER_MANAGE')) {
+                res.status(403).json({ success: false, error: 'Insufficient permissions' });
+                return;
+            }
             const db = getTenantPrisma(user.companyId);
             const updated = await updateWorkOrder(db, req.params.id, req.body, user);
             res.json({ success: true, data: updated });

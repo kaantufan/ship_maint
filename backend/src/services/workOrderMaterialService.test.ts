@@ -401,6 +401,21 @@ describe('work-order material ledger', () => {
         expect(db.stockMovement.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workOrderId } }));
     });
 
+    it('hides who performed each stock movement from REQUESTER but not from other roles', async () => {
+        db.workOrderMaterialLine.findMany = vi.fn().mockResolvedValue([]);
+        db.stockMovement.findMany.mockResolvedValue([{
+            id: 'movement-1', quantity: decimal(2), previousStock: decimal(10), newStock: decimal(8),
+            performedById: 'tech-7', performedByNameSnapshot: 'Ada Tech', performedBy: { id: 'tech-7', name: 'Ada Tech' },
+        }]);
+
+        const requester = await getWorkOrderMaterials(db, workOrderId, { ...actor, id: 'req-1', role: UserRole.REQUESTER });
+        const viewer = await getWorkOrderMaterials(db, workOrderId, { ...actor, id: 'view-1', role: UserRole.VIEWER });
+
+        expect(JSON.stringify(requester)).not.toMatch(/Ada Tech|tech-7|performedBy/);
+        expect(requester.movements[0]).toEqual(expect.objectContaining({ quantity: '2', newStock: '8' }));
+        expect(viewer.movements[0]).toEqual(expect.objectContaining({ performedById: 'tech-7', performedByNameSnapshot: 'Ada Tech' }));
+    });
+
     it('projects persisted BOM application state so a reload cannot offer a duplicate action', async () => {
         db.workOrderMaterialLine.findMany = vi.fn().mockResolvedValue([]);
         db.inventoryCommand.findFirst.mockResolvedValueOnce({ completedAt: new Date('2026-07-15T08:00:00.000Z') });

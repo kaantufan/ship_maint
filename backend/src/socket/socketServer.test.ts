@@ -23,6 +23,7 @@ const socketMocks = vi.hoisted(() => ({
     legacyCreateComment: vi.fn(),
     publish: vi.fn().mockResolvedValue(true),
     registerRemoteRevocation: vi.fn(),
+    closeSSEForUser: vi.fn(),
 }));
 
 vi.mock('socket.io', () => ({
@@ -52,6 +53,10 @@ vi.mock('../services/workOrderCommentService', () => ({
 vi.mock('../services/cacheInvalidator', () => ({
     publishUserSocketRevocation: socketMocks.publish,
     onRemoteSocketRevocation: socketMocks.registerRemoteRevocation,
+}));
+
+vi.mock('../routes/notificationStream', () => ({
+    closeSSEForUser: socketMocks.closeSSEForUser,
 }));
 
 vi.mock('./mobileRealtime', () => ({
@@ -196,6 +201,16 @@ describe('disconnectPersonnelSockets', () => {
         // @ts-expect-error A comment cannot be both an update and a deletion.
         const dual: WorkOrderCommentRealtimeEvent = { id: 'comment-dual', isDeleted: true, isUpdate: true };
         expect([bare, dual]).toHaveLength(2);
+    });
+
+    it('ends the user\'s SSE notification streams on local and remote revocation', () => {
+        disconnectPersonnelSockets('company-1', ['user-1', 'user-2'], 'session-logged-out');
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-1');
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-2');
+
+        socketMocks.closeSSEForUser.mockClear();
+        remoteRevocationHandler({ companyId: 'company-1', userId: 'user-3', reason: 'session-logged-out' });
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-3');
     });
 
     it('disconnects only the tenant/user-scoped sockets and publishes the revocation', async () => {

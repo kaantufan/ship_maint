@@ -601,7 +601,8 @@ const PersonnelTracking: React.FC = () => {
                     onChange={(e) => setEditRole(e.target.value)}
                     className="w-full h-9 rounded-lg bg-surface-container-low px-3 text-sm text-[color:var(--cm-on-surface)] border border-[color:var(--cm-outline-variant)] focus:border-primary/50 focus:ring-1 focus:ring-primary/20 outline-none transition-all appearance-none"
                   >
-                    {TENANT_ROLE_OPTIONS.map((option) => (
+                    {/* Tenant SUPER_ADMIN is not assignable (PUT /admin/god/users/:id rejects it); keep it only to display a legacy current role. */}
+                    {TENANT_ROLE_OPTIONS.filter((option) => option.value !== 'SUPER_ADMIN' || option.value === selectedPerson?.role).map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
                   </select>

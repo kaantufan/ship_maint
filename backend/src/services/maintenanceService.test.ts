@@ -449,7 +449,7 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('reviewMaintenanceRecord', () => {
-        it('uses the exact work-order RBAC policy inside the caller transaction', async () => {
+        it('uses the work-order RBAC policy inside the caller transaction for a manager whose rank can approve', async () => {
             const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
             const record = buildMaintenanceRecord({
                 id: 'mr-mobile-manager',
@@ -462,7 +462,7 @@ describe('maintenanceService', () => {
                 .mockResolvedValueOnce(record)
                 .mockResolvedValueOnce({ ...record, status: MaintenanceStatus.APPROVED, approvedAt: new Date() });
             db.user.findFirst.mockResolvedValue({
-                id: 'manager-1', name: 'Manager', role: UserRole.MANAGER, rank: { canApprove: false },
+                id: 'manager-1', name: 'Manager', role: UserRole.MANAGER, rank: { canApprove: true },
             });
             db.part.updateMany.mockResolvedValue({ count: 1 });
             db.$queryRaw.mockImplementation((strings: TemplateStringsArray) => (
@@ -478,7 +478,7 @@ describe('maintenanceService', () => {
                 db as unknown as Parameters<typeof reviewMaintenanceRecordInTransaction>[0],
                 record.id,
                 { status: 'APPROVED' },
-                buildAdminUser({ id: 'manager-1', role: UserRole.MANAGER, rank: { canApprove: false } }),
+                buildAdminUser({ id: 'manager-1', role: UserRole.MANAGER, rank: { canApprove: true } }),
                 {
                     authorizationPolicy: 'WORK_ORDER_RBAC',
                     workOrderPrecondition: {
@@ -488,6 +488,27 @@ describe('maintenanceService', () => {
                 },
             )).resolves.toMatchObject({ status: MaintenanceStatus.APPROVED });
             expect(db.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('denies a manager whose rank cannot approve under the work-order RBAC policy, like web', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-mobile-manager-norank', status: MaintenanceStatus.PENDING,
+                partId: part.id, part, workOrder: { id: 'wo-mobile-manager' },
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValueOnce(record);
+            db.user.findFirst.mockResolvedValue({
+                id: 'manager-1', name: 'Manager', role: UserRole.MANAGER, rank: { canApprove: false },
+            });
+
+            await expect(reviewMaintenanceRecordInTransaction(
+                db as unknown as Parameters<typeof reviewMaintenanceRecordInTransaction>[0],
+                record.id,
+                { status: 'APPROVED' },
+                buildAdminUser({ id: 'manager-1', role: UserRole.MANAGER, rank: { canApprove: false } }),
+                { authorizationPolicy: 'WORK_ORDER_RBAC' },
+            )).rejects.toThrow('No approval rights');
+            expect(db.part.updateMany).not.toHaveBeenCalled();
         });
 
         it('denies a rank approver technician under the work-order RBAC policy', async () => {

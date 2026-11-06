@@ -11,7 +11,7 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts/bootstrap-host.sh');
 
-function checkProxyContract(caddySource) {
+function checkProxyContract(caddySource, composeSource) {
   const checker = path.join(root, 'scripts/check-ops-security.cjs');
   const messages = [];
   const stopped = new Error('checker exited');
@@ -22,7 +22,9 @@ function checkProxyContract(caddySource) {
       if (name === 'path') return path;
       if (name === 'fs') return {
         readFileSync(file, encoding) {
-          return file === path.join(root, 'Caddyfile') ? caddySource : fs.readFileSync(file, encoding);
+          if (file === path.join(root, 'Caddyfile')) return caddySource;
+          if (composeSource && file === path.join(root, 'docker-compose.prod.yml')) return composeSource;
+          return fs.readFileSync(file, encoding);
         },
       };
       throw new Error(`Unexpected checker dependency: ${name}`);
@@ -128,6 +130,54 @@ for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
     assert.match(result.messages, new RegExp(`The ${scope} scope must import the SPA static-asset contract`));
   });
 }
+
+test('/api/internal contract accepts a 404 block before every /api/* proxy', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  assert.equal((source.match(/^[ \t]*import block_internal_api$/gm) || []).length, 3);
+  assert.match(source, /ask http:\/\/backend:3001\/api\/internal\/check-domain/);
+  assert.equal(checkProxyContract(source).status, 0);
+});
+
+for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
+  test(`/api/internal contract rejects a missing 404 import on the ${scope} scope`, () => {
+    const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+    let seen = 0;
+    const changed = source.replace(/^([ \t]*)import block_internal_api$/gm, (match, indent) => (
+      seen++ === index ? `${indent}# import block_internal_api` : match
+    )) + '\n    import block_internal_api\n';
+    assert.equal(seen, 3);
+    const result = checkProxyContract(changed);
+    assert.notEqual(result.status, 0);
+    assert.match(result.messages, new RegExp(`The ${scope} scope must import the /api/internal 404 block`));
+  });
+}
+
+test('/api/internal contract rejects a 404 block placed after the /api/* proxy', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^([ \t]*import block_internal_api\n)([ \t]*handle \/api\/\* \{[\s\S]*?^[ \t]{4}\}\n)/m, '$2$1');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /The app scope must import the \/api\/internal 404 block/);
+});
+
+test('/api/internal contract rejects a snippet that no longer responds 404', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/(handle @internal_api \{\s*)respond 404/, '$1respond 200');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /answer \/api\/internal and \/api\/internal\/\* with 404/);
+});
+
+test('production compose pins 2G memory limits on backend and worker', () => {
+  const compose = fs.readFileSync(path.join(root, 'docker-compose.prod.yml'), 'utf8');
+  const changed = compose.replace(/(  worker:[\s\S]*?limits:\n\s+memory: )2G/, '$13G');
+  assert.notEqual(changed, compose);
+  const fakeCompose = checkProxyContract(fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8'), changed);
+  assert.notEqual(fakeCompose.status, 0);
+  assert.match(fakeCompose.messages, /Production worker must keep an explicit 2G memory limit/);
+});
 
 test('landing asset contract rejects an immutable header on missing landing assets', () => {
   const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');

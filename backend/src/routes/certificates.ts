@@ -3,7 +3,7 @@ import { body, validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
-import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertFacilityReadAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import logger from '../config/logger';
 import {
     validateCertificateCreate,
@@ -229,7 +229,7 @@ router.get('/:id', authenticate, validateUUID('id'), async (req: Request, res: R
 
         // Check facility access for non-admin users
         if (!isAdminRole(user.role)) {
-            if (!(await assertFacilityAccess(user, certificate.facilityId))) {
+            if (!(await assertFacilityReadAccess(user, certificate.facilityId))) {
                 res.status(403).json({ success: false, error: 'You do not have access to this certificate' });
                 return;
             }

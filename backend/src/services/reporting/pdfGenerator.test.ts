@@ -34,7 +34,7 @@ vi.mock('../../config/logger', () => ({
   },
 }));
 
-import { generatePDF } from './pdfGenerator';
+import { generatePDF, PdfCapacityError } from './pdfGenerator';
 
 describe('generatePDF', () => {
   beforeEach(() => {
@@ -83,5 +83,51 @@ describe('generatePDF', () => {
         '--disable-crashpad-for-testing',
       ]),
     }));
+  });
+
+  it('caps live browsers and the wait queue, then drains in order', async () => {
+    const gates: Array<() => void> = [];
+    mocks.launch.mockImplementation(() => new Promise((resolve) => {
+      gates.push(() => resolve({
+        close: mocks.browserClose,
+        newPage: vi.fn().mockResolvedValue({
+          pdf: mocks.pagePdf,
+          setContent: mocks.setContent,
+          waitForNetworkIdle: mocks.waitForNetworkIdle,
+        }),
+      }));
+    }));
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    // 2 running + 8 queued is the ceiling; the 11th request is shed.
+    const accepted = Array.from({ length: 10 }, () => generatePDF('<html></html>'));
+    await tick();
+    expect(mocks.launch).toHaveBeenCalledTimes(2);
+    await expect(generatePDF('<html></html>')).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'PDF_CAPACITY_EXCEEDED',
+    });
+    await expect(generatePDF('<html></html>')).rejects.toBeInstanceOf(PdfCapacityError);
+
+    // Finishing one browser starts exactly one queued job.
+    gates.shift()!();
+    await tick();
+    await tick();
+    expect(mocks.launch).toHaveBeenCalledTimes(3);
+
+    while (gates.length > 0 || mocks.launch.mock.calls.length < 10) {
+      gates.shift()?.();
+      await tick();
+    }
+    gates.forEach((release) => release());
+    await expect(Promise.all(accepted)).resolves.toHaveLength(10);
+    expect(mocks.browserClose).toHaveBeenCalledTimes(10);
+  });
+
+  it('frees its slot when launching fails', async () => {
+    mocks.launch.mockRejectedValue(new Error('no chromium'));
+    for (let i = 0; i < 12; i += 1) {
+      await expect(generatePDF('<html></html>')).rejects.toThrow('PDF generation failed: no chromium');
+    }
   });
 });

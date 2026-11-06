@@ -48,6 +48,12 @@ router.post('/seed', async (req: Request, res: Response) => {
             message: 'Demo data loaded successfully!',
             data: stats});
     } catch (error) {
+        if ((error as { code?: string })?.code === 'DEMO_ALREADY_SEEDED') {
+            res.status(409).json({
+                success: false,
+                error: 'Demo data already loaded. Clear existing data first.'});
+            return;
+        }
         logger.error('Demo seed error', { error, companyId: req.user?.companyId });
         res.status(500).json({ success: false, error: 'Failed to load demo data.' });
     }

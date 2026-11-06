@@ -9,7 +9,7 @@ const { mockPrisma } = vi.hoisted(() => {
         mockPrisma: {
             facilityType: { findMany: vi.fn() },
             maintenanceType: { findMany: vi.fn() },
-            facility: { create: vi.fn(), findFirst: vi.fn(), deleteMany: createDeleteMany() },
+            facility: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn(), deleteMany: createDeleteMany() },
             system: { create: vi.fn(), deleteMany: createDeleteMany() },
             part: { create: vi.fn(), deleteMany: createDeleteMany() },
             supplier: { create: vi.fn(), deleteMany: createDeleteMany() },
@@ -248,6 +248,7 @@ describe('seedDemoData', () => {
         });
         mockPrisma.facility.findFirst = vi.fn().mockImplementation(async ({ where }: any) => ({ id: where.id }));
         mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
+        mockPrisma.facility.count.mockResolvedValue(0);
         mockPrisma.maintenanceRecord.create.mockResolvedValue({});
         mockPrisma.workOrder.create.mockResolvedValue({});
         mockPrisma.certificate.create.mockResolvedValue({});
@@ -285,6 +286,24 @@ describe('seedDemoData', () => {
         await seedDemoData(companyId, userId);
 
         expect(mockPrisma.facility.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('creates the facilities under the tenant row lock after re-checking the count', async () => {
+        await seedDemoData(companyId, userId);
+
+        expect(mockPrisma.facility.count).toHaveBeenCalledWith({ where: { companyId, deletedAt: null } });
+        const lockCall = mockPrisma.$queryRaw.mock.invocationCallOrder[0];
+        expect(lockCall).toBeLessThan(mockPrisma.facility.count.mock.invocationCallOrder[0]);
+        expect(mockPrisma.facility.count.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.facility.create.mock.invocationCallOrder[0]);
+    });
+
+    it('refuses to create anything when a parallel seed already created facilities', async () => {
+        mockPrisma.facility.count.mockResolvedValue(2);
+
+        await expect(seedDemoData(companyId, userId)).rejects.toMatchObject({ code: 'DEMO_ALREADY_SEEDED' });
+        expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+        expect(mockPrisma.system.create).not.toHaveBeenCalled();
     });
 
     it('creates facilities with correct companyId', async () => {

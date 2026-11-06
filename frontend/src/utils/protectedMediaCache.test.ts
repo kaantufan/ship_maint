@@ -12,6 +12,9 @@ describe('isProtectedMediaRequest', () => {
         '/uploads/manuals/manual.pdf',
         '/api/maintenance/record-1/photos/photo-1/download',
         '/api/manuals/manual-1/download',
+        '/api/documents/doc-1/download',
+        '/api/v1/documents/doc-1/download',
+        '/api/documents/doc-1',
     ])('routes %s through NetworkOnly', (requestPath) => {
         expect(isProtectedMediaRequest(request(requestPath))).toBe(true);
     });
