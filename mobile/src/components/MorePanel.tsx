@@ -170,7 +170,7 @@ export function MorePanel() {
           <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.more.lowStorageDescription')}</Text>
         </FieldRecordCard>
       ) : null}
-      <FieldRecordCard detail={t('field.more.deliveryDescription', { push: t(`field.delivery.${push}`), realtime: t(`field.delivery.${realtime}`) })} status={deliveryError ? t('states.needsAction.label') : undefined} testID="delivery-settings" title={t('field.more.deliveryTitle')}>
+      <FieldRecordCard detail={t('field.more.deliveryDescription', { push: t(`field.delivery.${push}`), realtime: t(`field.delivery.${realtime}`) })} status={deliveryError ? t('states.needsAction.label') : undefined} reserveStatus={t('states.needsAction.label')} testID="delivery-settings" title={t('field.more.deliveryTitle')}>
         <Action
           label={t(push === 'ready' ? 'field.more.pushEnabled' : 'field.more.enablePush')}
           disabled={push === 'connecting' || push === 'ready' || !snapshot.online || !canWrite}
