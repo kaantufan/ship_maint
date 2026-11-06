@@ -93,6 +93,33 @@ function clearRequest(body: unknown) {
     });
 }
 
+describe('POST /demo/seed', () => {
+    const handler = getHandler('post', '/seed');
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.getTenantPrisma.mockReturnValue({ facility: { count: vi.fn().mockResolvedValue(0) } });
+    });
+
+    it('answers 409 when the locked re-check inside the seed finds facilities from a parallel request', async () => {
+        mocks.seedDemoData.mockRejectedValue(Object.assign(new Error('Demo data already loaded'), { code: 'DEMO_ALREADY_SEEDED' }));
+        const res = createMockRes();
+
+        await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
+
+        expect(res.statusCode).toBe(409);
+    });
+
+    it('keeps unexpected seed failures as 500', async () => {
+        mocks.seedDemoData.mockRejectedValue(new Error('boom'));
+        const res = createMockRes();
+
+        await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
+
+        expect(res.statusCode).toBe(500);
+    });
+});
+
 describe('DELETE /demo/clear (N-7 step-up)', () => {
     const handler = getHandler('delete', '/clear');
     let db: ReturnType<typeof createDb>;

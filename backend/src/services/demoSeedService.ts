@@ -4,6 +4,7 @@ import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { seedInventoryItemWithOpeningBalance } from './seedInventoryLedger';
+import { lockTenantQuotaBoundary } from './tenantQuotaService';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -376,9 +377,17 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     // ============================================
     // FACILITIES
     // ============================================
-    const facilities = await Promise.all(
-        template.facilities.map(f =>
-            prisma.facility.create({
+    // The route's facility count is a fast UX guard only: two parallel seeds both
+    // pass it. Re-check under the tenant row lock so a burst cannot multiply
+    // facilities past the plan limit that facilities.ts enforces on every other path.
+    const facilities = await prisma.$transaction(async (tx) => {
+        await lockTenantQuotaBoundary(tx, companyId);
+        if (await tx.facility.count({ where: { companyId, deletedAt: null } }) > 0) {
+            throw Object.assign(new Error('Demo data already loaded'), { code: 'DEMO_ALREADY_SEEDED' });
+        }
+        const created = [];
+        for (const f of template.facilities) {
+            created.push(await tx.facility.create({
                 data: {
                     name: f.name,
                     identifier: f.identifier,
@@ -387,9 +396,10 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                     companyId,
                     facilityTypeId: f.typeGroup === 'primary' ? primaryType.id : workshopType.id,
                 },
-            })
-        )
-    );
+            }));
+        }
+        return created;
+    });
 
     // ============================================
     // SYSTEMS
