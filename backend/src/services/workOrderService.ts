@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Prisma, WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 import logger from '../config/logger';
 import { resetDocumentMalwareScanData } from './documentMalwareScanService';
 import { DOCUMENT_RAG_ERROR_CODES, DOCUMENT_RAG_STATUS } from './ai/documentRagIndexState';
@@ -637,6 +638,8 @@ export async function updateWorkOrder(
         return workOrder;
     });
 
+    notifyPreviousAssignee(existing, input.assignedToId, user);
+
     if (assignmentNotification) {
         sendNotificationSafe(
             assignmentNotification.recipientId,
@@ -715,7 +718,14 @@ export async function changeWorkOrderStatus(
         return workOrder;
     });
 
-    // Notify creator when completed by someone else
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: updated.facilityId,
+        workOrderId: updated.id,
+        userIds: [updated.assignedToId, updated.createdById],
+        actorId: user.id,
+    });
+
     return updated;
 }
 
@@ -840,6 +850,15 @@ export async function completeWorkOrder(
             user.companyId
         );
     }
+
+    // The creator is covered above; the assignee also needs their inbox refreshed.
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: existing.facilityId,
+        workOrderId: existing.id,
+        userIds: [existing.assignedToId],
+        actorId: user.id,
+    });
 
     return result;
 }
@@ -991,6 +1010,8 @@ export async function assignWorkOrder(
         }
         return workOrder;
     });
+
+    notifyPreviousAssignee(existing, assignedToId, user);
 
     if (assignedToId && assignedToId !== user.id) {
         sendNotificationSafe(
@@ -1269,6 +1290,24 @@ function workOrderNotificationAction(workOrder: { id: string; facilityId: string
     };
 }
 
+/**
+ * The previous assignee can no longer see the work order, so a hint would be denied on tap.
+ * Send a hint-less refresh instead so their inbox drops it. Post-commit, best effort.
+ */
+function notifyPreviousAssignee(
+    existing: { facilityId: string | null; assignedToId: string | null },
+    newAssigneeId: string | null | undefined,
+    user: { id: string; companyId: string }
+): void {
+    if (newAssigneeId === undefined || !existing.assignedToId || existing.assignedToId === newAssigneeId) return;
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: existing.facilityId,
+        userIds: [existing.assignedToId],
+        actorId: user.id,
+    });
+}
+
 /** Fire-and-forget notification — never throws */
 function sendNotificationSafe(
     userId: string,
@@ -1280,4 +1319,11 @@ function sendNotificationSafe(
 ): void {
     createNotification(userId, type as any, title, message, metadata, companyId)
         .catch(e => logger.error('Failed to send notification', { error: e, type, userId }));
+    // Every caller passes workOrderNotificationAction(), so the mobile event can be derived here.
+    notifyMobileRecordChanged({
+        companyId,
+        facilityId: typeof metadata.facilityId === 'string' ? metadata.facilityId : null,
+        workOrderId: typeof metadata.workOrderId === 'string' ? metadata.workOrderId : undefined,
+        userIds: [userId],
+    });
 }

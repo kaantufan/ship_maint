@@ -48,7 +48,8 @@ import {
     type MobileAccountAuthority,
     type MobileAccountAuthorityTransactionDb,
 } from './mobileAccountAuthorityService';
-import { reviewMaintenanceRecordInTransaction } from './maintenanceService';
+import { notifyMobileRecordChanged, type MobileRecordChange } from './mobileDeliveryNotifier';
+import { notifyMobileMaintenanceReviewed, reviewMaintenanceRecordInTransaction } from './maintenanceService';
 
 const TENANT_ADMIN_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -562,8 +563,11 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     async function createRequest(auth: MobileAuthContext, input: MobileFieldRequestCreate) {
         assertCurrentMobileProtocol(input.protocolVersion);
         const db = dependencies.tenantDb(auth.user.companyId);
+        // Set only when this call inserted the row: an idempotent replay or P2002 race notifies nobody.
+        const committedNotices: MobileRecordChange[] = [];
         try {
-            return await db.$transaction(async (transaction) => {
+            const request = await db.$transaction(async (transaction) => {
+                committedNotices.length = 0;
                 const tx = transaction as unknown as TenantPrismaClient;
                 const authority = await assertMobileDomainMutationAllowed(
                     tx as unknown as MobileAccountAuthorityTransactionDb,
@@ -623,8 +627,18 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                         partNameSnapshot: true,
                     },
                 });
+                committedNotices.push({
+                    companyId: currentAuth.user.companyId,
+                    facilityId: created.facilityId,
+                    workOrderId: created.id,
+                    userIds: [],
+                    includeFacilityReviewers: true,
+                    actorId: currentAuth.user.id,
+                });
                 return publicRequest(created);
             });
+            for (const notice of committedNotices) notifyMobileRecordChanged(notice);
+            return request;
         } catch (error) {
             if ((error as { code?: string })?.code === 'P2002') {
                 return db.$transaction(async (transaction) => {
@@ -829,8 +843,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     ) {
         const db = dependencies.tenantDb(auth.user.companyId);
         const requestHash = reviewRequestHash(workOrderId, command);
+        let reviewedRecord: Parameters<typeof notifyMobileMaintenanceReviewed>[0] | null = null;
         try {
-            return await serializableWorkReview(db, async (tx) => {
+            const reviewResponse = await serializableWorkReview(db, async (tx) => {
+                reviewedRecord = null; // a retried attempt must not inherit a rolled-back review
                 const authority = await assertMobileDomainMutationAllowed(
                     tx as unknown as MobileAccountAuthorityTransactionDb,
                     { companyId: auth.user.companyId, principalId: auth.user.id },
@@ -935,6 +951,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                         },
                     },
                 );
+                reviewedRecord = reviewed;
                 const reviewedAt = asIso(reviewed.approvedAt);
                 if (reviewed.id !== loaded.row.maintenanceRecord.id
                     || reviewed.status !== reviewStatus
@@ -997,6 +1014,8 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 });
                 return response;
             });
+            if (reviewedRecord) notifyMobileMaintenanceReviewed(reviewedRecord, auth.user);
+            return reviewResponse;
         } catch (error) {
             return mapDomainError(error);
         }
@@ -1008,8 +1027,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             return reviewWorkOrder(auth, workOrderId, command);
         }
         const db = dependencies.tenantDb(auth.user.companyId);
+        const committedNotices: MobileRecordChange[] = [];
         try {
-            return await db.$transaction(async (transaction) => {
+            const commandResponse = await db.$transaction(async (transaction) => {
+                committedNotices.length = 0;
                 const tx = transaction as unknown as TenantPrismaClient;
                 const authority = await assertMobileDomainMutationAllowed(
                     tx as unknown as MobileAccountAuthorityTransactionDb,
@@ -1045,10 +1066,19 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     }
                     const refreshed = await loadWorkOrderFrom(tx, currentAuth, command.facilityId, workOrderId);
                     assertWorkProjectionSize(refreshed.row);
+                    committedNotices.push({
+                        companyId: currentAuth.user.companyId,
+                        facilityId: command.facilityId,
+                        workOrderId,
+                        userIds: [loaded.row.assignedToId, loaded.row.createdById],
+                        actorId: currentAuth.user.id,
+                    });
                     return { workOrder: publicWorkOrder(refreshed.row, currentAuth.user.role) };
                 }
                 throw new MobileApiError(400, 'MOBILE_WORK_COMMAND_INVALID', 'Work-order command is invalid');
             });
+            for (const notice of committedNotices) notifyMobileRecordChanged(notice);
+            return commandResponse;
         } catch (error) {
             return mapDomainError(error);
         }

@@ -23,6 +23,7 @@ import {
 } from './workOrderService';
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 
 // Mock logger
 vi.mock('../config/logger', () => ({
@@ -33,6 +34,10 @@ vi.mock('../config/logger', () => ({
 vi.mock('../utils/notifications', () => ({
     createNotification: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
+
+const hintlessNotices = () => vi.mocked(notifyMobileRecordChanged).mock.calls.filter(([change]) => !change.workOrderId);
 
 function buildWorkOrder(overrides: Record<string, unknown> = {}) {
     return { ...buildWorkOrderFixture(overrides), deletedAt: null };
@@ -545,6 +550,46 @@ describe('updateWorkOrder', () => {
             testUser.companyId
         );
         expect(existing.facilityId).toBeTruthy();
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: testUser.companyId,
+            facilityId: existing.facilityId,
+            workOrderId: existing.id,
+            userIds: ['user-2'],
+        });
+    });
+
+    it('sends the previous assignee a hint-less refresh after a committed reassignment only', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: 'user-old' });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, assignedToId: 'user-2', version: 2 });
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
+        db.user.findFirst.mockResolvedValue({ id: 'user-2', name: 'Assigned Tech' });
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+
+        await updateWorkOrder(db, existing.id, { version: 1, assignedToId: 'user-2' }, testUser);
+
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: testUser.companyId,
+            facilityId: existing.facilityId,
+            userIds: ['user-old'],
+            actorId: testUser.id,
+        });
+    });
+
+    it('does not notify a previous assignee when the assignee is unchanged or the transaction fails', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: 'user-old' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+        await updateWorkOrder(db, existing.id, { version: 1, title: 'Renamed' }, testUser).catch(() => undefined);
+        expect(hintlessNotices()).toHaveLength(0);
+
+        db.user.findFirst.mockResolvedValue({ id: 'user-2', name: 'Assigned Tech' });
+        db.$transaction.mockRejectedValueOnce(new OptimisticLockError());
+        await expect(updateWorkOrder(db, existing.id, { version: 1, assignedToId: 'user-2' }, testUser))
+            .rejects.toThrow(OptimisticLockError);
+        expect(hintlessNotices()).toHaveLength(0);
     });
 
     it('invalidates every linked document scan and embedding on a facility move', async () => {
@@ -717,6 +762,34 @@ describe('changeWorkOrderStatus', () => {
             })
         );
         expect(result.status).toBe('OPEN');
+    });
+
+    it('nudges assignee and creator mobile inboxes after a committed status change, excluding the actor', async () => {
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+        const existing = buildWorkOrder({
+            status: 'DRAFT', version: 0, assignedToId: 'user-2', createdById: 'user-1',
+        });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'OPEN', version: 1 });
+
+        await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.OPEN, 0, testUser);
+
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: testUser.companyId,
+            facilityId: existing.facilityId,
+            workOrderId: existing.id,
+            userIds: ['user-2', 'user-1'],
+            actorId: 'user-1',
+        });
+    });
+
+    it('does not nudge mobile when the status transition is rejected', async () => {
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED', version: 0 }));
+        await expect(changeWorkOrderStatus(db, 'wo-1', WorkOrderStatus.OPEN, 0, testUser))
+            .rejects.toThrow(InvalidStatusTransitionError);
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
     });
 
     it('allows OPEN -> IN_PROGRESS transition', async () => {
@@ -1117,6 +1190,25 @@ describe('assignWorkOrder', () => {
         const updateCall = db.workOrder.updateMany.mock.calls[0][0];
         expect(updateCall.data.status).toBe('OPEN');
         expect(updateCall.data.assignedToId).toBe('user-2');
+    });
+
+    it('sends the previous assignee a hint-less refresh after reassignment or unassignment', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: 'user-old' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue({ name: 'Assigned Tech' });
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+
+        await assignWorkOrder(db, existing.id, 'user-2', 1, testUser);
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: testUser.companyId,
+            facilityId: existing.facilityId,
+            userIds: ['user-old'],
+            actorId: testUser.id,
+        });
+
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+        await assignWorkOrder(db, existing.id, 'user-old', 1, testUser);
+        expect(hintlessNotices()).toHaveLength(0);
     });
 
     it('keeps current status when assigning in non-DRAFT state', async () => {

@@ -19,16 +19,20 @@ vi.mock('../config/logger', () => ({
     },
 }));
 
+vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
+
 // Import after mocks
 import {
     createMaintenanceRecord,
     updateMaintenanceRecord,
     reviewMaintenanceRecord,
     reviewMaintenanceRecordInTransaction,
+    notifyMobileMaintenanceReviewed,
     deleteMaintenanceRecord,
     calculateNextMaintenanceDate,
 } from './maintenanceService';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -570,6 +574,33 @@ describe('maintenanceService', () => {
                 },
             )).resolves.toBeDefined();
             expect(db.maintenanceRecord.updateMany).toHaveBeenCalledTimes(1);
+            expect(notifyMobileRecordChanged).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not nudge mobile when the review transaction fails', async () => {
+            vi.mocked(notifyMobileRecordChanged).mockClear();
+            db.maintenanceRecord.findFirst.mockResolvedValue(null);
+            await expect(reviewMaintenanceRecord(
+                db as unknown as Parameters<typeof reviewMaintenanceRecord>[0],
+                'missing',
+                { status: 'APPROVED' },
+                buildAdminUser(),
+            )).rejects.toThrow('Record not found');
+            expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+        });
+
+        it('addresses the performer, excluding the reviewer, within the record facility', () => {
+            vi.mocked(notifyMobileRecordChanged).mockClear();
+            notifyMobileMaintenanceReviewed(
+                { performedById: 'tech-1', part: { system: { facilityId: 'facility-1' } } },
+                { id: 'manager-1', companyId: 'company-1' },
+            );
+            expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+                companyId: 'company-1',
+                facilityId: 'facility-1',
+                userIds: ['tech-1'],
+                actorId: 'manager-1',
+            });
         });
 
         it('allows SUPER_ADMIN to approve a pending record', async () => {
