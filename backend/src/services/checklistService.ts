@@ -120,6 +120,14 @@ async function resolveLiveActor(
   return live as ChecklistActor;
 }
 
+// Org-wide templates (facilityId null) apply to every facility, so only ADMIN+ may write them;
+// MANAGER keeps facility-scoped templates.
+function assertOrgWideTemplateWriter(liveActor: ChecklistActor): void {
+  if (!isRoleAtLeast(liveActor.role, UserRole.ADMIN)) {
+    throw new ChecklistContractError(403, 'CHECKLIST_ORG_TEMPLATE_ADMIN_ONLY', 'Only administrators can manage organization-wide checklist templates');
+  }
+}
+
 async function accessibleActiveFacilityIds(db: ChecklistDb, actor: ChecklistActor): Promise<string[]> {
   const accessible = await getAccessibleFacilityIds(db as TenantPrismaClient, actor);
   if (accessible !== null) return accessible;
@@ -231,6 +239,8 @@ export async function createTemplate(actor: ChecklistActor, data: CreateTemplate
       const liveActor = await resolveLiveActor(tx, actor, UserRole.MANAGER);
       if (data.facilityId) {
         await assertEntityFacilityAccess(tx as TenantPrismaClient, liveActor, data.facilityId);
+      } else {
+        assertOrgWideTemplateWriter(liveActor);
       }
       return tx.checklistTemplate.create({
         data: {
@@ -262,6 +272,10 @@ export async function updateTemplate(actor: ChecklistActor, templateId: string, 
       const liveActor = await resolveLiveActor(tx, actor, UserRole.MANAGER);
       const existing = await resolveScopedTemplate(tx, liveActor, templateId);
       if (!existing) throw new ChecklistContractError(404, 'CHECKLIST_TEMPLATE_NOT_FOUND', 'Template not found');
+      // Editing an org-wide template, or turning a facility template into one, is org-wide authority.
+      if (!existing.facilityId || (data.facilityId !== undefined && !data.facilityId)) {
+        assertOrgWideTemplateWriter(liveActor);
+      }
       if (data.facilityId) {
         await assertEntityFacilityAccess(tx as TenantPrismaClient, liveActor, data.facilityId);
       }
@@ -348,6 +362,7 @@ export async function cloneTemplate(actor: ChecklistActor, templateId: string, n
       const liveActor = await resolveLiveActor(tx, actor, UserRole.MANAGER);
       const source = await resolveScopedTemplate(tx, liveActor, templateId);
       if (!source) throw new ChecklistContractError(404, 'CHECKLIST_TEMPLATE_NOT_FOUND', 'Template not found');
+      if (!source.facilityId) assertOrgWideTemplateWriter(liveActor);
       return tx.checklistTemplate.create({
         data: {
           name: newName,
