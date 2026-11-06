@@ -181,6 +181,9 @@ vi.mock('multer', () => {
         }});
     multerMock.memoryStorage = vi.fn().mockReturnValue({});
     multerMock.diskStorage = vi.fn().mockReturnValue({});
+    multerMock.MulterError = class MulterError extends Error {
+        constructor(readonly code: string) { super(code); }
+    };
     return { default: multerMock };
 });
 
@@ -331,6 +334,24 @@ describe('Documents Routes', () => {
         expect(stack[limiterIndex].rateLimitOptions.keyGenerator({
             user: { id: 'actor-1' },
         })).toBe('actor-1');
+    });
+
+    it.each([
+        ['/upload/:maintenanceRecordId'],
+        ['/upload/wo/:workOrderId'],
+    ])('maps multipart failures on POST %s to 4xx instead of 500', async (path) => {
+        const multer = (await import('multer')).default as any;
+        const stack = getRouteStack(documentsRouter, 'post', path);
+        const errorMiddleware = stack[stack.findIndex((middleware: any) => middleware.multipartUpload) + 1];
+        const run = (error: unknown) => {
+            const res = createMockRes();
+            errorMiddleware(error, {}, res, vi.fn());
+            return { status: res.statusCode, code: res.body?.error?.code };
+        };
+
+        expect(errorMiddleware.length).toBe(4);
+        expect(run(new multer.MulterError('LIMIT_FILE_SIZE'))).toEqual({ status: 413, code: 'DOCUMENT_FILE_TOO_LARGE' });
+        expect(run(new multer.MulterError('LIMIT_UNEXPECTED_FILE'))).toEqual({ status: 400, code: 'DOCUMENT_UPLOAD_INVALID' });
     });
 
     it('applies the TECHNICIAN role floor to document deletion', () => {

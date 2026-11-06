@@ -166,11 +166,24 @@ const upload = multer({
         if (allowedTypes.includes(file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error('Invalid file type. Allowed: PDF, images, Word, Excel'));
+            cb(new DocumentUploadValidationError('Invalid file type. Allowed: PDF, images, Word, Excel'));
         }
     },
     limits: { fileSize: DOCUMENT_MAX_FILE_SIZE }
 });
+
+function documentUploadErrorMiddleware(error: unknown, _req: Request, res: Response, next: NextFunction): void {
+    if (!error) {
+        next();
+        return;
+    }
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: { code: 'DOCUMENT_FILE_TOO_LARGE', message: 'File must be 10 MB or smaller' } });
+        return;
+    }
+    if (sendDocumentUploadValidationError(res, error)) return;
+    res.status(400).json({ error: { code: 'DOCUMENT_UPLOAD_INVALID', message: 'Invalid document upload' } });
+}
 
 type AuthenticatedUser = NonNullable<Request['user']>;
 
@@ -266,6 +279,7 @@ router.post(
     uploadLimiter,
     authorizeMaintenanceDocumentUpload,
     upload.single('file'),
+    documentUploadErrorMiddleware,
     async (req: Request, res: Response) => {
         try {
             const { maintenanceRecordId } = req.params;
@@ -368,6 +382,7 @@ router.post(
     uploadLimiter,
     authorizeWorkOrderDocumentUpload,
     upload.single('file'),
+    documentUploadErrorMiddleware,
     async (req: Request, res: Response) => {
         try {
             const { workOrderId } = req.params;
