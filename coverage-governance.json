@@ -100,13 +100,57 @@
           }
         ]
       }
+    },
+    "god-dashboard": {
+      "root": "god-dashboard",
+      "sourceRoot": "god-dashboard/src",
+      "lcov": "god-dashboard/coverage/lcov.info",
+      "extensions": [".ts", ".tsx"],
+      "excludedSource": [
+        {
+          "regex": "^god-dashboard/src/(?:__tests__|test)/",
+          "reason": "Test support is not production source; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.test\\.(?:ts|tsx)$",
+          "reason": "Tests are excluded from production coverage; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.d\\.ts$",
+          "reason": "Type declarations contain no executable statements."
+        },
+        {
+          "regex": "^god-dashboard/src/main\\.tsx$",
+          "reason": "The browser entry point is exercised through build and E2E gates."
+        }
+      ],
+      "newSourceFilesMustAppearInLcov": true,
+      "ratchetMetrics": ["lines"],
+      "baseline": {
+        "lines": 0,
+        "functions": 0,
+        "branches": 0
+      },
+      "target": {
+        "lines": 80,
+        "functions": 80,
+        "branches": 80
+      },
+      "patch": {
+        "lines": 80,
+        "newFiles": 90,
+        "changedFiles": {
+          "minimumInstrumentedLines": 10,
+          "lines": 70
+        }
+      }
     }
   },
   "changePolicy": {
     "failOnUnclassifiedExecutablePaths": true,
     "executableExtensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
     "antiGaming": {
-      "scanRoots": ["backend/src", "frontend/src", "tests"],
+      "scanRoots": ["backend/src", "frontend/src", "god-dashboard/src", "tests"],
       "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
       "testFileRegex": "(?:^|/)(?:__tests__|test|tests)(?:/|$)|\\.(?:test|spec)\\.[cm]?[jt]sx?$"
     },
@@ -142,7 +186,7 @@
         "reason": "Not executable application source; validated by build, render, and deployment gates."
       },
       {
-        "regex": "^(?:shared|landing_page|mobile|god-dashboard|zapier-integration|promotional-site)/",
+        "regex": "^(?:shared|landing_page|mobile|zapier-integration|promotional-site)/",
         "classification": "non-instrumented package",
         "reason": "Outside the backend/frontend Vitest LCOV scopes and validated by package-specific gates."
       },
