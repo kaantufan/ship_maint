@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
+import { localizeApiErrorMessage } from '../lib/apiError';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
@@ -46,10 +47,11 @@ function readLoginErrorMessage(error: unknown, fallback: string): string {
     }
 
     const responseError = error.response.data.error;
+    // Login 401s skip the client normalizer, so localize structured errors here.
     const message = typeof responseError === 'string'
         ? responseError
         : isRecord(responseError) && typeof responseError.message === 'string'
-            ? responseError.message
+            ? localizeApiErrorMessage(responseError.code, responseError.message)
             : '';
     const normalized = message.trim();
     return normalized.length > 0 && normalized.length <= 512 ? normalized : fallback;
