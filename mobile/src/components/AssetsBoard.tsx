@@ -101,6 +101,7 @@ export function AssetsBoard() {
       <View style={styles.searchRow}>
         <TextInput
           accessibilityLabel={t('field.assets.searchLabel')}
+          maxLength={100}
           onChangeText={setInput}
           placeholder={t('field.assets.searchPlaceholder')}
           placeholderTextColor={palette.mutedText}
