@@ -4,16 +4,21 @@ import { UserRole } from '@prisma/client';
 const mocks = vi.hoisted(() => ({
   workOrderFindFirst: vi.fn(),
   facilityAssignmentFindFirst: vi.fn(),
+  facilityAssignmentFindMany: vi.fn(),
+  facilityFindFirst: vi.fn(),
+  partFindFirst: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
   getTenantPrisma: vi.fn(() => ({
     workOrder: { findFirst: mocks.workOrderFindFirst },
-    facilityAssignment: { findFirst: mocks.facilityAssignmentFindFirst },
+    facilityAssignment: { findFirst: mocks.facilityAssignmentFindFirst, findMany: mocks.facilityAssignmentFindMany },
+    facility: { findFirst: mocks.facilityFindFirst },
+    part: { findFirst: mocks.partFindFirst },
   })),
 }));
 
-import { assertFacilityAccess, assertWorkOrderAccess } from './facilityAccess';
+import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from './facilityAccess';
 
 describe('assertWorkOrderAccess selected-facility contract', () => {
   beforeEach(() => {
@@ -46,5 +51,74 @@ describe('assertFacilityAccess input type', () => {
       expect(await assertFacilityAccess(user, operator as never)).toBe(false);
     }
     expect(mocks.facilityAssignmentFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleted or deactivated facilities revoke access', () => {
+  const ACTIVE = { deletedAt: null, isActive: true };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.facilityAssignmentFindFirst.mockResolvedValue(null);
+    mocks.facilityAssignmentFindMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+    mocks.facilityFindFirst.mockResolvedValue({ id: 'facility-a' });
+  });
+
+  it('requires an active, non-deleted facility behind a non-admin assignment', async () => {
+    const user = { id: 'tech-1', role: UserRole.TECHNICIAN, companyId: 'company-1' };
+
+    expect(await assertFacilityAccess(user, 'facility-b')).toBe(false);
+    expect(mocks.facilityAssignmentFindFirst).toHaveBeenCalledWith({
+      where: { userId: 'tech-1', facilityId: 'facility-b', facility: ACTIVE },
+      select: { id: true },
+    });
+
+    mocks.facilityAssignmentFindFirst.mockResolvedValue({ id: 'assignment-1' });
+    expect(await assertFacilityAccess(user, 'facility-a')).toBe(true);
+  });
+
+  it('refuses an admin for an inactive facility lookup', async () => {
+    const admin = { id: 'admin-1', role: UserRole.ADMIN, companyId: 'company-1' };
+    mocks.facilityFindFirst.mockResolvedValue(null);
+
+    expect(await assertFacilityAccess(admin, 'facility-b')).toBe(false);
+    expect(mocks.facilityFindFirst).toHaveBeenCalledWith({
+      where: { id: 'facility-b', isActive: true },
+      select: { id: true },
+    });
+    expect(await assertFacilityAccess(admin, null)).toBe(true);
+  });
+
+  it('lists only active, non-deleted assigned facilities', async () => {
+    const ids = await getAssignedFacilityIds({ id: 'tech-1', role: UserRole.TECHNICIAN, companyId: 'company-1' });
+
+    expect(ids).toEqual(['facility-a']);
+    expect(mocks.facilityAssignmentFindMany).toHaveBeenCalledWith({
+      where: { userId: 'tech-1', facility: ACTIVE },
+      select: { facilityId: true },
+    });
+  });
+});
+
+describe('getAccessiblePartFacilityId input type', () => {
+  it('refuses a non-string part id without querying', async () => {
+    mocks.partFindFirst.mockClear().mockResolvedValue({ system: { facilityId: 'facility-a' } });
+    const user = { id: 'tech-1', role: UserRole.TECHNICIAN, companyId: 'company-1' };
+
+    for (const partId of [{ not: 'part-x' }, ['part-x'], undefined]) {
+      expect(await getAccessiblePartFacilityId(user, partId as never)).toBeNull();
+    }
+    expect(mocks.partFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('resolves the facility only for an accessible part', async () => {
+    mocks.partFindFirst.mockResolvedValue({ system: { facilityId: 'facility-a' } });
+    mocks.facilityAssignmentFindFirst.mockResolvedValue({ id: 'assignment-1' });
+    const user = { id: 'tech-1', role: UserRole.TECHNICIAN, companyId: 'company-1' };
+
+    expect(await getAccessiblePartFacilityId(user, 'part-a')).toBe('facility-a');
+
+    mocks.facilityAssignmentFindFirst.mockResolvedValue(null);
+    expect(await getAccessiblePartFacilityId(user, 'part-a')).toBeNull();
   });
 });

@@ -23,17 +23,9 @@ import logger from '../config/logger';
 
 const router = Router();
 
-// Helper function to check facility access
-async function hasFacilityAccess(user: any, facilityId: string): Promise<boolean> {
-    if (isAdminRole(user.role)) {
-        return true;
-    }
-    const db = getTenantPrisma(user.companyId);
-    const assignment = await db.facilityAssignment.findFirst({
-        where: {
-            userId: user.id,
-            facilityId: facilityId}});
-    return !!assignment;
+// Same active-facility rule as the other facility-gated modules (admins included)
+async function hasFacilityAccess(user: { id: string; role: UserRole; companyId: string }, facilityId: string): Promise<boolean> {
+    return assertFacilityAccess(user, facilityId);
 }
 
 // Validation helpers

@@ -161,4 +161,16 @@ describe('survey finding routes', () => {
     expect(res.body.error).toEqual(expect.objectContaining({ code }));
     expect(JSON.stringify(res.body)).not.toContain('private database detail');
   });
+
+  it('applies the active-facility check to admins on GET /:id', async () => {
+    assertFacilityAccessMock.mockResolvedValue(false);
+    const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) => entry.route?.path === '/:id' && entry.route.methods.get);
+    const req = createMockReq({ user: createMockUser({ role: 'ADMIN' as never }), params: { id: 'survey-1' } });
+    const res = createMockRes();
+
+    await layer!.route!.stack.at(-1)!.handle(req, res);
+
+    expect(assertFacilityAccessMock).toHaveBeenCalledWith(expect.objectContaining({ role: 'ADMIN' }), 'facility-1');
+    expect(res.statusCode).toBe(403);
+  });
 });
