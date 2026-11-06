@@ -211,6 +211,21 @@ describe('Login workspace routing', () => {
         expect(password).not.toHaveAttribute('aria-describedby');
     });
 
+    it('returns to the protected deep link that redirected to login', async () => {
+        useHostname('app.neryth.com');
+        mockAuthAPI.login.mockResolvedValue({ success: true, data: { accessToken: 'access-token', user: { id: 'user-id' } } });
+        render(
+            <MemoryRouter initialEntries={[{ pathname: '/login', state: { from: { pathname: '/work-orders/wo-1', search: '?tab=checklist', hash: '' } } }]}>
+                <Login />
+                <LocationProbe />
+            </MemoryRouter>,
+        );
+        fillValidCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/work-orders/wo-1'));
+    });
+
     it('keeps a failed login accessible and recovers on a successful retry', async () => {
         useHostname('app.neryth.com');
         const retry = deferred<{ success: boolean; data: { accessToken: string; user: { id: string } } }>();

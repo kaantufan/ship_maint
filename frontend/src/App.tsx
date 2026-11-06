@@ -155,6 +155,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     const token = useAuthStore((state) => state.token);
     const anonymousBootstrapStarted = useRef(false);
     const [anonymousBootstrapFailed, setAnonymousBootstrapFailed] = useState(false);
+    const location = useLocation();
 
     useEffect(() => {
         if (!persistenceHydrated || !isAuthenticated || !user || token) return;
@@ -198,7 +199,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
     if (!isAuthenticated || !user) {
         return anonymousBootstrapFailed
-            ? <Navigate to="/login" replace />
+            ? <Navigate to="/login" replace state={{ from: location }} />
             : <PageLoader />;
     }
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -57,6 +57,7 @@ function readLoginErrorMessage(error: unknown, fallback: string): string {
 
 export default function Login() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { t } = useTranslation();
     const login = useAuthStore((state) => state.login);
     const beginWorkspaceSelection = useAuthStore((state) => state.beginWorkspaceSelection);
@@ -157,7 +158,9 @@ export default function Login() {
                 } else {
                     login(response.data.accessToken, response.data.user);
                     toast.success(t('auth.welcomeMessage'));
-                    navigate('/');
+                    // Return to the protected deep link (QR scan, notification) that sent us here.
+                    const from = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from;
+                    navigate(from ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}` : '/');
                 }
             } else {
                 const message = t('auth.loginFailed');
