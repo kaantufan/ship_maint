@@ -209,6 +209,15 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
     if (!input.title || input.title.length > 255) {
       return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'title must be between 1 and 255 characters' } });
     }
+    if (input.equipmentId) {
+      // partId has no tenant-aware FK check; keep the link inside the key's facility.
+      const equipment = await db.part.findFirst({
+        where: { id: input.equipmentId, system: { facilityId: input.facilityId, deletedAt: null } },
+        select: { id: true }});
+      if (!equipment) {
+        return res.status(404).json({ error: { code: 'EQUIPMENT_NOT_FOUND', message: 'Equipment not found in this facility' } });
+      }
+    }
     const workOrderNumber = idempotentWorkOrderNumber(ctx.keyId, idempotencyKey);
     const idempotentWhere: Prisma.WorkOrderWhereInput = {
       workOrderNumber,
