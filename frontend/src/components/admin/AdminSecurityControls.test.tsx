@@ -99,12 +99,14 @@ describe('AdminRecoveryCodes', () => {
     });
 
     it('regenerates codes and clears the entered authenticator value on success', async () => {
+        useAdminStore.getState().adminSyncSession({ isRecoveryRestricted: true });
         renderWithQuery(<AdminRecoveryCodes status={status} revealedCodes={[]} onCodesChanged={mocks.onCodesChanged} />);
         const input = screen.getByLabelText('admin.security.recovery.regenerateHint');
         fireEvent.change(input, { target: { value: '123456' } });
         fireEvent.click(screen.getByRole('button', { name: 'admin.security.recovery.regenerate' }));
         await waitFor(() => expect(mocks.onCodesChanged).toHaveBeenCalledWith(['NEW-ONE', 'NEW-TWO']));
         expect(input).toHaveValue('');
+        expect(useAdminStore.getState().isRecoveryRestricted).toBe(false);
     });
 });
 

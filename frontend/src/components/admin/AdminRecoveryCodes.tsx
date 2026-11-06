@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Copy, DownloadSimple, Key, WarningCircle } from '@phosphor-icons/react';
 import { adminSecurityAPI, type AdminRecoveryStatus } from '../../services/adminApi';
+import { useAdminStore } from '../../store/adminStore';
 import { Button } from '../ui/button';
 
 interface Props {
@@ -16,9 +17,12 @@ export default function AdminRecoveryCodes({ status, revealedCodes, onCodesChang
     const [totpCode, setTotpCode] = useState('');
     const [copied, setCopied] = useState(false);
     const [copyFailed, setCopyFailed] = useState(false);
+    const adminSyncSession = useAdminStore((state) => state.adminSyncSession);
     const regenerate = useMutation({
         mutationFn: () => adminSecurityAPI.regenerateTotpRecoveryCodes(totpCode),
         onSuccess: async ({ codes }) => {
+            // Only full authenticator sessions may regenerate, and a full code set completes enrollment.
+            adminSyncSession({ isRecoveryRestricted: false });
             setTotpCode('');
             await onCodesChanged(codes);
         },

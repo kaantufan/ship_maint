@@ -35,6 +35,7 @@ import {
     safeAdminReturnPath,
     tenantsAPI,
 } from './adminApi';
+import { useAdminStore } from '../store/adminStore';
 
 // Captured before beforeEach clears the registration calls.
 const rejectResponse = transport.interceptors.response.use.mock.calls[0][1] as (error: unknown) => Promise<unknown>;
@@ -199,6 +200,15 @@ describe('admin step-up redirect', () => {
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    it('switches to the security-only layout when MFA enrollment is incomplete', async () => {
+        useAdminStore.getState().adminSyncSession({ isRecoveryRestricted: false });
+        await expect(rejectResponse({
+            config: { url: '/admin/analytics/overview' },
+            response: { status: 403, data: { error: { code: 'ADMIN_MFA_ENROLLMENT_REQUIRED' } } },
+        })).rejects.toBeDefined();
+        expect(useAdminStore.getState().isRecoveryRestricted).toBe(true);
     });
 
     it('accepts only admin paths as the post-login destination', () => {

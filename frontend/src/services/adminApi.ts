@@ -299,6 +299,11 @@ adminApi.interceptors.response.use(
             useAdminStore.getState().adminLogout();
             redirectToAdminLogin('step-up');
         }
+        // Incomplete MFA enrollment (e.g. a spent recovery code) closes the whole control plane;
+        // switch the layout to its security-only mode instead of failing every page.
+        if (status === 403 && errorCode === 'ADMIN_MFA_ENROLLMENT_REQUIRED') {
+            useAdminStore.getState().adminSyncSession({ isRecoveryRestricted: true });
+        }
 
         // Bootstrap probes must be handled by their owning state machine. A
         // generic interceptor redirect here turns an expired `/auth/admin/me`
