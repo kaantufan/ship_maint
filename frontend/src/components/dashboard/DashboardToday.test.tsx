@@ -57,4 +57,16 @@ describe('DashboardToday priority hierarchy', () => {
     expect(screen.getByText('Critical priority')).toBeInTheDocument();
     expect(screen.getByText('Next task')).toBeInTheDocument();
   });
+
+  it('badges show the full count even when only the top three rows are listed', () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, name: `Overdue ${i}`, daysOverdue: i + 1 }));
+    render(
+      <MemoryRouter>
+        <DashboardToday overdue={many} actionItems={[]} upcoming={[]} showActionQueue={false} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByText(/^Overdue \d$/)).toHaveLength(3);
+    expect(screen.getByText('5')).toBeInTheDocument();
+  });
 });
