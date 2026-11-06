@@ -35,8 +35,10 @@ function serve(personnel: Personnel[]) {
   });
 }
 
-const personnelParams = () =>
-  get.mock.calls.filter(([url]) => url === '/admin/god/personnel').map(([, config]) => config?.params);
+const lastPersonnelParams = () => {
+  const calls = get.mock.calls.filter(([url]) => url === '/admin/god/personnel');
+  return calls[calls.length - 1]?.[1]?.params;
+};
 
 const optionLabels = (select: HTMLElement) =>
   within(select).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
@@ -58,7 +60,7 @@ describe('PersonnelTracking roles', () => {
 
     await user.selectOptions(roleFilter, 'MANAGER');
 
-    await waitFor(() => expect(personnelParams().at(-1)).toMatchObject({ role: 'MANAGER', page: 1 }));
+    await waitFor(() => expect(lastPersonnelParams()).toMatchObject({ role: 'MANAGER', page: 1 }));
   });
 
   async function openEditor(user: ReturnType<typeof userEvent.setup>) {

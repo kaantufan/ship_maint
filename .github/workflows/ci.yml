@@ -453,7 +453,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            god-dashboard/package-lock.json
 
       - name: Install frontend deps
         working-directory: frontend
@@ -476,6 +478,29 @@ jobs:
         with:
           name: frontend-coverage
           path: frontend/coverage/
+          retention-days: 7
+
+      - name: Install god-dashboard deps
+        working-directory: god-dashboard
+        run: npm ci
+
+      - name: Run god-dashboard tests with coverage
+        working-directory: god-dashboard
+        run: npm run test:coverage
+
+      - name: Enforce god-dashboard coverage ratchet and patch policy
+        run: >-
+          node scripts/check-coverage.cjs
+          --project god-dashboard
+          --base "$COVERAGE_BASE_SHA"
+          --head "$GITHUB_SHA"
+
+      - name: Upload god-dashboard coverage
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # releases/v7.0.1
+        with:
+          name: god-dashboard-coverage
+          path: god-dashboard/coverage/
           retention-days: 7
 
   mobile-quality:
