@@ -15,7 +15,7 @@ describe('checkExpiryStatus', () => {
             },
         };
 
-        const updated = await checkExpiryStatus(prisma as any, 'company-1');
+        const updated = await checkExpiryStatus(prisma as unknown as Parameters<typeof checkExpiryStatus>[0], 'company-1');
 
         expect(prisma.certificate.findMany).toHaveBeenCalledWith({
             where: { companyId: 'company-1', status: { notIn: [CertificateStatus.RENEWED, CertificateStatus.SUSPENDED] } },

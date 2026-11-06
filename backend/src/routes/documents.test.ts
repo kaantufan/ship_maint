@@ -340,9 +340,9 @@ describe('Documents Routes', () => {
         ['/upload/:maintenanceRecordId'],
         ['/upload/wo/:workOrderId'],
     ])('maps multipart failures on POST %s to 4xx instead of 500', async (path) => {
-        const multer = (await import('multer')).default as any;
+        const multer = (await import('multer')).default;
         const stack = getRouteStack(documentsRouter, 'post', path);
-        const errorMiddleware = stack[stack.findIndex((middleware: any) => middleware.multipartUpload) + 1];
+        const errorMiddleware = stack[stack.findIndex((middleware: { multipartUpload?: unknown }) => middleware.multipartUpload) + 1];
         const run = (error: unknown) => {
             const res = createMockRes();
             errorMiddleware(error, {}, res, vi.fn());

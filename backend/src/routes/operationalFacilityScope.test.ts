@@ -513,12 +513,12 @@ describe('operational facility scope', () => {
         ]);
 
         const activityRes = makeResponse();
-        await getRouteHandler(dashboardRouter, 'get', '/activity')({ user: requester, query: {} } as any, activityRes);
+        await getRouteHandler(dashboardRouter, 'get', '/activity')({ user: requester, query: {} }, activityRes);
         const actionsRes = makeResponse();
-        await getRouteHandler(dashboardRouter, 'get', '/recent-actions')({ user: requester, query: {} } as any, actionsRes);
+        await getRouteHandler(dashboardRouter, 'get', '/recent-actions')({ user: requester, query: {} }, actionsRes);
 
         expect(activityRes.body.data[0].description).toBe('Pump maintenance');
-        expect(actionsRes.body.data.map((action: any) => action.performedBy)).toEqual([null, null]);
+        expect(actionsRes.body.data.map((action: { performedBy: unknown }) => action.performedBy)).toEqual([null, null]);
         expect(JSON.stringify([activityRes.body, actionsRes.body])).not.toContain('Ada Tech');
     });
 

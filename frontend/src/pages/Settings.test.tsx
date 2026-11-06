@@ -222,7 +222,7 @@ describe('Settings responsive section navigation', () => {
     });
 
     it('keeps settings.ranks.permissionsLabel a plain string in every locale', () => {
-        const locales = import.meta.glob('../i18n/locales/*.json', { eager: true }) as Record<string, { default: any }>;
+        const locales = import.meta.glob('../i18n/locales/*.json', { eager: true }) as Record<string, { default: { settings: { ranks: { permissionsLabel: unknown } } } }>;
         expect(Object.keys(locales)).toHaveLength(11);
         for (const [file, mod] of Object.entries(locales)) {
             expect(typeof mod.default.settings.ranks.permissionsLabel, file).toBe('string');

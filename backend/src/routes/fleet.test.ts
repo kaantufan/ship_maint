@@ -297,7 +297,7 @@ describe('fleet selected-facility isolation', () => {
     });
 
     it('rejects REQUESTER in the mounted chain before facility resolution or cache', async () => {
-        mocks.authenticate.mockImplementationOnce((req: any, _res: unknown, next: () => void) => {
+        mocks.authenticate.mockImplementationOnce((req: { user?: unknown }, _res: unknown, next: () => void) => {
             req.user = { id: 'requester-a', companyId: COMPANY_ID, role: 'REQUESTER' };
             next();
         });
@@ -394,7 +394,7 @@ describe('fleet selected-facility isolation', () => {
         await getHandler('/alerts')(request(FACILITY_A), res);
 
         expect(res.statusCode).toBe(200);
-        expect(res.body.data.map((alert: any) => alert.severity)).toEqual(['critical', 'high']);
+        expect(res.body.data.map((alert: { severity: string }) => alert.severity)).toEqual(['critical', 'high']);
     });
 
     it.each(['/overview', '/health-scores', '/alerts', '/comparison'])(

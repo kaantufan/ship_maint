@@ -94,8 +94,11 @@ describe('POST /feedback notification delivery', () => {
 
 describe('feedback admin visibility', () => {
     function handler(method: string, path: string) {
-        const layer = (feedbackRouter as any).stack.find((l: any) => l.route?.path === path && l.route.methods[method]);
-        return layer.route.stack[layer.route.stack.length - 1].handle;
+        const { stack } = feedbackRouter as unknown as {
+            stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (...args: unknown[]) => Promise<void> }> } }>;
+        };
+        const layer = stack.find((l) => l.route?.path === path && l.route.methods[method])!;
+        return layer.route!.stack[layer.route!.stack.length - 1].handle;
     }
 
     beforeEach(() => vi.clearAllMocks());
@@ -112,7 +115,7 @@ describe('feedback admin visibility', () => {
         mocks.getTenantPrisma.mockReturnValue(db);
         const user = { id: 'owner-1', companyId: 'company-1', role: 'SUPER_ADMIN' };
         const json = vi.fn();
-        const res: any = { status: vi.fn(() => res), json };
+        const res: { status: ReturnType<typeof vi.fn>; json: typeof json } = { status: vi.fn(() => res), json };
 
         await handler('get', '/')({ user, query: {} }, res);
         expect(db.feedback.findMany.mock.calls[0][0].where).not.toHaveProperty('userId');

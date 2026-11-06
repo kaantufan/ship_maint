@@ -11,7 +11,10 @@ vi.mock('../middleware', () => ({
 import supportRouter from './support';
 
 function getRouteHandler(method: string, path: string) {
-    for (const layer of (supportRouter as any).stack) {
+    const { stack } = supportRouter as unknown as {
+        stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (...args: unknown[]) => Promise<void> }> } }>;
+    };
+    for (const layer of stack) {
         if (layer.route?.path === path && layer.route.methods[method]) {
             return layer.route.stack[layer.route.stack.length - 1].handle;
         }

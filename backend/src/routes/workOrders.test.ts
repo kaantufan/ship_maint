@@ -446,7 +446,7 @@ describe('GET /technician-suggestions', () => {
 describe('GET /technician-suggestions - role guard', () => {
     it('blocks REQUESTER before technician data is loaded', () => {
         const roleGuard = getRouteMiddleware(router, 'get', '/technician-suggestions', 1);
-        const req = createMockReq({ user: createMockUser({ role: 'REQUESTER' as any }) });
+        const req = createMockReq({ user: createMockUser({ role: UserRole.REQUESTER }) });
         const res = createMockRes();
         const next = vi.fn();
 
@@ -482,7 +482,7 @@ describe('GET /repeat-check', () => {
     it('returns the alert for a part in an accessible facility', async () => {
         mockPrisma.part.findFirst.mockResolvedValue({ system: { facilityId: 'facility-1' } });
         mockPrisma.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
-        (findRepeatIssueAlert as any).mockResolvedValue({ hasRepeat: false, count: 0 });
+        vi.mocked(findRepeatIssueAlert).mockResolvedValue({ hasRepeat: false, count: 0 } as never);
         const req = createMockReq({
             user: createMockPersonnel(),
             query: { partId: 'part-1', title: 'Pump leak' },

@@ -96,6 +96,7 @@ vi.mock('@prisma/client', async () => {
     const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client');
     return {
     PrismaClient: actual.PrismaClient,
+    CertificateStatus: actual.CertificateStatus,
     Prisma: {
         Decimal: actual.Prisma.Decimal,
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),

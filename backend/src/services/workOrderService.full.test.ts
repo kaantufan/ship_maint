@@ -1248,7 +1248,7 @@ describe('getWorkOrderStats', () => {
 
         await getWorkOrderStats(db);
 
-        const wheres = db.workOrder.count.mock.calls.map(([args]: any[]) => args.where);
+        const wheres = db.workOrder.count.mock.calls.map(([args]: [{ where: Record<string, unknown> }]) => args.where);
         expect(wheres[1].status).toEqual({ in: ['OPEN', 'ON_HOLD'] });
         expect(wheres[4].status).toEqual({ in: ['OPEN', 'IN_PROGRESS'] });
         expect(wheres[4].dueDate).toBeDefined();
