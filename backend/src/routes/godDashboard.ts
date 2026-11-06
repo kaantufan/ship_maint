@@ -793,7 +793,8 @@ router.put('/users/:id',
     param('id').isUUID(),
     requireAuditedAdminStepUp('GOD_USER_UPDATE'),
     body('name').optional().isString().isLength({ min: 2, max: 100 }),
-    body('role').optional().isIn(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
+    // Tenant SUPER_ADMIN is never assignable (tenantAccessService forbids it): such a row is hidden from and unmanageable by the tenant.
+    body('role').optional().isIn(['ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
     body('isActive').optional().isBoolean(),
     async (req: Request, res: Response) => {
         try {
