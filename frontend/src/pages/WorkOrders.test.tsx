@@ -9,6 +9,7 @@ const queryState = vi.hoisted(() => ({
     workOrders: undefined as any,
     facilities: undefined as any,
     personnel: undefined as any,
+    workOrdersKey: undefined as readonly unknown[] | undefined,
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -17,7 +18,10 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
             const root = queryKey[0];
-            if (root === 'workOrders') return { data: queryState.workOrders, isLoading: false };
+            if (root === 'workOrders') {
+                queryState.workOrdersKey = queryKey;
+                return { data: queryState.workOrders, isLoading: false };
+            }
             if (root === 'facilities') return { data: queryState.facilities, isLoading: false };
             if (root === 'personnel') return { data: queryState.personnel, isLoading: false };
             return { data: undefined, isLoading: false };
@@ -227,5 +231,7 @@ describe('WorkOrders direct create guard', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
         expect(screen.getByText(/21 - 40 common\.of 45/)).toBeInTheDocument();
+        // The requested page must reach the API params, not just the label.
+        expect(queryState.workOrdersKey?.[2]).toEqual(expect.objectContaining({ page: 2 }));
     });
 });
