@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Clock, X, Sparkle as Sparkles } from '@phosphor-icons/react';
 import { useTranslation, Trans } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { useAuthStore, isRoleAtLeast } from '../store/authStore';
 
 interface TrialBannerProps {
     trialEndsAt?: string | null;
@@ -13,6 +14,8 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
     const { t } = useTranslation();
     const [dismissed, setDismissed] = useState(false);
     const [daysLeft, setDaysLeft] = useState<number | null>(null);
+    // The subscription pages are ADMIN-only; other roles would be bounced to '/'.
+    const canManageSubscription = useAuthStore((state) => isRoleAtLeast(state.user, 'ADMIN'));
 
     useEffect(() => {
         if (!trialEndsAt || status !== 'trial') {
@@ -56,7 +59,7 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                         </span>
                     </>
                 )}
-                <Link
+                {canManageSubscription && <Link
                     to="/settings/subscription/unavailable"
                     className={`
                         ml-2 px-3 py-0.5 rounded-full text-xs font-semibold transition-colors duration-200
@@ -69,7 +72,7 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                     `}
                 >
                     {t('subscription.manageAction')}
-                </Link>
+                </Link>}
             </div>
             {!isExpired && (
                 <button

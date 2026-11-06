@@ -4,6 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
 import TrialBanner from './TrialBanner';
+import { useAuthStore, type User } from '../store/authStore';
+
+const asRole = (role: User['role']) => useAuthStore.setState({ user: { id: 'u', email: 'u@example.com', name: 'U', role, companyId: 'c', companyName: 'C' } });
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
@@ -19,6 +22,7 @@ describe('TrialBanner copy contract', () => {
     });
 
     it('routes plan changes to the dedicated subscription management page', async () => {
+        asRole('ADMIN');
         render(
             <MemoryRouter>
                 <TrialBanner trialEndsAt="2099-01-01T00:00:00.000Z" status="trial" />
@@ -26,5 +30,17 @@ describe('TrialBanner copy contract', () => {
         );
 
         expect(await screen.findByRole('link')).toHaveAttribute('href', '/settings/subscription/unavailable');
+    });
+
+    it('hides the ADMIN-only subscription link from other roles', () => {
+        asRole('MANAGER');
+        render(
+            <MemoryRouter>
+                <TrialBanner trialEndsAt="2099-01-01T00:00:00.000Z" status="trial" />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('trial.daysLeft')).toBeInTheDocument();
+        expect(screen.queryByRole('link')).toBeNull();
     });
 });
