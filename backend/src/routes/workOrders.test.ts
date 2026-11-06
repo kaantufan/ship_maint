@@ -897,6 +897,17 @@ describe('POST /:id/complete - complete work order', () => {
         );
     });
 
+    it('rejects an invalid completion body before calling the service', async () => {
+        invalidRequest([{ msg: 'version is required for optimistic locking', path: 'version' }]);
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(completeWorkOrder).not.toHaveBeenCalled();
+    });
+
     it('should handle BusinessRuleError as appropriate status', async () => {
         (completeWorkOrder as any).mockRejectedValue(
             new BusinessRuleError('Cannot complete: checklist items incomplete'),
@@ -937,6 +948,17 @@ describe('PATCH /:id/assign - assign work order', () => {
         expect(assignWorkOrder).toHaveBeenCalledWith(
             mockPrisma, 'wo-1', 'tech-1', 0, expect.any(Object),
         );
+    });
+
+    it('rejects a missing assignee instead of silently unassigning', async () => {
+        invalidRequest([{ msg: 'assignedToId is required', path: 'assignedToId' }]);
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { version: 0 } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(assignWorkOrder).not.toHaveBeenCalled();
     });
 
     it('should handle service error during assignment', async () => {

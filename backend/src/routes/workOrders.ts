@@ -547,6 +547,12 @@ router.post('/:id/complete',
     validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const updated = await completeWorkOrder(db, req.params.id, req.body, user);
@@ -568,6 +574,12 @@ router.patch('/:id/assign',
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;
