@@ -78,6 +78,9 @@ services:
       - "3310"
     volumes:
       - clamav_db:/var/lib/clamav
+    configs:
+      - source: clamd_conf
+        target: /etc/clamav/clamd.conf
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
       - /run/clamav:rw,noexec,nosuid,nodev,size=8m,mode=0750,uid=1000,gid=1000
@@ -250,6 +253,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
 
   worker:
     image: neryth-app
@@ -347,6 +354,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
 
   frontend:
     build:
@@ -377,6 +388,23 @@ services:
       - caddy_config:/config
     networks:
       - internal
+
+# The image's stock clamd.conf plus fail-closed alerts. The image's CLAMD_CONF_*
+# env mechanism needs a writable /etc/clamav, which this read-only, non-root
+# container does not have, and a bind-mounted repo file would break wherever the
+# compose file is copied out of the checkout. AlertEncrypted and AlertExceedsMax
+# make clamd answer "... FOUND" (scanner verdict INFECTED) for encrypted or
+# over-limit content instead of "stream: OK".
+configs:
+  clamd_conf:
+    content: |
+      LogFile /var/log/clamav/clamd.log
+      LogTime yes
+      LocalSocket /tmp/clamd.sock
+      TCPSocket 3310
+      User clamav
+      AlertExceedsMax yes
+      AlertEncrypted yes
 
 volumes:
   # The first PG15 -> PG16 transition uses new, SHA-bound volumes so the
