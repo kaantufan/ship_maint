@@ -7,8 +7,9 @@ import type { MobileMalwareScanner, MobileMultipartProvider } from './mobileAtta
 import { validateStorageStartup } from '../config/storage';
 import { getMalwareScannerConfig } from '../config/malwareScanner';
 import { resolveStorageBudgetHardLimit } from '../config';
-import { createLocalPrivateWriteBudget } from './storageService';
+import { createLocalPrivateWriteBudget, getS3PrivateObjectStore } from './storageService';
 import { createMobileLocalAttachmentProvider, type MobileLocalPartInput } from './mobileLocalAttachmentProvider';
+import { createMobileS3AttachmentProvider } from './mobileS3AttachmentProvider';
 import { createMobileMalwareScanner } from './mobileMalwareScanner';
 
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
@@ -246,7 +247,7 @@ export function createMobileAttachmentRuntime(
     const normalConfigured = normalKeys.some(key => Boolean(environment[key]?.trim()));
     if (configuration && normalConfigured) throw new Error('Normal and disposable mobile providers cannot be combined');
     if (!configuration) {
-        const normal = normalConfigured ? createNormalLocalRuntime(environment) : null;
+        const normal = normalConfigured ? createNormalRuntime(environment) : null;
         if (environment === defaultEnvironment) defaultAttachmentRuntime = normal;
         return normal;
     }
@@ -274,15 +275,14 @@ function normalSharedStorageRoot(directory: string): string {
     return real;
 }
 
-function createNormalLocalRuntime(environment: NodeJS.ProcessEnv): MobileAttachmentRuntime {
-    if (environment.MOBILE_ATTACHMENT_PROVIDER !== 'local'
+function createNormalRuntime(environment: NodeJS.ProcessEnv): MobileAttachmentRuntime {
+    const kind = environment.MOBILE_ATTACHMENT_PROVIDER;
+    if ((kind !== 'local' && kind !== 's3')
         || !environment.MOBILE_ATTACHMENT_UPLOAD_ORIGIN
         || !environment.MOBILE_ATTACHMENT_CAPABILITY_SECRET
-        || !environment.CLAMAV_HOST) throw new Error('Normal mobile LOCAL attachment configuration is incomplete');
+        || !environment.CLAMAV_HOST) throw new Error('Normal mobile attachment configuration is incomplete');
     const storage = validateStorageStartup(environment);
-    if (storage.provider !== 'local') throw new Error('Normal mobile LOCAL attachments require STORAGE_PROVIDER=local');
-    if (!path.isAbsolute(storage.uploadDir)) throw new Error('Normal mobile storage requires an absolute UPLOAD_DIR');
-    const root = normalSharedStorageRoot(storage.uploadDir);
+    if (storage.provider !== kind) throw new Error(`Normal mobile ${kind.toUpperCase()} attachments require STORAGE_PROVIDER=${kind}`);
     const origin = new URL(environment.MOBILE_ATTACHMENT_UPLOAD_ORIGIN);
     const hostname = origin.hostname.toLowerCase();
     const allowedUploadHosts = (environment.MOBILE_ATTACHMENT_UPLOAD_HOSTS ?? '')
@@ -298,6 +298,25 @@ function createNormalLocalRuntime(environment: NodeJS.ProcessEnv): MobileAttachm
         throw new Error('Normal mobile capability secret must be strong and isolated');
     }
     const scannerConfig = getMalwareScannerConfig(environment);
+    const runtime = kind === 's3'
+        ? createMobileS3AttachmentProvider({
+            ...getS3PrivateObjectStore(), uploadBaseUrl: origin.toString(),
+            capabilitySecret: secret, maxFileBytes: scannerConfig.maxBytes,
+        })
+        : createNormalLocalProvider(environment, storage, origin, secret, scannerConfig.maxBytes);
+    return {
+        provider: runtime.provider, receivePart: runtime.receivePart, authorizePart: runtime.authorizePart,
+        scanner: createMobileMalwareScanner({ reader: { openRead: runtime.openRead }, config: scannerConfig }),
+        allowedUploadHosts: [hostname],
+    };
+}
+
+function createNormalLocalProvider(
+    environment: NodeJS.ProcessEnv, storage: ReturnType<typeof validateStorageStartup>,
+    origin: URL, secret: string, maxFileBytes: number,
+) {
+    if (!path.isAbsolute(storage.uploadDir)) throw new Error('Normal mobile storage requires an absolute UPLOAD_DIR');
+    const root = normalSharedStorageRoot(storage.uploadDir);
     const withWriteBudget = createLocalPrivateWriteBudget({
         storageRoot: root, productionMode: environment.NODE_ENV === 'production',
         productionEnabled: storage.localProductionEnabled,
@@ -307,13 +326,8 @@ function createNormalLocalRuntime(environment: NodeJS.ProcessEnv): MobileAttachm
     try { fs.mkdirSync(mobileRoot, { mode: 0o700 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     ownedDirectory(mobileRoot, 'normal private storage');
-    const runtime = createMobileLocalAttachmentProvider({
+    return createMobileLocalAttachmentProvider({
         storageRoot: mobileRoot, uploadBaseUrl: origin.toString(),
-        capabilitySecret: secret, maxFileBytes: scannerConfig.maxBytes, withWriteBudget,
+        capabilitySecret: secret, maxFileBytes, withWriteBudget,
     });
-    return {
-        provider: runtime.provider, receivePart: runtime.receivePart, authorizePart: runtime.authorizePart,
-        scanner: createMobileMalwareScanner({ reader: { openRead: runtime.openRead }, config: scannerConfig }),
-        allowedUploadHosts: [hostname],
-    };
 }

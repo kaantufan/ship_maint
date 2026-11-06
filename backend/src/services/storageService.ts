@@ -116,6 +116,12 @@ export function assertTenantOwnedStorageKey(
     }
 }
 
+export type S3PrivateObjectStore = {
+    client: S3Client;
+    bucket: string;
+    withWriteBudget: <T>(additionalBytes: number, write: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
+};
+
 /**
  * S3-compatible storage service.
  * Works with AWS S3, Hetzner Object Storage, MinIO, Cloudflare R2, etc.
@@ -244,6 +250,41 @@ export class S3StorageService implements IStorageService {
         } finally {
             release?.();
         }
+    }
+
+    /** The caller reserves peak new bytes; zero-growth cleanup and replays stay possible at a full budget. */
+    async withPrivateWriteBudget<T>(
+        additionalBytes: number,
+        write: () => Promise<T>,
+        signal?: AbortSignal,
+    ): Promise<T> {
+        if (!Number.isSafeInteger(additionalBytes) || additionalBytes < 0) {
+            throw new Error('S3_STORAGE_BUDGET_INPUT_INVALID');
+        }
+        if (additionalBytes === 0 || config.storageBudgetHardLimitBytes == null) {
+            throwIfStorageReadAborted(signal);
+            return write();
+        }
+        const previousTail = this.budgetWriteTail;
+        let release: (() => void) | undefined;
+        this.budgetWriteTail = new Promise<void>((resolve) => { release = resolve; });
+        await previousTail;
+        try {
+            await this.assertWriteWithinBudget(additionalBytes, signal);
+            throwIfStorageReadAborted(signal);
+            return await write();
+        } finally {
+            release?.();
+        }
+    }
+
+    /** Shares this service's client, bucket and budget mutex with the private mobile attachment provider. */
+    privateObjectStore(): S3PrivateObjectStore {
+        return {
+            client: this.client,
+            bucket: this.bucket,
+            withWriteBudget: (additionalBytes, write, signal) => this.withPrivateWriteBudget(additionalBytes, write, signal),
+        };
     }
 
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {
@@ -797,4 +838,11 @@ export function getStorageService(): IStorageService {
     }
 
     return storageInstance;
+}
+
+/** The configured S3 client/bucket for private custody; any other provider is a configuration error. */
+export function getS3PrivateObjectStore(): S3PrivateObjectStore {
+    const storage = getStorageService();
+    if (!(storage instanceof S3StorageService)) throw new Error('STORAGE_PROVIDER_S3_REQUIRED');
+    return storage.privateObjectStore();
 }
