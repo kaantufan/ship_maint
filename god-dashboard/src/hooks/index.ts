@@ -1,4 +1,4 @@
-export { useLogin } from './useAuth';
+export { useLogin, useVerifyTotp } from './useAuth';
 
 export {
   useDashboardOverview,
