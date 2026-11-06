@@ -253,6 +253,7 @@ jobs:
             shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
+            god-dashboard/package-lock.json
 
       - name: Install shared dependencies
         working-directory: shared
@@ -267,6 +268,12 @@ jobs:
 
       - name: Install & build frontend
         working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install & build god-dashboard (tsc + vite)
+        working-directory: god-dashboard
         run: |
           npm ci
           npm run build

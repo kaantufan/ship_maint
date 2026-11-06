@@ -142,7 +142,7 @@
         "reason": "Not executable application source; validated by build, render, and deployment gates."
       },
       {
-        "regex": "^(?:shared|landing_page|mobile|zapier-integration|promotional-site)/",
+        "regex": "^(?:shared|landing_page|mobile|god-dashboard|zapier-integration|promotional-site)/",
         "classification": "non-instrumented package",
         "reason": "Outside the backend/frontend Vitest LCOV scopes and validated by package-specific gates."
       },
