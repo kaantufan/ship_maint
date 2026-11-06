@@ -45,6 +45,7 @@ vi.mock('../config', () => ({
 
 import {
     assertTenantOwnedStorageKey,
+    getS3PrivateObjectStore,
     getStorageService,
     S3StorageService,
     StorageBudgetExceededError,
@@ -356,5 +357,61 @@ describe('S3StorageService protected media cache metadata', () => {
             Bucket: 'private-bucket',
             Key: 'tenant-1/manuals/file.pdf',
         });
+    });
+});
+
+describe('S3 private write budget for mobile attachments', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockSend.mockResolvedValue({});
+        config.storageBudgetHardLimitBytes = null;
+    });
+
+    it('exposes the shared client, bucket and budget for private custody', async () => {
+        const store = getS3PrivateObjectStore();
+        expect(store.bucket).toBe('private-bucket');
+        expect(store.client.send).toBe(mockSend);
+        await expect(store.withWriteBudget(5, async () => 'written')).resolves.toBe('written');
+    });
+
+    it('rejects invalid reservations and honours cancellation without growth checks', async () => {
+        const service = new S3StorageService();
+        for (const bytes of [-1, 1.5, Number.NaN]) {
+            await expect(service.withPrivateWriteBudget(bytes, async () => 'x')).rejects.toThrow('S3_STORAGE_BUDGET_INPUT_INVALID');
+        }
+        const controller = new AbortController();
+        controller.abort();
+        await expect(service.withPrivateWriteBudget(0, async () => 'x', controller.signal)).rejects.toThrow();
+    });
+
+    it('allows growth inside the hard limit and blocks it beyond, while zero-growth work always runs', async () => {
+        config.storageBudgetHardLimitBytes = 10;
+        const service = new S3StorageService();
+        mockSend.mockResolvedValueOnce({ Versions: [{ Key: 'a', Size: 5 }], IsTruncated: false });
+        await expect(service.withPrivateWriteBudget(5, async () => 'ok')).resolves.toBe('ok');
+        mockSend.mockResolvedValueOnce({ Versions: [{ Key: 'a', Size: 6 }], IsTruncated: false });
+        const write = vi.fn(async () => 'never');
+        await expect(service.withPrivateWriteBudget(5, write)).rejects.toBeInstanceOf(StorageBudgetExceededError);
+        expect(write).not.toHaveBeenCalled();
+        mockSend.mockClear();
+        await expect(service.withPrivateWriteBudget(0, async () => 'cleanup')).resolves.toBe('cleanup');
+        expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('serializes budgeted writers and releases the mutex after a failure', async () => {
+        config.storageBudgetHardLimitBytes = 100;
+        const service = new S3StorageService();
+        mockSend.mockResolvedValue({ Versions: [], IsTruncated: false });
+        const order: string[] = [];
+        const first = service.withPrivateWriteBudget(1, async () => {
+            order.push('first:start');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            order.push('first:end');
+            throw new Error('boom');
+        });
+        const second = service.withPrivateWriteBudget(1, async () => { order.push('second'); });
+        await expect(first).rejects.toThrow('boom');
+        await second;
+        expect(order).toEqual(['first:start', 'first:end', 'second']);
     });
 });

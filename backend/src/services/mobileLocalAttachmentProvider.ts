@@ -90,7 +90,7 @@ function replaceRecord(directory: string, record: RecordState): void {
 function sameIdentity(record: RecordState, input: Omit<Identity, 'signal'>): boolean {
     return record.attachmentId === input.attachmentId && record.allocationId === input.allocationId && record.objectKey === input.objectKey;
 }
-function magic(prefix: Buffer, suffix: Buffer, size: number): string | null {
+export function magic(prefix: Buffer, suffix: Buffer, size: number): string | null {
     if (size >= 45 && prefix.length >= 29 && prefix.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
         && prefix.readUInt32BE(8) === 13 && prefix.subarray(12, 16).toString('ascii') === 'IHDR'
         && prefix.readUInt32BE(16) > 0 && prefix.readUInt32BE(20) > 0
