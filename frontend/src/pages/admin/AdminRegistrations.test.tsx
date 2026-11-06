@@ -25,6 +25,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import AdminRegistrations from './AdminRegistrations';
+import { useAdminStore } from '../../store/adminStore';
 
 function renderPage(initialEntry = '/admin/registrations') {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -39,6 +40,7 @@ function renderPage(initialEntry = '/admin/registrations') {
 
 describe('AdminRegistrations', () => {
     beforeEach(() => {
+        useAdminStore.setState({ adminUser: { id: 'admin-1', email: 'admin@neryth.test', name: 'Admin', role: 'PLATFORM_ADMIN', permissions: ['tenant.read', 'tenant.manage'] } });
         vi.clearAllMocks();
         mocks.list.mockResolvedValue({
             data: [{
@@ -93,6 +95,16 @@ describe('AdminRegistrations', () => {
             emailVerified: true,
             page: 1,
         })));
+    });
+
+    it('hides approval actions from roles without tenant.manage', async () => {
+        useAdminStore.setState({ adminUser: { id: 'support-1', email: 'support@neryth.test', name: 'Support', role: 'PLATFORM_SUPPORT', permissions: ['tenant.read'] } });
+        renderPage();
+
+        expect((await screen.findAllByText('Ada Operator')).length).toBeGreaterThan(0);
+        expect(screen.queryByRole('button', { name: 'admin.registrations.approve' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'admin.registrations.reject' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'admin.registrations.adjustDays' })).not.toBeInTheDocument();
     });
 
     it('keeps loading failures visible and retryable', async () => {

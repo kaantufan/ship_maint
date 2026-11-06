@@ -94,6 +94,7 @@ const adminUser = {
     email: 'admin@neryth.test',
     name: 'Platform Admin',
     role: 'SUPER_ADMIN' as const,
+    permissions: ['tenant.read', 'tenant.manage', 'tenant.impersonate', 'adminUser.read', 'adminUser.manage'] as const,
 };
 
 const tenant = {
@@ -628,6 +629,16 @@ describe('Tenant detail', () => {
         fireEvent.change(within(reactivateDialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Access revalidated' } });
         fireEvent.click(within(reactivateDialog).getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
         await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-3', { action: 'REACTIVATE', reason: 'Access revalidated' }));
+    });
+
+    it('hides tenant mutations from a read-only support role', async () => {
+        useAdminStore.setState({ adminUser: { ...adminUser, role: 'PLATFORM_SUPPORT', permissions: ['tenant.read'] } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+
+        expect(await screen.findByText('Mert Technician')).toBeInTheDocument();
+        for (const name of ['admin.tenants.detail.impersonate', 'admin.tenants.suspend', 'common.edit', 'admin.tenants.detail.suspendUser', 'admin.tenants.detail.addDomain']) {
+            expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+        }
     });
 
     it('shows the one-time DNS ownership record returned when a domain is added', async () => {

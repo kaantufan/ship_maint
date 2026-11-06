@@ -6,7 +6,17 @@ export interface AdminUser {
     name: string;
     role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
     type?: 'admin';
+    /** From /auth/admin/me (backend ADMIN_ROLE_PERMISSIONS); absent until the session is bootstrapped. */
+    permissions?: readonly AdminPermission[];
 }
+
+export type AdminPermission =
+    | 'tenant.read' | 'tenant.manage' | 'tenant.impersonate'
+    | 'activity.read' | 'usage.read' | 'threshold.manage'
+    | 'aiUsage.read' | 'aiQuota.manage'
+    | 'support.read' | 'support.reply' | 'support.message'
+    | 'adminUser.read' | 'adminUser.manage'
+    | 'security.read' | 'security.manage';
 
 export type AdminAuthLevel = 'PASSWORD' | 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
 
@@ -117,3 +127,7 @@ export const useAdminStore = create<AdminState>()((set, get) => ({
 export const isPlatformAdmin = (admin: AdminUser | null): boolean => {
     return admin?.role === 'PLATFORM_ADMIN';
 };
+
+/** Hides admin controls the role cannot use; deny-by-default until permissions are known. */
+export const useAdminCan = (permission: AdminPermission): boolean =>
+    useAdminStore((state) => Boolean(state.adminUser?.permissions?.includes(permission)));

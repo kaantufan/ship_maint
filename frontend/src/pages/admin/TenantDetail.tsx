@@ -18,6 +18,7 @@ import {
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
+import { useAdminCan } from '../../store/adminStore';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -90,6 +91,8 @@ export default function TenantDetailPage() {
     const { t, i18n } = useTranslation();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const canManage = useAdminCan('tenant.manage');
+    const canImpersonate = useAdminCan('tenant.impersonate');
 
     const [tenant, setTenant] = useState<TenantDetail | null>(null);
     const [loading, setLoading] = useState(true);
@@ -368,8 +371,8 @@ export default function TenantDetailPage() {
                     <p className="mt-1 flex items-center gap-2 font-mono text-xs text-n-muted"><Globe size={14} aria-hidden="true" />{tenant.subdomain}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" onClick={() => { setDialogError(null); setImpersonateOpen(true); }} leftIcon={<UserSwitch size={16} aria-hidden="true" />}>{t('admin.tenants.detail.impersonate')}</Button>
-                    {isSuspended ? <Button variant="success" loading={actionLoading} onClick={() => void handleActivate()} leftIcon={<Play size={16} aria-hidden="true" />}>{t('admin.tenants.activate')}</Button> : <Button variant="destructive" loading={actionLoading} onClick={() => { setDialogError(null); setSuspendOpen(true); }} leftIcon={<Pause size={16} aria-hidden="true" />}>{t('admin.tenants.suspend')}</Button>}
+                    {canImpersonate && <Button variant="outline" onClick={() => { setDialogError(null); setImpersonateOpen(true); }} leftIcon={<UserSwitch size={16} aria-hidden="true" />}>{t('admin.tenants.detail.impersonate')}</Button>}
+                    {canManage && (isSuspended ? <Button variant="success" loading={actionLoading} onClick={() => void handleActivate()} leftIcon={<Play size={16} aria-hidden="true" />}>{t('admin.tenants.activate')}</Button> : <Button variant="destructive" loading={actionLoading} onClick={() => { setDialogError(null); setSuspendOpen(true); }} leftIcon={<Pause size={16} aria-hidden="true" />}>{t('admin.tenants.suspend')}</Button>)}
                 </div>
             </div>
 
@@ -386,7 +389,7 @@ export default function TenantDetailPage() {
                 <section className="card p-5 sm:p-6">
                     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                         <div><p className="label mb-1">{t('common.details')}</p><h2 className="text-lg font-semibold text-n-text">{tenant.name}</h2></div>
-                        {!editing ? <Button variant="ghost" size="sm" onClick={() => { setError(null); setEditing(true); }} leftIcon={<PencilSimple size={15} />}>{t('common.edit')}</Button> : <div className="flex gap-2"><Button variant="ghost" size="sm" disabled={saving} onClick={() => setEditing(false)}>{t('common.cancel')}</Button><Button size="sm" loading={saving} onClick={(event) => void handleSave(event)} leftIcon={<FloppyDisk size={15} />}>{t('common.save')}</Button></div>}
+                        {!canManage ? null : !editing ? <Button variant="ghost" size="sm" onClick={() => { setError(null); setEditing(true); }} leftIcon={<PencilSimple size={15} />}>{t('common.edit')}</Button> : <div className="flex gap-2"><Button variant="ghost" size="sm" disabled={saving} onClick={() => setEditing(false)}>{t('common.cancel')}</Button><Button size="sm" loading={saving} onClick={(event) => void handleSave(event)} leftIcon={<FloppyDisk size={15} />}>{t('common.save')}</Button></div>}
                     </div>
                     <form onSubmit={handleSave} className="grid gap-5 sm:grid-cols-2">
                         <div><label htmlFor="tenant-name" className="label">{t('common.name')}</label><input id="tenant-name" className="input mt-2" value={editing ? editForm.name : tenant.name} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, name: event.target.value }))} /></div>
@@ -427,7 +430,7 @@ export default function TenantDetailPage() {
                                 <div className="mt-2 flex flex-wrap gap-2"><span className="badge badge-neutral">{tenantUserRoleLabel(user.role, t)}</span><span className={`badge ${suspended ? 'badge-neutral' : 'badge-success'}`}>{suspended ? t('accessManagement.inactive') : t('common.active')}</span><span className={`badge ${user.emailVerified ? 'badge-success' : 'badge-warning'}`}>{user.emailVerified ? t('admin.registrations.verified') : t('admin.registrations.unverified')}</span></div>
                                 {protectedAdmin && <p className="mt-2 text-xs text-n-warn">{t('admin.tenants.detail.lastActiveAdmin')}</p>}
                             </div>
-                            {suspended ? <Button size="sm" variant="outline" onClick={() => openTenantUserAction(user, 'REACTIVATE')}>{t('admin.tenants.detail.reactivateUser')}</Button> : <Button size="sm" variant="destructive" disabled={protectedAdmin} onClick={() => openTenantUserAction(user, 'SUSPEND')}>{t('admin.tenants.detail.suspendUser')}</Button>}
+                            {!canManage ? null : suspended ? <Button size="sm" variant="outline" onClick={() => openTenantUserAction(user, 'REACTIVATE')}>{t('admin.tenants.detail.reactivateUser')}</Button> : <Button size="sm" variant="destructive" disabled={protectedAdmin} onClick={() => openTenantUserAction(user, 'SUSPEND')}>{t('admin.tenants.detail.suspendUser')}</Button>}
                         </div>;
                     })}
                 </div>}
@@ -436,9 +439,9 @@ export default function TenantDetailPage() {
 
             {import.meta.env.VITE_ENABLE_CUSTOM_DOMAINS === 'true' && <section className="card p-5 sm:p-6">
                 <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="label mb-1">{t('admin.tenants.detail.customDomains')}</p><h2 className="text-lg font-semibold text-n-text">{tenant.name}</h2></div><Globe size={22} className="text-n-accent" aria-hidden="true" /></div>
-                {domains.length > 0 ? <div className="space-y-2">{domains.map((domain) => <div key={domain.id} className="flex flex-col gap-3 rounded-btn border border-n-border bg-n-bg p-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="truncate font-mono text-sm text-n-text">{domain.domain}</p><span className={`badge mt-2 ${isVerified(domain) ? 'badge-success' : 'badge-warning'}`}>{isVerified(domain) ? <><CheckCircle size={12} aria-hidden="true" />{t('admin.tenants.detail.verified')}</> : t('personnel.pending')}</span></div><div className="flex gap-2"><Button variant="ghost" size="sm" disabled={Boolean(isVerified(domain)) || domainLoading === domain.id} loading={domainLoading === domain.id && !isVerified(domain)} onClick={() => void handleVerifyDomain(domain.id)}>{t('admin.tenants.detail.verify')}</Button><Button variant="ghost" size="sm" className="text-n-crit" disabled={domainLoading === domain.id} onClick={() => { setDialogError(null); setRemoveTarget(domain); }} leftIcon={<Trash size={14} aria-hidden="true" />}>{t('common.remove')}</Button></div></div>)}</div> : <div className="rounded-btn border border-dashed border-n-border px-4 py-8 text-center text-sm text-n-muted">{t('admin.tenants.detail.noDomains')}</div>}
+                {domains.length > 0 ? <div className="space-y-2">{domains.map((domain) => <div key={domain.id} className="flex flex-col gap-3 rounded-btn border border-n-border bg-n-bg p-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="truncate font-mono text-sm text-n-text">{domain.domain}</p><span className={`badge mt-2 ${isVerified(domain) ? 'badge-success' : 'badge-warning'}`}>{isVerified(domain) ? <><CheckCircle size={12} aria-hidden="true" />{t('admin.tenants.detail.verified')}</> : t('personnel.pending')}</span></div>{canManage && <div className="flex gap-2"><Button variant="ghost" size="sm" disabled={Boolean(isVerified(domain)) || domainLoading === domain.id} loading={domainLoading === domain.id && !isVerified(domain)} onClick={() => void handleVerifyDomain(domain.id)}>{t('admin.tenants.detail.verify')}</Button><Button variant="ghost" size="sm" className="text-n-crit" disabled={domainLoading === domain.id} onClick={() => { setDialogError(null); setRemoveTarget(domain); }} leftIcon={<Trash size={14} aria-hidden="true" />}>{t('common.remove')}</Button></div>}</div>)}</div> : <div className="rounded-btn border border-dashed border-n-border px-4 py-8 text-center text-sm text-n-muted">{t('admin.tenants.detail.noDomains')}</div>}
                 {dnsInstructions && <div className="mt-4 rounded-btn border border-n-accent/30 bg-n-accent/10 p-4 text-sm" role="status"><p className="font-semibold text-n-text">{t('admin.tenants.detail.dnsInstructionsTitle')}</p><p className="mt-1 text-xs text-n-muted">{t('admin.tenants.detail.dnsChallengeShownOnce')}</p><dl className="mt-3 space-y-2 font-mono text-xs">{[dnsInstructions.record, dnsInstructions.ownershipChallenge].map((record) => <div key={`${record.type}-${record.name}`} className="break-all"><dt className="text-n-muted">{record.type} {record.name}</dt><dd className="text-n-text">{record.value}</dd></div>)}</dl></div>}
-                <form onSubmit={handleAddDomain} className="mt-5 flex flex-col gap-2 sm:flex-row"><label htmlFor="new-domain" className="sr-only">{t('admin.tenants.detail.customDomains')}</label><input id="new-domain" type="text" inputMode="url" className="input flex-1" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} disabled={domainLoading === 'new'} /><Button type="submit" disabled={!newDomain.trim()} loading={domainLoading === 'new'} leftIcon={<Plus size={15} aria-hidden="true" />}>{t('admin.tenants.detail.addDomain')}</Button></form>
+                {canManage && <form onSubmit={handleAddDomain} className="mt-5 flex flex-col gap-2 sm:flex-row"><label htmlFor="new-domain" className="sr-only">{t('admin.tenants.detail.customDomains')}</label><input id="new-domain" type="text" inputMode="url" className="input flex-1" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} disabled={domainLoading === 'new'} /><Button type="submit" disabled={!newDomain.trim()} loading={domainLoading === 'new'} leftIcon={<Plus size={15} aria-hidden="true" />}>{t('admin.tenants.detail.addDomain')}</Button></form>}
             </section>}
 
             <AdminDialog open={suspendOpen} title={t('admin.tenants.suspend')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setSuspendOpen(false); }} size="sm">

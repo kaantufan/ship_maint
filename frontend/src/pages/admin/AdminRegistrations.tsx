@@ -16,6 +16,7 @@ import {
     type AdminRegistrationRecord,
     type AdminSubscriptionStatus,
 } from '../../services/adminApi';
+import { useAdminCan } from '../../store/adminStore';
 import { Button } from '../../components/ui/button';
 import { planNameKey } from '../../config/subscriptionOffers';
 import AdminDialog from './AdminDialog';
@@ -100,6 +101,7 @@ function actionErrorMessage(error: unknown, fallback: string) {
 
 export default function AdminRegistrations() {
     const { t, i18n } = useTranslation();
+    const canManage = useAdminCan('tenant.manage');
     const [params, setParams] = useSearchParams();
     const requestedPage = Number(params.get('page') || '1');
     const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
@@ -192,9 +194,11 @@ export default function AdminRegistrations() {
     };
 
     const canApprove = (registration: AdminRegistrationRecord) =>
-        registration.status === 'PENDING_ADMIN_APPROVAL'
+        canManage
+        && registration.status === 'PENDING_ADMIN_APPROVAL'
         && registration.subscription.status === 'PENDING_ADMIN_APPROVAL';
     const canAdjustDays = (registration: AdminRegistrationRecord) =>
+        canManage &&
         registration.status === 'APPROVED' && registration.subscription.status === 'TRIALING';
 
     const renderActions = (registration: AdminRegistrationRecord, mobile = false) => (
