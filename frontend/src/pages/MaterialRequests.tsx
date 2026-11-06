@@ -53,7 +53,7 @@ export default function MaterialRequests() {
     const { can } = useCapabilities(null);
     const queryClient = useQueryClient();
     const [searchParams, setSearchParams] = useSearchParams();
-    const [view, setView] = useState<RequestView>(searchParams.get('view') === 'pending-approvals' ? 'pending-approvals' : 'my-requests');
+    const [requestedView, setView] = useState<RequestView>(searchParams.get('view') === 'pending-approvals' ? 'pending-approvals' : 'my-requests');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id ?? '');
     const [showCreate, setShowCreate] = useState(false);
     const [reason, setReason] = useState('');
@@ -69,6 +69,8 @@ export default function MaterialRequests() {
     const facilities = useMemo(() => facilitiesFromResponse(facilitiesQuery.data), [facilitiesQuery.data]);
     const selectedFacilityId = facilityFilter || currentFacility?.id;
     const canApprove = can('procurement.approve') && user?.role !== 'REQUESTER' && user?.role !== 'VIEWER';
+    // A pending-approvals deep link must not strand non-approvers on a hidden, always-empty tab.
+    const view: RequestView = canApprove ? requestedView : 'my-requests';
     const canCreate = can('material-requests.create');
     const changeView = (next: RequestView) => {
         setView(next);
