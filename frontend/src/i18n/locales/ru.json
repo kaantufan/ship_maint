@@ -2698,6 +2698,10 @@
   "workOrders_comments_emptyHint": "Начните беседу!",
   "workOrders_comments_userTyping": "{{name}} печатает...",
   "workOrders_comments_peopleTyping": "{{count}} человек печатают...",
+  "impersonation": {
+    "handoffStarting": "Запуск сеанса имперсонации…",
+    "handoffFailed": "Эта ссылка имперсонации недействительна, уже использована или истекла. Запустите имперсонацию заново из консоли администратора."
+  },
   "admin": {
     "errors": {
       "stepUpRequired": "В целях безопасности войдите снова, чтобы подтвердить это действие.",

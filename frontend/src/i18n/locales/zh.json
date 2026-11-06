@@ -2698,6 +2698,10 @@
   "workOrders_comments_emptyHint": "开始对话吧！",
   "workOrders_comments_userTyping": "{{name}} 正在输入...",
   "workOrders_comments_peopleTyping": "{{count}} 人正在输入...",
+  "impersonation": {
+    "handoffStarting": "正在启动模拟会话…",
+    "handoffFailed": "此模拟链接无效、已使用或已过期。请从管理控制台重新开始模拟。"
+  },
   "admin": {
     "errors": {
       "stepUpRequired": "为了您的安全，请重新登录以确认此操作。",

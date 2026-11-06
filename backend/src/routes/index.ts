@@ -5,6 +5,7 @@ import adminBootstrapRoutes, { requireAdminBootstrapEnrollment } from './adminBo
 import adminRoutes, { checkDomainHandler } from './admin';
 import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
+import impersonationHandoffRoutes from './impersonationHandoff';
 import facilityRoutes from './facilities';
 import facilityTypeRoutes from './facilityTypes';
 import systemRoutes from './systems';
@@ -145,6 +146,7 @@ const v1 = Router();
 
 // Keep the public admin login URL stable and route it through the dedicated
 // password-session flow before the legacy tenant-user auth router.
+v1.use('/auth/impersonation', impersonationHandoffRoutes);
 v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);

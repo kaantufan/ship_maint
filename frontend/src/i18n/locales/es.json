@@ -2698,6 +2698,10 @@
   "workOrders_comments_emptyHint": "¡Inicia la conversación!",
   "workOrders_comments_userTyping": "{{name}} está escribiendo...",
   "workOrders_comments_peopleTyping": "{{count}} personas están escribiendo...",
+  "impersonation": {
+    "handoffStarting": "Iniciando la sesión de suplantación…",
+    "handoffFailed": "Este enlace de suplantación no es válido, ya se usó o ha caducado. Inicie la suplantación de nuevo desde la consola de administración."
+  },
   "admin": {
     "errors": {
       "stepUpRequired": "Por su seguridad, vuelva a iniciar sesión para confirmar esta acción.",

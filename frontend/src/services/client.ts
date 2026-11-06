@@ -224,6 +224,7 @@ api.interceptors.response.use(
             if (
                 originalRequest.url?.includes('/auth/login')
                 || originalRequest.url?.includes('/auth/select-workspace')
+                || originalRequest.url?.includes('/auth/impersonation/exchange')
             ) {
                 return Promise.reject(error);
             }

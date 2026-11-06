@@ -19,8 +19,6 @@ import {
 import toast from 'react-hot-toast';
 import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
-import { useAdminStore } from '../../store/adminStore';
-import { useAuthStore } from '../../store/authStore';
 import AdminDialog from './AdminDialog';
 
 interface TenantDomain {
@@ -92,8 +90,6 @@ export default function TenantDetailPage() {
     const { t, i18n } = useTranslation();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
-    const { startImpersonation } = useAdminStore();
-    const { login: authLogin } = useAuthStore();
 
     const [tenant, setTenant] = useState<TenantDetail | null>(null);
     const [loading, setLoading] = useState(true);
@@ -249,10 +245,9 @@ export default function TenantDetailPage() {
         setDialogError(null);
         try {
             const result = await tenantsAPI.impersonate(id, { confirmPassword });
-            if (!result?.success || !result.data?.token) throw new Error(t('common.operationFailed'));
-            startImpersonation(result.data.token, tenant.name);
-            authLogin(result.data.token, result.data.user);
-            navigate('/');
+            if (!result?.success || !result.data?.url) throw new Error(t('common.operationFailed'));
+            // The tenant app spends the one-time code; the admin origin never holds a tenant token.
+            window.location.assign(result.data.url);
         } catch (impersonateError) {
             setDialogError(adminErrorMessage(impersonateError, t, t('common.operationFailed')));
         } finally {

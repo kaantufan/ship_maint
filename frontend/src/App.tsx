@@ -48,6 +48,7 @@ const SubscriptionManage = lazy(() => import('./pages/SubscriptionManage'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const DeviceReset = lazy(() => import('./pages/DeviceReset'));
+const ImpersonationHandoff = lazy(() => import('./pages/ImpersonationHandoff'));
 const DeviceManagement = lazy(() => import('./pages/DeviceManagement'));
 const ScanRedirect = lazy(() => import('./pages/ScanRedirect'));
 const Reports = lazy(() => import('./pages/Reports'));
@@ -275,6 +276,7 @@ export function TenantRoutes() {
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
+            <Route path="/impersonate" element={<ImpersonationHandoff />} />
             <Route path="/onboarding" element={
                 <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
             } />
@@ -385,6 +387,7 @@ export function FullRoutes() {
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
+            <Route path="/impersonate" element={<ImpersonationHandoff />} />
             <Route path="/onboarding" element={
                 <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
             } />

@@ -2698,6 +2698,10 @@
   "workOrders_comments_emptyHint": "Lancez la conversation !",
   "workOrders_comments_userTyping": "{{name}} est en train d'écrire...",
   "workOrders_comments_peopleTyping": "{{count}} personnes sont en train d'écrire...",
+  "impersonation": {
+    "handoffStarting": "Démarrage de la session d’usurpation…",
+    "handoffFailed": "Ce lien d’usurpation est invalide, déjà utilisé ou expiré. Relancez l’usurpation depuis la console d’administration."
+  },
   "admin": {
     "errors": {
       "stepUpRequired": "Pour votre sécurité, reconnectez-vous pour confirmer cette action.",

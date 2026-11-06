@@ -2698,6 +2698,10 @@
   "workOrders_comments_emptyHint": "Starten Sie die Unterhaltung!",
   "workOrders_comments_userTyping": "{{name}} schreibt gerade...",
   "workOrders_comments_peopleTyping": "{{count}} Personen schreiben gerade...",
+  "impersonation": {
+    "handoffStarting": "Imitationssitzung wird gestartet…",
+    "handoffFailed": "Dieser Imitationslink ist ungültig, bereits verwendet oder abgelaufen. Starten Sie die Imitation erneut in der Admin-Konsole."
+  },
   "admin": {
     "errors": {
       "stepUpRequired": "Melden Sie sich zu Ihrer Sicherheit erneut an, um diese Aktion zu bestätigen.",

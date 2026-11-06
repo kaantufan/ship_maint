@@ -167,7 +167,7 @@ beforeEach(() => {
     mocks.tenantsAPI.update.mockResolvedValue({ success: true });
     mocks.tenantsAPI.suspend.mockResolvedValue({ success: true });
     mocks.tenantsAPI.activate.mockResolvedValue({ success: true });
-    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { token: 'tenant-token', refreshToken: 'refresh-token', user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
+    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { url: 'https://app.neryth.test/impersonate#code=one-time-code', user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
     mocks.tenantsAPI.addDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.verifyDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.removeDomain.mockResolvedValue({ success: true });
@@ -579,10 +579,17 @@ describe('Tenant detail', () => {
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
         const impersonateDialog = screen.getByRole('dialog');
         fireEvent.change(within(impersonateDialog).getByLabelText('auth.password'), { target: { value: 'ConfirmPassword123' } });
-        fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
-        await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
-        expect(screen.getByTestId('location')).toHaveTextContent('/');
-        expect(useAuthStore.getState().token).toBe('tenant-token');
+        const assign = vi.fn();
+        vi.stubGlobal('location', { ...window.location, assign });
+        try {
+            fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
+            await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
+            // The admin origin hands off to the tenant app and never stores the tenant session itself.
+            await waitFor(() => expect(assign).toHaveBeenCalledWith('https://app.neryth.test/impersonate#code=one-time-code'));
+            expect(useAuthStore.getState().token).toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     it('activates a suspended tenant and handles a missing tenant', async () => {
