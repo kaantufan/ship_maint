@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
-const { database, assertFacilityAccessMock } = vi.hoisted(() => ({
+const { database, assertFacilityAccessMock, assertFacilityReadAccessMock } = vi.hoisted(() => ({
   database: {
     complianceCheck: { findFirst: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
     complianceFramework: { findUnique: vi.fn() },
@@ -10,13 +10,17 @@ const { database, assertFacilityAccessMock } = vi.hoisted(() => ({
     facility: { findUnique: vi.fn() },
   },
   assertFacilityAccessMock: vi.fn(),
+  assertFacilityReadAccessMock: vi.fn(),
 }));
 
 vi.mock('../middleware', () => ({
   authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('../middleware/facilityAccess', () => ({ assertFacilityAccess: assertFacilityAccessMock }));
+vi.mock('../middleware/facilityAccess', () => ({
+  assertFacilityAccess: assertFacilityAccessMock,
+  assertFacilityReadAccess: assertFacilityReadAccessMock,
+}));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => database) }));
 vi.mock('../config/logger', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
@@ -63,6 +67,7 @@ describe('compliance route facility isolation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     assertFacilityAccessMock.mockResolvedValue(true);
+    assertFacilityReadAccessMock.mockResolvedValue(true);
   });
 
   it('updates a check only after resolving its facility and actor access', async () => {
@@ -93,7 +98,7 @@ describe('compliance route facility isolation', () => {
     ['/frameworks/:id/stats', { params: { id: 'framework-1' }, query: { facilityId: 'facility-1' } }],
     ['/facility/:facilityId/overview', { params: { facilityId: 'facility-1' } }],
   ])('denies GET %s before any tenant data read', async (path, overrides) => {
-    assertFacilityAccessMock.mockResolvedValue(false);
+    assertFacilityReadAccessMock.mockResolvedValue(false);
     const request = req(overrides);
     const res = createMockRes();
 
@@ -105,7 +110,7 @@ describe('compliance route facility isolation', () => {
 
   it('denies a single check outside the actor facility scope', async () => {
     database.complianceCheck.findUnique.mockResolvedValue({ id: 'check-1', facilityId: 'facility-2' });
-    assertFacilityAccessMock.mockResolvedValue(false);
+    assertFacilityReadAccessMock.mockResolvedValue(false);
     const request = req({ params: { id: 'check-1' } });
     const res = createMockRes();
 
@@ -113,5 +118,21 @@ describe('compliance route facility isolation', () => {
 
     expect(res.statusCode).toBe(403);
     expect(res.body.error.code).toBe('FACILITY_FORBIDDEN');
+  });
+
+  it('keeps writes on the active-facility rule while reads use the audit-history rule', async () => {
+    database.complianceCheck.findFirst.mockResolvedValue({ facilityId: 'facility-inactive' });
+    assertFacilityAccessMock.mockResolvedValue(false);
+    assertFacilityReadAccessMock.mockResolvedValue(true);
+    const writeRes = createMockRes();
+    await handler('put', '/checks/:id')(req({ params: { id: 'check-1' }, body: { status: 'compliant' } }), writeRes);
+    expect(writeRes.statusCode).toBe(403);
+    expect(updateCheckStatus).not.toHaveBeenCalled();
+
+    database.complianceCheck.findUnique.mockResolvedValue({ id: 'check-1', facilityId: 'facility-inactive' });
+    const readRes = createMockRes();
+    await handler('get', '/checks/:id')(req({ params: { id: 'check-1' } }), readRes);
+    expect(readRes.statusCode).not.toBe(403);
+    expect(assertFacilityReadAccessMock).toHaveBeenCalled();
   });
 });

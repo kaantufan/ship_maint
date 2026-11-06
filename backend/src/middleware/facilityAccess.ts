@@ -61,6 +61,27 @@ export async function assertFacilityAccess(
 }
 
 /**
+ * Read access for audit history (certificates, surveys, compliance): same as
+ * assertFacilityAccess, except ADMIN and SUPER_ADMIN may also read an inactive or
+ * deactivated facility of their own company so past records stay auditable.
+ * Writes must keep using assertFacilityAccess, which refuses inactive facilities for everyone.
+ */
+export async function assertFacilityReadAccess(
+    user: FacilityUser,
+    facilityId: string | null | undefined
+): Promise<boolean> {
+    if (isAdminRole(user.role) && facilityId) {
+        const db = getTenantPrisma(user.companyId);
+        const facility = await db.facility.findFirst({
+            where: { id: facilityId },
+            select: { id: true }
+        });
+        return !!facility;
+    }
+    return assertFacilityAccess(user, facilityId);
+}
+
+/**
  * Returns the list of active, non-deleted facility IDs a user is assigned to. Used to scope list/stats
  * queries for non-admin users when no explicit facilityId is supplied:
  *   where.facilityId = { in: await getAssignedFacilityIds(user.id) }

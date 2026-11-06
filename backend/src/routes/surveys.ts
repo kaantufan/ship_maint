@@ -3,7 +3,7 @@ import { validationResult, body, param, query } from 'express-validator';
 import {authenticate, requireRole} from '../middleware';
 import { SurveyFindingSeverity, SurveyStatus, SurveyType, ClassSociety, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
-import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertFacilityReadAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     listSurveys,
@@ -23,9 +23,14 @@ import logger from '../config/logger';
 
 const router = Router();
 
-// Same active-facility rule as the other facility-gated modules (admins included)
+// Writes: active facilities only, for everyone (same rule as the other facility-gated modules)
 async function hasFacilityAccess(user: { id: string; role: UserRole; companyId: string }, facilityId: string): Promise<boolean> {
     return assertFacilityAccess(user, facilityId);
+}
+
+// Reads keep audit history: admins may also read inactive facilities
+async function hasFacilityReadAccess(user: { id: string; role: UserRole; companyId: string }, facilityId: string): Promise<boolean> {
+    return assertFacilityReadAccess(user, facilityId);
 }
 
 // Validation helpers
@@ -84,7 +89,7 @@ router.get('/',
             let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
 
             // Check facility access for non-admin users
-            if (facilityId && !(await hasFacilityAccess(user, facilityId as string))) {
+            if (facilityId && !(await hasFacilityReadAccess(user, facilityId as string))) {
                 res.status(403).json({
                     error: { code: 'FORBIDDEN', message: 'No access to this facility' }
                 });
@@ -140,7 +145,7 @@ router.get('/stats',
 
             // run-2 #18 — facility isolation: a non-admin may only request stats for a
             // facility they are assigned to.
-            if (facilityId && !(await assertFacilityAccess(user, facilityId as string))) {
+            if (facilityId && !(await assertFacilityReadAccess(user, facilityId as string))) {
                 res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
                 return;
             }
@@ -176,7 +181,7 @@ router.get('/upcoming',
             let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
 
             // run-2 #18 — facility isolation on upcoming surveys
-            if (facilityId && !(await assertFacilityAccess(user, facilityId as string))) {
+            if (facilityId && !(await assertFacilityReadAccess(user, facilityId as string))) {
                 res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
                 return;
             }
@@ -227,7 +232,7 @@ router.get('/:id',
             }
 
             // Check facility access for non-admin users
-            if (!await hasFacilityAccess(user, survey.facilityId)) {
+            if (!await hasFacilityReadAccess(user, survey.facilityId)) {
                 res.status(403).json({
                     error: { code: 'FORBIDDEN', message: 'No access to this survey' }
                 });

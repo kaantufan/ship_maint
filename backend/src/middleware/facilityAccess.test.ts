@@ -18,7 +18,7 @@ vi.mock('../config/tenantPrisma', () => ({
   })),
 }));
 
-import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from './facilityAccess';
+import { assertFacilityAccess, assertFacilityReadAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from './facilityAccess';
 
 describe('assertWorkOrderAccess selected-facility contract', () => {
   beforeEach(() => {
@@ -87,6 +87,23 @@ describe('deleted or deactivated facilities revoke access', () => {
       select: { id: true },
     });
     expect(await assertFacilityAccess(admin, null)).toBe(true);
+  });
+
+  it('lets admins read an inactive facility but never a facility of another company, and keeps non-admins out', async () => {
+    const admin = { id: 'admin-1', role: UserRole.SUPER_ADMIN, companyId: 'company-1' };
+    expect(await assertFacilityReadAccess(admin, 'facility-inactive')).toBe(true);
+    // No isActive filter: history of a deactivated facility stays readable (tenant client scopes the company).
+    expect(mocks.facilityFindFirst).toHaveBeenCalledWith({ where: { id: 'facility-inactive' }, select: { id: true } });
+
+    mocks.facilityFindFirst.mockResolvedValue(null);
+    expect(await assertFacilityReadAccess(admin, 'facility-foreign')).toBe(false);
+
+    const tech = { id: 'tech-1', role: UserRole.TECHNICIAN, companyId: 'company-1' };
+    expect(await assertFacilityReadAccess(tech, 'facility-inactive')).toBe(false);
+    expect(mocks.facilityAssignmentFindFirst).toHaveBeenCalledWith({
+      where: { userId: 'tech-1', facilityId: 'facility-inactive', facility: ACTIVE },
+      select: { id: true },
+    });
   });
 
   it('lists only active, non-deleted assigned facilities', async () => {

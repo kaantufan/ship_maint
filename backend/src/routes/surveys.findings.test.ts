@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SurveyFindingSeverity } from '@prisma/client';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
-const { db, assertFacilityAccessMock } = vi.hoisted(() => ({
+const { db, assertFacilityAccessMock, assertFacilityReadAccessMock } = vi.hoisted(() => ({
   db: {},
   assertFacilityAccessMock: vi.fn(),
+  assertFacilityReadAccessMock: vi.fn(),
 }));
 
 vi.mock('../middleware', () => ({
@@ -13,6 +14,7 @@ vi.mock('../middleware', () => ({
 }));
 vi.mock('../middleware/facilityAccess', () => ({
   assertFacilityAccess: assertFacilityAccessMock,
+  assertFacilityReadAccess: assertFacilityReadAccessMock,
   getAssignedFacilityIds: vi.fn(),
 }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => db) }));
@@ -162,15 +164,31 @@ describe('survey finding routes', () => {
     expect(JSON.stringify(res.body)).not.toContain('private database detail');
   });
 
-  it('applies the active-facility check to admins on GET /:id', async () => {
-    assertFacilityAccessMock.mockResolvedValue(false);
+  it('reads survey history through the audit-history rule for GET /:id', async () => {
     const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) => entry.route?.path === '/:id' && entry.route.methods.get);
-    const req = createMockReq({ user: createMockUser({ role: 'ADMIN' as never }), params: { id: 'survey-1' } });
+    const admin = createMockUser({ role: 'ADMIN' as never });
+
+    // Denied read (non-admin, or a foreign facility) is a 403.
+    assertFacilityReadAccessMock.mockResolvedValue(false);
+    const denied = createMockRes();
+    await layer!.route!.stack.at(-1)!.handle(createMockReq({ user: admin, params: { id: 'survey-1' } }), denied);
+    expect(assertFacilityReadAccessMock).toHaveBeenCalledWith(expect.objectContaining({ role: 'ADMIN' }), 'facility-1');
+    expect(denied.statusCode).toBe(403);
+
+    // An admin read of a deactivated facility's survey is allowed.
+    assertFacilityReadAccessMock.mockResolvedValue(true);
+    const allowed = createMockRes();
+    await layer!.route!.stack.at(-1)!.handle(createMockReq({ user: admin, params: { id: 'survey-1' } }), allowed);
+    expect(allowed.statusCode).toBe(200);
+  });
+
+  it('refuses survey writes on an inactive facility even for admins', async () => {
+    const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) => entry.route?.path === '/:id' && entry.route.methods.delete);
+    assertFacilityAccessMock.mockResolvedValue(false);
+    assertFacilityReadAccessMock.mockResolvedValue(true);
+    vi.mocked(getSurveyById).mockResolvedValue({ id: 'survey-1', facilityId: 'facility-1' } as never);
     const res = createMockRes();
-
-    await layer!.route!.stack.at(-1)!.handle(req, res);
-
-    expect(assertFacilityAccessMock).toHaveBeenCalledWith(expect.objectContaining({ role: 'ADMIN' }), 'facility-1');
+    await layer!.route!.stack.at(-1)!.handle(createMockReq({ user: createMockUser({ role: 'ADMIN' as never }), params: { id: 'survey-1' } }), res);
     expect(res.statusCode).toBe(403);
   });
 });
