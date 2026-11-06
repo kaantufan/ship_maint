@@ -7,6 +7,8 @@ node_modules
 !.env.production.example
 frontend/node_modules
 backend/node_modules
+shared/node_modules
+shared/dist
 backend/dist
 frontend/dist
 mobile

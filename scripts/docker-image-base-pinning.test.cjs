@@ -33,3 +33,15 @@ test('production Docker context excludes the separately governed mobile tree', (
     .filter(Boolean);
   assert.ok(entries.includes('mobile'), 'mobile must not enter backend/frontend production build contexts');
 });
+
+test('production Docker context never overwrites the image-installed dependency trees', () => {
+  const entries = fs.readFileSync(path.join(root, '.dockerignore'), 'utf8')
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  // Both Dockerfiles run `npm ci` and then `COPY shared/ ./shared/`; a host
+  // install (npm run install:all) must not replace the locked image install.
+  for (const entry of ['backend/node_modules', 'frontend/node_modules', 'shared/node_modules', 'shared/dist']) {
+    assert.ok(entries.includes(entry), `${entry} must not enter production build contexts`);
+  }
+});
