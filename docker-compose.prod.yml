@@ -392,9 +392,10 @@ services:
 # The image's stock clamd.conf plus fail-closed alerts. The image's CLAMD_CONF_*
 # env mechanism needs a writable /etc/clamav, which this read-only, non-root
 # container does not have, and a bind-mounted repo file would break wherever the
-# compose file is copied out of the checkout. AlertEncrypted and AlertExceedsMax
-# make clamd answer "... FOUND" (scanner verdict INFECTED) for encrypted or
-# over-limit content instead of "stream: OK".
+# compose file is copied out of the checkout. AlertEncryptedArchive and
+# AlertExceedsMax make clamd answer "... FOUND" (scanner verdict INFECTED) for
+# encrypted archives or over-limit content instead of "stream: OK". Encrypted
+# PDF/Office files stay allowed: password-protected certificates are common.
 configs:
   clamd_conf:
     content: |
@@ -404,7 +405,7 @@ configs:
       TCPSocket 3310
       User clamav
       AlertExceedsMax yes
-      AlertEncrypted yes
+      AlertEncryptedArchive yes
 
 volumes:
   # The first PG15 -> PG16 transition uses new, SHA-bound volumes so the
