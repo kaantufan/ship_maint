@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
 import {
     ClipboardText as ClipboardList, Plus, Calendar, Clock,
     CaretRight as ChevronRight,
@@ -20,6 +21,7 @@ import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import EmptyState from '../components/EmptyState';
 import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
+import { Button } from '../components/ui';
 
 /* i18n keys for filter dropdowns — resolved inside component via useStatusConfig() */
 const STATUS_KEYS: Record<string, string> = {
@@ -92,6 +94,7 @@ export default function WorkOrders() {
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id || '');
+    const [page, setPage] = useState(1);
     const canCreate = canWriteWithPermission(user, 'WORK_ORDER_CREATE');
     // Open create modal immediately when URL has ?create=true (e.g. dashboard quick-action)
     const [showCreateModal, setShowCreateModal] = useState(
@@ -134,7 +137,13 @@ export default function WorkOrders() {
         ...(priorityFilter && { priority: priorityFilter }),
         ...(facilityFilter && { facilityId: facilityFilter }),
         ...(searchQuery && { search: searchQuery }),
+        page,
     };
+
+    // A new filter set starts from its first page.
+    useEffect(() => {
+        setPage(1);
+    }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery]);
 
     const { data: workOrdersData, isLoading: loading } = useQuery({
         queryKey: queryKeys.workOrders.list(workOrderParams),
@@ -145,12 +154,13 @@ export default function WorkOrders() {
                 // so the cards can no longer disagree with the visible rows
                 workOrdersAPI.getStats(facilityFilter || undefined)
             ]);
-            return { workOrders: woResponse.data || [], stats: statsResponse.data };
+            return { workOrders: woResponse.data || [], pagination: woResponse.pagination, stats: statsResponse.data };
         },
     });
 
     const workOrders: WorkOrder[] = workOrdersData?.workOrders || [];
     const stats = workOrdersData?.stats || null;
+    const pagination = workOrdersData?.pagination as { limit: number; total: number } | undefined;
 
     // React Query: fetch facilities
     const { data: facilitiesData } = useQuery({
@@ -182,7 +192,7 @@ export default function WorkOrders() {
 
     const formatDate = (dateStr?: string) => {
         if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString('en-US', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        return new Date(dateStr).toLocaleDateString(i18n.language, { day: '2-digit', month: '2-digit', year: 'numeric' });
     };
 
     const getChecklistProgress = (checklist: WorkOrder['checklist']) => {
@@ -489,6 +499,22 @@ export default function WorkOrders() {
                             </div>
                         );
                     })}
+                </div>
+            )}
+
+            {pagination && pagination.total > pagination.limit && (
+                <div className="flex items-center justify-between">
+                    <p className="text-sm text-n-muted">
+                        {i18t('common.showing')} {(page - 1) * pagination.limit + 1} - {Math.min(page * pagination.limit, pagination.total)} {i18t('common.of')} {pagination.total}
+                    </p>
+                    <div className="flex gap-2">
+                        <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
+                            {i18t('common.previous')}
+                        </Button>
+                        <Button variant="secondary" size="sm" disabled={page * pagination.limit >= pagination.total} onClick={() => setPage(p => p + 1)}>
+                            {i18t('common.next')}
+                        </Button>
+                    </div>
                 </div>
             )}
 

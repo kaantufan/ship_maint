@@ -217,4 +217,15 @@ describe('WorkOrders direct create guard', () => {
         expect(screen.queryByTestId('work-order-create-modal')).toBeNull();
         await waitFor(() => expect(screen.getByTestId('location')).not.toHaveTextContent('create=true'));
     });
+
+    it('pages through work orders beyond the API page size', () => {
+        queryState.workOrders = { workOrders: [], pagination: { page: 1, limit: 20, total: 45, pages: 3 }, stats: null };
+        renderFor(makeUser('ADMIN'), '/work-orders');
+
+        expect(screen.getByText(/1 - 20 common\.of 45/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.previous' })).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
+        expect(screen.getByText(/21 - 40 common\.of 45/)).toBeInTheDocument();
+    });
 });
