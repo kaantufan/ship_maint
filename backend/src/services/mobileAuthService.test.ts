@@ -1426,6 +1426,15 @@ describe('mobile auth service hostile boundaries', () => {
         await expect(service.authenticateDeviceRecovery(valid)).rejects.toMatchObject({
             code: 'MOBILE_DEVICE_NOT_AUTHORIZED',
         });
+
+        tx.mobileDevice.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: DEVICE_ID });
+        await expect(service.authenticateDeviceRecovery(valid)).rejects.toMatchObject({
+            statusCode: 401,
+            code: 'MOBILE_DEVICE_REVOKED',
+        });
+        expect(tx.mobileDevice.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: DEVICE_ID, sessionId, revokedAt: { not: null } }),
+        }));
     });
 
     it('lists only active devices for the live principal with exact current-first deterministic ordering', async () => {

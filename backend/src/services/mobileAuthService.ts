@@ -683,6 +683,14 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             where: { id: claims.deviceId, companyId: claims.companyId, userId: claims.userId, sessionId: claims.deviceSessionId, isActive: true, revokedAt: null, refreshExpiresAt: { gt: authority.databaseNow } },
             select: { id: true, sessionId: true, userId: true, companyId: true, platform: true, authzFingerprint: true },
         });
+        if (!device) {
+            // The mobile client maps this exact code to its REVOKED lease state and to an idempotent logout retry.
+            const revoked = await db.mobileDevice.findFirst({
+                where: { id: claims.deviceId, companyId: claims.companyId, userId: claims.userId, sessionId: claims.deviceSessionId, revokedAt: { not: null } },
+                select: { id: true },
+            });
+            if (revoked) throw new MobileApiError(401, 'MOBILE_DEVICE_REVOKED', 'Mobile device has been revoked');
+        }
         if (!device?.sessionId || !device.authzFingerprint || !safeEqual(device.authzFingerprint, authzFingerprint)) throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
         return {
             claims, accessToken, authzFingerprint, contractVersion,

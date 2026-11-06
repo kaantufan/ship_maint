@@ -888,4 +888,24 @@ describe('mobile API schema boundary', () => {
     expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-neryth-mobile-contract-version')))
       .toEqual(['2', '2']);
   });
+
+  it('ends My Work when a full re-served snapshot page does not advance the cursor', async () => {
+    const change = {
+      sequence: '1', changeId: '00000000-0000-4000-8000-000000000010',
+      companyId: ids.companyId, facilityId: ids.facilityId, entityType: 'WorkOrder',
+      entityId: '00000000-0000-4000-8000-000000000011', serverVersion: '1',
+      tombstone: false, payload: {}, changedAt: '2026-08-05T00:00:00.000Z',
+    };
+    const pages = [
+      { protocolVersion: 2, schemaVersion: 1, cursor: null, nextCursor: 'watermark', changes: [change] },
+      { protocolVersion: 2, schemaVersion: 1, cursor: 'watermark', nextCursor: 'watermark', changes: [change] },
+    ];
+    const fetcher = jest.fn(async () => ({
+      ok: true, status: 200, headers: contractHeaders(), json: async () => pages.shift(),
+    } as unknown as Response));
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch, 15_000);
+    expect((await client.myWork(ids.facilityId, null, 1)).hasMore).toBe(true);
+    expect((await client.myWork(ids.facilityId, 'watermark', 1)).hasMore).toBe(false);
+  });
 });

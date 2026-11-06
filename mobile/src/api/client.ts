@@ -445,7 +445,9 @@ export class MobileApiClient {
       }, deadlineSignal)).body;
       const page = parseProtocolBoundary(() => MobileChangePageSchema.parse(body));
       parseProtocolBoundary(() => assertSupportedVersion(page, this.protocolVersion));
-      return { ...page, hasMore: page.changes.length >= limit };
+      // An exhausted watermark makes the server re-serve the full snapshot with the same
+      // cursor; a full page that does not advance the cursor is therefore the last page.
+      return { ...page, hasMore: page.changes.length >= limit && page.nextCursor !== page.cursor };
     });
   }
 

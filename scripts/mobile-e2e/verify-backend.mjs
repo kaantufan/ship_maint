@@ -10,6 +10,19 @@ import {
 
 const require = createRequire(new URL('../../backend/package.json', import.meta.url));
 const WebSocket = require('ws');
+// The same built shared schemas the mobile client parses every response with.
+const sharedMobile = await import(new URL('../../shared/dist/types/mobile/index.js', import.meta.url));
+const contractParse = {};
+
+function parseShared(label, schemaName, body) {
+  const result = sharedMobile[schemaName].safeParse(body);
+  if (!result.success) {
+    const issues = result.error.issues.slice(0, 3).map((issue) => `${issue.path.join('.')}:${issue.code}`).join(', ');
+    throw new Error(`${label} response does not parse with shared ${schemaName} (${issues})`);
+  }
+  contractParse[label] = 'PASS';
+  return result.data;
+}
 
 function required(name) {
   const value = process.env[name];
@@ -187,6 +200,9 @@ async function loginPersona({ companyId, email, label, platform = 'IOS' }) {
   } catch (error) {
     throw new Error(`${label} mobile login failed: ${error instanceof Error ? error.message : 'unknown error'}`, { cause: error });
   }
+  parseShared('workspace', 'MobileWorkspaceResponseSchema', workspace.body);
+  parseShared('challenge', 'MobileChallengeResponseSchema', challenge.body);
+  parseShared(`login:${label}`, 'MobileLoginV2ResponseSchema', login.body);
   return { workspace, challenge, login, installationId };
 }
 
@@ -204,6 +220,8 @@ async function main() {
   if (!accessToken || !login.body.refreshToken) throw new Error('Mobile login did not issue a full session');
   const me = await request('GET', '/api/v1/mobile/me', undefined, accessToken);
   const bootstrap = await request('POST', '/api/v1/mobile/bootstrap', {}, accessToken);
+  parseShared('me', 'MobileMeV2ResponseSchema', me.body);
+  parseShared('bootstrap', 'MobileBootstrapV2ResponseSchema', bootstrap.body);
   const facilityId = manifest.fixture.facilityId;
   const secondaryFacilityId = manifest.fixture.scenarios.multiWork.facilityId;
   const scope = manifest.fixture.scope;
@@ -255,6 +273,44 @@ async function main() {
     undefined, accessToken,
   );
   const multiWorkContract = assertExactScenarioProjectionSet(multiWork.body?.changes, manifest, 'multiWork');
+  parseShared('myWork', 'MobileChangePageSchema', myWork.body);
+  parseShared('myWorkSecondaryFacility', 'MobileChangePageSchema', multiWork.body);
+  const workDetail = await request(
+    'GET', `/api/v1/mobile/field/work-orders/${manifest.fixture.workOrderId}?facilityId=${encodeURIComponent(facilityId)}&limit=1`,
+    undefined, accessToken,
+  );
+  if (parseShared('workOrderDetail', 'MobileWorkOrderDetailResponseSchema', workDetail.body).workOrder.id
+      !== manifest.fixture.workOrderId) {
+    throw new Error('Work-order detail returned a different record');
+  }
+  const technicianInbox = await request(
+    'GET', `/api/v1/mobile/field/inbox?facilityId=${encodeURIComponent(facilityId)}&limit=20`, undefined, accessToken,
+  );
+  parseShared('inbox', 'MobileInboxResponseSchema', technicianInbox.body);
+  const qr = parseShared('qrAuthorize', 'MobileQrAuthorizationResponseSchema', (await request(
+    'POST', '/api/v1/mobile/field/qr/authorize',
+    // Labels printed by qrCodeService.buildScanUrl carry an absolute https origin.
+    { protocolVersion: 2, schemaVersion: 1, facilityId, qrValue: `https://labels.invalid/scan/facility/${facilityId}` },
+    accessToken,
+  )).body);
+  if (qr.target !== 'FACILITY' || qr.recordId !== facilityId) throw new Error('QR authorization resolved a different record');
+  for (const [target, recordId] of [['INBOX', undefined], ['WORK_ORDER', manifest.fixture.workOrderId]]) {
+    const deepLink = parseShared(`deepLink:${target}`, 'MobileDeepLinkAuthorizationResponseSchema', (await request(
+      'POST', '/api/v1/mobile/deep-links/authorize',
+      { protocolVersion: 2, schemaVersion: 1, facilityId, target, ...(recordId ? { recordId } : {}) },
+      accessToken,
+    )).body);
+    if (recordId && !deepLink.path.includes(recordId)) throw new Error('Deep-link authorization resolved a different record');
+  }
+  const operationsDenied = await request(
+    'GET', `/api/v1/mobile/field/operations?facilityId=${encodeURIComponent(facilityId)}&limit=50`,
+    undefined, accessToken, true,
+  );
+  if (operationsDenied.statusCode !== 403
+      || parseShared('operationsForbidden', 'CanonicalApiErrorSchema', operationsDenied.body).error.code
+        !== 'MOBILE_OPERATIONAL_VIEW_FORBIDDEN') {
+    throw new Error('Non-admin operational projection was not a canonical 403');
+  }
   const workJson = JSON.stringify(myWork.body);
   for (const forbiddenId of [scope.otherPrincipalWorkOrderId, scope.unauthorizedFacilityWorkOrderId, scope.decoyWorkOrderId]) {
     if (workJson.includes(forbiddenId)) throw new Error('My Work leaked a cross-scope work record');
@@ -285,6 +341,7 @@ async function main() {
   await expectCanonicalError('DELETE', `/api/v1/mobile/devices/${scope.otherDeviceId}`, undefined, accessToken, 404, 'MOBILE_DEVICE_NOT_FOUND');
   await expectCanonicalError('DELETE', `/api/v1/mobile/devices/${scope.decoyDeviceId}`, undefined, accessToken, 404, 'MOBILE_DEVICE_NOT_FOUND');
   const deviceList = await request('GET', '/api/v1/mobile/devices', undefined, accessToken);
+  parseShared('devices', 'MobileDeviceListResponseSchema', deviceList.body);
   const revokeTargetId = manifest.fixture.scenarios.deviceRevocation.targetDeviceId;
   if (!Array.isArray(deviceList.body?.devices)
       || !deviceList.body.devices.some((device) => device.deviceId === revokeTargetId && device.isCurrent === false)
@@ -315,6 +372,7 @@ async function main() {
   if (init.statusCode !== 201 || init.body.initializationStatus !== 'READY' || init.body.multipartIntent?.parts?.length !== 1) {
     throw new Error('Attachment init did not return one ready multipart intent');
   }
+  parseShared('attachmentInit', 'MobileAttachmentInitResponseSchema', init.body);
   const part = init.body.multipartIntent.parts[0];
   const etag = await putPart(part, evidence, part.headers || {});
   const completed = await request('POST', `/api/v1/mobile/attachments/${init.body.descriptor.attachmentId}/complete`, {
@@ -325,7 +383,16 @@ async function main() {
   if (completed.body.state !== 'AVAILABLE' || completed.body.scannerStatus !== 'CLEAN' || completed.body.available !== true) {
     throw new Error(`Attachment completion was not CLEAN/AVAILABLE: ${completed.body.state}/${completed.body.scannerStatus}`);
   }
-  await request('POST', '/api/v1/mobile/auth/logout', {}, accessToken);
+  parseShared('attachmentComplete', 'MobileAttachmentCompleteResponseSchema', completed.body);
+  const refreshed = parseShared('refresh', 'MobileRefreshV2ResponseSchema', (await request(
+    'POST', '/api/v1/mobile/auth/refresh', { refreshToken: login.body.refreshToken },
+  )).body);
+  parseShared('meAfterRefresh', 'MobileMeV2ResponseSchema', (await request(
+    'GET', '/api/v1/mobile/me', undefined, refreshed.accessToken,
+  )).body);
+  parseShared('logout', 'MobileDeviceRevocationResponseSchema', (await request(
+    'POST', '/api/v1/mobile/auth/logout', {}, refreshed.accessToken,
+  )).body);
 
   const conflictScenario = manifest.fixture.scenarios.multipartConflict;
   const conflictLogin = (await loginPersona({
@@ -367,6 +434,7 @@ async function main() {
         && item.recordId === approvalScenario.workOrderId && item.state === 'COMPLETED')) {
     throw new Error('Approval fixture is absent from the supervisor inbox');
   }
+  parseShared('managerInbox', 'MobileInboxResponseSchema', approvalInbox.body);
   await request('POST', '/api/v1/mobile/auth/logout', {}, managerLogin.accessToken);
 
   const readOnlyAccount = manifest.fixture.accounts.readOnly;
@@ -418,6 +486,7 @@ async function main() {
       || privacyCurrent.body.deletionRequest.pseudonymizationComplete !== false) {
     throw new Error('Privacy status token did not resolve the exact deletion request');
   }
+  parseShared('deletionRequestCurrent', 'MobileDeletionRequestCurrentResponseSchema', privacyCurrent.body);
   process.stdout.write(`${JSON.stringify({
     workspace: 'PASS', challenge: 'PASS', login: 'PASS', me: 'PASS', bootstrap: 'PASS', myWork: 'PASS',
     assignedWorkContract, multiWorkContract,
@@ -426,6 +495,7 @@ async function main() {
     devices: { samePrincipalRevokeTarget: 'PASS' },
     isolation: { tenant: 'PASS', facility: 'PASS', principal: 'PASS', device: 'PASS', clientCompanyAuthorityIgnored: 'PASS', unchangedScopeDigest: 'PENDING_RUNNER' },
     realtime: { authenticatedWss: 'PASS', invalidCredential: 'REJECTED' },
+    contractParse,
     attachment: { init: 'READY', upload: 'PASS', completion: completed.body.state, scanner: completed.body.scannerStatus },
     facilityCount: Array.isArray(me.body.facilities) ? me.body.facilities.length : null,
     leaseCount: Array.isArray(bootstrap.body.leases) ? bootstrap.body.leases.length : null,
