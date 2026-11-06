@@ -1,10 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MobilePushPayloadSchema } from '@neryth/shared/mobile';
 
-import { createMobileDeliveryNotifier } from './mobileDeliveryNotifier';
+import logger from '../config/logger';
+import { createMobileDeliveryNotifier, notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 
 vi.mock('../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+}));
+
+const defaults = vi.hoisted(() => ({
+    getTenantPrisma: vi.fn(),
+    publishMobileRealtimeEvent: vi.fn(),
+    dispatch: vi.fn(),
+    readiness: { apns: false, fcm: true },
+}));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: defaults.getTenantPrisma }));
+vi.mock('../socket/mobileRealtime', () => ({ publishMobileRealtimeEvent: defaults.publishMobileRealtimeEvent }));
+vi.mock('./mobilePushService', () => ({
+    mobilePushService: { dispatch: defaults.dispatch },
+    mobilePushProviderReadiness: defaults.readiness,
 }));
 
 const COMPANY = '11111111-1111-4111-8111-111111111111';
@@ -178,5 +192,30 @@ describe('mobile delivery notifier', () => {
         const dbDown = setup();
         dbDown.db.user.findFirst.mockRejectedValue(new Error('db down'));
         await expect(dbDown.notifier.notifyRecordChanged(change)).resolves.toBeUndefined();
+    });
+
+    it('logs and swallows a failed reviewer lookup', async () => {
+        const { notifier, db, publish } = setup();
+        db.user.findMany.mockRejectedValue(Object.assign(new Error('db down'), { code: 'P1001' }));
+        await expect(notifier.notifyRecordChanged({ ...change, includeFacilityReviewers: true })).resolves.toBeUndefined();
+        expect(publish).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith('Mobile delivery failed', { companyId: COMPANY, code: 'P1001' });
+    });
+
+    it('wires the default notifier to tenant Prisma, realtime and the configured push provider', async () => {
+        const { db } = setup();
+        defaults.getTenantPrisma.mockReturnValue(db);
+        defaults.publishMobileRealtimeEvent.mockResolvedValue({ delivered: 1, removed: 0 });
+        defaults.dispatch.mockResolvedValue({ deliveries: [] });
+
+        notifyMobileRecordChanged(change);
+
+        await vi.waitFor(() => expect(defaults.dispatch).toHaveBeenCalledTimes(1));
+        expect(defaults.getTenantPrisma).toHaveBeenCalledWith(COMPANY);
+        expect(defaults.publishMobileRealtimeEvent).toHaveBeenCalledWith(
+            `mobile:${COMPANY}:${FACILITY}:inbox:${USER}`,
+            expect.objectContaining({ eventType: 'RECORD_CHANGED' }),
+        );
+        expect(defaults.dispatch).toHaveBeenCalledWith(COMPANY, USER, expect.objectContaining({ eventType: 'RECORD_CHANGED' }));
     });
 });
