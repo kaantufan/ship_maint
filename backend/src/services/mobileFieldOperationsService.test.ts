@@ -7,12 +7,15 @@ import { createMobileFieldOperationsService } from './mobileFieldOperationsServi
 import type { MobileAuthorizedFacility } from './mobileFieldAccessService';
 import { type CapabilityMap, emptyCapabilityMap } from './capabilityService';
 import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
 import {
     assertMobileDomainMutationAllowed,
     readMobileAccountAuthority,
     type MobileAccountAuthorityPrincipal,
 } from './mobileAccountAuthorityService';
+
+vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
 
 vi.mock('./mobileAccountAuthorityService', async (importOriginal) => ({
     ...await importOriginal<typeof import('./mobileAccountAuthorityService')>(),
@@ -78,6 +81,7 @@ function fullAuthority(
 }
 
 beforeEach(() => {
+    vi.mocked(notifyMobileRecordChanged).mockClear();
     vi.mocked(assertMobileDomainMutationAllowed).mockReset().mockResolvedValue(fullAuthority());
     vi.mocked(readMobileAccountAuthority).mockReset().mockResolvedValue(fullAuthority());
 });
@@ -153,7 +157,13 @@ function serviceFixture() {
         _db,
         recordId: string,
         input: { status: 'APPROVED' | 'REJECTED' },
-    ) => ({ id: recordId, status: input.status, approvedAt: DATABASE_NOW }));
+    ) => ({
+        id: recordId,
+        status: input.status,
+        approvedAt: DATABASE_NOW,
+        performedById: 'crew-1',
+        part: { system: { facilityId: FACILITY_ID } },
+    }));
     const queryRawMock = vi.fn().mockImplementation(async (query: unknown) => {
         const sql = queryText(query);
         if (sql.includes('FROM "facilities"')) {
@@ -1098,6 +1108,13 @@ describe('mobile field request boundary', () => {
             }),
         }));
         expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+        expect(notifyMobileRecordChanged).toHaveBeenCalledTimes(1);
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: COMPANY_ID,
+            facilityId: FACILITY_ID,
+            userIds: ['crew-1'],
+            actorId: USER_ID,
+        });
     });
 
     it.each([UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])(
@@ -1206,6 +1223,7 @@ describe('mobile field request boundary', () => {
 
         await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
             .resolves.toEqual({ ...response, replayed: true });
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
         expect(mocks.mobileWorkOrderReviewReceiptFindFirst).toHaveBeenCalledTimes(1);
         expect(mocks.reviewMaintenanceRecordMock).not.toHaveBeenCalled();
         expect(db.workOrder.findFirst).not.toHaveBeenCalled();

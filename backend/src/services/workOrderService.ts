@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Prisma, WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 import logger from '../config/logger';
 import { resetDocumentMalwareScanData } from './documentMalwareScanService';
 import { DOCUMENT_RAG_ERROR_CODES, DOCUMENT_RAG_STATUS } from './ai/documentRagIndexState';
@@ -715,7 +716,14 @@ export async function changeWorkOrderStatus(
         return workOrder;
     });
 
-    // Notify creator when completed by someone else
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: updated.facilityId,
+        workOrderId: updated.id,
+        userIds: [updated.assignedToId, updated.createdById],
+        actorId: user.id,
+    });
+
     return updated;
 }
 
@@ -840,6 +848,15 @@ export async function completeWorkOrder(
             user.companyId
         );
     }
+
+    // The creator is covered above; the assignee also needs their inbox refreshed.
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: existing.facilityId,
+        workOrderId: existing.id,
+        userIds: [existing.assignedToId],
+        actorId: user.id,
+    });
 
     return result;
 }
@@ -1280,4 +1297,11 @@ function sendNotificationSafe(
 ): void {
     createNotification(userId, type as any, title, message, metadata, companyId)
         .catch(e => logger.error('Failed to send notification', { error: e, type, userId }));
+    // Every caller passes workOrderNotificationAction(), so the mobile event can be derived here.
+    notifyMobileRecordChanged({
+        companyId,
+        facilityId: typeof metadata.facilityId === 'string' ? metadata.facilityId : null,
+        workOrderId: typeof metadata.workOrderId === 'string' ? metadata.workOrderId : undefined,
+        userIds: [userId],
+    });
 }

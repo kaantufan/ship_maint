@@ -48,7 +48,7 @@ import {
     type MobileAccountAuthority,
     type MobileAccountAuthorityTransactionDb,
 } from './mobileAccountAuthorityService';
-import { reviewMaintenanceRecordInTransaction } from './maintenanceService';
+import { notifyMobileMaintenanceReviewed, reviewMaintenanceRecordInTransaction } from './maintenanceService';
 
 const TENANT_ADMIN_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -829,8 +829,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     ) {
         const db = dependencies.tenantDb(auth.user.companyId);
         const requestHash = reviewRequestHash(workOrderId, command);
+        let reviewedRecord: Parameters<typeof notifyMobileMaintenanceReviewed>[0] | null = null;
         try {
-            return await serializableWorkReview(db, async (tx) => {
+            const reviewResponse = await serializableWorkReview(db, async (tx) => {
+                reviewedRecord = null; // a retried attempt must not inherit a rolled-back review
                 const authority = await assertMobileDomainMutationAllowed(
                     tx as unknown as MobileAccountAuthorityTransactionDb,
                     { companyId: auth.user.companyId, principalId: auth.user.id },
@@ -935,6 +937,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                         },
                     },
                 );
+                reviewedRecord = reviewed;
                 const reviewedAt = asIso(reviewed.approvedAt);
                 if (reviewed.id !== loaded.row.maintenanceRecord.id
                     || reviewed.status !== reviewStatus
@@ -997,6 +1000,8 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 });
                 return response;
             });
+            if (reviewedRecord) notifyMobileMaintenanceReviewed(reviewedRecord, auth.user);
+            return reviewResponse;
         } catch (error) {
             return mapDomainError(error);
         }

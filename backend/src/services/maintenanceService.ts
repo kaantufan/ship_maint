@@ -3,6 +3,7 @@ import { TenantPrismaClient } from '../config/tenantPrisma';
 import { getRoleCapabilities } from '../config/rbac';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
 import { getAccessibleFacilityIds, isTenantAdmin } from './facilityScopeService';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -586,7 +587,7 @@ export async function reviewMaintenanceRecord(
     user: UserContext,
     workOrderPrecondition?: ReviewWorkOrderPrecondition,
 ) {
-    return db.$transaction((transaction) => reviewMaintenanceRecordInTransaction(
+    const reviewed = await db.$transaction((transaction) => reviewMaintenanceRecordInTransaction(
         transaction as unknown as TenantPrismaClient,
         id,
         input,
@@ -596,6 +597,21 @@ export async function reviewMaintenanceRecord(
             ...(workOrderPrecondition ? { workOrderPrecondition } : {}),
         },
     ));
+    notifyMobileMaintenanceReviewed(reviewed, user);
+    return reviewed;
+}
+
+/** Post-commit, best effort: tell the performer's phone their record was reviewed. */
+export function notifyMobileMaintenanceReviewed(
+    reviewed: { performedById: string | null; part?: { system?: { facilityId?: string | null } | null } | null },
+    reviewer: { id: string; companyId: string },
+): void {
+    notifyMobileRecordChanged({
+        companyId: reviewer.companyId,
+        facilityId: reviewed.part?.system?.facilityId,
+        userIds: [reviewed.performedById],
+        actorId: reviewer.id,
+    });
 }
 
 /**

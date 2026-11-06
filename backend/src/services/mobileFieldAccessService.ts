@@ -1,8 +1,13 @@
 import { Sector, UserRole } from '@prisma/client';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
-import { CAPABILITY_KEYS, getFacilityCapabilities, type CapabilityMap } from './capabilityService';
-import { getAccessibleFacilityIds } from './facilityScopeService';
+import {
+    CAPABILITY_KEYS,
+    getFacilityCapabilities,
+    type CapabilityActor,
+    type CapabilityMap,
+} from './capabilityService';
+import { getAccessibleFacilityIds, type FacilityScopeUser } from './facilityScopeService';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 
 export type MobileAuthorizedFacility = {
@@ -26,7 +31,7 @@ function featureRecord(value: unknown): Record<string, unknown> {
  */
 export async function resolveMobileFieldFacility(
     db: TenantPrismaClient,
-    auth: MobileAuthContext,
+    auth: { user: FacilityScopeUser & CapabilityActor },
     facilityId: string,
 ): Promise<MobileAuthorizedFacility> {
     const company = await db.company.findFirst({
@@ -96,7 +101,7 @@ export function assertMobileAssetReadRole(auth: MobileAuthContext): void {
     }
 }
 
-export function mobileWorkOrderScope(auth: MobileAuthContext, facilityId: string, id?: string) {
+export function mobileWorkOrderScope(auth: { user: { id: string; role: UserRole } }, facilityId: string, id?: string) {
     return {
         ...(id ? { id } : {}),
         facilityId,

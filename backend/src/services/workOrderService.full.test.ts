@@ -23,6 +23,7 @@ import {
 } from './workOrderService';
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 
 // Mock logger
 vi.mock('../config/logger', () => ({
@@ -33,6 +34,8 @@ vi.mock('../config/logger', () => ({
 vi.mock('../utils/notifications', () => ({
     createNotification: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
 
 function buildWorkOrder(overrides: Record<string, unknown> = {}) {
     return { ...buildWorkOrderFixture(overrides), deletedAt: null };
@@ -545,6 +548,12 @@ describe('updateWorkOrder', () => {
             testUser.companyId
         );
         expect(existing.facilityId).toBeTruthy();
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: testUser.companyId,
+            facilityId: existing.facilityId,
+            workOrderId: existing.id,
+            userIds: ['user-2'],
+        });
     });
 
     it('invalidates every linked document scan and embedding on a facility move', async () => {
@@ -717,6 +726,34 @@ describe('changeWorkOrderStatus', () => {
             })
         );
         expect(result.status).toBe('OPEN');
+    });
+
+    it('nudges assignee and creator mobile inboxes after a committed status change, excluding the actor', async () => {
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+        const existing = buildWorkOrder({
+            status: 'DRAFT', version: 0, assignedToId: 'user-2', createdById: 'user-1',
+        });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'OPEN', version: 1 });
+
+        await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.OPEN, 0, testUser);
+
+        expect(notifyMobileRecordChanged).toHaveBeenCalledWith({
+            companyId: testUser.companyId,
+            facilityId: existing.facilityId,
+            workOrderId: existing.id,
+            userIds: ['user-2', 'user-1'],
+            actorId: 'user-1',
+        });
+    });
+
+    it('does not nudge mobile when the status transition is rejected', async () => {
+        vi.mocked(notifyMobileRecordChanged).mockClear();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED', version: 0 }));
+        await expect(changeWorkOrderStatus(db, 'wo-1', WorkOrderStatus.OPEN, 0, testUser))
+            .rejects.toThrow(InvalidStatusTransitionError);
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
     });
 
     it('allows OPEN -> IN_PROGRESS transition', async () => {
