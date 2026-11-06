@@ -100,6 +100,53 @@ describe('sanitizeInput middleware', () => {
     });
 });
 
+describe('sanitizeInput linear-time guarantees (pre-auth DoS)', () => {
+    // Before the fix each of these inputs took seconds to minutes at the 500k
+    // body ceiling because the regexes rescanned the tail from every offset.
+    const LIMIT = 499_000;
+    const hostile: Record<string, string> = {
+        'repeated on': 'on'.repeat(LIMIT / 2),
+        'repeated <script': '<script'.repeat(Math.floor(LIMIT / 7)),
+        'repeated <embed': '<embed'.repeat(Math.floor(LIMIT / 6)),
+        'repeated <link': '<link '.repeat(Math.floor(LIMIT / 6)),
+        "' OR then whitespace": "' OR" + ' '.repeat(LIMIT) + 'x',
+    };
+
+    for (const [name, value] of Object.entries(hostile)) {
+        it(`handles ${name} within a small time budget`, () => {
+            const { req, res, next } = mockReqResNext({ body: { value } });
+            const started = Date.now();
+            sanitizeInput(req, res, next);
+            expect(Date.now() - started).toBeLessThan(1500);
+        });
+    }
+
+    it('still strips complete and unterminated tag blocks and handlers', () => {
+        const { req, res, next } = mockReqResNext({
+            body: {
+                a: 'x<script>evil()</script>y<iframe src=z></iframe>w<object data=q></object>v',
+                b: 'k<embed src=1>l<link rel=a href=b>m',
+                c: 'p<script src=x',
+                d: 'a onerror=alert(1) b onclick="x()" c',
+            },
+        });
+        sanitizeInput(req, res, next);
+        expect(req.body.a).toBe('xywv');
+        expect(req.body.b).toBe('klm');
+        expect(req.body.c).toBe('p&lt;script src=x');
+        expect(req.body.d).not.toMatch(/onerror|onclick/);
+    });
+
+    it('still blocks spaced-out SQL boolean injection', () => {
+        for (const search of ["' OR 1=1", "' or '1'='1", "x' AND   ="]) {
+            const { req, res, next, wasNextCalled } = mockReqResNext({ body: { search } });
+            sanitizeInput(req, res, next);
+            expect(wasNextCalled()).toBe(false);
+            expect(res.statusCode).toBe(400);
+        }
+    });
+});
+
 describe('enforceJsonContentType middleware', () => {
     it('allows POST with application/json', () => {
         const { req, res, next, wasNextCalled } = mockReqResNext({
