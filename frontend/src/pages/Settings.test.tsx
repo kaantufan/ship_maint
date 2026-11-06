@@ -68,6 +68,9 @@ const translations: Record<string, string> = {
     'settings.configureHint': 'Configure settings',
     'settings.facilityTypes.title': 'Facility Types',
     'settings.ranks.title': 'Ranks',
+    // The real locale value is an object of permission definitions; i18next stringifies it into an error message.
+    'settings.ranks.permissions': "key 'settings.ranks.permissions' returned an object instead of string.",
+    'settings.ranks.permissionsLabel': 'Permissions',
     'settings.maintenanceTypes.title': 'Maintenance Types',
     'settings.terminology': 'Terminology',
     'settings.language': 'Language',
@@ -207,5 +210,22 @@ describe('Settings responsive section navigation', () => {
         expect(maintenanceHeaders[0]).toHaveClass('text-start');
         expect(maintenanceHeaders[1]).toHaveClass('text-start');
         expect(maintenanceHeaders[maintenanceHeaders.length - 1]).toHaveClass('text-end');
+    });
+
+    it('labels the rank permissions grid with the string key, not the permissions object', async () => {
+        renderSettings();
+        fireEvent.change(screen.getByRole('combobox', { name: 'Settings' }), { target: { value: 'ranks' } });
+        fireEvent.click(await screen.findByRole('button', { name: 'New Rank' }));
+
+        expect(await screen.findByText('Permissions')).toBeInTheDocument();
+        expect(screen.queryByText(/returned an object/)).not.toBeInTheDocument();
+    });
+
+    it('keeps settings.ranks.permissionsLabel a plain string in every locale', () => {
+        const locales = import.meta.glob('../i18n/locales/*.json', { eager: true }) as Record<string, { default: any }>;
+        expect(Object.keys(locales)).toHaveLength(11);
+        for (const [file, mod] of Object.entries(locales)) {
+            expect(typeof mod.default.settings.ranks.permissionsLabel, file).toBe('string');
+        }
     });
 });
