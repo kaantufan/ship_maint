@@ -2699,6 +2699,14 @@
   "workOrders_comments_userTyping": "{{name}} is typing...",
   "workOrders_comments_peopleTyping": "{{count}} people are typing...",
   "admin": {
+    "errors": {
+      "stepUpRequired": "For your security, sign in again to confirm this action.",
+      "mfaRateLimited": "Too many verification attempts. Wait a few minutes and try again.",
+      "loginRateLimited": "Too many sign-in attempts. Wait a few minutes and try again.",
+      "authUnavailable": "Administrator sign-in is temporarily unavailable. Try again shortly.",
+      "permissionDenied": "Your admin role does not allow this action.",
+      "lastActiveAdminRequired": "This tenant must keep at least one active administrator."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Work Order Title",
       "noWorksForSearch": "No work orders match your search.",

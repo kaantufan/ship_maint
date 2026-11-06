@@ -12,7 +12,7 @@ import {
     Warning,
     X,
 } from '@phosphor-icons/react';
-import { tenantsAPI } from '../../services/adminApi';
+import { adminErrorMessage, tenantsAPI } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -123,8 +123,8 @@ export default function TenantList() {
             setPendingAction(null);
             setReason('');
             await loadTenants();
-        } catch {
-            setActionError(t('common.operationFailed'));
+        } catch (actionFailure) {
+            setActionError(adminErrorMessage(actionFailure, t, t('common.operationFailed')));
         } finally {
             setActionLoading(false);
         }

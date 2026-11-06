@@ -2699,6 +2699,14 @@
   "workOrders_comments_userTyping": "{{name}} يكتب الآن...",
   "workOrders_comments_peopleTyping": "{{count}} أشخاص يكتبون الآن...",
   "admin": {
+    "errors": {
+      "stepUpRequired": "لأمانك، سجّل الدخول مرة أخرى لتأكيد هذا الإجراء.",
+      "mfaRateLimited": "محاولات تحقق كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.",
+      "loginRateLimited": "محاولات تسجيل دخول كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.",
+      "authUnavailable": "تسجيل دخول المسؤول غير متاح مؤقتًا. حاول مرة أخرى بعد قليل.",
+      "permissionDenied": "دور المسؤول الخاص بك لا يسمح بهذا الإجراء.",
+      "lastActiveAdminRequired": "يجب أن يحتفظ هذا المستأجر بمسؤول نشط واحد على الأقل."
+    },
     "userDetail": {
       "colWorkOrderTitle": "عنوان أمر العمل",
       "noWorksForSearch": "لا توجد أوامر عمل مطابقة لبحثك.",

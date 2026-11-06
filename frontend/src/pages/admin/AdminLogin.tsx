@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
@@ -12,7 +12,7 @@ import {
     WarningCircle,
 } from '@phosphor-icons/react';
 import { useAdminStore } from '../../store/adminStore';
-import { adminAuthAPI } from '../../services/adminApi';
+import { adminAuthAPI, adminErrorMessage, safeAdminReturnPath } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import LanguageSelector from '../../components/LanguageSelector';
 import { Button } from '../../components/ui/button';
@@ -20,13 +20,6 @@ import AdminTurnstileWidget from '../../components/admin/AdminTurnstileWidget';
 
 // Widget renders and is enforced only when a site key is configured.
 const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
-
-function getErrorMessage(error: any, fallback: string) {
-    const payload = error?.response?.data?.error;
-    if (typeof payload === 'string') return payload;
-    if (typeof payload?.message === 'string') return payload.message;
-    return fallback;
-}
 
 // The server spends an MFA challenge after too many failures or on completion;
 // retrying the same challenge can never succeed, so restart from the password step.
@@ -42,6 +35,9 @@ export default function AdminLogin() {
     const navigate = useNavigate();
     const { t } = useTranslation();
     const { adminLogin } = useAdminStore();
+    const [searchParams] = useSearchParams();
+    const stepUpRequested = searchParams.get('reason') === 'step-up';
+    const returnPath = safeAdminReturnPath(searchParams.get('next')) ?? '/admin';
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
@@ -83,9 +79,9 @@ export default function AdminLogin() {
                 authLevel: result.authLevel ?? 'PASSWORD',
                 recoveryRestricted: Boolean(result.mfaSetupRequired),
             });
-            navigate(result.mfaSetupRequired ? '/admin/security' : '/admin');
+            navigate(result.mfaSetupRequired ? '/admin/security' : returnPath);
         } catch (loginError: unknown) {
-            setError(getErrorMessage(loginError, t('admin.login.errors.passwordStepFailed')));
+            setError(adminErrorMessage(loginError, t, t('admin.login.errors.passwordStepFailed')));
             resetTurnstile();
         } finally {
             setLoading(false);
@@ -99,14 +95,14 @@ export default function AdminLogin() {
         try {
             const result = await adminAuthAPI.verifyTotp(challengeToken, totpCode, rememberDevice);
             adminLogin(result.accessToken, result.user, { authLevel: result.authLevel ?? 'PASSWORD_TOTP', recoveryRestricted: false });
-            navigate('/admin');
+            navigate(returnPath);
         } catch (loginError: unknown) {
             if (isSpentChallenge(loginError)) {
                 returnToCredentials();
                 setError(t('admin.login.errors.challengeExpired'));
                 return;
             }
-            setError(getErrorMessage(loginError, t('admin.login.errors.authenticatorFailed')));
+            setError(adminErrorMessage(loginError, t, t('admin.login.errors.authenticatorFailed')));
         } finally {
             setLoading(false);
         }
@@ -126,7 +122,7 @@ export default function AdminLogin() {
                 setError(t('admin.login.errors.challengeExpired'));
                 return;
             }
-            setError(getErrorMessage(loginError, t('admin.login.errors.recoveryFailed')));
+            setError(adminErrorMessage(loginError, t, t('admin.login.errors.recoveryFailed')));
         } finally {
             setLoading(false);
         }
@@ -204,6 +200,13 @@ export default function AdminLogin() {
                             <div className="mb-5 flex items-start gap-3 rounded-btn border border-n-crit/30 bg-n-crit/10 p-3 text-sm text-n-crit" role="alert">
                                 <WarningCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
                                 <span>{error}</span>
+                            </div>
+                        )}
+
+                        {stepUpRequested && stage === 'credentials' && !error && (
+                            <div className="mb-5 flex items-start gap-3 rounded-btn border border-n-accent/30 bg-n-accent/10 p-3 text-sm text-n-text" role="status">
+                                <ShieldCheck size={18} className="mt-0.5 shrink-0 text-n-accent" aria-hidden="true" />
+                                <span>{t('admin.errors.stepUpRequired')}</span>
                             </div>
                         )}
 

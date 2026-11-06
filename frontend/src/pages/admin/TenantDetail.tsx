@@ -17,7 +17,7 @@ import {
     WarningCircle,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
-import { adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
+import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
@@ -65,16 +65,6 @@ type TenantUserAction = 'SUSPEND' | 'REACTIVATE';
 function tenantUserRoleLabel(role: string, t: (key: string) => string) {
     const roles = new Set(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']);
     return roles.has(role) ? t(`roles.${role}`) : t('common.unknownUser');
-}
-
-function apiErrorMessage(error: unknown, fallback: string) {
-    const responseError = (error as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
-    if (typeof responseError === 'string') return responseError;
-    if (responseError && typeof responseError === 'object' && 'message' in responseError) {
-        const message = (responseError as { message?: unknown }).message;
-        if (typeof message === 'string') return message;
-    }
-    return fallback;
 }
 
 function isVerified(domain: TenantDomain) {
@@ -137,7 +127,7 @@ export default function TenantDetailPage() {
                 billingEmail: result.data.billingEmail || '',
             });
         } catch (loadError) {
-            setError(apiErrorMessage(loadError, t('common.connectionError')));
+            setError(adminErrorMessage(loadError, t, t('common.connectionError')));
         } finally {
             setLoading(false);
         }
@@ -153,7 +143,7 @@ export default function TenantDetailPage() {
             setTenantUsersTotal(result.total);
             setTenantUsersTotalPages(Math.max(1, result.totalPages || 1));
         } catch (loadError) {
-            setTenantUsersError(apiErrorMessage(loadError, t('admin.tenants.detail.tenantUsersLoadFailed')));
+            setTenantUsersError(adminErrorMessage(loadError, t, t('admin.tenants.detail.tenantUsersLoadFailed')));
         } finally {
             setTenantUsersLoading(false);
         }
@@ -192,7 +182,7 @@ export default function TenantDetailPage() {
             toast.success(t('common.updated'));
             await loadTenant();
         } catch (saveError) {
-            setError(apiErrorMessage(saveError, t('common.couldNotUpdate')));
+            setError(adminErrorMessage(saveError, t, t('common.couldNotUpdate')));
         } finally {
             setSaving(false);
         }
@@ -214,7 +204,7 @@ export default function TenantDetailPage() {
             toast.success(t('common.updated'));
             await loadTenant();
         } catch (suspendError) {
-            setDialogError(apiErrorMessage(suspendError, t('common.operationFailed')));
+            setDialogError(adminErrorMessage(suspendError, t, t('common.operationFailed')));
         } finally {
             setActionLoading(false);
         }
@@ -230,7 +220,7 @@ export default function TenantDetailPage() {
             toast.success(t('common.updated'));
             await loadTenant();
         } catch (activateError) {
-            setError(apiErrorMessage(activateError, t('common.operationFailed')));
+            setError(adminErrorMessage(activateError, t, t('common.operationFailed')));
         } finally {
             setActionLoading(false);
         }
@@ -251,7 +241,7 @@ export default function TenantDetailPage() {
             authLogin(result.data.token, result.data.user);
             navigate('/');
         } catch (impersonateError) {
-            setDialogError(apiErrorMessage(impersonateError, t('common.operationFailed')));
+            setDialogError(adminErrorMessage(impersonateError, t, t('common.operationFailed')));
         } finally {
             setActionLoading(false);
         }
@@ -269,7 +259,7 @@ export default function TenantDetailPage() {
             toast.success(t('common.added'));
             await loadTenant();
         } catch (domainError) {
-            setError(apiErrorMessage(domainError, t('common.couldNotCreate')));
+            setError(adminErrorMessage(domainError, t, t('common.couldNotCreate')));
         } finally {
             setDomainLoading(null);
         }
@@ -285,7 +275,7 @@ export default function TenantDetailPage() {
             toast.success(t('admin.tenants.detail.domainVerified'));
             await loadTenant();
         } catch (verifyError) {
-            setError(apiErrorMessage(verifyError, t('admin.tenants.detail.domainVerifyFailed')));
+            setError(adminErrorMessage(verifyError, t, t('admin.tenants.detail.domainVerifyFailed')));
         } finally {
             setDomainLoading(null);
         }
@@ -303,7 +293,7 @@ export default function TenantDetailPage() {
             toast.success(t('common.deleted'));
             await loadTenant();
         } catch (removeError) {
-            setDialogError(apiErrorMessage(removeError, t('common.couldNotDelete')));
+            setDialogError(adminErrorMessage(removeError, t, t('common.couldNotDelete')));
         } finally {
             setDomainLoading(null);
         }
@@ -336,7 +326,7 @@ export default function TenantDetailPage() {
             toast.success(t('common.updated'));
             await Promise.all([loadTenantUsers(), loadTenant()]);
         } catch (userActionError) {
-            setDialogError(apiErrorMessage(userActionError, t('common.operationFailed')));
+            setDialogError(adminErrorMessage(userActionError, t, t('common.operationFailed')));
         } finally {
             setTenantUserActionLoading(false);
         }

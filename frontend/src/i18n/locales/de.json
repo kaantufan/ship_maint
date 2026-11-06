@@ -2699,6 +2699,14 @@
   "workOrders_comments_userTyping": "{{name}} schreibt gerade...",
   "workOrders_comments_peopleTyping": "{{count}} Personen schreiben gerade...",
   "admin": {
+    "errors": {
+      "stepUpRequired": "Melden Sie sich zu Ihrer Sicherheit erneut an, um diese Aktion zu bestätigen.",
+      "mfaRateLimited": "Zu viele Verifizierungsversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+      "loginRateLimited": "Zu viele Anmeldeversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+      "authUnavailable": "Die Administratoranmeldung ist vorübergehend nicht verfügbar. Versuchen Sie es in Kürze erneut.",
+      "permissionDenied": "Ihre Administratorrolle erlaubt diese Aktion nicht.",
+      "lastActiveAdminRequired": "Dieser Mandant muss mindestens einen aktiven Administrator behalten."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Arbeitsauftragstitel",
       "noWorksForSearch": "Keine Arbeitsaufträge entsprechen Ihrer Suche.",

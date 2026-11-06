@@ -58,13 +58,18 @@ const mocks = vi.hoisted(() => {
     };
 });
 
-vi.mock('../../services/adminApi', () => ({
-    adminAuthAPI: mocks.adminAuthAPI,
-    analyticsAPI: mocks.analyticsAPI,
-    tenantsAPI: mocks.tenantsAPI,
-    adminTenantUsersAPI: mocks.adminTenantUsersAPI,
-    adminUsersAPI: mocks.adminUsersAPI,
-}));
+vi.mock('../../services/adminApi', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../services/adminApi')>();
+    return {
+        adminErrorMessage: actual.adminErrorMessage,
+        safeAdminReturnPath: actual.safeAdminReturnPath,
+        adminAuthAPI: mocks.adminAuthAPI,
+        analyticsAPI: mocks.analyticsAPI,
+        tenantsAPI: mocks.tenantsAPI,
+        adminTenantUsersAPI: mocks.adminTenantUsersAPI,
+        adminUsersAPI: mocks.adminUsersAPI,
+    };
+});
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: mocks.t, i18n: { language: 'en' } }),
@@ -267,6 +272,27 @@ describe('Admin authentication shell', () => {
         expect(screen.getByTestId('location')).toHaveTextContent('/admin');
         expect(useAdminStore.getState().adminToken).toBe('new-admin-token');
         expect(useAdminStore.getState().adminAuthLevel).toBe('PASSWORD');
+    });
+
+    it('explains a step-up re-login and returns only to the interrupted admin page', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({ accessToken: 'step-up-token', authLevel: 'PASSWORD', user: adminUser });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin/tenants/:id" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login?reason=step-up&next=%2Fadmin%2Ftenants%2Ftenant-1']);
+        expect(screen.getByText('admin.errors.stepUpRequired')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-1'));
+    });
+
+    it('shows translated text for known admin error codes', async () => {
+        mocks.adminAuthAPI.login.mockRejectedValue({ response: { data: { error: { code: 'ADMIN_AUTH_UNAVAILABLE', message: 'Administrator sign-in is temporarily unavailable.' } } } });
+        renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login']);
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('admin.errors.authUnavailable');
     });
 
     it('renders a safe API error without leaking an object representation', async () => {
@@ -595,6 +621,17 @@ describe('Tenant detail', () => {
         fireEvent.change(within(reactivateDialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Access revalidated' } });
         fireEvent.click(within(reactivateDialog).getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
         await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-3', { action: 'REACTIVATE', reason: 'Access revalidated' }));
+    });
+
+    it('explains why the final active tenant administrator cannot be suspended', async () => {
+        mocks.adminTenantUsersAPI.updateAccess.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'LAST_ACTIVE_ADMIN_REQUIRED', message: 'The tenant user access change could not be completed.' } } } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText('Mert Technician')).toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.tenants.detail.suspendUser' })[1]);
+        const dialog = screen.getByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Operational review' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.suspendUser' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.errors.lastActiveAdminRequired');
     });
 });
 

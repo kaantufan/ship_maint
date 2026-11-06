@@ -4,7 +4,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { useTranslation, Trans } from 'react-i18next';
 import { Key, Plus, ShieldCheck, UserMinus } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
-import { adminUsersAPI } from '../../services/adminApi';
+import { adminErrorMessage, adminUsersAPI } from '../../services/adminApi';
 import { useAdminStore } from '../../store/adminStore';
 import { Button } from '../../components/ui/button';
 import { getDateLocale } from '../../lib/dateLocale';
@@ -37,7 +37,7 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
     const mutation = useMutation({
         mutationFn: () => adminUsersAPI.create(form),
         onSuccess: () => { void client.invalidateQueries({ queryKey: ['admin', 'users'] }); toast.success(t('admin.users.toast.created', { email: form.email })); setForm({ email: '', name: '', password: '', role: 'PLATFORM_SUPPORT' }); onClose(); },
-        onError: (error: any) => toast.error(error?.response?.data?.error?.message || t('admin.users.toast.createFailed')),
+        onError: (error: unknown) => toast.error(adminErrorMessage(error, t, t('admin.users.toast.createFailed'))),
     });
     if (!open) return null;
     const strong = form.password.length >= 12 && /[A-Z]/.test(form.password) && /[a-z]/.test(form.password) && /\d/.test(form.password);
@@ -55,7 +55,7 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
 function ResetPasswordDialog({ user, onClose }: { user: AdminUserRecord; onClose: () => void }) {
     const { t } = useTranslation();
     const [password, setPassword] = useState('');
-    const mutation = useMutation({ mutationFn: () => adminUsersAPI.resetPassword(user.id, password), onSuccess: () => { toast.success(t('admin.users.toast.passwordUpdated', { email: user.email })); onClose(); }, onError: (error: any) => toast.error(error?.response?.data?.error?.message || t('admin.users.toast.passwordUpdateFailed')) });
+    const mutation = useMutation({ mutationFn: () => adminUsersAPI.resetPassword(user.id, password), onSuccess: () => { toast.success(t('admin.users.toast.passwordUpdated', { email: user.email })); onClose(); }, onError: (error: unknown) => toast.error(adminErrorMessage(error, t, t('admin.users.toast.passwordUpdateFailed'))) });
     const strong = password.length >= 12 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password);
     return <Modal title={t('auth.resetPassword')} onClose={onClose}><div className="space-y-4 pt-5"><p className="text-sm text-n-muted">{user.email}</p><div><label htmlFor="admin-reset-password" className="label">{t('admin.users.resetDialog.placeholder')}</label><input id="admin-reset-password" type="password" className="input mt-2 font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="admin-reset-password-hint" /></div><p id="admin-reset-password-hint" className="text-xs text-n-muted">{t('admin.users.resetDialog.hint')}</p><div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!strong} loading={mutation.isPending} onClick={() => mutation.mutate()}>{t('settings.reset')}</Button></div></div></Modal>;
 }
@@ -69,7 +69,7 @@ export default function AdminUsers() {
     const [resetTarget, setResetTarget] = useState<AdminUserRecord | null>(null);
     const [deactivateTarget, setDeactivateTarget] = useState<AdminUserRecord | null>(null);
     const usersQuery = useQuery<AdminUserRecord[]>({ queryKey: ['admin', 'users'], queryFn: () => adminUsersAPI.list() });
-    const update = useMutation({ mutationFn: ({ id, payload }: { id: string; payload: Partial<{ role: AdminRole; isActive: boolean }> }) => adminUsersAPI.update(id, payload), onSuccess: () => { void client.invalidateQueries({ queryKey: ['admin', 'users'] }); toast.success(t('admin.users.toast.updated')); }, onError: (error: any) => toast.error(error?.response?.data?.error?.message || t('common.couldNotUpdate')) });
+    const update = useMutation({ mutationFn: ({ id, payload }: { id: string; payload: Partial<{ role: AdminRole; isActive: boolean }> }) => adminUsersAPI.update(id, payload), onSuccess: () => { void client.invalidateQueries({ queryKey: ['admin', 'users'] }); toast.success(t('admin.users.toast.updated')); }, onError: (error: unknown) => toast.error(adminErrorMessage(error, t, t('common.couldNotUpdate'))) });
 
     const toggle = (user: AdminUserRecord) => {
         if (user.id === me?.id) { toast.error(t(user.isActive ? 'admin.users.toast.cannotDeactivateSelf' : 'admin.users.toast.cannotChangeOwnRole')); return; }

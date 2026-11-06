@@ -2699,6 +2699,14 @@
   "workOrders_comments_userTyping": "{{name}}님이 입력 중...",
   "workOrders_comments_peopleTyping": "{{count}}명이 입력 중...",
   "admin": {
+    "errors": {
+      "stepUpRequired": "보안을 위해 이 작업을 확인하려면 다시 로그인하세요.",
+      "mfaRateLimited": "인증 시도가 너무 많습니다. 몇 분 후 다시 시도하세요.",
+      "loginRateLimited": "로그인 시도가 너무 많습니다. 몇 분 후 다시 시도하세요.",
+      "authUnavailable": "관리자 로그인을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "permissionDenied": "현재 관리자 역할로는 이 작업을 수행할 수 없습니다.",
+      "lastActiveAdminRequired": "이 테넌트에는 활성 관리자가 최소 한 명 있어야 합니다."
+    },
     "userDetail": {
       "colWorkOrderTitle": "작업 지시서 제목",
       "noWorksForSearch": "검색과 일치하는 작업 지시서가 없습니다.",

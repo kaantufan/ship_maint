@@ -2699,6 +2699,14 @@
   "workOrders_comments_userTyping": "{{name}}が入力中...",
   "workOrders_comments_peopleTyping": "{{count}}人が入力中...",
   "admin": {
+    "errors": {
+      "stepUpRequired": "セキュリティのため、この操作を確認するには再度サインインしてください。",
+      "mfaRateLimited": "検証の試行回数が多すぎます。数分待ってから再度お試しください。",
+      "loginRateLimited": "サインインの試行回数が多すぎます。数分待ってから再度お試しください。",
+      "authUnavailable": "管理者サインインは一時的に利用できません。しばらくしてから再度お試しください。",
+      "permissionDenied": "ご利用の管理者ロールではこの操作は許可されていません。",
+      "lastActiveAdminRequired": "このテナントには少なくとも1人の有効な管理者が必要です。"
+    },
     "userDetail": {
       "colWorkOrderTitle": "作業指示書のタイトル",
       "noWorksForSearch": "検索に一致する作業指示書がありません。",

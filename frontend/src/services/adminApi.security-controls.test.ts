@@ -32,8 +32,12 @@ import {
     adminRegistrationsAPI,
     adminSecurityAPI,
     adminTenantUsersAPI,
+    safeAdminReturnPath,
     tenantsAPI,
 } from './adminApi';
+
+// Captured before beforeEach clears the registration calls.
+const rejectResponse = transport.interceptors.response.use.mock.calls[0][1] as (error: unknown) => Promise<unknown>;
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -179,5 +183,31 @@ describe('remaining platform control-plane adapters', () => {
         expect(transport.post).toHaveBeenCalledWith('/admin/usage/alerts/alert-1/notify', { title: 'Usage', message: 'Threshold exceeded', userId: 'user-1' });
         expect(transport.post).toHaveBeenCalledWith('/admin/tenants', { name: 'Northwind', plan: 'basic' });
         expect(transport.delete).toHaveBeenCalledWith('/admin/users/admin-1');
+    });
+});
+
+describe('admin step-up redirect', () => {
+    it('sends a stale-step-up admin to login with the reason and the interrupted path', async () => {
+        const assign = vi.fn();
+        vi.stubGlobal('location', { ...window.location, pathname: '/admin/tenants/tenant-1', assign });
+        try {
+            await expect(rejectResponse({
+                config: { url: '/admin/tenants/tenant-1/suspend' },
+                response: { status: 403, data: { error: { code: 'ADMIN_STEP_UP_REQUIRED' } } },
+            })).rejects.toBeDefined();
+            expect(assign).toHaveBeenCalledWith('/admin/login?reason=step-up&next=%2Fadmin%2Ftenants%2Ftenant-1');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('accepts only admin paths as the post-login destination', () => {
+        expect(safeAdminReturnPath('/admin/tenants/tenant-1')).toBe('/admin/tenants/tenant-1');
+        expect(safeAdminReturnPath('/admin')).toBe('/admin');
+        expect(safeAdminReturnPath('//evil.example/admin')).toBeNull();
+        expect(safeAdminReturnPath('https://evil.example/admin')).toBeNull();
+        expect(safeAdminReturnPath('/administrator')).toBeNull();
+        expect(safeAdminReturnPath('/admin/login')).toBeNull();
+        expect(safeAdminReturnPath(null)).toBeNull();
     });
 });

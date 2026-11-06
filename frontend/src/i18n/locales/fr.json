@@ -2699,6 +2699,14 @@
   "workOrders_comments_userTyping": "{{name}} est en train d'écrire...",
   "workOrders_comments_peopleTyping": "{{count}} personnes sont en train d'écrire...",
   "admin": {
+    "errors": {
+      "stepUpRequired": "Pour votre sécurité, reconnectez-vous pour confirmer cette action.",
+      "mfaRateLimited": "Trop de tentatives de vérification. Patientez quelques minutes puis réessayez.",
+      "loginRateLimited": "Trop de tentatives de connexion. Patientez quelques minutes puis réessayez.",
+      "authUnavailable": "La connexion administrateur est temporairement indisponible. Réessayez sous peu.",
+      "permissionDenied": "Votre rôle d’administrateur ne permet pas cette action.",
+      "lastActiveAdminRequired": "Ce locataire doit conserver au moins un administrateur actif."
+    },
     "userDetail": {
       "colWorkOrderTitle": "Titre de l'ordre de travail",
       "noWorksForSearch": "Aucun ordre de travail ne correspond à votre recherche.",
