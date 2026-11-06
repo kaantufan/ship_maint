@@ -416,6 +416,7 @@ async function create(config: FixtureEnvironment) {
         'decoyTechnician', 'decoyDevice', 'checklist1', 'checklist2', 'checklist3',
         'readOnlyFacilityType', 'readOnlyFacility', 'readOnlyTechnician',
         'privacyFacilityType', 'privacyFacility', 'privacyTechnician', 'privacyDevice', 'privacyDeletionRequest',
+        'managerRank',
     ].map((label) => [label, deterministicMobileE2eUuid(config.runNonce, label)])) as Record<string, string>;
     const passwordHash = await bcrypt.hash(config.password, 12);
     const emailSuffix = config.runNonce.slice(0, 12);
@@ -486,6 +487,10 @@ async function create(config: FixtureEnvironment) {
     const privacyFacilityType = await prisma.facilityType.create({
         data: { id: ids.privacyFacilityType, companyId: config.privacyCompanyId, name: 'Disposable privacy vessel' },
     });
+    // Mobile review requires a rank with canApprove (same rule as web), so the supervisor needs one.
+    const managerRank = await prisma.rank.create({
+        data: { id: ids.managerRank, companyId: config.companyId, name: 'Disposable approver', level: 50, canApprove: true },
+    });
     const users = await Promise.all([
         { key: 'technician', role: UserRole.TECHNICIAN, name: 'Mobile E2E Technician' },
         { key: 'requester', role: UserRole.REQUESTER, name: 'Mobile E2E Requester' },
@@ -500,6 +505,7 @@ async function create(config: FixtureEnvironment) {
             passwordHash,
             name: spec.name,
             role: spec.role,
+            ...(spec.key === 'manager' ? { rankId: managerRank.id } : {}),
             status: UserStatus.APPROVED,
             isActive: true,
             emailVerified: true,
