@@ -100,6 +100,18 @@ describe('sanitizeInput middleware', () => {
     });
 });
 
+describe('sanitizeInput handler stripping is word-anchored', () => {
+    it('keeps text that merely contains "on" inside a longer word', () => {
+        const { req, res, next, wasNextCalled } = mockReqResNext({
+            body: { note: 'Conditions=3 and Version=2', tag: '<img src=x onerror=alert(1)>' }
+        });
+        sanitizeInput(req, res, next);
+        expect(wasNextCalled()).toBe(true);
+        expect(req.body.note).toBe('Conditions=3 and Version=2');
+        expect(req.body.tag).not.toContain('onerror');
+    });
+});
+
 describe('sanitizeInput linear-time guarantees (pre-auth DoS)', () => {
     // Before the fix each of these inputs took seconds to minutes at the 500k
     // body ceiling because the regexes rescanned the tail from every offset.

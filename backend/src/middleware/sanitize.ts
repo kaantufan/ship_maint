@@ -12,6 +12,11 @@ import {
 /**
  * Dangerous HTML tags and patterns commonly used in XSS attacks.
  * We strip these rather than encoding to keep data clean for API consumers.
+ *
+ * This is defence in depth, not the XSS control: output encoding in the clients
+ * (React escaping, encoded email templates) is what prevents script execution. The
+ * handler patterns only match whole attribute names (a word start, via (?<!\w)), so
+ * text such as "Conditions=3" is stored as typed instead of being mangled.
  */
 const XSS_PATTERNS: RegExp[] = [
     /javascript\s*:/gi,
