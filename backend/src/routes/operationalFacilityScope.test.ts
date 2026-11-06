@@ -583,7 +583,10 @@ describe('operational facility scope', () => {
             },
         });
         expect(db.certificate.count).toHaveBeenCalledWith({
-            where: expect.objectContaining({ facilityId: { in: ['facility-1'] } }),
+            where: expect.objectContaining({
+                facilityId: { in: ['facility-1'] },
+                status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+            }),
         });
         expect(db.$queryRaw).toHaveBeenCalledTimes(1);
         const inventorySql = db.$queryRaw.mock.calls[0];

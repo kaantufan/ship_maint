@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
-import { UserRole, Sector } from '@prisma/client';
+import { UserRole, Sector, CertificateStatus } from '@prisma/client';
 import logger from '../config/logger';
 import cache, { cacheKey } from '../config/cache';
 import {
@@ -189,6 +189,8 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             db.certificate.count({
                 where: {
                     expiryDate: { gte: now, lte: certExpiryWindow },
+                    // Same live set as getExpiringCertificates; renewed/suspended records no longer expire.
+                    status: { in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON] },
                     ...(facilityId
                         ? { facilityId }
                         : (accessibleFacilityIds !== null
