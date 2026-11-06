@@ -428,6 +428,59 @@ describe('GET /technician-suggestions', () => {
     });
 });
 
+describe('GET /technician-suggestions - role guard', () => {
+    it('blocks REQUESTER before technician data is loaded', () => {
+        const roleGuard = getRouteMiddleware(router, 'get', '/technician-suggestions', 1);
+        const req = createMockReq({ user: createMockUser({ role: 'REQUESTER' as any }) });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        roleGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(next).not.toHaveBeenCalled();
+    });
+});
+
+// =====================================================================
+// GET /repeat-check - Facility-scoped repeat issue alert
+// =====================================================================
+describe('GET /repeat-check', () => {
+    const handler = getRouteHandler(router, 'get', '/repeat-check');
+
+    it('rejects a part in a facility outside the caller scope', async () => {
+        mockPrisma.part.findFirst.mockResolvedValue({ system: { facilityId: 'facility-foreign' } });
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+        const req = createMockReq({
+            user: createMockPersonnel(),
+            query: { partId: 'part-foreign', title: 'Pump leak' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_FORBIDDEN');
+        expect(findRepeatIssueAlert).not.toHaveBeenCalled();
+    });
+
+    it('returns the alert for a part in an accessible facility', async () => {
+        mockPrisma.part.findFirst.mockResolvedValue({ system: { facilityId: 'facility-1' } });
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        (findRepeatIssueAlert as any).mockResolvedValue({ hasRepeat: false, count: 0 });
+        const req = createMockReq({
+            user: createMockPersonnel(),
+            query: { partId: 'part-1', title: 'Pump leak' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(findRepeatIssueAlert).toHaveBeenCalledWith(mockPrisma, 'company-1', 'part-1', 'Pump leak', 90);
+    });
+});
+
 // =====================================================================
 // GET /:id - Get single work order
 // =====================================================================

@@ -3,7 +3,7 @@ import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess, assertWorkOrderAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
@@ -237,6 +237,13 @@ router.get('/repeat-check',
             const db = getTenantPrisma(user.companyId);
             const { partId, title, days } = req.query;
 
+            if (!(await getAccessiblePartFacilityId(user, partId as string))) {
+                res.status(403).json({
+                    error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this part' }
+                });
+                return;
+            }
+
             const result = await findRepeatIssueAlert(
                 db,
                 user.companyId,
@@ -312,6 +319,8 @@ router.get('/assignable-personnel',
 // ============================================
 router.get('/technician-suggestions',
     authenticate,
+    requireRole('TECHNICIAN'),
+    hasPermission('WORK_ORDER_MANAGE'),
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
