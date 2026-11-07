@@ -204,13 +204,14 @@ describe('disconnectPersonnelSockets', () => {
     });
 
     it('ends the user\'s SSE notification streams on local and remote revocation', () => {
-        disconnectPersonnelSockets('company-1', ['user-1', 'user-2'], 'session-logged-out');
-        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-1');
-        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-2');
+        // Revocation tombstones outlive the test; own user ids keep them from disconnecting later tests.
+        disconnectPersonnelSockets('company-1', ['user-sse-1', 'user-sse-2'], 'session-logged-out');
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-1');
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-2');
 
         socketMocks.closeSSEForUser.mockClear();
-        remoteRevocationHandler({ companyId: 'company-1', userId: 'user-3', reason: 'session-logged-out' });
-        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-3');
+        remoteRevocationHandler({ companyId: 'company-1', userId: 'user-sse-3', reason: 'session-logged-out' });
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-3');
     });
 
     it('disconnects only the tenant/user-scoped sockets and publishes the revocation', async () => {
