@@ -3,9 +3,12 @@
 # Usage: ./scripts/deploy.sh --expected-sha <full-sha> [--branch <branch>] [--skip-backup]
 #        ./scripts/deploy.sh --bootstrap-empty-host --expected-sha <full-sha> [--branch <branch>]
 #        ./scripts/deploy.sh --resume-forward --expected-sha <full-sha>
+#        ./scripts/deploy.sh --reapply-env --expected-sha <deployed-sha> [--skip-backup]
 #   --expected-sha Deploy only this exact, previously tested commit (required)
 #   --branch      Deploy this branch (defaults to the currently checked-out branch)
 #   --skip-backup Skip the pre-deploy backup (intended only when one was just taken)
+#   --reapply-env Recreate backend/worker/frontend of the already-deployed SHA with
+#                 the current .env (runtime env only; no build, no migration)
 #   --approval    External production approval JSON for codex/Neryth_prod_12Aug
 #   --evidence    Tracked evidence packet bound to the approval checkpoint
 #   --image-manifest Actual regular image manifest bound to the approval
@@ -49,6 +52,7 @@ source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 SKIP_BACKUP=false
 RESUME_FORWARD=false
 BOOTSTRAP_EMPTY_HOST=false
+REAPPLY_ENV=false
 NORMAL_DEPLOY_OPTION_USED=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
@@ -215,7 +219,7 @@ load_env_file_safely() {
         value="${BASH_REMATCH[2]}"
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|APPROVAL_RECEIPT_PATH|CLOUDFLARE_AUTH_FILE|\
-            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
+            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|REAPPLY_ENV|NORMAL_DEPLOY_OPTION_USED|\
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|NERYTH_RELEASE_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
@@ -259,7 +263,7 @@ load_env_file_safely() {
 trap cleanup_deploy_temp_files EXIT
 
 usage() {
-    sed -n '2,9p' "$0" | sed 's/^# //'
+    sed -n '2,14p' "$0" | sed 's/^# //'
     echo "Use --bootstrap-empty-host only for a proved-empty first production deploy."
 }
 
@@ -315,6 +319,10 @@ while [ "$#" -gt 0 ]; do
             BOOTSTRAP_EMPTY_HOST=true
             shift
             ;;
+        --reapply-env)
+            REAPPLY_ENV=true
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -329,6 +337,10 @@ done
 
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$RESUME_FORWARD" = true ]; then
     echo "❌ --bootstrap-empty-host and --resume-forward are mutually exclusive."
+    exit 2
+fi
+if [ "$REAPPLY_ENV" = true ] && { [ "$BOOTSTRAP_EMPTY_HOST" = true ] || [ "$RESUME_FORWARD" = true ]; }; then
+    echo "❌ --reapply-env is mutually exclusive with --bootstrap-empty-host and --resume-forward."
     exit 2
 fi
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$SKIP_BACKUP" = true ]; then
@@ -2246,7 +2258,9 @@ deployment_failed() {
     elif [ "$IMAGES_SNAPSHOTTED" = true ]; then
         if [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
             echo "↩️  Recreating application services from immutable pre-deploy image tags..."
-            if ! prepare_rollback_compose_override; then
+            if ! restore_release_compose_file "$PROJECT_DIR" "$RUNNING_RELEASE_SHA" "$COMPOSE_FILE"; then
+                echo "❌ CRITICAL: the running release's Compose file could not be restored for rollback."
+            elif ! prepare_rollback_compose_override; then
                 echo "❌ CRITICAL: rollback Compose override could not be created."
             elif WORKER_READINESS_REQUIRED=false docker compose \
                 -f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE" \
@@ -2267,6 +2281,10 @@ deployment_failed() {
                 echo "❌ Automatic application image rollback failed."
             fi
             cleanup_rollback_compose_override
+            if ! git -C "$PROJECT_DIR" diff --quiet -- "$COMPOSE_FILE"; then
+                echo "⚠️  The checkout's Compose file now matches running release ${RUNNING_RELEASE_SHA}, so monitoring keeps parsing it."
+                echo "   The next deploy refuses this dirty tree until: git -C ${PROJECT_DIR} checkout -- docker-compose.prod.yml"
+            fi
         fi
     fi
 
@@ -2546,7 +2564,36 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_
     DEPLOY_COMMITTED=true
     finalize_release_image_manifest
     echo "✅ Deployment state is already committed and finalized at ${EXPECTED_SHA}."
+    [ "$REAPPLY_ENV" = true ] || exit 0
+
+    # Env-only re-apply (2026-11-07): same release, same images, new runtime
+    # .env. Compose recreates only services whose config hash changed. There is
+    # no automatic rollback because the previous .env no longer exists.
+    echo "🔁 Re-applying the current .env to the committed release ${EXPECTED_SHA}..."
+    if [ "$SKIP_BACKUP" = false ]; then
+        echo "📦 Creating pre-apply backup..."
+        BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$RUNNING_RELEASE_SHA" "${SCRIPT_DIR}/backup.sh"
+        if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+            await_owner_mac_predeploy_acknowledgement
+        fi
+    else
+        verify_recent_skipped_predeploy_backup || exit 1
+    fi
+    verify_deploy_environment_and_storage || exit 1
+    docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps backend worker frontend
+    if ! wait_for_health "Env re-apply" 12 true true true \
+        "$EXPECTED_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID" || \
+       ! verify_new_runtime_images; then
+        echo "❌ Env re-apply is unhealthy; fix .env and rerun --reapply-env (images and DB were not changed)."
+        exit 1
+    fi
+    trap - ERR INT TERM HUP
+    echo "✅ Current .env re-applied at ${EXPECTED_SHA}; public health checks passed."
     exit 0
+fi
+if [ "$REAPPLY_ENV" = true ]; then
+    echo "❌ --reapply-env requires the deployed marker to equal --expected-sha (${RUNNING_RELEASE_SHA} is deployed)."
+    exit 2
 fi
 
 if [ "$RESUME_FORWARD" = true ]; then

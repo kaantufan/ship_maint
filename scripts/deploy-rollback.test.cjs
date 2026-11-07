@@ -185,3 +185,89 @@ test('candidate image identities come from configured image refs, never stale ru
   assert.match(preparedId, /configured_service_image_ref "\$service"/);
   assert.doesNotMatch(`${builtId}\n${preparedId}`, /compose[^\n]*images -q/);
 });
+
+test('rollback restores the running release Compose file so a broken new file cannot break rollback', (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-rollback-compose-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => {
+    const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const compose = path.join(repo, 'docker-compose.prod.yml');
+  git('init', '-q');
+  fs.writeFileSync(compose, 'services:\n  backend:\n    image: old\n');
+  git('add', '.');
+  git('commit', '-qm', 'previous release');
+  const previousSha = git('rev-parse', 'HEAD');
+  fs.writeFileSync(compose, 'services:\n  clamav:\n    configs: [{ content: rejected }]\n');
+  git('commit', '-qam', 'failed release');
+  const failedSha = git('rev-parse', 'HEAD');
+
+  const run = (sha) => spawnSync(
+    'bash',
+    ['-c', 'set -Eeuo pipefail; source "$1"; restore_release_compose_file "$2" "$3" "$4"', 'test', helper, repo, sha, compose],
+    { encoding: 'utf8' },
+  );
+
+  assert.equal(run(failedSha).status, 0);
+  assert.equal(git('status', '--porcelain'), '', 'an identical release file must leave the checkout clean');
+
+  assert.notEqual(run('not-a-sha').status, 0);
+  assert.notEqual(run('f'.repeat(40)).status, 0, 'an unknown release SHA must fail closed');
+  assert.match(fs.readFileSync(compose, 'utf8'), /rejected/, 'failed restores must not touch the checkout file');
+
+  const restored = run(previousSha);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(fs.readFileSync(compose, 'utf8'), 'services:\n  backend:\n    image: old\n');
+  assert.equal(git('status', '--porcelain'), 'M docker-compose.prod.yml', 'no staging file may be left behind');
+});
+
+test('image rollback restores the running release Compose file before recreating services', () => {
+  const rollback = deploySource.slice(
+    deploySource.indexOf('deployment_failed()'),
+    deploySource.indexOf("\ntrap 'deployment_failed"),
+  );
+  const restoreAt = rollback.indexOf('restore_release_compose_file "$PROJECT_DIR" "$RUNNING_RELEASE_SHA" "$COMPOSE_FILE"');
+  assert.notEqual(restoreAt, -1);
+  assert.ok(restoreAt < rollback.indexOf('prepare_rollback_compose_override'));
+  assert.ok(restoreAt < rollback.indexOf('up -d --no-build --force-recreate backend worker frontend'));
+  assert.ok(restoreAt > rollback.indexOf('if [ "$APP_REPLACEMENT_ATTEMPTED" = true ]'));
+});
+
+test('env-only re-apply runs only for the committed SHA with backup, env TOCTOU and full health checks', () => {
+  const committed = deploySource.slice(
+    deploySource.indexOf('if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then'),
+    deploySource.indexOf('\nif [ "$RESUME_FORWARD" = true ]; then\n    if [ "$OLD_SHA" != "$EXPECTED_SHA" ]'),
+  );
+  const reapply = committed.slice(committed.indexOf('[ "$REAPPLY_ENV" = true ] || exit 0'));
+  assert.ok(committed.indexOf('[ "$OLD_SHA" = "$EXPECTED_SHA" ]') < committed.indexOf('[ "$REAPPLY_ENV" = true ] || exit 0'));
+  const order = [
+    'BACKUP_KIND=predeploy',
+    'await_owner_mac_predeploy_acknowledgement',
+    'verify_deploy_environment_and_storage || exit 1',
+    'docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps backend worker frontend',
+    'wait_for_health "Env re-apply" 12 true true true',
+    '"$EXPECTED_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"',
+    'verify_new_runtime_images',
+  ].map((needle) => {
+    const at = reapply.indexOf(needle);
+    assert.notEqual(at, -1, needle);
+    return at;
+  });
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.doesNotMatch(reapply, /migrate deploy|compose[^\n]* build|force-recreate|write_deployed_marker/);
+  assert.match(committed, /--reapply-env requires the deployed marker to equal --expected-sha/);
+});
+
+test('--reapply-env refuses resume-forward and bootstrap before touching anything', () => {
+  for (const mode of ['--resume-forward', '--bootstrap-empty-host']) {
+    const result = spawnSync(
+      'bash',
+      [path.join(root, 'scripts/deploy.sh'), '--reapply-env', mode, '--expected-sha', 'a'.repeat(40)],
+      { cwd: os.tmpdir(), encoding: 'utf8', env: { PATH: process.env.PATH, HOME: os.tmpdir() } },
+    );
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stdout, /--reapply-env is mutually exclusive/);
+  }
+});
