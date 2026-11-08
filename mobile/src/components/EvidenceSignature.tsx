@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, type Text as RNText, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import Svg, { Path } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
@@ -9,14 +10,14 @@ export function EvidenceSignature({
   onCancel,
   onUseSignature,
 }: {
-  focusHeading?(target: Text | null): void;
+  focusHeading?(target: RNText | null): void;
   onCancel(): void;
   onUseSignature(target: View): Promise<void> | void;
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const captureTarget = useRef<View>(null);
-  const titleTarget = useRef<Text>(null);
+  const titleTarget = useRef<RNText>(null);
   const currentPath = useRef('');
   const [paths, setPaths] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -87,7 +88,7 @@ export function EvidenceSignature({
   );
 }
 
-function focusSignatureHeading(target: Text | null): void {
+function focusSignatureHeading(target: RNText | null): void {
   const node = findNodeHandle(target);
   if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
 }

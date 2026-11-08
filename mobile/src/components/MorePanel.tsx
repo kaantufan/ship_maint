@@ -1,7 +1,8 @@
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -17,7 +18,9 @@ import { AccountSettingsCard } from './AccountSettingsCard';
 import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { ListRow, ListSection } from './ListSection';
+import { refetchIfEnabled, useScaffoldRefresh } from './ScaffoldRefresh';
 import { StatusLabel } from './StatusLabel';
+import { SuccessNotice } from './SuccessNotice';
 import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
 import { SyncCenter } from './SyncCenter';
 import { useInbox, useSyncRecoveryReceipts } from '@/field/queries';
@@ -49,12 +52,14 @@ export function MorePanel() {
   const queryClient = useQueryClient();
   const deliveryError = useDeliveryStore((state) => state.errorCode);
   const [actionError, setActionError] = useState(false);
+  const [switchedFacilityId, setSwitchedFacilityId] = useState<string | null>(null);
   const signOutDiagnostic = logoutDiagnostic();
   const facilities = runtime.availableFacilities();
   const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
     || snapshot.facilitySelection.status === 'VERIFYING';
   const inbox = useInbox();
   const recoveryReceipts = useSyncRecoveryReceipts();
+  useScaffoldRefresh(() => Promise.all([refetchIfEnabled(inbox.query), refetchIfEnabled(recoveryReceipts.query)]));
   const attentions = inbox.query.data?.items.filter((item) => item.kind === 'SYNC_ATTENTION') ?? [];
   const syncState = snapshot.draft?.status;
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
@@ -103,12 +108,17 @@ export function MorePanel() {
             disabled={facilityBusy}
             onError={() => setActionError(true)}
             onPress={async () => {
+              setSwitchedFacilityId(null);
               await runtime.switchFacility(facility.id);
+              setSwitchedFacilityId(facility.id);
               await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
             }}
           />
         ))}
       </ListSection>
+      {switchedFacilityId !== null && switchedFacilityId === snapshot.activeFacility?.id ? (
+        <SuccessNotice message={t('field.more.facilitySwitched', { facility: snapshot.activeFacility.name })} testID="facility-switched" />
+      ) : null}
       <AccountSettingsCard />
       <ListSection title={t('field.more.sections.security')}>
         <ListRow

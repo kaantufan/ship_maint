@@ -1,5 +1,6 @@
 import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
 import { MobileApiError, MobileProtocolError } from '@/api/client';
@@ -164,6 +165,6 @@ export function FieldProjectionState({
   if (pending) return <FieldStatePanel state="loading" testID={`${testID}-loading`} />;
   if (state === undefined && issue) return renderIssue(issue);
   if (state === undefined) return renderIssue(resolveCriticalScreenIssue({ online, error }));
-  if (state === 'FRESH' && empty) return <FieldStatePanel {...(emptyDescription ? { description: emptyDescription } : {})} {...(emptyTitle ? { title: emptyTitle } : {})} state="empty" testID={`${testID}-empty`} />;
+  if (state === 'FRESH' && empty) return <FieldStatePanel {...(emptyDescription ? { description: emptyDescription } : {})} {...(emptyTitle ? { title: emptyTitle } : {})} {...(onRetry ? { onRetry } : {})} state="empty" testID={`${testID}-empty`} />;
   return <View style={{ gap: 12 }}>{children}</View>;
 }

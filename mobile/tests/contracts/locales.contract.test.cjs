@@ -152,3 +152,57 @@ test('ships localized server and bounded rate-limit state copy in every locale',
     }
   }
 });
+
+// Values that may equal English. Placeholder-only values (no letters outside {{...}}) are exempt automatically.
+const untranslatedAllowlist = {
+  '*:app.name': 'product name',
+  '*:workExecution.biometric.promptSubtitle': 'product name shown in the OS biometric prompt',
+  'ja:workspace.domainPlaceholder': 'hostname example stays ASCII',
+  'ko:workspace.domainPlaceholder': 'hostname example stays ASCII',
+  'ru:workspace.domainPlaceholder': 'hostname example stays ASCII',
+  'zh:workspace.domainPlaceholder': 'hostname example stays ASCII',
+  'ar:workspace.domainPlaceholder': 'hostname example stays ASCII',
+  'de:context.online': 'standard German UI loanword',
+  'de:context.offline': 'standard German UI loanword',
+  'de:context.details': 'identical German word',
+  'de:field.assets.systemValue': 'identical German word',
+  'pt:context.online': 'standard Portuguese UI loanword',
+  'pt:context.offline': 'standard Portuguese UI loanword',
+  'es:workExecution.checklist.NO': 'identical Spanish word',
+  'es:field.sectors.DEFAULT': 'identical Spanish word',
+  'es:workExecution.meter.hours': 'unit symbol "h"',
+  'fr:workExecution.meter.hours': 'unit symbol "h"',
+  'pt:workExecution.meter.hours': 'unit symbol "h"',
+  'fr:navigation.notifications': 'identical French word',
+  'fr:screens.notificationTitle': 'identical French word',
+  'fr:workExecution.evidence.kind.PHOTO': 'identical French word',
+  'fr:workExecution.evidence.kind.SIGNATURE': 'identical French word',
+  'fr:workExecution.actions.pause': 'identical French word',
+  'fr:field.sectors.MARITIME': 'identical French word',
+  'fr:field.sectors.AGRICULTURE': 'identical French word',
+  'fr:field.sectors.CONSTRUCTION': 'identical French word',
+  'fr:field.requests.descriptionLabel': 'identical French word',
+};
+
+test('ships every UI string translated in all non-English locales', () => {
+  const resources = Object.fromEntries(localeCodes.map((locale) => [
+    locale,
+    Object.fromEntries(flatten(JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8')))),
+  ]));
+  const hasLetters = (value) => /\p{L}/u.test(String(value).replace(/{{[^}]*}}/g, ''));
+  const used = new Set();
+
+  for (const locale of localeCodes.filter((code) => code !== 'en')) {
+    for (const [key, english] of Object.entries(resources.en)) {
+      if (resources[locale][key] !== english || !hasLetters(english)) continue;
+      const entry = [`${locale}:${key}`, `*:${key}`].find((candidate) => candidate in untranslatedAllowlist);
+      assert.ok(entry, `${locale}:${key} is still the English text: ${JSON.stringify(english)}`);
+      used.add(entry);
+    }
+  }
+
+  for (const [entry, reason] of Object.entries(untranslatedAllowlist)) {
+    assert.ok(reason.length > 0, `${entry} needs a reason`);
+    assert.ok(used.has(entry), `stale allowlist entry: ${entry}`);
+  }
+});

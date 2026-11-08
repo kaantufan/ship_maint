@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { StyleSheet, Text, TextInput, View, type Text as NativeText } from 'react-native';
+import { StyleSheet, TextInput, View, type Text as NativeText } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { focusAccessibilityTarget } from '@/accessibility/focus';

@@ -1,6 +1,7 @@
 import type { MobileCurrentPrincipalDevice } from '@neryth/shared/mobile';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';

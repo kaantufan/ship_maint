@@ -1,8 +1,10 @@
 import type { ComponentProps, PropsWithChildren } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Pressable, StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
+import { EnterTransition } from './motion';
 import { StatusLabel } from './StatusLabel';
 
 export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, actionLabel, selected = false, testID }: PropsWithChildren<{
@@ -22,8 +24,8 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   const { palette, tokens } = useAppTheme();
   const content = (
     <>
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{title}</Text>
-      {detail ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detail, { color: palette.mutedText }]}>{detail}</Text> : null}
+      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{title}</Text>
+      {detail ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detail, tokens.typography.callout, { color: palette.mutedText }]}>{detail}</Text> : null}
       {status ? <StatusLabel label={status} tone={statusTone} /> : reserveStatus ? (
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.reserved}>
           <StatusLabel label={reserveStatus} tone="neutral" />
@@ -33,19 +35,23 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
     </>
   );
   const style = { backgroundColor: selected ? palette.infoBg : palette.surface, borderColor: selected ? palette.action : palette.border, borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
-  return onPress ? (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
-      <View style={styles.content}>{content}</View>
-      <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
-    </Pressable>
-  ) : <View accessibilityRole="summary" style={[styles.card, style]} testID={testID}>{content}</View>;
+  return (
+    <EnterTransition>
+      {onPress ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
+          <View style={styles.content}>{content}</View>
+          <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
+        </Pressable>
+      ) : <View accessibilityRole="summary" style={[styles.card, style]} testID={testID}>{content}</View>}
+    </EnterTransition>
+  );
 }
 
 const styles = StyleSheet.create({
   card: { borderWidth: 1, gap: 10, padding: 16 },
   content: { flex: 1, gap: 10 },
   pressable: { alignItems: 'center', flexDirection: 'row' },
-  detail: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
+  detail: { textAlign: 'auto', writingDirection: 'auto' },
   reserved: { opacity: 0 },
-  title: { fontSize: 18, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
 });

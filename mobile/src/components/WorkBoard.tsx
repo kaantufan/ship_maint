@@ -2,7 +2,8 @@ import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
 import type { MobileInboxItem } from '@neryth/shared/mobile';
@@ -23,6 +24,8 @@ import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { ListRow, ListSection } from './ListSection';
 import { PinnedFrame } from './PinnedFrame';
+import { refetchIfEnabled, useScaffoldRefresh } from './ScaffoldRefresh';
+import { SuccessNotice } from './SuccessNotice';
 import { StatusLabel } from './StatusLabel';
 
 function QueryState({ online, pending, error, empty, retry }: {
@@ -42,6 +45,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
   const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const detail = useWorkDetail(workOrderId);
+  useScaffoldRefresh(() => refetchIfEnabled(detail.query));
   const context = runtime.field.context();
   const reviewIdentity = useRef<{ intent: string; idempotencyKey: string } | null>(null);
   const reviewFlight = useRef<{ intent: string; promise: Promise<unknown> } | null>(null);
@@ -208,7 +212,8 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
           </View>
         ) : null}
         {visibleReviewReceipt ? (
-          <View accessibilityLiveRegion="polite" style={styles.review} testID="work-review-receipt">
+          <View style={styles.review} testID="work-review-receipt">
+            <SuccessNotice message={t('field.work.reviewReceived')} />
             <Text style={[styles.meta, { color: palette.success }]}>
               {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
             </Text>
@@ -265,7 +270,8 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
         </View>
       ) : null}
       {visibleReviewReceipt ? (
-        <View accessibilityLiveRegion="polite" style={styles.review} testID="work-review-receipt">
+        <View style={styles.review} testID="work-review-receipt">
+          <SuccessNotice message={t('field.work.reviewReceived')} />
           <Text style={[styles.meta, { color: palette.success }]}>
             {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
           </Text>
@@ -288,6 +294,7 @@ export function RequestDetail({ requestId }: { requestId: string }) {
   const { t } = useTranslation();
   const { snapshot } = useMobileRuntime();
   const requestDetail = useRequestDetail(requestId);
+  useScaffoldRefresh(() => refetchIfEnabled(requestDetail.query));
   if (!snapshot.activeFacility) return <FieldStatePanel state="permissionDenied" testID="work-no-facility" />;
   return (
     <FieldProjectionState
@@ -313,6 +320,7 @@ export function RequestList({ onOpen, selectedId = null }: { onOpen(recordId: st
   const { t } = useTranslation();
   const { snapshot } = useMobileRuntime();
   const requests = useRequests();
+  useScaffoldRefresh(() => refetchIfEnabled(requests.query));
   const requestRecords = requests.query.data?.data?.requests ?? [];
   return (
     <FieldProjectionState
@@ -337,6 +345,7 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
   const role = runtime.field.context().principal?.role;
   const inbox = useInbox();
   const operational = useOperationalProjection();
+  useScaffoldRefresh(() => Promise.all([refetchIfEnabled(inbox.query), refetchIfEnabled(operational.query)]));
   const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
   return (
     <View style={styles.stack}>
@@ -349,6 +358,7 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
       ) : null}
       <FieldProjectionState
         empty={records.length === 0}
+        emptyTitle={t('field.work.facilityEmptyTitle')}
         error={inbox.query.error}
         onRetry={() => void inbox.query.refetch()}
         pending={inbox.query.isPending}
@@ -404,6 +414,7 @@ export function ApprovalsList({ onOpen, selectedId = null }: { onOpen(recordId: 
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
+  useScaffoldRefresh(() => refetchIfEnabled(inbox.query));
   // The tab disappears when the role loses review rights but stays mounted, so fail closed here.
   if (!canReviewWork(runtime.field.context())) return <FieldStatePanel state="permissionDenied" testID="approvals-denied" />;
   const records = approvalQueueItems(inbox.query.data?.data?.items ?? []);

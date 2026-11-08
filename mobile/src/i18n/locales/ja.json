@@ -31,7 +31,7 @@
     "openQr": "設備用QRスキャナーを開く",
     "stateGallery": "基本状態ギャラリー",
     "dismissKeyboard": "キーボードを閉じる",
-    "badgeCount": "{{count}} items need attention"
+    "badgeCount": "{{count}}件が要対応"
   },
   "validation": {
     "title": "強調表示された項目を確認してください",
@@ -55,10 +55,10 @@
     "showDetails": "アカウントと同期の詳細",
     "hideDetails": "詳細を隠す",
     "details": "詳細",
-    "syncedAt": "Synced {{time}}",
-    "offlineWaiting": "Offline · waiting to send",
-    "openSyncCenter": "Open sync status",
-    "changeFacility": "Change facility",
+    "syncedAt": "{{time}}に同期",
+    "offlineWaiting": "オフライン · 送信待ち",
+    "openSyncCenter": "同期状況を開く",
+    "changeFacility": "施設を変更",
     "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
@@ -81,19 +81,20 @@
     "moreSubtitle": "設定と基本状態",
     "devicesTitle": "デバイス",
     "devicesSubtitle": "アクセスを確認して安全に復旧",
-    "workOrderTitle": "Work order",
-    "requestTitle": "Request",
-    "newRequestTitle": "New request",
-    "assetTitle": "Asset",
-    "reviewTitle": "Review",
-    "notificationTitle": "Notification",
-    "securityTitle": "Security and devices",
-    "privacyTitle": "Privacy and account"
+    "workOrderTitle": "作業指示",
+    "requestTitle": "依頼",
+    "newRequestTitle": "新しい依頼",
+    "assetTitle": "設備",
+    "reviewTitle": "確認",
+    "notificationTitle": "通知",
+    "securityTitle": "セキュリティとデバイス",
+    "privacyTitle": "プライバシーとアカウント"
   },
   "actions": {
     "open": "開く",
     "openQr": "設備QRをスキャン",
     "retry": "再試行",
+    "refresh": "更新",
     "review": "確認",
     "continue": "続行",
     "switchTheme": "テーマを切り替え",
@@ -314,7 +315,7 @@
     "meter": {
       "label": "メーター値",
       "placeholder": "数値を入力",
-      "previous": "Last recorded value: {{value}}",
+      "previous": "前回の記録値：{{value}}",
       "hours": "{{value}} 時間",
       "delta": "前回からの差: {{value}}"
     },
@@ -419,9 +420,9 @@
       "evidenceRequired": "続行するには証拠を1件以上追加してください。"
     },
     "task": {
-      "close": "Close",
-      "closeHint": "Your draft stays saved on this device",
-      "stepsCount": "Steps: {{count}}"
+      "close": "閉じる",
+      "closeHint": "下書きはこのデバイスに保存されたままです",
+      "stepsCount": "ステップ：{{count}}"
     }
   },
   "fixtures": {
@@ -536,7 +537,7 @@
       "creating": "依頼を作成中",
       "createFailed": "依頼を作成できませんでした。接続を確認して再試行してください。",
       "created": "依頼が作成され、サーバーで受信されました。",
-      "emptyTitle": "No requests yet"
+      "emptyTitle": "依頼はまだありません"
     },
     "work": {
       "priorityValue": "優先度：{{priority}}",
@@ -554,21 +555,23 @@
       "operationsTitle": "現場作業",
       "operationalSummary": "承認{{approvals}}件 · 要対応の同期{{sync}}件 · 在庫切れ{{stock}}件",
       "segments": {
-        "assigned": "Assigned",
-        "facility": "Facility",
-        "requests": "My requests"
+        "assigned": "割り当て済み",
+        "facility": "施設",
+        "requests": "自分の依頼"
       },
-      "newRequest": "New request",
-      "correctionNoteRequired": "Write a note to request a correction",
-      "reviewOnlineRequired": "A connection is required to review",
-      "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "newRequest": "新しい依頼",
+      "correctionNoteRequired": "修正を依頼するにはコメントを入力してください",
+      "reviewOnlineRequired": "確認には接続が必要です",
+      "checklistSummary": "チェック：{{done}}/{{total}}",
+      "commentsValue": "コメント：{{count}}",
+      "facilityEmptyTitle": "作業指示はありません",
+      "reviewReceived": "決定がサーバーで受信されました。"
     },
     "approvals": {
-      "pending": "Awaiting review",
-      "emptyTitle": "Nothing awaiting approval",
-      "offline": "Approval and correction requests need a connection.",
-      "completed": "Completed"
+      "pending": "確認待ち",
+      "emptyTitle": "承認待ちはありません",
+      "offline": "承認と修正の依頼には接続が必要です。",
+      "completed": "完了"
     },
     "assets": {
       "searchLabel": "設備を検索",
@@ -583,8 +586,8 @@
       "partNumberValue": "部品番号：{{number}}",
       "meterValue": "メーター：{{value}}",
       "notAvailable": "利用できません",
-      "emptyTitle": "No assets found",
-      "criticalityValue": "Criticality: {{value}}"
+      "emptyTitle": "設備が見つかりません",
+      "criticalityValue": "重要度：{{value}}"
     },
     "inbox": {
       "updatedAt": "{{time}}に更新",
@@ -597,14 +600,16 @@
         "OMIT": "ローカル変更を除外"
       },
       "allowedActions": "利用可能な復旧操作：{{actions}}",
-      "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "actionNeeded": "要対応",
+      "recent": "最近更新",
+      "emptyTitle": "通知はまだありません"
     },
     "more": {
       "noPendingDescription": "対応が必要な端末操作はありません。",
       "syncNow": "今すぐ同期",
       "facilityTitle": "現在の施設",
       "facilityDescription": "施設を変更すると、機能、作業、権限範囲が再読み込みされます。",
+      "facilitySwitched": "{{facility}}に切り替えました。",
       "languageTitle": "言語と文字方向",
       "languageDescription": "アラビア語では再起動後にネイティブ画面がRTLへ切り替わります。",
       "accessibilityTitle": "アクセシビリティ",
@@ -642,11 +647,11 @@
         "actionFailed": "生体認証設定を変更できませんでした。ローカルデータは引き続き保護されています。"
       },
       "sections": {
-        "sync": "Sync",
-        "facility": "Vessel / facility",
-        "appearance": "Appearance and language",
-        "security": "Security and devices",
-        "privacy": "Privacy and account deletion"
+        "sync": "同期",
+        "facility": "船舶 / 施設",
+        "appearance": "外観と言語",
+        "security": "セキュリティとデバイス",
+        "privacy": "プライバシーとアカウント削除"
       }
     },
     "delivery": {
@@ -669,7 +674,7 @@
       "ar": "アラビア語"
     },
     "listDetail": {
-      "placeholder": "Select an item from the list to see its details"
+      "placeholder": "リストから項目を選択すると詳細が表示されます"
     }
   },
   "devices": {

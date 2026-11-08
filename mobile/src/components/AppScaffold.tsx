@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Keyboard, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppText as Text } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
 import { ScaffoldViewportContext } from './PinnedFrame';
+import { PULL_TO_REFRESH, ScaffoldPullContext, ScaffoldRefreshContext } from './ScaffoldRefresh';
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
@@ -74,6 +76,23 @@ export function AppScaffold({
     [presentation, scrolls, viewportHeight],
   );
 
+  // Pull-to-refresh: the list on screen registers its refetch (see ScaffoldRefresh); the spinner lasts as long as it runs.
+  const refreshHandler = useRef<(() => Promise<unknown>) | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshRegistry = useMemo(() => ({
+    set: (refresh: () => Promise<unknown>) => { refreshHandler.current = refresh; },
+    clear: (refresh: () => Promise<unknown>) => { if (refreshHandler.current === refresh) refreshHandler.current = null; },
+  }), []);
+  const pull = {
+    refreshing,
+    onRefresh: () => {
+      const handler = refreshHandler.current;
+      if (!handler) return;
+      setRefreshing(true);
+      void handler().catch(() => undefined /* the list shows its own error state */).finally(() => setRefreshing(false));
+    },
+  };
+
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
     const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
@@ -81,6 +100,8 @@ export function AppScaffold({
   }, []);
 
   return (
+    <ScaffoldRefreshContext value={refreshRegistry}>
+    <ScaffoldPullContext value={pull}>
     <SafeAreaView edges={presentation === 'stack' || presentation === 'stackFixed' ? [] : ['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       {keyboardVisible ? (
         <Pressable
@@ -112,6 +133,7 @@ export function AppScaffold({
           setViewportHeight((current) => (current === next ? current : next));
         }}
         ref={viewport}
+        refreshControl={PULL_TO_REFRESH}
         scrollEnabled={scrolls}
         // flexBasis 0: the viewport is sized by the screen, never by its content, so onLayout reports the visible height.
         style={styles.fill}
@@ -175,6 +197,8 @@ export function AppScaffold({
         </View>
       </ScrollView>
     </SafeAreaView>
+    </ScaffoldPullContext>
+    </ScaffoldRefreshContext>
   );
 }
 

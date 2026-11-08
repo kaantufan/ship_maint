@@ -1,9 +1,11 @@
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
 
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet } from 'react-native';
+import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
+import { EnterTransition } from './motion';
 import { StatusLabel } from './StatusLabel';
 
 type RecordTone = 'neutral' | 'active' | 'warning' | 'critical' | 'success';
@@ -33,12 +35,12 @@ export function RecordStatus({ state, testID = 'record-status', compact = false 
   const label = knownState ? t(`workExecution.receipts.${knownState}.label`) : t('states.unavailable.title');
   const description = knownState ? t(`workExecution.receipts.${knownState}.description`) : t('states.unavailable.description');
   return (
-    <View accessibilityRole="summary" style={compact ? styles.compact : [styles.container, { borderColor: palette.border, borderRadius: 16 }]} testID={`${testID}-container`}>
+    <EnterTransition accessibilityRole="summary" style={compact ? styles.compact : [styles.container, { borderColor: palette.border, borderRadius: 16 }]} testID={`${testID}-container`}>
       <StatusLabel label={label} tone={receiptPresentation(state).tone} testID={testID} />
       {!compact ? <Text accessibilityLiveRegion="polite" testID="receipt-description" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.description, { color: palette.mutedText }]}>
         {description}
       </Text> : null}
-    </View>
+    </EnterTransition>
   );
 }
 

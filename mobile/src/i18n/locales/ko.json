@@ -31,7 +31,7 @@
     "openQr": "상황별 QR 스캐너 열기",
     "stateGallery": "기본 상태 갤러리",
     "dismissKeyboard": "키보드 닫기",
-    "badgeCount": "{{count}} items need attention"
+    "badgeCount": "확인이 필요한 항목 {{count}}건"
   },
   "validation": {
     "title": "강조된 필드를 확인하세요",
@@ -55,10 +55,10 @@
     "showDetails": "계정 및 동기화 세부 정보",
     "hideDetails": "세부 정보 숨기기",
     "details": "세부 정보",
-    "syncedAt": "Synced {{time}}",
-    "offlineWaiting": "Offline · waiting to send",
-    "openSyncCenter": "Open sync status",
-    "changeFacility": "Change facility",
+    "syncedAt": "{{time}} 동기화",
+    "offlineWaiting": "오프라인 · 전송 대기 중",
+    "openSyncCenter": "동기화 상태 열기",
+    "changeFacility": "시설 변경",
     "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
@@ -81,19 +81,20 @@
     "moreSubtitle": "환경설정 및 기본 상태",
     "devicesTitle": "기기",
     "devicesSubtitle": "접근을 확인하고 안전하게 복구",
-    "workOrderTitle": "Work order",
-    "requestTitle": "Request",
-    "newRequestTitle": "New request",
-    "assetTitle": "Asset",
-    "reviewTitle": "Review",
-    "notificationTitle": "Notification",
-    "securityTitle": "Security and devices",
-    "privacyTitle": "Privacy and account"
+    "workOrderTitle": "작업 지시서",
+    "requestTitle": "요청",
+    "newRequestTitle": "새 요청",
+    "assetTitle": "자산",
+    "reviewTitle": "검토",
+    "notificationTitle": "알림",
+    "securityTitle": "보안 및 기기",
+    "privacyTitle": "개인정보 및 계정"
   },
   "actions": {
     "open": "열기",
     "openQr": "자산 QR 스캔",
     "retry": "다시 시도",
+    "refresh": "새로고침",
     "review": "검토",
     "continue": "계속",
     "switchTheme": "테마 전환",
@@ -314,7 +315,7 @@
     "meter": {
       "label": "계기 값",
       "placeholder": "숫자 입력",
-      "previous": "Last recorded value: {{value}}",
+      "previous": "마지막 기록 값: {{value}}",
       "hours": "{{value}}시간",
       "delta": "지난 값 대비 변화: {{value}}"
     },
@@ -419,9 +420,9 @@
       "evidenceRequired": "계속하려면 증빙을 하나 이상 추가하세요."
     },
     "task": {
-      "close": "Close",
-      "closeHint": "Your draft stays saved on this device",
-      "stepsCount": "Steps: {{count}}"
+      "close": "닫기",
+      "closeHint": "초안은 이 기기에 계속 저장됩니다",
+      "stepsCount": "단계: {{count}}"
     }
   },
   "fixtures": {
@@ -536,7 +537,7 @@
       "creating": "요청 만드는 중",
       "createFailed": "요청을 만들지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
       "created": "요청이 생성되어 서버에 수신되었습니다.",
-      "emptyTitle": "No requests yet"
+      "emptyTitle": "아직 요청이 없습니다"
     },
     "work": {
       "priorityValue": "우선순위: {{priority}}",
@@ -554,21 +555,23 @@
       "operationsTitle": "현장 작업",
       "operationalSummary": "승인 {{approvals}}건 · 확인이 필요한 동기화 {{sync}}건 · 재고 없음 {{stock}}건",
       "segments": {
-        "assigned": "Assigned",
-        "facility": "Facility",
-        "requests": "My requests"
+        "assigned": "배정됨",
+        "facility": "시설",
+        "requests": "내 요청"
       },
-      "newRequest": "New request",
-      "correctionNoteRequired": "Write a note to request a correction",
-      "reviewOnlineRequired": "A connection is required to review",
-      "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "newRequest": "새 요청",
+      "correctionNoteRequired": "수정을 요청하려면 메모를 작성하세요",
+      "reviewOnlineRequired": "검토하려면 연결이 필요합니다",
+      "checklistSummary": "점검: {{done}}/{{total}}",
+      "commentsValue": "댓글: {{count}}",
+      "facilityEmptyTitle": "작업 지시서가 없습니다",
+      "reviewReceived": "결정이 서버에 수신되었습니다."
     },
     "approvals": {
-      "pending": "Awaiting review",
-      "emptyTitle": "Nothing awaiting approval",
-      "offline": "Approval and correction requests need a connection.",
-      "completed": "Completed"
+      "pending": "검토 대기 중",
+      "emptyTitle": "승인 대기 중인 항목이 없습니다",
+      "offline": "승인 및 수정 요청에는 연결이 필요합니다.",
+      "completed": "완료"
     },
     "assets": {
       "searchLabel": "자산 검색",
@@ -583,8 +586,8 @@
       "partNumberValue": "부품 번호: {{number}}",
       "meterValue": "계기: {{value}}",
       "notAvailable": "사용할 수 없음",
-      "emptyTitle": "No assets found",
-      "criticalityValue": "Criticality: {{value}}"
+      "emptyTitle": "자산을 찾을 수 없습니다",
+      "criticalityValue": "중요도: {{value}}"
     },
     "inbox": {
       "updatedAt": "{{time}} 업데이트",
@@ -597,14 +600,16 @@
         "OMIT": "로컬 변경 제외"
       },
       "allowedActions": "사용 가능한 복구 작업: {{actions}}",
-      "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "actionNeeded": "조치 필요",
+      "recent": "최근 업데이트",
+      "emptyTitle": "아직 알림이 없습니다"
     },
     "more": {
       "noPendingDescription": "확인이 필요한 활성 기기 작업이 없습니다.",
       "syncNow": "지금 동기화",
       "facilityTitle": "현재 시설",
       "facilityDescription": "시설을 변경하면 기능, 작업 및 권한 범위를 다시 불러옵니다.",
+      "facilitySwitched": "{{facility}}(으)로 전환했습니다.",
       "languageTitle": "언어 및 방향",
       "languageDescription": "아랍어를 선택하면 재시작 후 기본 인터페이스가 RTL로 전환됩니다.",
       "accessibilityTitle": "접근성",
@@ -642,11 +647,11 @@
         "actionFailed": "생체 인증 설정을 변경하지 못했습니다. 로컬 데이터는 계속 보호됩니다."
       },
       "sections": {
-        "sync": "Sync",
-        "facility": "Vessel / facility",
-        "appearance": "Appearance and language",
-        "security": "Security and devices",
-        "privacy": "Privacy and account deletion"
+        "sync": "동기화",
+        "facility": "선박 / 시설",
+        "appearance": "화면 및 언어",
+        "security": "보안 및 기기",
+        "privacy": "개인정보 및 계정 삭제"
       }
     },
     "delivery": {
@@ -669,7 +674,7 @@
       "ar": "아랍어"
     },
     "listDetail": {
-      "placeholder": "Select an item from the list to see its details"
+      "placeholder": "목록에서 항목을 선택하면 세부 정보가 표시됩니다"
     }
   },
   "devices": {

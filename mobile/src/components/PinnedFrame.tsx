@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Keyboard, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/design/theme';
@@ -30,12 +30,35 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   // The footer is absolutely pinned to the frame's bottom (on device, flex let the body squeeze it
   // off screen), so the body reserves its measured height as bottom padding.
   const [footerHeight, setFooterHeight] = useState(0);
+  // How far the keyboard covers the frame's bottom; the frame shrinks by it so the footer docks above the keyboard.
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const keyboardTop = useRef<number | null>(Keyboard.metrics()?.screenY ?? null);
   const viewport = use(ScaffoldViewportContext);
-  const height = viewport !== null && top !== null && viewport.height > top ? viewport.height - top : null;
+  // A text-size change reflows everything above this frame without changing the frame's own layout, so the
+  // cached top is stale and no onLayout would correct it: drop it (the frame fills) and measure again.
+  const { fontScale } = useWindowDimensions();
+  const [measuredScale, setMeasuredScale] = useState(fontScale);
+  if (measuredScale !== fontScale) {
+    setMeasuredScale(fontScale);
+    setTop(null);
+  }
+  const height = viewport !== null && top !== null && viewport.height > top
+    ? Math.max(0, viewport.height - top - keyboardOverlap)
+    : null;
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [resetKey]);
   const measure = () => {
     const frame = root.current;
     if (!frame) return;
+    // Window geometry of a plain View is reliable; the unshrunk bottom is y + h + the overlap already applied.
+    const keyboard = keyboardTop.current;
+    if (keyboard !== null) {
+      frame.measureInWindow((_x, y, _width, h) => {
+        setKeyboardOverlap((current) => {
+          const next = Math.max(0, Math.round(y + h + current - keyboard));
+          return current === next ? current : next;
+        });
+      });
+    }
     const scrollNode = viewport?.scrollRef.current?.getNativeScrollRef();
     if (scrollNode) {
       frame.measureLayout(scrollNode, (_x, y) => {
@@ -47,6 +70,27 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   // Re-measure after every render too: an ancestor can move this frame (e.g. a banner above it disappears)
   // without changing its own layout, so onLayout alone leaves a stale top and a clipped footer.
   useEffect(() => { measure(); });
+  // Keyboard listeners are registered once; they call the latest measure (which reads the current viewport).
+  const measureRef = useRef(measure);
+  useEffect(() => { measureRef.current = measure; });
+  // iOS reports the keyboard before it animates in (Will*), Android only after (Did*). screenY is its top edge.
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const onFrame = (event: { endCoordinates: { screenY: number } }) => {
+      keyboardTop.current = event.endCoordinates.screenY;
+      measureRef.current();
+    };
+    const shown = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', onFrame);
+    // The predictive bar, a keypad type change or a floating iPad keyboard moves the top edge without show/hide.
+    const changed = ios ? Keyboard.addListener('keyboardWillChangeFrame', (event) => {
+      if (keyboardTop.current !== null) onFrame(event);
+    }) : null;
+    const hidden = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => {
+      keyboardTop.current = null;
+      setKeyboardOverlap(0);
+    });
+    return () => { shown.remove(); hidden.remove(); changed?.remove(); };
+  }, []);
   return (
     <View
       onLayout={measure}
@@ -54,9 +98,9 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
       style={height === null ? styles.fill : { height }}
       testID={testID}
     >
-      {/* No KeyboardAvoidingView: on device it pushed the absolute footer below the frame. The body's
-          automaticallyAdjustKeyboardInsets keeps a focused input visible, and the scaffold offers a
-          dismiss-keyboard bar before the dock is needed. */}
+      {/* No KeyboardAvoidingView: on device it pushed the absolute footer below the frame. The frame itself
+          shrinks by the keyboard overlap so the footer docks above the keyboard, and the body's
+          automaticallyAdjustKeyboardInsets keeps a focused input visible. */}
       <ScrollView
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={[styles.body, footer ? { paddingBottom: footerHeight + 8 } : null]}
@@ -68,7 +112,7 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
       </ScrollView>
       {footer ? (
         <SafeAreaView
-          edges={viewport?.safeBottom ? ['bottom'] : []}
+          edges={viewport?.safeBottom && keyboardOverlap === 0 ? ['bottom'] : []}
           onLayout={(event) => {
             const next = Math.ceil(event.nativeEvent.layout.height);
             setFooterHeight((current) => (current === next ? current : next));

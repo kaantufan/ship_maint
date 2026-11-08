@@ -99,7 +99,8 @@ test.each([
 ])('app bar gives the facility column %s x text a %s basis so the sync pill wraps beneath it', (fontScale, basis) => {
   withWindow({ width: 402, height: 874, fontScale }, () => {
     const view = render(<OperationalContext context={appBarContext} onSyncPress={() => undefined} roleName="Technician" />);
-    const identity = view.getByTestId('identity-context').parent!.parent!;
+    // host Text -> RN Text -> AppText -> the facility column.
+    const identity = view.getByTestId('identity-context').parent!.parent!.parent!;
     expect(StyleSheet.flatten(identity.props.style).flexBasis).toBe(basis);
     expect(StyleSheet.flatten(view.getByTestId('operational-context').props.style).flexWrap).toBe('wrap');
     // Titles wrap instead of truncating.

@@ -2,7 +2,8 @@ import * as Crypto from 'expo-crypto';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Controller, useForm } from 'react-hook-form';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ import { canCreateRequest } from '@/runtime/fieldOperations';
 import { Button } from './Button';
 import { FoundationPanel } from './FoundationPanel';
 import { MotionPressable } from './motion';
+import { SuccessNotice } from './SuccessNotice';
 
 const RequestFormSchema = z.object({
   title: z.string().trim().min(1).max(160),
@@ -129,7 +131,7 @@ export function RequestComposer() {
         variant="primary"
       />
       {mutation.isError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('states.needsAction.label')}</Text> : null}
-      {mutation.isSuccess ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]}>{t('field.requests.created')}</Text> : null}
+      {mutation.isSuccess ? <SuccessNotice message={t('field.requests.created')} testID="request-created" /> : null}
     </View>
   );
 }
