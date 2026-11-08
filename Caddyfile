@@ -346,6 +346,9 @@ Disallow: /
 
     # SPA fallback — all other paths return index.html
     handle {
+        # index.html must revalidate so a deploy never leaves clients on the old build.
+        header Cache-Control "no-cache"
+        header CDN-Cache-Control "no-store"
         try_files {path} /index.html
         file_server
     }
@@ -363,7 +366,7 @@ Disallow: /
         # the CSP nonce Cloudflare can attach to its JavaScript Detections shim.
         # This keeps inline execution locked to the current response; never use
         # unsafe-inline here.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         # SECURITY fingerprint strip:
         -Server          # Cloudflare/Caddy "server" header
         -Via             # "via: 1.1 Caddy" reverse-proxy fingerprint
@@ -419,6 +422,9 @@ Disallow: /
         }
     }
     handle {
+        # index.html must revalidate so a deploy never leaves clients on the old build.
+        header Cache-Control "no-cache"
+        header CDN-Cache-Control "no-store"
         try_files {path} /index.html
         file_server
     }
@@ -431,7 +437,7 @@ Disallow: /
         # consistency with apex/app: same 2y + preload directive
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P3-01 (12 May 2026): Google Fonts removed
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
@@ -485,6 +491,9 @@ Disallow: /
         }
     }
     handle {
+        # index.html must revalidate so a deploy never leaves clients on the old build.
+        header Cache-Control "no-cache"
+        header CDN-Cache-Control "no-store"
         try_files {path} /index.html
         file_server
     }
@@ -496,7 +505,7 @@ Disallow: /
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
         # P3-01 (12 May 2026): Google Fonts removed (consistency with apex/app/wildcard)
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via

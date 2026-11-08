@@ -467,6 +467,8 @@ const refreshLimiter = rateLimit({
 //   to the legacy paths, so the canonical v1 paths bypassed brute-force protection.
 //   We now mount each limiter on both prefixes. When the legacy `/` mount in
 //   routes/index.ts:196 is removed, the corresponding entries below can also drop.
+// API responses carry tenant data; routes that may be cached (QR codes, branding) override this.
+app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.use('/api', generalLimiter);
 app.use('/api/auth/login', tenantLoginLimiter);
 app.use('/api/v1/auth/login', tenantLoginLimiter);

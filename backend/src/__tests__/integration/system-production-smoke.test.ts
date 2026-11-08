@@ -95,6 +95,17 @@ describe.skipIf(SKIP)('System Smoke — Production (neryth.com)', () => {
             expect(csp).toContain("object-src 'none'");
         });
 
+        it('SYS-06b: app HTML revalidates and frames are denied', async () => {
+            const r = await smokeFetch(APP);
+            expect(r.headers.get('cache-control')).toBe('no-cache');
+            expect(r.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+        });
+
+        it('SYS-06c: API responses are not cacheable', async () => {
+            const r = await smokeFetch(`${APP}/api/health`);
+            expect(r.headers.get('cache-control')).toBe('no-store');
+        });
+
         it('SYS-07: Permissions-Policy disables camera/microphone/geo', async () => {
             const r = await smokeFetch(APP);
             const pp = r.headers.get('permissions-policy');
