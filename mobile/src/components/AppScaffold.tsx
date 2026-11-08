@@ -65,8 +65,13 @@ export function AppScaffold({
   // Fixed presentations let PinnedFrame size itself to the viewport (relative layout, not window
   // coordinates); in a scrolling body it keeps its in-flow footer.
   const viewportContext = useMemo(
-    () => (scrolls || viewportHeight === null ? null : { height: viewportHeight, scrollRef: viewport }),
-    [scrolls, viewportHeight],
+    () => (scrolls || viewportHeight === null ? null : {
+      height: viewportHeight,
+      scrollRef: viewport,
+      // Only task mode hides the tab bar, so only there does the footer reach the home indicator.
+      safeBottom: presentation === 'task',
+    }),
+    [presentation, scrolls, viewportHeight],
   );
 
   useEffect(() => {

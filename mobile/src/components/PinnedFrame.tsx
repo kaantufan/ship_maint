@@ -8,7 +8,11 @@ import { useAppTheme } from '@/design/theme';
 // before layout). On device, flex alone let tall step content grow this frame past the screen, pushing
 // the footer off it, and window coordinates proved unreliable, so the frame measures itself relative
 // to this viewport and takes exactly the remaining height.
-export const ScaffoldViewportContext = createContext<{ height: number; scrollRef: RefObject<ScrollView | null> } | null>(null);
+export const ScaffoldViewportContext = createContext<{
+  height: number;
+  scrollRef: RefObject<ScrollView | null>;
+  safeBottom: boolean;
+} | null>(null);
 
 // Scrolling body with an action footer pinned below it, so the primary action never scrolls away.
 // `resetKey` scrolls the body to the top when the content changes.
@@ -64,7 +68,7 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
       </ScrollView>
       {footer ? (
         <SafeAreaView
-          edges={['bottom']}
+          edges={viewport?.safeBottom ? ['bottom'] : []}
           onLayout={(event) => {
             const next = Math.ceil(event.nativeEvent.layout.height);
             setFooterHeight((current) => (current === next ? current : next));
