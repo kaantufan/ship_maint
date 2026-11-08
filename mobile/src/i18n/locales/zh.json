@@ -31,7 +31,7 @@
     "openQr": "打开情境二维码扫描器",
     "stateGallery": "基础状态图库",
     "dismissKeyboard": "收起键盘",
-    "badgeCount": "{{count}} items need attention"
+    "badgeCount": "{{count}} 项需要处理"
   },
   "validation": {
     "title": "请检查突出显示的字段",
@@ -55,10 +55,10 @@
     "showDetails": "账户与同步详情",
     "hideDetails": "隐藏详情",
     "details": "详情",
-    "syncedAt": "Synced {{time}}",
-    "offlineWaiting": "Offline · waiting to send",
-    "openSyncCenter": "Open sync status",
-    "changeFacility": "Change facility",
+    "syncedAt": "已同步 {{time}}",
+    "offlineWaiting": "离线 · 等待发送",
+    "openSyncCenter": "打开同步状态",
+    "changeFacility": "切换设施",
     "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
@@ -81,20 +81,20 @@
     "moreSubtitle": "偏好设置和基础状态",
     "devicesTitle": "设备",
     "devicesSubtitle": "验证访问并安全恢复",
-    "workOrderTitle": "Work order",
-    "requestTitle": "Request",
-    "newRequestTitle": "New request",
-    "assetTitle": "Asset",
-    "reviewTitle": "Review",
-    "notificationTitle": "Notification",
-    "securityTitle": "Security and devices",
-    "privacyTitle": "Privacy and account"
+    "workOrderTitle": "工单",
+    "requestTitle": "请求",
+    "newRequestTitle": "新建请求",
+    "assetTitle": "资产",
+    "reviewTitle": "审核",
+    "notificationTitle": "通知",
+    "securityTitle": "安全和设备",
+    "privacyTitle": "隐私和账户"
   },
   "actions": {
     "open": "打开",
     "openQr": "扫描资产二维码",
     "retry": "重试",
-    "refresh": "Refresh",
+    "refresh": "刷新",
     "review": "检查",
     "continue": "继续",
     "switchTheme": "切换主题",
@@ -315,7 +315,7 @@
     "meter": {
       "label": "仪表读数",
       "placeholder": "输入数值",
-      "previous": "Last recorded value: {{value}}",
+      "previous": "上次记录值：{{value}}",
       "hours": "{{value}} 小时",
       "delta": "较上次变化：{{value}}"
     },
@@ -420,9 +420,9 @@
       "evidenceRequired": "请至少添加一项凭证以继续。"
     },
     "task": {
-      "close": "Close",
-      "closeHint": "Your draft stays saved on this device",
-      "stepsCount": "Steps: {{count}}"
+      "close": "关闭",
+      "closeHint": "草稿仍保存在此设备上",
+      "stepsCount": "步骤：{{count}}"
     }
   },
   "fixtures": {
@@ -537,7 +537,7 @@
       "creating": "正在创建请求",
       "createFailed": "请求未创建。请检查网络连接后重试。",
       "created": "请求已创建并由服务器接收。",
-      "emptyTitle": "No requests yet"
+      "emptyTitle": "暂无请求"
     },
     "work": {
       "priorityValue": "优先级：{{priority}}",
@@ -555,23 +555,23 @@
       "operationsTitle": "现场作业",
       "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货",
       "segments": {
-        "assigned": "Assigned",
-        "facility": "Facility",
-        "requests": "My requests"
+        "assigned": "已分配",
+        "facility": "设施",
+        "requests": "我的请求"
       },
-      "newRequest": "New request",
-      "correctionNoteRequired": "Write a note to request a correction",
-      "reviewOnlineRequired": "A connection is required to review",
-      "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}",
-      "facilityEmptyTitle": "No work orders",
-      "reviewReceived": "Your decision was received by the server."
+      "newRequest": "新建请求",
+      "correctionNoteRequired": "请先填写备注，再请求更正",
+      "reviewOnlineRequired": "审核需要网络连接",
+      "checklistSummary": "检查项：{{done}}/{{total}}",
+      "commentsValue": "评论：{{count}}",
+      "facilityEmptyTitle": "暂无工单",
+      "reviewReceived": "你的决定已由服务器接收。"
     },
     "approvals": {
-      "pending": "Awaiting review",
-      "emptyTitle": "Nothing awaiting approval",
-      "offline": "Approval and correction requests need a connection.",
-      "completed": "Completed"
+      "pending": "待审核",
+      "emptyTitle": "没有待审批事项",
+      "offline": "审批和更正请求需要网络连接。",
+      "completed": "已完成"
     },
     "assets": {
       "searchLabel": "搜索资产",
@@ -586,8 +586,8 @@
       "partNumberValue": "零件编号：{{number}}",
       "meterValue": "仪表：{{value}}",
       "notAvailable": "不可用",
-      "emptyTitle": "No assets found",
-      "criticalityValue": "Criticality: {{value}}"
+      "emptyTitle": "未找到资产",
+      "criticalityValue": "关键性：{{value}}"
     },
     "inbox": {
       "updatedAt": "更新于 {{time}}",
@@ -600,16 +600,16 @@
         "OMIT": "忽略本地更改"
       },
       "allowedActions": "可用的恢复操作：{{actions}}",
-      "actionNeeded": "Action needed",
-      "recent": "Recently updated",
-      "emptyTitle": "No notifications yet"
+      "actionNeeded": "需要处理",
+      "recent": "最近更新",
+      "emptyTitle": "暂无通知"
     },
     "more": {
       "noPendingDescription": "当前没有需要处理的设备操作。",
       "syncNow": "立即同步",
       "facilityTitle": "当前设施",
       "facilityDescription": "切换设施会重新加载功能、工作内容和授权范围。",
-      "facilitySwitched": "Switched to {{facility}}.",
+      "facilitySwitched": "已切换到 {{facility}}。",
       "languageTitle": "语言和文字方向",
       "languageDescription": "重启后，阿拉伯语会将原生界面切换为 RTL。",
       "accessibilityTitle": "辅助功能",
@@ -647,11 +647,11 @@
         "actionFailed": "无法更改生物识别设置。本地数据仍受保护。"
       },
       "sections": {
-        "sync": "Sync",
-        "facility": "Vessel / facility",
-        "appearance": "Appearance and language",
-        "security": "Security and devices",
-        "privacy": "Privacy and account deletion"
+        "sync": "同步",
+        "facility": "船舶 / 设施",
+        "appearance": "外观和语言",
+        "security": "安全和设备",
+        "privacy": "隐私和账户删除"
       }
     },
     "delivery": {
@@ -674,7 +674,7 @@
       "ar": "阿拉伯语"
     },
     "listDetail": {
-      "placeholder": "Select an item from the list to see its details"
+      "placeholder": "从列表中选择一项以查看详情"
     }
   },
   "devices": {

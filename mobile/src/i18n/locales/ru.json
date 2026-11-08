@@ -31,7 +31,7 @@
     "openQr": "Открыть контекстный QR-сканер",
     "stateGallery": "Галерея базовых состояний",
     "dismissKeyboard": "Скрыть клавиатуру",
-    "badgeCount": "{{count}} items need attention"
+    "badgeCount": "Требуют внимания: {{count}}"
   },
   "validation": {
     "title": "Проверьте выделенное поле",
@@ -55,10 +55,10 @@
     "showDetails": "Сведения об аккаунте и синхронизации",
     "hideDetails": "Скрыть сведения",
     "details": "Подробнее",
-    "syncedAt": "Synced {{time}}",
-    "offlineWaiting": "Offline · waiting to send",
-    "openSyncCenter": "Open sync status",
-    "changeFacility": "Change facility",
+    "syncedAt": "Синхронизировано {{time}}",
+    "offlineWaiting": "Не в сети · ожидает отправки",
+    "openSyncCenter": "Открыть статус синхронизации",
+    "changeFacility": "Сменить объект",
     "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
@@ -81,20 +81,20 @@
     "moreSubtitle": "Настройки и базовые состояния",
     "devicesTitle": "Устройства",
     "devicesSubtitle": "Проверка доступа и безопасное восстановление",
-    "workOrderTitle": "Work order",
-    "requestTitle": "Request",
-    "newRequestTitle": "New request",
-    "assetTitle": "Asset",
-    "reviewTitle": "Review",
-    "notificationTitle": "Notification",
-    "securityTitle": "Security and devices",
-    "privacyTitle": "Privacy and account"
+    "workOrderTitle": "Наряд",
+    "requestTitle": "Заявка",
+    "newRequestTitle": "Новая заявка",
+    "assetTitle": "Актив",
+    "reviewTitle": "Проверка",
+    "notificationTitle": "Уведомление",
+    "securityTitle": "Безопасность и устройства",
+    "privacyTitle": "Конфиденциальность и учётная запись"
   },
   "actions": {
     "open": "Открыть",
     "openQr": "Сканировать QR актива",
     "retry": "Повторить",
-    "refresh": "Refresh",
+    "refresh": "Обновить",
     "review": "Проверить",
     "continue": "Продолжить",
     "switchTheme": "Сменить тему",
@@ -315,7 +315,7 @@
     "meter": {
       "label": "Показание счётчика",
       "placeholder": "Введите число",
-      "previous": "Last recorded value: {{value}}",
+      "previous": "Последнее записанное значение: {{value}}",
       "hours": "{{value}} ч",
       "delta": "Изменение с последнего значения: {{value}}"
     },
@@ -420,9 +420,9 @@
       "evidenceRequired": "Добавьте хотя бы одно подтверждение, чтобы продолжить."
     },
     "task": {
-      "close": "Close",
-      "closeHint": "Your draft stays saved on this device",
-      "stepsCount": "Steps: {{count}}"
+      "close": "Закрыть",
+      "closeHint": "Черновик остаётся сохранённым на этом устройстве",
+      "stepsCount": "Шагов: {{count}}"
     }
   },
   "fixtures": {
@@ -537,7 +537,7 @@
       "creating": "Создание заявки",
       "createFailed": "Заявка не создана. Проверьте подключение и повторите попытку.",
       "created": "Заявка создана и получена сервером.",
-      "emptyTitle": "No requests yet"
+      "emptyTitle": "Заявок пока нет"
     },
     "work": {
       "priorityValue": "Приоритет: {{priority}}",
@@ -555,23 +555,23 @@
       "operationsTitle": "Полевые операции",
       "operationalSummary": "Одобрений: {{approvals}} · требуют внимания при синхронизации: {{sync}} · нет в наличии: {{stock}}",
       "segments": {
-        "assigned": "Assigned",
-        "facility": "Facility",
-        "requests": "My requests"
+        "assigned": "Назначенные",
+        "facility": "Объект",
+        "requests": "Мои заявки"
       },
-      "newRequest": "New request",
-      "correctionNoteRequired": "Write a note to request a correction",
-      "reviewOnlineRequired": "A connection is required to review",
-      "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}",
-      "facilityEmptyTitle": "No work orders",
-      "reviewReceived": "Your decision was received by the server."
+      "newRequest": "Новая заявка",
+      "correctionNoteRequired": "Чтобы запросить исправление, напишите комментарий",
+      "reviewOnlineRequired": "Для проверки требуется подключение",
+      "checklistSummary": "Проверки: {{done}}/{{total}}",
+      "commentsValue": "Комментарии: {{count}}",
+      "facilityEmptyTitle": "Нарядов нет",
+      "reviewReceived": "Ваше решение получено сервером."
     },
     "approvals": {
-      "pending": "Awaiting review",
-      "emptyTitle": "Nothing awaiting approval",
-      "offline": "Approval and correction requests need a connection.",
-      "completed": "Completed"
+      "pending": "Ожидает проверки",
+      "emptyTitle": "Нет ожидающих согласования",
+      "offline": "Для согласования и запроса исправлений требуется подключение.",
+      "completed": "Завершён"
     },
     "assets": {
       "searchLabel": "Поиск активов",
@@ -586,8 +586,8 @@
       "partNumberValue": "Номер детали: {{number}}",
       "meterValue": "Счётчик: {{value}}",
       "notAvailable": "Недоступно",
-      "emptyTitle": "No assets found",
-      "criticalityValue": "Criticality: {{value}}"
+      "emptyTitle": "Активы не найдены",
+      "criticalityValue": "Критичность: {{value}}"
     },
     "inbox": {
       "updatedAt": "Обновлено {{time}}",
@@ -600,16 +600,16 @@
         "OMIT": "Исключить локальное изменение"
       },
       "allowedActions": "Доступные действия восстановления: {{actions}}",
-      "actionNeeded": "Action needed",
-      "recent": "Recently updated",
-      "emptyTitle": "No notifications yet"
+      "actionNeeded": "Требуется действие",
+      "recent": "Недавно обновлено",
+      "emptyTitle": "Уведомлений пока нет"
     },
     "more": {
       "noPendingDescription": "Нет активных операций устройства, требующих внимания.",
       "syncNow": "Синхронизировать",
       "facilityTitle": "Активный объект",
       "facilityDescription": "При смене объекта повторно загружаются возможности, работы и область авторизации.",
-      "facilitySwitched": "Switched to {{facility}}.",
+      "facilitySwitched": "Выбран объект: {{facility}}.",
       "languageTitle": "Язык и направление текста",
       "languageDescription": "После перезапуска арабский язык переключает интерфейс в режим RTL.",
       "accessibilityTitle": "Специальные возможности",
@@ -647,11 +647,11 @@
         "actionFailed": "Не удалось изменить настройки биометрии. Локальные данные остаются защищёнными."
       },
       "sections": {
-        "sync": "Sync",
-        "facility": "Vessel / facility",
-        "appearance": "Appearance and language",
-        "security": "Security and devices",
-        "privacy": "Privacy and account deletion"
+        "sync": "Синхронизация",
+        "facility": "Судно / объект",
+        "appearance": "Оформление и язык",
+        "security": "Безопасность и устройства",
+        "privacy": "Конфиденциальность и удаление учётной записи"
       }
     },
     "delivery": {
@@ -674,7 +674,7 @@
       "ar": "Арабский"
     },
     "listDetail": {
-      "placeholder": "Select an item from the list to see its details"
+      "placeholder": "Выберите элемент в списке, чтобы увидеть подробности"
     }
   },
   "devices": {

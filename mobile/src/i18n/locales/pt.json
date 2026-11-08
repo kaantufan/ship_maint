@@ -31,7 +31,7 @@
     "openQr": "Abrir leitor QR contextual",
     "stateGallery": "Galeria de estados básicos",
     "dismissKeyboard": "Ocultar teclado",
-    "badgeCount": "{{count}} items need attention"
+    "badgeCount": "Precisam de atenção: {{count}}"
   },
   "validation": {
     "title": "Verifique o campo destacado",
@@ -55,10 +55,10 @@
     "showDetails": "Detalhes da conta e sincronização",
     "hideDetails": "Ocultar detalhes",
     "details": "Detalhes",
-    "syncedAt": "Synced {{time}}",
-    "offlineWaiting": "Offline · waiting to send",
-    "openSyncCenter": "Open sync status",
-    "changeFacility": "Change facility",
+    "syncedAt": "Sincronizado {{time}}",
+    "offlineWaiting": "Offline · aguardando envio",
+    "openSyncCenter": "Abrir status de sincronização",
+    "changeFacility": "Alterar instalação",
     "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
@@ -81,20 +81,20 @@
     "moreSubtitle": "Preferências e estados básicos",
     "devicesTitle": "Dispositivos",
     "devicesSubtitle": "Verificar acesso e recuperar com segurança",
-    "workOrderTitle": "Work order",
-    "requestTitle": "Request",
-    "newRequestTitle": "New request",
-    "assetTitle": "Asset",
-    "reviewTitle": "Review",
-    "notificationTitle": "Notification",
-    "securityTitle": "Security and devices",
-    "privacyTitle": "Privacy and account"
+    "workOrderTitle": "Ordem de serviço",
+    "requestTitle": "Solicitação",
+    "newRequestTitle": "Nova solicitação",
+    "assetTitle": "Ativo",
+    "reviewTitle": "Revisão",
+    "notificationTitle": "Notificação",
+    "securityTitle": "Segurança e dispositivos",
+    "privacyTitle": "Privacidade e conta"
   },
   "actions": {
     "open": "Abrir",
     "openQr": "Ler QR do ativo",
     "retry": "Tentar novamente",
-    "refresh": "Refresh",
+    "refresh": "Atualizar",
     "review": "Revisar",
     "continue": "Continuar",
     "switchTheme": "Alternar tema",
@@ -315,7 +315,7 @@
     "meter": {
       "label": "Leitura do medidor",
       "placeholder": "Digite um valor numérico",
-      "previous": "Last recorded value: {{value}}",
+      "previous": "Último valor registrado: {{value}}",
       "hours": "{{value}} h",
       "delta": "Diferença desde o último valor: {{value}}"
     },
@@ -420,9 +420,9 @@
       "evidenceRequired": "Adicione pelo menos uma evidência para continuar."
     },
     "task": {
-      "close": "Close",
-      "closeHint": "Your draft stays saved on this device",
-      "stepsCount": "Steps: {{count}}"
+      "close": "Fechar",
+      "closeHint": "Seu rascunho continua salvo neste dispositivo",
+      "stepsCount": "Etapas: {{count}}"
     }
   },
   "fixtures": {
@@ -537,7 +537,7 @@
       "creating": "Criando solicitação",
       "createFailed": "A solicitação não foi criada. Verifique a conexão e tente novamente.",
       "created": "Solicitação criada e recebida pelo servidor.",
-      "emptyTitle": "No requests yet"
+      "emptyTitle": "Nenhuma solicitação ainda"
     },
     "work": {
       "priorityValue": "Prioridade: {{priority}}",
@@ -555,23 +555,23 @@
       "operationsTitle": "Operações em campo",
       "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque",
       "segments": {
-        "assigned": "Assigned",
-        "facility": "Facility",
-        "requests": "My requests"
+        "assigned": "Atribuídos",
+        "facility": "Instalação",
+        "requests": "Minhas solicitações"
       },
-      "newRequest": "New request",
-      "correctionNoteRequired": "Write a note to request a correction",
-      "reviewOnlineRequired": "A connection is required to review",
-      "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}",
-      "facilityEmptyTitle": "No work orders",
-      "reviewReceived": "Your decision was received by the server."
+      "newRequest": "Nova solicitação",
+      "correctionNoteRequired": "Escreva uma nota para solicitar uma correção",
+      "reviewOnlineRequired": "É necessária uma conexão para revisar",
+      "checklistSummary": "Verificações: {{done}}/{{total}}",
+      "commentsValue": "Comentários: {{count}}",
+      "facilityEmptyTitle": "Nenhuma ordem de serviço",
+      "reviewReceived": "Sua decisão foi recebida pelo servidor."
     },
     "approvals": {
-      "pending": "Awaiting review",
-      "emptyTitle": "Nothing awaiting approval",
-      "offline": "Approval and correction requests need a connection.",
-      "completed": "Completed"
+      "pending": "Aguardando revisão",
+      "emptyTitle": "Nada aguardando aprovação",
+      "offline": "Solicitações de aprovação e correção precisam de conexão.",
+      "completed": "Concluída"
     },
     "assets": {
       "searchLabel": "Pesquisar ativos",
@@ -586,8 +586,8 @@
       "partNumberValue": "Número da peça: {{number}}",
       "meterValue": "Medidor: {{value}}",
       "notAvailable": "Indisponível",
-      "emptyTitle": "No assets found",
-      "criticalityValue": "Criticality: {{value}}"
+      "emptyTitle": "Nenhum ativo encontrado",
+      "criticalityValue": "Criticidade: {{value}}"
     },
     "inbox": {
       "updatedAt": "Atualizado em {{time}}",
@@ -600,16 +600,16 @@
         "OMIT": "Omitir alteração local"
       },
       "allowedActions": "Ações de recuperação disponíveis: {{actions}}",
-      "actionNeeded": "Action needed",
-      "recent": "Recently updated",
-      "emptyTitle": "No notifications yet"
+      "actionNeeded": "Ação necessária",
+      "recent": "Atualizado recentemente",
+      "emptyTitle": "Nenhuma notificação ainda"
     },
     "more": {
       "noPendingDescription": "Nenhuma operação ativa do dispositivo precisa de atenção.",
       "syncNow": "Sincronizar agora",
       "facilityTitle": "Instalação ativa",
       "facilityDescription": "Alterar a instalação recarrega os recursos, o trabalho e o escopo de autorização.",
-      "facilitySwitched": "Switched to {{facility}}.",
+      "facilitySwitched": "Alterado para {{facility}}.",
       "languageTitle": "Idioma e direção",
       "languageDescription": "O árabe muda a interface nativa para RTL após reiniciar.",
       "accessibilityTitle": "Acessibilidade",
@@ -647,11 +647,11 @@
         "actionFailed": "Não foi possível alterar as configurações biométricas. Seus dados locais continuam protegidos."
       },
       "sections": {
-        "sync": "Sync",
-        "facility": "Vessel / facility",
-        "appearance": "Appearance and language",
-        "security": "Security and devices",
-        "privacy": "Privacy and account deletion"
+        "sync": "Sincronização",
+        "facility": "Embarcação / instalação",
+        "appearance": "Aparência e idioma",
+        "security": "Segurança e dispositivos",
+        "privacy": "Privacidade e exclusão da conta"
       }
     },
     "delivery": {
@@ -674,7 +674,7 @@
       "ar": "Árabe"
     },
     "listDetail": {
-      "placeholder": "Select an item from the list to see its details"
+      "placeholder": "Selecione um item da lista para ver os detalhes"
     }
   },
   "devices": {
