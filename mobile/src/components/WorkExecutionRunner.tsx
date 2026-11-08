@@ -474,7 +474,8 @@ function WorkExecutionRunnerSession({
   // Same acceptance rule as the details step, so a half-typed value shows no delta.
   const enteredMeter = textOverlays.meter?.value ?? meter?.value ?? '';
   const meterDelta = meter && previousMeterReading !== null && /^\d+(?:[.,]\d{1,3})?$/.test(enteredMeter)
-    ? Number(enteredMeter.replace(',', '.')) - previousMeterReading
+    // Rounded to the displayed precision so a sub-display difference never reads as "−0".
+    ? Math.round((Number(enteredMeter.replace(',', '.')) - previousMeterReading) * 1000) / 1000
     : null;
   if (cameraOpen && presentationActive) {
     return <PinnedFrame><EvidenceCamera

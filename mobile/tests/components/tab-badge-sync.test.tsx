@@ -6,7 +6,9 @@ import { TabBadgeSync } from '@/components/TabBadgeSync';
 let mockSnapshot: Record<string, unknown> = {
   phase: 'READY', onlineSyncState: 'RUNNING', lastSuccessfulSync: null, draft: { status: 'LOCAL_DRAFT' },
 };
-jest.mock('@/runtime/context', () => ({ useMobileRuntime: () => ({ snapshot: mockSnapshot }) }));
+jest.mock('@/runtime/context', () => ({
+  useMobileRuntime: () => ({ runtime: { field: { context: () => ({ principal: null, facility: null }) } }, snapshot: mockSnapshot }),
+}));
 jest.mock('@/field/queries', () => ({
   useInbox: () => ({ query: { data: undefined } }),
   useOperationalProjection: () => ({ query: { data: undefined } }),

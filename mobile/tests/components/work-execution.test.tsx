@@ -594,6 +594,8 @@ test('the meter step shows the cached last reading with its unit and the change 
   expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: +8.5 h');
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4800'); });
   expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: −12 h');
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4812'); });
+  expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: +0 h');
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '48.'); });
   expect(view.queryByTestId('meter-delta')).toBeNull();
 });
