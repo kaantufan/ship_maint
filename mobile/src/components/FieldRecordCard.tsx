@@ -5,7 +5,7 @@ import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '@/design/theme';
 import { StatusLabel } from './StatusLabel';
 
-export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, testID }: PropsWithChildren<{
+export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, actionLabel, testID }: PropsWithChildren<{
   title: string;
   detail?: string | null | undefined;
   status?: string | null | undefined;
@@ -13,7 +13,7 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   // Label text whose layout is reserved while `status` is absent, so a status that comes and goes never reflows the controls below the card.
   reserveStatus?: string | undefined;
   onPress?: (() => void) | undefined;
-  // Kept so call sites compile; the card shows a chevron instead of action text.
+  // Not rendered (the card shows a chevron); announced as the accessibility hint instead.
   actionLabel?: string | undefined;
   testID: string;
 }>) {
@@ -32,7 +32,7 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   );
   const style = { backgroundColor: palette.surface, borderColor: palette.border, borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
   return onPress ? (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
+    <Pressable accessibilityRole="button" {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
       <View style={styles.content}>{content}</View>
       <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
     </Pressable>

@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Children, type ComponentProps, type ReactNode } from 'react';
+import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { I18nManager, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '@/design/theme';
@@ -15,6 +15,8 @@ export function ListSection({ title, footer, testID, children }: {
 }) {
   const { palette, tokens } = useAppTheme();
   const rows = Children.toArray(children);
+  // A section made only of radio rows is one radio group for assistive tech.
+  const radioGroup = rows.length > 0 && rows.every((row) => isValidElement<{ role?: string }>(row) && row.props.role === 'radio');
   return (
     <View style={styles.section} testID={testID}>
       {title ? (
@@ -26,7 +28,10 @@ export function ListSection({ title, footer, testID, children }: {
           {title}
         </Text>
       ) : null}
-      <View style={[styles.group, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}>
+      <View
+        {...(radioGroup ? { accessibilityRole: 'radiogroup' as const } : {})}
+        style={[styles.group, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}
+      >
         {rows.map((row, index) => (
           <View key={index}>
             {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.border }]} /> : null}
@@ -78,7 +83,7 @@ export function ListRow({
       <View style={styles.copy}>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowTitle, { color: textColor }]}>{title}</Text>
         {subtitle ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.subtitle, { color: mutedColor }]}>{subtitle}</Text> : null}
-        {disabled && disabledReason ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.subtitle, { color: mutedColor }]}>{disabledReason}</Text> : null}
+        {disabled && disabledReason ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.subtitle, { color: palette.mutedText }]}>{disabledReason}</Text> : null}
       </View>
       {value ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.value, { color: mutedColor }]}>{value}</Text> : null}
       {trailing}

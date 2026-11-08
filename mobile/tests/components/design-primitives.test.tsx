@@ -3,6 +3,8 @@ import { StyleSheet } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { FieldProjectionState } from '@/components/FieldProjectionState';
+import { FieldRecordCard } from '@/components/FieldRecordCard';
+import { FieldStatePanel } from '@/components/FieldStatePanel';
 import { ListRow, ListSection } from '@/components/ListSection';
 import { StatusLabel } from '@/components/StatusLabel';
 import tokens from '@/design/tokens.json';
@@ -51,6 +53,34 @@ describe('Button', () => {
     expect(onError).toHaveBeenCalledTimes(2);
   });
 
+  test('without onError a throw propagates to the caller; a throwing onError never escapes', () => {
+    const view = render(<Button label="Go" onPress={() => { throw new Error('sync'); }} testID="go" />);
+    expect(() => fireEvent.press(view.getByTestId('go'))).toThrow('sync');
+    view.rerender(<Button label="Go" onError={() => { throw new Error('reporter'); }} onPress={() => { throw new Error('sync'); }} testID="go" />);
+    expect(() => fireEvent.press(view.getByTestId('go'))).not.toThrow();
+  });
+
+  test('passes onPressIn and accessibilityLabel through', () => {
+    const onPressIn = jest.fn();
+    const view = render(<Button accessibilityLabel="Sign out of this device" label="Sign out" onPress={jest.fn()} onPressIn={onPressIn} testID="out" />);
+    fireEvent(view.getByTestId('out'), 'pressIn');
+    expect(onPressIn).toHaveBeenCalledTimes(1);
+    expect(view.getByTestId('out')).toHaveProp('accessibilityLabel', 'Sign out of this device');
+  });
+
+  test('busy labels keep full text contrast while disabled labels stay muted', () => {
+    const view = render(<><Button busy label="Creating" onPress={jest.fn()} testID="busy" /><Button disabled label="Off" onPress={jest.fn()} testID="off" /></>);
+    expect(view.getByText('Creating')).toHaveStyle({ color: tokens.color.light.text });
+    expect(view.getByText('Off')).toHaveStyle({ color: tokens.color.light.disabledText });
+  });
+
+  test('danger is a filled critical button, distinct from the outline destructive variant', () => {
+    const view = render(<><Button label="Delete" onPress={jest.fn()} testID="danger" variant="danger" /><Button label="Arm" onPress={jest.fn()} testID="arm" variant="destructive" /></>);
+    expect(flat(view.getByTestId('danger')).backgroundColor).toBe(tokens.color.light.critical);
+    expect(view.getByText('Delete')).toHaveStyle({ color: tokens.color.light.onAction });
+    expect(flat(view.getByTestId('arm')).backgroundColor).toBe('transparent');
+  });
+
   test('keeps the 48 and 56 point targets, font scaling cap and iconOnly label', () => {
     const view = render(
       <>
@@ -83,6 +113,27 @@ describe('ListSection', () => {
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(flat(view.getByTestId('row-a')).minHeight).toBeGreaterThanOrEqual(56);
   });
+
+  test('a section of radio rows is a radio group; mixed sections are not', () => {
+    const view = render(
+      <>
+        <ListSection testID="radios">
+          <ListRow onPress={jest.fn()} role="radio" testID="r1" title="One" />
+          <ListRow onPress={jest.fn()} role="radio" testID="r2" title="Two" />
+        </ListSection>
+        <ListSection testID="mixed">
+          <ListRow onPress={jest.fn()} role="radio" testID="m1" title="One" />
+          <ListRow onPress={jest.fn()} testID="m2" title="Two" />
+        </ListSection>
+      </>,
+    );
+    expect(JSON.stringify(view.toJSON()).match(/"accessibilityRole":"radiogroup"/g)).toHaveLength(1);
+  });
+
+  test('a disabled row explains itself in readable muted text', () => {
+    const view = render(<ListSection><ListRow disabled disabledReason="Needs a connection" onPress={jest.fn()} testID="row" title="Sync" /></ListSection>);
+    expect(view.getByText('Needs a connection')).toHaveStyle({ color: tokens.color.light.mutedText });
+  });
 });
 
 describe('StatusLabel', () => {
@@ -90,6 +141,14 @@ describe('StatusLabel', () => {
     const view = render(<StatusLabel label="Overdue" testID="chip" tone="critical" />);
     expect(flat(view.getByTestId('chip')).backgroundColor).toBe(tokens.color.light.criticalBg);
     expect(view.getByText('Overdue')).toHaveStyle({ color: tokens.color.light.text });
+  });
+
+  test('is announced by its label and shows the tone icon unless one is given', () => {
+    const view = render(<><StatusLabel label="Overdue" testID="chip" tone="critical" /><StatusLabel icon="time" label="Soon" testID="soon" tone="warning" /></>);
+    expect(view.getByTestId('chip')).toHaveProp('accessibilityLabel', 'Overdue');
+    expect(view.getByTestId('chip')).toHaveProp('accessibilityRole', 'text');
+    expect(view.UNSAFE_getByProps({ name: 'warning' })).toBeTruthy();
+    expect(view.UNSAFE_getByProps({ name: 'time' })).toBeTruthy();
   });
 });
 
@@ -100,5 +159,24 @@ describe('FieldProjectionState', () => {
     expect(view.queryByText('Nothing assigned')).toBeNull();
     view.rerender(<FieldProjectionState empty state="FRESH" testID="requests" />);
     expect(view.getByText('Nothing assigned')).toBeOnTheScreen();
+  });
+});
+
+describe('FieldStatePanel', () => {
+  test('retry runs the handler and can be disabled', () => {
+    const onRetry = jest.fn();
+    const view = render(<FieldStatePanel onRetry={onRetry} state="stale" testID="panel" />);
+    fireEvent.press(view.getByTestId('panel-retry'));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    view.rerender(<FieldStatePanel onRetry={onRetry} retryDisabled state="stale" testID="panel" />);
+    expect(view.getByTestId('panel-retry')).toBeDisabled();
+  });
+});
+
+describe('FieldRecordCard', () => {
+  test('announces the unrendered action label as an accessibility hint', () => {
+    const view = render(<FieldRecordCard actionLabel="Open" onPress={jest.fn()} testID="card" title="Pump" />);
+    expect(view.getByTestId('card')).toHaveProp('accessibilityHint', 'Open');
+    expect(view.queryByText('Open')).toBeNull();
   });
 });

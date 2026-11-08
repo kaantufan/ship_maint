@@ -5,7 +5,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '@/design/theme';
 import { MotionPressable } from './motion';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'destructive';
+// destructive is an outline (arming an irreversible action); danger is the filled confirmation.
+export type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'destructive' | 'danger';
 
 export function Button({
   label,
@@ -41,23 +42,32 @@ export function Button({
   const { palette, tokens } = useAppTheme();
   const [focused, setFocused] = useState(false);
   const inactive = disabled || busy;
+  // Busy labels ("Creating…") are status text, so they stay at full text contrast; only truly disabled labels are muted.
   const colors = inactive
-    ? { background: palette.disabledBg, border: palette.disabledBg, text: palette.disabledText }
+    ? { background: palette.disabledBg, border: palette.disabledBg, text: disabled ? palette.disabledText : palette.text }
     : {
         primary: { background: palette.action, border: palette.action, text: palette.onAction },
         secondary: { background: palette.surface, border: palette.border, text: palette.action },
         tertiary: { background: 'transparent', border: 'transparent', text: palette.action },
         destructive: { background: 'transparent', border: palette.critical, text: palette.critical },
+        danger: { background: palette.critical, border: palette.critical, text: palette.onAction },
       }[variant];
   const minHeight = operational ? tokens.size.minimumOperationalRow : tokens.size.minimumTouchTarget;
+  // Without onError the caller owns failures: a throw or rejection propagates exactly as it would from a bare handler.
+  const reportError = () => {
+    try { onError?.(); } catch { /* error reporting must never raise a second failure */ }
+  };
   const press = () => {
+    if (!onError) {
+      void onPress();
+      return;
+    }
     try {
-      Promise.resolve(onPress()).catch(() => onError?.());
+      Promise.resolve(onPress()).catch(reportError);
     } catch {
-      onError?.();
+      reportError();
     }
   };
-
   return (
     <View>
       <MotionPressable
@@ -106,7 +116,7 @@ export function Button({
 }
 
 const styles = StyleSheet.create({
-  button: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center' },
+  button: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center', paddingVertical: 8 },
   label: { flexShrink: 1, fontSize: 16, fontWeight: '800', textAlign: 'center', writingDirection: 'auto' },
   reason: { fontSize: 13, lineHeight: 18, paddingTop: 4, textAlign: 'auto', writingDirection: 'auto' },
 });

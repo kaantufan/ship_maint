@@ -35,6 +35,9 @@ const CHECKLIST_ANSWER_PRESENTATION_IDS = {
   NO: 'negative',
 } as const;
 
+// Secondary actions swallow rejections (the screen shows its own error state); Button only catches when given onError.
+const noop = () => undefined;
+
 function sameDraftScope(left: WorkExecutionDraft, right: WorkExecutionDraft): boolean {
   return left.companyId === right.companyId
     && left.principalId === right.principalId
@@ -471,7 +474,7 @@ function WorkExecutionRunnerSession({
         {draft.checklist.map((item, index) => <View key={item.id} style={[styles.reviewAnswer, { borderColor: palette.border }]}>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{item.description}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>{item.answer ? t(`workExecution.checklist.${item.answer}`) : ''}</Text>
-          <Button accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
+          <Button onError={noop} accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
             if (queueTransitionLocked.current || pendingMutations.current > 0) return;
             navigateStep(index);
             setReviewing(false);
@@ -520,6 +523,7 @@ function WorkExecutionRunnerSession({
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{draft.title} · {draft.assetName}</Text>
         </View>
         <Button
+          onError={noop}
           disabled={busy}
           label={t(draft.pausedAt ? 'workExecution.actions.resume' : 'workExecution.actions.pause')}
           onPress={() => mutateLocalDraft((current, now) => pauseOrResumeDraft(current, now))}
@@ -685,6 +689,7 @@ function WorkExecutionRunnerSession({
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
       <Button
+        onError={noop}
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.camera.add')}
@@ -692,6 +697,7 @@ function WorkExecutionRunnerSession({
         testID="add-evidence"
       />
       {onProtectDocument ? <Button
+        onError={noop}
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.evidence.addDocument')}
@@ -699,6 +705,7 @@ function WorkExecutionRunnerSession({
         testID="add-document-evidence"
       /> : null}
       {onProtectSignature ? <Button
+        onError={noop}
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.evidence.addSignature')}
@@ -724,6 +731,7 @@ function WorkExecutionRunnerSession({
             </Text>
           </View>
           <Button
+            onError={noop}
             accessibilityLabel={t('workExecution.evidence.removeNamed', {
               name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
             })}

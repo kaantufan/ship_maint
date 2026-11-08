@@ -103,7 +103,7 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
         label={t('field.more.confirmDeletion')}
         onPress={() => void submit()}
         testID="confirm-deletion"
-        variant="destructive"
+        variant="danger"
       />
       <Button disabled={busy} label={t('actions.cancel')} onPress={cancel} testID="cancel-deletion" />
       {failed ? <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="deletion-error">{t('field.more.deletionFailed')}</Text> : null}

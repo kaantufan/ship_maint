@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { AppState, StyleSheet, Text, type AppStateStatus } from 'react-native';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { EvidenceCamera } from '@/components/EvidenceCamera';
@@ -1067,7 +1067,7 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server is processing', { exact: false });
+  expect(within(receipt.getByTestId('receipt-server-received')).getByText('Server is processing')).toBeOnTheScreen();
   expect(receipt.queryByText('Saved to server')).toBeNull();
 });
 

@@ -45,6 +45,9 @@ test('keeps the status, surface and disabled token pairs readable', () => {
       assert.ok(contrast(palette.text, palette[background]) >= 4.5, `${mode} text on ${background}`);
     }
     assert.ok(contrast(palette.mutedText, palette.surfaceAlt) >= 4.5, `${mode} muted text on surfaceAlt`);
+    // ListRow disabled reasons use mutedText on surfaceAlt (disabledText there is only ~4.2:1), and busy button labels use text on disabledBg.
+    assert.ok(contrast(palette.text, palette.disabledBg) >= 4.5, `${mode} busy label on disabledBg`);
+    assert.ok(contrast(palette.onAction, palette.critical) >= 4.5, `${mode} danger label on critical`);
     // Chip icons are non-text graphics: 3:1 is required.
     for (const [icon, background] of [['success', 'successBg'], ['warning', 'warningBg'], ['critical', 'criticalBg'], ['action', 'infoBg']]) {
       assert.ok(contrast(palette[icon], palette[background]) >= tokens.accessibility.minimumNonTextContrast, `${mode} ${icon} icon on ${background}`);
