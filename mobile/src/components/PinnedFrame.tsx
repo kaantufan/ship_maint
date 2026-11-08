@@ -27,9 +27,13 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   const viewportBottom = use(ViewportBottomContext);
   const height = viewportBottom !== null && offset !== null && viewportBottom > offset ? viewportBottom - offset : null;
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [resetKey]);
+  const measure = () => root.current?.measureInWindow((_x, y) => setOffset((current) => (current === y ? current : y)));
+  // Re-measure after every render too: an ancestor can move this frame (e.g. a banner above it disappears)
+  // without changing its own layout, so onLayout alone leaves a stale offset and a clipped footer.
+  useEffect(() => { measure(); });
   return (
     <View
-      onLayout={() => root.current?.measureInWindow((_x, y) => setOffset(y))}
+      onLayout={measure}
       ref={root}
       style={height === null ? styles.fill : { height }}
       testID={testID}
