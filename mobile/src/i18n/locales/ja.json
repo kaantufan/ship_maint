@@ -30,7 +30,8 @@
     "themeButton": "配色テーマを変更",
     "openQr": "設備用QRスキャナーを開く",
     "stateGallery": "基本状態ギャラリー",
-    "dismissKeyboard": "キーボードを閉じる"
+    "dismissKeyboard": "キーボードを閉じる",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "強調表示された項目を確認してください",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "設備を検索",
@@ -578,7 +589,9 @@
         "CORRECT": "ローカル変更を修正",
         "OMIT": "ローカル変更を除外"
       },
-      "allowedActions": "利用可能な復旧操作：{{actions}}"
+      "allowedActions": "利用可能な復旧操作：{{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "対応が必要な端末操作はありません。",

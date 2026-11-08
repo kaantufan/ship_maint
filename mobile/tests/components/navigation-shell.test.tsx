@@ -42,6 +42,15 @@ jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
 }));
+// TabBadgeSync reads these two projections; stub them so the badge counts are the only input.
+let mockInboxItems: { kind: string }[] | undefined;
+let mockPendingApprovals: number | undefined;
+jest.mock('@/field/queries', () => ({
+  useInbox: () => ({ query: { data: mockInboxItems ? { data: { items: mockInboxItems } } : undefined } }),
+  useOperationalProjection: () => ({
+    query: { data: mockPendingApprovals === undefined ? undefined : { pendingApprovals: mockPendingApprovals } },
+  }),
+}));
 jest.mock('@/components/SecureUnlockGate', () => ({
   SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => children,
 }));
@@ -83,6 +92,30 @@ describe('role-gated tabs', () => {
     expect(screens.assets).toEqual(expect.objectContaining({ href: null }));
     expect('href' in screens['(home)']!).toBe(false);
     expect('href' in screens.more!).toBe(false);
+  });
+});
+
+describe('tab badges', () => {
+  beforeEach(() => { mockInboxItems = undefined; mockPendingApprovals = undefined; });
+
+  test('Notifications counts sync items needing action and Approvals shows the admin pending count', () => {
+    mockInboxItems = [{ kind: 'SYNC_ATTENTION' }, { kind: 'SYNC_ATTENTION' }, { kind: 'WORK_ORDER' }];
+    mockPendingApprovals = 3;
+    const screens = renderTabs('ADMIN');
+    expect(screens.inbox).toEqual(expect.objectContaining({ tabBarBadge: 2 }));
+    expect(screens.inbox!.tabBarAccessibilityLabel).toMatch(/^Open Notifications tab, .*2.* items need attention$/);
+    expect(screens.work).toEqual(expect.objectContaining({ tabBarBadge: 3 }));
+    expect(screens.work!.tabBarAccessibilityLabel).toMatch(/^Open Approvals tab, .*3/);
+    expect(screens.assets).not.toHaveProperty('tabBarBadge');
+    expect(screens['(home)']).not.toHaveProperty('tabBarBadge');
+  });
+
+  test('no badge without a count, and managers get no approvals number', () => {
+    mockInboxItems = [{ kind: 'WORK_ORDER' }];
+    const screens = renderTabs('MANAGER');
+    expect(screens.inbox).not.toHaveProperty('tabBarBadge');
+    expect(screens.inbox!.tabBarAccessibilityLabel).toBe('Open Notifications tab');
+    expect(screens.work).not.toHaveProperty('tabBarBadge');
   });
 });
 

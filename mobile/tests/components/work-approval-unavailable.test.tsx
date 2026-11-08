@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import { WorkOrderDetail } from '@/components/WorkBoard';
 import i18n from '@/i18n';
+import tokens from '@/design/tokens.json';
 import { MobileApiError } from '@/api/client';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from '@/runtime/fieldOperations';
 
@@ -151,12 +153,12 @@ beforeEach(async () => {
 
 function renderWorkBoard(client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
-})) {
+}), mode: 'work' | 'review' = 'work') {
   return {
     client,
     view: render(
       <QueryClientProvider client={client}>
-        <WorkOrderDetail workOrderId={mockWorkOrderId} />
+        <WorkOrderDetail mode={mode} workOrderId={mockWorkOrderId} />
       </QueryClientProvider>,
     ),
   };
@@ -339,4 +341,42 @@ test.each([
   fireEvent.press(view.getByTestId('work-approve'));
   await waitFor(() => expect(view.getByText('The work-order command was not applied. Refresh before retrying.')).toBeOnTheScreen());
   expect(view.queryByText(/secret-host|raw-stack/)).toBeNull();
+});
+
+describe('review mode', () => {
+  const renderReview = () => renderWorkBoard(undefined, 'review');
+  const background = (view: ReturnType<typeof render>, testID: string) => StyleSheet.flatten(view.getByTestId(testID).props.style).backgroundColor;
+
+  test('pins approve as the primary action and explains why correction is disabled', async () => {
+    const { view } = renderReview();
+    await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+    const footer = view.getByTestId('pinned-footer');
+    expect(within(footer).getByTestId('work-approve')).toBeOnTheScreen();
+    expect(within(footer).getByTestId('work-correction')).toBeOnTheScreen();
+    expect(background(view, 'work-approve')).toBe(tokens.color.light.action);
+    expect(background(view, 'work-correction')).not.toBe(tokens.color.light.action);
+    expect(view.getByTestId('work-correction')).toBeDisabled();
+    expect(view.getByTestId('work-correction-disabled-reason')).toHaveTextContent('Write a note to request a correction');
+
+    fireEvent.changeText(view.getByTestId('work-review-comment'), 'Evidence is incomplete');
+    expect(view.getByTestId('work-correction')).toBeEnabled();
+    expect(view.queryByTestId('work-correction-disabled-reason')).toBeNull();
+  });
+
+  test('keeps the same review command path and shows the receipt in the body', async () => {
+    const { view } = renderReview();
+    await waitFor(() => expect(view.getByTestId('work-approve')).toBeEnabled());
+    expect(within(view.getByTestId('work-review-summary')).getByTestId('work-review-comments')).toHaveTextContent(/Comments:\D*0/);
+    fireEvent.press(view.getByTestId('work-approve'));
+    await waitFor(() => expect(view.getByTestId('work-review-receipt')).toBeOnTheScreen());
+    expect(mockApi.commandWorkOrder).toHaveBeenCalledTimes(1);
+    expect(view.queryByTestId('pinned-footer')).toBeNull();
+  });
+
+  test('puts defer at the end of the body as a quiet action, outside the pinned footer', async () => {
+    const { view } = renderReview();
+    await waitFor(() => expect(view.getByTestId('work-defer')).toBeOnTheScreen());
+    expect(within(view.getByTestId('pinned-footer')).queryByTestId('work-defer')).toBeNull();
+    expect(background(view, 'work-defer')).toBe('transparent');
+  });
 });

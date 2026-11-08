@@ -30,7 +30,8 @@
     "themeButton": "更改颜色主题",
     "openQr": "打开情境二维码扫描器",
     "stateGallery": "基础状态图库",
-    "dismissKeyboard": "收起键盘"
+    "dismissKeyboard": "收起键盘",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "请检查突出显示的字段",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "搜索资产",
@@ -578,7 +589,9 @@
         "CORRECT": "修正本地更改",
         "OMIT": "忽略本地更改"
       },
-      "allowedActions": "可用的恢复操作：{{actions}}"
+      "allowedActions": "可用的恢复操作：{{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "当前没有需要处理的设备操作。",

@@ -1,13 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { MobileApiError } from '@/api/client';
 import { useAppTheme } from '@/design/theme';
-import { formatLocalizedDateTime } from '@/presentation/localizedFormatters';
+import { formatLocalizedDateTime, formatLocalizedNumber, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { workStatusTranslationKey } from '@/i18n/fieldLabels';
 import {
   canMutateWork,
@@ -20,6 +20,9 @@ import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
+import { ListRow, ListSection } from './ListSection';
+import { PinnedFrame } from './PinnedFrame';
+import { StatusLabel } from './StatusLabel';
 
 function QueryState({ online, pending, error, empty, retry }: {
   online: boolean; pending: boolean; error: boolean; empty: boolean; retry(): void;
@@ -31,7 +34,8 @@ function QueryState({ online, pending, error, empty, retry }: {
   return null;
 }
 
-export function WorkOrderDetail({ workOrderId }: { workOrderId: string }) {
+// mode 'review' is the reviewer's pinned layout (approve primary, correction secondary); logic is shared.
+export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: string; mode?: 'work' | 'review' }) {
   const { t, i18n } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
@@ -156,6 +160,72 @@ export function WorkOrderDetail({ workOrderId }: { workOrderId: string }) {
     return promise;
   };
 
+  if (mode === 'review') {
+    const locale = i18n.resolvedLanguage ?? i18n.language;
+    const priorityTone = work.priority === 'CRITICAL' ? 'critical' : work.priority === 'HIGH' ? 'warning' : 'neutral';
+    const correctionReason = !context.online
+      ? t('field.work.reviewOnlineRequired')
+      : reviewEnabled && reviewComment.trim().length === 0 ? t('field.work.correctionNoteRequired') : undefined;
+    return (
+      <PinnedFrame
+        footer={reviewAllowed && !visibleReviewReceipt ? (
+          <View style={styles.footer}>
+            <Button operational variant="primary" disabled={!reviewEnabled} label={t('field.work.approve')} busy={busy} onPress={() => { void submitReview('APPROVE'); }} testID="work-approve" />
+            <Button operational disabled={!reviewEnabled || reviewComment.trim().length === 0} disabledReason={correctionReason} label={t('field.work.requestCorrection')} busy={busy} onPress={() => { void submitReview('REQUEST_CORRECTION'); }} testID="work-correction" />
+          </View>
+        ) : undefined}
+        testID="work-review-detail"
+      >
+        <View style={styles.chips}>
+          <StatusLabel label={t(workStatusTranslationKey(work.status))} tone="neutral" />
+          {reviewAllowed ? <StatusLabel label={t('field.approvals.pending')} tone="warning" /> : null}
+          <StatusLabel label={t(`field.priority.${work.priority}`)} tone={priorityTone} />
+        </View>
+        <Text accessibilityRole="header" style={[styles.reviewTitle, { color: palette.text }]}>{work.title}</Text>
+        <ListSection testID="work-review-summary">
+          {[
+            ...(work.checklistItems.length > 0 ? [<ListRow icon="checkmark-done-outline" key="checks" testID="work-review-checks" title={t('field.work.checklistSummary', { done: work.checklistItems.filter((item) => item.isCompleted).length, total: work.checklistItems.length })} />] : []),
+            ...(work.asset?.meterReading != null ? [<ListRow icon="speedometer-outline" key="meter" testID="work-review-meter" title={t('workExecution.meter.label')} value={formatLocalizedNumber(work.asset.meterReading, locale)} />] : []),
+            <ListRow icon="chatbubble-outline" key="comments" testID="work-review-comments" title={t('field.work.commentsValue', { count: work.comments.length })} />,
+          ]}
+        </ListSection>
+        {reviewAllowed && !visibleReviewReceipt ? (
+          <View style={styles.review}>
+            <Text style={[styles.label, { color: palette.text }]}>{t('field.work.reviewComment')}</Text>
+            <TextInput
+              accessibilityLabel={t('field.work.reviewComment')}
+              editable={reviewEnabled && !busy}
+              maxLength={1_000}
+              multiline
+              onChangeText={setReviewComment}
+              placeholder={t('field.work.reviewCommentPlaceholder')}
+              placeholderTextColor={palette.mutedText}
+              style={[styles.input, { borderColor: palette.border, color: palette.text }]}
+              testID="work-review-comment"
+              value={reviewComment}
+            />
+          </View>
+        ) : null}
+        {visibleReviewReceipt ? (
+          <View accessibilityLiveRegion="polite" style={styles.review} testID="work-review-receipt">
+            <Text style={[styles.meta, { color: palette.success }]}>
+              {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
+            </Text>
+            <Text style={[styles.meta, { color: palette.mutedText }]}>
+              {t('workExecution.sync.receiptAt', { time: formatLocalizedDateTime(visibleReviewReceipt.reviewedAt, locale) })}
+            </Text>
+          </View>
+        ) : null}
+        {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]}>{t('field.work.commandFailed')}</Text> : null}
+        {mutateAllowed && work.waitReasonCode ? (
+          <Button operational variant="tertiary" label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
+        ) : null}
+        {mutateAllowed && !work.waitReasonCode ? (
+          <Button operational variant="tertiary" label={t('field.work.defer')} busy={busy} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
+        ) : null}
+      </PinnedFrame>
+    );
+  }
   return (
     <FieldRecordCard detail={work.description} status={t(workStatusTranslationKey(work.status))} testID="work-detail-card" title={work.title}>
       <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.priorityValue', { priority: t(`field.priority.${work.priority}`) })}</Text>
@@ -291,17 +361,65 @@ export function FacilityWorkList({ onOpen }: { onOpen(recordId: string): void })
   );
 }
 
-// Reviewer queue: completed work orders from the facility inbox.
+type ApprovalState = 'pending' | 'notPending' | 'unverified';
+const approvalKey = (item: { recordId: string; updatedAt: string | null }) => `${item.recordId}:${item.updatedAt ?? ''}`;
+
+// One completed work order. The inbox has no approval status, so each card asks the (existing) detail query
+// and drops out once the order is known not to await review. Offline or failed lookups stay listed, unverified.
+function ApprovalCard({ item, onOpen, onSettled }: {
+  item: { recordId: string; title: string; priority: string; updatedAt: string | null };
+  onOpen(recordId: string): void;
+  onSettled(key: string, state: ApprovalState): void;
+}) {
+  const { t, i18n } = useTranslation();
+  const { palette } = useAppTheme();
+  const { snapshot } = useMobileRuntime();
+  const detail = useWorkDetail(item.recordId);
+  const state: ApprovalState | null = !snapshot.online || detail.query.isError
+    ? 'unverified'
+    : detail.query.data
+      ? detail.query.data.workOrder.approval?.status === 'PENDING' ? 'pending' : 'notPending'
+      : null;
+  const key = approvalKey(item);
+  useEffect(() => { if (state) onSettled(key, state); }, [key, onSettled, state]);
+  if (state === 'notPending') return null;
+  const updated = item.updatedAt ? formatLocalizedDateTime(item.updatedAt, i18n.resolvedLanguage ?? i18n.language) : INVALID_LOCALIZED_VALUE;
+  return (
+    <FieldRecordCard
+      actionLabel={t('actions.open')}
+      detail={updated === INVALID_LOCALIZED_VALUE ? null : t('field.inbox.updatedAt', { time: updated })}
+      onPress={() => onOpen(item.recordId)}
+      status={state === 'pending' ? t('field.approvals.pending') : state === 'unverified' ? t('field.approvals.completed') : null}
+      statusTone={state === 'pending' ? 'warning' : 'neutral'}
+      testID={`work-${item.recordId}`}
+      title={item.title}
+    >
+      {state === null ? (
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.skeleton, { backgroundColor: palette.border }]} testID={`work-${item.recordId}-checking`} />
+      ) : (
+        <StatusLabel label={t(`field.priority.${item.priority}`)} tone={item.priority === 'CRITICAL' ? 'critical' : item.priority === 'HIGH' ? 'warning' : 'neutral'} />
+      )}
+    </FieldRecordCard>
+  );
+}
+
+// Reviewer queue: completed work orders from the facility inbox that still await review.
 export function ApprovalsList({ onOpen }: { onOpen(recordId: string): void }) {
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
+  const [settled, setSettled] = useState<Record<string, ApprovalState>>({});
+  const onSettled = useCallback((key: string, state: ApprovalState) => {
+    setSettled((current) => (current[key] === state ? current : { ...current, [key]: state }));
+  }, []);
   // The tab disappears when the role loses review rights but stays mounted, so fail closed here.
   if (!canReviewWork(runtime.field.context())) return <FieldStatePanel state="permissionDenied" testID="approvals-denied" />;
   const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER' && item.state === 'COMPLETED');
+  const nothingPending = snapshot.online && records.every((item) => settled[approvalKey(item)] === 'notPending');
   return (
     <FieldProjectionState
-      empty={records.length === 0}
+      empty={records.length === 0 || nothingPending}
+      emptyTitle={t('field.approvals.emptyTitle')}
       error={inbox.query.error}
       onRetry={() => void inbox.query.refetch()}
       pending={inbox.query.isPending}
@@ -309,7 +427,8 @@ export function ApprovalsList({ onOpen }: { onOpen(recordId: string): void }) {
       state={inbox.query.data?.state}
       testID="approvals"
     >
-      {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} status={t(workStatusTranslationKey(item.state))} testID={`work-${item.recordId}`} title={item.title} /> : null)}
+      {!snapshot.online ? <FieldStatePanel description={t('field.approvals.offline')} state="offlineNoCache" testID="approvals-offline" title={t('context.offline')} /> : null}
+      {records.map((item) => item.kind === 'WORK_ORDER' ? <ApprovalCard item={item} key={item.recordId} onOpen={onOpen} onSettled={onSettled} /> : null)}
     </FieldProjectionState>
   );
 }
@@ -328,9 +447,13 @@ export function WorkBoard() {
 
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chips: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  footer: { gap: 8 },
   input: { borderRadius: 10, borderWidth: 1, fontSize: 16, minHeight: 96, padding: 12, textAlign: 'auto', textAlignVertical: 'top', writingDirection: 'auto' },
   label: { fontSize: 15, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   review: { gap: 8 },
+  reviewTitle: { fontSize: 24, fontWeight: '800', lineHeight: 30, textAlign: 'auto', writingDirection: 'auto' },
+  skeleton: { borderRadius: 13, height: 26, width: 120 },
   stack: { gap: 12 },
 });

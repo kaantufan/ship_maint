@@ -13,6 +13,7 @@ import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, TAB_BAR_
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
+import { TabBadgeSync } from '@/components/TabBadgeSync';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
@@ -37,6 +38,7 @@ export default function TabLayout() {
   const router = useRouter();
   const segments = useSegments();
   const taskMode = useNavigationStore((state) => state.taskMode);
+  const badges = useNavigationStore((state) => state.badges);
   const deviceRoute = segments.at(-1) === 'devices';
   const facilitySelectionRequired = snapshot.phase === 'FACILITY_SELECTION_REQUIRED';
   const facilityUnavailable = snapshot.phase === 'STALE_AUTHORIZATION'
@@ -61,6 +63,16 @@ export default function TabLayout() {
     work: !canReviewWork(fieldContext),
     assets: scoped && !canReadAssets(fieldContext),
     inbox: scoped && !canReadInbox(fieldContext),
+  };
+  const tabBadgeOptions = (routeId: string, accessibilityLabelKey: string) => {
+    const count = routeId === 'work' ? badges.approvals : routeId === 'inbox' ? badges.notifications : null;
+    return count
+      ? {
+          tabBarAccessibilityLabel: `${t(accessibilityLabelKey)}, ${t('accessibility.badgeCount', { count })}`,
+          tabBarBadge: count,
+          tabBarBadgeStyle: { backgroundColor: palette.critical, color: palette.onAction },
+        }
+      : { tabBarAccessibilityLabel: t(accessibilityLabelKey) };
   };
   return (
     <SecureUnlockGate
@@ -93,6 +105,7 @@ export default function TabLayout() {
       ) : (
         <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
           <FacilitySelectionGate>
+            <TabBadgeSync />
             <Tabs
               initialRouteName="(home)"
               backBehavior="history"
@@ -123,7 +136,7 @@ export default function TabLayout() {
                     ...(hiddenTabs[route.id] ? { href: null } : {}),
                     // Per-route options apply only while that route is focused, so other tabs keep their bar.
                     ...(route.id === 'my-work' && taskMode ? { tabBarStyle: { display: 'none' as const } } : {}),
-                    tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
+                    ...tabBadgeOptions(route.id, route.accessibilityLabelKey),
                     tabBarIcon: ({ focused }) => (
                       <TabSelectionIndicator
                         selected={focused}

@@ -30,7 +30,8 @@
     "themeButton": "Change color theme",
     "openQr": "Open contextual QR scanner",
     "stateGallery": "Foundation state gallery",
-    "dismissKeyboard": "Hide keyboard"
+    "dismissKeyboard": "Hide keyboard",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Check the highlighted field",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Search assets",
@@ -578,7 +589,9 @@
         "CORRECT": "Correct local change",
         "OMIT": "Omit local change"
       },
-      "allowedActions": "Available recovery actions: {{actions}}"
+      "allowedActions": "Available recovery actions: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "No active device operation needs attention.",

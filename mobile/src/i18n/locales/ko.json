@@ -30,7 +30,8 @@
     "themeButton": "색상 테마 변경",
     "openQr": "상황별 QR 스캐너 열기",
     "stateGallery": "기본 상태 갤러리",
-    "dismissKeyboard": "키보드 닫기"
+    "dismissKeyboard": "키보드 닫기",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "강조된 필드를 확인하세요",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "자산 검색",
@@ -578,7 +589,9 @@
         "CORRECT": "로컬 변경 수정",
         "OMIT": "로컬 변경 제외"
       },
-      "allowedActions": "사용 가능한 복구 작업: {{actions}}"
+      "allowedActions": "사용 가능한 복구 작업: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "확인이 필요한 활성 기기 작업이 없습니다.",

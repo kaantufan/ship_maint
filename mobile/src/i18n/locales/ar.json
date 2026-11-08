@@ -30,7 +30,8 @@
     "themeButton": "تغيير سمة الألوان",
     "openQr": "فتح ماسح QR السياقي",
     "stateGallery": "معرض الحالات الأساسية",
-    "dismissKeyboard": "إخفاء لوحة المفاتيح"
+    "dismissKeyboard": "إخفاء لوحة المفاتيح",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "تحقق من الحقل المميز",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "البحث في الأصول",
@@ -578,7 +589,9 @@
         "CORRECT": "تصحيح التغيير المحلي",
         "OMIT": "استبعاد التغيير المحلي"
       },
-      "allowedActions": "إجراءات الاسترداد المتاحة: {{actions}}"
+      "allowedActions": "إجراءات الاسترداد المتاحة: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "لا توجد عملية جهاز نشطة تحتاج إلى تدخل.",

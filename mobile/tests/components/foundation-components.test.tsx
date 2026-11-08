@@ -808,6 +808,28 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
   expect(mockRouter.navigate).toHaveBeenCalledWith('/(tabs)');
 });
 
+test('Notifications split action-needed sync items from recently updated work and open work rows', async () => {
+  const workId = '00000000-0000-4000-8000-000000000020';
+  mockAssetTransport.inbox.mockResolvedValueOnce({ items: [
+    { kind: 'WORK_ORDER', recordId: workId, title: 'Inspect pump', state: 'IN_PROGRESS', priority: 'HIGH',
+      updatedAt: '2026-08-05T10:00:00.000Z', allowedActions: ['OPEN'] },
+    { kind: 'SYNC_ATTENTION', recordId: '00000000-0000-4000-8000-000000000021', entityType: 'WorkOrder',
+      entityId: '00000000-0000-4000-8000-000000000022', state: 'RETRYABLE', baseVersion: '7',
+      errorCode: 'X', retryAt: null, updatedAt: null, allowedActions: [] },
+  ] } as never);
+  const view = renderWithQuery(<InboxBoard />);
+  const attention = await waitFor(() => view.getByTestId('inbox-action-needed'));
+  expect(within(attention).getByText('Action needed')).toBeOnTheScreen();
+  expect(within(attention).getByTestId('inbox-00000000-0000-4000-8000-000000000021')).toBeOnTheScreen();
+  const recent = view.getByTestId('inbox-recent');
+  expect(within(recent).getByText('Recently updated')).toBeOnTheScreen();
+  expect(within(recent).queryByTestId('inbox-00000000-0000-4000-8000-000000000021')).toBeNull();
+  fireEvent.press(within(recent).getByTestId(`inbox-${workId}`));
+  expect(mockRouter.push).toHaveBeenCalledWith({
+    pathname: '/(tabs)/inbox/[recordId]', params: { recordId: workId, kind: 'WORK_ORDER' },
+  });
+});
+
 test('Inbox delegates ambiguous remount recovery to the durable runtime coordinator', async () => {
   const operationId = '00000000-0000-4000-8000-000000000014';
   const inboxResponse = { items: [{

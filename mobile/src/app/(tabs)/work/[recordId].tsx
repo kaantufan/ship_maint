@@ -6,8 +6,8 @@ import { WorkOrderDetail } from '@/components/WorkBoard';
 export default function ApprovalDetailRoute() {
   const { recordId } = useLocalSearchParams<{ recordId: string }>();
   return (
-    <RuntimeScaffold presentation="stack" titleKey="screens.reviewTitle" subtitleKey="screens.workSubtitle">
-      <WorkOrderDetail workOrderId={recordId} />
+    <RuntimeScaffold presentation="stackFixed" titleKey="screens.reviewTitle" subtitleKey="screens.workSubtitle">
+      <WorkOrderDetail mode="review" workOrderId={recordId} />
     </RuntimeScaffold>
   );
 }

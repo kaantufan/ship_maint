@@ -30,7 +30,8 @@
     "themeButton": "Renk temasını değiştir",
     "openQr": "Bağlamsal QR tarayıcıyı aç",
     "stateGallery": "Temel durum galerisi",
-    "dismissKeyboard": "Klavyeyi kapat"
+    "dismissKeyboard": "Klavyeyi kapat",
+    "badgeCount": "{{count}} öğe dikkat bekliyor"
   },
   "validation": {
     "title": "Vurgulanan alanı kontrol et",
@@ -551,7 +552,17 @@
         "facility": "Tesis",
         "requests": "Taleplerim"
       },
-      "newRequest": "Yeni talep"
+      "newRequest": "Yeni talep",
+      "correctionNoteRequired": "Düzeltme istemek için not yaz",
+      "reviewOnlineRequired": "Onay için bağlantı gerekir",
+      "checklistSummary": "Kontroller: {{done}}/{{total}}",
+      "commentsValue": "Yorumlar: {{count}}"
+    },
+    "approvals": {
+      "pending": "İnceleme bekliyor",
+      "emptyTitle": "Onay bekleyen iş yok",
+      "offline": "Onay ve düzeltme isteği bağlantı gerektirir.",
+      "completed": "Tamamlandı"
     },
     "assets": {
       "searchLabel": "Varlıklarda ara",
@@ -578,7 +589,9 @@
         "CORRECT": "Yerel değişikliği düzelt",
         "OMIT": "Yerel değişikliği çıkar"
       },
-      "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}"
+      "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}",
+      "actionNeeded": "İşlem gerekli",
+      "recent": "Son güncellenenler"
     },
     "more": {
       "noPendingDescription": "İşlem gerektiren etkin bir cihaz kaydı yok.",

@@ -11,9 +11,10 @@ import { getLocaleDirectionStatus } from '@/i18n';
 import { useUIStore } from '@/store/uiStore';
 
 // tab: fixed app bar + scrolling body. tabFixed: same, but the body does not scroll (it owns its panes).
-// stack: pushed detail under a native header (no app bar, no top inset). task: full-bleed task mode (top inset only).
+// stack: pushed detail under a native header (no app bar, no top inset). stackFixed: same, but the body owns its
+// scrolling (a pinned action footer). task: full-bleed task mode (top inset only).
 // The wrapper element types are identical in every presentation so a presentation change never remounts children.
-export type ScaffoldPresentation = 'tab' | 'tabFixed' | 'stack' | 'task';
+export type ScaffoldPresentation = 'tab' | 'tabFixed' | 'stack' | 'stackFixed' | 'task';
 
 interface AppScaffoldProps extends PropsWithChildren {
   titleKey: string;
@@ -40,7 +41,7 @@ export function AppScaffold({
   const layout = resolveResponsiveLayout({ width, height, fontScale });
   const [themeButtonFocused, setThemeButtonFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
-  const chromeless = presentation === 'stack' || presentation === 'task';
+  const chromeless = presentation === 'stack' || presentation === 'stackFixed' || presentation === 'task';
   const scrolls = presentation === 'tab' || presentation === 'stack';
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export function AppScaffold({
   }, []);
 
   return (
-    <SafeAreaView edges={presentation === 'stack' ? [] : ['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
+    <SafeAreaView edges={presentation === 'stack' || presentation === 'stackFixed' ? [] : ['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       {keyboardVisible ? (
         <Pressable
           accessibilityRole="button"
@@ -83,7 +84,7 @@ export function AppScaffold({
       ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
-        contentContainerStyle={[styles.scrollContent, !scrolls && styles.fillContent, presentation === 'task' && styles.taskContent, { paddingHorizontal: layout.horizontalPadding }]}
+        contentContainerStyle={[styles.scrollContent, !scrolls && styles.fillContent, (presentation === 'task' || presentation === 'stackFixed') && styles.taskContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         scrollEnabled={scrolls}

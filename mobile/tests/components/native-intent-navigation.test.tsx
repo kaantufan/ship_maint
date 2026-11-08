@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import { AppState, Text, type AppStateStatus } from 'react-native';
 import { Stack, Tabs, router, useLocalSearchParams } from 'expo-router';
 import { act, fireEvent, renderRouter } from 'expo-router/testing-library';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import TabLayout from '@/app/(tabs)/_layout';
 import DevicesRoute from '@/app/(tabs)/devices';
@@ -29,6 +30,12 @@ jest.mock('@/runtime/context', () => ({
     snapshot: { phase: 'READY', online: true, facilitySelection: { status: 'SELECTED' }, devices: [], deviceListState: 'READY', leaseState: 'VALID', leaseExpiresAt: null },
   }),
 }));
+
+// TabBadgeSync reads the inbox projection once the secure gate opens, so the real tab layout needs a query client.
+const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+function QueryStack() {
+  return <QueryClientProvider client={queryClient}><Stack screenOptions={{ animation: 'none' }} /></QueryClientProvider>;
+}
 
 const recordId = '10000000-0000-4000-8000-000000000001';
 let initialGateOpen = true;
@@ -93,7 +100,7 @@ test.each([[false, false], [true, false], [false, true]])('the actual tab layout
     return { remove: jest.fn() };
   });
   const view = renderRouter({
-    _layout: () => <Stack screenOptions={{ animation: 'none' }} />,
+    _layout: QueryStack,
     '(tabs)/_layout': TabLayout,
     ...tabRoutes,
     '(tabs)/assets': () => <Text>Assets</Text>,

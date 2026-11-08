@@ -30,7 +30,8 @@
     "themeButton": "Изменить цветовую тему",
     "openQr": "Открыть контекстный QR-сканер",
     "stateGallery": "Галерея базовых состояний",
-    "dismissKeyboard": "Скрыть клавиатуру"
+    "dismissKeyboard": "Скрыть клавиатуру",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Проверьте выделенное поле",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Поиск активов",
@@ -578,7 +589,9 @@
         "CORRECT": "Исправить локальное изменение",
         "OMIT": "Исключить локальное изменение"
       },
-      "allowedActions": "Доступные действия восстановления: {{actions}}"
+      "allowedActions": "Доступные действия восстановления: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "Нет активных операций устройства, требующих внимания.",

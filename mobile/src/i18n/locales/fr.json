@@ -30,7 +30,8 @@
     "themeButton": "Changer le thème de couleur",
     "openQr": "Ouvrir le lecteur QR contextuel",
     "stateGallery": "Galerie des états de base",
-    "dismissKeyboard": "Masquer le clavier"
+    "dismissKeyboard": "Masquer le clavier",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Vérifiez le champ signalé",
@@ -551,7 +552,17 @@
         "facility": "Facility",
         "requests": "My requests"
       },
-      "newRequest": "New request"
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Rechercher des équipements",
@@ -578,7 +589,9 @@
         "CORRECT": "Corriger la modification locale",
         "OMIT": "Omettre la modification locale"
       },
-      "allowedActions": "Actions de récupération disponibles : {{actions}}"
+      "allowedActions": "Actions de récupération disponibles : {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "Aucune opération active de l’appareil ne nécessite d’intervention.",
