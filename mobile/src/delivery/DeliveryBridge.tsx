@@ -163,7 +163,8 @@ export function DeliveryBridge() {
       if (target.target === 'INBOX') router.push('/(tabs)/inbox');
       else if (target.target === 'ASSET') router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: target.recordId! } });
       else if (target.target === 'WORK_ORDER') router.push({ pathname: '/(tabs)/(home)/work-order/[recordId]', params: { recordId: target.recordId! } });
-      else router.push({ pathname: '/(tabs)/(home)/request/[recordId]', params: { recordId: target.recordId! } });
+      else if (target.target === 'REQUEST') router.push({ pathname: '/(tabs)/(home)/request/[recordId]', params: { recordId: target.recordId! } });
+      else throw new Error('MOBILE_DEEP_LINK_TARGET_UNKNOWN');
     } catch {
       if (navigationEpoch.current !== epoch
         || (fromPush && pushAccessEpoch.current !== capturedPushAccessEpoch)) return;

@@ -17,6 +17,7 @@ let mockInitialUrl: string | null = null;
 let mockPushDeliveryDisabled: boolean | undefined = false;
 
 jest.mock('expo-router', () => ({
+  useIsFocused: () => true,
   useLocalSearchParams: () => ({}),
   useRouter: () => mockRouter,
 }));

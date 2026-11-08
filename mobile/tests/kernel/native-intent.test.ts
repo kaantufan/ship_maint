@@ -10,11 +10,29 @@ test.each(['work', 'requests', 'assets', 'inbox'])('bridge owns %s native links'
 test.each([
   `https://example.com/work/${id}`, 'exp+neryth://expo-development-client/?url=http%3A%2F%2Flocalhost',
   'neryth://e2e/transport/offline', 'neryth://e2e/push', 'neryth:///',
-  'neryth://work/not-a-uuid', `neryth://work/${id}?facilityId=forged`,
-  `neryth://assets/${id}#forged`, 'neryth:%', 'neryth://unsupported', `neryth://work/${'x'.repeat(513)}`,
+  'neryth:%', 'neryth://unsupported',
 ])('preserves foreign, malformed and development paths: %s', (path) => {
   expect(redirectSystemPath({ path, initial: true })).toBe(path);
   expect(redirectSystemPath({ path, initial: false })).toBe(path);
+});
+
+// Expo Router would match these straight to the new detail/sub-page routes and skip authorizeDeepLink,
+// so they are swallowed like bridge-owned links (the bridge reports the invalid ones).
+test.each([
+  `neryth://inbox/${id}`, `neryth://work-order/${id}`, `neryth://request/${id}`,
+  `neryth://work/${id}/extra`, 'neryth://work/not-a-uuid', 'neryth://assets/not-a-uuid',
+  `neryth://work/${id}?facilityId=forged`, `neryth://assets/${id}#forged`, `neryth://work/${'x'.repeat(513)}`,
+  'neryth://more/security', 'neryth://more/privacy', 'neryth://work', `neryth://%77ork/${id}/x`,
+  `neryth://(tabs)/(home)/work-order/${id}`, `neryth:///work-order/${id}`, `NERYTH://Inbox/${id}`,
+])('does not hand a route-shaped unowned link to the router: %s', (path) => {
+  expect(redirectSystemPath({ path, initial: true })).toBe('/');
+  expect(redirectSystemPath({ path, initial: false })).toBeNull();
+});
+
+test('dev e2e controls still pass through to the router', () => {
+  const transport = 'neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E';
+  expect(redirectSystemPath({ path: transport, initial: false })).toBe(transport);
+  expect(redirectSystemPath({ path: transport, initial: true })).toBe(transport);
 });
 
 const pushPayload = {

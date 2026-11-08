@@ -154,7 +154,8 @@ const styles = StyleSheet.create({
   appBar: { paddingTop: 8 },
   appBarInner: { alignSelf: 'center', width: '100%' },
   fill: { flex: 1 },
-  fillContent: { flexGrow: 1 },
+  // Exactly the viewport (not flexGrow, which lets the container outgrow it) so a pinned footer inside stays on screen.
+  fillContent: { flex: 1 },
   // Task mode: the pinned frame owns the bottom edge, so no scroll padding below it.
   taskContent: { paddingBottom: 0, paddingTop: 8 },
   keyboardDismiss: {

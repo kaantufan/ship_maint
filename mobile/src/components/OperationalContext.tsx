@@ -43,7 +43,7 @@ export interface SyncPillState {
 }
 
 // One honest sync state for the app bar. Order matters: attention beats progress beats connectivity.
-export function resolveSyncPill(context: OperationalContextSnapshot, locale = 'en'): SyncPillState {
+export function resolveSyncPill(context: OperationalContextSnapshot, locale = 'en', now: Date = new Date()): SyncPillState {
   if (context.saveState === 'needsAction') return { tone: 'critical', labelKey: 'states.needsAction.label' };
   if (context.syncing === true || context.saveState === 'syncing') {
     return { tone: 'active', labelKey: 'states.syncing.label', icon: 'sync' };
@@ -54,7 +54,12 @@ export function resolveSyncPill(context: OperationalContextSnapshot, locale = 'e
       : { tone: 'neutral', labelKey: 'context.offline', icon: 'cloud-offline-outline' };
   }
   if (context.connection === 'unknown') return { tone: 'neutral', labelKey: 'context.connectionUnknown' };
-  const time = context.lastSuccessfulSync ? formatLocalizedDateTime(context.lastSuccessfulSync, locale) : INVALID_LOCALIZED_VALUE;
+  // Today (device timezone) shows the time only: the full date wraps the app bar at 402pt.
+  const synced = context.lastSuccessfulSync ? new Date(context.lastSuccessfulSync) : null;
+  const sameDay = synced !== null && synced.toDateString() === now.toDateString();
+  const time = context.lastSuccessfulSync
+    ? formatLocalizedDateTime(context.lastSuccessfulSync, locale, sameDay ? { timeStyle: 'short' } : undefined)
+    : INVALID_LOCALIZED_VALUE;
   return time === INVALID_LOCALIZED_VALUE
     ? { tone: 'neutral', labelKey: 'context.neverSynced' }
     : { tone: 'success', labelKey: 'context.syncedAt', params: { time } };

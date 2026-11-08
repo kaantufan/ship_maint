@@ -72,6 +72,7 @@ export function Button({
     <View>
       <MotionPressable
         {...(accessibilityLabel || iconOnly ? { accessibilityLabel: accessibilityLabel ?? label } : {})}
+        {...(disabled && disabledReason ? { accessibilityHint: disabledReason } : {})}
         accessibilityRole="button"
         accessibilityState={{ busy, disabled }}
         busy={busy}

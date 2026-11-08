@@ -41,6 +41,20 @@ export function parseNativeDeepLinkAttempt(value: unknown): NativeDeepLinkAttemp
     : { ok: false, code: 'MOBILE_DEEP_LINK_INVALID' };
 }
 
+// First path segments that are also router routes. Expo Router matches an unowned `neryth://work-order/<id>`
+// (or `neryth://work/<id>?forged`) straight to the detail screen, which would skip authorizeDeepLink.
+const ROUTER_DETAIL_ROOTS = new Set(['work', 'assets', 'inbox', 'work-order', 'request', 'more']);
+
+export function shadowsRouterRoute(value: string): boolean {
+  const match = /^\s*neryth:\/*([^?#]*)/i.exec(value);
+  if (!match) return false;
+  let path = match[1]!;
+  try { path = decodeURIComponent(path); } catch { /* match the raw text */ }
+  // Group segments such as `(tabs)` are transparent to the router.
+  const first = path.toLowerCase().split('/').find((segment) => segment && !/^\(.*\)$/.test(segment));
+  return first !== undefined && ROUTER_DETAIL_ROOTS.has(first);
+}
+
 export function parseNativeDeepLink(value: string): AuthorizedNavigationTarget | null {
   const attempt = parseNativeDeepLinkAttempt(value);
   return attempt.ok ? attempt.target : null;

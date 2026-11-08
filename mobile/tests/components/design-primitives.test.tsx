@@ -43,6 +43,13 @@ describe('Button', () => {
     expect(view.queryByText('Write a note first')).toBeNull();
   });
 
+  test('a disabled reason is also announced as the accessibility hint, and only while disabled', () => {
+    const view = render(<Button disabled disabledReason="Write a note first" label="Send" onPress={jest.fn()} testID="send" />);
+    expect(view.getByTestId('send')).toHaveProp('accessibilityHint', 'Write a note first');
+    view.rerender(<Button disabledReason="Write a note first" label="Send" onPress={jest.fn()} testID="send" />);
+    expect(view.getByTestId('send').props.accessibilityHint).toBeUndefined();
+  });
+
   test('rejections and synchronous throws are routed to onError', async () => {
     const onError = jest.fn();
     const view = render(<Button label="Go" onError={onError} onPress={() => Promise.reject(new Error('nope'))} testID="go" />);

@@ -37,6 +37,7 @@ const baseContext: MobileFieldContext = {
 };
 let mockContext = baseContext;
 let mockOnline = true;
+let mockPhase = 'READY';
 
 const inboxItem = (recordId: string, title: string, state = 'COMPLETED') => ({
   kind: 'WORK_ORDER', recordId, title, state, priority: 'HIGH',
@@ -70,7 +71,7 @@ const mockRuntime = {
 jest.mock('@/runtime/context', () => ({
   useMobileRuntime: () => ({
     runtime: mockRuntime,
-    snapshot: { phase: 'READY', online: mockOnline, principal: mockContext.principal, activeFacility: mockContext.facility },
+    snapshot: { phase: mockPhase, online: mockOnline, principal: mockContext.principal, activeFacility: mockContext.facility },
   }),
 }));
 
@@ -79,6 +80,7 @@ beforeEach(async () => {
   mockApi.getWorkOrder.mockImplementation(async (_facilityId: string, id: string) => workOrder(id, id === pendingId ? { status: 'PENDING' } : { status: 'APPROVED' }));
   mockContext = baseContext;
   mockOnline = true;
+  mockPhase = 'READY';
   await i18n.changeLanguage('en');
 });
 
@@ -111,5 +113,16 @@ test('fails closed for roles that cannot review', async () => {
   mockContext = { ...baseContext, principal: { ...baseContext.principal!, role: 'TECHNICIAN' } };
   const { view } = renderApprovals();
   expect(view.getByTestId('approvals-denied')).toBeOnTheScreen();
+  expect(mockApi.getWorkOrder).not.toHaveBeenCalled();
+});
+
+test('an item whose detail query is disabled settles as unverified instead of a permanent skeleton', async () => {
+  // Online per the snapshot, but the snapshot phase is not READY: the inbox still loads, useWorkDetail is disabled.
+  mockPhase = 'OFFLINE_READY';
+  const { view } = renderApprovals();
+  await waitFor(() => expect(view.getByTestId(`work-${pendingId}`)).toBeOnTheScreen());
+  expect(view.queryByTestId(`work-${pendingId}-checking`)).toBeNull();
+  expect(view.getByTestId(`work-${approvedId}`)).toBeOnTheScreen();
+  expect(view.getAllByText('Completed').length).toBe(2);
   expect(mockApi.getWorkOrder).not.toHaveBeenCalled();
 });

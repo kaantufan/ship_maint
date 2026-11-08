@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Text } from 'react-native';
 
 import { AssetsBoard } from '@/components/AssetsBoard';
-import { FacilityWorkList, RequestList, WorkBoard } from '@/components/WorkBoard';
+import { ApprovalsList, FacilityWorkList, RequestList, WorkBoard } from '@/components/WorkBoard';
 import { RequestComposer } from '@/components/RequestComposer';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import '@/i18n';
@@ -424,4 +424,56 @@ test('keeps request creation available to a non-VIEWER without work-order read c
   await client.cancelQueries();
   view.unmount();
   client.clear();
+});
+
+// The old inline `work-denied` panel is now owned by the reviewer queue (ApprovalsList), which fails closed.
+test('a manager without work-order capabilities keeps the composer but gets a denied approvals queue and no work reads', async () => {
+  scoped('B', PRINCIPAL_A, 7, 'MANAGER');
+  transport.inbox.mockClear();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RequestComposer />
+      <ApprovalsList onOpen={jest.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+  expect(view.getByTestId('approvals-denied')).toBeOnTheScreen();
+  expect(transport.inbox).not.toHaveBeenCalled();
+  await client.cancelQueries();
+  view.unmount();
+  client.clear();
+});
+
+test('a reviewer sees facility work before their own requests, matching the Work root segment order', async () => {
+  transport.listRequests.mockResolvedValueOnce({ requests: [{
+    id: '00000000-0000-4000-8000-000000000030', title: 'Own request', description: 'Aft seal', priority: 'MEDIUM',
+    status: 'OPEN', assetId: null, assetName: null, version: 1,
+    createdAt: '2026-08-26T12:00:00.000Z', updatedAt: '2026-08-26T12:00:00.000Z',
+  }] });
+  transport.inbox.mockResolvedValueOnce({ items: [{
+    kind: 'WORK_ORDER', recordId: '00000000-0000-4000-8000-000000000031', title: 'Permitted work', state: 'OPEN',
+    priority: 'HIGH', updatedAt: '2026-08-26T12:00:00.000Z', allowedActions: ['OPEN'],
+  }] } as never);
+  scoped('A', PRINCIPAL_A, 7, 'MANAGER');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <FacilityWorkList onOpen={jest.fn()} />
+      <RequestList onOpen={jest.fn()} />
+    </QueryClientProvider>,
+  );
+  try {
+    await waitFor(() => expect(view.getByText('Own request')).toBeOnTheScreen());
+    await waitFor(() => expect(view.getByText('Permitted work')).toBeOnTheScreen());
+    const rendered = JSON.stringify(view.toJSON());
+    const work = rendered.indexOf('"testID":"facility-work-00000000-0000-4000-8000-000000000031"');
+    const request = rendered.indexOf('"testID":"request-00000000-0000-4000-8000-000000000030"');
+    expect(work).toBeGreaterThanOrEqual(0);
+    expect(work).toBeLessThan(request);
+  } finally {
+    await client.cancelQueries();
+    view.unmount();
+    client.clear();
+  }
 });

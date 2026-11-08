@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { BackHandler } from 'react-native';
+import { BackHandler, ScrollView, StyleSheet } from 'react-native';
 
 import MyWorkRoute from '@/app/(tabs)/(home)';
 import '@/i18n';
@@ -45,7 +45,11 @@ const mockBaseSnapshot = {
   terminalWorkReceipt: null, accountAccess: null, writeAuthority: 'FULL', leaseState: 'VALID', leaseExpiresAt: null,
 };
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), navigate: jest.fn() }) }));
+let mockFocused = true;
+jest.mock('expo-router', () => ({
+  useIsFocused: () => mockFocused,
+  useRouter: () => ({ push: jest.fn(), navigate: jest.fn() }),
+}));
 jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({
@@ -70,6 +74,7 @@ jest.mock('@/components/WorkExecutionRunner', () => {
 let backPress: (() => boolean) | null = null;
 beforeEach(() => {
   mockSelected = work.localId;
+  mockFocused = true;
   mockRunnerMounts = 0;
   backPress = null;
   useNavigationStore.setState({ taskMode: false });
@@ -126,4 +131,37 @@ test('no work selected means no task mode', () => {
   mockSelected = null;
   render(<MyWorkRoute />);
   expect(useNavigationStore.getState().taskMode).toBe(false);
+});
+
+test('blurring the (home) root releases Back and the tab bar without remounting, and refocusing restores them', () => {
+  const view = render(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  expect(backPress).not.toBeNull();
+
+  // A pushed detail screen (or another tab) is now on top: the hidden-mounted root must not swallow Back.
+  mockFocused = false;
+  view.rerender(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+  expect(backPress).toBeNull();
+
+  mockFocused = true;
+  view.rerender(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  expect(backPress).not.toBeNull();
+  // R1: focus changes never remount the runner.
+  expect(mockRunnerMounts).toBe(1);
+});
+
+test('task mode bounds the scaffold content to the viewport so the pinned footer is not pushed off screen', () => {
+  const view = render(<MyWorkRoute />);
+  const content = StyleSheet.flatten(view.UNSAFE_getAllByType(ScrollView)[0]!.props.contentContainerStyle);
+  expect(content).toEqual(expect.objectContaining({ flex: 1 }));
+  expect(content).not.toHaveProperty('flexGrow');
+  // Every wrapper down to the runner fills the remaining height.
+  expect(StyleSheet.flatten(view.getByTestId('work-navigation-surface').props.style)).toEqual(expect.objectContaining({ flex: 1 }));
+
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  const list = StyleSheet.flatten(view.UNSAFE_getAllByType(ScrollView)[0]!.props.contentContainerStyle);
+  expect(list).not.toHaveProperty('flex');
+  expect(view.UNSAFE_getAllByType(ScrollView)[0]!.props.scrollEnabled).toBe(true);
 });

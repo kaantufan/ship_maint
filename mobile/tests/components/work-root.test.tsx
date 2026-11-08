@@ -4,6 +4,7 @@ import MyWorkRoute from '@/app/(tabs)/(home)';
 import '@/i18n';
 
 let mockRole = 'TECHNICIAN';
+let mockCapabilities: Record<string, boolean> = { 'work-orders.read': true, 'work-orders.write': true };
 let mockMounts = 0;
 const mockPush = jest.fn();
 
@@ -17,7 +18,7 @@ jest.mock('@/runtime/context', () => ({
       field: {
         context: () => ({
           principal: { role: mockRole },
-          facility: { manifest: { capabilities: { 'work-orders.read': true, 'work-orders.write': true } } },
+          facility: { manifest: { capabilities: mockCapabilities } },
         }),
       },
     },
@@ -49,7 +50,7 @@ jest.mock('@/components/WorkBoard', () => {
   };
 });
 
-beforeEach(() => { mockRole = 'TECHNICIAN'; mockMounts = 0; mockPush.mockClear(); });
+beforeEach(() => { mockRole = 'TECHNICIAN'; mockCapabilities = { 'work-orders.read': true, 'work-orders.write': true }; mockMounts = 0; mockPush.mockClear(); });
 
 test('technicians get assigned and request segments and ProductionMyWork stays mounted across segments', () => {
   const view = render(<MyWorkRoute />);
@@ -77,6 +78,24 @@ test.each(['MANAGER', 'ADMIN', 'SUPER_ADMIN'])('%s also gets the facility segmen
   const view = render(<MyWorkRoute />);
   fireEvent.press(view.getByTestId('work-segments-facility'));
   expect(view.getByTestId('facility-list')).toBeOnTheScreen();
+});
+
+test('a manager without work-orders.read does not see the Facility segment', () => {
+  mockRole = 'MANAGER';
+  mockCapabilities = { 'work-orders.read': false, 'work-orders.write': true };
+  const view = render(<MyWorkRoute />);
+  expect(view.getByTestId('work-segments-assigned')).toBeOnTheScreen();
+  expect(view.getByTestId('work-segments-requests')).toBeOnTheScreen();
+  expect(view.queryByTestId('work-segments-facility')).toBeNull();
+});
+
+test('reviewers get the segments in the order assigned, facility, requests', () => {
+  mockRole = 'MANAGER';
+  const rendered = JSON.stringify(render(<MyWorkRoute />).toJSON());
+  const at = (id: string) => rendered.indexOf(`"testID":"work-segments-${id}"`);
+  expect(at('assigned')).toBeGreaterThanOrEqual(0);
+  expect(at('assigned')).toBeLessThan(at('facility'));
+  expect(at('facility')).toBeLessThan(at('requests'));
 });
 
 test('requesters get no segment control and only the request board owner', () => {

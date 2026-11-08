@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { FoundationPanel } from './FoundationPanel';
 import { WorkExecutionRunner } from './WorkExecutionRunner';
@@ -216,12 +217,16 @@ export function ProductionMyWork() {
   const taskMode = !requester && selectedWork !== null && !browsingAssignedWork
     && (runtimeError || (!blocked && !loading));
   const setTaskMode = useNavigationStore((state) => state.setTaskMode);
+  // Back handling and the hidden tab bar belong to the (home) root only. When another tab or a pushed
+  // detail screen is on top, this stays mounted (R1) but must not swallow Back or hide the tab bar.
+  const rootFocused = useIsFocused();
+  const taskModeActive = taskMode && rootFocused;
   useEffect(() => {
-    setTaskMode(taskMode);
+    setTaskMode(taskModeActive);
     return () => setTaskMode(false);
-  }, [setTaskMode, taskMode]);
+  }, [setTaskMode, taskModeActive]);
   useEffect(() => {
-    if (!taskMode) return undefined;
+    if (!taskModeActive) return undefined;
     // Same rule as the close button: never leave while an evidence write is in flight.
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!evidenceNavigation.current.blocked) {
@@ -230,7 +235,7 @@ export function ProductionMyWork() {
       return true;
     });
     return () => subscription.remove();
-  }, [selectedScope, taskMode]);
+  }, [selectedScope, taskModeActive]);
   const assignedWorkList = !requester ? (
     <AssignedWorkList
       onSelect={async (localId) => {

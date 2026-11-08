@@ -375,7 +375,10 @@ function ApprovalCard({ item, onOpen, onSettled }: {
   const { palette } = useAppTheme();
   const { snapshot } = useMobileRuntime();
   const detail = useWorkDetail(item.recordId);
+  // A disabled query (e.g. phase not READY while the snapshot still says online) never fetches, so it would
+  // stay a skeleton forever: settle it as unverified like an offline or failed lookup.
   const state: ApprovalState | null = !snapshot.online || detail.query.isError
+    || (!detail.query.data && detail.query.fetchStatus === 'idle')
     ? 'unverified'
     : detail.query.data
       ? detail.query.data.workOrder.approval?.status === 'PENDING' ? 'pending' : 'notPending'

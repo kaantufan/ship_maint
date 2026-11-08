@@ -152,6 +152,16 @@ describe('resolveSyncPill', () => {
     expect(pill).toEqual(expect.objectContaining({ tone, labelKey }));
   });
 
+  test('shows the time only for a sync today and the date with the time for an earlier day (device timezone)', () => {
+    const synced = new Date(2026, 7, 5, 10, 0, 0);
+    const context = { ...base, lastSuccessfulSync: synced.toISOString() };
+    const timeOnly = new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(synced);
+    const dateAndTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(synced);
+    expect(resolveSyncPill(context, 'en', new Date(2026, 7, 5, 23, 59)).params?.time).toBe(timeOnly);
+    expect(resolveSyncPill(context, 'en', new Date(2026, 7, 6, 0, 1)).params?.time).toBe(dateAndTime);
+    expect(timeOnly).not.toBe(dateAndTime);
+  });
+
   test('carries the localized time only for the synced state', () => {
     expect(resolveSyncPill(base, 'en').params?.time).toEqual(expect.any(String));
     expect(resolveSyncPill({ ...base, connection: 'offline' }, 'en').params).toBeUndefined();
