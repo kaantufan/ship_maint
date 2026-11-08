@@ -1,10 +1,11 @@
-import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
+import { ViewportBottomContext } from './PinnedFrame';
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
@@ -46,6 +47,9 @@ export function AppScaffold({
   // A ScrollView's content container has an unbounded main axis, so flex cannot cap it: non-scrolling
   // presentations pin it to the measured viewport height (flex: 1 until the first layout).
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  // Window y of the viewport's bottom edge: PinnedFrame sizes itself to it so its footer stays on screen.
+  const [viewportBottom, setViewportBottom] = useState<number | null>(null);
+  const viewport = useRef<ScrollView>(null);
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
@@ -93,7 +97,12 @@ export function AppScaffold({
         onLayout={(event) => {
           const next = Math.round(event.nativeEvent.layout.height);
           setViewportHeight((current) => (current === next ? current : next));
+          viewport.current?.getNativeScrollRef()?.measureInWindow((_x, y, _width, height) => {
+            const bottom = Math.round(y + height);
+            setViewportBottom((current) => (current === bottom ? current : bottom));
+          });
         }}
+        ref={viewport}
         scrollEnabled={scrolls}
         // flexBasis 0: the viewport is sized by the screen, never by its content, so onLayout reports the visible height.
         style={styles.fill}
@@ -152,7 +161,7 @@ export function AppScaffold({
               {t('direction.restartRequired')}
             </Text>
           ) : null}
-          {children}
+          <ViewportBottomContext.Provider value={viewportBottom}>{children}</ViewportBottomContext.Provider>
         </View>
       </ScrollView>
     </SafeAreaView>
