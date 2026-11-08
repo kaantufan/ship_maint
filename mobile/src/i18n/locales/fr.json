@@ -15,22 +15,23 @@
     "retry": "Réessayer la protection d’écran"
   },
   "navigation": {
-    "myWork": "Mon travail",
     "work": "Travail",
+    "approvals": "Approbations",
     "assets": "Équipements",
-    "inbox": "Boîte de réception",
-    "more": "Plus"
+    "notifications": "Notifications",
+    "account": "Compte"
   },
   "accessibility": {
-    "myWorkTab": "Ouvrir l’onglet Mon travail",
     "workTab": "Ouvrir l’onglet Travail",
+    "approvalsTab": "Ouvrir l’onglet Approbations",
     "assetsTab": "Ouvrir l’onglet Équipements",
-    "inboxTab": "Ouvrir l’onglet Boîte de réception",
-    "moreTab": "Ouvrir l’onglet Plus",
+    "notificationsTab": "Ouvrir l’onglet Notifications",
+    "accountTab": "Ouvrir l’onglet Compte",
     "themeButton": "Changer le thème de couleur",
     "openQr": "Ouvrir le lecteur QR contextuel",
     "stateGallery": "Galerie des états de base",
-    "dismissKeyboard": "Masquer le clavier"
+    "dismissKeyboard": "Masquer le clavier",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Vérifiez le champ signalé",
@@ -53,7 +54,12 @@
     "heading": "Contexte opérationnel",
     "showDetails": "Détails du compte et de la synchronisation",
     "hideDetails": "Masquer les détails",
-    "details": "Détails"
+    "details": "Détails",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Sélectionner un site",
@@ -74,7 +80,15 @@
     "moreTitle": "Plus",
     "moreSubtitle": "Préférences et états de base",
     "devicesTitle": "Appareils",
-    "devicesSubtitle": "Vérifier l’accès et récupérer en sécurité"
+    "devicesSubtitle": "Vérifier l’accès et récupérer en sécurité",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Ouvrir",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "Relevé du compteur",
-      "placeholder": "Saisir une valeur numérique"
+      "placeholder": "Saisir une valeur numérique",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Enregistrer l’heure actuelle"
@@ -398,6 +413,11 @@
       "checksAnswered": "{{completed}} contrôles renseignés sur {{total}}",
       "detailsIncomplete": "Renseignez les champs obligatoires avec des valeurs valides.",
       "evidenceRequired": "Ajoutez au moins un justificatif pour continuer."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "Créer la demande",
       "creating": "Création de la demande",
       "createFailed": "La demande n’a pas été créée. Vérifiez la connexion et réessayez.",
-      "created": "Demande créée et reçue par le serveur."
+      "created": "Demande créée et reçue par le serveur.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Priorité : {{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "Les commandes d’approbation et de correction ne sont pas disponibles dans cette version mobile. Utilisez l’espace de travail web ; aucune modification n’a été envoyée.",
       "commandFailed": "La commande de l’ordre de travail n’a pas été appliquée. Actualisez avant de réessayer.",
       "operationsTitle": "Opérations terrain",
-      "operationalSummary": "{{approvals}} approbations · {{sync}} éléments de synchronisation à traiter · {{stock}} en rupture de stock"
+      "operationalSummary": "{{approvals}} approbations · {{sync}} éléments de synchronisation à traiter · {{stock}} en rupture de stock",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Rechercher des équipements",
@@ -541,7 +578,9 @@
       "systemValue": "Système : {{system}}",
       "partNumberValue": "Référence : {{number}}",
       "meterValue": "Compteur : {{value}}",
-      "notAvailable": "Indisponible"
+      "notAvailable": "Indisponible",
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Mis à jour {{time}}",
@@ -553,7 +592,9 @@
         "CORRECT": "Corriger la modification locale",
         "OMIT": "Omettre la modification locale"
       },
-      "allowedActions": "Actions de récupération disponibles : {{actions}}"
+      "allowedActions": "Actions de récupération disponibles : {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "Aucune opération active de l’appareil ne nécessite d’intervention.",
@@ -595,6 +636,13 @@
         "disable": "Désactiver le déverrouillage biométrique",
         "reEnable": "Reconfigurer la biométrie",
         "actionFailed": "Les réglages biométriques n’ont pas pu être modifiés. Vos données locales restent protégées."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "Russe",
       "zh": "Chinois",
       "ar": "Arabe"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

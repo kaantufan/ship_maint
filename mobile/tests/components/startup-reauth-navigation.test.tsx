@@ -1,6 +1,7 @@
 import { Text } from 'react-native';
 import { Stack } from 'expo-router';
 import { act, renderRouter } from 'expo-router/testing-library';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TabLayout from '@/app/(tabs)/_layout';
 import SignInRoute from '@/app/sign-in';
 import '@/i18n';
@@ -16,7 +17,7 @@ const mockSnapshot = {
   online: true,
   facilitySelection: { status: 'UNAVAILABLE' },
 };
-const mockRuntime = { signIn: jest.fn() };
+const mockRuntime = { signIn: jest.fn(), field: { context: () => ({ principal: null, facility: null }) } };
 jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
@@ -37,12 +38,16 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+// TabBadgeSync reads the inbox projection once the tab shell is unlocked.
+const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+
 function renderStartup(initialUrl: string) {
   return renderRouter({
-    _layout: () => <Stack screenOptions={{ animation: 'none' }} />,
+    _layout: () => <QueryClientProvider client={queryClient}><Stack screenOptions={{ animation: 'none' }} /></QueryClientProvider>,
     'sign-in': SignInRoute,
     '(tabs)/_layout': TabLayout,
-    '(tabs)/index': () => <Text testID="private-work">Private work</Text>,
+    '(tabs)/(home)/_layout': () => <Stack />,
+    '(tabs)/(home)/index': () => <Text testID="private-work">Private work</Text>,
   }, { initialUrl });
 }
 

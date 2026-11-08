@@ -15,22 +15,23 @@
     "retry": "重新尝试屏幕保护"
   },
   "navigation": {
-    "myWork": "我的工作",
     "work": "工作",
+    "approvals": "审批",
     "assets": "资产",
-    "inbox": "收件箱",
-    "more": "更多"
+    "notifications": "通知",
+    "account": "账户"
   },
   "accessibility": {
-    "myWorkTab": "打开我的工作标签",
     "workTab": "打开工作标签",
+    "approvalsTab": "打开审批标签",
     "assetsTab": "打开资产标签",
-    "inboxTab": "打开收件箱标签",
-    "moreTab": "打开更多标签",
+    "notificationsTab": "打开通知标签",
+    "accountTab": "打开账户标签",
     "themeButton": "更改颜色主题",
     "openQr": "打开情境二维码扫描器",
     "stateGallery": "基础状态图库",
-    "dismissKeyboard": "收起键盘"
+    "dismissKeyboard": "收起键盘",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "请检查突出显示的字段",
@@ -53,7 +54,12 @@
     "heading": "操作上下文",
     "showDetails": "账户与同步详情",
     "hideDetails": "隐藏详情",
-    "details": "详情"
+    "details": "详情",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "选择设施",
@@ -74,7 +80,15 @@
     "moreTitle": "更多",
     "moreSubtitle": "偏好设置和基础状态",
     "devicesTitle": "设备",
-    "devicesSubtitle": "验证访问并安全恢复"
+    "devicesSubtitle": "验证访问并安全恢复",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "打开",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "仪表读数",
-      "placeholder": "输入数值"
+      "placeholder": "输入数值",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "记录当前时间"
@@ -398,6 +413,11 @@
       "checksAnswered": "已回答 {{completed}} 项检查，共 {{total}} 项",
       "detailsIncomplete": "请在必填字段中输入有效值。",
       "evidenceRequired": "请至少添加一项凭证以继续。"
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "创建请求",
       "creating": "正在创建请求",
       "createFailed": "请求未创建。请检查网络连接后重试。",
-      "created": "请求已创建并由服务器接收。"
+      "created": "请求已创建并由服务器接收。",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "优先级：{{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "此移动版本不支持批准和更正命令。请使用 Web 工作区；未发送任何更改。",
       "commandFailed": "工单指令未应用。请刷新后再重试。",
       "operationsTitle": "现场作业",
-      "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货"
+      "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "搜索资产",
@@ -541,7 +578,9 @@
       "systemValue": "系统：{{system}}",
       "partNumberValue": "零件编号：{{number}}",
       "meterValue": "仪表：{{value}}",
-      "notAvailable": "不可用"
+      "notAvailable": "不可用",
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "更新于 {{time}}",
@@ -553,7 +592,9 @@
         "CORRECT": "修正本地更改",
         "OMIT": "忽略本地更改"
       },
-      "allowedActions": "可用的恢复操作：{{actions}}"
+      "allowedActions": "可用的恢复操作：{{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "当前没有需要处理的设备操作。",
@@ -595,6 +636,13 @@
         "disable": "关闭生物识别解锁",
         "reEnable": "重新设置生物识别",
         "actionFailed": "无法更改生物识别设置。本地数据仍受保护。"
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "俄语",
       "zh": "中文",
       "ar": "阿拉伯语"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

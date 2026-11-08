@@ -1,7 +1,7 @@
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,7 +14,10 @@ import { useDeliveryStore } from '@/store/deliveryStore';
 import { AccountPrivacyControls } from './AccountPrivacyControls';
 import { AccountProfileCard } from './AccountProfileCard';
 import { AccountSettingsCard } from './AccountSettingsCard';
+import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
+import { ListRow, ListSection } from './ListSection';
+import { StatusLabel } from './StatusLabel';
 import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
 import { SyncCenter } from './SyncCenter';
 import { useInbox, useSyncRecoveryReceipts } from '@/field/queries';
@@ -44,24 +47,114 @@ export function MorePanel() {
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const deliveryError = useDeliveryStore((state) => state.errorCode);
+  const [actionError, setActionError] = useState(false);
+  const signOutDiagnostic = logoutDiagnostic();
+  const facilities = runtime.availableFacilities();
+  const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
+    || snapshot.facilitySelection.status === 'VERIFYING';
+  const inbox = useInbox();
+  const recoveryReceipts = useSyncRecoveryReceipts();
+  const attentions = inbox.query.data?.items.filter((item) => item.kind === 'SYNC_ATTENTION') ?? [];
+  const syncState = snapshot.draft?.status;
+  const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
+  const accountProfile = resolveAccountProfile(snapshot.principal, snapshot.activeFacility, snapshot.online);
+  const securityNeedsAction = snapshot.biometricState === 'INVALIDATED' || Boolean(deliveryError);
+
+  return (
+    <View style={styles.stack}>
+      <AccountProfileCard profile={accountProfile} />
+      <ListSection bare title={t('field.more.sections.sync')}>
+        <View style={styles.stack}>
+          <SyncCenter
+            attentions={attentions}
+            recoveredReceipts={recoveryReceipts.query.data ?? []}
+            historyUnavailable={recoveryReceipts.query.isError}
+            historyStatus={recoveryReceipts.query.isError ? 'unavailable'
+              : recoveryReceipts.query.isPending ? (recoveryReceipts.query.isEnabled ? 'loading' : 'unknown')
+                : recoveryReceipts.query.isSuccess ? 'ready' : 'unknown'}
+            inbox={{
+              state: inbox.query.isEnabled ? inbox.query.data?.state : undefined,
+              pending: inbox.query.isEnabled && inbox.query.isPending,
+              error: inbox.query.error,
+              online: snapshot.online,
+              onRetry: () => { void inbox.query.refetch().catch(() => undefined); },
+            }}
+            {...(syncState ? { state: syncState } : {})}
+            onRecovered={(receipt) => {
+              if (receipt.outcome === 'CORRECTION_REQUIRED') router.navigate('/(tabs)');
+            }}
+          />
+          <Action label={t('field.more.syncNow')} variant="primary" disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
+        </View>
+      </ListSection>
+      {snapshot.draft && workDraftEvidenceItems(snapshot.draft).some((evidence) => evidence.state === 'LOW_STORAGE') ? (
+        <FieldRecordCard status={t('states.needsAction.label')} statusTone="warning" testID="low-storage-guidance" title={t('field.more.lowStorageTitle')}>
+          <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.more.lowStorageDescription')}</Text>
+        </FieldRecordCard>
+      ) : null}
+      <ListSection radioGroup footer={t('field.more.facilityDescription')} testID="facility-switcher" title={t('field.more.sections.facility')}>
+        {facilities.map((facility) => (
+          <Choice
+            key={facility.id}
+            testID={`facility-switch-option-${facility.id}`}
+            label={`${facility.name} · ${t(sectorTranslationKey(facility.manifest.sector))}`}
+            selected={facility.id === snapshot.activeFacility?.id}
+            disabled={facilityBusy}
+            onError={() => setActionError(true)}
+            onPress={async () => {
+              await runtime.switchFacility(facility.id);
+              await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
+            }}
+          />
+        ))}
+      </ListSection>
+      <AccountSettingsCard />
+      <ListSection title={t('field.more.sections.security')}>
+        <ListRow
+          icon="shield-checkmark-outline"
+          onPress={() => router.push('/(tabs)/more/security')}
+          subtitle={t('field.more.deliveryTitle')}
+          testID="account-row-security"
+          title={t('field.more.biometric.title')}
+          trailing={securityNeedsAction ? <StatusLabel label={t('states.needsAction.label')} tone="warning" /> : undefined}
+        />
+        <ListRow
+          icon="phone-portrait-outline"
+          onPress={() => router.push('/(tabs)/devices')}
+          subtitle={t('field.more.deviceRecoveryDescription')}
+          testID="device-recovery-guidance"
+          title={t('field.more.deviceRecoveryTitle')}
+        />
+      </ListSection>
+      <ListSection title={t('field.more.sections.privacy')}>
+        <ListRow
+          icon="lock-closed-outline"
+          onPress={() => router.push('/(tabs)/more/privacy')}
+          subtitle={t('field.more.privacyDescription')}
+          testID="account-row-privacy"
+          title={t('field.more.privacyTitle')}
+        />
+      </ListSection>
+      {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}
+      <Action label={t('field.more.signOut')} {...(signOutDiagnostic ? { diagnostic: signOutDiagnostic } : {})} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out" />
+    </View>
+  );
+}
+
+// Sub-page of the Account root: biometric unlock and notification delivery.
+export function MoreSecuritySection() {
+  const { t } = useTranslation();
+  const { palette } = useAppTheme();
+  const { runtime, snapshot } = useMobileRuntime();
   const push = useDeliveryStore((state) => state.push);
   const realtime = useDeliveryStore((state) => state.realtime);
   const deliveryError = useDeliveryStore((state) => state.errorCode);
   const [actionError, setActionError] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricError, setBiometricError] = useState(false);
-  const signOutDiagnostic = logoutDiagnostic();
-  const facilities = runtime.availableFacilities();
-  const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
-    || snapshot.facilitySelection.status === 'VERIFYING';
-  const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
-  const inbox = useInbox();
-  const recoveryReceipts = useSyncRecoveryReceipts();
-  const attentions = inbox.query.data?.items.filter((item) => item.kind === 'SYNC_ATTENTION') ?? [];
-  const syncState = snapshot.draft?.status;
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   const canConfigureBiometrics = runtime.canConfigureBiometrics();
-  const accountProfile = resolveAccountProfile(snapshot.principal, snapshot.activeFacility, snapshot.online);
   const biometricPrompt = {
     promptMessage: t('workExecution.biometric.promptMessage'),
     promptDescription: t('workExecution.biometric.promptDescription'),
@@ -83,57 +176,10 @@ export function MorePanel() {
 
   return (
     <View style={styles.stack}>
-      <AccountProfileCard profile={accountProfile} />
-      <SubscriptionDetailsCard access={snapshot.accountAccess} issuedAt={snapshot.principal?.issuedAt ?? null} online={snapshot.online} />
-      <SyncCenter
-        attentions={attentions}
-        recoveredReceipts={recoveryReceipts.query.data ?? []}
-        historyUnavailable={recoveryReceipts.query.isError}
-        historyStatus={recoveryReceipts.query.isError ? 'unavailable'
-          : recoveryReceipts.query.isPending ? (recoveryReceipts.query.isEnabled ? 'loading' : 'unknown')
-            : recoveryReceipts.query.isSuccess ? 'ready' : 'unknown'}
-        inbox={{
-          state: inbox.query.isEnabled ? inbox.query.data?.state : undefined,
-          pending: inbox.query.isEnabled && inbox.query.isPending,
-          error: inbox.query.error,
-          online: snapshot.online,
-          onRetry: () => { void inbox.query.refetch().catch(() => undefined); },
-        }}
-        {...(syncState ? { state: syncState } : {})}
-        onRecovered={(receipt) => {
-          if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
-        }}
-      />
-      <Action label={t('field.more.syncNow')} disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
-      <FieldRecordCard detail={t('field.more.facilityDescription')} testID="facility-switcher" title={t('field.more.facilityTitle')}>
-        <View accessibilityRole="radiogroup" style={styles.wrap}>
-          {facilities.map((facility) => (
-            <Choice
-              key={facility.id}
-              testID={`facility-switch-option-${facility.id}`}
-              label={`${facility.name} · ${t(sectorTranslationKey(facility.manifest.sector))}`}
-              selected={facility.id === snapshot.activeFacility?.id}
-              disabled={facilityBusy}
-              onError={() => setActionError(true)}
-              onPress={async () => {
-                await runtime.switchFacility(facility.id);
-                await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
-              }}
-            />
-          ))}
-        </View>
-      </FieldRecordCard>
-      <AccountSettingsCard />
-      <FieldRecordCard
-        actionLabel={t('field.more.manageDevices')}
-        detail={t('field.more.deviceRecoveryDescription')}
-        onPress={() => router.push('/(tabs)/devices')}
-        testID="device-recovery-guidance"
-        title={t('field.more.deviceRecoveryTitle')}
-      />
       <FieldRecordCard
         detail={t(`field.more.biometric.${snapshot.biometricState.toLowerCase()}Description`)}
         status={snapshot.biometricState === 'INVALIDATED' ? t('states.needsAction.label') : undefined}
+        statusTone="warning"
         testID="biometric-settings"
         title={t('field.more.biometric.title')}
       >
@@ -165,12 +211,7 @@ export function MorePanel() {
           </Text>
         ) : null}
       </FieldRecordCard>
-      {snapshot.draft && workDraftEvidenceItems(snapshot.draft).some((evidence) => evidence.state === 'LOW_STORAGE') ? (
-        <FieldRecordCard status={t('states.needsAction.label')} testID="low-storage-guidance" title={t('field.more.lowStorageTitle')}>
-          <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.more.lowStorageDescription')}</Text>
-        </FieldRecordCard>
-      ) : null}
-      <FieldRecordCard detail={t('field.more.deliveryDescription', { push: t(`field.delivery.${push}`), realtime: t(`field.delivery.${realtime}`) })} status={deliveryError ? t('states.needsAction.label') : undefined} reserveStatus={t('states.needsAction.label')} testID="delivery-settings" title={t('field.more.deliveryTitle')}>
+      <FieldRecordCard detail={t('field.more.deliveryDescription', { push: t(`field.delivery.${push}`), realtime: t(`field.delivery.${realtime}`) })} status={deliveryError ? t('states.needsAction.label') : undefined} statusTone="warning" reserveStatus={t('states.needsAction.label')} testID="delivery-settings" title={t('field.more.deliveryTitle')}>
         <Action
           label={t(push === 'ready' ? 'field.more.pushEnabled' : 'field.more.enablePush')}
           disabled={push === 'connecting' || push === 'ready' || !snapshot.online || !canWrite}
@@ -179,39 +220,45 @@ export function MorePanel() {
           testID="enable-push"
         />
       </FieldRecordCard>
+      {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}
+    </View>
+  );
+}
+
+// Sub-page of the Account root: subscription dates, privacy policy and account deletion.
+export function MorePrivacySection() {
+  const { t } = useTranslation();
+  const { palette } = useAppTheme();
+  const { runtime, snapshot } = useMobileRuntime();
+  const [actionError, setActionError] = useState(false);
+  const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
+  return (
+    <View style={styles.stack}>
+      <SubscriptionDetailsCard access={snapshot.accountAccess} issuedAt={snapshot.principal?.issuedAt ?? null} online={snapshot.online} />
       <FieldRecordCard detail={t('field.more.privacyDescription')} testID="privacy-settings" title={t('field.more.privacyTitle')}>
         <Action label={t('field.more.openPrivacy')} disabled={!privacyUrl} onError={() => setActionError(true)} onPress={() => privacyUrl ? Linking.openURL(privacyUrl) : undefined} testID="open-privacy" />
         <AccountPrivacyControls online={snapshot.online} onRequestDeletion={(currentPassword, reason) => runtime.requestAccountDeletion(currentPassword, reason)} />
       </FieldRecordCard>
       {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}
-      <Action label={t('field.more.signOut')} {...(signOutDiagnostic ? { diagnostic: signOutDiagnostic } : {})} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out" />
     </View>
   );
 }
 
+// Facility radio row: same press contract as before (rejections surface through onError).
 function Choice({ label, selected, onPress, onError, testID, disabled = false }: {
   label: string; selected: boolean; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean;
 }) {
-  const { palette, tokens } = useAppTheme();
-  const [focused, setFocused] = useState(false);
-  return <Pressable testID={testID} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={() => {
+  return <ListRow role="radio" title={label} selected={selected} disabled={disabled} testID={testID} onPress={() => {
     void Promise.resolve().then(onPress).catch(() => onError?.());
-  }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.choice, {
-    backgroundColor: selected ? palette.action : palette.surface,
-    borderColor: selected || focused ? palette.focus : palette.border,
-    borderWidth: selected || focused ? tokens.accessibility.focusIndicatorWidth : 1,
-    minHeight: tokens.size.minimumTouchTarget,
-    opacity: disabled ? 0.55 : 1,
-  }]}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} />;
 }
 
-function Action({ label, onPress, onError, diagnostic, testID, disabled = false, tone = 'action' }: {
-  label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; tone?: 'action' | 'critical';
+// Thin adapter over the shared Button. The logout diagnostic sequencing below is contract-pinned and must stay verbatim.
+function Action({ label, onPress, onError, diagnostic, testID, disabled = false, variant }: {
+  label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; variant?: 'primary' | 'secondary';
   diagnostic?: (event: SettingsDiagnosticEvent) => void;
 }) {
-  const { palette, tokens } = useAppTheme();
-  const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
+  return <Button label={label} disabled={disabled} {...(variant ? { variant } : {})} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
     if (!diagnostic) {
       void Promise.resolve().then(onPress).catch(() => onError?.());
       return;
@@ -226,19 +273,10 @@ function Action({ label, onPress, onError, diagnostic, testID, disabled = false,
       if (diagnostic) diagnostic('LOGOUT_REJECTED');
       onError?.();
     });
-  }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.button, {
-    backgroundColor: tone === 'critical' ? palette.critical : palette.action,
-    borderColor: focused ? palette.focus : tone === 'critical' ? palette.critical : palette.action,
-    borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
-    minHeight: tokens.size.minimumTouchTarget,
-    opacity: disabled ? 0.55 : 1,
-  }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: tone === 'critical' ? palette.surface : palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} testID={testID} />;
 }
 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  choice: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
   stack: { gap: 12 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

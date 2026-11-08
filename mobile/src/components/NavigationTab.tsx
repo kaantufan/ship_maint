@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { StyleSheet, Text, View, type ColorValue } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
-import type { ViewportMetrics } from '@/design/responsive';
+import { RESPONSIVE_LIMITS, type ViewportMetrics } from '@/design/responsive';
 import designTokens from '@/design/tokens.json';
 
 export const TAB_BAR_LABEL_POSITION = 'below-icon' as const;
@@ -38,6 +38,24 @@ export function resolveTabBarHeight(metrics: ViewportMetrics, bottomInset = 0): 
     + normalizedBottomInset(bottomInset);
 }
 
+// Tablets get a left material rail (labels stay below icons); a landscape phone (e.g. 932x430) keeps the bottom bar.
+export const TAB_RAIL = Object.freeze({
+  // Wide enough that "Notifications" / "Bildirimler" fit the two-line label without a mid-word break.
+  baseWidth: 112,
+  maximumWidth: 160,
+  minimumHeight: 600,
+  // The material sidebar adds 12pt per side by default; the label needs that width more than the margin does.
+  edgePadding: 6,
+});
+
+export function resolveTabBarPlacement(metrics: ViewportMetrics): 'bottom' | 'left' {
+  return metrics.width >= RESPONSIVE_LIMITS.tabletBreakpoint && metrics.height >= TAB_RAIL.minimumHeight ? 'left' : 'bottom';
+}
+
+export function resolveTabRailWidth(metrics: ViewportMetrics): number {
+  return Math.min(TAB_RAIL.maximumWidth, Math.ceil(TAB_RAIL.baseWidth * normalizedFontScale(metrics.fontScale)));
+}
+
 export function resolveTabBarLayout(metrics: ViewportMetrics, bottomInset = 0) {
   const safeAreaInset = normalizedBottomInset(bottomInset);
   const height = resolveTabBarHeight(metrics, safeAreaInset);
@@ -70,7 +88,7 @@ export function LocalizedTabLabel({
 
 export const TAB_ICONS = {
   'my-work': 'clipboard-outline',
-  work: 'list-outline',
+  work: 'checkmark-done-outline',
   assets: 'construct-outline',
   inbox: 'notifications-outline',
   more: 'person-circle-outline',

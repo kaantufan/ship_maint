@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { AppState, StyleSheet, Text, type AppStateStatus } from 'react-native';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { EvidenceCamera } from '@/components/EvidenceCamera';
@@ -537,6 +537,39 @@ test('representative work reaches locally saved state within the interaction bud
   expect(view.queryByPlaceholderText(/required note/i)).toBeNull();
 });
 
+test('task mode pins the dock outside the scrolling body and shows the overview, 72pt answers and the previous meter value', async () => {
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    onCaptureCleanupFailure={jest.fn()}
+    onDraftChange={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    previousMeterReading={4812}
+    role="TECHNICIAN"
+    summary={{ priority: 'HIGH', dueDate: '2026-11-06T00:00:00.000Z', description: 'Check the oil level' }}
+  />);
+  fireEvent.press(view.getByTestId('assigned-work-card'));
+  // Not started: facts and a step overview in the body, the single start action in the pinned footer.
+  expect(within(view.getByTestId('work-detail')).getByText('High')).toBeOnTheScreen();
+  expect(within(view.getByTestId('work-detail')).getByText('Check the oil level')).toBeOnTheScreen();
+  expect(within(view.getByTestId('work-overview-check-0')).getByText('Safety isolation verified')).toBeOnTheScreen();
+  expect(view.getByTestId('work-overview-review')).toBeOnTheScreen();
+  expect(within(view.getByTestId('pinned-footer')).getByTestId('start-work')).toBeOnTheScreen();
+  expect(within(view.getByTestId('work-detail')).queryByTestId('start-work')).toBeNull();
+
+  await act(async () => { fireEvent.press(view.getByTestId('start-work')); });
+  expect(within(view.getByTestId('pinned-footer')).getByTestId('guided-continue')).toBeOnTheScreen();
+  expect(view.getByTestId('step-progress', { includeHiddenElements: true })).toBeOnTheScreen();
+  expect(StyleSheet.flatten(view.getByTestId('checklist-0-affirmative').props.style).minHeight).toBeGreaterThanOrEqual(72);
+  expect(StyleSheet.flatten(view.getByTestId('checklist-0-negative').props.style).minHeight).toBeGreaterThanOrEqual(72);
+  for (const index of [0, 1, 2]) {
+    await act(async () => { fireEvent.press(view.getByTestId(`checklist-${index}-affirmative`)); });
+    fireEvent.press(view.getByTestId('guided-continue'));
+  }
+  expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4,812');
+});
+
 test('non-metered work omits irrelevant controls and exposes an accessible completion action', () => {
   const nonMetered: CachedAssignedWork = {
     ...work,
@@ -1067,7 +1100,7 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server is processing');
+  expect(within(receipt.getByTestId('receipt-server-received')).getByText('Server is processing')).toBeOnTheScreen();
   expect(receipt.queryByText('Saved to server')).toBeNull();
 });
 

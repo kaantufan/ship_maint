@@ -1,8 +1,9 @@
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useMutation } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
@@ -11,18 +12,61 @@ import { useAssets, useAssetDetail } from '@/field/queries';
 import { criticalityTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
 import { canReadAssets } from '@/runtime/fieldOperations';
+import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
+import { ListRow, ListSection } from './ListSection';
 import { FieldStatePanel } from './FieldStatePanel';
-import { MotionPressable } from './motion';
 
-export function AssetsBoard() {
+const CRITICALITY_TONES = { LOW: 'neutral', MEDIUM: 'active', HIGH: 'warning', CRITICAL: 'critical' } as const;
+
+function criticalityTone(value: unknown): 'neutral' | 'active' | 'warning' | 'critical' {
+  return typeof value === 'string' && value in CRITICALITY_TONES ? CRITICALITY_TONES[value as keyof typeof CRITICALITY_TONES] : 'neutral';
+}
+
+// "Criticality: Medium" so the chip says what the level measures.
+function criticalityLabel(t: TFunction, value: unknown): string {
+  return t('field.assets.criticalityValue', { value: t(criticalityTranslationKey(value)) });
+}
+
+export function AssetDetail({ assetId }: { assetId: string }) {
+  const { t } = useTranslation();
+  const { runtime, snapshot } = useMobileRuntime();
+  const detail = useAssetDetail(assetId);
+  const authorized = canReadAssets(runtime.field.context());
+  if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
+  const asset = detail.query.data?.data;
+  return (
+    <FieldProjectionState
+      empty={false}
+      error={detail.query.error}
+      onRetry={() => void detail.query.refetch()}
+      pending={detail.query.isPending}
+      online={snapshot.online}
+      state={detail.query.data?.state}
+      testID="asset"
+    >
+      {asset ? (
+        <View style={styles.stack}>
+          <FieldRecordCard detail={asset.description} status={criticalityLabel(t, asset.criticality)} statusTone={criticalityTone(asset.criticality)} testID="asset-detail" title={asset.name} />
+          <ListSection>
+            <ListRow icon="layers-outline" testID="asset-system" title={t('field.assets.systemValue', { system: asset.system.name })} />
+            <ListRow icon="pricetag-outline" testID="asset-part-number" title={t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })} />
+            {asset.runningHoursEnabled ? <ListRow icon="speedometer-outline" testID="asset-meter" title={t('field.assets.meterValue', { value: asset.currentRunningHours })} /> : null}
+          </ListSection>
+        </View>
+      ) : null}
+    </FieldProjectionState>
+  );
+}
+
+// onOpen replaces the push to the asset route (tablet list-detail keeps the detail beside the list).
+export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: string) => void; selectedId?: string | null }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const { width, height, fontScale } = useWindowDimensions();
   const qrFrame = resolveCaptureFrame({ width, height, fontScale }, 'qr');
   const { runtime, snapshot } = useMobileRuntime();
-  const params = useLocalSearchParams<{ recordId?: string }>();
   const router = useRouter();
   const [input, setInput] = useState('');
   const [search, setSearch] = useState('');
@@ -30,48 +74,28 @@ export function AssetsBoard() {
   const [scanLocked, setScanLocked] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const assets = useAssets(search);
-  const detail = useAssetDetail(params.recordId ?? null);
+  const openAsset = (assetId: string) => {
+    if (onOpen) onOpen(assetId);
+    else router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: assetId } });
+  };
   const qr = useMutation({
     mutationFn: (value: string) => runtime.field.authorizeQr(value),
     onSuccess: (result) => {
       setScannerOpen(false);
       setScanLocked(false);
-      if (result.target === 'ASSET') router.push({ pathname: '/(tabs)/assets', params: { recordId: result.recordId } });
+      if (result.target === 'ASSET') openAsset(result.recordId);
     },
     onError: () => setScanLocked(false),
   });
   const authorized = canReadAssets(runtime.field.context());
   if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
-  if (params.recordId) {
-    const asset = detail.query.data?.data;
-    return (
-      <View style={styles.stack}>
-        <Action label={t('actions.back')} onPress={() => router.replace('/(tabs)/assets')} testID="asset-back" />
-        <FieldProjectionState
-          empty={false}
-          error={detail.query.error}
-          onRetry={() => void detail.query.refetch()}
-          pending={detail.query.isPending}
-          online={snapshot.online}
-          state={detail.query.data?.state}
-          testID="asset"
-        >
-          {asset ? <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
-            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
-            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
-            {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
-          </FieldRecordCard> : null}
-        </FieldProjectionState>
-      </View>
-    );
-  }
   if (scannerOpen && snapshot.online) {
     if (!permission?.granted) {
       return (
         <View style={styles.stack}>
           <FieldStatePanel state="permissionDenied" testID="qr-permission-denied" />
-          <Action label={t('field.assets.allowCamera')} onPress={() => void requestPermission()} testID="qr-request-permission" />
-          <Action label={t('actions.cancel')} onPress={() => setScannerOpen(false)} testID="qr-cancel" />
+          <Button operational variant="primary" label={t('field.assets.allowCamera')} onPress={() => void requestPermission()} testID="qr-request-permission" />
+          <Button operational variant="tertiary" label={t('actions.cancel')} onPress={() => setScannerOpen(false)} testID="qr-cancel" />
         </View>
       );
     }
@@ -91,7 +115,7 @@ export function AssetsBoard() {
         <Text accessibilityLiveRegion="polite" style={[styles.body, { color: qr.isError ? palette.critical : palette.mutedText }]}>
           {qr.isPending ? t('field.assets.authorizingQr') : qr.isError ? t('field.assets.qrRejected') : t('field.assets.qrInstructions')}
         </Text>
-        <Action label={t('actions.cancel')} onPress={() => { setScannerOpen(false); setScanLocked(false); }} testID="qr-cancel" />
+        <Button operational variant="tertiary" label={t('actions.cancel')} onPress={() => { setScannerOpen(false); setScanLocked(false); }} testID="qr-cancel" />
       </View>
     );
   }
@@ -109,12 +133,12 @@ export function AssetsBoard() {
           style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
           value={input}
         />
-        <Action label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
+        <Button operational icon="search" iconOnly label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
+        {snapshot.online ? <Button operational icon="qr-code-outline" iconOnly label={t('actions.openQr')} onPress={async () => {
+          if (!permission?.granted) await requestPermission();
+          setScannerOpen(true);
+        }} testID="contextual-qr-action" /> : null}
       </View>
-      {snapshot.online ? <Action label={t('actions.openQr')} onPress={async () => {
-        if (!permission?.granted) await requestPermission();
-        setScannerOpen(true);
-      }} testID="contextual-qr-action" /> : null}
       <FieldProjectionState
         empty={records.length === 0}
         error={assets.query.error}
@@ -123,21 +147,16 @@ export function AssetsBoard() {
         online={snapshot.online}
         state={assets.query.data?.state}
         testID="assets"
+        emptyTitle={t('field.assets.emptyTitle')}
       >
-        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => openAsset(asset.id)} selected={asset.id === selectedId} status={criticalityLabel(t, asset.criticality)} statusTone={criticalityTone(asset.criticality)} testID={`asset-${asset.id}`} title={asset.name} />)}
       </FieldProjectionState>
     </View>
   );
 }
 
-function Action({ label, onPress, testID }: { label: string; onPress(): void | Promise<void>; testID: string }) {
-  const { palette, tokens } = useAppTheme();
-  return <MotionPressable accessibilityRole="button" onPress={() => void onPress()} style={[styles.button, { backgroundColor: palette.action, minHeight: Math.max(56, tokens.size.minimumOperationalRow) }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontWeight: '800' }}>{label}</Text></MotionPressable>;
-}
-
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  button: { alignItems: 'center', borderRadius: 24, justifyContent: 'center', paddingHorizontal: 16 },
   camera: { alignSelf: 'center', borderRadius: 16, overflow: 'hidden' },
   input: { borderRadius: 10, borderWidth: 1, flex: 1, fontSize: 16, minWidth: 180, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
   searchRow: { alignItems: 'stretch', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

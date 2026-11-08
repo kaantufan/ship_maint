@@ -15,22 +15,23 @@
     "retry": "Tentar a proteção de tela novamente"
   },
   "navigation": {
-    "myWork": "Meu trabalho",
     "work": "Trabalho",
+    "approvals": "Aprovações",
     "assets": "Ativos",
-    "inbox": "Caixa de entrada",
-    "more": "Mais"
+    "notifications": "Notificações",
+    "account": "Conta"
   },
   "accessibility": {
-    "myWorkTab": "Abrir aba Meu trabalho",
     "workTab": "Abrir aba Trabalho",
+    "approvalsTab": "Abrir aba Aprovações",
     "assetsTab": "Abrir aba Ativos",
-    "inboxTab": "Abrir aba Caixa de entrada",
-    "moreTab": "Abrir aba Mais",
+    "notificationsTab": "Abrir aba Notificações",
+    "accountTab": "Abrir aba Conta",
     "themeButton": "Alterar tema de cores",
     "openQr": "Abrir leitor QR contextual",
     "stateGallery": "Galeria de estados básicos",
-    "dismissKeyboard": "Ocultar teclado"
+    "dismissKeyboard": "Ocultar teclado",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Verifique o campo destacado",
@@ -53,7 +54,12 @@
     "heading": "Contexto operacional",
     "showDetails": "Detalhes da conta e sincronização",
     "hideDetails": "Ocultar detalhes",
-    "details": "Detalhes"
+    "details": "Detalhes",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Selecionar instalação",
@@ -74,7 +80,15 @@
     "moreTitle": "Mais",
     "moreSubtitle": "Preferências e estados básicos",
     "devicesTitle": "Dispositivos",
-    "devicesSubtitle": "Verificar acesso e recuperar com segurança"
+    "devicesSubtitle": "Verificar acesso e recuperar com segurança",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Abrir",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "Leitura do medidor",
-      "placeholder": "Digite um valor numérico"
+      "placeholder": "Digite um valor numérico",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Registrar a hora atual"
@@ -398,6 +413,11 @@
       "checksAnswered": "{{completed}} de {{total}} verificações respondidas",
       "detailsIncomplete": "Preencha os campos obrigatórios com valores válidos.",
       "evidenceRequired": "Adicione pelo menos uma evidência para continuar."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "Criar solicitação",
       "creating": "Criando solicitação",
       "createFailed": "A solicitação não foi criada. Verifique a conexão e tente novamente.",
-      "created": "Solicitação criada e recebida pelo servidor."
+      "created": "Solicitação criada e recebida pelo servidor.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Prioridade: {{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "Os comandos de aprovação e correção não estão disponíveis nesta versão móvel. Use o espaço de trabalho web; nenhuma alteração foi enviada.",
       "commandFailed": "O comando da ordem de serviço não foi aplicado. Atualize antes de tentar novamente.",
       "operationsTitle": "Operações em campo",
-      "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque"
+      "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Pesquisar ativos",
@@ -541,7 +578,9 @@
       "systemValue": "Sistema: {{system}}",
       "partNumberValue": "Número da peça: {{number}}",
       "meterValue": "Medidor: {{value}}",
-      "notAvailable": "Indisponível"
+      "notAvailable": "Indisponível",
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Atualizado em {{time}}",
@@ -553,7 +592,9 @@
         "CORRECT": "Corrigir alteração local",
         "OMIT": "Omitir alteração local"
       },
-      "allowedActions": "Ações de recuperação disponíveis: {{actions}}"
+      "allowedActions": "Ações de recuperação disponíveis: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "Nenhuma operação ativa do dispositivo precisa de atenção.",
@@ -595,6 +636,13 @@
         "disable": "Desativar desbloqueio biométrico",
         "reEnable": "Configurar biometria novamente",
         "actionFailed": "Não foi possível alterar as configurações biométricas. Seus dados locais continuam protegidos."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "Russo",
       "zh": "Chinês",
       "ar": "Árabe"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

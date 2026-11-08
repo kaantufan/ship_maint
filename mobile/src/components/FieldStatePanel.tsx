@@ -1,8 +1,11 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import type { ComponentProps } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import { AccessibleStateMessage, type AccessibleStateTone } from './AccessibleStateMessage';
+import { Button } from './Button';
 
 export type FieldState =
   | 'loading'
@@ -43,11 +46,22 @@ const CRITICAL_STATES = new Set<FieldState>([
   'unavailable',
 ]);
 
+const STATE_ICONS: Partial<Record<FieldState, ComponentProps<typeof Ionicons>['name']>> = {
+  empty: 'file-tray-outline',
+  offlineNoCache: 'cloud-offline-outline',
+  permissionDenied: 'lock-closed-outline',
+  rateLimited: 'hourglass-outline',
+  serverError: 'alert-circle-outline',
+  stale: 'time-outline',
+  unavailable: 'alert-circle-outline',
+};
+
 export function FieldStatePanel({
   state,
   onRetry,
   testID,
   announcement = ASSERTIVE_STATES.has(state) ? 'assertive' : 'polite',
+  title,
   description,
   retryDisabled = false,
   tone = CRITICAL_STATES.has(state) ? 'critical' : WARNING_STATES.has(state) ? 'warning' : 'informational',
@@ -56,19 +70,22 @@ export function FieldStatePanel({
   onRetry?: () => void;
   testID: string;
   announcement?: 'polite' | 'assertive';
+  title?: string;
   description?: string;
   retryDisabled?: boolean;
   tone?: AccessibleStateTone;
 }) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette } = useAppTheme();
+  const icon = STATE_ICONS[state];
   return (
     <View style={styles.stack}>
+      {icon ? <Ionicons accessible={false} color={palette.mutedText} name={icon} size={32} style={styles.icon} /> : null}
       <AccessibleStateMessage
         announcement={announcement}
         message={description ?? t(`states.${state}.description`)}
         testID={testID}
-        title={t(`states.${state}.title`)}
+        title={title ?? t(`states.${state}.title`)}
         tone={tone}
       />
       {state === 'loading' ? (
@@ -81,31 +98,18 @@ export function FieldStatePanel({
         />
       ) : null}
       {onRetry ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: retryDisabled }}
+        <Button
           disabled={retryDisabled}
+          label={t('actions.retry')}
           onPress={onRetry}
-          style={[styles.action, {
-            backgroundColor: palette.action,
-            minHeight: tokens.size.minimumTouchTarget,
-            opacity: retryDisabled ? 0.55 : 1,
-          }]}
-        >
-          <Text
-            maxFontSizeMultiplier={tokens.type.maximumScale}
-            style={[styles.actionText, { color: palette.onAction }]}
-          >
-            {t('actions.retry')}
-          </Text>
-        </Pressable>
+          testID={`${testID}-retry`}
+        />
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  actionText: { fontSize: 16, fontWeight: '800' },
+  icon: { alignSelf: 'center' },
   stack: { gap: 10 },
 });

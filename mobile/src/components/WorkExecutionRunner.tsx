@@ -7,12 +7,17 @@ import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
 import { ActionDock } from './ActionDock';
+import { Button } from './Button';
 import { ContainerTransition } from './motion';
+import { ListRow, ListSection } from './ListSection';
+import { PinnedFrame } from './PinnedFrame';
+import { StatusLabel } from './StatusLabel';
+import { StepProgress } from './StepProgress';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
 import { firstRequiredWorkStep, workDetailsComplete, workReadyForReview } from '@/design/workSteps';
 import { resolveResponsiveLayout } from '@/design/responsive';
-import { formatLocalizedFileSize } from '@/presentation/localizedFormatters';
+import { formatLocalizedDateTime, formatLocalizedFileSize, formatLocalizedNumber } from '@/presentation/localizedFormatters';
 import {
   pauseOrResumeDraft,
   activeElapsedSecondsAt,
@@ -29,10 +34,19 @@ export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 16;
 
 type EvidenceMutationError = 'LIMIT_REACHED' | 'UPDATE_FAILED';
 
+const EVIDENCE_KIND_ICONS = {
+  PHOTO: 'camera-outline',
+  FILE: 'document-outline',
+  SIGNATURE: 'create-outline',
+} as const;
+
 const CHECKLIST_ANSWER_PRESENTATION_IDS = {
   YES: 'affirmative',
   NO: 'negative',
 } as const;
+
+// Secondary actions swallow rejections (the screen shows its own error state); Button only catches when given onError.
+const noop = () => undefined;
 
 function sameDraftScope(left: WorkExecutionDraft, right: WorkExecutionDraft): boolean {
   return left.companyId === right.companyId
@@ -74,6 +88,9 @@ type WorkExecutionRunnerProps = {
   writeEnabled?: boolean;
   presentationActive?: boolean;
   onEvidenceBusyChange?(busy: boolean): void;
+  // Last recorded meter value and work-order facts; both come from online data only, so they may be absent.
+  previousMeterReading?: number | null;
+  summary?: { priority: string; dueDate: string | null; description: string | null } | null;
   initiallyOpened?: boolean;
   inventoryItems?: readonly {
     id: string;
@@ -110,6 +127,8 @@ function WorkExecutionRunnerSession({
   presentationActive = true,
   initiallyOpened = false,
   onEvidenceBusyChange,
+  previousMeterReading = null,
+  summary = null,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
   const progressTarget = useRef<Text>(null);
@@ -377,49 +396,76 @@ function WorkExecutionRunnerSession({
     );
   }
   if (!draft) {
+    const locale = i18n.resolvedLanguage ?? i18n.language;
+    const priorityTone = summary?.priority === 'CRITICAL' ? 'critical' : summary?.priority === 'HIGH' ? 'warning' : 'neutral';
     return (
-      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
-        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
-        {denied ? (
-          <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
-        ) : !writeEnabled ? (
-          <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]} testID="work-read-only">
-            {t('accountAccess.readOnly.workMutationPaused')}
-          </Text>
-        ) : (
-          <PrimaryAction busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
-        )}
-        {saveError}
-      </View>
+      <PinnedFrame footer={!denied && writeEnabled ? (
+        <Button operational variant="primary" busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
+      ) : undefined}>
+        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
+          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
+          {summary ? (
+            <View style={styles.chips}>
+              <StatusLabel label={t(`field.priority.${summary.priority}`)} tone={priorityTone} />
+              {summary.dueDate ? <StatusLabel icon="calendar-outline" label={formatLocalizedDateTime(summary.dueDate, locale, { dateStyle: 'medium' })} tone="neutral" /> : null}
+            </View>
+          ) : null}
+          {summary?.description ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{summary.description}</Text> : null}
+          {denied ? (
+            <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
+          ) : !writeEnabled ? (
+            <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]} testID="work-read-only">
+              {t('accountAccess.readOnly.workMutationPaused')}
+            </Text>
+          ) : null}
+          {!denied ? (
+            <ListSection testID="work-overview" title={t('workExecution.task.stepsCount', { count: cachedWork!.checklistItems.length + 3 })}>
+              {[
+                ...cachedWork!.checklistItems.map((item, index) => (
+                  <ListRow icon="checkmark-circle-outline" key={item.id} testID={`work-overview-check-${index}`} title={item.description} />
+                )),
+                <ListRow icon="speedometer-outline" key="details" testID="work-overview-details" title={t('workExecution.guided.details')} />,
+                <ListRow icon="camera-outline" key="evidence" testID="work-overview-evidence" title={t('workExecution.evidence.title')} />,
+                <ListRow icon="eye-outline" key="review" testID="work-overview-review" title={t('workExecution.guided.review')} />,
+              ]}
+            </ListSection>
+          ) : null}
+          {saveError}
+        </View>
+      </PinnedFrame>
     );
   }
   if (denied) {
     return (
-      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
-        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
-        <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
-      </View>
+      <PinnedFrame>
+        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
+          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
+          <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
+        </View>
+      </PinnedFrame>
     );
   }
   if (!writeEnabled) {
     return (
-      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-read-only-detail">
-        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
-        <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]}>
-          {t('accountAccess.readOnly.workMutationPaused')}
-        </Text>
-      </View>
+      <PinnedFrame>
+        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-read-only-detail">
+          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
+          <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]}>
+            {t('accountAccess.readOnly.workMutationPaused')}
+          </Text>
+        </View>
+      </PinnedFrame>
     );
   }
   if (draft.status !== 'LOCAL_DRAFT') {
-    return <SyncCenter state={draft.status} />;
+    return <PinnedFrame><SyncCenter state={draft.status} /></PinnedFrame>;
   }
   const meter = draft.meter;
   if (cameraOpen && presentationActive) {
-    return <EvidenceCamera
+    return <PinnedFrame><EvidenceCamera
       {...(captureOverride ? { captureOverride } : {})}
       onCancel={() => setCameraOpen(false)}
       onPlaintextCleanupFailure={onCaptureCleanupFailure}
@@ -429,10 +475,10 @@ function WorkExecutionRunnerSession({
           setCameraOpen(false);
         }
       }}
-    />;
+    /></PinnedFrame>;
   }
   if (signatureOpen && onProtectSignature && presentationActive) {
-    return <EvidenceSignature
+    return <PinnedFrame><EvidenceSignature
       onCancel={() => setSignatureOpen(false)}
       onUseSignature={async (target) => {
         await appendProtectedEvidence(() => onProtectSignature(target));
@@ -440,11 +486,29 @@ function WorkExecutionRunnerSession({
           setSignatureOpen(false);
         }
       }}
-    />;
+    /></PinnedFrame>;
   }
   if (reviewing) {
     const elapsedSeconds = activeElapsedSecondsAt(draft, new Date().toISOString());
     return (
+      <PinnedFrame footer={
+        <ActionDock
+          primaryBusy={busy}
+          primaryDisabled={evidenceBusy || !workReadyForReview(draft)}
+          primaryLabel={t('workExecution.actions.submit')}
+          onPrimaryPress={() => { void queueLatestDraft().catch(() => undefined); }}
+          primaryTestID="offline-submit"
+          secondaryDisabled={evidenceBusy || busy}
+          secondaryLabel={t('actions.back')}
+          onSecondaryPress={() => {
+            if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) {
+              setSaveFailed(false);
+              setReviewing(false);
+            }
+          }}
+          secondaryTestID="review-back"
+        />
+      } resetKey="review">
       <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="completion-review">
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">{t('workExecution.guided.progress', { current: draft.checklist.length + 3, total: draft.checklist.length + 3 })}</Text>
@@ -470,30 +534,15 @@ function WorkExecutionRunnerSession({
         {draft.checklist.map((item, index) => <View key={item.id} style={[styles.reviewAnswer, { borderColor: palette.border }]}>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{item.description}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>{item.answer ? t(`workExecution.checklist.${item.answer}`) : ''}</Text>
-          <SecondaryAction accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
+          <Button onError={noop} accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
             if (queueTransitionLocked.current || pendingMutations.current > 0) return;
             navigateStep(index);
             setReviewing(false);
           }} />
         </View>)}
         {saveError}
-        <ActionDock
-          primaryBusy={busy}
-          primaryDisabled={evidenceBusy || !workReadyForReview(draft)}
-          primaryLabel={t('workExecution.actions.submit')}
-          onPrimaryPress={() => { void queueLatestDraft().catch(() => undefined); }}
-          primaryTestID="offline-submit"
-          secondaryDisabled={evidenceBusy || busy}
-          secondaryLabel={t('actions.back')}
-          onSecondaryPress={() => {
-            if (!queueTransitionLocked.current && evidenceBusyCount.current === 0) {
-              setSaveFailed(false);
-              setReviewing(false);
-            }
-          }}
-          secondaryTestID="review-back"
-        />
       </View>
+      </PinnedFrame>
     );
   }
 
@@ -503,8 +552,36 @@ function WorkExecutionRunnerSession({
   const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft);
   const navigationBlocked = saving || evidenceBusy || busy || saveFailed;
   const activeStage = evidenceStep ? 'evidence' : detailsStep ? 'details' : 'checks';
+  const footer = evidenceStep ? <ActionDock
+        primaryDisabled={navigationBlocked || !workReadyForReview(draft)}
+        primaryLabel={t('workExecution.actions.review')}
+        onPrimaryPress={() => {
+          const current = draftRef.current;
+          if (!queueTransitionLocked.current && evidenceBusyCount.current === 0 && pendingMutations.current === 0
+            && !saveFailed && current && workReadyForReview(current)) setReviewing(true);
+        }}
+        primaryTestID="review-completion"
+        secondaryDisabled={saving || evidenceBusy || busy}
+        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
+        onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
+        secondaryTestID={step > 0 ? 'guided-previous' : undefined}
+      /> : <ActionDock
+        primaryDisabled={navigationBlocked || !stepComplete}
+        primaryLabel={t('workExecution.guided.continue')}
+        onPrimaryPress={() => {
+          const current = draftRef.current;
+          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current))) return;
+          navigateStep(step + 1);
+        }}
+        primaryTestID="guided-continue"
+        secondaryDisabled={saving || evidenceBusy || busy}
+        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
+        onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
+        secondaryTestID={step > 0 ? 'guided-previous' : undefined}
+      />;
 
   return (
+    <PinnedFrame footer={footer} resetKey={String(step)}>
     <ContainerTransition
       identity={`${visible.companyId}:${visible.principalId}:${visible.authzVersion}:${visible.facilityId}:${visible.localId}`}
       radius={evidenceStep ? 24 : 16}
@@ -518,13 +595,16 @@ function WorkExecutionRunnerSession({
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.title')}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{draft.title} · {draft.assetName}</Text>
         </View>
-        <SecondaryAction
+        <Button
+          onError={noop}
           disabled={busy}
           label={t(draft.pausedAt ? 'workExecution.actions.resume' : 'workExecution.actions.pause')}
           onPress={() => mutateLocalDraft((current, now) => pauseOrResumeDraft(current, now))}
           testID="pause-resume"
+          variant="tertiary"
         />
       </View>
+      <StepProgress current={step + 1} total={questionCount + 3} />
       <View style={styles.progressRow}>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">
           {t('workExecution.guided.progress', { current: Math.min(step + 1, questionCount + 2), total: questionCount + 3 })} · {t(`workExecution.guided.${activeStage}`)}
@@ -551,7 +631,7 @@ function WorkExecutionRunnerSession({
                     backgroundColor: item.answer === answer ? palette.background : palette.surface,
                     borderColor: item.answer === answer ? palette.focus : palette.border,
                     borderWidth: item.answer === answer ? tokens.accessibility.focusIndicatorWidth : 1,
-                    minHeight: tokens.size.minimumTouchTarget,
+                    minHeight: tokens.size.answer,
                     minWidth: tokens.size.minimumTouchTarget,
                   }]}
                   testID={`checklist-${index}-${CHECKLIST_ANSWER_PRESENTATION_IDS[answer]}`}
@@ -585,6 +665,11 @@ function WorkExecutionRunnerSession({
             testID="meter-input"
             value={textOverlays.meter?.value ?? meter.value}
           />
+          {previousMeterReading !== null ? (
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="meter-previous">
+              {t('workExecution.meter.previous', { value: formatLocalizedNumber(previousMeterReading, i18n.resolvedLanguage ?? i18n.language) })}
+            </Text>
+          ) : null}
         </>
       ) : null}
       <Pressable
@@ -683,29 +768,36 @@ function WorkExecutionRunnerSession({
       {evidenceStep ? <View style={styles.detailStack} testID="guided-evidence">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
-      <SecondaryAction
+      <Button
+        onError={noop}
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        icon="camera-outline"
         label={t('workExecution.camera.add')}
         onPress={() => setCameraOpen(true)}
         testID="add-evidence"
       />
-      {onProtectDocument ? <SecondaryAction
+      {onProtectDocument ? <Button
+        onError={noop}
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        icon="document-outline"
         label={t('workExecution.evidence.addDocument')}
         onPress={() => appendProtectedEvidence(onProtectDocument)}
         testID="add-document-evidence"
       /> : null}
-      {onProtectSignature ? <SecondaryAction
+      {onProtectSignature ? <Button
+        onError={noop}
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+        icon="create-outline"
         label={t('workExecution.evidence.addSignature')}
         onPress={() => setSignatureOpen(true)}
         testID="add-signature-evidence"
       /> : null}
       {evidenceItems.map((evidence, index) => (
         <View key={evidence.localId} style={[styles.evidenceRow, { borderColor: palette.border }]} testID={`evidence-item-${index}`}>
+          <Ionicons accessible={false} color={palette.action} name={EVIDENCE_KIND_ICONS[evidence.kind ?? 'PHOTO']} size={24} />
           <View style={styles.grow}>
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
@@ -722,7 +814,8 @@ function WorkExecutionRunnerSession({
               })}
             </Text>
           </View>
-          <SecondaryAction
+          <Button
+            onError={noop}
             accessibilityLabel={t('workExecution.evidence.removeNamed', {
               name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
             })}
@@ -750,59 +843,19 @@ function WorkExecutionRunnerSession({
       {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
       </View> : null}
       {saveError}
-      {!saving && !saveFailed ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="guided-saved">{t('workExecution.guided.savedLocally')}</Text> : null}
-      {evidenceStep ? <ActionDock
-        primaryDisabled={navigationBlocked || !workReadyForReview(draft)}
-        primaryLabel={t('workExecution.actions.review')}
-        onPrimaryPress={() => {
-          const current = draftRef.current;
-          if (!queueTransitionLocked.current && evidenceBusyCount.current === 0 && pendingMutations.current === 0
-            && !saveFailed && current && workReadyForReview(current)) setReviewing(true);
-        }}
-        primaryTestID="review-completion"
-        secondaryDisabled={saving || evidenceBusy || busy}
-        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
-        onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
-        secondaryTestID={step > 0 ? 'guided-previous' : undefined}
-      /> : <ActionDock
-        primaryDisabled={navigationBlocked || !stepComplete}
-        primaryLabel={t('workExecution.guided.continue')}
-        onPrimaryPress={() => {
-          const current = draftRef.current;
-          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current))) return;
-          navigateStep(step + 1);
-        }}
-        primaryTestID="guided-continue"
-        secondaryDisabled={saving || evidenceBusy || busy}
-        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
-        onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
-        secondaryTestID={step > 0 ? 'guided-previous' : undefined}
-      />}
+      {!saving && !saveFailed ? (
+        <View style={styles.savedRow}>
+          <Ionicons accessible={false} color={palette.success} name="checkmark-circle" size={20} />
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, styles.savedLabel, { color: palette.success }]} testID="guided-saved">{t('workExecution.guided.savedLocally')}</Text>
+        </View>
+      ) : null}
     </ContainerTransition>
+    </PinnedFrame>
   );
 }
 
-function PrimaryAction({ label, onPress, testID, disabled = false, busy = false }: {
-  label: string; onPress(): void; testID: string; disabled?: boolean; busy?: boolean;
-}) {
-  const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [styles.primary, {
-    backgroundColor: pressed ? palette.focus : palette.action,
-    minHeight: Math.max(56, tokens.size.minimumTouchTarget),
-    opacity: disabled || busy ? 0.55 : 1,
-  }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
-}
-
-function SecondaryAction({ accessibilityLabel, label, onPress, testID, disabled = false, busy = false }: {
-  accessibilityLabel?: string;
-  label: string; onPress(): unknown | Promise<unknown>; testID: string; disabled?: boolean; busy?: boolean;
-}) {
-  const { palette, tokens } = useAppTheme();
-  return <Pressable {...(accessibilityLabel ? { accessibilityLabel } : {})} accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }} style={[styles.secondary, { borderColor: palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled || busy ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
-}
-
 const styles = StyleSheet.create({
-  answer: { alignItems: 'center', flexDirection: 'row', gap: 12, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 14 },
+  answer: { alignItems: 'center', alignSelf: 'stretch', flexDirection: 'row', gap: 12, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 14 },
   answerGroup: { gap: 12, alignSelf: 'stretch' },
   detailStack: { gap: 16 },
   progressRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 16, rowGap: 4 },
@@ -821,10 +874,11 @@ const styles = StyleSheet.create({
   evidenceRow: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingBottom: 8 },
   label: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   link: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  primary: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   row: { gap: 16, paddingVertical: 8 },
   rowLabel: { flex: 1, fontSize: 16, fontWeight: '700', minWidth: 160, textAlign: 'auto', writingDirection: 'auto' },
-  secondary: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
+  savedLabel: { flexShrink: 1 },
+  savedRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  chips: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stack: { gap: 8 },
   tabletHeader: { alignItems: 'center', flexDirection: 'row' },
   title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },

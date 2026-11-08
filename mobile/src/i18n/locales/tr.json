@@ -15,22 +15,23 @@
     "retry": "Ekran korumasını yeniden dene"
   },
   "navigation": {
-    "myWork": "İşlerim",
     "work": "İşler",
+    "approvals": "Onaylar",
     "assets": "Varlıklar",
-    "inbox": "Gelen Kutusu",
-    "more": "Diğer"
+    "notifications": "Bildirimler",
+    "account": "Hesap"
   },
   "accessibility": {
-    "myWorkTab": "İşlerim sekmesini aç",
     "workTab": "İşler sekmesini aç",
+    "approvalsTab": "Onaylar sekmesini aç",
     "assetsTab": "Varlıklar sekmesini aç",
-    "inboxTab": "Gelen Kutusu sekmesini aç",
-    "moreTab": "Diğer sekmesini aç",
+    "notificationsTab": "Bildirimler sekmesini aç",
+    "accountTab": "Hesap sekmesini aç",
     "themeButton": "Renk temasını değiştir",
     "openQr": "Bağlamsal QR tarayıcıyı aç",
     "stateGallery": "Temel durum galerisi",
-    "dismissKeyboard": "Klavyeyi kapat"
+    "dismissKeyboard": "Klavyeyi kapat",
+    "badgeCount": "{{count}} öğe dikkat bekliyor"
   },
   "validation": {
     "title": "Vurgulanan alanı kontrol et",
@@ -53,7 +54,12 @@
     "heading": "Operasyon bağlamı",
     "showDetails": "Hesap ve kayıt ayrıntıları",
     "hideDetails": "Ayrıntıları gizle",
-    "details": "Ayrıntılar"
+    "details": "Ayrıntılar",
+    "syncedAt": "Eşitlendi {{time}}",
+    "offlineWaiting": "Çevrimdışı · gönderilmeyi bekliyor",
+    "openSyncCenter": "Eşitleme durumunu aç",
+    "changeFacility": "Tesisi değiştir",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Tesis seçin",
@@ -74,7 +80,15 @@
     "moreTitle": "Diğer",
     "moreSubtitle": "Tercihler ve temel durumlar",
     "devicesTitle": "Cihazlar",
-    "devicesSubtitle": "Erişimi doğrula, güvenle kurtar"
+    "devicesSubtitle": "Erişimi doğrula, güvenle kurtar",
+    "workOrderTitle": "İş emri",
+    "requestTitle": "Talep",
+    "newRequestTitle": "Yeni talep",
+    "assetTitle": "Varlık",
+    "reviewTitle": "İnceleme",
+    "notificationTitle": "Bildirim",
+    "securityTitle": "Güvenlik ve cihazlar",
+    "privacyTitle": "Gizlilik ve hesap"
   },
   "actions": {
     "open": "Aç",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "Sayaç değeri",
-      "placeholder": "Sayısal değer gir"
+      "placeholder": "Sayısal değer gir",
+      "previous": "Son kayıtlı değer: {{value}}"
     },
     "time": {
       "capture": "Etkin çalışma süresini süre kaydına ekle"
@@ -398,6 +413,11 @@
       "checksAnswered": "{{total}} kontrolden {{completed}} tanesi yanıtlandı",
       "detailsIncomplete": "Gerekli alanları geçerli değerlerle doldur.",
       "evidenceRequired": "Devam etmek için en az bir kanıt ekle."
+    },
+    "task": {
+      "close": "Kapat",
+      "closeHint": "Taslak bu cihazda kayıtlı kalır",
+      "stepsCount": "Adım: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "Talep oluştur",
       "creating": "Talep oluşturuluyor",
       "createFailed": "Talep oluşturulmadı. Bağlantıyı kontrol edip yeniden dene.",
-      "created": "Talep oluşturuldu ve sunucu tarafından alındı."
+      "created": "Talep oluşturuldu ve sunucu tarafından alındı.",
+      "emptyTitle": "Henüz talebin yok"
     },
     "work": {
       "priorityValue": "Öncelik: {{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "Onay ve düzeltme komutları bu mobil sürümde kullanılamıyor. Web çalışma alanını kullan; sunucuya değişiklik gönderilmedi.",
       "commandFailed": "İş emri komutu uygulanmadı. Yeniden denemeden önce görünümü yenile.",
       "operationsTitle": "Saha operasyonları",
-      "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok"
+      "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok",
+      "segments": {
+        "assigned": "Atanan",
+        "facility": "Tesis",
+        "requests": "Taleplerim"
+      },
+      "newRequest": "Yeni talep",
+      "correctionNoteRequired": "Düzeltme istemek için not yaz",
+      "reviewOnlineRequired": "Onay için bağlantı gerekir",
+      "checklistSummary": "Kontroller: {{done}}/{{total}}",
+      "commentsValue": "Yorumlar: {{count}}"
+    },
+    "approvals": {
+      "pending": "İnceleme bekliyor",
+      "emptyTitle": "Onay bekleyen iş yok",
+      "offline": "Onay ve düzeltme isteği bağlantı gerektirir.",
+      "completed": "Tamamlandı"
     },
     "assets": {
       "searchLabel": "Varlıklarda ara",
@@ -541,7 +578,9 @@
       "systemValue": "Sistem: {{system}}",
       "partNumberValue": "Parça numarası: {{number}}",
       "meterValue": "Sayaç: {{value}}",
-      "notAvailable": "Mevcut değil"
+      "notAvailable": "Mevcut değil",
+      "emptyTitle": "Varlık bulunamadı",
+      "criticalityValue": "Kritiklik: {{value}}"
     },
     "inbox": {
       "updatedAt": "{{time}} tarihinde güncellendi",
@@ -553,7 +592,9 @@
         "CORRECT": "Yerel değişikliği düzelt",
         "OMIT": "Yerel değişikliği çıkar"
       },
-      "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}"
+      "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}",
+      "actionNeeded": "İşlem gerekli",
+      "recent": "Son güncellenenler"
     },
     "more": {
       "noPendingDescription": "İşlem gerektiren etkin bir cihaz kaydı yok.",
@@ -595,6 +636,13 @@
         "disable": "Biyometrik kilidi devre dışı bırak",
         "reEnable": "Biyometriyi yeniden kur",
         "actionFailed": "Biyometrik ayarlar değiştirilemedi. Yerel verilerin korunmaya devam ediyor."
+      },
+      "sections": {
+        "sync": "Eşitleme",
+        "facility": "Gemi / tesis",
+        "appearance": "Görünüm ve dil",
+        "security": "Güvenlik ve cihazlar",
+        "privacy": "Gizlilik ve hesap silme"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "Rusça",
       "zh": "Çince",
       "ar": "Arapça"
+    },
+    "listDetail": {
+      "placeholder": "Ayrıntıları görmek için listeden bir öğe seç"
     }
   },
   "devices": {

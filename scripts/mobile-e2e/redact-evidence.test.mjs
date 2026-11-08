@@ -1322,6 +1322,7 @@ test('file redaction preserves only paths bound by a valid source inventory self
       files: [
         { path: 'mobile/scripts/verify-e2e-release-boundary.cjs', bytes: 10, mode: '644', sha256: 'e'.repeat(64) },
         { path: 'mobile/patches/expo-screen-capture+57.0.4.patch', bytes: 4432, mode: '644', sha256: 'f'.repeat(64) },
+        { path: 'mobile/src/app/(tabs)/assets/[recordId].tsx', bytes: 512, mode: '644', sha256: '1'.repeat(64) },
       ],
     };
     const canonical = (value) => {
@@ -1354,6 +1355,7 @@ test('file redaction preserves only paths bound by a valid source inventory self
       'mobile/patches/expo+57.patch?token=secret',
       'mobile/patches/expo+57.patch\nsecret',
       'mobile/patches/expo+57.patch"secret',
+      'mobile/src/app/[recordId].tsx"secret',
     ]) {
       const unsafeIdentity = {
         ...identity,

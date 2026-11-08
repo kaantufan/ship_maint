@@ -15,22 +15,23 @@
     "retry": "Try screen protection again"
   },
   "navigation": {
-    "myWork": "My Work",
     "work": "Work",
+    "approvals": "Approvals",
     "assets": "Assets",
-    "inbox": "Inbox",
-    "more": "More"
+    "notifications": "Notifications",
+    "account": "Account"
   },
   "accessibility": {
-    "myWorkTab": "Open My Work tab",
     "workTab": "Open Work tab",
+    "approvalsTab": "Open Approvals tab",
     "assetsTab": "Open Assets tab",
-    "inboxTab": "Open Inbox tab",
-    "moreTab": "Open More tab",
+    "notificationsTab": "Open Notifications tab",
+    "accountTab": "Open Account tab",
     "themeButton": "Change color theme",
     "openQr": "Open contextual QR scanner",
     "stateGallery": "Foundation state gallery",
-    "dismissKeyboard": "Hide keyboard"
+    "dismissKeyboard": "Hide keyboard",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Check the highlighted field",
@@ -53,7 +54,12 @@
     "heading": "Operational context",
     "showDetails": "Account and sync details",
     "hideDetails": "Hide details",
-    "details": "Details"
+    "details": "Details",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Select a facility",
@@ -74,7 +80,15 @@
     "moreTitle": "More",
     "moreSubtitle": "Preferences and foundation states",
     "devicesTitle": "Devices",
-    "devicesSubtitle": "Verify access and recover safely"
+    "devicesSubtitle": "Verify access and recover safely",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Open",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "Meter reading",
-      "placeholder": "Enter a numeric reading"
+      "placeholder": "Enter a numeric reading",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Add active work time to the time ledger"
@@ -398,6 +413,11 @@
       "checksAnswered": "{{completed}} of {{total}} checks answered",
       "detailsIncomplete": "Complete the required fields with valid values.",
       "evidenceRequired": "Add at least one evidence item to continue."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "Create request",
       "creating": "Creating request",
       "createFailed": "The request was not created. Review the connection and try again.",
-      "created": "Request created and received by the server."
+      "created": "Request created and received by the server.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Priority: {{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "Approval and correction commands are unavailable in this mobile release. Use the web workspace; no change was sent.",
       "commandFailed": "The work-order command was not applied. Refresh before retrying.",
       "operationsTitle": "Field operations",
-      "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock"
+      "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Search assets",
@@ -541,7 +578,9 @@
       "systemValue": "System: {{system}}",
       "partNumberValue": "Part number: {{number}}",
       "meterValue": "Meter: {{value}}",
-      "notAvailable": "Not available"
+      "notAvailable": "Not available",
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Updated {{time}}",
@@ -553,7 +592,9 @@
         "CORRECT": "Correct local change",
         "OMIT": "Omit local change"
       },
-      "allowedActions": "Available recovery actions: {{actions}}"
+      "allowedActions": "Available recovery actions: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "No active device operation needs attention.",
@@ -595,6 +636,13 @@
         "disable": "Disable biometric unlock",
         "reEnable": "Set up biometrics again",
         "actionFailed": "Biometric settings could not be changed. Your local data remains protected."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "Russian",
       "zh": "Chinese",
       "ar": "Arabic"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

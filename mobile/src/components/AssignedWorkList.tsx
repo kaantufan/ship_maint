@@ -1,10 +1,96 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { I18nManager, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ComponentProps } from 'react';
 import { useAppTheme } from '@/design/theme';
-import type { CachedAssignedWork } from '@/features/work-execution';
+import type { CachedAssignedWork, WorkExecutionDraft, WorkExecutionReceiptState } from '@/features/work-execution';
 import { ContainerTransition, MotionPressable } from './motion';
+import { RecordStatus } from './RecordStatus';
+import { StatusLabel } from './StatusLabel';
+import { StepProgress } from './StepProgress';
+
+export function WorkCard({
+  title, subtitle, chips = [], progress = null, localState = null, selected = false, onPress,
+  testID, accessibilityLabel, accessibilityHint, disabled = false, busy = false,
+}: {
+  title: string;
+  subtitle?: string | null;
+  chips?: readonly { label: string; tone: ComponentProps<typeof StatusLabel>['tone']; icon?: ComponentProps<typeof Ionicons>['name'] }[];
+  progress?: { done: number; total: number } | null;
+  localState?: WorkExecutionReceiptState | null;
+  selected?: boolean;
+  onPress(): void;
+  testID: string;
+  accessibilityLabel: string;
+  accessibilityHint?: string;
+  disabled?: boolean;
+  busy?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { palette, tokens } = useAppTheme();
+  const [focused, setFocused] = useState(false);
+  return (
+    <ContainerTransition
+      identity={testID}
+      radius={selected ? 24 : 16}
+      stateKey={selected ? 'selected' : 'idle'}
+      style={[styles.item, {
+        backgroundColor: palette.surface,
+        borderColor: focused ? palette.focus : selected ? palette.action : palette.border,
+        borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
+        minHeight: Math.max(56, tokens.size.minimumOperationalRow),
+      }]}
+    >
+      <MotionPressable
+        {...(accessibilityHint ? { accessibilityHint } : {})}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        accessibilityState={{ busy, disabled, selected }}
+        disabled={disabled}
+        onBlur={() => setFocused(false)}
+        onFocus={() => setFocused(true)}
+        onPress={onPress}
+        style={({ pressed }) => [styles.pressable, {
+          backgroundColor: pressed ? palette.background : 'transparent',
+          minHeight: tokens.size.minimumTouchTarget,
+        }]}
+        testID={testID}
+      >
+        <View style={styles.itemRow}>
+          <View style={[styles.assetIcon, { backgroundColor: palette.background }]}>
+            <Ionicons accessible={false} name="construct-outline" size={24} color={palette.action} />
+          </View>
+          <View style={styles.copy}>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.itemTitle, { color: palette.text }]}>{title}</Text>
+            {subtitle ? <Text maxFontSizeMultiplier={tokens.type.maximumScale}
+              style={[styles.body, { color: palette.mutedText }]}>{subtitle}</Text> : null}
+          </View>
+          <Ionicons accessible={false} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} color={palette.mutedText} />
+        </View>
+        {chips.length > 0 || localState ? (
+          <View style={styles.chips}>
+            {chips.map((chip) => (
+              <StatusLabel key={chip.label} label={chip.label} tone={chip.tone} {...(chip.icon ? { icon: chip.icon } : {})} />
+            ))}
+            {localState ? <RecordStatus compact state={localState} testID={`${testID}-state`} /> : null}
+          </View>
+        ) : null}
+        {progress ? (
+          <View style={styles.progress}>
+            <StepProgress current={progress.done} total={progress.total} />
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.progressLabel, { color: palette.mutedText }]}>
+              {t('workExecution.guided.checksAnswered', { completed: progress.done, total: progress.total })}
+            </Text>
+          </View>
+        ) : null}
+        {selected ? <View style={styles.selectedRow}>
+          <Ionicons accessible={false} name="checkmark-circle" size={20} color={palette.action} />
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.selectedLabel, { color: palette.action }]}>{t('assignedWorkList.selected')}</Text>
+        </View> : null}
+      </MotionPressable>
+    </ContainerTransition>
+  );
+}
 
 export function AssignedWorkList({
   workItems,
@@ -13,6 +99,7 @@ export function AssignedWorkList({
   loading = false,
   stale = false,
   showSelectionHint = true,
+  selectedDraft = null,
 }: {
   workItems: readonly CachedAssignedWork[];
   selectedWorkLocalId: string | null;
@@ -20,13 +107,14 @@ export function AssignedWorkList({
   loading?: boolean;
   stale?: boolean;
   showSelectionHint?: boolean;
+  // Progress and local state are only known for the open draft, so only its card shows them.
+  selectedDraft?: WorkExecutionDraft | null;
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const [selectingLocalId, setSelectingLocalId] = useState<string | null>(null);
   const [selectionFailed, setSelectionFailed] = useState(false);
   const selecting = useRef(false);
-  const [focusedLocalId, setFocusedLocalId] = useState<string | null>(null);
   if (loading) {
     return <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale}
       style={[styles.body, { color: palette.mutedText }]} testID="assigned-work-list-loading">
@@ -59,27 +147,17 @@ export function AssignedWorkList({
       ) : null}
       {workItems.map((work) => {
         const selected = work.localId === selectedWorkLocalId;
+        const draft = selected ? selectedDraft : null;
+        const answered = draft ? draft.checklist.filter((entry) => entry.answer !== null).length : 0;
         return (
-          <ContainerTransition
-            identity={`${work.companyId}:${work.principalId}:${work.authzVersion}:${work.facilityId}:${work.localId}`}
-            radius={selected ? 24 : 16}
-            stateKey={selected ? 'selected' : 'idle'}
-            style={[styles.item, {
-              backgroundColor: palette.surface,
-              borderColor: focusedLocalId === work.localId ? palette.focus : selected ? palette.action : palette.border,
-              borderWidth: focusedLocalId === work.localId ? tokens.accessibility.focusIndicatorWidth : 1,
-              minHeight: Math.max(56, tokens.size.minimumOperationalRow),
-            }]}
-            key={`${work.authzVersion}:${work.facilityId}:${work.localId}`}
-          >
-             <MotionPressable
+          <WorkCard
             accessibilityHint={t('assignedWorkList.openHint')}
             accessibilityLabel={t('assignedWorkList.itemLabel', { title: work.title, asset: work.assetName })}
-            accessibilityRole="button"
-            accessibilityState={{ busy: selectingLocalId === work.localId, disabled: selectingLocalId !== null, selected }}
+            busy={selectingLocalId === work.localId}
+            chips={[{ label: t('workExecution.task.stepsCount', { count: work.checklistItems.length + 3 }), tone: 'neutral', icon: 'list-outline' }]}
             disabled={selectingLocalId !== null}
-            onBlur={() => setFocusedLocalId(null)}
-            onFocus={() => setFocusedLocalId(work.localId)}
+            key={`${work.authzVersion}:${work.facilityId}:${work.localId}`}
+            localState={draft?.status ?? null}
             onPress={() => {
               if (selecting.current) return;
               selecting.current = true;
@@ -89,31 +167,12 @@ export function AssignedWorkList({
                 .catch(() => setSelectionFailed(true))
                 .finally(() => { selecting.current = false; setSelectingLocalId(null); });
             }}
-             style={({ pressed }) => [styles.pressable, { backgroundColor: pressed ? palette.background : 'transparent' }]}
-             testID={`assigned-work-item-${work.workOrderId}`}
-           >
-             <View style={styles.itemRow}>
-               <View style={[styles.assetIcon, { backgroundColor: palette.background }]}>
-                 <Ionicons accessible={false} name="construct-outline" size={24} color={palette.action} />
-               </View>
-               <View style={styles.copy}>
-                 <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.itemTitle, { color: palette.text }]}>{work.title}</Text>
-                 <Text maxFontSizeMultiplier={tokens.type.maximumScale}
-                   style={[styles.body, { color: palette.mutedText }]}>{work.assetName}</Text>
-               </View>
-               <View style={[styles.actionRow, { minHeight: tokens.size.minimumTouchTarget }]}>
-                 <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.action, { color: palette.action }]}>
-                   {t('assignedWorkList.open')}
-                 </Text>
-                 <Ionicons accessible={false} name="chevron-forward" size={20} color={palette.mutedText} />
-               </View>
-             </View>
-             {selected ? <View style={styles.selectedRow}>
-               <Ionicons accessible={false} name="checkmark-circle" size={20} color={palette.action} />
-               <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.selectedLabel, { color: palette.action }]}>{t('assignedWorkList.selected')}</Text>
-             </View> : null}
-           </MotionPressable>
-          </ContainerTransition>
+            progress={draft && draft.checklist.length > 0 ? { done: answered, total: draft.checklist.length } : null}
+            selected={selected}
+            subtitle={work.assetName}
+            testID={`assigned-work-item-${work.workOrderId}`}
+            title={work.title}
+          />
         );
       })}
     </View>
@@ -121,15 +180,16 @@ export function AssignedWorkList({
 }
 
 const styles = StyleSheet.create({
-  action: { flexShrink: 1, fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  actionRow: { alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 4 },
   assetIcon: { width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
+  chips: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   copy: { flex: 1, gap: 4, minWidth: 100 },
   item: { gap: 8, padding: 14 },
   itemRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12, width: '100%' },
   itemTitle: { fontSize: 17, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   pressable: { borderRadius: 16, gap: 8, padding: 0 },
+  progress: { gap: 4 },
+  progressLabel: { fontSize: 13, lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
   selectedLabel: { fontSize: 14, fontWeight: '800' },
   selectedRow: { alignItems: 'center', flexDirection: 'row', gap: 8, paddingTop: 4 },
   stack: { gap: 12 },

@@ -6,7 +6,7 @@ const test = require('node:test');
 const mobileRoot = path.resolve(__dirname, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8');
 
-test('device recovery is a hidden route and leaves the five primary tabs unchanged', () => {
+test('device recovery is a hidden route and leaves the five route IDs unchanged', () => {
   const layout = read('src/app/(tabs)/_layout.tsx');
   const routes = JSON.parse(read('src/navigation/routes.json'));
   assert.deepEqual(routes.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);

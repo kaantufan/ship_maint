@@ -15,22 +15,23 @@
     "retry": "Повторить защиту экрана"
   },
   "navigation": {
-    "myWork": "Моя работа",
     "work": "Работы",
+    "approvals": "Согласования",
     "assets": "Активы",
-    "inbox": "Входящие",
-    "more": "Ещё"
+    "notifications": "Уведомления",
+    "account": "Аккаунт"
   },
   "accessibility": {
-    "myWorkTab": "Открыть вкладку Моя работа",
     "workTab": "Открыть вкладку Работы",
+    "approvalsTab": "Открыть вкладку Согласования",
     "assetsTab": "Открыть вкладку Активы",
-    "inboxTab": "Открыть вкладку Входящие",
-    "moreTab": "Открыть вкладку Ещё",
+    "notificationsTab": "Открыть вкладку Уведомления",
+    "accountTab": "Открыть вкладку Аккаунт",
     "themeButton": "Изменить цветовую тему",
     "openQr": "Открыть контекстный QR-сканер",
     "stateGallery": "Галерея базовых состояний",
-    "dismissKeyboard": "Скрыть клавиатуру"
+    "dismissKeyboard": "Скрыть клавиатуру",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "Проверьте выделенное поле",
@@ -53,7 +54,12 @@
     "heading": "Операционный контекст",
     "showDetails": "Сведения об аккаунте и синхронизации",
     "hideDetails": "Скрыть сведения",
-    "details": "Подробнее"
+    "details": "Подробнее",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Выберите объект",
@@ -74,7 +80,15 @@
     "moreTitle": "Ещё",
     "moreSubtitle": "Настройки и базовые состояния",
     "devicesTitle": "Устройства",
-    "devicesSubtitle": "Проверка доступа и безопасное восстановление"
+    "devicesSubtitle": "Проверка доступа и безопасное восстановление",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Открыть",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "Показание счётчика",
-      "placeholder": "Введите число"
+      "placeholder": "Введите число",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Зафиксировать текущее время"
@@ -398,6 +413,11 @@
       "checksAnswered": "Ответы получены для {{completed}} из {{total}} проверок",
       "detailsIncomplete": "Заполните обязательные поля допустимыми значениями.",
       "evidenceRequired": "Добавьте хотя бы одно подтверждение, чтобы продолжить."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "Создать заявку",
       "creating": "Создание заявки",
       "createFailed": "Заявка не создана. Проверьте подключение и повторите попытку.",
-      "created": "Заявка создана и получена сервером."
+      "created": "Заявка создана и получена сервером.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Приоритет: {{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "Команды одобрения и исправления недоступны в этой мобильной версии. Используйте веб-рабочее пространство; изменения не отправлялись.",
       "commandFailed": "Команда для наряда не применена. Обновите данные перед повторной попыткой.",
       "operationsTitle": "Полевые операции",
-      "operationalSummary": "Одобрений: {{approvals}} · требуют внимания при синхронизации: {{sync}} · нет в наличии: {{stock}}"
+      "operationalSummary": "Одобрений: {{approvals}} · требуют внимания при синхронизации: {{sync}} · нет в наличии: {{stock}}",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "Поиск активов",
@@ -541,7 +578,9 @@
       "systemValue": "Система: {{system}}",
       "partNumberValue": "Номер детали: {{number}}",
       "meterValue": "Счётчик: {{value}}",
-      "notAvailable": "Недоступно"
+      "notAvailable": "Недоступно",
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Обновлено {{time}}",
@@ -553,7 +592,9 @@
         "CORRECT": "Исправить локальное изменение",
         "OMIT": "Исключить локальное изменение"
       },
-      "allowedActions": "Доступные действия восстановления: {{actions}}"
+      "allowedActions": "Доступные действия восстановления: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "Нет активных операций устройства, требующих внимания.",
@@ -595,6 +636,13 @@
         "disable": "Выключить биометрическую разблокировку",
         "reEnable": "Настроить биометрию снова",
         "actionFailed": "Не удалось изменить настройки биометрии. Локальные данные остаются защищёнными."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "Русский",
       "zh": "Китайский",
       "ar": "Арабский"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

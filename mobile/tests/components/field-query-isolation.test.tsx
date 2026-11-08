@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Text } from 'react-native';
 
 import { AssetsBoard } from '@/components/AssetsBoard';
-import { WorkBoard } from '@/components/WorkBoard';
+import { ApprovalsList, FacilityWorkList, RequestList, WorkBoard } from '@/components/WorkBoard';
+import { RequestComposer } from '@/components/RequestComposer';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import '@/i18n';
 import { useMobileRuntime } from '@/runtime/context';
@@ -360,7 +361,7 @@ test('VIEWER can read only the own-request projection without a request composer
 });
 
 test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as const)(
-  'shows own request tracking and the composer to non-VIEWER role %s alongside permitted work',
+  'shows own request tracking, the composer and (for reviewers) facility work to non-VIEWER role %s',
   async (role) => {
     transport.listRequests.mockResolvedValueOnce({ requests: [{
       id: '00000000-0000-4000-8000-000000000030',
@@ -374,7 +375,8 @@ test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as cons
       createdAt: '2026-08-26T12:00:00.000Z',
       updatedAt: '2026-08-26T12:00:00.000Z',
     }] });
-    transport.inbox.mockResolvedValueOnce({ items: role === 'REQUESTER' ? [] : [{
+    // Only reviewers get the facility work list, so only they consume an inbox response.
+    if (['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) transport.inbox.mockResolvedValueOnce({ items: [{
       kind: 'WORK_ORDER',
       recordId: '00000000-0000-4000-8000-000000000031',
       title: `${role} permitted work`,
@@ -385,25 +387,22 @@ test.each(['REQUESTER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as cons
     }] } as never);
     scoped('A', PRINCIPAL_A, 7, role);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // The Work root composes these: requests for everyone, facility work for reviewers, the composer on its own screen.
     const view = render(
       <QueryClientProvider client={client}>
-        <WorkBoard />
+        <RequestComposer />
+        <RequestList onOpen={jest.fn()} />
+        {['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(role) ? <FacilityWorkList onOpen={jest.fn()} /> : null}
       </QueryClientProvider>,
     );
     try {
       expect(view.getByTestId('request-composer')).toBeOnTheScreen();
       await waitFor(() => expect(view.getByText(`Own ${role} request`)).toBeOnTheScreen());
-      if (role === 'REQUESTER') {
-        expect(view.queryByText(`${role} permitted work`)).toBeNull();
-      } else {
+      if (['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) {
         await waitFor(() => expect(view.getByText(`${role} permitted work`)).toBeOnTheScreen());
-        const rendered = JSON.stringify(view.toJSON());
-        const workPosition = rendered.indexOf('"testID":"work-00000000-0000-4000-8000-000000000031"');
-        const composerPosition = rendered.indexOf('"testID":"request-composer"');
-        const requestsPosition = rendered.indexOf('"testID":"request-00000000-0000-4000-8000-000000000030"');
-        expect(workPosition).toBeGreaterThanOrEqual(0);
-        expect(workPosition).toBeLessThan(composerPosition);
-        expect(composerPosition).toBeLessThan(requestsPosition);
+        expect(view.getByTestId('facility-work-00000000-0000-4000-8000-000000000031')).toBeOnTheScreen();
+      } else {
+        expect(view.queryByText(`${role} permitted work`)).toBeNull();
       }
     } finally {
       await client.cancelQueries();
@@ -418,12 +417,63 @@ test('keeps request creation available to a non-VIEWER without work-order read c
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <WorkBoard />
+      <RequestComposer />
     </QueryClientProvider>,
   );
   expect(view.getByTestId('request-composer')).toBeOnTheScreen();
-  expect(view.getByTestId('work-denied')).toBeOnTheScreen();
   await client.cancelQueries();
   view.unmount();
   client.clear();
+});
+
+// The old inline `work-denied` panel is now owned by the reviewer queue (ApprovalsList), which fails closed.
+test('a manager without work-order capabilities keeps the composer but gets a denied approvals queue and no work reads', async () => {
+  scoped('B', PRINCIPAL_A, 7, 'MANAGER');
+  transport.inbox.mockClear();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RequestComposer />
+      <ApprovalsList onOpen={jest.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+  expect(view.getByTestId('approvals-denied')).toBeOnTheScreen();
+  expect(transport.inbox).not.toHaveBeenCalled();
+  await client.cancelQueries();
+  view.unmount();
+  client.clear();
+});
+
+test('a reviewer sees facility work before their own requests, matching the Work root segment order', async () => {
+  transport.listRequests.mockResolvedValueOnce({ requests: [{
+    id: '00000000-0000-4000-8000-000000000030', title: 'Own request', description: 'Aft seal', priority: 'MEDIUM',
+    status: 'OPEN', assetId: null, assetName: null, version: 1,
+    createdAt: '2026-08-26T12:00:00.000Z', updatedAt: '2026-08-26T12:00:00.000Z',
+  }] });
+  transport.inbox.mockResolvedValueOnce({ items: [{
+    kind: 'WORK_ORDER', recordId: '00000000-0000-4000-8000-000000000031', title: 'Permitted work', state: 'OPEN',
+    priority: 'HIGH', updatedAt: '2026-08-26T12:00:00.000Z', allowedActions: ['OPEN'],
+  }] } as never);
+  scoped('A', PRINCIPAL_A, 7, 'MANAGER');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <FacilityWorkList onOpen={jest.fn()} />
+      <RequestList onOpen={jest.fn()} />
+    </QueryClientProvider>,
+  );
+  try {
+    await waitFor(() => expect(view.getByText('Own request')).toBeOnTheScreen());
+    await waitFor(() => expect(view.getByText('Permitted work')).toBeOnTheScreen());
+    const rendered = JSON.stringify(view.toJSON());
+    const work = rendered.indexOf('"testID":"facility-work-00000000-0000-4000-8000-000000000031"');
+    const request = rendered.indexOf('"testID":"request-00000000-0000-4000-8000-000000000030"');
+    expect(work).toBeGreaterThanOrEqual(0);
+    expect(work).toBeLessThan(request);
+  } finally {
+    await client.cancelQueries();
+    view.unmount();
+    client.clear();
+  }
 });

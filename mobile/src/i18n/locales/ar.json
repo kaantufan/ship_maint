@@ -15,22 +15,23 @@
     "retry": "إعادة محاولة حماية الشاشة"
   },
   "navigation": {
-    "myWork": "عملي",
     "work": "الأعمال",
+    "approvals": "الموافقات",
     "assets": "الأصول",
-    "inbox": "الوارد",
-    "more": "المزيد"
+    "notifications": "الإشعارات",
+    "account": "الحساب"
   },
   "accessibility": {
-    "myWorkTab": "فتح علامة تبويب عملي",
     "workTab": "فتح علامة تبويب الأعمال",
+    "approvalsTab": "فتح علامة تبويب الموافقات",
     "assetsTab": "فتح علامة تبويب الأصول",
-    "inboxTab": "فتح علامة تبويب الوارد",
-    "moreTab": "فتح علامة تبويب المزيد",
+    "notificationsTab": "فتح علامة تبويب الإشعارات",
+    "accountTab": "فتح علامة تبويب الحساب",
     "themeButton": "تغيير سمة الألوان",
     "openQr": "فتح ماسح QR السياقي",
     "stateGallery": "معرض الحالات الأساسية",
-    "dismissKeyboard": "إخفاء لوحة المفاتيح"
+    "dismissKeyboard": "إخفاء لوحة المفاتيح",
+    "badgeCount": "{{count}} items need attention"
   },
   "validation": {
     "title": "تحقق من الحقل المميز",
@@ -53,7 +54,12 @@
     "heading": "السياق التشغيلي",
     "showDetails": "تفاصيل الحساب والمزامنة",
     "hideDetails": "إخفاء التفاصيل",
-    "details": "التفاصيل"
+    "details": "التفاصيل",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "اختيار المنشأة",
@@ -74,7 +80,15 @@
     "moreTitle": "المزيد",
     "moreSubtitle": "التفضيلات والحالات الأساسية",
     "devicesTitle": "الأجهزة",
-    "devicesSubtitle": "تحقق من الوصول واستعد بأمان"
+    "devicesSubtitle": "تحقق من الوصول واستعد بأمان",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "فتح",
@@ -297,7 +311,8 @@
     },
     "meter": {
       "label": "قراءة العداد",
-      "placeholder": "أدخل قراءة رقمية"
+      "placeholder": "أدخل قراءة رقمية",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "إضافة وقت العمل النشط إلى سجل الوقت"
@@ -398,6 +413,11 @@
       "checksAnswered": "تمت الإجابة عن {{completed}} من {{total}} فحوصات",
       "detailsIncomplete": "أكمل الحقول المطلوبة بقيم صالحة.",
       "evidenceRequired": "أضف دليلاً واحدًا على الأقل للمتابعة."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
@@ -511,7 +531,8 @@
       "create": "إنشاء الطلب",
       "creating": "جارٍ إنشاء الطلب",
       "createFailed": "لم يُنشأ الطلب. تحقق من الاتصال وحاول مجدداً.",
-      "created": "أُنشئ الطلب واستلمه الخادم."
+      "created": "أُنشئ الطلب واستلمه الخادم.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "الأولوية: {{priority}}",
@@ -527,7 +548,23 @@
       "approvalUnavailable": "أوامر الاعتماد والتصحيح غير متاحة في هذا الإصدار من تطبيق الهاتف. استخدم مساحة العمل على الويب؛ لم يُرسل أي تغيير.",
       "commandFailed": "لم يُطبّق أمر العمل. حدّث البيانات قبل إعادة المحاولة.",
       "operationsTitle": "العمليات الميدانية",
-      "operationalSummary": "{{approvals}} موافقات · {{sync}} عناصر مزامنة تحتاج تدخلاً · {{stock}} غير متوفر بالمخزون"
+      "operationalSummary": "{{approvals}} موافقات · {{sync}} عناصر مزامنة تحتاج تدخلاً · {{stock}} غير متوفر بالمخزون",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request",
+      "correctionNoteRequired": "Write a note to request a correction",
+      "reviewOnlineRequired": "A connection is required to review",
+      "checklistSummary": "Checks: {{done}}/{{total}}",
+      "commentsValue": "Comments: {{count}}"
+    },
+    "approvals": {
+      "pending": "Awaiting review",
+      "emptyTitle": "Nothing awaiting approval",
+      "offline": "Approval and correction requests need a connection.",
+      "completed": "Completed"
     },
     "assets": {
       "searchLabel": "البحث في الأصول",
@@ -541,7 +578,9 @@
       "systemValue": "النظام: {{system}}",
       "partNumberValue": "رقم القطعة: {{number}}",
       "meterValue": "العداد: {{value}}",
-      "notAvailable": "غير متوفر"
+      "notAvailable": "غير متوفر",
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "حُدّث في {{time}}",
@@ -553,7 +592,9 @@
         "CORRECT": "تصحيح التغيير المحلي",
         "OMIT": "استبعاد التغيير المحلي"
       },
-      "allowedActions": "إجراءات الاسترداد المتاحة: {{actions}}"
+      "allowedActions": "إجراءات الاسترداد المتاحة: {{actions}}",
+      "actionNeeded": "Action needed",
+      "recent": "Recently updated"
     },
     "more": {
       "noPendingDescription": "لا توجد عملية جهاز نشطة تحتاج إلى تدخل.",
@@ -595,6 +636,13 @@
         "disable": "تعطيل فتح القفل البيومتري",
         "reEnable": "إعداد القياسات الحيوية من جديد",
         "actionFailed": "تعذر تغيير إعدادات القياسات الحيوية. تظل بياناتك المحلية محمية."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
@@ -615,6 +663,9 @@
       "ru": "الروسية",
       "zh": "الصينية",
       "ar": "العربية"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

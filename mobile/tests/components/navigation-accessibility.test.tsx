@@ -7,6 +7,8 @@ import {
   LocalizedTabLabel,
   resolveTabBarLayout,
   resolveTabBarHeight,
+  resolveTabBarPlacement,
+  resolveTabRailWidth,
   TAB_BAR_GEOMETRY,
   TAB_BAR_LABEL_POSITION,
   TabSelectionIndicator,
@@ -66,15 +68,15 @@ test('tab selection indicator outlines only the selected route', () => {
 });
 
 test.each([
-  ['en', 'Inbox'],
-  ['tr', 'Gelen Kutusu'],
-  ['ar', 'الوارد'],
+  ['en', 'Notifications'],
+  ['tr', 'Bildirimler'],
+  ['ar', 'الإشعارات'],
 ] as const)('renders a localized two-line-capable %s tab label', async (locale, expected) => {
   await i18n.changeLanguage(locale);
   const view = render(
     <LocalizedTabLabel
       color={tokens.color.light.text}
-      labelKey="navigation.inbox"
+      labelKey="navigation.notifications"
       testID={`tab-label-${locale}`}
     />,
   );
@@ -87,9 +89,9 @@ test.each([
 });
 
 test.each([
-  ['en', 'Inbox'],
-  ['tr', 'Gelen Kutusu'],
-  ['ar', 'الوارد'],
+  ['en', 'Notifications'],
+  ['tr', 'Bildirimler'],
+  ['ar', 'الإشعارات'],
 ] as const)('reserves exact two-line geometry for %s labels on phones and tablets', async (
   locale,
   expected,
@@ -104,10 +106,10 @@ test.each([
 
   expect(requiredContentHeight).toBe(118);
   expect(TAB_BAR_LABEL_POSITION).toBe('below-icon');
+  // Phones keep the bottom bar; tablets use the left rail (see the placement matrix below).
   for (const metrics of [
     { width: 360, height: 800, fontScale: 2 },
-    { width: 768, height: 1024, fontScale: 2 },
-    { width: 1024, height: 768, fontScale: 2 },
+    { width: 932, height: 430, fontScale: 2 },
   ]) {
     const layout = resolveTabBarLayout(metrics, 0);
     expect(resolveTabBarHeight(metrics, 0)).toBe(requiredContentHeight);
@@ -123,11 +125,33 @@ test.each([
   const view = render(
     <LocalizedTabLabel
       color={tokens.color.light.text}
-      labelKey="navigation.inbox"
+      labelKey="navigation.notifications"
       testID={`exact-tab-label-${locale}`}
     />,
   );
   expect(view.getByTestId(`exact-tab-label-${locale}`)).toHaveTextContent(expected);
+});
+
+test.each([
+  [{ width: 360, height: 800 }, 'bottom'],
+  [{ width: 932, height: 430 }, 'bottom'],
+  [{ width: 767, height: 1024 }, 'bottom'],
+  [{ width: 768, height: 599 }, 'bottom'],
+  [{ width: 768, height: 1024 }, 'left'],
+  [{ width: 1024, height: 768 }, 'left'],
+  [{ width: 1280, height: 800 }, 'left'],
+] as const)('places the tab bar at %j on the %s', (viewport, expected) => {
+  expect(resolveTabBarPlacement({ ...viewport, fontScale: 1 })).toBe(expected);
+  expect(resolveTabBarPlacement({ ...viewport, fontScale: 2 })).toBe(expected);
+});
+
+test('scales the rail with text up to a cap so two-line labels keep their width', () => {
+  const metrics = { width: 1024, height: 768 };
+  expect(resolveTabRailWidth({ ...metrics, fontScale: 1 })).toBe(112);
+  expect(resolveTabRailWidth({ ...metrics, fontScale: 1.25 })).toBe(140);
+  expect(resolveTabRailWidth({ ...metrics, fontScale: 2 })).toBe(160);
+  expect(resolveTabRailWidth({ ...metrics, fontScale: 3 })).toBe(160);
+  expect(resolveTabRailWidth({ ...metrics, fontScale: Number.NaN })).toBe(112);
 });
 
 test('adds the bottom safe-area inset without stealing label content geometry', () => {

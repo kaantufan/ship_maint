@@ -1,23 +1,38 @@
-import { useEffect, useState, type PropsWithChildren } from 'react';
+import { useEffect, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
+import { ScaffoldViewportContext } from './PinnedFrame';
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
 import { useUIStore } from '@/store/uiStore';
+
+// tab: fixed app bar + scrolling body. tabFixed: same, but the body does not scroll (it owns its panes).
+// stack: pushed detail under a native header (no app bar, no top inset). stackFixed: same, but the body owns its
+// scrolling (a pinned action footer). task: full-bleed task mode (top inset only).
+// The wrapper element types are identical in every presentation so a presentation change never remounts children.
+export type ScaffoldPresentation = 'tab' | 'tabFixed' | 'stack' | 'stackFixed' | 'task';
 
 interface AppScaffoldProps extends PropsWithChildren {
   titleKey: string;
   subtitleKey: string;
   operationalContext?: OperationalContextSnapshot;
   showHeading?: boolean;
+  presentation?: ScaffoldPresentation;
+  roleName?: string | null;
+  onFacilityPress?: () => void;
+  onSyncPress?: () => void;
+  appBarTrailing?: ReactNode;
 }
 
-export function AppScaffold({ children, operationalContext, titleKey, subtitleKey, showHeading = true }: AppScaffoldProps) {
+export function AppScaffold({
+  children, operationalContext, titleKey, subtitleKey, showHeading = true,
+  presentation = 'tab', roleName, onFacilityPress, onSyncPress, appBarTrailing,
+}: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
   const { width, height, fontScale } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
@@ -27,6 +42,37 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   const layout = resolveResponsiveLayout({ width, height, fontScale });
   const [themeButtonFocused, setThemeButtonFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  const chromeless = presentation === 'stack' || presentation === 'stackFixed' || presentation === 'task';
+  const scrolls = presentation === 'tab' || presentation === 'stack';
+  const appBar = operationalContext && !chromeless ? (
+    <View style={[styles.appBarInner, { maxWidth: layout.contentWidth }]}>
+      <OperationalContext
+        context={operationalContext}
+        onFacilityPress={onFacilityPress}
+        onSyncPress={onSyncPress}
+        roleName={roleName}
+        trailing={appBarTrailing}
+      />
+    </View>
+  ) : null;
+  // At large text sizes a fixed app bar would take a third of the screen and cover scrolled content,
+  // so it scrolls away with the body instead. Placeholders keep the body's position stable (R1).
+  const appBarScrolls = scrolls && layout.scaledText;
+  // A ScrollView's content container has an unbounded main axis, so flex cannot cap it: non-scrolling
+  // presentations pin it to the measured viewport height (flex: 1 until the first layout).
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  const viewport = useRef<ScrollView>(null);
+  // Fixed presentations let PinnedFrame size itself to the viewport (relative layout, not window
+  // coordinates); in a scrolling body it keeps its in-flow footer.
+  const viewportContext = useMemo(
+    () => (scrolls || viewportHeight === null ? null : {
+      height: viewportHeight,
+      scrollRef: viewport,
+      // Only task mode hides the tab bar, so only there does the footer reach the home indicator.
+      safeBottom: presentation === 'task',
+    }),
+    [presentation, scrolls, viewportHeight],
+  );
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
@@ -35,7 +81,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   }, []);
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
+    <SafeAreaView edges={presentation === 'stack' || presentation === 'stackFixed' ? [] : ['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       {keyboardVisible ? (
         <Pressable
           accessibilityRole="button"
@@ -53,14 +99,26 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
           </Text>
         </Pressable>
       ) : null}
+      {appBar && !appBarScrolls ? (
+        <View style={[styles.appBar, { paddingHorizontal: layout.horizontalPadding }]}>{appBar}</View>
+      ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
+        contentContainerStyle={[styles.scrollContent, !scrolls && (viewportHeight === null ? styles.fillContent : { height: viewportHeight }), (presentation === 'task' || presentation === 'stackFixed') && styles.taskContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
+        onLayout={(event) => {
+          const next = Math.round(event.nativeEvent.layout.height);
+          setViewportHeight((current) => (current === next ? current : next));
+        }}
+        ref={viewport}
+        scrollEnabled={scrolls}
+        // flexBasis 0: the viewport is sized by the screen, never by its content, so onLayout reports the visible height.
+        style={styles.fill}
       >
-        <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
-          {!operationalContext ? <View style={styles.brandRow}>
+        {appBar && appBarScrolls ? <View style={styles.scrolledAppBar}>{appBar}</View> : null}
+        <View style={[styles.content, !scrolls && styles.fill, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
+          {!operationalContext && !chromeless ? <View style={styles.brandRow}>
             <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
               <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
               <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
@@ -85,8 +143,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
             </Pressable>
           </View> : null}
-          {operationalContext ? <OperationalContext context={operationalContext} /> : null}
-          {showHeading && titleKey !== 'runtime.signIn.title' ? (
+          {showHeading && !chromeless && titleKey !== 'runtime.signIn.title' ? (
             <View style={styles.headingCopy}>
               <Text accessibilityRole="header" allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
                 style={[styles.title, { color: palette.text }]}>{t(titleKey)}</Text>
@@ -114,7 +171,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               {t('direction.restartRequired')}
             </Text>
           ) : null}
-          {children}
+          <ScaffoldViewportContext.Provider value={viewportContext}>{children}</ScaffoldViewportContext.Provider>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -122,6 +179,14 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
 }
 
 const styles = StyleSheet.create({
+  appBar: { paddingTop: 8 },
+  appBarInner: { alignSelf: 'center', width: '100%' },
+  scrolledAppBar: { marginBottom: 12 },
+  fill: { flex: 1 },
+  // Before the viewport is measured; afterwards an explicit height replaces it.
+  fillContent: { flex: 1 },
+  // Task mode: the pinned frame owns the bottom edge, so no scroll padding below it.
+  taskContent: { paddingBottom: 0, paddingTop: 8 },
   keyboardDismiss: {
     alignItems: 'center',
     borderBottomWidth: 1,

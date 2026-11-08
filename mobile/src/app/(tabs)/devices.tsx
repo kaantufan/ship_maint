@@ -6,7 +6,7 @@ import { RuntimeScaffold } from '@/components/RuntimeScaffold';
 export default function DevicesRoute() {
   const router = useRouter();
   return (
-    <RuntimeScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+    <RuntimeScaffold showHeading titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
       <DeviceRecoveryPanel onBack={() => router.replace('/(tabs)/more')} />
     </RuntimeScaffold>
   );

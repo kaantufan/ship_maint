@@ -9,19 +9,22 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
-import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION, TAB_ICONS } from '@/components/NavigationTab';
+import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarPlacement, resolveTabRailWidth, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION, TAB_ICONS, TAB_RAIL } from '@/components/NavigationTab';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
+import { TabBadgeSync } from '@/components/TabBadgeSync';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
+import { canReadAssets, canReadInbox, canReviewWork } from '@/runtime/fieldOperations';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
+import { useNavigationStore } from '@/store/navigationStore';
 
 export { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarHeight,
-  TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
+  resolveTabBarPlacement, resolveTabRailWidth, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
 
 export default function TabLayout() {
   const { t } = useTranslation();
@@ -30,10 +33,27 @@ export default function TabLayout() {
   const { bottom: bottomInset } = useSafeAreaInsets();
   const tabBarLayout = resolveTabBarLayout({ width, height, fontScale }, bottomInset);
   const responsiveLayout = resolveResponsiveLayout({ width, height, fontScale }).layout;
+  const railPlacement = resolveTabBarPlacement({ width, height, fontScale }) === 'left';
+  // Width only (no height): a left rail spans the screen, a bottom bar is sized by its content.
+  const tabBarStyle = railPlacement
+    ? {
+        backgroundColor: palette.surface,
+        borderColor: palette.border,
+        paddingEnd: TAB_RAIL.edgePadding,
+        paddingStart: TAB_RAIL.edgePadding,
+        width: resolveTabRailWidth({ width, height, fontScale }),
+      }
+    : {
+        backgroundColor: palette.surface,
+        borderTopColor: palette.border,
+        ...tabBarLayout,
+      };
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
   const segments = useSegments();
+  const taskMode = useNavigationStore((state) => state.taskMode);
+  const badges = useNavigationStore((state) => state.badges);
   const deviceRoute = segments.at(-1) === 'devices';
   const facilitySelectionRequired = snapshot.phase === 'FACILITY_SELECTION_REQUIRED';
   const facilityUnavailable = snapshot.phase === 'STALE_AUTHORIZATION'
@@ -50,6 +70,25 @@ export default function TabLayout() {
 
   const blocked = (snapshot.phase === 'STALE_AUTHORIZATION' && !facilityUnavailable)
     || snapshot.phase === 'ERROR';
+  // Role-gated tabs. `href: null` hides a tab; an absent href (undefined) keeps it a plain tab button.
+  // Any other href value would wrap the tab in a Link.
+  const fieldContext = runtime.field.context();
+  const scoped = Boolean(fieldContext.principal && fieldContext.facility);
+  const hiddenTabs: Record<string, boolean> = {
+    work: !canReviewWork(fieldContext),
+    assets: scoped && !canReadAssets(fieldContext),
+    inbox: scoped && !canReadInbox(fieldContext),
+  };
+  const tabBadgeOptions = (routeId: string, accessibilityLabelKey: string) => {
+    const count = routeId === 'work' ? badges.approvals : routeId === 'inbox' ? badges.notifications : null;
+    return count
+      ? {
+          tabBarAccessibilityLabel: `${t(accessibilityLabelKey)}, ${t('accessibility.badgeCount', { count })}`,
+          tabBarBadge: count,
+          tabBarBadgeStyle: { backgroundColor: palette.critical, color: palette.onAction },
+        }
+      : { tabBarAccessibilityLabel: t(accessibilityLabelKey) };
+  };
   return (
     <SecureUnlockGate
       initialState={blocked
@@ -81,8 +120,9 @@ export default function TabLayout() {
       ) : (
         <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
           <FacilitySelectionGate>
+            <TabBadgeSync />
             <Tabs
-              initialRouteName="index"
+              initialRouteName="(home)"
               backBehavior="history"
               safeAreaInsets={{ bottom: 0 }}
               screenOptions={{
@@ -95,11 +135,9 @@ export default function TabLayout() {
                   minHeight: tokens.size.minimumTouchTarget,
                 },
                 tabBarLabelPosition: TAB_BAR_LABEL_POSITION,
-                tabBarStyle: {
-                  backgroundColor: palette.surface,
-                  borderTopColor: palette.border,
-                  ...tabBarLayout,
-                },
+                // expo-router rejects uikit + left + below-icon, so the rail uses the material variant.
+                ...(railPlacement ? { tabBarPosition: 'left' as const, tabBarVariant: 'material' as const } : {}),
+                tabBarStyle,
               }}
             >
               <Tabs.Screen name="devices" options={{ href: null, tabBarStyle: { display: 'none' } }} />
@@ -108,7 +146,10 @@ export default function TabLayout() {
                   key={route.id}
                   name={route.route}
                   options={{
-                    tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
+                    ...(hiddenTabs[route.id] ? { href: null } : {}),
+                    // Per-route options apply only while that route is focused, so other tabs keep their bar.
+                    ...(route.id === 'my-work' && taskMode ? { tabBarStyle: { display: 'none' as const } } : {}),
+                    ...tabBadgeOptions(route.id, route.accessibilityLabelKey),
                     tabBarIcon: ({ focused }) => (
                       <TabSelectionIndicator
                         selected={focused}

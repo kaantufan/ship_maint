@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { useAppTheme } from '@/design/theme';
 import { useMobileRuntime } from '@/runtime/context';
 import { canCreateRequest } from '@/runtime/fieldOperations';
+import { Button } from './Button';
 import { FoundationPanel } from './FoundationPanel';
 import { MotionPressable } from './motion';
 
@@ -119,16 +120,14 @@ export function RequestComposer() {
           )} />
         ))}
       </View>
-      <MotionPressable
-        accessibilityRole="button"
-        accessibilityState={{ busy: mutation.isPending, disabled }}
+      <Button
+        busy={mutation.isPending}
         disabled={disabled}
+        label={t(mutation.isPending ? 'field.requests.creating' : 'field.requests.create')}
         onPress={form.handleSubmit((value) => mutation.mutate(value))}
-        style={[styles.submit, { backgroundColor: palette.action, minHeight: tokens.size.minimumTouchTarget, opacity: disabled ? 0.55 : 1 }]}
         testID="request-submit"
-      >
-        <Text style={[styles.submitText, { color: palette.onAction }]}>{t(mutation.isPending ? 'field.requests.creating' : 'field.requests.create')}</Text>
-      </MotionPressable>
+        variant="primary"
+      />
       {mutation.isError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('states.needsAction.label')}</Text> : null}
       {mutation.isSuccess ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]}>{t('field.requests.created')}</Text> : null}
     </View>
@@ -144,7 +143,5 @@ const styles = StyleSheet.create({
   multiline: { minHeight: 96, paddingTop: 12, textAlignVertical: 'top' },
   priorities: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   priority: { alignItems: 'center', borderRadius: 24, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
-  submit: { alignItems: 'center', borderRadius: 24, justifyContent: 'center', paddingHorizontal: 16 },
-  submitText: { fontSize: 16, fontWeight: '800' },
   title: { fontSize: 18, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
 });
