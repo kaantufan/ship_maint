@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Keyboard, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/design/theme';
@@ -34,6 +34,14 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   const [keyboardOverlap, setKeyboardOverlap] = useState(0);
   const keyboardTop = useRef<number | null>(Keyboard.metrics()?.screenY ?? null);
   const viewport = use(ScaffoldViewportContext);
+  // A text-size change reflows everything above this frame without changing the frame's own layout, so the
+  // cached top is stale and no onLayout would correct it: drop it (the frame fills) and measure again.
+  const { fontScale } = useWindowDimensions();
+  const [measuredScale, setMeasuredScale] = useState(fontScale);
+  if (measuredScale !== fontScale) {
+    setMeasuredScale(fontScale);
+    setTop(null);
+  }
   const height = viewport !== null && top !== null && viewport.height > top
     ? Math.max(0, viewport.height - top - keyboardOverlap)
     : null;

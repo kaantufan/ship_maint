@@ -1,7 +1,8 @@
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 

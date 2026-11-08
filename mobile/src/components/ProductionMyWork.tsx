@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useIsFocused } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { FoundationPanel } from './FoundationPanel';

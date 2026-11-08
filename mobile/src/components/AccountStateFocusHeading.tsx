@@ -1,10 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import { useEffect, useRef } from 'react';
-import {
-  Text,
-  type StyleProp,
-  type TextStyle,
-} from 'react-native';
+import { type StyleProp, type Text as RNText, type TextStyle } from 'react-native';
+import { AppText as Text } from './AppText';
 import { focusAccountStateHeading } from '@/presentation/accountStateAccessibility';
 
 export function AccountStateFocusHeading({ children, focusKey, maxFontSizeMultiplier, style }: PropsWithChildren<{
@@ -12,7 +9,7 @@ export function AccountStateFocusHeading({ children, focusKey, maxFontSizeMultip
   maxFontSizeMultiplier?: number;
   style?: StyleProp<TextStyle>;
 }>) {
-  const headingRef = useRef<Text>(null);
+  const headingRef = useRef<RNText>(null);
 
   useEffect(() => {
     focusAccountStateHeading(headingRef.current);

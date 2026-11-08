@@ -1,7 +1,8 @@
 import { createEvidenceDiagnostics, safeEvidenceMutationError, type EvidenceDiagnosticSink } from '@/evidence/diagnostics';
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable, StyleSheet, type Text as RNText, TextInput, View, useWindowDimensions } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
@@ -133,7 +134,7 @@ function WorkExecutionRunnerSession({
   summary = null,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
-  const progressTarget = useRef<Text>(null);
+  const progressTarget = useRef<RNText>(null);
   const { width, height, fontScale } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
   const [openedByUser, setOpened] = useState(Boolean(initialDraft) || initiallyOpened);

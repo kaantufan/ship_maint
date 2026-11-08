@@ -1,5 +1,6 @@
 import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
 import { MobileApiError, MobileProtocolError } from '@/api/client';

@@ -1,6 +1,7 @@
 import type { ComponentProps, PropsWithChildren } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Pressable, StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
 import { StatusLabel } from './StatusLabel';

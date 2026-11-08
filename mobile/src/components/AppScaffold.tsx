@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Keyboard, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppText as Text } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 

@@ -1,7 +1,8 @@
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
 
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
 import { StatusLabel } from './StatusLabel';
