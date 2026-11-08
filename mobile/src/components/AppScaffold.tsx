@@ -166,7 +166,8 @@ export function AppScaffold({
               {t('direction.restartRequired')}
             </Text>
           ) : null}
-          <ViewportBottomContext.Provider value={viewportBottom}>{children}</ViewportBottomContext.Provider>
+          {/* Only fixed presentations bound PinnedFrame; in a scrolling body window coordinates move with the scroll. */}
+          <ViewportBottomContext.Provider value={scrolls ? null : viewportBottom}>{children}</ViewportBottomContext.Provider>
         </View>
       </ScrollView>
     </SafeAreaView>

@@ -223,12 +223,15 @@ export function ProductionMyWork() {
   // detail screen is on top, this stays mounted (R1) but must not swallow Back or hide the tab bar.
   const rootFocused = useIsFocused();
   const taskModeActive = taskMode && rootFocused;
+  // Hardware Back closes any open work item (overview, task or receipt), not only task mode.
+  const openWorkActive = rootFocused && !requester && selectedWork !== null && !browsingAssignedWork
+    && (runtimeError || (!blocked && !loading));
   useEffect(() => {
     setTaskMode(taskModeActive);
     return () => setTaskMode(false);
   }, [setTaskMode, taskModeActive]);
   useEffect(() => {
-    if (!taskModeActive) return undefined;
+    if (!openWorkActive) return undefined;
     // Same rule as the close button: never leave while an evidence write is in flight.
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!evidenceNavigation.current.blocked) {
@@ -237,7 +240,7 @@ export function ProductionMyWork() {
       return true;
     });
     return () => subscription.remove();
-  }, [selectedScope, taskModeActive]);
+  }, [openWorkActive, selectedScope]);
   const assignedWorkList = !requester ? (
     <AssignedWorkList
       onSelect={async (localId) => {

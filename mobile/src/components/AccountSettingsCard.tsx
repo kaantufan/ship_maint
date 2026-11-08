@@ -113,7 +113,9 @@ function RadioChoice({ label, selected, onPress, testID, disabled = false, colum
       style={({ pressed }) => [styles.choice, {
         backgroundColor: pressed ? palette.border : 'transparent',
         borderColor: focused ? palette.focus : palette.border,
-        borderTopWidth: focused ? tokens.accessibility.focusIndicatorWidth : divider ? StyleSheet.hairlineWidth : 0,
+        ...(focused
+          ? { borderWidth: tokens.accessibility.focusIndicatorWidth }
+          : { borderTopWidth: divider ? StyleSheet.hairlineWidth : 0 }),
         minHeight: tokens.size.minimumTouchTarget,
         width: columns === 2 ? '50%' : '100%',
       }]}

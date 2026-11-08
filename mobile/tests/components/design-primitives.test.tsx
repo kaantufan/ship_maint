@@ -121,6 +121,15 @@ describe('ListSection', () => {
     expect(flat(view.getByTestId('row-a')).minHeight).toBeGreaterThanOrEqual(56);
   });
 
+  test('rows draw a full focus ring for keyboard and switch-control users', () => {
+    const view = render(<ListSection><ListRow onPress={jest.fn()} testID="row" title="Security" /></ListSection>);
+    expect(flat(view.getByTestId('row')).borderWidth ?? 0).toBe(0);
+    fireEvent(view.getByTestId('row'), 'focus');
+    expect(flat(view.getByTestId('row')).borderWidth).toBe(tokens.accessibility.focusIndicatorWidth);
+    fireEvent(view.getByTestId('row'), 'blur');
+    expect(flat(view.getByTestId('row')).borderWidth ?? 0).toBe(0);
+  });
+
   test('a section of radio rows is a radio group; mixed sections are not', () => {
     const view = render(
       <>

@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react';
+import { Children, isValidElement, useState, type ComponentProps, type ReactNode } from 'react';
 import { I18nManager, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '@/design/theme';
@@ -80,6 +80,7 @@ export function ListRow({
   testID: string;
 }) {
   const { palette, tokens } = useAppTheme();
+  const [focused, setFocused] = useState(false);
   const textColor = disabled ? palette.disabledText : palette.text;
   const mutedColor = disabled ? palette.disabledText : palette.mutedText;
   const radio = role === 'radio';
@@ -106,8 +107,10 @@ export function ListRow({
       accessibilityRole={role}
       accessibilityState={radio ? { checked: selected, disabled } : { disabled }}
       disabled={disabled}
+      onBlur={() => setFocused(false)}
+      onFocus={() => setFocused(true)}
       onPress={() => { void Promise.resolve(onPress?.()).catch(() => undefined); }}
-      style={[styles.row, style]}
+      style={[styles.row, style, focused && { borderColor: palette.focus, borderWidth: tokens.accessibility.focusIndicatorWidth }]}
       testID={testID}
     >
       {body}

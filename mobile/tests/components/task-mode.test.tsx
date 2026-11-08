@@ -197,3 +197,12 @@ test('the not-started overview and submitted receipts keep the tab bar: only an 
   expect(useNavigationStore.getState().taskMode).toBe(true);
   expect(mockRunnerMounts).toBe(1);
 });
+
+test('hardware Back closes an open not-started item even though it is not task mode', () => {
+  mockDraft = null;
+  const view = render(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+  expect(backPress).not.toBeNull();
+  act(() => { backPress!(); });
+  expect(view.getByTestId(`assigned-work-item-${work.workOrderId}`)).toBeOnTheScreen();
+});
