@@ -1,11 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import { AccessibleStateMessage, type AccessibleStateTone } from './AccessibleStateMessage';
 import { Button } from './Button';
+import { SkeletonList } from './Skeleton';
 
 export type FieldState =
   | 'loading'
@@ -88,19 +89,11 @@ export function FieldStatePanel({
         title={title ?? t(`states.${state}.title`)}
         tone={tone}
       />
-      {state === 'loading' ? (
-        <ActivityIndicator
-          accessibilityLabel={t('states.loading.title')}
-          accessibilityElementsHidden
-          color={palette.action}
-          importantForAccessibility="no"
-          testID={`${testID}-progress`}
-        />
-      ) : null}
+      {state === 'loading' ? <SkeletonList testID={`${testID}-progress`} /> : null}
       {onRetry ? (
         <Button
           disabled={retryDisabled}
-          label={t('actions.retry')}
+          label={t(state === 'empty' ? 'actions.refresh' : 'actions.retry')}
           onPress={onRetry}
           testID={`${testID}-retry`}
         />

@@ -94,6 +94,7 @@
     "open": "Открыть",
     "openQr": "Сканировать QR актива",
     "retry": "Повторить",
+    "refresh": "Refresh",
     "review": "Проверить",
     "continue": "Продолжить",
     "switchTheme": "Сменить тему",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "Доступные действия восстановления: {{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "Нет активных операций устройства, требующих внимания.",
       "syncNow": "Синхронизировать",
       "facilityTitle": "Активный объект",
       "facilityDescription": "При смене объекта повторно загружаются возможности, работы и область авторизации.",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "Язык и направление текста",
       "languageDescription": "После перезапуска арабский язык переключает интерфейс в режим RTL.",
       "accessibilityTitle": "Специальные возможности",

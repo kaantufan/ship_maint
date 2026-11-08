@@ -24,6 +24,8 @@ import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { ListRow, ListSection } from './ListSection';
 import { PinnedFrame } from './PinnedFrame';
+import { useScaffoldRefresh } from './ScaffoldRefresh';
+import { SuccessNotice } from './SuccessNotice';
 import { StatusLabel } from './StatusLabel';
 
 function QueryState({ online, pending, error, empty, retry }: {
@@ -43,6 +45,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
   const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const detail = useWorkDetail(workOrderId);
+  useScaffoldRefresh(() => detail.query.refetch());
   const context = runtime.field.context();
   const reviewIdentity = useRef<{ intent: string; idempotencyKey: string } | null>(null);
   const reviewFlight = useRef<{ intent: string; promise: Promise<unknown> } | null>(null);
@@ -210,6 +213,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
         ) : null}
         {visibleReviewReceipt ? (
           <View accessibilityLiveRegion="polite" style={styles.review} testID="work-review-receipt">
+            <SuccessNotice message={t('field.work.reviewReceived')} />
             <Text style={[styles.meta, { color: palette.success }]}>
               {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
             </Text>
@@ -267,6 +271,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
       ) : null}
       {visibleReviewReceipt ? (
         <View accessibilityLiveRegion="polite" style={styles.review} testID="work-review-receipt">
+          <SuccessNotice message={t('field.work.reviewReceived')} />
           <Text style={[styles.meta, { color: palette.success }]}>
             {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
           </Text>
@@ -289,6 +294,7 @@ export function RequestDetail({ requestId }: { requestId: string }) {
   const { t } = useTranslation();
   const { snapshot } = useMobileRuntime();
   const requestDetail = useRequestDetail(requestId);
+  useScaffoldRefresh(() => requestDetail.query.refetch());
   if (!snapshot.activeFacility) return <FieldStatePanel state="permissionDenied" testID="work-no-facility" />;
   return (
     <FieldProjectionState
@@ -314,6 +320,7 @@ export function RequestList({ onOpen, selectedId = null }: { onOpen(recordId: st
   const { t } = useTranslation();
   const { snapshot } = useMobileRuntime();
   const requests = useRequests();
+  useScaffoldRefresh(() => requests.query.refetch());
   const requestRecords = requests.query.data?.data?.requests ?? [];
   return (
     <FieldProjectionState
@@ -338,6 +345,7 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
   const role = runtime.field.context().principal?.role;
   const inbox = useInbox();
   const operational = useOperationalProjection();
+  useScaffoldRefresh(() => Promise.all([inbox.query.refetch(), operational.query.refetch()]));
   const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
   return (
     <View style={styles.stack}>
@@ -350,6 +358,7 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
       ) : null}
       <FieldProjectionState
         empty={records.length === 0}
+        emptyTitle={t('field.work.facilityEmptyTitle')}
         error={inbox.query.error}
         onRetry={() => void inbox.query.refetch()}
         pending={inbox.query.isPending}
@@ -405,6 +414,7 @@ export function ApprovalsList({ onOpen, selectedId = null }: { onOpen(recordId: 
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
+  useScaffoldRefresh(() => inbox.query.refetch());
   // The tab disappears when the role loses review rights but stays mounted, so fail closed here.
   if (!canReviewWork(runtime.field.context())) return <FieldStatePanel state="permissionDenied" testID="approvals-denied" />;
   const records = approvalQueueItems(inbox.query.data?.data?.items ?? []);

@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
+import { StateTransition } from './motion';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -34,9 +35,11 @@ export function StatusLabel({ label, tone, icon, testID }: StatusLabelProps) {
   }[tone];
 
   return (
-    <View
+    // The chip eases between states (a retry becoming "Saved to server") instead of snapping.
+    <StateTransition
       accessibilityLabel={label}
       accessibilityRole="text"
+      stateKey={`${tone}:${label}`}
       style={[styles.container, { backgroundColor: background, borderRadius: tokens.radius.pill }]}
       testID={testID}
     >
@@ -48,7 +51,7 @@ export function StatusLabel({ label, tone, icon, testID }: StatusLabelProps) {
       >
         {label}
       </Text>
-    </View>
+    </StateTransition>
   );
 }
 

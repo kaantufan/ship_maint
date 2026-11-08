@@ -94,6 +94,7 @@
     "open": "開く",
     "openQr": "設備QRをスキャン",
     "retry": "再試行",
+    "refresh": "Refresh",
     "review": "確認",
     "continue": "続行",
     "switchTheme": "テーマを切り替え",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "利用可能な復旧操作：{{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "対応が必要な端末操作はありません。",
       "syncNow": "今すぐ同期",
       "facilityTitle": "現在の施設",
       "facilityDescription": "施設を変更すると、機能、作業、権限範囲が再読み込みされます。",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "言語と文字方向",
       "languageDescription": "アラビア語では再起動後にネイティブ画面がRTLへ切り替わります。",
       "accessibilityTitle": "アクセシビリティ",

@@ -84,6 +84,7 @@ export function useMotion() {
 
 export type MotionPressableProps = PressableProps & Readonly<{ busy?: boolean }>;
 export function MotionPressable({ busy = false, disabled = false, accessibilityState, style, ...props }: MotionPressableProps) {
+  const { reduceMotion, active } = useMotion();
   const effectiveBusy = busy || accessibilityState?.busy === true;
   const effectiveDisabled = disabled || effectiveBusy || accessibilityState?.disabled === true;
   return (
@@ -94,7 +95,10 @@ export function MotionPressable({ busy = false, disabled = false, accessibilityS
       accessibilityState={{ ...accessibilityState, disabled: effectiveDisabled, busy: effectiveBusy }}
       style={(state) => {
         const base = typeof style === 'function' ? style(state) : style;
-        return [{ minHeight: 48, minWidth: 48 }, base, state.pressed && !effectiveDisabled ? { opacity: 0.85 } : null];
+        return [{ minHeight: 48, minWidth: 48 }, base, state.pressed && !effectiveDisabled
+          // A slight press-in (transform only, so no layout shift); Reduce Motion keeps the opacity cue alone.
+          ? { opacity: 0.85, ...(reduceMotion || !active ? null : { transform: [{ scale: 0.98 }] }) }
+          : null];
       }}
     />
   );
@@ -185,6 +189,30 @@ export function ContainerTransition({
     <Animated.View
       {...viewProps}
       style={[style, { opacity, borderRadius: radiusValue }]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+// Fades and lifts a newly mounted item into place (transform and opacity only, so siblings never reflow).
+// Reduce Motion and a backgrounded app render it still.
+export function EnterTransition({ children, style, ...viewProps }: React.PropsWithChildren<ViewProps>) {
+  const { reduceMotion, active } = useMotion();
+  const duration = motionDuration('panel', { reduceMotion, active });
+  const [progress] = useState(() => new Animated.Value(duration === 0 ? 1 : 0));
+  useEffect(() => {
+    if (duration === 0) {
+      progress.setValue(1);
+      return undefined;
+    }
+    Animated.timing(progress, { toValue: 1, duration, easing: Easing.bezier(0.2, 0, 0, 1), useNativeDriver: true }).start();
+    return () => progress.stopAnimation();
+  }, [duration, progress]);
+  return (
+    <Animated.View
+      {...viewProps}
+      style={[style, { opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}
     >
       {children}
     </Animated.View>

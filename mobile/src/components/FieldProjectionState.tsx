@@ -165,6 +165,6 @@ export function FieldProjectionState({
   if (pending) return <FieldStatePanel state="loading" testID={`${testID}-loading`} />;
   if (state === undefined && issue) return renderIssue(issue);
   if (state === undefined) return renderIssue(resolveCriticalScreenIssue({ online, error }));
-  if (state === 'FRESH' && empty) return <FieldStatePanel {...(emptyDescription ? { description: emptyDescription } : {})} {...(emptyTitle ? { title: emptyTitle } : {})} state="empty" testID={`${testID}-empty`} />;
+  if (state === 'FRESH' && empty) return <FieldStatePanel {...(emptyDescription ? { description: emptyDescription } : {})} {...(emptyTitle ? { title: emptyTitle } : {})} {...(onRetry ? { onRetry } : {})} state="empty" testID={`${testID}-empty`} />;
   return <View style={{ gap: 12 }}>{children}</View>;
 }

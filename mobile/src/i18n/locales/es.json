@@ -94,6 +94,7 @@
     "open": "Abrir",
     "openQr": "Escanear QR del activo",
     "retry": "Reintentar",
+    "refresh": "Refresh",
     "review": "Revisar",
     "continue": "Continuar",
     "switchTheme": "Cambiar tema",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "Acciones de recuperación disponibles: {{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "Ninguna operación activa del dispositivo requiere atención.",
       "syncNow": "Sincronizar ahora",
       "facilityTitle": "Instalación activa",
       "facilityDescription": "Al cambiar de instalación se recargan las capacidades, el trabajo y el ámbito de autorización.",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "Idioma y dirección",
       "languageDescription": "El árabe cambia la interfaz nativa a RTL después de reiniciar.",
       "accessibilityTitle": "Accesibilidad",

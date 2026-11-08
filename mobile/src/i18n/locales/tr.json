@@ -94,6 +94,7 @@
     "open": "Aç",
     "openQr": "Varlık QR kodunu tara",
     "retry": "Yeniden dene",
+    "refresh": "Yenile",
     "review": "İncele",
     "continue": "Devam et",
     "switchTheme": "Temayı değiştir",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Düzeltme istemek için not yaz",
       "reviewOnlineRequired": "Onay için bağlantı gerekir",
       "checklistSummary": "Kontroller: {{done}}/{{total}}",
-      "commentsValue": "Yorumlar: {{count}}"
+      "commentsValue": "Yorumlar: {{count}}",
+      "facilityEmptyTitle": "İş emri yok",
+      "reviewReceived": "Kararınız sunucu tarafından alındı."
     },
     "approvals": {
       "pending": "İnceleme bekliyor",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}",
       "actionNeeded": "İşlem gerekli",
-      "recent": "Son güncellenenler"
+      "recent": "Son güncellenenler",
+      "emptyTitle": "Henüz bildirim yok"
     },
     "more": {
       "noPendingDescription": "İşlem gerektiren etkin bir cihaz kaydı yok.",
       "syncNow": "Şimdi eşitle",
       "facilityTitle": "Etkin tesis",
       "facilityDescription": "Tesis değiştirildiğinde yetenek, iş ve yetki kapsamı yeniden yüklenir.",
+      "facilitySwitched": "{{facility}} tesisine geçildi.",
       "languageTitle": "Dil ve yön",
       "languageDescription": "Arapça seçildiğinde yeniden başlatmadan sonra yerel arayüz RTL olur.",
       "accessibilityTitle": "Erişilebilirlik",

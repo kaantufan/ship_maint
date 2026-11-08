@@ -94,6 +94,7 @@
     "open": "Abrir",
     "openQr": "Ler QR do ativo",
     "retry": "Tentar novamente",
+    "refresh": "Refresh",
     "review": "Revisar",
     "continue": "Continuar",
     "switchTheme": "Alternar tema",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "Ações de recuperação disponíveis: {{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "Nenhuma operação ativa do dispositivo precisa de atenção.",
       "syncNow": "Sincronizar agora",
       "facilityTitle": "Instalação ativa",
       "facilityDescription": "Alterar a instalação recarrega os recursos, o trabalho e o escopo de autorização.",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "Idioma e direção",
       "languageDescription": "O árabe muda a interface nativa para RTL após reiniciar.",
       "accessibilityTitle": "Acessibilidade",

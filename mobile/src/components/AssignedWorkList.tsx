@@ -63,7 +63,7 @@ export function WorkCard({
             <Ionicons accessible={false} name="construct-outline" size={24} color={palette.action} />
           </View>
           <View style={styles.copy}>
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.itemTitle, { color: palette.text }]}>{title}</Text>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.itemTitle, tokens.typography.headline, { color: palette.text }]}>{title}</Text>
             {subtitle ? <Text maxFontSizeMultiplier={tokens.type.maximumScale}
               style={[styles.body, { color: palette.mutedText }]}>{subtitle}</Text> : null}
           </View>
@@ -205,7 +205,7 @@ const styles = StyleSheet.create({
   copy: { flex: 1, gap: 4, minWidth: 100 },
   item: { gap: 8, padding: 14 },
   itemRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12, width: '100%' },
-  itemTitle: { fontSize: 17, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  itemTitle: { fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   pressable: { borderRadius: 16, gap: 8, padding: 0 },
   progress: { gap: 4 },
   progressLabel: { fontSize: 13, lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },

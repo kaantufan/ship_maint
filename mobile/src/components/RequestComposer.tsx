@@ -14,6 +14,7 @@ import { canCreateRequest } from '@/runtime/fieldOperations';
 import { Button } from './Button';
 import { FoundationPanel } from './FoundationPanel';
 import { MotionPressable } from './motion';
+import { SuccessNotice } from './SuccessNotice';
 
 const RequestFormSchema = z.object({
   title: z.string().trim().min(1).max(160),
@@ -130,7 +131,7 @@ export function RequestComposer() {
         variant="primary"
       />
       {mutation.isError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('states.needsAction.label')}</Text> : null}
-      {mutation.isSuccess ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]}>{t('field.requests.created')}</Text> : null}
+      {mutation.isSuccess ? <SuccessNotice message={t('field.requests.created')} testID="request-created" /> : null}
     </View>
   );
 }

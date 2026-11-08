@@ -18,6 +18,7 @@ import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
 import { ListRow, ListSection } from './ListSection';
 import { FieldStatePanel } from './FieldStatePanel';
+import { useScaffoldRefresh } from './ScaffoldRefresh';
 
 const CRITICALITY_TONES = { LOW: 'neutral', MEDIUM: 'active', HIGH: 'warning', CRITICAL: 'critical' } as const;
 
@@ -34,6 +35,7 @@ export function AssetDetail({ assetId }: { assetId: string }) {
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const detail = useAssetDetail(assetId);
+  useScaffoldRefresh(() => detail.query.refetch());
   const authorized = canReadAssets(runtime.field.context());
   if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
   const asset = detail.query.data?.data;
@@ -75,6 +77,7 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
   const [scanLocked, setScanLocked] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const assets = useAssets(search);
+  useScaffoldRefresh(() => assets.query.refetch());
   const openAsset = (assetId: string) => {
     if (onOpen) onOpen(assetId);
     else router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: assetId } });

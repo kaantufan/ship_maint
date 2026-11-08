@@ -94,6 +94,7 @@
     "open": "열기",
     "openQr": "자산 QR 스캔",
     "retry": "다시 시도",
+    "refresh": "Refresh",
     "review": "검토",
     "continue": "계속",
     "switchTheme": "테마 전환",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "사용 가능한 복구 작업: {{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "확인이 필요한 활성 기기 작업이 없습니다.",
       "syncNow": "지금 동기화",
       "facilityTitle": "현재 시설",
       "facilityDescription": "시설을 변경하면 기능, 작업 및 권한 범위를 다시 불러옵니다.",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "언어 및 방향",
       "languageDescription": "아랍어를 선택하면 재시작 후 기본 인터페이스가 RTL로 전환됩니다.",
       "accessibilityTitle": "접근성",

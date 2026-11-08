@@ -94,6 +94,7 @@
     "open": "Öffnen",
     "openQr": "Anlagen-QR scannen",
     "retry": "Erneut versuchen",
+    "refresh": "Refresh",
     "review": "Prüfen",
     "continue": "Fortfahren",
     "switchTheme": "Thema wechseln",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "Verfügbare Wiederherstellung: {{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "Kein aktiver Gerätevorgang benötigt Aufmerksamkeit.",
       "syncNow": "Jetzt synchronisieren",
       "facilityTitle": "Aktiver Standort",
       "facilityDescription": "Ein Wechsel lädt Fähigkeiten, Arbeit und Berechtigungsumfang neu.",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "Sprache und Richtung",
       "languageDescription": "Arabisch stellt die native Oberfläche nach Neustart auf RTL.",
       "accessibilityTitle": "Barrierefreiheit",

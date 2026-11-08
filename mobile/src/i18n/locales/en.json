@@ -94,6 +94,7 @@
     "open": "Open",
     "openQr": "Scan asset QR",
     "retry": "Retry",
+    "refresh": "Refresh",
     "review": "Review",
     "continue": "Continue",
     "switchTheme": "Switch theme",
@@ -562,7 +563,9 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
-      "commentsValue": "Comments: {{count}}"
+      "commentsValue": "Comments: {{count}}",
+      "facilityEmptyTitle": "No work orders",
+      "reviewReceived": "Your decision was received by the server."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -598,13 +601,15 @@
       },
       "allowedActions": "Available recovery actions: {{actions}}",
       "actionNeeded": "Action needed",
-      "recent": "Recently updated"
+      "recent": "Recently updated",
+      "emptyTitle": "No notifications yet"
     },
     "more": {
       "noPendingDescription": "No active device operation needs attention.",
       "syncNow": "Sync now",
       "facilityTitle": "Active facility",
       "facilityDescription": "Changing facility reloads capability, work and authorization scope.",
+      "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "Language and direction",
       "languageDescription": "Arabic switches the native interface to RTL after restart.",
       "accessibilityTitle": "Accessibility",
