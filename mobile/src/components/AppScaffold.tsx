@@ -44,6 +44,20 @@ export function AppScaffold({
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const chromeless = presentation === 'stack' || presentation === 'stackFixed' || presentation === 'task';
   const scrolls = presentation === 'tab' || presentation === 'stack';
+  const appBar = operationalContext && !chromeless ? (
+    <View style={[styles.appBarInner, { maxWidth: layout.contentWidth }]}>
+      <OperationalContext
+        context={operationalContext}
+        onFacilityPress={onFacilityPress}
+        onSyncPress={onSyncPress}
+        roleName={roleName}
+        trailing={appBarTrailing}
+      />
+    </View>
+  ) : null;
+  // At large text sizes a fixed app bar would take a third of the screen and cover scrolled content,
+  // so it scrolls away with the body instead. Placeholders keep the body's position stable (R1).
+  const appBarScrolls = scrolls && layout.scaledText;
   // A ScrollView's content container has an unbounded main axis, so flex cannot cap it: non-scrolling
   // presentations pin it to the measured viewport height (flex: 1 until the first layout).
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
@@ -76,18 +90,8 @@ export function AppScaffold({
           </Text>
         </Pressable>
       ) : null}
-      {operationalContext && !chromeless ? (
-        <View style={[styles.appBar, { paddingHorizontal: layout.horizontalPadding }]}>
-          <View style={[styles.appBarInner, { maxWidth: layout.contentWidth }]}>
-            <OperationalContext
-              context={operationalContext}
-              onFacilityPress={onFacilityPress}
-              onSyncPress={onSyncPress}
-              roleName={roleName}
-              trailing={appBarTrailing}
-            />
-          </View>
-        </View>
+      {appBar && !appBarScrolls ? (
+        <View style={[styles.appBar, { paddingHorizontal: layout.horizontalPadding }]}>{appBar}</View>
       ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
@@ -107,6 +111,7 @@ export function AppScaffold({
         // flexBasis 0: the viewport is sized by the screen, never by its content, so onLayout reports the visible height.
         style={styles.fill}
       >
+        {appBar && appBarScrolls ? <View style={styles.scrolledAppBar}>{appBar}</View> : null}
         <View style={[styles.content, !scrolls && styles.fill, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
           {!operationalContext && !chromeless ? <View style={styles.brandRow}>
             <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
@@ -171,6 +176,7 @@ export function AppScaffold({
 const styles = StyleSheet.create({
   appBar: { paddingTop: 8 },
   appBarInner: { alignSelf: 'center', width: '100%' },
+  scrolledAppBar: { marginBottom: 12 },
   fill: { flex: 1 },
   // Before the viewport is measured; afterwards an explicit height replaces it.
   fillContent: { flex: 1 },

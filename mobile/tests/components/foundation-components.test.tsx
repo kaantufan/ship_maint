@@ -1,6 +1,6 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Dimensions, StyleSheet, Text } from 'react-native';
+import { Dimensions, ScrollView, StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
 import { AssetDetail } from '@/components/AssetsBoard';
@@ -998,4 +998,26 @@ test('app bar keeps identity, role and one sync pill visible without a details t
   expect(onSyncPress).toHaveBeenCalledTimes(1);
   fireEvent.press(view.getByTestId('facility-context'));
   expect(onFacilityPress).toHaveBeenCalledTimes(1);
+});
+
+test('the app bar is fixed above the body, but scrolls with it at large text so it never covers content', () => {
+  const original = Dimensions.get('window');
+  const context = { facilityName: 'Vessel A', identityName: 'Mara', connection: 'online' as const, lastSuccessfulSync: null, saveState: null };
+  const appBarScrolls = (view: ReturnType<typeof render>) => {
+    const scroll = view.UNSAFE_getAllByType(ScrollView)[0]!;
+    return within(scroll).queryByTestId('operational-context') !== null;
+  };
+  try {
+    Dimensions.set({ window: { ...original, width: 402, height: 874, fontScale: 1 } });
+    const regular = render(<AppScaffold operationalContext={context} titleKey="screens.myWorkTitle" subtitleKey="screens.myWorkSubtitle"><Text>Body</Text></AppScaffold>);
+    expect(regular.getByTestId('operational-context')).toBeOnTheScreen();
+    expect(appBarScrolls(regular)).toBe(false);
+    regular.unmount();
+    Dimensions.set({ window: { ...original, width: 402, height: 874, fontScale: 2 } });
+    const large = render(<AppScaffold operationalContext={context} titleKey="screens.myWorkTitle" subtitleKey="screens.myWorkSubtitle"><Text>Body</Text></AppScaffold>);
+    expect(appBarScrolls(large)).toBe(true);
+    large.unmount();
+  } finally {
+    Dimensions.set({ window: original });
+  }
 });
