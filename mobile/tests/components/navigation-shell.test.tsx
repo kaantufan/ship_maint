@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -63,7 +64,7 @@ function renderTabs(role: string | null, workWrite = true) {
   mockRole = role;
   mockWorkWrite = workWrite;
   mockScreens.length = 0;
-  render(<SafeAreaProvider initialMetrics={metrics}><TabLayout /></SafeAreaProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><SafeAreaProvider initialMetrics={metrics}><TabLayout /></SafeAreaProvider></QueryClientProvider>);
   return Object.fromEntries(mockScreens.map((screen) => [screen.name, screen.options]));
 }
 
