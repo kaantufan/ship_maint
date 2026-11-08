@@ -212,9 +212,11 @@ export function ProductionMyWork() {
   const selectedWorkRunnerAllowed = !requester && selectedWork !== null && !blocked && !loading;
   const detail = useWorkDetail(selectedWorkRunnerAllowed ? selectedWork!.workOrderId : null);
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
-  // Task mode: the open work item fills the screen (tab bar hidden, dock pinned). Presentation only;
+  // Task mode: work being executed (an editable local draft) fills the screen (tab bar hidden, dock
+  // pinned). The not-started overview and submitted receipts keep the tab bar. Presentation only;
   // the runner stays mounted whether or not it is shown, so no state is lost when this flips.
   const taskMode = !requester && selectedWork !== null && !browsingAssignedWork
+    && selectedDraft?.status === 'LOCAL_DRAFT'
     && (runtimeError || (!blocked && !loading));
   const setTaskMode = useNavigationStore((state) => state.setTaskMode);
   // Back handling and the hidden tab bar belong to the (home) root only. When another tab or a pushed

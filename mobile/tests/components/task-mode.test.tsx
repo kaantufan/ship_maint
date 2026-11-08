@@ -24,6 +24,12 @@ const principal = {
   companyId: work.companyId, principalId: work.principalId, authzVersion: 7, role: 'TECHNICIAN',
   displayName: 'Mara', email: 'm@example.test', issuedAt: '2026-08-05T09:00:00.000Z',
 };
+// Task mode is work being executed: an editable local draft for the selected item.
+const draft = {
+  companyId: work.companyId, principalId: work.principalId, authzVersion: work.authzVersion,
+  facilityId: work.facilityId, localId: work.localId, workOrderId: work.workOrderId, status: 'LOCAL_DRAFT', checklist: [] as { answer: string | null }[],
+};
+let mockDraft: typeof draft | null = draft;
 let mockSelected: string | null = work.localId;
 let mockRunnerMounts = 0;
 let mockRunnerProps: { onEvidenceBusyChange?(busy: boolean): void } = {};
@@ -54,7 +60,7 @@ jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({
     runtime: mockRuntime,
-    snapshot: { ...mockBaseSnapshot, selectedWorkLocalId: mockSelected },
+    snapshot: { ...mockBaseSnapshot, selectedWorkLocalId: mockSelected, draft: mockDraft },
   }),
 }));
 jest.mock('@/field/queries', () => ({ useWorkDetail: () => ({ query: { data: undefined } }) }));
@@ -74,6 +80,7 @@ jest.mock('@/components/WorkExecutionRunner', () => {
 let backPress: (() => boolean) | null = null;
 beforeEach(() => {
   mockSelected = work.localId;
+  mockDraft = draft;
   mockFocused = true;
   mockRunnerMounts = 0;
   backPress = null;
@@ -173,4 +180,20 @@ test('task mode bounds the scaffold content to the viewport so the pinned footer
   expect(list).not.toHaveProperty('flex');
   expect(list).not.toHaveProperty('height');
   expect(view.UNSAFE_getAllByType(ScrollView)[0]!.props.scrollEnabled).toBe(true);
+});
+
+test('the not-started overview and submitted receipts keep the tab bar: only an editable draft is task mode', () => {
+  mockDraft = null;
+  const view = render(<MyWorkRoute />);
+  expect(view.getByTestId('work-runner')).toBeOnTheScreen();
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+
+  mockDraft = { ...draft, status: 'QUEUED' };
+  view.rerender(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+
+  mockDraft = draft;
+  view.rerender(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  expect(mockRunnerMounts).toBe(1);
 });
