@@ -21,6 +21,9 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   const scroll = useRef<ScrollView>(null);
   // KeyboardAvoidingView needs the frame's distance from the top of the window.
   const [offset, setOffset] = useState<number | null>(null);
+  // The footer is absolutely pinned to the frame's bottom (on device, flex let the body squeeze it
+  // off screen), so the body reserves its measured height as bottom padding.
+  const [footerHeight, setFooterHeight] = useState(0);
   const viewportBottom = use(ViewportBottomContext);
   const height = viewportBottom !== null && offset !== null && viewportBottom > offset ? viewportBottom - offset : null;
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [resetKey]);
@@ -36,24 +39,30 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
         keyboardVerticalOffset={offset ?? 0}
         style={styles.fill}
       >
-        <ScrollView
-          automaticallyAdjustKeyboardInsets
-          contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
-          ref={scroll}
-          style={styles.fill}
-        >
-          {children}
-        </ScrollView>
-        {footer ? (
-          <SafeAreaView
-            edges={['bottom']}
-            style={[styles.footer, { backgroundColor: palette.surface, borderTopColor: palette.border }]}
-            testID="pinned-footer"
+        <View style={styles.fill}>
+          <ScrollView
+            automaticallyAdjustKeyboardInsets
+            contentContainerStyle={[styles.body, footer ? { paddingBottom: footerHeight + 8 } : null]}
+            keyboardShouldPersistTaps="handled"
+            ref={scroll}
+            style={styles.fill}
           >
-            {footer}
-          </SafeAreaView>
-        ) : null}
+            {children}
+          </ScrollView>
+          {footer ? (
+            <SafeAreaView
+              edges={['bottom']}
+              onLayout={(event) => {
+                const next = Math.ceil(event.nativeEvent.layout.height);
+                setFooterHeight((current) => (current === next ? current : next));
+              }}
+              style={[styles.footer, { backgroundColor: palette.surface, borderTopColor: palette.border }]}
+              testID="pinned-footer"
+            >
+              {footer}
+            </SafeAreaView>
+          ) : null}
+        </View>
       </KeyboardAvoidingView>
     </View>
   );
@@ -62,5 +71,5 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
 const styles = StyleSheet.create({
   body: { flexGrow: 1, gap: 12, paddingVertical: 8 },
   fill: { flex: 1 },
-  footer: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 4, paddingTop: 8 },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth, bottom: 0, left: 0, paddingHorizontal: 4, paddingTop: 8, position: 'absolute', right: 0 },
 });
