@@ -43,6 +43,9 @@ export function AppScaffold({
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const chromeless = presentation === 'stack' || presentation === 'stackFixed' || presentation === 'task';
   const scrolls = presentation === 'tab' || presentation === 'stack';
+  // A ScrollView's content container has an unbounded main axis, so flex cannot cap it: non-scrolling
+  // presentations pin it to the measured viewport height (flex: 1 until the first layout).
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
@@ -84,9 +87,13 @@ export function AppScaffold({
       ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
-        contentContainerStyle={[styles.scrollContent, !scrolls && styles.fillContent, (presentation === 'task' || presentation === 'stackFixed') && styles.taskContent, { paddingHorizontal: layout.horizontalPadding }]}
+        contentContainerStyle={[styles.scrollContent, !scrolls && (viewportHeight === null ? styles.fillContent : { height: viewportHeight }), (presentation === 'task' || presentation === 'stackFixed') && styles.taskContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
+        onLayout={(event) => {
+          const next = Math.round(event.nativeEvent.layout.height);
+          setViewportHeight((current) => (current === next ? current : next));
+        }}
         scrollEnabled={scrolls}
       >
         <View style={[styles.content, !scrolls && styles.fill, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
@@ -154,7 +161,7 @@ const styles = StyleSheet.create({
   appBar: { paddingTop: 8 },
   appBarInner: { alignSelf: 'center', width: '100%' },
   fill: { flex: 1 },
-  // Exactly the viewport (not flexGrow, which lets the container outgrow it) so a pinned footer inside stays on screen.
+  // Before the viewport is measured; afterwards an explicit height replaces it.
   fillContent: { flex: 1 },
   // Task mode: the pinned frame owns the bottom edge, so no scroll padding below it.
   taskContent: { paddingBottom: 0, paddingTop: 8 },

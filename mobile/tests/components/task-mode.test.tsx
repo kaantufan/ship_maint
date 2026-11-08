@@ -154,14 +154,21 @@ test('blurring the (home) root releases Back and the tab bar without remounting,
 
 test('task mode bounds the scaffold content to the viewport so the pinned footer is not pushed off screen', () => {
   const view = render(<MyWorkRoute />);
-  const content = StyleSheet.flatten(view.UNSAFE_getAllByType(ScrollView)[0]!.props.contentContainerStyle);
-  expect(content).toEqual(expect.objectContaining({ flex: 1 }));
-  expect(content).not.toHaveProperty('flexGrow');
+  const scroll = () => view.UNSAFE_getAllByType(ScrollView)[0]!;
+  const content = () => StyleSheet.flatten(scroll().props.contentContainerStyle);
+  // Before the first layout the container falls back to flex: 1.
+  expect(content()).toEqual(expect.objectContaining({ flex: 1 }));
+  // A content container's main axis is unbounded, so once measured it gets the viewport height explicitly.
+  fireEvent(scroll(), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 771 } } });
+  expect(content()).toEqual(expect.objectContaining({ height: 771 }));
+  expect(content()).not.toHaveProperty('flex');
+  expect(content()).not.toHaveProperty('flexGrow');
   // Every wrapper down to the runner fills the remaining height.
   expect(StyleSheet.flatten(view.getByTestId('work-navigation-surface').props.style)).toEqual(expect.objectContaining({ flex: 1 }));
 
   fireEvent.press(view.getByTestId('assigned-work-browse'));
   const list = StyleSheet.flatten(view.UNSAFE_getAllByType(ScrollView)[0]!.props.contentContainerStyle);
   expect(list).not.toHaveProperty('flex');
+  expect(list).not.toHaveProperty('height');
   expect(view.UNSAFE_getAllByType(ScrollView)[0]!.props.scrollEnabled).toBe(true);
 });
