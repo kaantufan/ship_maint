@@ -18,6 +18,7 @@ import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
+import { canReadAssets, canReadInbox, canReviewWork } from '@/runtime/fieldOperations';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
 
 export { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarHeight,
@@ -50,6 +51,15 @@ export default function TabLayout() {
 
   const blocked = (snapshot.phase === 'STALE_AUTHORIZATION' && !facilityUnavailable)
     || snapshot.phase === 'ERROR';
+  // Role-gated tabs. `href: null` hides a tab; an absent href (undefined) keeps it a plain tab button.
+  // Any other href value would wrap the tab in a Link.
+  const fieldContext = runtime.field.context();
+  const scoped = Boolean(fieldContext.principal && fieldContext.facility);
+  const hiddenTabs: Record<string, boolean> = {
+    work: !canReviewWork(fieldContext),
+    assets: scoped && !canReadAssets(fieldContext),
+    inbox: scoped && !canReadInbox(fieldContext),
+  };
   return (
     <SecureUnlockGate
       initialState={blocked
@@ -82,7 +92,7 @@ export default function TabLayout() {
         <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
           <FacilitySelectionGate>
             <Tabs
-              initialRouteName="index"
+              initialRouteName="(home)"
               backBehavior="history"
               safeAreaInsets={{ bottom: 0 }}
               screenOptions={{
@@ -108,6 +118,7 @@ export default function TabLayout() {
                   key={route.id}
                   name={route.route}
                   options={{
+                    ...(hiddenTabs[route.id] ? { href: null } : {}),
                     tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
                     tabBarIcon: ({ focused }) => (
                       <TabSelectionIndicator

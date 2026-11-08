@@ -15,18 +15,18 @@
     "retry": "Bildschirmschutz erneut versuchen"
   },
   "navigation": {
-    "myWork": "Meine Arbeit",
     "work": "Arbeit",
+    "approvals": "Freigaben",
     "assets": "Anlagen",
-    "inbox": "Posteingang",
-    "more": "Mehr"
+    "notifications": "Benachrichtigungen",
+    "account": "Konto"
   },
   "accessibility": {
-    "myWorkTab": "Register Meine Arbeit öffnen",
     "workTab": "Register Arbeit öffnen",
+    "approvalsTab": "Register Freigaben öffnen",
     "assetsTab": "Register Anlagen öffnen",
-    "inboxTab": "Register Posteingang öffnen",
-    "moreTab": "Register Mehr öffnen",
+    "notificationsTab": "Register Benachrichtigungen öffnen",
+    "accountTab": "Register Konto öffnen",
     "themeButton": "Farbschema ändern",
     "openQr": "Kontextbezogenen QR-Scanner öffnen",
     "stateGallery": "Galerie der Grundzustände",
@@ -53,7 +53,12 @@
     "heading": "Betriebskontext",
     "showDetails": "Konto- und Synchronisierungsdetails",
     "hideDetails": "Details ausblenden",
-    "details": "Details"
+    "details": "Details",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Standort auswählen",
@@ -74,7 +79,13 @@
     "moreTitle": "Mehr",
     "moreSubtitle": "Einstellungen und Grundzustände",
     "devicesTitle": "Geräte",
-    "devicesSubtitle": "Zugriff prüfen und sicher wiederherstellen"
+    "devicesSubtitle": "Zugriff prüfen und sicher wiederherstellen",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "Öffnen",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "Genehmigungs- und Korrekturbefehle sind in dieser mobilen Version nicht verfügbar. Verwende den Web-Arbeitsbereich; es wurde keine Änderung gesendet.",
       "commandFailed": "Befehl wurde nicht angewendet. Vor erneutem Versuch aktualisieren.",
       "operationsTitle": "Feldbetrieb",
-      "operationalSummary": "{{approvals}} Genehmigungen · {{sync}} Sync-Fälle · {{stock}} nicht vorrätig"
+      "operationalSummary": "{{approvals}} Genehmigungen · {{sync}} Sync-Fälle · {{stock}} nicht vorrätig",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "Anlagen suchen",

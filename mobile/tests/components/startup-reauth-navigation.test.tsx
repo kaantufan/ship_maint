@@ -16,7 +16,7 @@ const mockSnapshot = {
   online: true,
   facilitySelection: { status: 'UNAVAILABLE' },
 };
-const mockRuntime = { signIn: jest.fn() };
+const mockRuntime = { signIn: jest.fn(), field: { context: () => ({ principal: null, facility: null }) } };
 jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
@@ -42,7 +42,8 @@ function renderStartup(initialUrl: string) {
     _layout: () => <Stack screenOptions={{ animation: 'none' }} />,
     'sign-in': SignInRoute,
     '(tabs)/_layout': TabLayout,
-    '(tabs)/index': () => <Text testID="private-work">Private work</Text>,
+    '(tabs)/(home)/_layout': () => <Stack />,
+    '(tabs)/(home)/index': () => <Text testID="private-work">Private work</Text>,
   }, { initialUrl });
 }
 

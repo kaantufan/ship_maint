@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +20,6 @@ import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
-import { RequestComposer } from './RequestComposer';
 
 function QueryState({ online, pending, error, empty, retry }: {
   online: boolean; pending: boolean; error: boolean; empty: boolean; retry(): void;
@@ -32,7 +31,7 @@ function QueryState({ online, pending, error, empty, retry }: {
   return null;
 }
 
-function WorkDetail({ workOrderId }: { workOrderId: string }) {
+export function WorkOrderDetail({ workOrderId }: { workOrderId: string }) {
   const { t, i18n } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
@@ -214,48 +213,37 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
   );
 }
 
-export function WorkBoard() {
+export function RequestDetail({ requestId }: { requestId: string }) {
   const { t } = useTranslation();
-  const router = useRouter();
-  const params = useLocalSearchParams<{ recordId?: string; kind?: string }>();
-  const { runtime, snapshot } = useMobileRuntime();
-  const context = runtime.field.context();
-  const role = context.principal?.role;
-  const requester = role === 'REQUESTER';
-  const requestOnly = requester || role === 'VIEWER';
-  const requests = useRequests();
-  const inbox = useInbox();
-  const operational = useOperationalProjection();
-  const requestDetail = useRequestDetail(params.kind === 'REQUEST' ? params.recordId ?? null : null);
-
+  const { snapshot } = useMobileRuntime();
+  const requestDetail = useRequestDetail(requestId);
   if (!snapshot.activeFacility) return <FieldStatePanel state="permissionDenied" testID="work-no-facility" />;
-  if (params.recordId) {
-    return (
-      <View style={styles.stack}>
-        <Button operational variant="tertiary" label={t('actions.back')} onPress={() => router.replace('/(tabs)/work')} testID="work-back" />
-        {params.kind === 'REQUEST'
-          ? <FieldProjectionState
-              empty={false}
-              error={requestDetail.query.error}
-              onRetry={() => void requestDetail.query.refetch()}
-              pending={requestDetail.query.isPending}
-              online={snapshot.online}
-              state={requestDetail.query.data?.state}
-              testID="request-detail"
-            >
-              {requestDetail.query.data?.data ? <FieldRecordCard
-                detail={requestDetail.query.data.data.description}
-                status={t(workStatusTranslationKey(requestDetail.query.data.data.status))}
-                testID="request-detail-card"
-                title={requestDetail.query.data.data.title}
-              /> : null}
-            </FieldProjectionState>
-          : <WorkDetail workOrderId={params.recordId} />}
-      </View>
-    );
-  }
+  return (
+    <FieldProjectionState
+      empty={false}
+      error={requestDetail.query.error}
+      onRetry={() => void requestDetail.query.refetch()}
+      pending={requestDetail.query.isPending}
+      online={snapshot.online}
+      state={requestDetail.query.data?.state}
+      testID="request-detail"
+    >
+      {requestDetail.query.data?.data ? <FieldRecordCard
+        detail={requestDetail.query.data.data.description}
+        status={t(workStatusTranslationKey(requestDetail.query.data.data.status))}
+        testID="request-detail-card"
+        title={requestDetail.query.data.data.title}
+      /> : null}
+    </FieldProjectionState>
+  );
+}
+
+export function RequestList({ onOpen }: { onOpen(recordId: string): void }) {
+  const { t } = useTranslation();
+  const { snapshot } = useMobileRuntime();
+  const requests = useRequests();
   const requestRecords = requests.query.data?.data?.requests ?? [];
-  const requestTracking = (
+  return (
     <FieldProjectionState
       empty={requestRecords.length === 0}
       error={requests.query.error}
@@ -266,26 +254,18 @@ export function WorkBoard() {
       testID="requests"
       emptyTitle={t('field.requests.emptyTitle')}
     >
-      {requestRecords.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: request.id, kind: 'REQUEST' } })} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
+      {requestRecords.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => onOpen(request.id)} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
     </FieldProjectionState>
   );
-  if (requestOnly) {
-    return (
-      <View style={styles.stack}>
-        {requester ? <RequestComposer /> : null}
-        {requestTracking}
-      </View>
-    );
-  }
-  if (!context.facility?.manifest.capabilities['work-orders.read']) {
-    return (
-      <View style={styles.stack}>
-        <RequestComposer />
-        {requestTracking}
-        <FieldStatePanel state="permissionDenied" testID="work-denied" />
-      </View>
-    );
-  }
+}
+
+// Operational summary (ADMIN/SUPER_ADMIN only) plus every work order the facility inbox projects.
+export function FacilityWorkList({ onOpen }: { onOpen(recordId: string): void }) {
+  const { t } = useTranslation();
+  const { runtime, snapshot } = useMobileRuntime();
+  const role = runtime.field.context().principal?.role;
+  const inbox = useInbox();
+  const operational = useOperationalProjection();
   const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
   return (
     <View style={styles.stack}>
@@ -303,12 +283,45 @@ export function WorkBoard() {
         pending={inbox.query.isPending}
         online={snapshot.online}
         state={inbox.query.data?.state}
-        testID="work"
+        testID="facility-work"
       >
-        {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })} status={t(workStatusTranslationKey(item.state))} testID={`work-${item.recordId}`} title={item.title} /> : null)}
+        {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} status={t(workStatusTranslationKey(item.state))} testID={`facility-work-${item.recordId}`} title={item.title} /> : null)}
       </FieldProjectionState>
-      <RequestComposer />
-      {requestTracking}
+    </View>
+  );
+}
+
+// Reviewer queue: completed work orders from the facility inbox.
+export function ApprovalsList({ onOpen }: { onOpen(recordId: string): void }) {
+  const { t } = useTranslation();
+  const { runtime, snapshot } = useMobileRuntime();
+  const inbox = useInbox();
+  // The tab disappears when the role loses review rights but stays mounted, so fail closed here.
+  if (!canReviewWork(runtime.field.context())) return <FieldStatePanel state="permissionDenied" testID="approvals-denied" />;
+  const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER' && item.state === 'COMPLETED');
+  return (
+    <FieldProjectionState
+      empty={records.length === 0}
+      error={inbox.query.error}
+      onRetry={() => void inbox.query.refetch()}
+      pending={inbox.query.isPending}
+      online={snapshot.online}
+      state={inbox.query.data?.state}
+      testID="approvals"
+    >
+      {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} status={t(workStatusTranslationKey(item.state))} testID={`work-${item.recordId}`} title={item.title} /> : null)}
+    </FieldProjectionState>
+  );
+}
+
+// Requester/viewer board: their own requests. Creating one lives on the request/new screen.
+export function WorkBoard() {
+  const router = useRouter();
+  const { snapshot } = useMobileRuntime();
+  if (!snapshot.activeFacility) return <FieldStatePanel state="permissionDenied" testID="work-no-facility" />;
+  return (
+    <View style={styles.stack}>
+      <RequestList onOpen={(recordId) => router.push({ pathname: '/(tabs)/(home)/request/[recordId]', params: { recordId } })} />
     </View>
   );
 }

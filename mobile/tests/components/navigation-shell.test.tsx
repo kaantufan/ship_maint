@@ -1,0 +1,112 @@
+import { render } from '@testing-library/react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import TabLayout from '@/app/(tabs)/_layout';
+import { resolveSyncPill, type OperationalContextSnapshot } from '@/components/OperationalContext';
+import '@/i18n';
+
+const mockScreens: { name: string; options: Record<string, unknown> }[] = [];
+let mockRole: string | null = 'TECHNICIAN';
+let mockWorkWrite = true;
+const mockRuntime = {
+  lockVault: jest.fn(async () => undefined),
+  unlock: jest.fn(async () => ({})),
+  requestBiometricPasswordFallback: jest.fn(),
+  field: {
+    context: () => ({
+      principal: mockRole ? { role: mockRole } : null,
+      facility: mockRole ? { manifest: { capabilities: {
+        'work-orders.write': mockWorkWrite, 'work-orders.read': true, 'maintenance.read': true,
+      } } } : null,
+    }),
+  },
+};
+const mockSnapshot = { phase: 'READY', online: true, biometricState: 'OFF', principal: null, facilitySelection: { status: 'SELECTED' }, errorCode: null };
+
+jest.mock('expo-router', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const Tabs = ({ children }: { children?: import('react').ReactNode }) => React.createElement(React.Fragment, null, children);
+  Tabs.Screen = function MockScreen(props: { name: string; options: Record<string, unknown> }) {
+    mockScreens.push({ name: props.name, options: props.options });
+    return null;
+  };
+  return {
+    Redirect: () => null,
+    Tabs,
+    useRouter: () => ({ back: jest.fn(), push: jest.fn() }),
+    useSegments: () => ['(tabs)'],
+  };
+});
+jest.mock('@/runtime/context', () => ({
+  isDevelopmentPreviewEnabled: () => false,
+  useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
+}));
+jest.mock('@/components/SecureUnlockGate', () => ({
+  SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => children,
+}));
+jest.mock('@/components/FacilitySelectionGate', () => ({
+  FacilitySelectionGate: ({ children }: { children?: import('react').ReactNode }) => children,
+}));
+
+const metrics = { frame: { height: 800, width: 360, x: 0, y: 0 }, insets: { bottom: 0, left: 0, right: 0, top: 0 } };
+function renderTabs(role: string | null, workWrite = true) {
+  mockRole = role;
+  mockWorkWrite = workWrite;
+  mockScreens.length = 0;
+  render(<SafeAreaProvider initialMetrics={metrics}><TabLayout /></SafeAreaProvider>);
+  return Object.fromEntries(mockScreens.map((screen) => [screen.name, screen.options]));
+}
+
+describe('role-gated tabs', () => {
+  test('keeps five route entries with the merged Work tab first', () => {
+    const screens = renderTabs('TECHNICIAN');
+    expect(Object.keys(screens)).toEqual(['devices', '(home)', 'work', 'assets', 'inbox', 'more']);
+  });
+
+  test.each(['MANAGER', 'ADMIN', 'SUPER_ADMIN'])('shows Approvals as a plain tab for %s', (role) => {
+    const screens = renderTabs(role);
+    // An absent href keeps the default tab button; any non-undefined href would wrap it in a Link.
+    expect('href' in screens.work!).toBe(false);
+  });
+
+  test.each(['TECHNICIAN', 'VIEWER', 'REQUESTER'])('hides Approvals for %s', (role) => {
+    expect(renderTabs(role).work).toEqual(expect.objectContaining({ href: null }));
+  });
+
+  test('hides Approvals for a manager without the work write capability', () => {
+    expect(renderTabs('MANAGER', false).work).toEqual(expect.objectContaining({ href: null }));
+  });
+
+  test('hides Assets for a requester but keeps Work and Account', () => {
+    const screens = renderTabs('REQUESTER');
+    expect(screens.assets).toEqual(expect.objectContaining({ href: null }));
+    expect('href' in screens['(home)']!).toBe(false);
+    expect('href' in screens.more!).toBe(false);
+  });
+});
+
+describe('resolveSyncPill', () => {
+  const base: OperationalContextSnapshot = {
+    facilityName: 'F', identityName: 'N', connection: 'online',
+    lastSuccessfulSync: '2026-08-05T10:00:00.000Z', saveState: null,
+  };
+  test.each([
+    ['needs action beats everything', { saveState: 'needsAction', syncing: true, connection: 'offline' }, 'critical', 'states.needsAction.label'],
+    ['syncing flag', { syncing: true }, 'active', 'states.syncing.label'],
+    ['syncing save state', { saveState: 'syncing' }, 'active', 'states.syncing.label'],
+    ['offline with a pending draft', { connection: 'offline', saveState: 'pending' }, 'warning', 'context.offlineWaiting'],
+    ['offline', { connection: 'offline' }, 'neutral', 'context.offline'],
+    ['unknown connection', { connection: 'unknown' }, 'neutral', 'context.connectionUnknown'],
+    ['online and synced', {}, 'success', 'context.syncedAt'],
+    ['online, never synced', { lastSuccessfulSync: null }, 'neutral', 'context.neverSynced'],
+    ['online, unreadable sync time', { lastSuccessfulSync: 'yesterday' }, 'neutral', 'context.neverSynced'],
+  ] as const)('%s', (_name, patch, tone, labelKey) => {
+    const pill = resolveSyncPill({ ...base, ...patch } as OperationalContextSnapshot, 'en');
+    expect(pill).toEqual(expect.objectContaining({ tone, labelKey }));
+  });
+
+  test('carries the localized time only for the synced state', () => {
+    expect(resolveSyncPill(base, 'en').params?.time).toEqual(expect.any(String));
+    expect(resolveSyncPill({ ...base, connection: 'offline' }, 'en').params).toBeUndefined();
+  });
+});

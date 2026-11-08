@@ -15,18 +15,18 @@
     "retry": "Tentar a proteção de tela novamente"
   },
   "navigation": {
-    "myWork": "Meu trabalho",
     "work": "Trabalho",
+    "approvals": "Aprovações",
     "assets": "Ativos",
-    "inbox": "Caixa de entrada",
-    "more": "Mais"
+    "notifications": "Notificações",
+    "account": "Conta"
   },
   "accessibility": {
-    "myWorkTab": "Abrir aba Meu trabalho",
     "workTab": "Abrir aba Trabalho",
+    "approvalsTab": "Abrir aba Aprovações",
     "assetsTab": "Abrir aba Ativos",
-    "inboxTab": "Abrir aba Caixa de entrada",
-    "moreTab": "Abrir aba Mais",
+    "notificationsTab": "Abrir aba Notificações",
+    "accountTab": "Abrir aba Conta",
     "themeButton": "Alterar tema de cores",
     "openQr": "Abrir leitor QR contextual",
     "stateGallery": "Galeria de estados básicos",
@@ -53,7 +53,12 @@
     "heading": "Contexto operacional",
     "showDetails": "Detalhes da conta e sincronização",
     "hideDetails": "Ocultar detalhes",
-    "details": "Detalhes"
+    "details": "Detalhes",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Selecionar instalação",
@@ -74,7 +79,13 @@
     "moreTitle": "Mais",
     "moreSubtitle": "Preferências e estados básicos",
     "devicesTitle": "Dispositivos",
-    "devicesSubtitle": "Verificar acesso e recuperar com segurança"
+    "devicesSubtitle": "Verificar acesso e recuperar com segurança",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "Abrir",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "Os comandos de aprovação e correção não estão disponíveis nesta versão móvel. Use o espaço de trabalho web; nenhuma alteração foi enviada.",
       "commandFailed": "O comando da ordem de serviço não foi aplicado. Atualize antes de tentar novamente.",
       "operationsTitle": "Operações em campo",
-      "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque"
+      "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "Pesquisar ativos",

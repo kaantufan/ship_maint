@@ -1,4 +1,4 @@
-import { useEffect, useState, type PropsWithChildren } from 'react';
+import { useEffect, useState, type PropsWithChildren, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,14 +10,27 @@ import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
 import { useUIStore } from '@/store/uiStore';
 
+// tab: fixed app bar + scrolling body. tabFixed: same, but the body does not scroll (it owns its panes).
+// stack: pushed detail under a native header (no app bar, no top inset). task: full-bleed task mode (top inset only).
+// The wrapper element types are identical in every presentation so a presentation change never remounts children.
+export type ScaffoldPresentation = 'tab' | 'tabFixed' | 'stack' | 'task';
+
 interface AppScaffoldProps extends PropsWithChildren {
   titleKey: string;
   subtitleKey: string;
   operationalContext?: OperationalContextSnapshot;
   showHeading?: boolean;
+  presentation?: ScaffoldPresentation;
+  roleName?: string | null;
+  onFacilityPress?: () => void;
+  onSyncPress?: () => void;
+  appBarTrailing?: ReactNode;
 }
 
-export function AppScaffold({ children, operationalContext, titleKey, subtitleKey, showHeading = true }: AppScaffoldProps) {
+export function AppScaffold({
+  children, operationalContext, titleKey, subtitleKey, showHeading = true,
+  presentation = 'tab', roleName, onFacilityPress, onSyncPress, appBarTrailing,
+}: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
   const { width, height, fontScale } = useWindowDimensions();
   const { mode, palette, tokens } = useAppTheme();
@@ -27,6 +40,8 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   const layout = resolveResponsiveLayout({ width, height, fontScale });
   const [themeButtonFocused, setThemeButtonFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  const chromeless = presentation === 'stack' || presentation === 'task';
+  const scrolls = presentation === 'tab' || presentation === 'stack';
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
@@ -35,7 +50,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
   }, []);
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
+    <SafeAreaView edges={presentation === 'stack' ? [] : ['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       {keyboardVisible ? (
         <Pressable
           accessibilityRole="button"
@@ -53,14 +68,28 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
           </Text>
         </Pressable>
       ) : null}
+      {operationalContext && !chromeless ? (
+        <View style={[styles.appBar, { paddingHorizontal: layout.horizontalPadding }]}>
+          <View style={[styles.appBarInner, { maxWidth: layout.contentWidth }]}>
+            <OperationalContext
+              context={operationalContext}
+              onFacilityPress={onFacilityPress}
+              onSyncPress={onSyncPress}
+              roleName={roleName}
+              trailing={appBarTrailing}
+            />
+          </View>
+        </View>
+      ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
-        contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.horizontalPadding }]}
+        contentContainerStyle={[styles.scrollContent, !scrolls && styles.fillContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
+        scrollEnabled={scrolls}
       >
         <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
-          {!operationalContext ? <View style={styles.brandRow}>
+          {!operationalContext && !chromeless ? <View style={styles.brandRow}>
             <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
               <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
               <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
@@ -85,8 +114,7 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
               <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
             </Pressable>
           </View> : null}
-          {operationalContext ? <OperationalContext context={operationalContext} /> : null}
-          {showHeading && titleKey !== 'runtime.signIn.title' ? (
+          {showHeading && !chromeless && titleKey !== 'runtime.signIn.title' ? (
             <View style={styles.headingCopy}>
               <Text accessibilityRole="header" allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
                 style={[styles.title, { color: palette.text }]}>{t(titleKey)}</Text>
@@ -122,6 +150,9 @@ export function AppScaffold({ children, operationalContext, titleKey, subtitleKe
 }
 
 const styles = StyleSheet.create({
+  appBar: { paddingTop: 8 },
+  appBarInner: { alignSelf: 'center', width: '100%' },
+  fillContent: { flexGrow: 1 },
   keyboardDismiss: {
     alignItems: 'center',
     borderBottomWidth: 1,

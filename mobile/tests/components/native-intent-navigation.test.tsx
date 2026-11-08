@@ -20,6 +20,7 @@ const mockRuntime = {
   unlock: jest.fn(async () => mockSession),
   lockVault: jest.fn(async () => undefined),
   listDevices: jest.fn(async () => undefined),
+  field: { context: () => ({ principal: null, facility: null }) },
 };
 jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
@@ -39,6 +40,13 @@ function GatedTabs() {
   return open ? <Tabs backBehavior="history" screenOptions={{ animation: 'none' }} /> : <Text testID="locked-gate">Locked</Text>;
 }
 
+const workIntent = { pathname: '/(tabs)/(home)/work-order/[recordId]', params: { recordId } } as const;
+const tabRoutes = {
+  '(tabs)/(home)/_layout': () => <Stack screenOptions={{ animation: 'none' }} />,
+  '(tabs)/(home)/index': () => <Text testID="home">Home</Text>,
+  '(tabs)/(home)/work-order/[recordId]': WorkDetail,
+};
+
 function WorkDetail() {
   const params = useLocalSearchParams<{ recordId: string }>();
   return <Text testID="work-detail">{params.recordId}</Text>;
@@ -51,12 +59,11 @@ test.each([[false, false], [true, false], [false, true], [true, true]])('an auth
   const view = renderRouter({
     _layout: () => <Stack screenOptions={{ animation: 'none' }} />,
     '(tabs)/_layout': GatedTabs,
-    '(tabs)/index': () => <Text testID="home">Home</Text>,
-    '(tabs)/work': WorkDetail,
+    ...tabRoutes,
   });
   expect(view.getByTestId('home')).toBeOnTheScreen();
   if (priorNavigation) {
-    act(() => router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } }));
+    act(() => router.push(workIntent));
     expect(view.getByTestId('work-detail')).toHaveTextContent(recordId);
     act(() => router.navigate('/(tabs)'));
     expect(view.getByTestId('home')).toBeOnTheScreen();
@@ -67,11 +74,11 @@ test.each([[false, false], [true, false], [false, true], [true, true]])('an auth
   // unlock returns and makes the nested navigator visible again.
   if (batched) {
     act(() => {
-      router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } });
+      router.push(workIntent);
       setGateOpen(true);
     });
   } else {
-    act(() => router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } }));
+    act(() => router.push(workIntent));
     act(() => setGateOpen(true));
   }
   await act(async () => {});
@@ -88,8 +95,7 @@ test.each([[false, false], [true, false], [false, true]])('the actual tab layout
   const view = renderRouter({
     _layout: () => <Stack screenOptions={{ animation: 'none' }} />,
     '(tabs)/_layout': TabLayout,
-    '(tabs)/index': () => <Text testID="home">Home</Text>,
-    '(tabs)/work': WorkDetail,
+    ...tabRoutes,
     '(tabs)/assets': () => <Text>Assets</Text>,
     '(tabs)/inbox': () => <Text>Inbox</Text>,
     '(tabs)/more': () => <Text testID="more">More</Text>,
@@ -97,7 +103,7 @@ test.each([[false, false], [true, false], [false, true]])('the actual tab layout
   });
   await act(async () => fireEvent.press(view.getByTestId('secure-unlock-action')));
   expect(view.getByTestId('home')).toBeOnTheScreen();
-  act(() => router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } }));
+  act(() => router.push(workIntent));
   expect(view.getByTestId('work-detail')).toHaveTextContent(recordId);
   act(() => router.navigate('/(tabs)/more'));
   expect(view.getByTestId('more')).toBeOnTheScreen();
@@ -113,14 +119,14 @@ test.each([[false, false], [true, false], [false, true]])('the actual tab layout
   expect(view.getByTestId('secure-unlock-action')).toBeOnTheScreen();
   act(() => appStateListener('active'));
   mockRuntime.unlock.mockImplementationOnce(async () => {
-    if (!lateAuthorization) router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } });
+    if (!lateAuthorization) router.push(workIntent);
     await Promise.resolve();
     return mockSession;
   });
   await act(async () => fireEvent.press(view.getByTestId('secure-unlock-action')));
   if (lateAuthorization) {
     expect(view.getByTestId('home')).toBeOnTheScreen();
-    act(() => router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } }));
+    act(() => router.push(workIntent));
   }
   expect(view.getByTestId('work-detail')).toHaveTextContent(recordId);
 });
@@ -131,17 +137,16 @@ test.each([false, true])('a first nested navigator mount settles a pending work 
   const view = renderRouter({
     _layout: () => <Stack screenOptions={{ animation: 'none' }} />,
     '(tabs)/_layout': GatedTabs,
-    '(tabs)/index': () => <Text testID="home">Home</Text>,
-    '(tabs)/work': WorkDetail,
+    ...tabRoutes,
   });
   expect(view.getByTestId('locked-gate')).toBeOnTheScreen();
   if (batched) {
     act(() => {
-      router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } });
+      router.push(workIntent);
       setGateOpen(true);
     });
   } else {
-    act(() => router.push({ pathname: '/(tabs)/work', params: { recordId, kind: 'WORK_ORDER' } }));
+    act(() => router.push(workIntent));
     act(() => setGateOpen(true));
   }
   await act(async () => {});

@@ -66,15 +66,15 @@ test('tab selection indicator outlines only the selected route', () => {
 });
 
 test.each([
-  ['en', 'Inbox'],
-  ['tr', 'Gelen Kutusu'],
-  ['ar', 'الوارد'],
+  ['en', 'Notifications'],
+  ['tr', 'Bildirimler'],
+  ['ar', 'الإشعارات'],
 ] as const)('renders a localized two-line-capable %s tab label', async (locale, expected) => {
   await i18n.changeLanguage(locale);
   const view = render(
     <LocalizedTabLabel
       color={tokens.color.light.text}
-      labelKey="navigation.inbox"
+      labelKey="navigation.notifications"
       testID={`tab-label-${locale}`}
     />,
   );
@@ -87,9 +87,9 @@ test.each([
 });
 
 test.each([
-  ['en', 'Inbox'],
-  ['tr', 'Gelen Kutusu'],
-  ['ar', 'الوارد'],
+  ['en', 'Notifications'],
+  ['tr', 'Bildirimler'],
+  ['ar', 'الإشعارات'],
 ] as const)('reserves exact two-line geometry for %s labels on phones and tablets', async (
   locale,
   expected,
@@ -123,7 +123,7 @@ test.each([
   const view = render(
     <LocalizedTabLabel
       color={tokens.color.light.text}
-      labelKey="navigation.inbox"
+      labelKey="navigation.notifications"
       testID={`exact-tab-label-${locale}`}
     />,
   );

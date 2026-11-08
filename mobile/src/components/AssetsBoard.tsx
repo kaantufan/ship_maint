@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useMutation } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,13 +16,39 @@ import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 
+export function AssetDetail({ assetId }: { assetId: string }) {
+  const { t } = useTranslation();
+  const { palette } = useAppTheme();
+  const { runtime, snapshot } = useMobileRuntime();
+  const detail = useAssetDetail(assetId);
+  const authorized = canReadAssets(runtime.field.context());
+  if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
+  const asset = detail.query.data?.data;
+  return (
+    <FieldProjectionState
+      empty={false}
+      error={detail.query.error}
+      onRetry={() => void detail.query.refetch()}
+      pending={detail.query.isPending}
+      online={snapshot.online}
+      state={detail.query.data?.state}
+      testID="asset"
+    >
+      {asset ? <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
+        <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
+        <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
+        {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
+      </FieldRecordCard> : null}
+    </FieldProjectionState>
+  );
+}
+
 export function AssetsBoard() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const { width, height, fontScale } = useWindowDimensions();
   const qrFrame = resolveCaptureFrame({ width, height, fontScale }, 'qr');
   const { runtime, snapshot } = useMobileRuntime();
-  const params = useLocalSearchParams<{ recordId?: string }>();
   const router = useRouter();
   const [input, setInput] = useState('');
   const [search, setSearch] = useState('');
@@ -30,41 +56,17 @@ export function AssetsBoard() {
   const [scanLocked, setScanLocked] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const assets = useAssets(search);
-  const detail = useAssetDetail(params.recordId ?? null);
   const qr = useMutation({
     mutationFn: (value: string) => runtime.field.authorizeQr(value),
     onSuccess: (result) => {
       setScannerOpen(false);
       setScanLocked(false);
-      if (result.target === 'ASSET') router.push({ pathname: '/(tabs)/assets', params: { recordId: result.recordId } });
+      if (result.target === 'ASSET') router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: result.recordId } });
     },
     onError: () => setScanLocked(false),
   });
   const authorized = canReadAssets(runtime.field.context());
   if (!authorized) return <FieldStatePanel state="permissionDenied" testID="assets-denied" />;
-  if (params.recordId) {
-    const asset = detail.query.data?.data;
-    return (
-      <View style={styles.stack}>
-        <Button operational variant="tertiary" label={t('actions.back')} onPress={() => router.replace('/(tabs)/assets')} testID="asset-back" />
-        <FieldProjectionState
-          empty={false}
-          error={detail.query.error}
-          onRetry={() => void detail.query.refetch()}
-          pending={detail.query.isPending}
-          online={snapshot.online}
-          state={detail.query.data?.state}
-          testID="asset"
-        >
-          {asset ? <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
-            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
-            <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
-            {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
-          </FieldRecordCard> : null}
-        </FieldProjectionState>
-      </View>
-    );
-  }
   if (scannerOpen && snapshot.online) {
     if (!permission?.granted) {
       return (
@@ -125,7 +127,7 @@ export function AssetsBoard() {
         testID="assets"
         emptyTitle={t('field.assets.emptyTitle')}
       >
-        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
       </FieldProjectionState>
     </View>
   );

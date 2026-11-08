@@ -70,7 +70,7 @@ export function LocalizedTabLabel({
 
 export const TAB_ICONS = {
   'my-work': 'clipboard-outline',
-  work: 'list-outline',
+  work: 'checkmark-done-outline',
   assets: 'construct-outline',
   inbox: 'notifications-outline',
   more: 'person-circle-outline',

@@ -15,18 +15,18 @@
     "retry": "Reintentar la protección de pantalla"
   },
   "navigation": {
-    "myWork": "Mi trabajo",
     "work": "Trabajo",
+    "approvals": "Aprobaciones",
     "assets": "Activos",
-    "inbox": "Bandeja",
-    "more": "Más"
+    "notifications": "Notificaciones",
+    "account": "Cuenta"
   },
   "accessibility": {
-    "myWorkTab": "Abrir pestaña Mi trabajo",
     "workTab": "Abrir pestaña Trabajo",
+    "approvalsTab": "Abrir pestaña Aprobaciones",
     "assetsTab": "Abrir pestaña Activos",
-    "inboxTab": "Abrir pestaña Bandeja",
-    "moreTab": "Abrir pestaña Más",
+    "notificationsTab": "Abrir pestaña Notificaciones",
+    "accountTab": "Abrir pestaña Cuenta",
     "themeButton": "Cambiar tema de color",
     "openQr": "Abrir escáner QR contextual",
     "stateGallery": "Galería de estados base",
@@ -53,7 +53,12 @@
     "heading": "Contexto operativo",
     "showDetails": "Detalles de cuenta y sincronización",
     "hideDetails": "Ocultar detalles",
-    "details": "Detalles"
+    "details": "Detalles",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Seleccionar instalación",
@@ -74,7 +79,13 @@
     "moreTitle": "Más",
     "moreSubtitle": "Preferencias y estados base",
     "devicesTitle": "Dispositivos",
-    "devicesSubtitle": "Verificar el acceso y recuperar con seguridad"
+    "devicesSubtitle": "Verificar el acceso y recuperar con seguridad",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "Abrir",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "Los comandos de aprobación y corrección no están disponibles en esta versión móvil. Usa el espacio de trabajo web; no se envió ningún cambio.",
       "commandFailed": "No se aplicó el comando de la orden de trabajo. Actualiza antes de reintentarlo.",
       "operationsTitle": "Operaciones de campo",
-      "operationalSummary": "{{approvals}} aprobaciones · {{sync}} elementos de sincronización requieren atención · {{stock}} sin existencias"
+      "operationalSummary": "{{approvals}} aprobaciones · {{sync}} elementos de sincronización requieren atención · {{stock}} sin existencias",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "Buscar activos",

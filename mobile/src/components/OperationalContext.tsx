@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import type { ComponentProps, ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
@@ -20,6 +20,8 @@ export interface OperationalContextSnapshot {
   lastSuccessfulSync: string | null;
   saveState: SaveState | null;
   recordState?: WorkExecutionReceiptState | null;
+  /** True while the runtime is running an online sync attempt. */
+  syncing?: boolean;
 }
 
 export const EMPTY_OPERATIONAL_CONTEXT: OperationalContextSnapshot = {
@@ -30,61 +32,60 @@ export const EMPTY_OPERATIONAL_CONTEXT: OperationalContextSnapshot = {
   saveState: null,
 };
 
-interface ContextCellProps {
-  label: string;
-  value: string;
-  testID: string;
+type IconName = ComponentProps<typeof Ionicons>['name'];
+type PillTone = ComponentProps<typeof StatusLabel>['tone'];
+
+export interface SyncPillState {
+  tone: PillTone;
+  labelKey: string;
+  params?: { time: string };
+  icon?: IconName;
 }
 
-function ContextCell({ label, value, testID }: ContextCellProps) {
-  const { palette, tokens } = useAppTheme();
-
-  return (
-    <View
-      accessible
-      accessibilityLabel={`${label}: ${value}`}
-      style={styles.cell}
-      testID={testID}
-    >
-      <Text
-        allowFontScaling
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.cellLabel, { color: palette.mutedText }]}
-      >
-        {label}
-      </Text>
-      <Text
-        allowFontScaling
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.cellValue, { color: palette.text }]}
-      >
-        {value}
-      </Text>
-    </View>
-  );
+// One honest sync state for the app bar. Order matters: attention beats progress beats connectivity.
+export function resolveSyncPill(context: OperationalContextSnapshot, locale = 'en'): SyncPillState {
+  if (context.saveState === 'needsAction') return { tone: 'critical', labelKey: 'states.needsAction.label' };
+  if (context.syncing === true || context.saveState === 'syncing') {
+    return { tone: 'active', labelKey: 'states.syncing.label', icon: 'sync' };
+  }
+  if (context.connection === 'offline') {
+    return context.saveState === 'pending'
+      ? { tone: 'warning', labelKey: 'context.offlineWaiting', icon: 'cloud-offline-outline' }
+      : { tone: 'neutral', labelKey: 'context.offline', icon: 'cloud-offline-outline' };
+  }
+  if (context.connection === 'unknown') return { tone: 'neutral', labelKey: 'context.connectionUnknown' };
+  const time = context.lastSuccessfulSync ? formatLocalizedDateTime(context.lastSuccessfulSync, locale) : INVALID_LOCALIZED_VALUE;
+  return time === INVALID_LOCALIZED_VALUE
+    ? { tone: 'neutral', labelKey: 'context.neverSynced' }
+    : { tone: 'success', labelKey: 'context.syncedAt', params: { time } };
 }
 
 interface OperationalContextProps {
   context?: OperationalContextSnapshot | undefined;
+  roleName?: string | null | undefined;
+  onFacilityPress?: (() => void) | undefined;
+  onSyncPress?: (() => void) | undefined;
+  trailing?: ReactNode;
 }
 
-export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: OperationalContextProps) {
+// App bar: facility + identity on the left, the sync pill (and a draft chip) on the right.
+export function OperationalContext({
+  context = EMPTY_OPERATIONAL_CONTEXT,
+  roleName,
+  onFacilityPress,
+  onSyncPress,
+  trailing,
+}: OperationalContextProps) {
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
-  const [expanded, setExpanded] = useState(false);
-  const [focused, setFocused] = useState(false);
   const connectionLabel = context.connection === 'unknown'
     ? t('context.connectionUnknown')
     : t(`context.${context.connection}`);
-  const localizedLastSync = context.lastSuccessfulSync
-    ? formatLocalizedDateTime(context.lastSuccessfulSync, i18n.resolvedLanguage ?? i18n.language)
-    : INVALID_LOCALIZED_VALUE;
-  const lastSyncLabel = localizedLastSync !== INVALID_LOCALIZED_VALUE
-    ? t('context.lastSyncValue', { time: localizedLastSync })
-    : t('context.neverSynced');
-  const saveStateLabel = context.saveState
-    ? t(`states.${context.saveState}.label`)
-    : t('context.noActiveRecord');
+  const pill = resolveSyncPill(context, i18n.resolvedLanguage ?? i18n.language);
+  const pillLabel = t(pill.labelKey, pill.params ?? {});
+  const facilityName = context.facilityName ?? t('context.noActiveFacility');
+  const identityName = context.identityName ?? t('context.notSignedIn');
+  const identity = roleName ? t('context.identityValue', { name: identityName, role: roleName }) : identityName;
   const saveStateTone = context.saveState === 'saved'
     ? 'success'
     : context.saveState === 'needsAction'
@@ -92,68 +93,110 @@ export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: Oper
       : context.saveState === 'syncing'
         ? 'active'
         : 'neutral';
+  const facilityBody = (
+    <>
+      <View style={styles.facilityLine}>
+        <Text
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.facilityName, { color: palette.text }]}
+        >
+          {facilityName}
+        </Text>
+        {onFacilityPress ? <Ionicons accessible={false} name="chevron-down" size={18} color={palette.action} /> : null}
+      </View>
+      {context.sectorName ? (
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.caption, { color: palette.mutedText }]}>
+          {context.sectorName}
+        </Text>
+      ) : null}
+    </>
+  );
+  const pillBody = (
+    <View style={styles.pillBody} testID="connection-context">
+      <StatusLabel
+        {...(pill.icon ? { icon: pill.icon } : {})}
+        label={pillLabel}
+        testID="last-sync-context"
+        tone={pill.tone}
+      />
+    </View>
+  );
 
   return (
-    <View accessibilityLabel={t('context.heading')} style={[styles.container, { borderColor: palette.border }]}
-      testID="operational-context">
-      <View style={styles.facilityRow}>
-        <Ionicons accessible={false} name="business-outline" size={24} color={palette.action} />
-        <View accessible accessibilityLabel={`${t('context.facility')}: ${context.facilityName ?? t('context.noActiveFacility')}`}
-          style={styles.facilityCopy} testID="facility-context">
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.facilityName, { color: palette.text }]}>
-            {context.facilityName ?? t('context.noActiveFacility')}
-          </Text>
-          {context.sectorName ? <Text maxFontSizeMultiplier={tokens.type.maximumScale}
-            style={[styles.cellValue, { color: palette.mutedText }]}>{context.sectorName}</Text> : null}
-        </View>
-      </View>
-      <View style={styles.statusRow}>
-        <View accessible accessibilityLabel={`${t('context.connection')}: ${connectionLabel}`}
-          style={styles.connection} testID="connection-context">
-          <Ionicons accessible={false} name={context.connection === 'online' ? 'wifi-outline' : 'cloud-offline-outline'}
-            size={18} color={context.connection === 'offline' ? palette.warning : palette.mutedText} />
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.statusText, { color: palette.mutedText }]}>
-            {connectionLabel}
-          </Text>
-        </View>
-        {context.recordState ? <RecordStatus state={context.recordState} compact testID="save-state-context" />
-          : context.saveState ? <StatusLabel label={saveStateLabel} tone={saveStateTone} testID="save-state-context" /> : null}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
-        accessibilityLabel={t('context.details')}
-        onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} onPress={() => setExpanded(!expanded)}
-        style={({ pressed }) => [styles.detailsButton, {
-          minHeight: tokens.size.minimumTouchTarget,
-          backgroundColor: pressed ? palette.surface : 'transparent',
-          borderColor: focused ? palette.focus : 'transparent',
-          borderWidth: tokens.accessibility.focusIndicatorWidth,
-        }]} testID="operational-context-details-toggle">
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detailsLabel, { color: palette.action }]}>
-          {t('context.details')}
+    <View
+      accessibilityLabel={t('context.heading')}
+      style={[styles.container, { borderColor: palette.border }]}
+      testID="operational-context"
+    >
+      <View style={styles.identityColumn}>
+        {onFacilityPress ? (
+          <Pressable
+            accessibilityHint={t('context.changeFacility')}
+            accessibilityLabel={`${t('context.facility')}: ${facilityName}`}
+            accessibilityRole="button"
+            onPress={onFacilityPress}
+            style={[styles.facility, { minHeight: tokens.size.minimumTouchTarget }]}
+            testID="facility-context"
+          >
+            {facilityBody}
+          </Pressable>
+        ) : (
+          <View
+            accessible
+            accessibilityLabel={`${t('context.facility')}: ${facilityName}`}
+            accessibilityRole="header"
+            style={styles.facility}
+            testID="facility-context"
+          >
+            {facilityBody}
+          </View>
+        )}
+        <Text
+          accessibilityLabel={`${t('context.identity')}: ${identity}`}
+          maxFontSizeMultiplier={tokens.type.maximumScale}
+          style={[styles.caption, { color: palette.mutedText }]}
+          testID="identity-context"
+        >
+          {identity}
         </Text>
-        <Ionicons accessible={false} name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={palette.action} />
-      </Pressable>
       </View>
-      {expanded ? <View style={[styles.details, { borderColor: palette.border }]}>
-        <ContextCell label={t('context.identity')} value={context.identityName ?? t('context.notSignedIn')} testID="identity-context" />
-        <ContextCell label={t('context.lastSync')} value={lastSyncLabel} testID="last-sync-context" />
-        {!context.saveState && !context.recordState ? <StatusLabel label={saveStateLabel} tone={saveStateTone} testID="save-state-context" /> : null}
-      </View> : null}
+      {onSyncPress ? (
+        <Pressable
+          accessibilityHint={t('context.openSyncCenter')}
+          accessibilityLabel={`${t('context.connection')}: ${connectionLabel}. ${pillLabel}`}
+          accessibilityRole="button"
+          onPress={onSyncPress}
+          style={[styles.pill, { minHeight: tokens.size.minimumTouchTarget }]}
+          testID="sync-pill"
+        >
+          {pillBody}
+        </Pressable>
+      ) : (
+        <View
+          accessible
+          accessibilityLabel={`${t('context.connection')}: ${connectionLabel}. ${pillLabel}`}
+          style={styles.pill}
+          testID="sync-pill"
+        >
+          {pillBody}
+        </View>
+      )}
+      {context.recordState ? <RecordStatus state={context.recordState} compact testID="save-state-context" />
+        : context.saveState ? (
+          <StatusLabel label={t(`states.${context.saveState}.label`)} tone={saveStateTone} testID="save-state-context" />
+        ) : null}
+      {trailing}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  cell: { gap: 4 },
-  cellLabel: { fontSize: 14, fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
-  cellValue: { fontSize: 16, textAlign: 'auto', writingDirection: 'auto' },
-  container: { borderBottomWidth: 1, paddingBottom: 12, gap: 8 },
-  facilityRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-  facilityCopy: { flex: 1, gap: 3 },
-  facilityName: { fontSize: 20, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
-  statusRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
-  connection: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  statusText: { fontSize: 14, flexShrink: 1, textAlign: 'auto', writingDirection: 'auto' },
-  detailsButton: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '100%', borderRadius: 8, paddingHorizontal: 4 },
-  detailsLabel: { fontSize: 14, fontWeight: '600', flexShrink: 1, textAlign: 'auto', writingDirection: 'auto' },
-  details: { gap: 16, borderTopWidth: 1, paddingTop: 12 },
+  caption: { fontSize: 13, lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
+  container: { alignItems: 'center', borderBottomWidth: 1, columnGap: 8, flexDirection: 'row', flexWrap: 'wrap', paddingBottom: 8, rowGap: 4 },
+  facility: { justifyContent: 'center' },
+  facilityLine: { alignItems: 'center', flexDirection: 'row', gap: 4 },
+  facilityName: { flexShrink: 1, fontSize: 17, fontWeight: '600', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
+  identityColumn: { flexBasis: 160, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  pill: { flexShrink: 1, justifyContent: 'center', maxWidth: '100%' },
+  pillBody: { flexShrink: 1 },
 });

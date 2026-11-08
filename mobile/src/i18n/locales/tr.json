@@ -15,18 +15,18 @@
     "retry": "Ekran korumasını yeniden dene"
   },
   "navigation": {
-    "myWork": "İşlerim",
     "work": "İşler",
+    "approvals": "Onaylar",
     "assets": "Varlıklar",
-    "inbox": "Gelen Kutusu",
-    "more": "Diğer"
+    "notifications": "Bildirimler",
+    "account": "Hesap"
   },
   "accessibility": {
-    "myWorkTab": "İşlerim sekmesini aç",
     "workTab": "İşler sekmesini aç",
+    "approvalsTab": "Onaylar sekmesini aç",
     "assetsTab": "Varlıklar sekmesini aç",
-    "inboxTab": "Gelen Kutusu sekmesini aç",
-    "moreTab": "Diğer sekmesini aç",
+    "notificationsTab": "Bildirimler sekmesini aç",
+    "accountTab": "Hesap sekmesini aç",
     "themeButton": "Renk temasını değiştir",
     "openQr": "Bağlamsal QR tarayıcıyı aç",
     "stateGallery": "Temel durum galerisi",
@@ -53,7 +53,12 @@
     "heading": "Operasyon bağlamı",
     "showDetails": "Hesap ve kayıt ayrıntıları",
     "hideDetails": "Ayrıntıları gizle",
-    "details": "Ayrıntılar"
+    "details": "Ayrıntılar",
+    "syncedAt": "Eşitlendi {{time}}",
+    "offlineWaiting": "Çevrimdışı · gönderilmeyi bekliyor",
+    "openSyncCenter": "Eşitleme durumunu aç",
+    "changeFacility": "Tesisi değiştir",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Tesis seçin",
@@ -74,7 +79,13 @@
     "moreTitle": "Diğer",
     "moreSubtitle": "Tercihler ve temel durumlar",
     "devicesTitle": "Cihazlar",
-    "devicesSubtitle": "Erişimi doğrula, güvenle kurtar"
+    "devicesSubtitle": "Erişimi doğrula, güvenle kurtar",
+    "workOrderTitle": "İş emri",
+    "requestTitle": "Talep",
+    "newRequestTitle": "Yeni talep",
+    "assetTitle": "Varlık",
+    "reviewTitle": "İnceleme",
+    "notificationTitle": "Bildirim"
   },
   "actions": {
     "open": "Aç",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "Onay ve düzeltme komutları bu mobil sürümde kullanılamıyor. Web çalışma alanını kullan; sunucuya değişiklik gönderilmedi.",
       "commandFailed": "İş emri komutu uygulanmadı. Yeniden denemeden önce görünümü yenile.",
       "operationsTitle": "Saha operasyonları",
-      "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok"
+      "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok",
+      "segments": {
+        "assigned": "Atanan",
+        "facility": "Tesis",
+        "requests": "Taleplerim"
+      },
+      "newRequest": "Yeni talep"
     },
     "assets": {
       "searchLabel": "Varlıklarda ara",

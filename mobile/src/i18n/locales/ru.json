@@ -15,18 +15,18 @@
     "retry": "Повторить защиту экрана"
   },
   "navigation": {
-    "myWork": "Моя работа",
     "work": "Работы",
+    "approvals": "Согласования",
     "assets": "Активы",
-    "inbox": "Входящие",
-    "more": "Ещё"
+    "notifications": "Уведомления",
+    "account": "Аккаунт"
   },
   "accessibility": {
-    "myWorkTab": "Открыть вкладку Моя работа",
     "workTab": "Открыть вкладку Работы",
+    "approvalsTab": "Открыть вкладку Согласования",
     "assetsTab": "Открыть вкладку Активы",
-    "inboxTab": "Открыть вкладку Входящие",
-    "moreTab": "Открыть вкладку Ещё",
+    "notificationsTab": "Открыть вкладку Уведомления",
+    "accountTab": "Открыть вкладку Аккаунт",
     "themeButton": "Изменить цветовую тему",
     "openQr": "Открыть контекстный QR-сканер",
     "stateGallery": "Галерея базовых состояний",
@@ -53,7 +53,12 @@
     "heading": "Операционный контекст",
     "showDetails": "Сведения об аккаунте и синхронизации",
     "hideDetails": "Скрыть сведения",
-    "details": "Подробнее"
+    "details": "Подробнее",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Выберите объект",
@@ -74,7 +79,13 @@
     "moreTitle": "Ещё",
     "moreSubtitle": "Настройки и базовые состояния",
     "devicesTitle": "Устройства",
-    "devicesSubtitle": "Проверка доступа и безопасное восстановление"
+    "devicesSubtitle": "Проверка доступа и безопасное восстановление",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "Открыть",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "Команды одобрения и исправления недоступны в этой мобильной версии. Используйте веб-рабочее пространство; изменения не отправлялись.",
       "commandFailed": "Команда для наряда не применена. Обновите данные перед повторной попыткой.",
       "operationsTitle": "Полевые операции",
-      "operationalSummary": "Одобрений: {{approvals}} · требуют внимания при синхронизации: {{sync}} · нет в наличии: {{stock}}"
+      "operationalSummary": "Одобрений: {{approvals}} · требуют внимания при синхронизации: {{sync}} · нет в наличии: {{stock}}",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "Поиск активов",

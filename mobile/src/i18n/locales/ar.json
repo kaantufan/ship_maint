@@ -15,18 +15,18 @@
     "retry": "إعادة محاولة حماية الشاشة"
   },
   "navigation": {
-    "myWork": "عملي",
     "work": "الأعمال",
+    "approvals": "الموافقات",
     "assets": "الأصول",
-    "inbox": "الوارد",
-    "more": "المزيد"
+    "notifications": "الإشعارات",
+    "account": "الحساب"
   },
   "accessibility": {
-    "myWorkTab": "فتح علامة تبويب عملي",
     "workTab": "فتح علامة تبويب الأعمال",
+    "approvalsTab": "فتح علامة تبويب الموافقات",
     "assetsTab": "فتح علامة تبويب الأصول",
-    "inboxTab": "فتح علامة تبويب الوارد",
-    "moreTab": "فتح علامة تبويب المزيد",
+    "notificationsTab": "فتح علامة تبويب الإشعارات",
+    "accountTab": "فتح علامة تبويب الحساب",
     "themeButton": "تغيير سمة الألوان",
     "openQr": "فتح ماسح QR السياقي",
     "stateGallery": "معرض الحالات الأساسية",
@@ -53,7 +53,12 @@
     "heading": "السياق التشغيلي",
     "showDetails": "تفاصيل الحساب والمزامنة",
     "hideDetails": "إخفاء التفاصيل",
-    "details": "التفاصيل"
+    "details": "التفاصيل",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "اختيار المنشأة",
@@ -74,7 +79,13 @@
     "moreTitle": "المزيد",
     "moreSubtitle": "التفضيلات والحالات الأساسية",
     "devicesTitle": "الأجهزة",
-    "devicesSubtitle": "تحقق من الوصول واستعد بأمان"
+    "devicesSubtitle": "تحقق من الوصول واستعد بأمان",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "فتح",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "أوامر الاعتماد والتصحيح غير متاحة في هذا الإصدار من تطبيق الهاتف. استخدم مساحة العمل على الويب؛ لم يُرسل أي تغيير.",
       "commandFailed": "لم يُطبّق أمر العمل. حدّث البيانات قبل إعادة المحاولة.",
       "operationsTitle": "العمليات الميدانية",
-      "operationalSummary": "{{approvals}} موافقات · {{sync}} عناصر مزامنة تحتاج تدخلاً · {{stock}} غير متوفر بالمخزون"
+      "operationalSummary": "{{approvals}} موافقات · {{sync}} عناصر مزامنة تحتاج تدخلاً · {{stock}} غير متوفر بالمخزون",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "البحث في الأصول",

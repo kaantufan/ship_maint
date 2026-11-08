@@ -15,18 +15,18 @@
     "retry": "画面保護を再試行"
   },
   "navigation": {
-    "myWork": "自分の作業",
     "work": "作業",
+    "approvals": "承認",
     "assets": "設備",
-    "inbox": "受信箱",
-    "more": "その他"
+    "notifications": "通知",
+    "account": "アカウント"
   },
   "accessibility": {
-    "myWorkTab": "自分の作業タブを開く",
     "workTab": "作業タブを開く",
+    "approvalsTab": "承認タブを開く",
     "assetsTab": "設備タブを開く",
-    "inboxTab": "受信箱タブを開く",
-    "moreTab": "その他タブを開く",
+    "notificationsTab": "通知タブを開く",
+    "accountTab": "アカウントタブを開く",
     "themeButton": "配色テーマを変更",
     "openQr": "設備用QRスキャナーを開く",
     "stateGallery": "基本状態ギャラリー",
@@ -53,7 +53,12 @@
     "heading": "運用コンテキスト",
     "showDetails": "アカウントと同期の詳細",
     "hideDetails": "詳細を隠す",
-    "details": "詳細"
+    "details": "詳細",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "施設を選択",
@@ -74,7 +79,13 @@
     "moreTitle": "その他",
     "moreSubtitle": "設定と基本状態",
     "devicesTitle": "デバイス",
-    "devicesSubtitle": "アクセスを確認して安全に復旧"
+    "devicesSubtitle": "アクセスを確認して安全に復旧",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "開く",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "このモバイル版では承認および修正コマンドを利用できません。Webワークスペースを使用してください。変更は送信されていません。",
       "commandFailed": "作業指示の操作を適用できませんでした。更新してから再試行してください。",
       "operationsTitle": "現場作業",
-      "operationalSummary": "承認{{approvals}}件 · 要対応の同期{{sync}}件 · 在庫切れ{{stock}}件"
+      "operationalSummary": "承認{{approvals}}件 · 要対応の同期{{sync}}件 · 在庫切れ{{stock}}件",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "設備を検索",

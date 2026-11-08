@@ -15,6 +15,7 @@ const mockRuntime = {
   lockVault: jest.fn(async () => undefined),
   unlock: jest.fn(async () => ({})),
   requestBiometricPasswordFallback: jest.fn(),
+  field: { context: () => ({ principal: null, facility: null }) },
 };
 const mockSnapshot = {
   phase: 'FACILITY_SELECTION_REQUIRED',

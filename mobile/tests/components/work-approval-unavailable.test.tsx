@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
-import { WorkBoard } from '@/components/WorkBoard';
+import { WorkOrderDetail } from '@/components/WorkBoard';
 import i18n from '@/i18n';
 import { MobileApiError } from '@/api/client';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from '@/runtime/fieldOperations';
@@ -132,7 +132,6 @@ const baseSnapshot = {
 let mockSnapshot = baseSnapshot;
 
 jest.mock('expo-router', () => ({
-  useLocalSearchParams: () => ({ recordId: mockWorkOrderId, kind: 'WORK_ORDER' }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
 }));
 
@@ -157,7 +156,7 @@ function renderWorkBoard(client = new QueryClient({
     client,
     view: render(
       <QueryClientProvider client={client}>
-        <WorkBoard />
+        <WorkOrderDetail workOrderId={mockWorkOrderId} />
       </QueryClientProvider>,
     ),
   };

@@ -249,7 +249,7 @@ name: P1 accessibility RTL and responsive layout
             enabled: true
           timeout: 10000
 - assertVisible:
-    id: tab-label-work
+    id: tab-label-assets
 - scrollUntilVisible:
     element:
       id: settings-locale-ar

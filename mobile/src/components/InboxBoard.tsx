@@ -48,9 +48,9 @@ export function InboxBoard() {
             : t('field.inbox.updatedAt', { time: presentInstant(item.updatedAt) })}
           key={`${item.kind}-${item.recordId}`}
           onPress={item.kind === 'WORK_ORDER'
-            ? () => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })
+            ? () => router.push({ pathname: '/(tabs)/inbox/[recordId]', params: { recordId: item.recordId, kind: 'WORK_ORDER' } })
             : item.kind === 'OWN_REQUEST'
-              ? () => router.push({ pathname: '/(tabs)/work', params: { recordId: item.recordId, kind: 'REQUEST' } })
+              ? () => router.push({ pathname: '/(tabs)/inbox/[recordId]', params: { recordId: item.recordId, kind: 'REQUEST' } })
               : undefined}
           status={t(item.kind === 'SYNC_ATTENTION'
             ? syncStateTranslationKey(item.state)
@@ -68,7 +68,7 @@ export function InboxBoard() {
               {snapshot.online && item.allowedActions.length > 0 ? <RecoveryActionButtons
                 item={item}
                 onRecovered={(receipt) => {
-                  if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
+                  if (receipt.outcome === 'CORRECTION_REQUIRED') router.navigate('/(tabs)');
                 }}
               /> : null}
             </>

@@ -15,18 +15,18 @@
     "retry": "重新尝试屏幕保护"
   },
   "navigation": {
-    "myWork": "我的工作",
     "work": "工作",
+    "approvals": "审批",
     "assets": "资产",
-    "inbox": "收件箱",
-    "more": "更多"
+    "notifications": "通知",
+    "account": "账户"
   },
   "accessibility": {
-    "myWorkTab": "打开我的工作标签",
     "workTab": "打开工作标签",
+    "approvalsTab": "打开审批标签",
     "assetsTab": "打开资产标签",
-    "inboxTab": "打开收件箱标签",
-    "moreTab": "打开更多标签",
+    "notificationsTab": "打开通知标签",
+    "accountTab": "打开账户标签",
     "themeButton": "更改颜色主题",
     "openQr": "打开情境二维码扫描器",
     "stateGallery": "基础状态图库",
@@ -53,7 +53,12 @@
     "heading": "操作上下文",
     "showDetails": "账户与同步详情",
     "hideDetails": "隐藏详情",
-    "details": "详情"
+    "details": "详情",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "选择设施",
@@ -74,7 +79,13 @@
     "moreTitle": "更多",
     "moreSubtitle": "偏好设置和基础状态",
     "devicesTitle": "设备",
-    "devicesSubtitle": "验证访问并安全恢复"
+    "devicesSubtitle": "验证访问并安全恢复",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "打开",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "此移动版本不支持批准和更正命令。请使用 Web 工作区；未发送任何更改。",
       "commandFailed": "工单指令未应用。请刷新后再重试。",
       "operationsTitle": "现场作业",
-      "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货"
+      "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "搜索资产",

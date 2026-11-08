@@ -15,18 +15,18 @@
     "retry": "화면 보호 다시 시도"
   },
   "navigation": {
-    "myWork": "내 작업",
     "work": "작업",
+    "approvals": "승인",
     "assets": "자산",
-    "inbox": "받은 편지함",
-    "more": "더보기"
+    "notifications": "알림",
+    "account": "계정"
   },
   "accessibility": {
-    "myWorkTab": "내 작업 탭 열기",
     "workTab": "작업 탭 열기",
+    "approvalsTab": "승인 탭 열기",
     "assetsTab": "자산 탭 열기",
-    "inboxTab": "받은 편지함 탭 열기",
-    "moreTab": "더보기 탭 열기",
+    "notificationsTab": "알림 탭 열기",
+    "accountTab": "계정 탭 열기",
     "themeButton": "색상 테마 변경",
     "openQr": "상황별 QR 스캐너 열기",
     "stateGallery": "기본 상태 갤러리",
@@ -53,7 +53,12 @@
     "heading": "운영 컨텍스트",
     "showDetails": "계정 및 동기화 세부 정보",
     "hideDetails": "세부 정보 숨기기",
-    "details": "세부 정보"
+    "details": "세부 정보",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "시설 선택",
@@ -74,7 +79,13 @@
     "moreTitle": "더보기",
     "moreSubtitle": "환경설정 및 기본 상태",
     "devicesTitle": "기기",
-    "devicesSubtitle": "접근을 확인하고 안전하게 복구"
+    "devicesSubtitle": "접근을 확인하고 안전하게 복구",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "열기",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "이 모바일 릴리스에서는 승인 및 수정 명령을 사용할 수 없습니다. 웹 작업 공간을 사용하세요. 변경 사항은 전송되지 않았습니다.",
       "commandFailed": "작업 지시 명령이 적용되지 않았습니다. 새로고침한 후 다시 시도하세요.",
       "operationsTitle": "현장 작업",
-      "operationalSummary": "승인 {{approvals}}건 · 확인이 필요한 동기화 {{sync}}건 · 재고 없음 {{stock}}건"
+      "operationalSummary": "승인 {{approvals}}건 · 확인이 필요한 동기화 {{sync}}건 · 재고 없음 {{stock}}건",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "자산 검색",

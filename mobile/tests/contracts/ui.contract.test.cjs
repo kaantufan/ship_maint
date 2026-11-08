@@ -56,11 +56,29 @@ test('keeps the status, surface and disabled token pairs readable', () => {
   assert.ok(tokens.size.answer >= 72);
 });
 
-test('limits the shell to the five approved tabs and keeps QR contextual', () => {
+test('keeps five route IDs; Approvals is role-gated; QR stays contextual', () => {
   assert.equal(navigation.tabs.length, 5);
   assert.deepEqual(navigation.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);
   assert.ok(!navigation.tabs.some(({ id }) => id === 'qr'));
   assert.equal(navigation.contextualActions.qr.parent, 'assets');
+});
+
+test('hides role-gated tabs with an exact href null and gives every tab stack the shared options', () => {
+  const layout = fs.readFileSync(path.join(mobileRoot, 'src/app/(tabs)/_layout.tsx'), 'utf8');
+  assert.match(layout, /canReviewWork\(/);
+  assert.match(layout, /href:/);
+  assert.match(layout, /initialRouteName="\(home\)"/);
+  const tabsDir = path.join(mobileRoot, 'src/app/(tabs)');
+  const stackLayouts = fs.readdirSync(tabsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(tabsDir, entry.name, '_layout.tsx'));
+  assert.deepEqual(stackLayouts.map((file) => path.basename(path.dirname(file))).sort(),
+    ['(home)', 'assets', 'inbox', 'more', 'work']);
+  for (const file of stackLayouts) {
+    assert.match(fs.readFileSync(file, 'utf8'), /useTabStackScreenOptions/, file);
+  }
+  const options = fs.readFileSync(path.join(mobileRoot, 'src/navigation/stackScreenOptions.ts'), 'utf8');
+  assert.match(options, /Platform\.OS === 'android' \? 'none' : 'default'/);
 });
 
 test('always models operational context and honest sync states', () => {
@@ -109,7 +127,7 @@ test('ships accessible labels and test IDs on foundation controls', () => {
     'src/components/AssetsBoard.tsx',
     'src/components/OperationalContext.tsx',
     'src/components/StateGallery.tsx',
-    'src/app/(tabs)/assets.tsx',
+    'src/app/(tabs)/assets/index.tsx',
   ].map((file) => fs.readFileSync(path.join(mobileRoot, file), 'utf8')).join('\n');
 
   for (const testID of ['operational-context', 'facility-context', 'identity-context', 'connection-context',

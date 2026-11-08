@@ -102,7 +102,7 @@ export function MorePanel() {
         }}
         {...(syncState ? { state: syncState } : {})}
         onRecovered={(receipt) => {
-          if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
+          if (receipt.outcome === 'CORRECTION_REQUIRED') router.navigate('/(tabs)');
         }}
       />
       <Action label={t('field.more.syncNow')} variant="primary" disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />

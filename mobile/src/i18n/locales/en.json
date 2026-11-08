@@ -15,18 +15,18 @@
     "retry": "Try screen protection again"
   },
   "navigation": {
-    "myWork": "My Work",
     "work": "Work",
+    "approvals": "Approvals",
     "assets": "Assets",
-    "inbox": "Inbox",
-    "more": "More"
+    "notifications": "Notifications",
+    "account": "Account"
   },
   "accessibility": {
-    "myWorkTab": "Open My Work tab",
     "workTab": "Open Work tab",
+    "approvalsTab": "Open Approvals tab",
     "assetsTab": "Open Assets tab",
-    "inboxTab": "Open Inbox tab",
-    "moreTab": "Open More tab",
+    "notificationsTab": "Open Notifications tab",
+    "accountTab": "Open Account tab",
     "themeButton": "Change color theme",
     "openQr": "Open contextual QR scanner",
     "stateGallery": "Foundation state gallery",
@@ -53,7 +53,12 @@
     "heading": "Operational context",
     "showDetails": "Account and sync details",
     "hideDetails": "Hide details",
-    "details": "Details"
+    "details": "Details",
+    "syncedAt": "Synced {{time}}",
+    "offlineWaiting": "Offline · waiting to send",
+    "openSyncCenter": "Open sync status",
+    "changeFacility": "Change facility",
+    "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
     "title": "Select a facility",
@@ -74,7 +79,13 @@
     "moreTitle": "More",
     "moreSubtitle": "Preferences and foundation states",
     "devicesTitle": "Devices",
-    "devicesSubtitle": "Verify access and recover safely"
+    "devicesSubtitle": "Verify access and recover safely",
+    "workOrderTitle": "Work order",
+    "requestTitle": "Request",
+    "newRequestTitle": "New request",
+    "assetTitle": "Asset",
+    "reviewTitle": "Review",
+    "notificationTitle": "Notification"
   },
   "actions": {
     "open": "Open",
@@ -528,7 +539,13 @@
       "approvalUnavailable": "Approval and correction commands are unavailable in this mobile release. Use the web workspace; no change was sent.",
       "commandFailed": "The work-order command was not applied. Refresh before retrying.",
       "operationsTitle": "Field operations",
-      "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock"
+      "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock",
+      "segments": {
+        "assigned": "Assigned",
+        "facility": "Facility",
+        "requests": "My requests"
+      },
+      "newRequest": "New request"
     },
     "assets": {
       "searchLabel": "Search assets",

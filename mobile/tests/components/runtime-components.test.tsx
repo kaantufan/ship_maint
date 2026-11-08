@@ -757,8 +757,9 @@ test.each(['READY', 'OFFLINE_READY', 'OFFLINE_NO_CACHE'] as const)(
     });
     const { view } = renderWithQuery(<ProductionMyWork />);
 
-    expect(view.getByTestId('request-composer')).toBeOnTheScreen();
-    expect(view.getByText('Request creation requires a connection in this protocol version. Nothing will be queued silently.')).toBeOnTheScreen();
+    // The composer moved to the request/new screen; the board itself only tracks requests.
+    expect(view.queryByTestId('request-composer')).toBeNull();
+    expect(view.getByTestId('requests-loading')).toBeOnTheScreen();
     expect(view.queryByTestId('assigned-work-list')).toBeNull();
     expect(view.queryByTestId('assigned-work-list-loading')).toBeNull();
     expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
@@ -767,6 +768,23 @@ test.each(['READY', 'OFFLINE_READY', 'OFFLINE_NO_CACHE'] as const)(
     expect(view.queryByTestId('runtime-authorization-blocked')).toBeNull();
   },
 );
+
+test('the request composer states that creation needs a connection and cannot be submitted offline', () => {
+  mockSnapshot = requesterSnapshot({
+    phase: 'OFFLINE_READY',
+    online: false,
+    accountAccess: {
+      state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+  });
+  const { view } = renderWithQuery(<RequestComposer />);
+  expect(view.getByText('Request creation requires a connection in this protocol version. Nothing will be queued silently.')).toBeOnTheScreen();
+  expect(view.getByTestId('request-submit')).toBeDisabled();
+});
 
 test.each([
   ['ACCESS_DISABLED', 'BLOCKED', 'runtime-authorization-blocked'],
@@ -892,7 +910,7 @@ test('production My Work lets a REQUESTER use WorkBoard only in an online curren
   });
   const { view } = renderWithQuery(<ProductionMyWork />);
 
-  expect(view.getByTestId('request-composer')).toBeOnTheScreen();
+  expect(view.queryByTestId('request-composer')).toBeNull();
   expect(view.getByTestId('requests-loading')).toBeOnTheScreen();
   expect(view.queryByTestId('assigned-work-list')).toBeNull();
 });
@@ -1484,8 +1502,8 @@ test('late evidence completion cannot unlock browse after an A to B to A scope c
 const nativeRecordId = '10000000-0000-4000-8000-000000000001';
 
 test.each([
-  ['work', 'WORK_ORDER', '/(tabs)/work'], ['requests', 'REQUEST', '/(tabs)/work'],
-  ['assets', 'ASSET', '/(tabs)/assets'], ['inbox', 'INBOX', '/(tabs)/inbox'],
+  ['work', 'WORK_ORDER', '/(tabs)/(home)/work-order/[recordId]'], ['requests', 'REQUEST', '/(tabs)/(home)/request/[recordId]'],
+  ['assets', 'ASSET', '/(tabs)/assets/[recordId]'], ['inbox', 'INBOX', '/(tabs)/inbox'],
 ])('authorizes a warm %s link before navigating', async (kind, target, pathname) => {
   mockSnapshot = requesterSnapshot();
   let finish!: () => void;
@@ -1501,7 +1519,7 @@ test.each([
   expect(mockRouter.push).not.toHaveBeenCalled();
   await act(async () => finish());
   expect(mockRouter.push).toHaveBeenCalledWith(kind === 'inbox' ? pathname : {
-    pathname, params: { recordId: nativeRecordId, ...(kind === 'assets' ? {} : { kind: target }) },
+    pathname, params: { recordId: nativeRecordId },
   });
 });
 
@@ -1665,7 +1683,7 @@ test('retains one direct push while locked and consumes the duplicate event only
   view.rerender(element(<DeliveryBridge />));
   await waitFor(() => expect(mockRouter.push).toHaveBeenCalledTimes(1));
   expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledWith({ target: 'WORK_ORDER', recordId: nativeRecordId });
-  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/(tabs)/work', params: { recordId: nativeRecordId, kind: 'WORK_ORDER' } });
+  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/(tabs)/(home)/work-order/[recordId]', params: { recordId: nativeRecordId } });
   await act(async () => { await mockNotificationReceived!(directRecordPush()); });
   expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
 });

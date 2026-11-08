@@ -66,7 +66,6 @@ test('unknown and object-prototype receipt names fail closed rather than becomin
 test('operational context prioritizes the exact receipt over generic pending without duplicating status', () => {
   const view = render(<OperationalContext context={{ facilityName: 'Facility', identityName: 'Technician', connection: 'offline', lastSuccessfulSync: null, saveState: null, recordState: 'LOCAL_DRAFT' }} />);
   expect(view.getByTestId('save-state-context')).toHaveTextContent('Saved on this device', { exact: false });
-  fireEvent.press(view.getByTestId('operational-context-details-toggle'));
   expect(view.getAllByTestId('save-state-context')).toHaveLength(1);
   expect(view.queryByText('Saved to server')).toBeNull();
 });

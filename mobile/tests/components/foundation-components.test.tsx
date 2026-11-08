@@ -26,7 +26,7 @@ import { useDeliveryStore } from '@/store/deliveryStore';
 import { useUIStore } from '@/store/uiStore';
 import * as developmentE2e from '@/e2e/developmentE2e';
 
-const mockRouter = { push: jest.fn(), replace: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn(), navigate: jest.fn() };
 const mockAssetTransport = {
   searchAssets: jest.fn(async () => ({ assets: [] })),
   getAsset: jest.fn(),
@@ -209,6 +209,7 @@ beforeEach(async () => {
   mockRuntime.disableBiometrics.mockReset().mockResolvedValue(undefined);
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
+  mockRouter.navigate.mockClear();
   setAssetScope('TECHNICIAN', true);
 });
 
@@ -804,7 +805,7 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
     '00000000-0000-4000-8000-000000000012',
     'CONFLICT',
   ));
-  expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/work');
+  expect(mockRouter.navigate).toHaveBeenCalledWith('/(tabs)');
 });
 
 test('Inbox delegates ambiguous remount recovery to the durable runtime coordinator', async () => {
@@ -878,21 +879,27 @@ test('valid workspace submit produces a localized local-only result', async () =
 });
 
 
-test('operational context keeps connection and pending state visible while account details are collapsed', async () => {
-  const view = render(<OperationalContext context={{
-    facilityName: 'Facility A', identityName: 'Technician A', connection: 'offline',
-    lastSuccessfulSync: null, saveState: 'pending',
-  }} />);
-  expect(view.getByTestId('facility-context')).toBeOnTheScreen();
+test('app bar keeps identity, role and one sync pill visible without a details toggle', async () => {
+  const onSyncPress = jest.fn();
+  const onFacilityPress = jest.fn();
+  const view = render(<OperationalContext
+    context={{
+      facilityName: 'Facility A', sectorName: 'Maritime', identityName: 'Technician A', connection: 'offline',
+      lastSuccessfulSync: null, saveState: 'pending',
+    }}
+    onFacilityPress={onFacilityPress}
+    onSyncPress={onSyncPress}
+    roleName="Technician"
+  />);
+  expect(within(view.getByTestId('facility-context')).getByText('Facility A')).toBeOnTheScreen();
+  expect(within(view.getByTestId('facility-context')).getByText('Maritime')).toBeOnTheScreen();
+  expect(view.getByTestId('identity-context')).toHaveTextContent('Technician A · Technician');
   expect(view.getByTestId('connection-context')).toBeOnTheScreen();
+  expect(within(view.getByTestId('last-sync-context')).getByText('Offline · waiting to send')).toBeOnTheScreen();
   expect(view.getByTestId('save-state-context')).toBeOnTheScreen();
-  expect(view.queryByTestId('identity-context')).toBeNull();
-  const toggle = view.getByTestId('operational-context-details-toggle');
-  expect(toggle).toHaveProp('accessibilityState', { expanded: false });
-  fireEvent.press(toggle);
-  expect(toggle).toHaveProp('accessibilityState', { expanded: true });
-  expect(within(view.getByTestId('identity-context')).getByText('Technician A')).toBeOnTheScreen();
-  expect(within(view.getByTestId('last-sync-context')).getByText('Never synced')).toBeOnTheScreen();
-  fireEvent.press(toggle);
-  expect(view.queryByTestId('identity-context')).toBeNull();
+  expect(view.queryByTestId('operational-context-details-toggle')).toBeNull();
+  fireEvent.press(view.getByTestId('sync-pill'));
+  expect(onSyncPress).toHaveBeenCalledTimes(1);
+  fireEvent.press(view.getByTestId('facility-context'));
+  expect(onFacilityPress).toHaveBeenCalledTimes(1);
 });

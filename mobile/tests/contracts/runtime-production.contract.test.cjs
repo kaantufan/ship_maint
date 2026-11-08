@@ -10,7 +10,7 @@ const mobileRoot = path.resolve(__dirname, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8');
 
 test('production My Work never eagerly imports or substitutes development fixture data', () => {
-  const route = read('src/app/(tabs)/index.tsx');
+  const route = read('src/app/(tabs)/(home)/index.tsx');
   const production = read('src/components/ProductionMyWork.tsx');
   const preview = read('src/fixtures/DevelopmentMyWorkPreview.tsx');
   assert.doesNotMatch(route, /import\s+\{\s*DevelopmentMyWorkPreview\s*\}/);

@@ -521,7 +521,7 @@ test('settings smoke waits for each committed native radio choice rather than vi
   }
   assert.equal((flow.match(/timeout: 10000/g) ?? []).length, 10);
   assert.doesNotMatch(flow.replace(iosSettingsRelaunch, ''), /optional:|clearState:|launchApp:|selected: true/);
-  for (const id of ['tab-layout-phone', '^tab-layout-(tablet|wide)$', 'tab-label-my-work', 'tab-label-work', 'tab-label-more']) {
+  for (const id of ['tab-layout-phone', '^tab-layout-(tablet|wide)$', 'tab-label-my-work', 'tab-label-assets', 'tab-label-more']) {
     assert.ok(flow.includes(`id: ${id}`), 'existing layout/navigation checks must remain');
   }
   assert.ok(flow.endsWith('- assertVisible:\n    id: settings-theme-dark\n'));
