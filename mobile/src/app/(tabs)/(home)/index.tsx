@@ -30,6 +30,9 @@ export default function MyWorkRoute() {
   const appBar = useRuntimeAppBar();
   // Set by ProductionMyWork while a work item is open full screen: no app bar, segments or tab bar.
   const taskMode = useNavigationStore((state) => state.taskMode);
+  // An open (not yet started or submitted) item keeps the app bar and tab bar but fixes the body so
+  // its pinned primary action stays on screen.
+  const workOpen = useNavigationStore((state) => state.workOpen);
   const [segment, setSegment] = useState<WorkSegment>('assigned');
   const listDetail = useIsListDetail();
   const [openWorkId, setOpenWorkId] = useListSelection();
@@ -65,14 +68,14 @@ export default function MyWorkRoute() {
           testID="work-new-request"
         />
       ) : null}
-      presentation={taskMode ? 'task' : fixedPanes ? 'tabFixed' : 'tab'}
+      presentation={taskMode ? 'task' : fixedPanes || (workOpen && active === 'assigned') ? 'tabFixed' : 'tab'}
       showHeading={false}
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
     >
       {segmented && !taskMode ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
       {/* Always mounted: unmounting would drop the runner's in-flight edits and evidence lock. */}
-      <View style={[segmented && active !== 'assigned' && styles.hidden, taskMode && styles.fill]}>
+      <View style={[segmented && active !== 'assigned' && styles.hidden, (taskMode || workOpen) && styles.fill]}>
         {developmentPreview && DevelopmentMyWorkPreview
           ? <Suspense fallback={null}><DevelopmentMyWorkPreview /></Suspense>
           : <ProductionMyWork />}

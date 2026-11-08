@@ -121,7 +121,7 @@ describe('tab badges', () => {
 });
 
 describe('task mode', () => {
-  afterEach(() => useNavigationStore.setState({ taskMode: false }));
+  afterEach(() => useNavigationStore.setState({ taskMode: false, workOpen: false }));
 
   test('hides the tab bar for the Work route only while a task is open', () => {
     expect(renderTabs('MANAGER')['(home)']).not.toHaveProperty('tabBarStyle');

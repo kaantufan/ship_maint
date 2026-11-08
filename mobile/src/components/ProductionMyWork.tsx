@@ -219,17 +219,23 @@ export function ProductionMyWork() {
     && selectedDraft?.status === 'LOCAL_DRAFT'
     && (runtimeError || (!blocked && !loading));
   const setTaskMode = useNavigationStore((state) => state.setTaskMode);
+  const setWorkOpen = useNavigationStore((state) => state.setWorkOpen);
+  const workOpen = !requester && selectedWork !== null && !browsingAssignedWork
+    && (runtimeError || (!blocked && !loading));
   // Back handling and the hidden tab bar belong to the (home) root only. When another tab or a pushed
   // detail screen is on top, this stays mounted (R1) but must not swallow Back or hide the tab bar.
   const rootFocused = useIsFocused();
   const taskModeActive = taskMode && rootFocused;
   // Hardware Back closes any open work item (overview, task or receipt), not only task mode.
-  const openWorkActive = rootFocused && !requester && selectedWork !== null && !browsingAssignedWork
-    && (runtimeError || (!blocked && !loading));
+  const openWorkActive = rootFocused && workOpen;
   useEffect(() => {
     setTaskMode(taskModeActive);
     return () => setTaskMode(false);
   }, [setTaskMode, taskModeActive]);
+  useEffect(() => {
+    setWorkOpen(openWorkActive);
+    return () => setWorkOpen(false);
+  }, [openWorkActive, setWorkOpen]);
   useEffect(() => {
     if (!openWorkActive) return undefined;
     // Same rule as the close button: never leave while an evidence write is in flight.
@@ -293,7 +299,7 @@ export function ProductionMyWork() {
       identity={`${snapshot.principal?.companyId}:${snapshot.principal?.principalId}:${snapshot.principal?.authzVersion}:${snapshot.activeFacility?.id}`}
       stateKey={browsingAssignedWork ? 'list' : `detail:${selectedWork?.localId}`}
       radius={browsingAssignedWork ? 16 : 24}
-      style={[{ backgroundColor: palette.background }, taskMode && styles.fill]}
+      style={[{ backgroundColor: palette.background }, workOpen && styles.fill]}
       testID="work-navigation-surface"
     >
       <View accessibilityElementsHidden={!browsingAssignedWork}
@@ -303,7 +309,7 @@ export function ProductionMyWork() {
       </View>
       <View accessibilityElementsHidden={browsingAssignedWork}
         importantForAccessibility={browsingAssignedWork ? 'no-hide-descendants' : 'auto'}
-        style={browsingAssignedWork ? styles.hidden : [styles.runnerSurface, taskMode && styles.fill]}>
+        style={browsingAssignedWork ? styles.hidden : [styles.runnerSurface, workOpen && styles.fill]}>
         {selectedWork ? <Pressable accessibilityRole="button"
           accessibilityState={{ disabled: navigation.evidenceBusy, busy: navigation.evidenceBusy }}
           disabled={navigation.evidenceBusy}

@@ -84,7 +84,7 @@ beforeEach(() => {
   mockFocused = true;
   mockRunnerMounts = 0;
   backPress = null;
-  useNavigationStore.setState({ taskMode: false });
+  useNavigationStore.setState({ taskMode: false, workOpen: false });
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
     backPress = handler as () => boolean;
     return { remove: () => { backPress = null; } };
@@ -202,6 +202,9 @@ test('hardware Back closes an open not-started item even though it is not task m
   mockDraft = null;
   const view = render(<MyWorkRoute />);
   expect(useNavigationStore.getState().taskMode).toBe(false);
+  // The open item keeps the app bar and tab bar, but its body is fixed so the start action stays pinned.
+  expect(view.getByTestId('operational-context')).toBeOnTheScreen();
+  expect(view.UNSAFE_getAllByType(ScrollView)[0]!.props.scrollEnabled).toBe(false);
   expect(backPress).not.toBeNull();
   act(() => { backPress!(); });
   expect(view.getByTestId(`assigned-work-item-${work.workOrderId}`)).toBeOnTheScreen();
