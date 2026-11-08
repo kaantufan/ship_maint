@@ -28,7 +28,6 @@ function mobileVariablesReadBy(relativePath: string): string[] {
 }
 
 describe('production mobile runtime configuration', () => {
-    const backend = serviceBlock('backend');
     const pushVariables = mobileVariablesReadBy('config/mobilePushConfig.ts');
     const attachmentVariables = mobileVariablesReadBy('services/mobileAttachmentRuntime.ts');
 
@@ -44,14 +43,15 @@ describe('production mobile runtime configuration', () => {
         ]));
     });
 
-    it('passes every mobile push and attachment variable through to the backend with an inert default', () => {
+    it.each(['backend', 'worker'])('passes every mobile push and attachment variable through to the %s with an inert default', (service) => {
+        const block = serviceBlock(service);
         for (const name of [...pushVariables, ...attachmentVariables]) {
             const expected = name === 'MOBILE_PUSH_ENABLED'
                 ? `${name}: \${${name}:-false}`
                 : `${name}: \${${name}:-}`;
-            expect(backend, `backend must pass ${name} through`).toContain(expected);
+            expect(block, `${service} must pass ${name} through`).toContain(expected);
         }
-        expect(backend).toContain('CLAMAV_HOST: clamav');
+        expect(block).toContain('CLAMAV_HOST: clamav');
     });
 
     it('documents every mobile push and attachment variable without real values', () => {
