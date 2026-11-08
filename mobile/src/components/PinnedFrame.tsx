@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/design/theme';
@@ -10,8 +10,8 @@ import { useAppTheme } from '@/design/theme';
 // to this viewport and takes exactly the remaining height.
 export const ScaffoldViewportContext = createContext<{ height: number; scrollRef: RefObject<ScrollView | null> } | null>(null);
 
-// Scrolling body with an action footer pinned below it, so the primary action never scrolls away
-// and rises above the iOS keyboard. `resetKey` scrolls the body to the top when the content changes.
+// Scrolling body with an action footer pinned below it, so the primary action never scrolls away.
+// `resetKey` scrolls the body to the top when the content changes.
 export function PinnedFrame({ children, footer, testID, resetKey }: {
   children: ReactNode;
   footer?: ReactNode;
@@ -21,8 +21,6 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   const { palette } = useAppTheme();
   const root = useRef<View>(null);
   const scroll = useRef<ScrollView>(null);
-  // KeyboardAvoidingView needs the frame's distance from the top of the window.
-  const [offset, setOffset] = useState<number | null>(null);
   // The frame's top inside the scaffold viewport.
   const [top, setTop] = useState<number | null>(null);
   // The footer is absolutely pinned to the frame's bottom (on device, flex let the body squeeze it
@@ -34,7 +32,6 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   const measure = () => {
     const frame = root.current;
     if (!frame) return;
-    frame.measureInWindow((_x, y) => setOffset((current) => (current === y ? current : y)));
     const scrollNode = viewport?.scrollRef.current?.getNativeScrollRef();
     if (scrollNode) {
       frame.measureLayout(scrollNode, (_x, y) => {
@@ -44,7 +41,7 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
     }
   };
   // Re-measure after every render too: an ancestor can move this frame (e.g. a banner above it disappears)
-  // without changing its own layout, so onLayout alone leaves a stale offset and a clipped footer.
+  // without changing its own layout, so onLayout alone leaves a stale top and a clipped footer.
   useEffect(() => { measure(); });
   return (
     <View
@@ -53,36 +50,31 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
       style={height === null ? styles.fill : { height }}
       testID={testID}
     >
-      <KeyboardAvoidingView
-        {...(Platform.OS === 'ios' ? { behavior: 'padding' as const } : {})}
-        keyboardVerticalOffset={offset ?? 0}
+      {/* No KeyboardAvoidingView: on device it pushed the absolute footer below the frame. The body's
+          automaticallyAdjustKeyboardInsets keeps a focused input visible, and the scaffold offers a
+          dismiss-keyboard bar before the dock is needed. */}
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={[styles.body, footer ? { paddingBottom: footerHeight + 8 } : null]}
+        keyboardShouldPersistTaps="handled"
+        ref={scroll}
         style={styles.fill}
       >
-        <View style={styles.fill}>
-          <ScrollView
-            automaticallyAdjustKeyboardInsets
-            contentContainerStyle={[styles.body, footer ? { paddingBottom: footerHeight + 8 } : null]}
-            keyboardShouldPersistTaps="handled"
-            ref={scroll}
-            style={styles.fill}
-          >
-            {children}
-          </ScrollView>
-          {footer ? (
-            <SafeAreaView
-              edges={['bottom']}
-              onLayout={(event) => {
-                const next = Math.ceil(event.nativeEvent.layout.height);
-                setFooterHeight((current) => (current === next ? current : next));
-              }}
-              style={[styles.footer, { backgroundColor: palette.surface, borderTopColor: palette.border }]}
-              testID="pinned-footer"
-            >
-              {footer}
-            </SafeAreaView>
-          ) : null}
-        </View>
-      </KeyboardAvoidingView>
+        {children}
+      </ScrollView>
+      {footer ? (
+        <SafeAreaView
+          edges={['bottom']}
+          onLayout={(event) => {
+            const next = Math.ceil(event.nativeEvent.layout.height);
+            setFooterHeight((current) => (current === next ? current : next));
+          }}
+          style={[styles.footer, { backgroundColor: palette.surface, borderTopColor: palette.border }]}
+          testID="pinned-footer"
+        >
+          {footer}
+        </SafeAreaView>
+      ) : null}
     </View>
   );
 }
