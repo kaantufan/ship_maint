@@ -511,7 +511,8 @@
       "create": "Create request",
       "creating": "Creating request",
       "createFailed": "The request was not created. Review the connection and try again.",
-      "created": "Request created and received by the server."
+      "created": "Request created and received by the server.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Priority: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "System: {{system}}",
       "partNumberValue": "Part number: {{number}}",
       "meterValue": "Meter: {{value}}",
-      "notAvailable": "Not available"
+      "notAvailable": "Not available",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "Updated {{time}}",

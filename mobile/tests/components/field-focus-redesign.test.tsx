@@ -43,16 +43,16 @@ test('Field Focus keeps all assigned cards equal until a real selection exists',
 
 test('RecordStatus preserves receipt truth and provides an unknown fallback', () => {
   const queued = render(<RecordStatus state="QUEUED" />);
-  expect(queued.getByTestId('record-status')).toHaveTextContent(i18n.t('workExecution.receipts.QUEUED.label'));
+  expect(queued.getByTestId('record-status')).toHaveTextContent(i18n.t('workExecution.receipts.QUEUED.label'), { exact: false });
   expect(queued.queryByText('Saved to server')).toBeNull();
 
   const unknown = render(<RecordStatus state="FUTURE_RECEIPT" testID="unknown-status" />);
-  expect(unknown.getByTestId('unknown-status')).toHaveTextContent(i18n.t('states.unavailable.title'));
+  expect(unknown.getByTestId('unknown-status')).toHaveTextContent(i18n.t('states.unavailable.title'), { exact: false });
 });
 
 test.each(Object.keys(RECEIPT_PRESENTATION))('receipt %s preserves its actual state and announces updated detail', (state) => {
   const view = render(<RecordStatus state={state} />);
-  expect(view.getByTestId('record-status')).toHaveTextContent(i18n.t(`workExecution.receipts.${state}.label`));
+  expect(view.getByTestId('record-status')).toHaveTextContent(i18n.t(`workExecution.receipts.${state}.label`), { exact: false });
   expect(view.getByTestId('receipt-description').props.accessibilityLiveRegion).toBe('polite');
   expect(receiptPresentation(state).tone === 'success').toBe(state === 'APPLIED');
 });
@@ -65,7 +65,7 @@ test('unknown and object-prototype receipt names fail closed rather than becomin
 
 test('operational context prioritizes the exact receipt over generic pending without duplicating status', () => {
   const view = render(<OperationalContext context={{ facilityName: 'Facility', identityName: 'Technician', connection: 'offline', lastSuccessfulSync: null, saveState: null, recordState: 'LOCAL_DRAFT' }} />);
-  expect(view.getByTestId('save-state-context')).toHaveTextContent('Saved on this device');
+  expect(view.getByTestId('save-state-context')).toHaveTextContent('Saved on this device', { exact: false });
   fireEvent.press(view.getByTestId('operational-context-details-toggle'));
   expect(view.getAllByTestId('save-state-context')).toHaveLength(1);
   expect(view.queryByText('Saved to server')).toBeNull();

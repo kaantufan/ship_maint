@@ -511,7 +511,8 @@
       "create": "Anfrage erstellen",
       "creating": "Anfrage wird erstellt",
       "createFailed": "Anfrage wurde nicht erstellt. Verbindung prüfen und erneut versuchen.",
-      "created": "Anfrage erstellt und vom Server empfangen."
+      "created": "Anfrage erstellt und vom Server empfangen.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Priorität: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "System: {{system}}",
       "partNumberValue": "Teilenummer: {{number}}",
       "meterValue": "Zähler: {{value}}",
-      "notAvailable": "Nicht verfügbar"
+      "notAvailable": "Nicht verfügbar",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "Aktualisiert {{time}}",

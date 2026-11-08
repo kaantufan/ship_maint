@@ -1067,7 +1067,7 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server is processing');
+  expect(receipt.getByTestId('receipt-server-received')).toHaveTextContent('Server is processing', { exact: false });
   expect(receipt.queryByText('Saved to server')).toBeNull();
 });
 

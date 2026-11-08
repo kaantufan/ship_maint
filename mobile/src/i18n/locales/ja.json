@@ -511,7 +511,8 @@
       "create": "依頼を作成",
       "creating": "依頼を作成中",
       "createFailed": "依頼を作成できませんでした。接続を確認して再試行してください。",
-      "created": "依頼が作成され、サーバーで受信されました。"
+      "created": "依頼が作成され、サーバーで受信されました。",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "優先度：{{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "システム：{{system}}",
       "partNumberValue": "部品番号：{{number}}",
       "meterValue": "メーター：{{value}}",
-      "notAvailable": "利用できません"
+      "notAvailable": "利用できません",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "{{time}}に更新",

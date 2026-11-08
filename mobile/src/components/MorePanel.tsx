@@ -14,6 +14,7 @@ import { useDeliveryStore } from '@/store/deliveryStore';
 import { AccountPrivacyControls } from './AccountPrivacyControls';
 import { AccountProfileCard } from './AccountProfileCard';
 import { AccountSettingsCard } from './AccountSettingsCard';
+import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
 import { SyncCenter } from './SyncCenter';
@@ -104,7 +105,7 @@ export function MorePanel() {
           if (receipt.outcome === 'CORRECTION_REQUIRED') router.push('/(tabs)/work');
         }}
       />
-      <Action label={t('field.more.syncNow')} disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
+      <Action label={t('field.more.syncNow')} variant="primary" disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
       <FieldRecordCard detail={t('field.more.facilityDescription')} testID="facility-switcher" title={t('field.more.facilityTitle')}>
         <View accessibilityRole="radiogroup" style={styles.wrap}>
           {facilities.map((facility) => (
@@ -205,13 +206,12 @@ function Choice({ label, selected, onPress, onError, testID, disabled = false }:
   }]}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-function Action({ label, onPress, onError, diagnostic, testID, disabled = false, tone = 'action' }: {
-  label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; tone?: 'action' | 'critical';
+// Thin adapter over the shared Button. The logout diagnostic sequencing below is contract-pinned and must stay verbatim.
+function Action({ label, onPress, onError, diagnostic, testID, disabled = false, variant }: {
+  label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; variant?: 'primary' | 'secondary';
   diagnostic?: (event: SettingsDiagnosticEvent) => void;
 }) {
-  const { palette, tokens } = useAppTheme();
-  const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
+  return <Button label={label} disabled={disabled} {...(variant ? { variant } : {})} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
     if (!diagnostic) {
       void Promise.resolve().then(onPress).catch(() => onError?.());
       return;
@@ -226,18 +226,11 @@ function Action({ label, onPress, onError, diagnostic, testID, disabled = false,
       if (diagnostic) diagnostic('LOGOUT_REJECTED');
       onError?.();
     });
-  }} onBlur={() => setFocused(false)} onFocus={() => setFocused(true)} style={[styles.button, {
-    backgroundColor: tone === 'critical' ? palette.critical : palette.action,
-    borderColor: focused ? palette.focus : tone === 'critical' ? palette.critical : palette.action,
-    borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
-    minHeight: tokens.size.minimumTouchTarget,
-    opacity: disabled ? 0.55 : 1,
-  }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: tone === 'critical' ? palette.surface : palette.onAction, fontWeight: '800' }}>{label}</Text></Pressable>;
+  }} testID={testID} />;
 }
 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   choice: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
   stack: { gap: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

@@ -7,6 +7,7 @@ import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
 import { ActionDock } from './ActionDock';
+import { Button } from './Button';
 import { ContainerTransition } from './motion';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
@@ -388,7 +389,7 @@ function WorkExecutionRunnerSession({
             {t('accountAccess.readOnly.workMutationPaused')}
           </Text>
         ) : (
-          <PrimaryAction busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
+          <Button operational variant="primary" busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
         )}
         {saveError}
       </View>
@@ -470,7 +471,7 @@ function WorkExecutionRunnerSession({
         {draft.checklist.map((item, index) => <View key={item.id} style={[styles.reviewAnswer, { borderColor: palette.border }]}>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{item.description}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>{item.answer ? t(`workExecution.checklist.${item.answer}`) : ''}</Text>
-          <SecondaryAction accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
+          <Button accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
             if (queueTransitionLocked.current || pendingMutations.current > 0) return;
             navigateStep(index);
             setReviewing(false);
@@ -518,7 +519,7 @@ function WorkExecutionRunnerSession({
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.title')}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{draft.title} · {draft.assetName}</Text>
         </View>
-        <SecondaryAction
+        <Button
           disabled={busy}
           label={t(draft.pausedAt ? 'workExecution.actions.resume' : 'workExecution.actions.pause')}
           onPress={() => mutateLocalDraft((current, now) => pauseOrResumeDraft(current, now))}
@@ -683,21 +684,21 @@ function WorkExecutionRunnerSession({
       {evidenceStep ? <View style={styles.detailStack} testID="guided-evidence">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
-      <SecondaryAction
+      <Button
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.camera.add')}
         onPress={() => setCameraOpen(true)}
         testID="add-evidence"
       />
-      {onProtectDocument ? <SecondaryAction
+      {onProtectDocument ? <Button
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.evidence.addDocument')}
         onPress={() => appendProtectedEvidence(onProtectDocument)}
         testID="add-document-evidence"
       /> : null}
-      {onProtectSignature ? <SecondaryAction
+      {onProtectSignature ? <Button
         busy={evidenceBusy}
         disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
         label={t('workExecution.evidence.addSignature')}
@@ -722,7 +723,7 @@ function WorkExecutionRunnerSession({
               })}
             </Text>
           </View>
-          <SecondaryAction
+          <Button
             accessibilityLabel={t('workExecution.evidence.removeNamed', {
               name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
             })}
@@ -782,25 +783,6 @@ function WorkExecutionRunnerSession({
   );
 }
 
-function PrimaryAction({ label, onPress, testID, disabled = false, busy = false }: {
-  label: string; onPress(): void; testID: string; disabled?: boolean; busy?: boolean;
-}) {
-  const { palette, tokens } = useAppTheme();
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [styles.primary, {
-    backgroundColor: pressed ? palette.focus : palette.action,
-    minHeight: Math.max(56, tokens.size.minimumTouchTarget),
-    opacity: disabled || busy ? 0.55 : 1,
-  }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
-}
-
-function SecondaryAction({ accessibilityLabel, label, onPress, testID, disabled = false, busy = false }: {
-  accessibilityLabel?: string;
-  label: string; onPress(): unknown | Promise<unknown>; testID: string; disabled?: boolean; busy?: boolean;
-}) {
-  const { palette, tokens } = useAppTheme();
-  return <Pressable {...(accessibilityLabel ? { accessibilityLabel } : {})} accessibilityRole="button" accessibilityState={{ disabled, busy }} disabled={disabled || busy} onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }} style={[styles.secondary, { borderColor: palette.border, minHeight: tokens.size.minimumTouchTarget, opacity: disabled || busy ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.text, fontSize: 16, fontWeight: '800' }}>{label}</Text></Pressable>;
-}
-
 const styles = StyleSheet.create({
   answer: { alignItems: 'center', flexDirection: 'row', gap: 12, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 14 },
   answerGroup: { gap: 12, alignSelf: 'stretch' },
@@ -821,10 +803,8 @@ const styles = StyleSheet.create({
   evidenceRow: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingBottom: 8 },
   label: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   link: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  primary: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
   row: { gap: 16, paddingVertical: 8 },
   rowLabel: { flex: 1, fontSize: 16, fontWeight: '700', minWidth: 160, textAlign: 'auto', writingDirection: 'auto' },
-  secondary: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
   stack: { gap: 8 },
   tabletHeader: { alignItems: 'center', flexDirection: 'row' },
   title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },

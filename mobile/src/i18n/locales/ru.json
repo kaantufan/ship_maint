@@ -511,7 +511,8 @@
       "create": "Создать заявку",
       "creating": "Создание заявки",
       "createFailed": "Заявка не создана. Проверьте подключение и повторите попытку.",
-      "created": "Заявка создана и получена сервером."
+      "created": "Заявка создана и получена сервером.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Приоритет: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "Система: {{system}}",
       "partNumberValue": "Номер детали: {{number}}",
       "meterValue": "Счётчик: {{value}}",
-      "notAvailable": "Недоступно"
+      "notAvailable": "Недоступно",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "Обновлено {{time}}",

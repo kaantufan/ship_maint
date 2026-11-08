@@ -16,11 +16,11 @@ import {
 } from '@/runtime/fieldOperations';
 import { useMobileRuntime } from '@/runtime/context';
 import { useInbox, useOperationalProjection, useRequestDetail, useRequests, useWorkDetail } from '@/field/queries';
+import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { RequestComposer } from './RequestComposer';
-import { MotionPressable } from './motion';
 
 function QueryState({ online, pending, error, empty, retry }: {
   online: boolean; pending: boolean; error: boolean; empty: boolean; retry(): void;
@@ -168,10 +168,10 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
       })}</Text> : null}
       {detail.query.data.inventoryItems.length > 0 ? <Text style={[styles.meta, { color: palette.mutedText }]}>{t('field.work.inventoryAvailable', { count: detail.query.data.inventoryItems.length })}</Text> : null}
       {mutateAllowed && work.waitReasonCode ? (
-        <Action label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
+        <Button operational label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
       ) : null}
       {mutateAllowed && !work.waitReasonCode ? (
-        <Action label={t('field.work.defer')} busy={busy} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
+        <Button operational label={t('field.work.defer')} busy={busy} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
       ) : null}
       {reviewAllowed && !visibleReviewReceipt ? (
         <View style={styles.review}>
@@ -189,8 +189,8 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
             value={reviewComment}
           />
           <View style={styles.actions}>
-            <Action disabled={!reviewEnabled} label={t('field.work.approve')} busy={busy} onPress={() => { void submitReview('APPROVE'); }} testID="work-approve" />
-            <Action disabled={!reviewEnabled || reviewComment.trim().length === 0} label={t('field.work.requestCorrection')} busy={busy} onPress={() => { void submitReview('REQUEST_CORRECTION'); }} testID="work-correction" />
+            <Button operational variant="primary" disabled={!reviewEnabled} label={t('field.work.approve')} busy={busy} onPress={() => { void submitReview('APPROVE'); }} testID="work-approve" />
+            <Button operational disabled={!reviewEnabled || reviewComment.trim().length === 0} label={t('field.work.requestCorrection')} busy={busy} onPress={() => { void submitReview('REQUEST_CORRECTION'); }} testID="work-correction" />
           </View>
         </View>
       ) : null}
@@ -214,13 +214,6 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
   );
 }
 
-function Action({ label, onPress, busy, disabled = false, testID }: {
-  label: string; onPress(): void; busy: boolean; disabled?: boolean; testID: string;
-}) {
-  const { palette, tokens } = useAppTheme();
-  return <MotionPressable accessibilityRole="button" accessibilityState={{ busy, disabled }} busy={busy} disabled={disabled} onPress={onPress} style={[styles.button, { backgroundColor: palette.action, minHeight: Math.max(56, tokens.size.minimumOperationalRow), opacity: busy || disabled ? 0.55 : 1 }]} testID={testID}><Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction, fontWeight: '800' }}>{label}</Text></MotionPressable>;
-}
-
 export function WorkBoard() {
   const { t } = useTranslation();
   const router = useRouter();
@@ -239,7 +232,7 @@ export function WorkBoard() {
   if (params.recordId) {
     return (
       <View style={styles.stack}>
-        <Action label={t('actions.back')} busy={false} onPress={() => router.replace('/(tabs)/work')} testID="work-back" />
+        <Button operational variant="tertiary" label={t('actions.back')} onPress={() => router.replace('/(tabs)/work')} testID="work-back" />
         {params.kind === 'REQUEST'
           ? <FieldProjectionState
               empty={false}
@@ -271,6 +264,7 @@ export function WorkBoard() {
       online={snapshot.online}
       state={requests.query.data?.state}
       testID="requests"
+      emptyTitle={t('field.requests.emptyTitle')}
     >
       {requestRecords.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => router.push({ pathname: '/(tabs)/work', params: { recordId: request.id, kind: 'REQUEST' } })} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
     </FieldProjectionState>
@@ -321,7 +315,6 @@ export function WorkBoard() {
 
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  button: { alignItems: 'center', borderRadius: 24, justifyContent: 'center', paddingHorizontal: 16 },
   input: { borderRadius: 10, borderWidth: 1, fontSize: 16, minHeight: 96, padding: 12, textAlign: 'auto', textAlignVertical: 'top', writingDirection: 'auto' },
   label: { fontSize: 15, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },

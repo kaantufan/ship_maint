@@ -511,7 +511,8 @@
       "create": "创建请求",
       "creating": "正在创建请求",
       "createFailed": "请求未创建。请检查网络连接后重试。",
-      "created": "请求已创建并由服务器接收。"
+      "created": "请求已创建并由服务器接收。",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "优先级：{{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "系统：{{system}}",
       "partNumberValue": "零件编号：{{number}}",
       "meterValue": "仪表：{{value}}",
-      "notAvailable": "不可用"
+      "notAvailable": "不可用",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "更新于 {{time}}",

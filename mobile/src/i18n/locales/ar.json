@@ -511,7 +511,8 @@
       "create": "إنشاء الطلب",
       "creating": "جارٍ إنشاء الطلب",
       "createFailed": "لم يُنشأ الطلب. تحقق من الاتصال وحاول مجدداً.",
-      "created": "أُنشئ الطلب واستلمه الخادم."
+      "created": "أُنشئ الطلب واستلمه الخادم.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "الأولوية: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "النظام: {{system}}",
       "partNumberValue": "رقم القطعة: {{number}}",
       "meterValue": "العداد: {{value}}",
-      "notAvailable": "غير متوفر"
+      "notAvailable": "غير متوفر",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "حُدّث في {{time}}",

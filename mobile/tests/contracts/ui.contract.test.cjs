@@ -38,6 +38,24 @@ test('keeps all required text pairs at WCAG AA contrast', () => {
   }
 });
 
+test('keeps the status, surface and disabled token pairs readable', () => {
+  for (const mode of ['light', 'dark']) {
+    const palette = tokens.color[mode];
+    for (const background of ['successBg', 'warningBg', 'criticalBg', 'infoBg', 'neutralBg', 'surfaceAlt']) {
+      assert.ok(contrast(palette.text, palette[background]) >= 4.5, `${mode} text on ${background}`);
+    }
+    assert.ok(contrast(palette.mutedText, palette.surfaceAlt) >= 4.5, `${mode} muted text on surfaceAlt`);
+    // Chip icons are non-text graphics: 3:1 is required.
+    for (const [icon, background] of [['success', 'successBg'], ['warning', 'warningBg'], ['critical', 'criticalBg'], ['action', 'infoBg']]) {
+      assert.ok(contrast(palette[icon], palette[background]) >= tokens.accessibility.minimumNonTextContrast, `${mode} ${icon} icon on ${background}`);
+    }
+    // WCAG 1.4.3 exempts inactive controls, so disabled labels only need to stay perceivable (light is about 3.9:1).
+    assert.ok(contrast(palette.disabledText, palette.disabledBg) >= 3, `${mode} disabled label`);
+  }
+  assert.equal(tokens.radius.card, 14);
+  assert.ok(tokens.size.answer >= 72);
+});
+
 test('limits the shell to the five approved tabs and keeps QR contextual', () => {
   assert.equal(navigation.tabs.length, 5);
   assert.deepEqual(navigation.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);

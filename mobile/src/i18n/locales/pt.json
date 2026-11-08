@@ -511,7 +511,8 @@
       "create": "Criar solicitação",
       "creating": "Criando solicitação",
       "createFailed": "A solicitação não foi criada. Verifique a conexão e tente novamente.",
-      "created": "Solicitação criada e recebida pelo servidor."
+      "created": "Solicitação criada e recebida pelo servidor.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "Prioridade: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "Sistema: {{system}}",
       "partNumberValue": "Número da peça: {{number}}",
       "meterValue": "Medidor: {{value}}",
-      "notAvailable": "Indisponível"
+      "notAvailable": "Indisponível",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "Atualizado em {{time}}",

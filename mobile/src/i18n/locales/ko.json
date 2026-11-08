@@ -511,7 +511,8 @@
       "create": "요청 만들기",
       "creating": "요청 만드는 중",
       "createFailed": "요청을 만들지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
-      "created": "요청이 생성되어 서버에 수신되었습니다."
+      "created": "요청이 생성되어 서버에 수신되었습니다.",
+      "emptyTitle": "No requests yet"
     },
     "work": {
       "priorityValue": "우선순위: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "시스템: {{system}}",
       "partNumberValue": "부품 번호: {{number}}",
       "meterValue": "계기: {{value}}",
-      "notAvailable": "사용할 수 없음"
+      "notAvailable": "사용할 수 없음",
+      "emptyTitle": "No assets found"
     },
     "inbox": {
       "updatedAt": "{{time}} 업데이트",

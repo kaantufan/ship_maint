@@ -511,7 +511,8 @@
       "create": "Talep oluştur",
       "creating": "Talep oluşturuluyor",
       "createFailed": "Talep oluşturulmadı. Bağlantıyı kontrol edip yeniden dene.",
-      "created": "Talep oluşturuldu ve sunucu tarafından alındı."
+      "created": "Talep oluşturuldu ve sunucu tarafından alındı.",
+      "emptyTitle": "Henüz talebin yok"
     },
     "work": {
       "priorityValue": "Öncelik: {{priority}}",
@@ -541,7 +542,8 @@
       "systemValue": "Sistem: {{system}}",
       "partNumberValue": "Parça numarası: {{number}}",
       "meterValue": "Sayaç: {{value}}",
-      "notAvailable": "Mevcut değil"
+      "notAvailable": "Mevcut değil",
+      "emptyTitle": "Varlık bulunamadı"
     },
     "inbox": {
       "updatedAt": "{{time}} tarihinde güncellendi",
