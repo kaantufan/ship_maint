@@ -208,7 +208,9 @@
     "selectionError": "无法选择此工作。请刷新列表后重试。",
     "itemLabel": "{{title}}，{{asset}}",
     "otherWork": "其他任务",
-    "backToList": "显示已分配任务"
+    "backToList": "显示已分配任务",
+    "due": "截止 {{date}}",
+    "overdue": "自 {{date}} 起逾期"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "仪表读数",
       "placeholder": "输入数值",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} 小时",
+      "delta": "较上次变化：{{value}}"
     },
     "time": {
       "capture": "记录当前时间"

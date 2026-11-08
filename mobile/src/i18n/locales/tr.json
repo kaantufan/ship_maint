@@ -208,7 +208,9 @@
     "selectionError": "Bu iş seçilemedi. Listeyi yenileyip tekrar dene.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "Diğer işler",
-    "backToList": "Atanan işleri göster"
+    "backToList": "Atanan işleri göster",
+    "due": "Termin: {{date}}",
+    "overdue": "Gecikti: {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "Sayaç değeri",
       "placeholder": "Sayısal değer gir",
-      "previous": "Son kayıtlı değer: {{value}}"
+      "previous": "Son kayıtlı değer: {{value}}",
+      "hours": "{{value}} sa",
+      "delta": "Son kayıttan fark: {{value}}"
     },
     "time": {
       "capture": "Etkin çalışma süresini süre kaydına ekle"

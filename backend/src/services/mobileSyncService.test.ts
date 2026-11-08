@@ -1268,11 +1268,14 @@ describe('mobile durable-sync reads', () => {
 
     it('reprojects incremental operation events into strict My Work payloads and truthful tombstones', async () => {
         const assignedWork = workOrder(ids.workOrder, {
+            priority: 'HIGH',
+            dueDate: new Date('2026-08-20T00:00:00.000Z'),
             part: {
                 id: '00000000-0000-4000-8000-000000000060',
                 name: 'Pump P-01',
                 version: 7,
                 runningHoursEnabled: true,
+                currentRunningHours: 1250.5,
             },
         });
         const state = changesDatabase({ workOrders: [assignedWork] });
@@ -1315,6 +1318,12 @@ describe('mobile durable-sync reads', () => {
             entityId: ids.workOrder,
             serverVersion: '4',
             tombstone: false,
+        });
+        expect(incremental.changes[0].payload).toMatchObject({
+            priority: 'HIGH',
+            dueDate: '2026-08-20T00:00:00.000Z',
+            meterReading: 1250.5,
+            meterUnit: 'HOURS',
         });
         expect(incremental.changes[0].payload).not.toHaveProperty('actorId');
         expect(incremental.changes[0].payload).not.toHaveProperty('status');

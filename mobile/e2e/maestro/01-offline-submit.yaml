@@ -240,6 +240,15 @@ name: P0 offline submit
       platform: Android
     commands:
       - hideKeyboard
+# The last recorded reading and the change since then come from the cached snapshot or the online detail.
+- scrollUntilVisible:
+    element:
+      id: meter-delta
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+- assertVisible:
+    id: meter-previous
 - scrollUntilVisible:
     element:
       id: guided-continue

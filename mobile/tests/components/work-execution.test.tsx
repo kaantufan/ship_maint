@@ -568,6 +568,34 @@ test('task mode pins the dock outside the scrolling body and shows the overview,
     fireEvent.press(view.getByTestId('guided-continue'));
   }
   expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4,812');
+  expect(view.queryByTestId('meter-delta')).toBeNull();
+});
+
+test('the meter step shows the cached last reading with its unit and the change since then', async () => {
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    onCaptureCleanupFailure={jest.fn()}
+    onDraftChange={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    previousMeterReading={4812}
+    meterUnit="HOURS"
+    role="TECHNICIAN"
+  />);
+  fireEvent.press(view.getByTestId('assigned-work-card'));
+  await act(async () => { fireEvent.press(view.getByTestId('start-work')); });
+  for (const index of [0, 1, 2]) {
+    await act(async () => { fireEvent.press(view.getByTestId(`checklist-${index}-affirmative`)); });
+    fireEvent.press(view.getByTestId('guided-continue'));
+  }
+  expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4,812 h');
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4820,5'); });
+  expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: +8.5 h');
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4800'); });
+  expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: −12 h');
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '48.'); });
+  expect(view.queryByTestId('meter-delta')).toBeNull();
 });
 
 test('non-metered work omits irrelevant controls and exposes an accessible completion action', () => {

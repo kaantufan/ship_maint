@@ -96,6 +96,8 @@ const MY_WORK_ORDER_SELECT = {
     id: true,
     version: true,
     title: true,
+    priority: true,
+    dueDate: true,
     updatedAt: true,
     part: {
         select: {
@@ -103,6 +105,7 @@ const MY_WORK_ORDER_SELECT = {
             name: true,
             version: true,
             runningHoursEnabled: true,
+            currentRunningHours: true,
         },
     },
     checklist: {
@@ -139,6 +142,11 @@ function myWorkProjection(auth: MobileAuthContext, facilityId: string, workOrder
         checklistItems: workOrder.checklist,
         meteredPartId: workOrder.part?.runningHoursEnabled === true ? workOrder.part.id : null,
         expectedVersion: workOrder.part?.runningHoursEnabled === true ? workOrder.part.version : null,
+        priority: workOrder.priority,
+        dueDate: workOrder.dueDate?.toISOString?.() ?? null,
+        // Running hours are the only metered quantity a part carries.
+        meterReading: workOrder.part?.runningHoursEnabled === true ? workOrder.part.currentRunningHours : null,
+        meterUnit: workOrder.part?.runningHoursEnabled === true ? 'HOURS' : null,
         updatedAt: workOrder.updatedAt?.toISOString?.() ?? changedAt.toISOString(),
         authzVersion: toMobileWireAuthzVersion(auth.authzFingerprint),
     });

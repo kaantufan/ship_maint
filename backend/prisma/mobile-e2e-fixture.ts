@@ -718,6 +718,8 @@ async function create(config: FixtureEnvironment) {
             status: 'OPEN',
             title: 'Disposable three-step meter inspection',
             description: 'Production-path mobile E2E fixture',
+            // Feeds the offline due chip on the assigned-work card.
+            dueDate: new Date('2026-12-31T00:00:00.000Z'),
             version: 1,
         },
     });

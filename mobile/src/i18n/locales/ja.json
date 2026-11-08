@@ -208,7 +208,9 @@
     "selectionError": "この作業を選択できませんでした。一覧を更新してもう一度お試しください。",
     "itemLabel": "{{title}}、{{asset}}",
     "otherWork": "その他の作業",
-    "backToList": "割り当てられた作業を表示"
+    "backToList": "割り当てられた作業を表示",
+    "due": "期限 {{date}}",
+    "overdue": "{{date}} から期限超過"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "メーター値",
       "placeholder": "数値を入力",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} 時間",
+      "delta": "前回からの差: {{value}}"
     },
     "time": {
       "capture": "現在時刻を記録"

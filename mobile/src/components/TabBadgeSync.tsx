@@ -3,13 +3,14 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { useInbox, useOperationalProjection } from '@/field/queries';
 import { useMobileRuntime } from '@/runtime/context';
+import { canReviewWork } from '@/runtime/fieldOperations';
 import { useNavigationStore } from '@/store/navigationStore';
 
 // Publishes tab badge counts from the existing inbox and operations projections; renders nothing.
 function TabBadgeSyncReady() {
   const setBadges = useNavigationStore((state) => state.setBadges);
   const queryClient = useQueryClient();
-  const { snapshot } = useMobileRuntime();
+  const { runtime, snapshot } = useMobileRuntime();
   // This component subscribes to the inbox from sign-in onwards, so screens opened later reuse its cache.
   // Refresh sync attention and recovery history whenever a sync settles or the local draft changes state,
   // otherwise a conflict created after sign-in stays invisible until the cache happens to be refetched.
@@ -22,8 +23,12 @@ function TabBadgeSyncReady() {
   const operations = useOperationalProjection();
   const items = inbox.query.data?.data?.items;
   const notifications = items ? items.filter((item) => item.kind === 'SYNC_ATTENTION').length : null;
-  // The pending-approval count is only projected for ADMIN/SUPER_ADMIN; other reviewers get no number.
-  const approvals = operations.query.data?.pendingApprovals ?? null;
+  // ADMIN/SUPER_ADMIN get the facility-wide count; other reviewers (MANAGER) count the inbox's pending items.
+  // shortcut: the inbox carries at most 50 items, so a MANAGER badge undercounts beyond that; add a projected count then.
+  const approvals = operations.query.data?.pendingApprovals
+    ?? (items && canReviewWork(runtime.field.context())
+      ? items.filter((item) => item.kind === 'WORK_ORDER' && item.approvalStatus === 'PENDING').length
+      : null);
   useEffect(() => {
     setBadges({ approvals, notifications });
     return () => setBadges({ approvals: null, notifications: null });

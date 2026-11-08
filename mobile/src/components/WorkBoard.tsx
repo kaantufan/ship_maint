@@ -1,10 +1,11 @@
 import * as Crypto from 'expo-crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import type { MobileInboxItem } from '@neryth/shared/mobile';
 import { MobileApiError } from '@/api/client';
 import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, formatLocalizedNumber, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
@@ -361,51 +362,41 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
   );
 }
 
-type ApprovalState = 'pending' | 'notPending' | 'unverified';
-const approvalKey = (item: { recordId: string; updatedAt: string | null }) => `${item.recordId}:${item.updatedAt ?? ''}`;
-
-// One completed work order. The inbox has no approval status, so each card asks the (existing) detail query
-// and drops out once the order is known not to await review. Offline or failed lookups stay listed, unverified.
-function ApprovalCard({ item, onOpen, onSettled, selected }: {
-  item: { recordId: string; title: string; priority: string; updatedAt: string | null };
+// One completed work order awaiting review. An item without approvalStatus comes from an inbox cached
+// before the field existed, so it stays listed as merely completed (unverified) instead of being dropped.
+function ApprovalCard({ item, onOpen, selected }: {
+  item: { recordId: string; title: string; priority: string; updatedAt: string | null; approvalStatus?: string | null | undefined; assigneeName?: string | null | undefined };
   onOpen(recordId: string): void;
   selected: boolean;
-  onSettled(key: string, state: ApprovalState): void;
 }) {
   const { t, i18n } = useTranslation();
-  const { palette } = useAppTheme();
-  const { snapshot } = useMobileRuntime();
-  const detail = useWorkDetail(item.recordId);
-  // A disabled query (e.g. phase not READY while the snapshot still says online) never fetches, so it would
-  // stay a skeleton forever: settle it as unverified like an offline or failed lookup.
-  const state: ApprovalState | null = !snapshot.online || detail.query.isError
-    || (!detail.query.data && detail.query.fetchStatus === 'idle')
-    ? 'unverified'
-    : detail.query.data
-      ? detail.query.data.workOrder.approval?.status === 'PENDING' ? 'pending' : 'notPending'
-      : null;
-  const key = approvalKey(item);
-  useEffect(() => { if (state) onSettled(key, state); }, [key, onSettled, state]);
-  if (state === 'notPending') return null;
+  const pending = item.approvalStatus === 'PENDING';
   const updated = item.updatedAt ? formatLocalizedDateTime(item.updatedAt, i18n.resolvedLanguage ?? i18n.language) : INVALID_LOCALIZED_VALUE;
+  const detail = [
+    item.assigneeName ?? null,
+    updated === INVALID_LOCALIZED_VALUE ? null : t('field.inbox.updatedAt', { time: updated }),
+  ].filter((part): part is string => Boolean(part)).join(' · ');
   return (
     <FieldRecordCard
       actionLabel={t('actions.open')}
-      detail={updated === INVALID_LOCALIZED_VALUE ? null : t('field.inbox.updatedAt', { time: updated })}
+      detail={detail || null}
       onPress={() => onOpen(item.recordId)}
       selected={selected}
-      status={state === 'pending' ? t('field.approvals.pending') : state === 'unverified' ? t('field.approvals.completed') : null}
-      statusTone={state === 'pending' ? 'warning' : 'neutral'}
+      status={pending ? t('field.approvals.pending') : t('field.approvals.completed')}
+      statusTone={pending ? 'warning' : 'neutral'}
       testID={`work-${item.recordId}`}
       title={item.title}
     >
-      {state === null ? (
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.skeleton, { backgroundColor: palette.border }]} testID={`work-${item.recordId}-checking`} />
-      ) : (
-        <StatusLabel label={t(`field.priority.${item.priority}`)} tone={item.priority === 'CRITICAL' ? 'critical' : item.priority === 'HIGH' ? 'warning' : 'neutral'} />
-      )}
+      <StatusLabel label={t(`field.priority.${item.priority}`)} tone={item.priority === 'CRITICAL' ? 'critical' : item.priority === 'HIGH' ? 'warning' : 'neutral'} />
     </FieldRecordCard>
   );
+}
+
+/** Completed work orders the inbox projects as awaiting review (or cannot yet say: see ApprovalCard). */
+export function approvalQueueItems(items: readonly MobileInboxItem[]) {
+  return items.filter((item): item is Exclude<MobileInboxItem, { kind: 'SYNC_ATTENTION' }> => item.kind === 'WORK_ORDER'
+    && item.state === 'COMPLETED'
+    && (item.approvalStatus === undefined || item.approvalStatus === 'PENDING'));
 }
 
 // Reviewer queue: completed work orders from the facility inbox that still await review.
@@ -413,17 +404,12 @@ export function ApprovalsList({ onOpen, selectedId = null }: { onOpen(recordId: 
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
-  const [settled, setSettled] = useState<Record<string, ApprovalState>>({});
-  const onSettled = useCallback((key: string, state: ApprovalState) => {
-    setSettled((current) => (current[key] === state ? current : { ...current, [key]: state }));
-  }, []);
   // The tab disappears when the role loses review rights but stays mounted, so fail closed here.
   if (!canReviewWork(runtime.field.context())) return <FieldStatePanel state="permissionDenied" testID="approvals-denied" />;
-  const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER' && item.state === 'COMPLETED');
-  const nothingPending = snapshot.online && records.every((item) => settled[approvalKey(item)] === 'notPending');
+  const records = approvalQueueItems(inbox.query.data?.data?.items ?? []);
   return (
     <FieldProjectionState
-      empty={records.length === 0 || nothingPending}
+      empty={records.length === 0}
       emptyTitle={t('field.approvals.emptyTitle')}
       error={inbox.query.error}
       onRetry={() => void inbox.query.refetch()}
@@ -433,7 +419,7 @@ export function ApprovalsList({ onOpen, selectedId = null }: { onOpen(recordId: 
       testID="approvals"
     >
       {!snapshot.online ? <FieldStatePanel description={t('field.approvals.offline')} state="offlineNoCache" testID="approvals-offline" title={t('context.offline')} /> : null}
-      {records.map((item) => item.kind === 'WORK_ORDER' ? <ApprovalCard item={item} key={item.recordId} onOpen={onOpen} onSettled={onSettled} selected={item.recordId === selectedId} /> : null)}
+      {records.map((item) => <ApprovalCard item={item} key={item.recordId} onOpen={onOpen} selected={item.recordId === selectedId} />)}
     </FieldProjectionState>
   );
 }
@@ -459,6 +445,5 @@ const styles = StyleSheet.create({
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   review: { gap: 8 },
   reviewTitle: { fontSize: 24, fontWeight: '800', lineHeight: 30, textAlign: 'auto', writingDirection: 'auto' },
-  skeleton: { borderRadius: 13, height: 26, width: 120 },
   stack: { gap: 12 },
 });

@@ -208,7 +208,9 @@
     "selectionError": "Не удалось выбрать эту работу. Обновите список и повторите попытку.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "Другие задания",
-    "backToList": "Показать назначенные задания"
+    "backToList": "Показать назначенные задания",
+    "due": "Срок {{date}}",
+    "overdue": "Просрочено с {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "Показание счётчика",
       "placeholder": "Введите число",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} ч",
+      "delta": "Изменение с последнего значения: {{value}}"
     },
     "time": {
       "capture": "Зафиксировать текущее время"

@@ -1138,7 +1138,10 @@ for (const [name, questionCount, evidenceAction] of [
       ? '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - setClipboard: "${MAESTRO_E2E_METER_READING}"\n      - pasteText\n      - extendedWaitUntil:\n          visible:\n            id: meter-input\n            text: "^${MAESTRO_E2E_METER_READING}$"\n            enabled: true\n          timeout: 10000\n      - setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"\n- runFlow:\n    when:\n      platform: Android\n    commands:\n      - inputText: ${MAESTRO_E2E_METER_READING}\n'
       : '- inputText: ${MAESTRO_E2E_METER_READING}\n';
     const iosDismissal = name === '01-offline-submit.yaml' ? '' : '- runFlow:\n    when:\n      platform: iOS\n    commands:\n      - tapOn:\n          id: dismiss-keyboard\n      - assertNotVisible:\n          id: dismiss-keyboard\n';
-    const meter = meterInput + meterReadback + iosDismissal + '- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n';
+    const meterHistory = name === '01-offline-submit.yaml'
+      ? '# The last recorded reading and the change since then come from the cached snapshot or the online detail.\n- scrollUntilVisible:\n    element:\n      id: meter-delta\n    direction: DOWN\n    timeout: 20000\n    visibilityPercentage: 100\n- assertVisible:\n    id: meter-previous\n'
+      : '';
+    const meter = meterInput + meterReadback + iosDismissal + '- runFlow:\n    when:\n      platform: Android\n    commands:\n      - hideKeyboard\n' + meterHistory;
     const meterIndex = flow.indexOf(meter, cursor);
     assert.ok(meterIndex > cursor);
     assert.equal(flow.slice(meterIndex + meter.length, meterIndex + meter.length + forward.length), forward);

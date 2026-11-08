@@ -44,7 +44,7 @@ jest.mock('@/runtime/context', () => ({
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
 }));
 // TabBadgeSync reads these two projections; stub them so the badge counts are the only input.
-let mockInboxItems: { kind: string }[] | undefined;
+let mockInboxItems: { kind: string; approvalStatus?: string | null }[] | undefined;
 let mockPendingApprovals: number | undefined;
 jest.mock('@/field/queries', () => ({
   useInbox: () => ({ query: { data: mockInboxItems ? { data: { items: mockInboxItems } } : undefined } }),
@@ -111,12 +111,24 @@ describe('tab badges', () => {
     expect(screens['(home)']).not.toHaveProperty('tabBarBadge');
   });
 
-  test('no badge without a count, and managers get no approvals number', () => {
-    mockInboxItems = [{ kind: 'WORK_ORDER' }];
+  test('no badge without a count', () => {
+    mockInboxItems = [{ kind: 'WORK_ORDER' }, { kind: 'WORK_ORDER', approvalStatus: 'APPROVED' }];
     const screens = renderTabs('MANAGER');
     expect(screens.inbox).not.toHaveProperty('tabBarBadge');
     expect(screens.inbox!.tabBarAccessibilityLabel).toBe('Open Notifications tab');
     expect(screens.work).not.toHaveProperty('tabBarBadge');
+  });
+
+  test('managers get the pending-approval count from the inbox; non-reviewers get none', () => {
+    mockInboxItems = [
+      { kind: 'WORK_ORDER', approvalStatus: 'PENDING' },
+      { kind: 'WORK_ORDER', approvalStatus: 'PENDING' },
+      { kind: 'WORK_ORDER', approvalStatus: 'REJECTED' },
+      { kind: 'SYNC_ATTENTION' },
+    ];
+    expect(renderTabs('MANAGER').work).toEqual(expect.objectContaining({ tabBarBadge: 2 }));
+    expect(renderTabs('MANAGER', false).work).not.toHaveProperty('tabBarBadge');
+    expect(renderTabs('TECHNICIAN').work).not.toHaveProperty('tabBarBadge');
   });
 });
 

@@ -208,7 +208,9 @@
     "selectionError": "Ce travail n’a pas pu être sélectionné. Actualisez la liste et réessayez.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "Autres tâches",
-    "backToList": "Afficher les tâches attribuées"
+    "backToList": "Afficher les tâches attribuées",
+    "due": "Échéance {{date}}",
+    "overdue": "En retard depuis {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "Relevé du compteur",
       "placeholder": "Saisir une valeur numérique",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} h",
+      "delta": "Écart depuis la dernière valeur : {{value}}"
     },
     "time": {
       "capture": "Enregistrer l’heure actuelle"

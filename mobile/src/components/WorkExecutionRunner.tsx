@@ -88,8 +88,9 @@ type WorkExecutionRunnerProps = {
   writeEnabled?: boolean;
   presentationActive?: boolean;
   onEvidenceBusyChange?(busy: boolean): void;
-  // Last recorded meter value and work-order facts; both come from online data only, so they may be absent.
+  // Last recorded meter value and work-order facts: online detail first, else the offline snapshot; either may be absent.
   previousMeterReading?: number | null;
+  meterUnit?: 'HOURS' | null;
   summary?: { priority: string; dueDate: string | null; description: string | null } | null;
   initiallyOpened?: boolean;
   inventoryItems?: readonly {
@@ -128,6 +129,7 @@ function WorkExecutionRunnerSession({
   initiallyOpened = false,
   onEvidenceBusyChange,
   previousMeterReading = null,
+  meterUnit = null,
   summary = null,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
@@ -464,6 +466,16 @@ function WorkExecutionRunnerSession({
     return <PinnedFrame><SyncCenter state={draft.status} /></PinnedFrame>;
   }
   const meter = draft.meter;
+  const meterLocale = i18n.resolvedLanguage ?? i18n.language;
+  const meterText = (value: number) => {
+    const formatted = formatLocalizedNumber(value, meterLocale, { maximumFractionDigits: 3 });
+    return meterUnit === 'HOURS' ? t('workExecution.meter.hours', { value: formatted }) : formatted;
+  };
+  // Same acceptance rule as the details step, so a half-typed value shows no delta.
+  const enteredMeter = textOverlays.meter?.value ?? meter?.value ?? '';
+  const meterDelta = meter && previousMeterReading !== null && /^\d+(?:[.,]\d{1,3})?$/.test(enteredMeter)
+    ? Number(enteredMeter.replace(',', '.')) - previousMeterReading
+    : null;
   if (cameraOpen && presentationActive) {
     return <PinnedFrame><EvidenceCamera
       {...(captureOverride ? { captureOverride } : {})}
@@ -667,7 +679,12 @@ function WorkExecutionRunnerSession({
           />
           {previousMeterReading !== null ? (
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="meter-previous">
-              {t('workExecution.meter.previous', { value: formatLocalizedNumber(previousMeterReading, i18n.resolvedLanguage ?? i18n.language) })}
+              {t('workExecution.meter.previous', { value: meterText(previousMeterReading) })}
+            </Text>
+          ) : null}
+          {meterDelta !== null ? (
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: meterDelta < 0 ? palette.warning : palette.mutedText }]} testID="meter-delta">
+              {t('workExecution.meter.delta', { value: `${meterDelta < 0 ? '−' : '+'}${meterText(Math.abs(meterDelta))}` })}
             </Text>
           ) : null}
         </>

@@ -208,7 +208,9 @@
     "selectionError": "No se pudo seleccionar este trabajo. Actualiza la lista e inténtalo de nuevo.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "Otros trabajos",
-    "backToList": "Mostrar trabajos asignados"
+    "backToList": "Mostrar trabajos asignados",
+    "due": "Vence {{date}}",
+    "overdue": "Vencida desde {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "Lectura del contador",
       "placeholder": "Introduce un valor numérico",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} h",
+      "delta": "Cambio desde el último valor: {{value}}"
     },
     "time": {
       "capture": "Registrar la hora actual"
