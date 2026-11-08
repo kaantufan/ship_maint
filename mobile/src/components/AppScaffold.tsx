@@ -95,6 +95,8 @@ export function AppScaffold({
           setViewportHeight((current) => (current === next ? current : next));
         }}
         scrollEnabled={scrolls}
+        // flexBasis 0: the viewport is sized by the screen, never by its content, so onLayout reports the visible height.
+        style={styles.fill}
       >
         <View style={[styles.content, !scrolls && styles.fill, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
           {!operationalContext && !chromeless ? <View style={styles.brandRow}>

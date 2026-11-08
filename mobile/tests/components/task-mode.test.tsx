@@ -156,6 +156,8 @@ test('task mode bounds the scaffold content to the viewport so the pinned footer
   const view = render(<MyWorkRoute />);
   const scroll = () => view.UNSAFE_getAllByType(ScrollView)[0]!;
   const content = () => StyleSheet.flatten(scroll().props.contentContainerStyle);
+  // The viewport itself is sized by the screen (flexBasis 0), never by its content.
+  expect(StyleSheet.flatten(scroll().props.style)).toEqual(expect.objectContaining({ flex: 1 }));
   // Before the first layout the container falls back to flex: 1.
   expect(content()).toEqual(expect.objectContaining({ flex: 1 }));
   // A content container's main axis is unbounded, so once measured it gets the viewport height explicitly.
