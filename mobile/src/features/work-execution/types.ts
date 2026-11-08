@@ -21,6 +21,20 @@ export type WorkExecutionReceiptState =
 
 export type ChecklistAnswer = 'YES' | 'NO' | null;
 
+export type WorkPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export type WorkOfflineFacts = Pick<WorkExecutionDraft, 'priority' | 'dueDate' | 'meterReading' | 'meterUnit'>;
+
+/** Copies only the offline facts that are present, so older cache rows keep omitting them. */
+export function workOfflineFacts(source: Readonly<{ [K in keyof WorkOfflineFacts]?: WorkOfflineFacts[K] | undefined }>): WorkOfflineFacts {
+  return {
+    ...(source.priority !== undefined ? { priority: source.priority } : {}),
+    ...(source.dueDate !== undefined ? { dueDate: source.dueDate } : {}),
+    ...(source.meterReading !== undefined ? { meterReading: source.meterReading } : {}),
+    ...(source.meterUnit !== undefined ? { meterUnit: source.meterUnit } : {}),
+  };
+}
+
 export type WorkExecutionDraft = {
   companyId: string;
   principalId: string;
@@ -39,6 +53,11 @@ export type WorkExecutionDraft = {
   }[];
   meter: { partId: string; expectedVersion: number; value: string } | null;
   comment: string;
+  /** Offline card and meter facts from the my-work snapshot; absent on caches written before they existed. */
+  priority?: WorkPriority;
+  dueDate?: string | null;
+  meterReading?: number | null;
+  meterUnit?: 'HOURS' | null;
   captureTimeEntry: boolean;
   inventoryConsumptions: readonly {
     inventoryItemId: string;
@@ -67,6 +86,7 @@ export type WorkExecutionDraft = {
 export type CachedAssignedWork = Pick<
   WorkExecutionDraft,
   'companyId' | 'principalId' | 'authzVersion' | 'facilityId' | 'localId' | 'workOrderId' | 'baseVersion' | 'title' | 'assetName'
+  | keyof WorkOfflineFacts
 > & {
   checklistItems: readonly { id: string; description: string; expectedCompleted: boolean }[];
   meteredPartId: string | null;
@@ -94,6 +114,7 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     baseVersion: work.baseVersion,
     title: work.title,
     assetName: work.assetName,
+    ...workOfflineFacts(work),
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })),
     meter: work.meteredPartId && work.meterExpectedVersion !== null
       ? { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' }

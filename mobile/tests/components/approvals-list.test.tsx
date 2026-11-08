@@ -39,31 +39,24 @@ let mockContext = baseContext;
 let mockOnline = true;
 let mockPhase = 'READY';
 
-const inboxItem = (recordId: string, title: string, state = 'COMPLETED') => ({
+const inboxItem = (recordId: string, title: string, state = 'COMPLETED', approvalStatus?: string | null) => ({
   kind: 'WORK_ORDER', recordId, title, state, priority: 'HIGH',
   updatedAt: '2026-08-12T09:00:00.000Z', allowedActions: ['OPEN'],
+  assigneeName: 'Tech One',
+  ...(approvalStatus === undefined ? {} : { approvalStatus }),
 });
-const workOrder = (id: string, approval: { status: string } | null) => ({
-  workOrder: {
-    id, workOrderNumber: null, title: 'Order', description: null, type: 'PREVENTIVE', priority: 'HIGH',
-    status: 'COMPLETED', version: 7, dueDate: null, updatedAt: '2026-08-12T09:00:00.000Z',
-    waitReasonCode: null, waitReasonNote: null, waitingSince: null,
-    facility: { id: facilityId, name: 'Vessel A' }, asset: null, checklistItems: [], comments: [],
-    approval: approval ? { recordId: '00000000-0000-4000-8000-000000000006', reviewComment: null, ...approval } : null,
-  },
-  timer: null,
-  inventoryItems: [],
-});
+const legacyId = '00000000-0000-4000-8000-0000000000a4';
+const noRecordId = '00000000-0000-4000-8000-0000000000a5';
+const defaultItems = () => [
+  inboxItem(pendingId, 'Pump service', 'COMPLETED', 'PENDING'),
+  inboxItem(approvedId, 'Already approved', 'COMPLETED', 'APPROVED'),
+  inboxItem(noRecordId, 'No review record', 'COMPLETED', null),
+  inboxItem(openId, 'Still open', 'IN_PROGRESS', 'PENDING'),
+];
 
 const mockApi = {
-  inbox: jest.fn(async () => ({
-    items: [
-      inboxItem(pendingId, 'Pump service'),
-      inboxItem(approvedId, 'Already approved'),
-      inboxItem(openId, 'Still open', 'IN_PROGRESS'),
-    ],
-  })),
-  getWorkOrder: jest.fn(async (_facilityId: string, id: string) => workOrder(id, id === pendingId ? { status: 'PENDING' } : { status: 'APPROVED' })),
+  inbox: jest.fn(async () => ({ items: defaultItems() })),
+  getWorkOrder: jest.fn(),
 };
 const mockRuntime = {
   field: new MobileFieldOperationsRuntime({ getApi: () => mockApi as never, getContext: () => mockContext }),
@@ -77,7 +70,7 @@ jest.mock('@/runtime/context', () => ({
 
 beforeEach(async () => {
   jest.clearAllMocks();
-  mockApi.getWorkOrder.mockImplementation(async (_facilityId: string, id: string) => workOrder(id, id === pendingId ? { status: 'PENDING' } : { status: 'APPROVED' }));
+  mockApi.inbox.mockImplementation(async () => ({ items: defaultItems() }));
   mockContext = baseContext;
   mockOnline = true;
   mockPhase = 'READY';
@@ -90,39 +83,38 @@ function renderApprovals(onOpen = jest.fn()) {
   return { onOpen, view };
 }
 
-test('lists only completed work orders that still await review', async () => {
+test('lists only completed work orders whose inbox approval status is pending, without detail fetches', async () => {
   const { onOpen, view } = renderApprovals();
   await waitFor(() => expect(view.getByTestId(`work-${pendingId}`)).toBeOnTheScreen());
-  await waitFor(() => expect(view.queryByTestId(`work-${approvedId}`)).toBeNull());
+  expect(view.queryByTestId(`work-${approvedId}`)).toBeNull();
+  expect(view.queryByTestId(`work-${noRecordId}`)).toBeNull();
   expect(view.queryByTestId(`work-${openId}`)).toBeNull();
   expect(view.getByText('Awaiting review')).toBeOnTheScreen();
-  // Verified through the existing work-order detail query, once per completed item.
-  expect(mockApi.getWorkOrder).toHaveBeenCalledTimes(2);
+  expect(view.getByText(/Tech One/)).toBeOnTheScreen();
+  expect(mockApi.getWorkOrder).not.toHaveBeenCalled();
   fireEvent.press(view.getByTestId(`work-${pendingId}`));
   expect(onOpen).toHaveBeenCalledWith(pendingId);
 });
 
 test('shows the empty state when no completed order awaits review', async () => {
-  mockApi.getWorkOrder.mockImplementation(async (_facilityId: string, id: string) => workOrder(id, { status: 'APPROVED' }));
+  mockApi.inbox.mockImplementation(async () => ({ items: [inboxItem(approvedId, 'Already approved', 'COMPLETED', 'APPROVED')] }));
   const { view } = renderApprovals();
   await waitFor(() => expect(view.getByText('Nothing awaiting approval')).toBeOnTheScreen());
-  expect(view.queryByTestId(`work-${pendingId}`)).toBeNull();
+  expect(view.queryByTestId(`work-${approvedId}`)).toBeNull();
 });
 
 test('fails closed for roles that cannot review', async () => {
   mockContext = { ...baseContext, principal: { ...baseContext.principal!, role: 'TECHNICIAN' } };
   const { view } = renderApprovals();
   expect(view.getByTestId('approvals-denied')).toBeOnTheScreen();
-  expect(mockApi.getWorkOrder).not.toHaveBeenCalled();
+  expect(view.queryByTestId(`work-${pendingId}`)).toBeNull();
 });
 
-test('an item whose detail query is disabled settles as unverified instead of a permanent skeleton', async () => {
-  // Online per the snapshot, but the snapshot phase is not READY: the inbox still loads, useWorkDetail is disabled.
-  mockPhase = 'OFFLINE_READY';
+test('an inbox item without approval status (cached before the field existed) stays listed as completed', async () => {
+  mockApi.inbox.mockImplementation(async () => ({ items: [inboxItem(legacyId, 'Legacy cache entry')] }));
   const { view } = renderApprovals();
-  await waitFor(() => expect(view.getByTestId(`work-${pendingId}`)).toBeOnTheScreen());
-  expect(view.queryByTestId(`work-${pendingId}-checking`)).toBeNull();
-  expect(view.getByTestId(`work-${approvedId}`)).toBeOnTheScreen();
-  expect(view.getAllByText('Completed').length).toBe(2);
+  await waitFor(() => expect(view.getByTestId(`work-${legacyId}`)).toBeOnTheScreen());
+  expect(view.getByText('Completed')).toBeOnTheScreen();
+  expect(view.queryByText('Awaiting review')).toBeNull();
   expect(mockApi.getWorkOrder).not.toHaveBeenCalled();
 });

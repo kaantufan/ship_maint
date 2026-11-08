@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRef, useState, type ComponentProps } from 'react';
 import { useAppTheme } from '@/design/theme';
 import type { CachedAssignedWork, WorkExecutionDraft, WorkExecutionReceiptState } from '@/features/work-execution';
+import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { ContainerTransition, MotionPressable } from './motion';
 import { RecordStatus } from './RecordStatus';
 import { StatusLabel } from './StatusLabel';
@@ -110,8 +111,11 @@ export function AssignedWorkList({
   // Progress and local state are only known for the open draft, so only its card shows them.
   selectedDraft?: WorkExecutionDraft | null;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  // Overdue is judged against the time the list mounted; a list left open across the due time updates on next mount.
+  const [renderedAt] = useState(() => Date.now());
   const [selectingLocalId, setSelectingLocalId] = useState<string | null>(null);
   const [selectionFailed, setSelectionFailed] = useState(false);
   const selecting = useRef(false);
@@ -149,12 +153,26 @@ export function AssignedWorkList({
         const selected = work.localId === selectedWorkLocalId;
         const draft = selected ? selectedDraft : null;
         const answered = draft ? draft.checklist.filter((entry) => entry.answer !== null).length : 0;
+        const due = work.dueDate ? formatLocalizedDateTime(work.dueDate, locale, { dateStyle: 'medium' }) : INVALID_LOCALIZED_VALUE;
+        const overdue = work.dueDate ? Date.parse(work.dueDate) < renderedAt : false;
+        const chips: ComponentProps<typeof WorkCard>['chips'] = [
+          ...(work.priority ? [{
+            label: t(`field.priority.${work.priority}`),
+            tone: work.priority === 'CRITICAL' ? 'critical' as const : work.priority === 'HIGH' ? 'warning' as const : 'neutral' as const,
+          }] : []),
+          ...(due !== INVALID_LOCALIZED_VALUE ? [{
+            label: t(overdue ? 'assignedWorkList.overdue' : 'assignedWorkList.due', { date: due }),
+            tone: overdue ? 'critical' as const : 'neutral' as const,
+            icon: 'calendar-outline' as const,
+          }] : []),
+          { label: t('workExecution.task.stepsCount', { count: work.checklistItems.length + 3 }), tone: 'neutral', icon: 'list-outline' },
+        ];
         return (
           <WorkCard
             accessibilityHint={t('assignedWorkList.openHint')}
             accessibilityLabel={t('assignedWorkList.itemLabel', { title: work.title, asset: work.assetName })}
             busy={selectingLocalId === work.localId}
-            chips={[{ label: t('workExecution.task.stepsCount', { count: work.checklistItems.length + 3 }), tone: 'neutral', icon: 'list-outline' }]}
+            chips={chips}
             disabled={selectingLocalId !== null}
             key={`${work.authzVersion}:${work.facilityId}:${work.localId}`}
             localState={draft?.status ?? null}

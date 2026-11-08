@@ -1208,6 +1208,11 @@ export const MobileMyWorkSnapshotPayloadSchema = z.object({
   }).strict()).max(500),
   meteredPartId: UUIDSchema.nullable(),
   expectedVersion: VersionSchema.nullable(),
+  // Offline card/meter facts. Optional so caches and servers from before these fields still parse.
+  priority: MobileFieldPrioritySchema.optional(),
+  dueDate: IsoTimestampSchema.nullable().optional(),
+  meterReading: z.number().finite().nullable().optional(),
+  meterUnit: z.enum(['HOURS']).nullable().optional(),
   updatedAt: IsoTimestampSchema,
   authzVersion: VersionSchema,
 }).strict();
@@ -1466,6 +1471,10 @@ export const MobileInboxItemSchema = z.discriminatedUnion('kind', [
     state: NonEmptyStringSchema.max(64),
     priority: MobileFieldPrioritySchema,
     updatedAt: NullableIsoTimestampSchema,
+    // Linked maintenance-record review state; optional so cached inboxes from before this field still parse.
+    approvalStatus: z.string().max(64).nullable().optional(),
+    // Omitted for requesters, who may not see technician assignments.
+    assigneeName: z.string().max(500).nullable().optional(),
     allowedActions: z.array(z.literal('OPEN')).max(1),
   }).strict(),
   z.object({

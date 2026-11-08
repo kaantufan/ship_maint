@@ -208,7 +208,9 @@
     "selectionError": "이 작업을 선택할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "다른 작업",
-    "backToList": "배정된 작업 보기"
+    "backToList": "배정된 작업 보기",
+    "due": "기한 {{date}}",
+    "overdue": "{{date}}부터 기한 초과"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "계기 값",
       "placeholder": "숫자 입력",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}}시간",
+      "delta": "지난 값 대비 변화: {{value}}"
     },
     "time": {
       "capture": "현재 시간 기록"

@@ -6,6 +6,7 @@ import {
   MAX_WORK_CHECKLIST_ITEMS,
   MAX_WORK_SUBMISSION_OPERATION_IDS,
   workDraftEvidenceItems,
+  workOfflineFacts,
   type CachedAssignedWork,
   type WorkExecutionDraft,
   type WorkExecutionReceiptState,
@@ -18,6 +19,14 @@ const ChecklistItemSchema = z.object({
   description: z.string().min(1).max(5_000),
   expectedCompleted: z.boolean(),
 }).strict();
+
+// Optional: rows cached before the snapshot carried these facts must keep parsing.
+const WorkOfflineFactsShape = {
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(),
+  dueDate: TimestampSchema.nullable().optional(),
+  meterReading: z.number().finite().nullable().optional(),
+  meterUnit: z.literal('HOURS').nullable().optional(),
+};
 
 const CachedAssignedWorkSchema = z.object({
   companyId: UuidSchema,
@@ -32,6 +41,7 @@ const CachedAssignedWorkSchema = z.object({
   checklistItems: z.array(ChecklistItemSchema).max(500),
   meteredPartId: UuidSchema.nullable(),
   meterExpectedVersion: z.number().int().min(1).max(2_147_483_647).nullable(),
+  ...WorkOfflineFactsShape,
   updatedAt: TimestampSchema,
 }).strict().superRefine((value, context) => {
   if ((value.meteredPartId === null) !== (value.meterExpectedVersion === null)) {
@@ -84,6 +94,7 @@ const WorkExecutionDraftSchema = z.object({
     value: z.string().max(100),
   }).strict().nullable(),
   comment: z.string().max(10_000).default(''),
+  ...WorkOfflineFactsShape,
   captureTimeEntry: z.boolean().default(false),
   inventoryConsumptions: z.array(z.object({
     inventoryItemId: UuidSchema,
@@ -184,12 +195,13 @@ function parseWorkPayload(payloadJson: string): ParsedWorkPayload | null {
           })),
           meteredPartId: value.meter?.partId ?? null,
           meterExpectedVersion: value.meter?.expectedVersion ?? null,
+          ...workOfflineFacts(value),
           updatedAt: value.updatedAt,
         },
       };
     }
-    const parsed = CachedAssignedWorkSchema.parse(decoded);
-    return { cached: parsed, draft: null };
+    const { priority, dueDate, meterReading, meterUnit, ...core } = CachedAssignedWorkSchema.parse(decoded);
+    return { cached: { ...core, ...workOfflineFacts({ priority, dueDate, meterReading, meterUnit }) }, draft: null };
   } catch {
     return null;
   }

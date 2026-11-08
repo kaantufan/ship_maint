@@ -208,7 +208,9 @@
     "selectionError": "This work could not be selected. Refresh the list and try again.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "Other work",
-    "backToList": "Show assigned work"
+    "backToList": "Show assigned work",
+    "due": "Due {{date}}",
+    "overdue": "Overdue since {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "Meter reading",
       "placeholder": "Enter a numeric reading",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} h",
+      "delta": "Change since last: {{value}}"
     },
     "time": {
       "capture": "Add active work time to the time ledger"

@@ -333,6 +333,46 @@ describe('assigned-work production projection cache', () => {
     expect(database.cachedPayload).toMatchObject({ workOrderId: ids.workOrderId });
   });
 
+  it('keeps priority, due date and the last meter reading offline through the cache and an active draft', async () => {
+    const database = new RealAssignedWorkDatabase();
+    await migrateVault(database);
+    await seedBootstrapCache(database);
+    const scope = {
+      database, companyId: ids.companyId, principalId: ids.principalId,
+      authzVersion: ids.authzVersion, facilityId: ids.facilityId,
+    };
+    await applyAssignedWorkPage({
+      ...scope,
+      authorizationRevision: AUTHORIZATION_REVISION,
+      page: page({ priority: 'HIGH', dueDate: '2026-08-07T00:00:00.000Z', meterReading: 1250.5, meterUnit: 'HOURS' }),
+    });
+    const facts = { priority: 'HIGH', dueDate: '2026-08-07T00:00:00.000Z', meterReading: 1250.5, meterUnit: 'HOURS' };
+    const [cached] = await loadCachedAssignedWork(scope);
+    expect(cached).toMatchObject(facts);
+
+    const draft = startDraft(cached!, '2026-08-05T01:00:00.000Z');
+    expect(draft).toMatchObject(facts);
+    await persistWorkDraft(database, draft, undefined, { syncState: 'CACHED', baseVersion: '7', updatedAt: cached!.updatedAt });
+    const [fromDraft] = await loadCachedAssignedWork(scope);
+    expect(fromDraft).toMatchObject(facts);
+    await database.closeAsync();
+  });
+
+  it('still loads work cached before the snapshot carried priority, due date and meter facts', async () => {
+    const database = new RealAssignedWorkDatabase();
+    await migrateVault(database);
+    await seedBootstrapCache(database);
+    const scope = {
+      database, companyId: ids.companyId, principalId: ids.principalId,
+      authzVersion: ids.authzVersion, facilityId: ids.facilityId,
+    };
+    await applyAssignedWorkPage({ ...scope, authorizationRevision: AUTHORIZATION_REVISION, page: page() });
+    const [cached] = await loadCachedAssignedWork(scope);
+    expect(cached).toMatchObject({ workOrderId: ids.workOrderId });
+    for (const key of ['priority', 'dueDate', 'meterReading', 'meterUnit']) expect(cached).not.toHaveProperty(key);
+    await database.closeAsync();
+  });
+
   it('reopens only CACHED tombstones and preserves active local drafts', async () => {
     const database = new RealAssignedWorkDatabase();
     await migrateVault(database);

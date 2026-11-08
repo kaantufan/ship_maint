@@ -1095,7 +1095,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 : {};
         const work = await db.workOrder.findMany({
             where: { facilityId: query.facilityId, deletedAt: null, status: { notIn: ['CANCELLED'] }, ...visibility },
-            select: { id: true, title: true, status: true, priority: true, updatedAt: true },
+            select: {
+                id: true, title: true, status: true, priority: true, updatedAt: true, assignedToNameSnapshot: true,
+                maintenanceRecord: { select: { status: true } },
+            },
             orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
             take: query.limit,
         });
@@ -1144,6 +1147,9 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     state: row.status,
                     priority: row.priority,
                     updatedAt: asIso(row.updatedAt),
+                    approvalStatus: row.maintenanceRecord?.status ?? null,
+                    // Same rule as the work-order detail: requesters never see technician assignments.
+                    ...(auth.user.role === UserRole.REQUESTER ? {} : { assigneeName: row.assignedToNameSnapshot ?? null }),
                     allowedActions: auth.user.role === UserRole.VIEWER ? [] : ['OPEN'],
                 })),
             ].slice(0, query.limit),

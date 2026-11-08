@@ -208,7 +208,9 @@
     "selectionError": "Diese Arbeit konnte nicht ausgewählt werden. Aktualisiere die Liste und versuche es erneut.",
     "itemLabel": "{{title}}, {{asset}}",
     "otherWork": "Weitere Aufträge",
-    "backToList": "Zugewiesene Aufträge anzeigen"
+    "backToList": "Zugewiesene Aufträge anzeigen",
+    "due": "Fällig {{date}}",
+    "overdue": "Überfällig seit {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "Zählerstand",
       "placeholder": "Zahlenwert eingeben",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} Std.",
+      "delta": "Änderung seit letztem Wert: {{value}}"
     },
     "time": {
       "capture": "Aktive Arbeitszeit im Zeitkonto erfassen"

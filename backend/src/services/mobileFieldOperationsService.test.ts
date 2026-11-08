@@ -1632,9 +1632,17 @@ describe('mobile field request boundary', () => {
                     state: 'CONFLICT',
                     retryAt: null,
                 }),
-                expect.objectContaining({ kind: 'WORK_ORDER' }),
+                expect.objectContaining({ kind: 'WORK_ORDER', approvalStatus: 'PENDING', assigneeName: 'Crew' }),
             ]),
         });
+        expect(db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            select: expect.objectContaining({ assignedToNameSnapshot: true, maintenanceRecord: { select: { status: true } } }),
+        }));
+        // Requesters keep the approval state of their own request but never see who it is assigned to.
+        const requesterInbox = await service.getInbox(mobileAuth(UserRole.REQUESTER), { facilityId: FACILITY_ID, limit: 10 });
+        const ownRequest = requesterInbox.items.find((item) => item.kind === 'OWN_REQUEST');
+        expect(ownRequest).toMatchObject({ approvalStatus: 'PENDING' });
+        expect(ownRequest).not.toHaveProperty('assigneeName');
         expect(inbox.items).not.toContainEqual(expect.objectContaining({
             recordId: '77777777-9999-4999-8999-999999999999',
         }));

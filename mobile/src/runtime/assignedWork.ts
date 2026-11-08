@@ -7,7 +7,7 @@ import {
 } from '@neryth/shared/mobile';
 import type { MobileApiClient } from '@/api/client';
 import type { SqlDatabase } from '@/db/types';
-import type { CachedAssignedWork } from '@/features/work-execution';
+import { workOfflineFacts, type CachedAssignedWork } from '@/features/work-execution/types';
 
 export const AssignedWorkProjectionSchema = MobileMyWorkSnapshotPayloadSchema;
 export type AssignedWorkProjection = MobileMyWorkSnapshotPayload;
@@ -102,6 +102,7 @@ function toExecutableWork(
       .map(({ id, description, isCompleted }) => ({ id, description, expectedCompleted: isCompleted })),
     meteredPartId: projection.meteredPartId,
     meterExpectedVersion: projection.expectedVersion,
+    ...workOfflineFacts(projection),
     updatedAt: projection.updatedAt,
   };
 }

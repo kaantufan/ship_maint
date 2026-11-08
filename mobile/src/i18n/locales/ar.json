@@ -208,7 +208,9 @@
     "selectionError": "تعذر تحديد هذا العمل. حدّث القائمة ثم حاول مرة أخرى.",
     "itemLabel": "{{title}}، {{asset}}",
     "otherWork": "أعمال أخرى",
-    "backToList": "إظهار الأعمال المسندة"
+    "backToList": "إظهار الأعمال المسندة",
+    "due": "الاستحقاق {{date}}",
+    "overdue": "متأخر منذ {{date}}"
   },
   "workExecution": {
     "unlock": {
@@ -312,7 +314,9 @@
     "meter": {
       "label": "قراءة العداد",
       "placeholder": "أدخل قراءة رقمية",
-      "previous": "Last recorded value: {{value}}"
+      "previous": "Last recorded value: {{value}}",
+      "hours": "{{value}} ساعة",
+      "delta": "التغيير منذ آخر قيمة: {{value}}"
     },
     "time": {
       "capture": "إضافة وقت العمل النشط إلى سجل الوقت"

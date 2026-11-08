@@ -271,11 +271,17 @@ export function ProductionMyWork() {
         {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
         cachedWork={selectedWork}
         presentationActive={!browsingAssignedWork}
-        previousMeterReading={detail.query.data?.workOrder.asset?.meterReading ?? null}
+        // Online detail is fresher; the cached snapshot keeps these visible offline.
+        previousMeterReading={detail.query.data?.workOrder.asset?.meterReading ?? selectedWork.meterReading ?? null}
+        meterUnit={selectedWork.meterUnit ?? (detail.query.data?.workOrder.asset?.metered ? 'HOURS' : null)}
         summary={detail.query.data ? {
           priority: detail.query.data.workOrder.priority,
           dueDate: detail.query.data.workOrder.dueDate,
           description: detail.query.data.workOrder.description,
+        } : selectedWork.priority ? {
+          priority: selectedWork.priority,
+          dueDate: selectedWork.dueDate ?? null,
+          description: null,
         } : null}
         initiallyOpened
         initialDraft={selectedDraft}

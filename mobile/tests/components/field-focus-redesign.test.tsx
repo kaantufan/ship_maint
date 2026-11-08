@@ -41,6 +41,22 @@ test('Field Focus keeps all assigned cards equal until a real selection exists',
   expect(view.getByTestId(`assigned-work-item-${items[1]!.workOrderId}`)).toBeOnTheScreen();
 });
 
+test('assigned cards show offline priority and due chips only when the snapshot carried them', () => {
+  const items = [
+    { ...item(1), priority: 'CRITICAL' as const, dueDate: '2020-01-01T00:00:00.000Z' },
+    { ...item(2), priority: 'LOW' as const, dueDate: '2099-01-01T00:00:00.000Z' },
+    item(3),
+  ];
+  const view = render(<AssignedWorkList onSelect={jest.fn()} selectedWorkLocalId={null} workItems={items} />);
+  const card = (index: number) => within(view.getByTestId(`assigned-work-item-${items[index]!.workOrderId}`));
+  expect(card(0).getByText('Critical')).toBeOnTheScreen();
+  expect(card(0).getByText(/^Overdue since /)).toBeOnTheScreen();
+  expect(card(1).getByText('Low')).toBeOnTheScreen();
+  expect(card(1).getByText(/^Due /)).toBeOnTheScreen();
+  expect(card(2).queryByText(/^(Due|Overdue since) /)).toBeNull();
+  expect(card(2).queryByText('Low')).toBeNull();
+});
+
 test('RecordStatus preserves receipt truth and provides an unknown fallback', () => {
   const queued = render(<RecordStatus state="QUEUED" />);
   expect(within(queued.getByTestId('record-status')).getByText(i18n.t('workExecution.receipts.QUEUED.label'))).toBeOnTheScreen();
