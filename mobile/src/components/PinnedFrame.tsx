@@ -1,12 +1,14 @@
-import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, use, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/design/theme';
 
-// Window y of the enclosing scaffold viewport's bottom edge (null outside a scaffold or before layout).
-// On device, flex alone let tall step content grow this frame past the screen, pushing the footer off it.
-export const ViewportBottomContext = createContext<number | null>(null);
+// The enclosing fixed scaffold viewport: its measured height and scroll view (null when scrolling or
+// before layout). On device, flex alone let tall step content grow this frame past the screen, pushing
+// the footer off it, and window coordinates proved unreliable, so the frame measures itself relative
+// to this viewport and takes exactly the remaining height.
+export const ScaffoldViewportContext = createContext<{ height: number; scrollRef: RefObject<ScrollView | null> } | null>(null);
 
 // Scrolling body with an action footer pinned below it, so the primary action never scrolls away
 // and rises above the iOS keyboard. `resetKey` scrolls the body to the top when the content changes.
@@ -21,13 +23,26 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   const scroll = useRef<ScrollView>(null);
   // KeyboardAvoidingView needs the frame's distance from the top of the window.
   const [offset, setOffset] = useState<number | null>(null);
+  // The frame's top inside the scaffold viewport.
+  const [top, setTop] = useState<number | null>(null);
   // The footer is absolutely pinned to the frame's bottom (on device, flex let the body squeeze it
   // off screen), so the body reserves its measured height as bottom padding.
   const [footerHeight, setFooterHeight] = useState(0);
-  const viewportBottom = use(ViewportBottomContext);
-  const height = viewportBottom !== null && offset !== null && viewportBottom > offset ? viewportBottom - offset : null;
+  const viewport = use(ScaffoldViewportContext);
+  const height = viewport !== null && top !== null && viewport.height > top ? viewport.height - top : null;
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [resetKey]);
-  const measure = () => root.current?.measureInWindow((_x, y) => setOffset((current) => (current === y ? current : y)));
+  const measure = () => {
+    const frame = root.current;
+    if (!frame) return;
+    frame.measureInWindow((_x, y) => setOffset((current) => (current === y ? current : y)));
+    const scrollNode = viewport?.scrollRef.current?.getNativeScrollRef();
+    if (scrollNode) {
+      frame.measureLayout(scrollNode, (_x, y) => {
+        const next = Math.round(y);
+        setTop((current) => (current === next ? current : next));
+      }, () => undefined);
+    }
+  };
   // Re-measure after every render too: an ancestor can move this frame (e.g. a banner above it disappears)
   // without changing its own layout, so onLayout alone leaves a stale offset and a clipped footer.
   useEffect(() => { measure(); });
