@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "فتح",
@@ -577,7 +579,8 @@
       "partNumberValue": "رقم القطعة: {{number}}",
       "meterValue": "العداد: {{value}}",
       "notAvailable": "غير متوفر",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "حُدّث في {{time}}",
@@ -633,6 +636,13 @@
         "disable": "تعطيل فتح القفل البيومتري",
         "reEnable": "إعداد القياسات الحيوية من جديد",
         "actionFailed": "تعذر تغيير إعدادات القياسات الحيوية. تظل بياناتك المحلية محمية."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

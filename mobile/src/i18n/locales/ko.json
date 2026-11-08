@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "열기",
@@ -577,7 +579,8 @@
       "partNumberValue": "부품 번호: {{number}}",
       "meterValue": "계기: {{value}}",
       "notAvailable": "사용할 수 없음",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "{{time}} 업데이트",
@@ -633,6 +636,13 @@
         "disable": "생체 인증 잠금 해제 끄기",
         "reEnable": "생체 인증 다시 설정",
         "actionFailed": "생체 인증 설정을 변경하지 못했습니다. 로컬 데이터는 계속 보호됩니다."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Открыть",
@@ -577,7 +579,8 @@
       "partNumberValue": "Номер детали: {{number}}",
       "meterValue": "Счётчик: {{value}}",
       "notAvailable": "Недоступно",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Обновлено {{time}}",
@@ -633,6 +636,13 @@
         "disable": "Выключить биометрическую разблокировку",
         "reEnable": "Настроить биометрию снова",
         "actionFailed": "Не удалось изменить настройки биометрии. Локальные данные остаются защищёнными."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

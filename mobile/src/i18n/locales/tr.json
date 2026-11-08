@@ -86,7 +86,9 @@
     "newRequestTitle": "Yeni talep",
     "assetTitle": "Varlık",
     "reviewTitle": "İnceleme",
-    "notificationTitle": "Bildirim"
+    "notificationTitle": "Bildirim",
+    "securityTitle": "Güvenlik ve cihazlar",
+    "privacyTitle": "Gizlilik ve hesap"
   },
   "actions": {
     "open": "Aç",
@@ -577,7 +579,8 @@
       "partNumberValue": "Parça numarası: {{number}}",
       "meterValue": "Sayaç: {{value}}",
       "notAvailable": "Mevcut değil",
-      "emptyTitle": "Varlık bulunamadı"
+      "emptyTitle": "Varlık bulunamadı",
+      "criticalityValue": "Kritiklik: {{value}}"
     },
     "inbox": {
       "updatedAt": "{{time}} tarihinde güncellendi",
@@ -633,6 +636,13 @@
         "disable": "Biyometrik kilidi devre dışı bırak",
         "reEnable": "Biyometriyi yeniden kur",
         "actionFailed": "Biyometrik ayarlar değiştirilemedi. Yerel verilerin korunmaya devam ediyor."
+      },
+      "sections": {
+        "sync": "Eşitleme",
+        "facility": "Gemi / tesis",
+        "appearance": "Görünüm ve dil",
+        "security": "Güvenlik ve cihazlar",
+        "privacy": "Gizlilik ve hesap silme"
       }
     },
     "delivery": {

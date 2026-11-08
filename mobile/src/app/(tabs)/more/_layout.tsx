@@ -8,6 +8,8 @@ export default function AccountLayout() {
   return (
     <Stack screenOptions={useTabStackScreenOptions()}>
       <Stack.Screen name="index" options={{ title: t('navigation.account') }} />
+      <Stack.Screen name="security" options={{ title: t('screens.securityTitle') }} />
+      <Stack.Screen name="privacy" options={{ title: t('screens.privacyTitle') }} />
     </Stack>
   );
 }

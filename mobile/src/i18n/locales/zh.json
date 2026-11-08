@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "打开",
@@ -577,7 +579,8 @@
       "partNumberValue": "零件编号：{{number}}",
       "meterValue": "仪表：{{value}}",
       "notAvailable": "不可用",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "更新于 {{time}}",
@@ -633,6 +636,13 @@
         "disable": "关闭生物识别解锁",
         "reEnable": "重新设置生物识别",
         "actionFailed": "无法更改生物识别设置。本地数据仍受保护。"
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

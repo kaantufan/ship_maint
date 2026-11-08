@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "開く",
@@ -577,7 +579,8 @@
       "partNumberValue": "部品番号：{{number}}",
       "meterValue": "メーター：{{value}}",
       "notAvailable": "利用できません",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "{{time}}に更新",
@@ -633,6 +636,13 @@
         "disable": "生体認証ロック解除を無効化",
         "reEnable": "生体認証を再設定",
         "actionFailed": "生体認証設定を変更できませんでした。ローカルデータは引き続き保護されています。"
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

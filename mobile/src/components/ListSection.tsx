@@ -7,16 +7,20 @@ import { MotionPressable } from './motion';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
-export function ListSection({ title, footer, testID, children }: {
+export function ListSection({ title, footer, testID, bare = false, radioGroup, children }: {
   title?: string;
   footer?: string;
   testID?: string;
+  // Title and footer around content that brings its own surface (a card), instead of the grouped row surface.
+  bare?: boolean;
+  // Forces the radio-group semantics when the rows are wrapper components whose props do not expose `role`.
+  radioGroup?: boolean;
   children: ReactNode;
 }) {
   const { palette, tokens } = useAppTheme();
   const rows = Children.toArray(children);
   // A section made only of radio rows is one radio group for assistive tech.
-  const radioGroup = rows.length > 0 && rows.every((row) => isValidElement<{ role?: string }>(row) && row.props.role === 'radio');
+  const isRadioGroup = radioGroup ?? (rows.length > 0 && rows.every((row) => isValidElement<{ role?: string }>(row) && row.props.role === 'radio'));
   return (
     <View style={styles.section} testID={testID}>
       {title ? (
@@ -28,17 +32,19 @@ export function ListSection({ title, footer, testID, children }: {
           {title}
         </Text>
       ) : null}
-      <View
-        {...(radioGroup ? { accessibilityRole: 'radiogroup' as const } : {})}
-        style={[styles.group, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}
-      >
-        {rows.map((row, index) => (
-          <View key={index}>
-            {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.border }]} /> : null}
-            {row}
-          </View>
-        ))}
-      </View>
+      {bare ? children : (
+        <View
+          {...(isRadioGroup ? { accessibilityRole: 'radiogroup' as const } : {})}
+          style={[styles.group, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}
+        >
+          {rows.map((row, index) => (
+            <View key={index}>
+              {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.border }]} /> : null}
+              {row}
+            </View>
+          ))}
+        </View>
+      )}
       {footer ? (
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.footer, { color: palette.mutedText }]}>
           {footer}

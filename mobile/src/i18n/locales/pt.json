@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Abrir",
@@ -577,7 +579,8 @@
       "partNumberValue": "Número da peça: {{number}}",
       "meterValue": "Medidor: {{value}}",
       "notAvailable": "Indisponível",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Atualizado em {{time}}",
@@ -633,6 +636,13 @@
         "disable": "Desativar desbloqueio biométrico",
         "reEnable": "Configurar biometria novamente",
         "actionFailed": "Não foi possível alterar as configurações biométricas. Seus dados locais continuam protegidos."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

@@ -73,7 +73,7 @@ The approved prompt above remains the design-session input. Use this crosswalk w
 | Assigned work and completion | `ProductionMyWork`, `AssignedWorkList`, `WorkExecutionRunner` |
 | Evidence capture | `EvidenceCamera`, `EvidenceSignature`; document selection remains a bounded runtime action |
 | Recovery | `SyncCenter`, `RecoveryActionButtons`, `DeviceRecoveryPanel`, `LogoutRecoveryGate` |
-| Account and settings | `AccountAccessPanel`, `PrivacyStatusCard`, `AccountSettingsCard` |
+| Account and settings | `AccountAccessPanel`, `PrivacyStatusCard`, `AccountSettingsCard`; the Account root keeps profile, sync center, facility radios, appearance radios, device recovery and sign-out inline as `ListSection` groups, and only Security (`MoreSecuritySection`) and Privacy (`MorePrivacySection`) open as sub-pages |
 
 Do not merge or rename truthful states for visual convenience. Designs must keep loading, empty, offline-no-cache, verified stale, permission denied, interrupted, queued, partial, conflict, rejected, recovered, server error and rate-limit states distinct. A queued or partial operation is not server-applied; recovered data must retain its durable receipt boundary. Rate-limit guidance is announced once while its visual countdown remains non-live.
 

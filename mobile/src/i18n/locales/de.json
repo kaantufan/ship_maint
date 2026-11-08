@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Öffnen",
@@ -577,7 +579,8 @@
       "partNumberValue": "Teilenummer: {{number}}",
       "meterValue": "Zähler: {{value}}",
       "notAvailable": "Nicht verfügbar",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Aktualisiert {{time}}",
@@ -633,6 +636,13 @@
         "disable": "Biometrische Entsperrung deaktivieren",
         "reEnable": "Biometrie erneut einrichten",
         "actionFailed": "Die biometrischen Einstellungen konnten nicht geändert werden. Ihre lokalen Daten bleiben geschützt."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {

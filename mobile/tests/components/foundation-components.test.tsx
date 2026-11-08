@@ -1,13 +1,14 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StyleSheet, Text } from 'react-native';
+import { Dimensions, StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
+import { AssetDetail } from '@/components/AssetsBoard';
 import { MobileApiError, MobileProtocolError } from '@/api/client';
 import { OperationalContext } from '@/components/OperationalContext';
 import { AppScaffold } from '@/components/AppScaffold';
 import { InboxBoard } from '@/components/InboxBoard';
-import { MorePanel } from '@/components/MorePanel';
+import { MorePanel, MorePrivacySection, MoreSecuritySection } from '@/components/MorePanel';
 import { RequestComposer } from '@/components/RequestComposer';
 import { RuntimeScaffold } from '@/components/RuntimeScaffold';
 import { StateGallery } from '@/components/StateGallery';
@@ -249,6 +250,67 @@ test('authorized production assets expose contextual QR scanning without gallery
   expect(view.getByText('Place an authorized Neryth QR code inside the frame.')).toBeOnTheScreen();
 });
 
+test('Account root groups settings into sections and opens security and privacy as sub-pages', () => {
+  const view = renderWithQuery(<MorePanel />);
+  // Pinned Maestro anchors stay inline on the root.
+  for (const testID of ['account-profile-card', 'sync-center', 'sync-now', 'facility-switcher', 'account-settings-card', 'device-recovery-guidance', 'sign-out']) {
+    expect(view.getByTestId(testID)).toBeOnTheScreen();
+  }
+  expect(view.getByRole('radio', { name: 'Vessel A · Maritime' })).toBeOnTheScreen();
+  expect(view.queryByTestId('arm-deletion')).toBeNull();
+  expect(view.queryByTestId('subscription-details-card')).toBeNull();
+  fireEvent.press(view.getByTestId('account-row-security'));
+  fireEvent.press(view.getByTestId('account-row-privacy'));
+  fireEvent.press(view.getByTestId('device-recovery-guidance'));
+  expect(mockRouter.push.mock.calls.map(([path]) => path)).toEqual(['/(tabs)/more/security', '/(tabs)/more/privacy', '/(tabs)/devices']);
+  view.unmount();
+});
+
+test('settings lay the locale choices out as a two-column grid on wide screens and one column on phones', () => {
+  const original = Dimensions.get('window');
+  const widthOf = (view: ReturnType<typeof renderWithQuery>) => StyleSheet.flatten(view.getByTestId('settings-locale-tr').props.style).width;
+  try {
+    Dimensions.set({ window: { ...original, width: 1024, height: 768, fontScale: 1 } });
+    const wide = renderWithQuery(<MorePanel />);
+    expect(widthOf(wide)).toBe('50%');
+    wide.unmount();
+    Dimensions.set({ window: { ...original, width: 1024, height: 768, fontScale: 2 } });
+    const large = renderWithQuery(<MorePanel />);
+    expect(widthOf(large)).toBe('100%');
+    large.unmount();
+    Dimensions.set({ window: { ...original, width: 360, height: 800, fontScale: 1 } });
+    const phone = renderWithQuery(<MorePanel />);
+    expect(widthOf(phone)).toBe('100%');
+    phone.unmount();
+  } finally {
+    Dimensions.set({ window: original });
+  }
+});
+
+test('asset detail shows a criticality chip and grouped system, part number and meter rows', async () => {
+  mockAssetTransport.getAsset.mockResolvedValueOnce({
+    id: '00000000-0000-4000-8000-000000000010',
+    name: 'Bilge pump',
+    description: 'Main bilge pump',
+    lastMaintenanceDate: null,
+    nextMaintenanceDate: null,
+    partNumber: 'BP-1',
+    criticality: 'HIGH',
+    runningHoursEnabled: true,
+    currentRunningHours: 123,
+    version: 1,
+    updatedAt: null,
+    system: { id: '00000000-0000-4000-8000-000000000011', name: 'Bilge' },
+  } as never);
+  const view = renderWithQuery(<AssetDetail assetId="00000000-0000-4000-8000-000000000010" />);
+  await waitFor(() => expect(view.getByTestId('asset-detail')).toBeOnTheScreen());
+  expect(within(view.getByTestId('asset-detail')).getByText('Criticality: High')).toBeOnTheScreen();
+  expect(view.getByTestId('asset-system')).toHaveTextContent(/System:.*Bilge/);
+  expect(view.getByTestId('asset-part-number')).toHaveTextContent(/Part number:.*BP-1/);
+  expect(view.getByTestId('asset-meter')).toHaveTextContent(/123/);
+  view.unmount();
+});
+
 test('field cards localize known server enums and fail closed for unknown values', async () => {
   mockAssetTransport.searchAssets.mockResolvedValueOnce({ assets: [{
     id: '00000000-0000-4000-8000-000000000010',
@@ -263,7 +325,7 @@ test('field cards localize known server enums and fail closed for unknown values
   }] } as never);
   const view = renderWithQuery(<AssetsRoute />);
   await waitFor(() => expect(view.getByTestId('asset-00000000-0000-4000-8000-000000000010')).toBeOnTheScreen());
-  expect(view.getByText('Critical')).toBeOnTheScreen();
+  expect(view.getByText('Criticality: Critical')).toBeOnTheScreen();
   expect(view.queryByText('CRITICAL')).toBeNull();
   expect(workStatusTranslationKey('FUTURE_STATUS')).toBe('field.status.unknown');
   expect(criticalityTranslationKey('FUTURE_CRITICALITY')).toBe('field.criticality.unknown');
@@ -335,7 +397,7 @@ test.each([
   }, ['subscription-read-only-end']],
 ] as const)('More shows honest %s dates without commercial actions', (_state, accountAccess, dateTestIds) => {
   mockSnapshot = { ...mockSnapshot, accountAccess } as MobileRuntimeSnapshot;
-  const view = renderWithQuery(<MorePanel />);
+  const view = renderWithQuery(<MorePrivacySection />);
 
   for (const testID of dateTestIds) expect(view.getByTestId(testID)).toBeOnTheScreen();
   const serialized = JSON.stringify(view.toJSON());
@@ -348,7 +410,7 @@ test('More deletion form requires the current password, clears secrets and fence
   mockRuntime.requestAccountDeletion.mockImplementationOnce(() => new Promise<undefined>((resolve) => {
     resolveRequest = () => resolve(undefined);
   }));
-  const view = renderWithQuery(<MorePanel />);
+  const view = renderWithQuery(<MorePrivacySection />);
 
   fireEvent.press(view.getByTestId('arm-deletion'));
   expect(view.getByTestId('confirm-deletion')).toBeDisabled();
@@ -466,7 +528,12 @@ test('More routes facility choices through the atomic switch receipt and fences 
 
 test('More keeps biometrics opt-in and sends only localized prompt copy after an explicit action', async () => {
   mockSnapshot = { ...mockSnapshot, biometricState: 'OFF' } as MobileRuntimeSnapshot;
-  const view = renderWithQuery(<MorePanel />);
+  const root = renderWithQuery(<MorePanel />);
+  // The Account root only links to the security sub-page; the controls live there.
+  expect(root.getByTestId('account-row-security')).toBeOnTheScreen();
+  expect(root.queryByTestId('enable-biometrics')).toBeNull();
+  root.unmount();
+  const view = renderWithQuery(<MoreSecuritySection />);
 
   expect(mockRuntime.enableBiometrics).not.toHaveBeenCalled();
   expect(within(view.getByTestId('biometric-settings')).getByText('Biometric offline unlock')).toBeOnTheScreen();
@@ -484,12 +551,15 @@ test('More keeps biometrics opt-in and sends only localized prompt copy after an
 test('More presents invalidated biometrics without deleting or hiding read-only work', () => {
   setReadOnlyAccess();
   mockSnapshot = { ...mockSnapshot, biometricState: 'INVALIDATED' } as MobileRuntimeSnapshot;
-  const view = renderWithQuery(<MorePanel />);
+  const view = renderWithQuery(<MoreSecuritySection />);
 
   expect(within(view.getByTestId('biometric-settings')).getByText(/Sign in with your password again/)).toBeOnTheScreen();
   expect(view.getByTestId('reenable-biometrics')).toBeEnabled();
   expect(view.queryByTestId('disable-biometrics')).toBeNull();
-  expect(view.getByTestId('sign-out')).toBeEnabled();
+  view.unmount();
+  const root = renderWithQuery(<MorePanel />);
+  expect(within(root.getByTestId('account-row-security')).getByText('Needs action')).toBeOnTheScreen();
+  expect(root.getByTestId('sign-out')).toBeEnabled();
 });
 
 test('More shows authoritative low-storage guidance and contains rejected actions', async () => {
@@ -543,7 +613,7 @@ test('sign-out rejection records a fixed event and preserves the existing action
 });
 
 test('delivery card reserves its needs-action row so a status flap never reflows the controls below it', () => {
-  const view = renderWithQuery(<MorePanel />);
+  const view = renderWithQuery(<MoreSecuritySection />);
   const card = within(view.getByTestId('delivery-settings'));
   // Healthy: the row is laid out but hidden from the accessibility tree.
   expect(card.queryByText('Needs action')).toBeNull();
@@ -760,11 +830,15 @@ test('read-only access keeps review and self-service available while every owned
   const more = renderWithQuery(<MorePanel />);
   await waitFor(() => expect(more.getByTestId('sync-attention-state-00000000-0000-4000-8000-000000000012')).toBeOnTheScreen());
   expect(more.getByTestId('sync-now')).toBeDisabled();
-  expect(more.getByTestId('enable-push')).toBeDisabled();
   expect(more.queryByTestId('recovery-00000000-0000-4000-8000-000000000012-correct-local')).toBeNull();
-  expect(more.getByTestId('arm-deletion')).toBeEnabled();
   expect(more.getByTestId('sign-out')).toBeEnabled();
   expect(JSON.stringify(more.toJSON())).not.toContain('SECRET_INTERNAL_SYNC_CODE');
+  more.unmount();
+  const security = renderWithQuery(<MoreSecuritySection />);
+  expect(security.getByTestId('enable-push')).toBeDisabled();
+  security.unmount();
+  const privacy = renderWithQuery(<MorePrivacySection />);
+  expect(privacy.getByTestId('arm-deletion')).toBeEnabled();
 });
 
 test('Inbox hides raw sync errors and localizes recovery actions and states', async () => {

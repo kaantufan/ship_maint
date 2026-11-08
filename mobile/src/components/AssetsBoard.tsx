@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
@@ -14,11 +15,22 @@ import { canReadAssets } from '@/runtime/fieldOperations';
 import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
+import { ListRow, ListSection } from './ListSection';
 import { FieldStatePanel } from './FieldStatePanel';
+
+const CRITICALITY_TONES = { LOW: 'neutral', MEDIUM: 'active', HIGH: 'warning', CRITICAL: 'critical' } as const;
+
+function criticalityTone(value: unknown): 'neutral' | 'active' | 'warning' | 'critical' {
+  return typeof value === 'string' && value in CRITICALITY_TONES ? CRITICALITY_TONES[value as keyof typeof CRITICALITY_TONES] : 'neutral';
+}
+
+// "Criticality: Medium" so the chip says what the level measures.
+function criticalityLabel(t: TFunction, value: unknown): string {
+  return t('field.assets.criticalityValue', { value: t(criticalityTranslationKey(value)) });
+}
 
 export function AssetDetail({ assetId }: { assetId: string }) {
   const { t } = useTranslation();
-  const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const detail = useAssetDetail(assetId);
   const authorized = canReadAssets(runtime.field.context());
@@ -34,11 +46,16 @@ export function AssetDetail({ assetId }: { assetId: string }) {
       state={detail.query.data?.state}
       testID="asset"
     >
-      {asset ? <FieldRecordCard detail={asset.description} status={t(criticalityTranslationKey(asset.criticality))} testID="asset-detail" title={asset.name}>
-        <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.systemValue', { system: asset.system.name })}</Text>
-        <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })}</Text>
-        {asset.runningHoursEnabled ? <Text style={[styles.body, { color: palette.mutedText }]}>{t('field.assets.meterValue', { value: asset.currentRunningHours })}</Text> : null}
-      </FieldRecordCard> : null}
+      {asset ? (
+        <View style={styles.stack}>
+          <FieldRecordCard detail={asset.description} status={criticalityLabel(t, asset.criticality)} statusTone={criticalityTone(asset.criticality)} testID="asset-detail" title={asset.name} />
+          <ListSection>
+            <ListRow icon="layers-outline" testID="asset-system" title={t('field.assets.systemValue', { system: asset.system.name })} />
+            <ListRow icon="pricetag-outline" testID="asset-part-number" title={t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })} />
+            {asset.runningHoursEnabled ? <ListRow icon="speedometer-outline" testID="asset-meter" title={t('field.assets.meterValue', { value: asset.currentRunningHours })} /> : null}
+          </ListSection>
+        </View>
+      ) : null}
     </FieldProjectionState>
   );
 }
@@ -112,11 +129,11 @@ export function AssetsBoard() {
           value={input}
         />
         <Button operational icon="search" iconOnly label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
+        {snapshot.online ? <Button operational icon="qr-code-outline" iconOnly label={t('actions.openQr')} onPress={async () => {
+          if (!permission?.granted) await requestPermission();
+          setScannerOpen(true);
+        }} testID="contextual-qr-action" /> : null}
       </View>
-      {snapshot.online ? <Button operational icon="qr-code-outline" label={t('actions.openQr')} onPress={async () => {
-        if (!permission?.granted) await requestPermission();
-        setScannerOpen(true);
-      }} testID="contextual-qr-action" /> : null}
       <FieldProjectionState
         empty={records.length === 0}
         error={assets.query.error}
@@ -127,7 +144,7 @@ export function AssetsBoard() {
         testID="assets"
         emptyTitle={t('field.assets.emptyTitle')}
       >
-        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: asset.id } })} status={t(criticalityTranslationKey(asset.criticality))} testID={`asset-${asset.id}`} title={asset.name} />)}
+        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: asset.id } })} status={criticalityLabel(t, asset.criticality)} statusTone={criticalityTone(asset.criticality)} testID={`asset-${asset.id}`} title={asset.name} />)}
       </FieldProjectionState>
     </View>
   );

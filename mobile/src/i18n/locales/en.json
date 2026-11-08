@@ -86,7 +86,9 @@
     "newRequestTitle": "New request",
     "assetTitle": "Asset",
     "reviewTitle": "Review",
-    "notificationTitle": "Notification"
+    "notificationTitle": "Notification",
+    "securityTitle": "Security and devices",
+    "privacyTitle": "Privacy and account"
   },
   "actions": {
     "open": "Open",
@@ -577,7 +579,8 @@
       "partNumberValue": "Part number: {{number}}",
       "meterValue": "Meter: {{value}}",
       "notAvailable": "Not available",
-      "emptyTitle": "No assets found"
+      "emptyTitle": "No assets found",
+      "criticalityValue": "Criticality: {{value}}"
     },
     "inbox": {
       "updatedAt": "Updated {{time}}",
@@ -633,6 +636,13 @@
         "disable": "Disable biometric unlock",
         "reEnable": "Set up biometrics again",
         "actionFailed": "Biometric settings could not be changed. Your local data remains protected."
+      },
+      "sections": {
+        "sync": "Sync",
+        "facility": "Vessel / facility",
+        "appearance": "Appearance and language",
+        "security": "Security and devices",
+        "privacy": "Privacy and account deletion"
       }
     },
     "delivery": {
