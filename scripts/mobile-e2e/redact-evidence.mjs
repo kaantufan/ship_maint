@@ -40,7 +40,7 @@ function entropy(value) {
 function isSafeEvidenceIdentifier(value, offset, source, safeRepositoryPaths, safeIdentifiers) {
   if (safeIdentifiers.has(value)) return true;
   const before = source.slice(Math.max(0, offset - 96), offset);
-  const suffix = /^([A-Za-z0-9._()+/-]*)"/.exec(source.slice(offset + value.length));
+  const suffix = /^([A-Za-z0-9._()+/\[\]-]*)"/.exec(source.slice(offset + value.length));
   const completePath = suffix ? `${value}${suffix[1]}` : '';
   if (/"path"\s*:\s*"$/.test(before) && safeRepositoryPaths.has(completePath)) return true;
   return /^[0-9a-f]{32,64}\/storage$/i.test(value)
@@ -258,7 +258,8 @@ function validatedArtifactContext(inputPath, input) {
     }
     for (const file of identity.files) {
       if (!file || typeof file.path !== 'string'
-          || !/^(?:backend|mobile|scripts|shared)\/[A-Za-z0-9._()+/-]+$/.test(file.path)
+          // Brackets are allowed for expo-router dynamic segments such as [recordId].tsx.
+          || !/^(?:backend|mobile|scripts|shared)\/[A-Za-z0-9._()+/\[\]-]+$/.test(file.path)
           || path.posix.normalize(file.path) !== file.path
           || !Number.isSafeInteger(file.bytes) || file.bytes < 0
           || !/^(?:644|755)$/.test(file.mode ?? '')) {
