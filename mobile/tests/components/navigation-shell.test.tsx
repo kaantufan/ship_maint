@@ -4,6 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import TabLayout from '@/app/(tabs)/_layout';
 import { resolveSyncPill, type OperationalContextSnapshot } from '@/components/OperationalContext';
 import '@/i18n';
+import { useNavigationStore } from '@/store/navigationStore';
 
 const mockScreens: { name: string; options: Record<string, unknown> }[] = [];
 let mockRole: string | null = 'TECHNICIAN';
@@ -82,6 +83,19 @@ describe('role-gated tabs', () => {
     expect(screens.assets).toEqual(expect.objectContaining({ href: null }));
     expect('href' in screens['(home)']!).toBe(false);
     expect('href' in screens.more!).toBe(false);
+  });
+});
+
+describe('task mode', () => {
+  afterEach(() => useNavigationStore.setState({ taskMode: false }));
+
+  test('hides the tab bar for the Work route only while a task is open', () => {
+    expect(renderTabs('MANAGER')['(home)']).not.toHaveProperty('tabBarStyle');
+    useNavigationStore.setState({ taskMode: true });
+    const screens = renderTabs('MANAGER');
+    expect(screens['(home)']).toEqual(expect.objectContaining({ tabBarStyle: { display: 'none' } }));
+    // Other tabs keep the navigator-level bar, which only the focused route's options can hide.
+    for (const name of ['work', 'assets', 'inbox', 'more']) expect(screens[name]).not.toHaveProperty('tabBarStyle');
   });
 });
 

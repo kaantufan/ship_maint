@@ -20,6 +20,7 @@ import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { canReadAssets, canReadInbox, canReviewWork } from '@/runtime/fieldOperations';
 import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
+import { useNavigationStore } from '@/store/navigationStore';
 
 export { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarHeight,
   TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
@@ -35,6 +36,7 @@ export default function TabLayout() {
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
   const segments = useSegments();
+  const taskMode = useNavigationStore((state) => state.taskMode);
   const deviceRoute = segments.at(-1) === 'devices';
   const facilitySelectionRequired = snapshot.phase === 'FACILITY_SELECTION_REQUIRED';
   const facilityUnavailable = snapshot.phase === 'STALE_AUTHORIZATION'
@@ -119,6 +121,8 @@ export default function TabLayout() {
                   name={route.route}
                   options={{
                     ...(hiddenTabs[route.id] ? { href: null } : {}),
+                    // Per-route options apply only while that route is focused, so other tabs keep their bar.
+                    ...(route.id === 'my-work' && taskMode ? { tabBarStyle: { display: 'none' as const } } : {}),
                     tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
                     tabBarIcon: ({ focused }) => (
                       <TabSelectionIndicator

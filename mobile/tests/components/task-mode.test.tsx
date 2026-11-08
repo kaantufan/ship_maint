@@ -1,0 +1,129 @@
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { BackHandler } from 'react-native';
+
+import MyWorkRoute from '@/app/(tabs)/(home)';
+import '@/i18n';
+import { useNavigationStore } from '@/store/navigationStore';
+
+const work = {
+  companyId: '00000000-0000-4000-8000-000000000001',
+  principalId: '00000000-0000-4000-8000-000000000002',
+  authzVersion: 7,
+  facilityId: '00000000-0000-4000-8000-000000000003',
+  localId: '00000000-0000-4000-8000-000000000010',
+  workOrderId: '00000000-0000-4000-8000-000000000010',
+  baseVersion: '1',
+  title: 'Inspect emergency bilge pump',
+  assetName: 'Bilge pump BP-04',
+  checklistItems: [],
+  meteredPartId: null,
+  meterExpectedVersion: null,
+  updatedAt: '2026-08-30T09:00:00.000Z',
+};
+const principal = {
+  companyId: work.companyId, principalId: work.principalId, authzVersion: 7, role: 'TECHNICIAN',
+  displayName: 'Mara', email: 'm@example.test', issuedAt: '2026-08-05T09:00:00.000Z',
+};
+let mockSelected: string | null = work.localId;
+let mockRunnerMounts = 0;
+let mockRunnerProps: { onEvidenceBusyChange?(busy: boolean): void } = {};
+
+const mockRuntime = {
+  selectWork: jest.fn(async () => undefined),
+  cameraCaptureOverride: undefined,
+  field: {
+    context: () => ({
+      principal,
+      facility: { manifest: { capabilities: { 'work-orders.read': true, 'work-orders.write': true } } },
+    }),
+  },
+};
+const mockBaseSnapshot = {
+  phase: 'READY', online: true, principal, activeFacility: { id: work.facilityId, name: 'Vessel A', manifest: { sector: 'MARITIME' } },
+  workItems: [work], cachedWork: work, draft: null, draftOrigin: 'NONE', assignedProjectionState: 'CURRENT',
+  onlineSyncState: 'COMPLETE', onlineStage: 'COMPLETE', errorCode: null, lastSuccessfulSync: null,
+  terminalWorkReceipt: null, accountAccess: null, writeAuthority: 'FULL', leaseState: 'VALID', leaseExpiresAt: null,
+};
+
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), navigate: jest.fn() }) }));
+jest.mock('@/runtime/context', () => ({
+  isDevelopmentPreviewEnabled: () => false,
+  useMobileRuntime: () => ({
+    runtime: mockRuntime,
+    snapshot: { ...mockBaseSnapshot, selectedWorkLocalId: mockSelected },
+  }),
+}));
+jest.mock('@/field/queries', () => ({ useWorkDetail: () => ({ query: { data: undefined } }) }));
+jest.mock('@/components/WorkBoard', () => ({ FacilityWorkList: () => null, RequestList: () => null, WorkBoard: () => null }));
+jest.mock('@/components/WorkExecutionRunner', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const Native = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    WorkExecutionRunner: (props: typeof mockRunnerProps) => {
+      mockRunnerProps = props;
+      React.useEffect(() => { mockRunnerMounts += 1; }, []);
+      return React.createElement(Native.Text, { testID: 'work-runner' }, 'runner');
+    },
+  };
+});
+
+let backPress: (() => boolean) | null = null;
+beforeEach(() => {
+  mockSelected = work.localId;
+  mockRunnerMounts = 0;
+  backPress = null;
+  useNavigationStore.setState({ taskMode: false });
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+    backPress = handler as () => boolean;
+    return { remove: () => { backPress = null; } };
+  });
+});
+afterEach(() => jest.restoreAllMocks());
+
+test('opening and closing a work item toggles task mode, and the runner is never remounted', async () => {
+  const view = render(<MyWorkRoute />);
+  // A selected, not-browsing work item starts in task mode: no segments, no app bar.
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  expect(view.queryByTestId('work-segments')).toBeNull();
+  expect(view.queryByTestId('operational-context')).toBeNull();
+
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+  expect(view.getByTestId('work-segments')).toBeOnTheScreen();
+  expect(view.getByTestId('operational-context')).toBeOnTheScreen();
+
+  await act(async () => fireEvent.press(view.getByTestId(`assigned-work-item-${work.workOrderId}`)));
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  // R1: task mode only changes styles, so the runner (and its in-flight edits) mounts exactly once.
+  expect(mockRunnerMounts).toBe(1);
+});
+
+test('leaving the screen clears task mode so the tab bar returns', () => {
+  const view = render(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  view.unmount();
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+});
+
+test('hardware back closes task mode, but is consumed without effect while evidence is being written', () => {
+  const view = render(<MyWorkRoute />);
+  expect(backPress).not.toBeNull();
+  act(() => mockRunnerProps.onEvidenceBusyChange?.(true));
+  expect(backPress!()).toBe(true);
+  expect(useNavigationStore.getState().taskMode).toBe(true);
+  expect(view.getByTestId('assigned-work-browse')).toBeDisabled();
+
+  act(() => mockRunnerProps.onEvidenceBusyChange?.(false));
+  let consumed = false;
+  act(() => { consumed = backPress!(); });
+  expect(consumed).toBe(true);
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+  // Back is only intercepted while a task is open.
+  expect(backPress).toBeNull();
+});
+
+test('no work selected means no task mode', () => {
+  mockSelected = null;
+  render(<MyWorkRoute />);
+  expect(useNavigationStore.getState().taskMode).toBe(false);
+});

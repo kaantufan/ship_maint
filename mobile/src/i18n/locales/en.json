@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "Meter reading",
-      "placeholder": "Enter a numeric reading"
+      "placeholder": "Enter a numeric reading",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Add active work time to the time ledger"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{completed}} of {{total}} checks answered",
       "detailsIncomplete": "Complete the required fields with valid values.",
       "evidenceRequired": "Add at least one evidence item to continue."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

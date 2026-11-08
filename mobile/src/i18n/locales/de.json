@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "Zählerstand",
-      "placeholder": "Zahlenwert eingeben"
+      "placeholder": "Zahlenwert eingeben",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Aktive Arbeitszeit im Zeitkonto erfassen"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{completed}} von {{total}} Prüfungen beantwortet",
       "detailsIncomplete": "Fülle die Pflichtfelder mit gültigen Werten aus.",
       "evidenceRequired": "Füge mindestens einen Nachweis hinzu, um fortzufahren."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

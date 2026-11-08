@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "قراءة العداد",
-      "placeholder": "أدخل قراءة رقمية"
+      "placeholder": "أدخل قراءة رقمية",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "إضافة وقت العمل النشط إلى سجل الوقت"
@@ -409,6 +410,11 @@
       "checksAnswered": "تمت الإجابة عن {{completed}} من {{total}} فحوصات",
       "detailsIncomplete": "أكمل الحقول المطلوبة بقيم صالحة.",
       "evidenceRequired": "أضف دليلاً واحدًا على الأقل للمتابعة."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

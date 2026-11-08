@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "仪表读数",
-      "placeholder": "输入数值"
+      "placeholder": "输入数值",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "记录当前时间"
@@ -409,6 +410,11 @@
       "checksAnswered": "已回答 {{completed}} 项检查，共 {{total}} 项",
       "detailsIncomplete": "请在必填字段中输入有效值。",
       "evidenceRequired": "请至少添加一项凭证以继续。"
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

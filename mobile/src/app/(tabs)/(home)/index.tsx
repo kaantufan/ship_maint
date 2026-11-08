@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { AppScaffold } from '@/components/AppScaffold';
 import { Button } from '@/components/Button';
@@ -10,6 +10,7 @@ import { SegmentedControl } from '@/components/SegmentedControl';
 import { FacilityWorkList, RequestList } from '@/components/WorkBoard';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { canCreateRequest, canReadWork } from '@/runtime/fieldOperations';
+import { useNavigationStore } from '@/store/navigationStore';
 
 const DevelopmentMyWorkPreview = __DEV__
   ? lazy(async () => {
@@ -26,6 +27,8 @@ export default function MyWorkRoute() {
   const { runtime, snapshot } = useMobileRuntime();
   const developmentPreview = isDevelopmentPreviewEnabled(__DEV__);
   const appBar = useRuntimeAppBar();
+  // Set by ProductionMyWork while a work item is open full screen: no app bar, segments or tab bar.
+  const taskMode = useNavigationStore((state) => state.taskMode);
   const [segment, setSegment] = useState<WorkSegment>('assigned');
   const context = runtime.field.context();
   const role = context.principal?.role;
@@ -38,7 +41,7 @@ export default function MyWorkRoute() {
   ];
   // Requesters have no assigned work: ProductionMyWork owns their request board.
   const segmented = !developmentPreview && segments.length > 1;
-  const active = segments.some((item) => item.value === segment) ? segment : 'assigned';
+  const active = taskMode || !segments.some((item) => item.value === segment) ? 'assigned' : segment;
 
   return (
     <AppScaffold
@@ -56,13 +59,14 @@ export default function MyWorkRoute() {
           testID="work-new-request"
         />
       ) : null}
+      presentation={taskMode ? 'task' : 'tab'}
       showHeading={false}
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
     >
-      {segmented ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
+      {segmented && !taskMode ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
       {/* Always mounted: unmounting would drop the runner's in-flight edits and evidence lock. */}
-      <View style={segmented && active !== 'assigned' ? { display: 'none' } : undefined}>
+      <View style={[segmented && active !== 'assigned' && styles.hidden, taskMode && styles.fill]}>
         {developmentPreview && DevelopmentMyWorkPreview
           ? <Suspense fallback={null}><DevelopmentMyWorkPreview /></Suspense>
           : <ProductionMyWork />}
@@ -76,3 +80,8 @@ export default function MyWorkRoute() {
     </AppScaffold>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  hidden: { display: 'none' },
+});

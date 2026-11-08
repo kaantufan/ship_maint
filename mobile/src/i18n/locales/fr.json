@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "Relevé du compteur",
-      "placeholder": "Saisir une valeur numérique"
+      "placeholder": "Saisir une valeur numérique",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Enregistrer l’heure actuelle"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{completed}} contrôles renseignés sur {{total}}",
       "detailsIncomplete": "Renseignez les champs obligatoires avec des valeurs valides.",
       "evidenceRequired": "Ajoutez au moins un justificatif pour continuer."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

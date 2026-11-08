@@ -1,6 +1,6 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { FoundationPanel } from './FoundationPanel';
 import { WorkExecutionRunner } from './WorkExecutionRunner';
@@ -14,6 +14,7 @@ import { FieldStatePanel } from './FieldStatePanel';
 import { SyncCenter } from './SyncCenter';
 import { canExecuteAssignedWork } from '@/features/work-execution';
 import { ContainerTransition } from './motion';
+import { useNavigationStore } from '@/store/navigationStore';
 
 const ONLINE_SYNC_STATES = ['IDLE', 'RUNNING', 'COMPLETE', 'FAILED', 'BLOCKED', 'CANCELLED_STALE'] as const;
 const ONLINE_SYNC_STAGES = [
@@ -210,6 +211,26 @@ export function ProductionMyWork() {
   const selectedWorkRunnerAllowed = !requester && selectedWork !== null && !blocked && !loading;
   const detail = useWorkDetail(selectedWorkRunnerAllowed ? selectedWork!.workOrderId : null);
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
+  // Task mode: the open work item fills the screen (tab bar hidden, dock pinned). Presentation only;
+  // the runner stays mounted whether or not it is shown, so no state is lost when this flips.
+  const taskMode = !requester && selectedWork !== null && !browsingAssignedWork
+    && (runtimeError || (!blocked && !loading));
+  const setTaskMode = useNavigationStore((state) => state.setTaskMode);
+  useEffect(() => {
+    setTaskMode(taskMode);
+    return () => setTaskMode(false);
+  }, [setTaskMode, taskMode]);
+  useEffect(() => {
+    if (!taskMode) return undefined;
+    // Same rule as the close button: never leave while an evidence write is in flight.
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!evidenceNavigation.current.blocked) {
+        setNavigation({ scope: selectedScope, browsing: true, evidenceBusy: false });
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selectedScope, taskMode]);
   const assignedWorkList = !requester ? (
     <AssignedWorkList
       onSelect={async (localId) => {
@@ -218,6 +239,7 @@ export function ProductionMyWork() {
         if (localId !== selectedWork?.localId) await runtime.selectWork(localId);
         setNavigation({ scope: selectedScope, browsing: false, evidenceBusy: false });
       }}
+      selectedDraft={selectedDraft}
       selectedWorkLocalId={snapshot.selectedWorkLocalId}
       stale={stale || retainedWorkStale}
       showSelectionHint={false}
@@ -233,6 +255,12 @@ export function ProductionMyWork() {
         {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
         cachedWork={selectedWork}
         presentationActive={!browsingAssignedWork}
+        previousMeterReading={detail.query.data?.workOrder.asset?.meterReading ?? null}
+        summary={detail.query.data ? {
+          priority: detail.query.data.workOrder.priority,
+          dueDate: detail.query.data.workOrder.dueDate,
+          description: detail.query.data.workOrder.description,
+        } : null}
         initiallyOpened
         initialDraft={selectedDraft}
         inventoryItems={detail.query.data?.inventoryItems ?? []}
@@ -255,7 +283,7 @@ export function ProductionMyWork() {
       identity={`${snapshot.principal?.companyId}:${snapshot.principal?.principalId}:${snapshot.principal?.authzVersion}:${snapshot.activeFacility?.id}`}
       stateKey={browsingAssignedWork ? 'list' : `detail:${selectedWork?.localId}`}
       radius={browsingAssignedWork ? 16 : 24}
-      style={{ backgroundColor: palette.background }}
+      style={[{ backgroundColor: palette.background }, taskMode && styles.fill]}
       testID="work-navigation-surface"
     >
       <View accessibilityElementsHidden={!browsingAssignedWork}
@@ -265,7 +293,7 @@ export function ProductionMyWork() {
       </View>
       <View accessibilityElementsHidden={browsingAssignedWork}
         importantForAccessibility={browsingAssignedWork ? 'no-hide-descendants' : 'auto'}
-        style={browsingAssignedWork ? styles.hidden : styles.runnerSurface}>
+        style={browsingAssignedWork ? styles.hidden : [styles.runnerSurface, taskMode && styles.fill]}>
         {selectedWork ? <Pressable accessibilityRole="button"
           accessibilityState={{ disabled: navigation.evidenceBusy, busy: navigation.evidenceBusy }}
           disabled={navigation.evidenceBusy}
@@ -274,15 +302,16 @@ export function ProductionMyWork() {
             if (evidenceNavigation.current.blocked) return;
             setNavigation({ scope: selectedScope, browsing: true, evidenceBusy: false });
           }}
+          accessibilityHint={t('workExecution.task.closeHint')}
           style={({ pressed }) => [styles.browseAction, {
             backgroundColor: pressed ? palette.surface : 'transparent',
             borderColor: browseFocused ? palette.focus : 'transparent',
             borderWidth: tokens.accessibility.focusIndicatorWidth,
             minHeight: tokens.size.minimumTouchTarget,
           }]} testID="assigned-work-browse">
-          <Ionicons accessible={false} name="arrow-back" size={20} color={palette.action} />
+          <Ionicons accessible={false} name="close" size={22} color={palette.action} />
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.browseLabel, { color: palette.action }]}>
-            {t('assignedWorkList.backToList')}
+            {t('workExecution.task.close')}
           </Text>
         </Pressable> : null}
         {selectedWorkRunner}
@@ -366,6 +395,7 @@ export function ProductionMyWork() {
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   hidden: { display: 'none' },
   runnerSurface: { gap: 12 },
   browseAction: { alignSelf: 'flex-start', alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 4, borderRadius: 8 },

@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "メーター値",
-      "placeholder": "数値を入力"
+      "placeholder": "数値を入力",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "現在時刻を記録"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{total}} 件中 {{completed}} 件の点検に回答済み",
       "detailsIncomplete": "必須項目に有効な値を入力してください。",
       "evidenceRequired": "続行するには証拠を1件以上追加してください。"
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

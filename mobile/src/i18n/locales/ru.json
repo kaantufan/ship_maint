@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "Показание счётчика",
-      "placeholder": "Введите число"
+      "placeholder": "Введите число",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Зафиксировать текущее время"
@@ -409,6 +410,11 @@
       "checksAnswered": "Ответы получены для {{completed}} из {{total}} проверок",
       "detailsIncomplete": "Заполните обязательные поля допустимыми значениями.",
       "evidenceRequired": "Добавьте хотя бы одно подтверждение, чтобы продолжить."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

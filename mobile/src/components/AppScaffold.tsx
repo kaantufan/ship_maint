@@ -83,12 +83,12 @@ export function AppScaffold({
       ) : null}
       <ScrollView
         automaticallyAdjustKeyboardInsets
-        contentContainerStyle={[styles.scrollContent, !scrolls && styles.fillContent, { paddingHorizontal: layout.horizontalPadding }]}
+        contentContainerStyle={[styles.scrollContent, !scrolls && styles.fillContent, presentation === 'task' && styles.taskContent, { paddingHorizontal: layout.horizontalPadding }]}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         scrollEnabled={scrolls}
       >
-        <View style={[styles.content, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
+        <View style={[styles.content, !scrolls && styles.fill, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
           {!operationalContext && !chromeless ? <View style={styles.brandRow}>
             <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
               <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
@@ -152,7 +152,10 @@ export function AppScaffold({
 const styles = StyleSheet.create({
   appBar: { paddingTop: 8 },
   appBarInner: { alignSelf: 'center', width: '100%' },
+  fill: { flex: 1 },
   fillContent: { flexGrow: 1 },
+  // Task mode: the pinned frame owns the bottom edge, so no scroll padding below it.
+  taskContent: { paddingBottom: 0, paddingTop: 8 },
   keyboardDismiss: {
     alignItems: 'center',
     borderBottomWidth: 1,

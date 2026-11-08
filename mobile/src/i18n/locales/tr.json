@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "Sayaç değeri",
-      "placeholder": "Sayısal değer gir"
+      "placeholder": "Sayısal değer gir",
+      "previous": "Son kayıtlı değer: {{value}}"
     },
     "time": {
       "capture": "Etkin çalışma süresini süre kaydına ekle"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{total}} kontrolden {{completed}} tanesi yanıtlandı",
       "detailsIncomplete": "Gerekli alanları geçerli değerlerle doldur.",
       "evidenceRequired": "Devam etmek için en az bir kanıt ekle."
+    },
+    "task": {
+      "close": "Kapat",
+      "closeHint": "Taslak bu cihazda kayıtlı kalır",
+      "stepsCount": "Adım: {{count}}"
     }
   },
   "fixtures": {

@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "계기 값",
-      "placeholder": "숫자 입력"
+      "placeholder": "숫자 입력",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "현재 시간 기록"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{total}}개 점검 중 {{completed}}개 답변 완료",
       "detailsIncomplete": "필수 항목에 유효한 값을 입력하세요.",
       "evidenceRequired": "계속하려면 증빙을 하나 이상 추가하세요."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {

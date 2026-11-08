@@ -308,7 +308,8 @@
     },
     "meter": {
       "label": "Lectura del contador",
-      "placeholder": "Introduce un valor numérico"
+      "placeholder": "Introduce un valor numérico",
+      "previous": "Last recorded value: {{value}}"
     },
     "time": {
       "capture": "Registrar la hora actual"
@@ -409,6 +410,11 @@
       "checksAnswered": "{{completed}} de {{total}} comprobaciones respondidas",
       "detailsIncomplete": "Completa los campos obligatorios con valores válidos.",
       "evidenceRequired": "Añade al menos una evidencia para continuar."
+    },
+    "task": {
+      "close": "Close",
+      "closeHint": "Your draft stays saved on this device",
+      "stepsCount": "Steps: {{count}}"
     }
   },
   "fixtures": {
