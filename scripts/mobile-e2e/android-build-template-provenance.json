@@ -28,7 +28,7 @@
     "inputs": [
       {
         "relativePath": "mobile/app.json",
-        "sha256": "3be302a9a40edf5560e3e27cc397e021ff9db6495e22636c1c40b4f09d59a284"
+        "sha256": "830de2467f4dd0582fb6b26d64757437cc2b31bb318ee566e2be442a37ad227c"
       },
       {
         "relativePath": "mobile/package.json",
