@@ -663,6 +663,9 @@
       "ru": "Russe",
       "zh": "Chinois",
       "ar": "Arabe"
+    },
+    "listDetail": {
+      "placeholder": "Select an item from the list to see its details"
     }
   },
   "devices": {

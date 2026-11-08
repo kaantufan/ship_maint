@@ -1,4 +1,5 @@
 import { fireEvent, render } from '@testing-library/react-native';
+import { Dimensions } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import TabLayout from '@/app/(tabs)/_layout';
@@ -152,6 +153,26 @@ test('keeps operational routes behind facility selection with the same five-tab 
   expect(view.queryByTestId('device-recovery-panel')).toBeNull();
   fireEvent.press(view.getByTestId('facility-manage-devices'));
   expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
+});
+
+test('switches to a left material rail on tablets without a fixed height', () => {
+  const original = Dimensions.get('window');
+  try {
+    Dimensions.set({ window: { ...original, width: 1024, height: 768, fontScale: 1 } });
+    mockSegments = ['(tabs)', 'work'];
+    renderTabLayout();
+    const options = mockTabsProps.screenOptions as { tabBarStyle: Record<string, unknown> };
+    expect(options).toEqual(expect.objectContaining({
+      tabBarLabelPosition: 'below-icon',
+      tabBarPosition: 'left',
+      tabBarVariant: 'material',
+    }));
+    expect(options.tabBarStyle).toEqual(expect.objectContaining({ width: 112 }));
+    expect(options.tabBarStyle).not.toHaveProperty('height');
+    expect(options.tabBarStyle).not.toHaveProperty('minHeight');
+  } finally {
+    Dimensions.set({ window: original });
+  }
 });
 
 test('keeps the opened vault gate mounted when unlock discovers mobile access is disabled', () => {

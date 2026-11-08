@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps, ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { StatusLabel } from './StatusLabel';
+import { RESPONSIVE_LIMITS } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
@@ -83,6 +84,8 @@ export function OperationalContext({
 }: OperationalContextProps) {
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  // At large text the facility name takes the full row and the sync pill wraps beneath it.
+  const scaledText = useWindowDimensions().fontScale >= RESPONSIVE_LIMITS.scaledTextThreshold;
   const connectionLabel = context.connection === 'unknown'
     ? t('context.connectionUnknown')
     : t(`context.${context.connection}`);
@@ -133,7 +136,7 @@ export function OperationalContext({
       style={[styles.container, { borderColor: palette.border }]}
       testID="operational-context"
     >
-      <View style={styles.identityColumn}>
+      <View style={[styles.identityColumn, scaledText && styles.identityColumnScaled]}>
         {onFacilityPress ? (
           <Pressable
             accessibilityHint={t('context.changeFacility')}
@@ -202,6 +205,7 @@ const styles = StyleSheet.create({
   facilityLine: { alignItems: 'center', flexDirection: 'row', gap: 4 },
   facilityName: { flexShrink: 1, fontSize: 17, fontWeight: '600', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   identityColumn: { flexBasis: 160, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  identityColumnScaled: { flexBasis: '100%' },
   pill: { flexShrink: 1, justifyContent: 'center', maxWidth: '100%' },
   pillBody: { flexShrink: 1 },
 });

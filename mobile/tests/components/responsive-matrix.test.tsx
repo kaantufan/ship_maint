@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { render } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet, Text } from 'react-native';
 
 import { EvidenceCamera } from '@/components/EvidenceCamera';
+import { ListDetailLayout } from '@/components/ListDetailLayout';
+import { OperationalContext } from '@/components/OperationalContext';
 import { resolveCaptureFrame, resolveResponsiveLayout } from '@/design/responsive';
 import '@/i18n';
 
@@ -74,4 +76,50 @@ test('both production capture surfaces use the shared photo or QR frame resolver
   const assets = fs.readFileSync(path.join(root, 'src/components/AssetsBoard.tsx'), 'utf8');
   expect(evidence).toMatch(/resolveCaptureFrame\([^)]*['"]photo['"]/s);
   expect(assets).toMatch(/resolveCaptureFrame\([^)]*['"]qr['"]/s);
+});
+
+function withWindow(metrics: { width: number; height: number; fontScale: number }, run: () => void) {
+  const original = Dimensions.get('window');
+  try {
+    Dimensions.set({ window: { ...original, ...metrics } });
+    run();
+  } finally {
+    Dimensions.set({ window: original });
+  }
+}
+
+const appBarContext = {
+  facilityName: 'MV Atlas Pioneer Long Facility Name', identityName: 'Mehmet Demir', connection: 'online' as const,
+  lastSuccessfulSync: null, saveState: null,
+};
+
+test.each([
+  [1, 160],
+  [2, '100%'],
+])('app bar gives the facility column %s x text a %s basis so the sync pill wraps beneath it', (fontScale, basis) => {
+  withWindow({ width: 402, height: 874, fontScale }, () => {
+    const view = render(<OperationalContext context={appBarContext} onSyncPress={() => undefined} roleName="Technician" />);
+    const identity = view.getByTestId('identity-context').parent!.parent!;
+    expect(StyleSheet.flatten(identity.props.style).flexBasis).toBe(basis);
+    expect(StyleSheet.flatten(view.getByTestId('operational-context').props.style).flexWrap).toBe('wrap');
+    // Titles wrap instead of truncating.
+    expect(view.getByText('MV Atlas Pioneer Long Facility Name')).not.toHaveProp('numberOfLines');
+    view.unmount();
+  });
+});
+
+test('list-detail caps the list pane at 400pt or 40 percent and shows the placeholder until a record opens', () => {
+  withWindow({ width: 768, height: 1024, fontScale: 1 }, () => {
+    const view = render(<ListDetailLayout detail={null} list={<Text>list</Text>} placeholder="Pick one" testID="split" />);
+    expect(StyleSheet.flatten(view.getByTestId('split-list').props.style).width).toBeCloseTo(307.2);
+    expect(view.getByTestId('split-placeholder')).toHaveTextContent('Pick one');
+    view.unmount();
+  });
+  withWindow({ width: 1280, height: 800, fontScale: 1 }, () => {
+    const view = render(<ListDetailLayout detail={<Text>open</Text>} list={<Text>list</Text>} placeholder="Pick one" testID="split" />);
+    expect(StyleSheet.flatten(view.getByTestId('split-list').props.style).width).toBe(400);
+    expect(view.queryByTestId('split-placeholder')).toBeNull();
+    expect(view.getByText('open')).toBeOnTheScreen();
+    view.unmount();
+  });
 });

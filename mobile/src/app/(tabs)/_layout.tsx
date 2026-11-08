@@ -9,7 +9,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
-import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION, TAB_ICONS } from '@/components/NavigationTab';
+import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarPlacement, resolveTabRailWidth, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION, TAB_ICONS, TAB_RAIL } from '@/components/NavigationTab';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
@@ -24,7 +24,7 @@ import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
 import { useNavigationStore } from '@/store/navigationStore';
 
 export { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveTabBarHeight,
-  TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
+  resolveTabBarPlacement, resolveTabRailWidth, TAB_BAR_GEOMETRY, TAB_BAR_LABEL_POSITION } from '@/components/NavigationTab';
 
 export default function TabLayout() {
   const { t } = useTranslation();
@@ -33,6 +33,21 @@ export default function TabLayout() {
   const { bottom: bottomInset } = useSafeAreaInsets();
   const tabBarLayout = resolveTabBarLayout({ width, height, fontScale }, bottomInset);
   const responsiveLayout = resolveResponsiveLayout({ width, height, fontScale }).layout;
+  const railPlacement = resolveTabBarPlacement({ width, height, fontScale }) === 'left';
+  // Width only (no height): a left rail spans the screen, a bottom bar is sized by its content.
+  const tabBarStyle = railPlacement
+    ? {
+        backgroundColor: palette.surface,
+        borderColor: palette.border,
+        paddingEnd: TAB_RAIL.edgePadding,
+        paddingStart: TAB_RAIL.edgePadding,
+        width: resolveTabRailWidth({ width, height, fontScale }),
+      }
+    : {
+        backgroundColor: palette.surface,
+        borderTopColor: palette.border,
+        ...tabBarLayout,
+      };
   const tabRoutes = getNativeTabRoutes();
   const { runtime, snapshot } = useMobileRuntime();
   const router = useRouter();
@@ -120,11 +135,9 @@ export default function TabLayout() {
                   minHeight: tokens.size.minimumTouchTarget,
                 },
                 tabBarLabelPosition: TAB_BAR_LABEL_POSITION,
-                tabBarStyle: {
-                  backgroundColor: palette.surface,
-                  borderTopColor: palette.border,
-                  ...tabBarLayout,
-                },
+                // expo-router rejects uikit + left + below-icon, so the rail uses the material variant.
+                ...(railPlacement ? { tabBarPosition: 'left' as const, tabBarVariant: 'material' as const } : {}),
+                tabBarStyle,
               }}
             >
               <Tabs.Screen name="devices" options={{ href: null, tabBarStyle: { display: 'none' } }} />

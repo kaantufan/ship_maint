@@ -7,7 +7,8 @@ import { Button } from '@/components/Button';
 import { ProductionMyWork } from '@/components/ProductionMyWork';
 import { useRuntimeAppBar } from '@/components/RuntimeScaffold';
 import { SegmentedControl } from '@/components/SegmentedControl';
-import { FacilityWorkList, RequestList } from '@/components/WorkBoard';
+import { ListDetailLayout, useIsListDetail, useListSelection } from '@/components/ListDetailLayout';
+import { FacilityWorkList, RequestDetail, RequestList, WorkOrderDetail } from '@/components/WorkBoard';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 import { canCreateRequest, canReadWork } from '@/runtime/fieldOperations';
 import { useNavigationStore } from '@/store/navigationStore';
@@ -30,6 +31,9 @@ export default function MyWorkRoute() {
   // Set by ProductionMyWork while a work item is open full screen: no app bar, segments or tab bar.
   const taskMode = useNavigationStore((state) => state.taskMode);
   const [segment, setSegment] = useState<WorkSegment>('assigned');
+  const listDetail = useIsListDetail();
+  const [openWorkId, setOpenWorkId] = useListSelection();
+  const [openRequestId, setOpenRequestId] = useListSelection();
   const context = runtime.field.context();
   const role = context.principal?.role;
   const requester = role === 'REQUESTER';
@@ -42,6 +46,8 @@ export default function MyWorkRoute() {
   // Requesters have no assigned work: ProductionMyWork owns their request board.
   const segmented = !developmentPreview && segments.length > 1;
   const active = taskMode || !segments.some((item) => item.value === segment) ? 'assigned' : segment;
+  // Tablet list-detail owns its panes (no outer scroll); the assigned list still scrolls with the page.
+  const fixedPanes = listDetail && segmented && active !== 'assigned';
 
   return (
     <AppScaffold
@@ -59,7 +65,7 @@ export default function MyWorkRoute() {
           testID="work-new-request"
         />
       ) : null}
-      presentation={taskMode ? 'task' : 'tab'}
+      presentation={taskMode ? 'task' : fixedPanes ? 'tabFixed' : 'tab'}
       showHeading={false}
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
@@ -71,12 +77,26 @@ export default function MyWorkRoute() {
           ? <Suspense fallback={null}><DevelopmentMyWorkPreview /></Suspense>
           : <ProductionMyWork />}
       </View>
-      {segmented && active === 'facility' ? (
+      {segmented && active === 'facility' ? (listDetail ? (
+        <ListDetailLayout
+          detail={openWorkId ? <WorkOrderDetail workOrderId={openWorkId} /> : null}
+          list={<FacilityWorkList onOpen={setOpenWorkId} selectedId={openWorkId} />}
+          placeholder={t('field.listDetail.placeholder')}
+          testID="work-facility-split"
+        />
+      ) : (
         <FacilityWorkList onOpen={(recordId) => router.push({ pathname: '/(tabs)/(home)/work-order/[recordId]', params: { recordId } })} />
-      ) : null}
-      {segmented && active === 'requests' ? (
+      )) : null}
+      {segmented && active === 'requests' ? (listDetail ? (
+        <ListDetailLayout
+          detail={openRequestId ? <RequestDetail requestId={openRequestId} /> : null}
+          list={<RequestList onOpen={setOpenRequestId} selectedId={openRequestId} />}
+          placeholder={t('field.listDetail.placeholder')}
+          testID="work-requests-split"
+        />
+      ) : (
         <RequestList onOpen={(recordId) => router.push({ pathname: '/(tabs)/(home)/request/[recordId]', params: { recordId } })} />
-      ) : null}
+      )) : null}
     </AppScaffold>
   );
 }

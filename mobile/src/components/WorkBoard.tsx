@@ -308,7 +308,7 @@ export function RequestDetail({ requestId }: { requestId: string }) {
   );
 }
 
-export function RequestList({ onOpen }: { onOpen(recordId: string): void }) {
+export function RequestList({ onOpen, selectedId = null }: { onOpen(recordId: string): void; selectedId?: string | null }) {
   const { t } = useTranslation();
   const { snapshot } = useMobileRuntime();
   const requests = useRequests();
@@ -324,13 +324,13 @@ export function RequestList({ onOpen }: { onOpen(recordId: string): void }) {
       testID="requests"
       emptyTitle={t('field.requests.emptyTitle')}
     >
-      {requestRecords.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => onOpen(request.id)} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
+      {requestRecords.map((request) => <FieldRecordCard actionLabel={t('actions.open')} detail={request.description} key={request.id} onPress={() => onOpen(request.id)} selected={request.id === selectedId} status={t(workStatusTranslationKey(request.status))} testID={`request-${request.id}`} title={request.title} />)}
     </FieldProjectionState>
   );
 }
 
 // Operational summary (ADMIN/SUPER_ADMIN only) plus every work order the facility inbox projects.
-export function FacilityWorkList({ onOpen }: { onOpen(recordId: string): void }) {
+export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordId: string): void; selectedId?: string | null }) {
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const role = runtime.field.context().principal?.role;
@@ -355,7 +355,7 @@ export function FacilityWorkList({ onOpen }: { onOpen(recordId: string): void })
         state={inbox.query.data?.state}
         testID="facility-work"
       >
-        {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} status={t(workStatusTranslationKey(item.state))} testID={`facility-work-${item.recordId}`} title={item.title} /> : null)}
+        {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} selected={item.recordId === selectedId} status={t(workStatusTranslationKey(item.state))} testID={`facility-work-${item.recordId}`} title={item.title} /> : null)}
       </FieldProjectionState>
     </View>
   );
@@ -366,9 +366,10 @@ const approvalKey = (item: { recordId: string; updatedAt: string | null }) => `$
 
 // One completed work order. The inbox has no approval status, so each card asks the (existing) detail query
 // and drops out once the order is known not to await review. Offline or failed lookups stay listed, unverified.
-function ApprovalCard({ item, onOpen, onSettled }: {
+function ApprovalCard({ item, onOpen, onSettled, selected }: {
   item: { recordId: string; title: string; priority: string; updatedAt: string | null };
   onOpen(recordId: string): void;
+  selected: boolean;
   onSettled(key: string, state: ApprovalState): void;
 }) {
   const { t, i18n } = useTranslation();
@@ -392,6 +393,7 @@ function ApprovalCard({ item, onOpen, onSettled }: {
       actionLabel={t('actions.open')}
       detail={updated === INVALID_LOCALIZED_VALUE ? null : t('field.inbox.updatedAt', { time: updated })}
       onPress={() => onOpen(item.recordId)}
+      selected={selected}
       status={state === 'pending' ? t('field.approvals.pending') : state === 'unverified' ? t('field.approvals.completed') : null}
       statusTone={state === 'pending' ? 'warning' : 'neutral'}
       testID={`work-${item.recordId}`}
@@ -407,7 +409,7 @@ function ApprovalCard({ item, onOpen, onSettled }: {
 }
 
 // Reviewer queue: completed work orders from the facility inbox that still await review.
-export function ApprovalsList({ onOpen }: { onOpen(recordId: string): void }) {
+export function ApprovalsList({ onOpen, selectedId = null }: { onOpen(recordId: string): void; selectedId?: string | null }) {
   const { t } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
@@ -431,7 +433,7 @@ export function ApprovalsList({ onOpen }: { onOpen(recordId: string): void }) {
       testID="approvals"
     >
       {!snapshot.online ? <FieldStatePanel description={t('field.approvals.offline')} state="offlineNoCache" testID="approvals-offline" title={t('context.offline')} /> : null}
-      {records.map((item) => item.kind === 'WORK_ORDER' ? <ApprovalCard item={item} key={item.recordId} onOpen={onOpen} onSettled={onSettled} /> : null)}
+      {records.map((item) => item.kind === 'WORK_ORDER' ? <ApprovalCard item={item} key={item.recordId} onOpen={onOpen} onSettled={onSettled} selected={item.recordId === selectedId} /> : null)}
     </FieldProjectionState>
   );
 }

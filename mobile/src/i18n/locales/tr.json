@@ -663,6 +663,9 @@
       "ru": "Rusça",
       "zh": "Çince",
       "ar": "Arapça"
+    },
+    "listDetail": {
+      "placeholder": "Ayrıntıları görmek için listeden bir öğe seç"
     }
   },
   "devices": {

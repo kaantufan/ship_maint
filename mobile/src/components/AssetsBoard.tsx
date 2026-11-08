@@ -60,7 +60,8 @@ export function AssetDetail({ assetId }: { assetId: string }) {
   );
 }
 
-export function AssetsBoard() {
+// onOpen replaces the push to the asset route (tablet list-detail keeps the detail beside the list).
+export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: string) => void; selectedId?: string | null }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const { width, height, fontScale } = useWindowDimensions();
@@ -73,12 +74,16 @@ export function AssetsBoard() {
   const [scanLocked, setScanLocked] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const assets = useAssets(search);
+  const openAsset = (assetId: string) => {
+    if (onOpen) onOpen(assetId);
+    else router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: assetId } });
+  };
   const qr = useMutation({
     mutationFn: (value: string) => runtime.field.authorizeQr(value),
     onSuccess: (result) => {
       setScannerOpen(false);
       setScanLocked(false);
-      if (result.target === 'ASSET') router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: result.recordId } });
+      if (result.target === 'ASSET') openAsset(result.recordId);
     },
     onError: () => setScanLocked(false),
   });
@@ -144,7 +149,7 @@ export function AssetsBoard() {
         testID="assets"
         emptyTitle={t('field.assets.emptyTitle')}
       >
-        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => router.push({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: asset.id } })} status={criticalityLabel(t, asset.criticality)} statusTone={criticalityTone(asset.criticality)} testID={`asset-${asset.id}`} title={asset.name} />)}
+        {records.map((asset) => <FieldRecordCard actionLabel={t('actions.open')} detail={asset.system.name} key={asset.id} onPress={() => openAsset(asset.id)} selected={asset.id === selectedId} status={criticalityLabel(t, asset.criticality)} statusTone={criticalityTone(asset.criticality)} testID={`asset-${asset.id}`} title={asset.name} />)}
       </FieldProjectionState>
     </View>
   );

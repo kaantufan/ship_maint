@@ -5,7 +5,7 @@ import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '@/design/theme';
 import { StatusLabel } from './StatusLabel';
 
-export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, actionLabel, testID }: PropsWithChildren<{
+export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, actionLabel, selected = false, testID }: PropsWithChildren<{
   title: string;
   detail?: string | null | undefined;
   status?: string | null | undefined;
@@ -15,6 +15,8 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   onPress?: (() => void) | undefined;
   // Not rendered (the card shows a chevron); announced as the accessibility hint instead.
   actionLabel?: string | undefined;
+  // The row open in a list-detail layout (tablet): tinted and announced as selected.
+  selected?: boolean;
   testID: string;
 }>) {
   const { palette, tokens } = useAppTheme();
@@ -30,9 +32,9 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
       {children}
     </>
   );
-  const style = { backgroundColor: palette.surface, borderColor: palette.border, borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
+  const style = { backgroundColor: selected ? palette.infoBg : palette.surface, borderColor: selected ? palette.action : palette.border, borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
   return onPress ? (
-    <Pressable accessibilityRole="button" {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
       <View style={styles.content}>{content}</View>
       <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
     </Pressable>
