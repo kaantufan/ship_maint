@@ -13,7 +13,7 @@ import { FieldStatePanel } from './FieldStatePanel';
 import { ListRow, ListSection } from './ListSection';
 import { receiptPresentation } from './RecordStatus';
 import { RecoveryActionButtons } from './RecoveryActionButtons';
-import { useScaffoldRefresh } from './ScaffoldRefresh';
+import { refetchIfEnabled, useScaffoldRefresh } from './ScaffoldRefresh';
 import { StatusLabel } from './StatusLabel';
 import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
@@ -27,7 +27,7 @@ export function InboxBoard() {
   const router = useRouter();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
-  useScaffoldRefresh(() => inbox.query.refetch());
+  useScaffoldRefresh(() => refetchIfEnabled(inbox.query));
   const canRead = canReadInbox(runtime.field.context());
   if (!canRead) return <FieldStatePanel state="permissionDenied" testID="inbox-denied" />;
   const items = inbox.query.data?.data?.items ?? [];

@@ -70,19 +70,26 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
   // Re-measure after every render too: an ancestor can move this frame (e.g. a banner above it disappears)
   // without changing its own layout, so onLayout alone leaves a stale top and a clipped footer.
   useEffect(() => { measure(); });
+  // Keyboard listeners are registered once; they call the latest measure (which reads the current viewport).
+  const measureRef = useRef(measure);
+  useEffect(() => { measureRef.current = measure; });
   // iOS reports the keyboard before it animates in (Will*), Android only after (Did*). screenY is its top edge.
   useEffect(() => {
     const ios = Platform.OS === 'ios';
-    const shown = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', (event) => {
+    const onFrame = (event: { endCoordinates: { screenY: number } }) => {
       keyboardTop.current = event.endCoordinates.screenY;
-      measure();
-    });
+      measureRef.current();
+    };
+    const shown = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', onFrame);
+    // The predictive bar, a keypad type change or a floating iPad keyboard moves the top edge without show/hide.
+    const changed = ios ? Keyboard.addListener('keyboardWillChangeFrame', (event) => {
+      if (keyboardTop.current !== null) onFrame(event);
+    }) : null;
     const hidden = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => {
       keyboardTop.current = null;
       setKeyboardOverlap(0);
     });
-    return () => { shown.remove(); hidden.remove(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- measure only reads refs and the viewport at call time
+    return () => { shown.remove(); hidden.remove(); changed?.remove(); };
   }, []);
   return (
     <View

@@ -13,6 +13,12 @@ export const ScaffoldRefreshContext = createContext<{ set(refresh: Refresh): voi
   clear: () => undefined,
 });
 
+// Pull-to-refresh must not bypass a query's `enabled` gate: refetch() runs even when the query is disabled
+// (offline, missing capability), and an online-only fetch would then fail and replace the data on screen.
+export function refetchIfEnabled(query: { isEnabled: boolean; refetch(): Promise<unknown> }): Promise<unknown> {
+  return query.isEnabled ? query.refetch() : Promise.resolve();
+}
+
 export function useScaffoldRefresh(refresh: Refresh): void {
   const registry = use(ScaffoldRefreshContext);
   const latest = useRef(refresh);

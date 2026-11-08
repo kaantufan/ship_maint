@@ -18,7 +18,7 @@ import { AccountSettingsCard } from './AccountSettingsCard';
 import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { ListRow, ListSection } from './ListSection';
-import { useScaffoldRefresh } from './ScaffoldRefresh';
+import { refetchIfEnabled, useScaffoldRefresh } from './ScaffoldRefresh';
 import { StatusLabel } from './StatusLabel';
 import { SuccessNotice } from './SuccessNotice';
 import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
@@ -59,7 +59,7 @@ export function MorePanel() {
     || snapshot.facilitySelection.status === 'VERIFYING';
   const inbox = useInbox();
   const recoveryReceipts = useSyncRecoveryReceipts();
-  useScaffoldRefresh(() => Promise.all([inbox.query.refetch(), recoveryReceipts.query.refetch()]));
+  useScaffoldRefresh(() => Promise.all([refetchIfEnabled(inbox.query), refetchIfEnabled(recoveryReceipts.query)]));
   const attentions = inbox.query.data?.items.filter((item) => item.kind === 'SYNC_ATTENTION') ?? [];
   const syncState = snapshot.draft?.status;
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
