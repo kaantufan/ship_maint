@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [main, develop]
+  # Every PR gets CI, whatever its base: release-line PRs (#20-#27) merged
+  # into a non-main integration branch with no checks of their own.
   pull_request:
-    branches: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -203,6 +204,24 @@ jobs:
           JWT_SECRET: ci-test-secret-key-not-for-production
           NODE_ENV: test
         run: npm run test -- --reporter=verbose
+
+      # These suites are opt-in and pass as "skipped" in the run above; without
+      # this step the cross-tenant negative tests never execute in CI.
+      - name: Run tenant-isolation negative suite and Postgres-backed scheduler/webhook suites
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          RUN_POSTGRES_INTEGRATION: '1'
+          NERYTH_TENANT_NEGATIVE_DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          NERYTH_FUNCTIONAL_TEST_DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          JWT_SECRET: ci-test-secret-key-not-for-production
+          NODE_ENV: test
+        run: >-
+          npx vitest run
+          src/__tests__/integration/tenant-negative-http.postgres.test.ts
+          src/__tests__/integration/tenant-prisma-operations.postgres.test.ts
+          src/utils/workOrderScheduler.postgres.test.ts
+          src/routes/integrations.postgres.test.ts
 
       - name: Enforce AI runtime and release-gate contracts (no provider calls)
         working-directory: backend
