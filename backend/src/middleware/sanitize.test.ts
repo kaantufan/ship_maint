@@ -211,7 +211,7 @@ describe('oversized JSON bodies', () => {
         expect(res.body).toEqual({ success: false, error: { code: 'PAYLOAD_TOO_LARGE', message: expect.any(String) } });
     });
 
-    async function post(app: express.Express, body: string): Promise<{ status: number; json: any }> {
+    async function post(app: express.Express, body: string): Promise<{ status: number; json: unknown }> {
         const server = http.createServer(app);
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         try {

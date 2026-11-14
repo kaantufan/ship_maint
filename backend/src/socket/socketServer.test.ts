@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import type { IncomingMessage, Server as HttpServer } from 'http';
 import { Server as SocketIOServerMock } from 'socket.io';
 import type { SocketAuthData } from './middleware/socketAuth';
 import type { CommentWithUser } from '../services/workOrderCommentService';
@@ -111,10 +112,11 @@ function authData(
 
 function createSocket(id: string) {
     const handlers = new Map<string, (...args: any[]) => any>();
+    const handshake: { auth: { token?: string }; query: Record<string, string> } = { auth: { token: 'token' }, query: {} };
     const socket = {
         id,
         connected: true,
-        handshake: { auth: { token: 'token' }, query: {} },
+        handshake,
         data: {} as Record<string, unknown>,
         rooms: new Set<string>([id]),
         emit: vi.fn(),
@@ -194,14 +196,13 @@ describe('disconnectPersonnelSockets', () => {
             type: 'user',
             exp: Math.ceil((Date.now() + 60_000) / 1_000),
         });
-        initSocketServer({} as any, originPolicy);
+        initSocketServer({} as HttpServer, originPolicy);
     });
 
     it('restricts the engine CORS origin to the shared HTTP policy instead of a wildcard', () => {
-        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1] as any;
-        expect(options.cors.origin).toBe(originPolicy);
-        expect(options.cors.origin).not.toBe('*');
-        expect(options.cors.credentials).toBe(true);
+        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1];
+        expect(options?.cors).toMatchObject({ origin: originPolicy, credentials: true });
+        expect(options?.cors).not.toMatchObject({ origin: '*' });
     });
 
     it.each([
@@ -209,15 +210,15 @@ describe('disconnectPersonnelSockets', () => {
         ['a foreign browser origin', 'https://evil.example', false],
         ['a non-browser client without an Origin header', undefined, true],
     ])('enforces the origin policy on every transport for %s', (_label, origin, expected) => {
-        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1] as any;
+        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1];
         const callback = vi.fn();
-        options.allowRequest({ headers: origin ? { origin } : {} }, callback);
+        options?.allowRequest?.({ headers: origin ? { origin } : {} } as IncomingMessage, callback);
         expect(callback).toHaveBeenCalledWith(null, expected);
     });
 
     it('does not accept the access token from the URL query string', async () => {
         const socket = createSocket('socket-query-token');
-        socket.handshake = { auth: {}, query: { token: 'leaked-in-url-logs' } } as any;
+        socket.handshake = { auth: {}, query: { token: 'leaked-in-url-logs' } };
         const next = vi.fn();
 
         await socketMocks.io.use.mock.calls[0][0](socket, next);

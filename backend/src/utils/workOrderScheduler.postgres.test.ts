@@ -132,7 +132,17 @@ dbDescribe('planned work order generation on real PostgreSQL', () => {
             const t = await tenant({ withTechnician: true });
             await generatePlannedWorkOrders();
             const [wo] = await workOrdersFor(t.partId);
-            await prisma.workOrder.update({ where: { id: wo.id }, data: { status: 'COMPLETED', completedDate: new Date() } });
+            // As completion does: the PENDING maintenance record is what keeps the cycle closed.
+            const record = await prisma.maintenanceRecord.create({
+                data: {
+                    partId: t.partId, companyId: t.companyId, performedById: t.adminId, performedByNameSnapshot: 'Admin',
+                    performedDate: new Date(), workDescription: 'done', status: 'PENDING',
+                },
+            });
+            await prisma.workOrder.update({
+                where: { id: wo.id },
+                data: { status: 'COMPLETED', completedDate: new Date(), maintenanceRecordId: record.id },
+            });
 
             for (let day = 1; day <= 3; day++) {
                 vi.setSystemTime(new Date(base.getTime() + day * DAY));
@@ -207,6 +217,97 @@ dbDescribe('planned work order generation on real PostgreSQL', () => {
                 ['APPROVAL', 'PENDING', 'APPROVED', t.adminId],
             ]);
             expect(audit.every((a) => a.companyId === t.companyId)).toBe(true);
+        });
+    });
+
+    describe('REV-F-01 / REV-F-02 dedupe does not depend on scheduledDate or on an unreviewed record', () => {
+        /** Real flow: start the generated order and complete it, which creates a PENDING maintenance record. */
+        async function completeForReal(t: { companyId: string; adminId: string }, woId: string) {
+            await prisma.workOrder.update({ where: { id: woId }, data: { status: 'IN_PROGRESS' } });
+            const live = await prisma.workOrder.findUniqueOrThrow({ where: { id: woId } });
+            const admin = { id: t.adminId, companyId: t.companyId, role: UserRole.ADMIN, name: 'Admin' };
+            const completed = await completeWorkOrder(getTenantPrisma(t.companyId), woId, { version: live.version }, admin);
+            expect(completed.maintenanceRecordId).toBeTruthy();
+            return { admin, recordId: completed.maintenanceRecordId! };
+        }
+
+        it('does not duplicate when the generated order is rescheduled, completed and its record is pending (3 daily runs)', async () => {
+            const t = await tenant({ withTechnician: true });
+            await generatePlannedWorkOrders();
+            const [wo] = await workOrdersFor(t.partId);
+            await prisma.workOrder.update({ where: { id: wo.id }, data: { scheduledDate: new Date(base.getTime() + 5 * DAY) } });
+            await completeForReal(t, wo.id);
+
+            for (let day = 1; day <= 3; day++) {
+                vi.setSystemTime(new Date(base.getTime() + day * DAY));
+                await generatePlannedWorkOrders();
+            }
+
+            expect(await workOrdersFor(t.partId)).toHaveLength(1);
+        });
+
+        it('regenerates exactly once when a COMPLETED order has no maintenance record (legacy row or deleted record)', async () => {
+            const t = await tenant();
+            await generatePlannedWorkOrders();
+            const [wo] = await workOrdersFor(t.partId);
+            await prisma.workOrder.update({
+                where: { id: wo.id },
+                data: { status: 'COMPLETED', completedDate: new Date(), scheduledDate: new Date(base.getTime() + 5 * DAY) },
+            });
+            expect(wo.maintenanceRecordId).toBeNull();
+
+            for (let day = 1; day <= 3; day++) {
+                vi.setSystemTime(new Date(base.getTime() + day * DAY));
+                await generatePlannedWorkOrders();
+            }
+
+            // The record-less completed order must not wedge the part; the new open order then blocks further runs.
+            expect(await workOrdersFor(t.partId)).toHaveLength(2);
+        });
+
+        it('generates exactly one new order after the record of the completed order is REJECTED', async () => {
+            const t = await tenant({ withTechnician: true });
+            await generatePlannedWorkOrders();
+            const [first] = await workOrdersFor(t.partId);
+            const { admin, recordId } = await completeForReal(t, first.id);
+
+            await reviewMaintenanceRecord(getTenantPrisma(t.companyId), recordId, { status: 'REJECTED', reviewComment: 'redo' }, admin);
+            const part = await prisma.part.findUniqueOrThrow({ where: { id: t.partId } });
+            // Rejection leaves the part due, and the completed order still carries the old due date.
+            expect(part.nextMaintenanceDate!.getTime()).toBe(first.scheduledDate!.getTime());
+
+            vi.setSystemTime(new Date(base.getTime() + DAY));
+            await Promise.all([generatePlannedWorkOrders(), generatePlannedWorkOrders()]);
+            const afterFirstRun = await workOrdersFor(t.partId);
+            expect(afterFirstRun).toHaveLength(2);
+            expect(afterFirstRun[1]).toMatchObject({ status: 'OPEN', type: 'PLANNED', companyId: t.companyId, maintenanceRecordId: null });
+            expect(afterFirstRun[1].scheduledDate!.getTime()).toBe(part.nextMaintenanceDate!.getTime());
+
+            vi.setSystemTime(new Date(base.getTime() + 2 * DAY));
+            await generatePlannedWorkOrders();
+            expect(await workOrdersFor(t.partId)).toHaveLength(2);
+        });
+
+        it('adds nothing when the part already has several open planned orders (duplicates created by the old bug)', async () => {
+            const t = await tenant();
+            await generatePlannedWorkOrders();
+            const [first] = await workOrdersFor(t.partId);
+            for (const [i, status] of (['OPEN', 'DRAFT'] as const).entries()) {
+                await prisma.workOrder.create({
+                    data: {
+                        workOrderNumber: `WO-${suffix}-dup-${t.partId.slice(0, 8)}-${i}`, title: 'old duplicate', type: 'PLANNED', status,
+                        companyId: t.companyId, facilityId: t.facilityId, systemId: t.systemId, partId: t.partId,
+                        createdById: t.adminId, scheduledDate: first.scheduledDate, dueDate: first.scheduledDate,
+                    },
+                });
+            }
+            expect(await workOrdersFor(t.partId)).toHaveLength(3);
+
+            await generatePlannedWorkOrders();
+            vi.setSystemTime(new Date(base.getTime() + DAY));
+            await generatePlannedWorkOrders();
+
+            expect(await workOrdersFor(t.partId)).toHaveLength(3);
         });
     });
 

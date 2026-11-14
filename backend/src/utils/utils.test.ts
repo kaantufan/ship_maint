@@ -28,6 +28,14 @@ vi.mock('../services/workOrderService', () => ({
         attempt(await mockGenerateWorkOrderNumber()),
 }));
 
+/** The part of a `part.findMany` scan call the batching tests inspect. */
+type PartScanArgs = {
+    where: { system: { facility: Record<string, unknown> } };
+    take: number;
+    cursor?: { id: string };
+    skip?: number;
+};
+
 // ─── Imports under test ────────────────────────────────────────────────
 import {
     createNotification,
@@ -730,7 +738,7 @@ describe('checkMaintenanceNotifications', () => {
 
         await checkMaintenanceNotifications();
 
-        const calls = mockPrisma.part.findMany.mock.calls.map(([arg]: any) => arg);
+        const calls = mockPrisma.part.findMany.mock.calls.map(([arg]: PartScanArgs[]) => arg);
         expect(calls).toHaveLength(3);
         expect(calls[0].where.system.facility).toMatchObject({ deletedAt: null, isActive: true });
         expect(calls[0].take).toBe(PART_SCAN_BATCH_SIZE);
@@ -837,7 +845,14 @@ describe('notifyMaintenanceReview', () => {
 describe('generatePlannedWorkOrders', () => {
     const DUE_IN_2_DAYS = new Date('2026-02-24T00:00:00Z');
 
-    function schedulerPart(overrides: Record<string, any> = {}) {
+    function schedulerPart(overrides: {
+        id?: string;
+        companyId?: string;
+        nextMaintenanceDate?: Date;
+        warningDaysBefore?: number;
+        system?: { id: string; name: string; facility: { id: string; name: string; companyId: string } };
+        assignments?: Array<{ companyId: string; user: { id: string } }>;
+    } = {}) {
         const companyId = overrides.companyId ?? 'comp-wo';
         return {
             id: 'p1',
@@ -848,7 +863,7 @@ describe('generatePlannedWorkOrders', () => {
             maintenanceIntervalDays: 30,
             warningDaysBefore: 7,
             system: { id: 'sys1', name: 'Cooling', facility: { id: 'fac1', name: 'MV Atlantic', companyId } },
-            assignments: [] as any[],
+            assignments: [] as Array<{ companyId: string; user: { id: string } }>,
             ...overrides,
         };
     }
@@ -857,7 +872,7 @@ describe('generatePlannedWorkOrders', () => {
         vi.clearAllMocks();
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-02-22T12:00:00Z'));
-        mockPrisma.$transaction.mockImplementation(async (fn: any) => fn(mockPrisma));
+        mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma));
         mockPrisma.$executeRaw.mockResolvedValue(1);
         // The part as re-read under the lock, and "no work order generated yet".
         mockPrisma.part.findFirst.mockResolvedValue({ nextMaintenanceDate: DUE_IN_2_DAYS });
@@ -920,7 +935,7 @@ describe('generatePlannedWorkOrders', () => {
         expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
     });
 
-    it('skips a part that already has a work order for this cycle or an open one', async () => {
+    it('skips a part that already has an open, awaiting-decision or cancelled-this-cycle planned order', async () => {
         mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
         mockPrisma.workOrder.findFirst.mockResolvedValue({ id: 'existing-wo' });
 
@@ -928,10 +943,11 @@ describe('generatePlannedWorkOrders', () => {
 
         expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
         expect(mockPrisma.workOrder.findFirst.mock.calls[0][0].where).toMatchObject({
-            companyId: 'comp-wo', partId: 'p1', deletedAt: null,
+            companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED',
             OR: [
                 { status: { in: ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] } },
-                { type: 'PLANNED', scheduledDate: DUE_IN_2_DAYS },
+                { status: 'COMPLETED', maintenanceRecord: { companyId: 'comp-wo', status: 'PENDING' } },
+                { status: 'CANCELLED', scheduledDate: DUE_IN_2_DAYS },
             ],
         });
     });
@@ -967,7 +983,7 @@ describe('generatePlannedWorkOrders', () => {
         await generatePlannedWorkOrders();
 
         expect(mockPrisma.part.findMany).toHaveBeenCalledTimes(2);
-        const [first, second] = mockPrisma.part.findMany.mock.calls.map(([arg]: any) => arg);
+        const [first, second] = mockPrisma.part.findMany.mock.calls.map(([arg]: PartScanArgs[]) => arg);
         expect(first.take).toBe(PART_SCAN_BATCH_SIZE);
         expect(first.cursor).toBeUndefined();
         expect(second.cursor).toEqual({ id: `p-far-${PART_SCAN_BATCH_SIZE - 1}` });

@@ -28,10 +28,15 @@ export const validateOptionalString = (field: string, maxLength = 255) => {
 };
 
 /**
- * documentUrl values are rendered as links, so only absolute http(s) URLs are stored
- * (null/empty clears the field). Rejects javascript:, data: and other schemes.
- * The certificate form still submits a scheme-less `uploads/<file name>` reference;
- * that stays accepted (no colon, so it can never parse as a URL scheme).
+ * documentUrl values may be rendered as links, so the only thing rejected is a value a
+ * browser could treat as a non-http(s) scheme (null/empty clears the field). After trimming:
+ * - a backslash or ASCII control character is rejected, as is a protocol-relative `//host`;
+ * - the scheme is detected the way browsers do (tab/newline/CR stripped from the whole
+ *   string, leading C0 controls and spaces stripped): a leading `[A-Za-z][A-Za-z0-9+.-]*:`
+ *   is a scheme, which must be http: or https: and parse as a URL;
+ * - without a scheme the value is a relative reference and is accepted, so legacy stored
+ *   values (`certs/2024.pdf`, `www.example.com/x.pdf`) and file names that contain a colon
+ *   (`uploads/ISM: Annual.pdf`, which CertificateCreate.tsx submits) stay re-submittable.
  */
 export const validateDocumentUrl = (maxLength: number) => {
     return body('documentUrl')
@@ -43,13 +48,16 @@ export const validateDocumentUrl = (maxLength: number) => {
         .isLength({ max: maxLength })
         .withMessage(`documentUrl must be at most ${maxLength} characters`)
         .bail()
-        .custom(
-            (value: string) =>
-                value === '' ||
-                (/^https?:\/\//i.test(value) && URL.canParse(value)) ||
-                // eslint-disable-next-line no-control-regex
-                /^uploads\/[^:\\\u0000-\u001f]+$/.test(value),
-        )
+        .custom((value: string) => {
+            if (value === '') return true;
+            // eslint-disable-next-line no-control-regex
+            if (/[\\\u0000-\u001f\u007f]/.test(value) || value.startsWith('//')) return false;
+            // eslint-disable-next-line no-control-regex
+            const browserView = value.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, '');
+            const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(browserView);
+            if (!scheme) return true;
+            return /^https?$/i.test(scheme[1]) && URL.canParse(browserView);
+        })
         .withMessage('documentUrl must be an http or https URL');
 };
 

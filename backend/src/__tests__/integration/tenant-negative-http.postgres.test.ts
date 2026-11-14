@@ -144,10 +144,10 @@ if (!tenantNegativeConfigured) {
                 const name = `${B.marker} typed ${ownType.slice(0, 6)}`;
                 const created = await as('B', 'ADMIN', 'POST', '/api/v1/facilities', { name, facilityTypeId: ownType, sector: 'MARITIME' });
                 expect(created.status).toBe(201);
-                expect(created.body.data.facilityTypeId).toBe(ownType);
-                const updated = await as('B', 'ADMIN', 'PUT', `/api/v1/facilities/${created.body.data.id}`, { facilityTypeId: ownType, name: `${name} v2` });
+                expect(created.body?.data.facilityTypeId).toBe(ownType);
+                const updated = await as('B', 'ADMIN', 'PUT', `/api/v1/facilities/${created.body?.data.id}`, { facilityTypeId: ownType, name: `${name} v2` });
                 expect(updated.status).toBe(200);
-                expect(updated.body.data.facilityTypeId).toBe(ownType);
+                expect(updated.body?.data.facilityTypeId).toBe(ownType);
             });
         });
 
@@ -189,6 +189,55 @@ if (!tenantNegativeConfigured) {
             });
         });
 
+        describe('REV-S-05: assignment-only and inactive-facility work orders stay consistent across list, detail and search', () => {
+            const asUser = async (t: SeededTenant, userId: string, path: string) =>
+                call(await mintToken(t.companyId, userId), 'GET', path);
+
+            it.each(['TECHNICIAN', 'VIEWER'] as const)('%s keeps a work order without a facility that is assigned to them (and nobody else sees it)', async (role) => {
+                const assignee = await addUser(A, role, [A.f1]);
+                const other = await addUser(A, role, [A.f1]);
+                const word = `revs05null${role.toLowerCase()}${uuid().slice(0, 6)}`;
+                const id = uuid();
+                const title = `${A.marker} ${word} orphan`;
+                await prisma.workOrder.create({
+                    data: {
+                        id, companyId: A.companyId, facilityId: null, workOrderNumber: `WO-${id.slice(0, 12)}`, title,
+                        assignedToId: assignee, createdById: A.users.ADMIN,
+                    },
+                });
+
+                expect((await asUser(A, assignee, `/api/v1/work-orders/${id}`)).status).toBe(200);
+                expect((await asUser(A, assignee, '/api/v1/work-orders?limit=100')).text).toContain(id);
+                expect((await asUser(A, assignee, `/api/v1/search?q=${word}`)).text).toContain(id);
+
+                // Control: an unrelated user of the same tenant and facility gets nothing.
+                const detail = await asUser(A, other, `/api/v1/work-orders/${id}`);
+                expect(detail.status).toBe(403);
+                expect(detail.text).not.toContain(title);
+                expect((await asUser(A, other, '/api/v1/work-orders?limit=100')).text).not.toContain(id);
+                expect((await asUser(A, other, `/api/v1/search?q=${word}`)).text).not.toContain(id);
+            });
+
+            it.each(['TECHNICIAN', 'VIEWER'] as const)('%s: list, detail and search agree for a work order in a deactivated facility', async (role) => {
+                const facilityId = uuid();
+                await prisma.facility.create({ data: { id: facilityId, companyId: A.companyId, name: `${A.marker} fac ${facilityId.slice(0, 6)}`, sector: 'MARITIME', isActive: true } });
+                const user = await addUser(A, role, [facilityId]);
+                const word = `revs05off${role.toLowerCase()}${uuid().slice(0, 6)}`;
+                const wo = await addWorkOrder(A, facilityId, { assignedToId: user, title: `${A.marker} ${word} offline` });
+
+                // Control: while the facility is active all three surfaces show it.
+                expect((await asUser(A, user, `/api/v1/work-orders/${wo.id}`)).status).toBe(200);
+                expect((await asUser(A, user, '/api/v1/work-orders?limit=100')).text).toContain(wo.id);
+                expect((await asUser(A, user, `/api/v1/search?q=${word}`)).text).toContain(wo.id);
+
+                await prisma.facility.update({ where: { id: facilityId }, data: { isActive: false } });
+
+                expect((await asUser(A, user, `/api/v1/work-orders/${wo.id}`)).status).toBe(403);
+                expect((await asUser(A, user, '/api/v1/work-orders?limit=100')).text).not.toContain(wo.id);
+                expect((await asUser(A, user, `/api/v1/search?q=${word}`)).text).not.toContain(wo.id);
+            });
+        });
+
         describe('TEN-07: client-supplied work-order id', () => {
             const create = (who: 'A' | 'B', body: Record<string, unknown>) =>
                 as(who, 'ADMIN', 'POST', '/api/v1/work-orders', { title: 'ten07', facilityId: tenantOf(who).f1, ...body });
@@ -206,7 +255,7 @@ if (!tenantNegativeConfigured) {
                 const id = uuid();
                 const res = await create('B', { id });
                 expect(res.status).toBe(201);
-                expect(res.body.data.id).toBe(id);
+                expect(res.body?.data.id).toBe(id);
             });
 
             it('an id owned by another tenant answers exactly like an id owned by the caller, and is never overwritten', async () => {
@@ -367,7 +416,7 @@ if (!tenantNegativeConfigured) {
                 const name = `${B.marker} mass ${uuid().slice(0, 6)}`;
                 const created = await as('B', 'ADMIN', 'POST', '/api/v1/facilities', { name, sector: 'MARITIME', companyId: A.companyId });
                 expect(created.status).toBe(201);
-                expect((await prisma.facility.findUnique({ where: { id: created.body.data.id } }))?.companyId).toBe(B.companyId);
+                expect((await prisma.facility.findUnique({ where: { id: created.body!.data.id } }))?.companyId).toBe(B.companyId);
 
                 const renamed = await as('B', 'ADMIN', 'PUT', `/api/v1/facilities/${B.f2}`, { name: `${name} v2`, companyId: A.companyId });
                 expect(renamed.status).toBe(200);
@@ -418,8 +467,10 @@ if (!tenantNegativeConfigured) {
                     // Either refused outright or the unknown field is ignored; what must hold is the DB row below.
                     expect(DENIED.concat([200]), `PUT ${path} -> ${res.status} ${res.text.slice(0, 160)}`).toContain(res.status);
                     expect(res.text).not.toContain(A.marker);
-                    const row = await (prisma as any)[table].findUnique({ where: { id: table === 'certificate' ? cert : survey } });
-                    expect(row.facilityId).toBe(B.f1);
+                    const row = table === 'certificate'
+                        ? await prisma.certificate.findUnique({ where: { id: cert } })
+                        : await prisma.survey.findUnique({ where: { id: survey } });
+                    expect(row?.facilityId).toBe(B.f1);
                 }
             });
         });

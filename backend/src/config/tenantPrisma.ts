@@ -156,7 +156,7 @@ function whereCarriesMatchingCompanyId(where: unknown, companyId: string): boole
 
 export function getTenantPrisma(companyId: string) {
     /** Scope a findMany/findFirst-style `where` to the tenant and hide soft-deleted rows. */
-    const scopeReadWhere = (key: string, args: { where?: any }): void => {
+    const scopeReadWhere = (key: string, args: { where?: Record<string, unknown> }): void => {
         if (TENANT_SCOPED_MODELS.has(key)) {
             args.where = { ...args.where, companyId };
         }
@@ -194,8 +194,9 @@ export function getTenantPrisma(companyId: string) {
                         // Prisma >=5 accepts extra scalar filters beside the unique field,
                         // so the tenant predicate rides in the same SQL statement and the
                         // call stays on the caller's transaction connection.
-                        args.where = { ...args.where, companyId } as any;
-                        if (SOFT_DELETE_MODELS.has(key)) (args.where as any).deletedAt = null;
+                        const where: Record<string, unknown> = { ...args.where, companyId };
+                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
+                        args.where = where as typeof args.where;
                     }
                     return query(args);
                 },
@@ -343,9 +344,9 @@ export function getTenantPrisma(companyId: string) {
                 async createManyAndReturn({ model, args, query }) {
                     if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         if (Array.isArray(args.data)) {
-                            args.data = args.data.map((d: any) => ({ ...d, companyId }));
+                            args.data = args.data.map((d: Record<string, unknown>) => ({ ...d, companyId }));
                         } else {
-                            (args.data as any).companyId = companyId;
+                            (args.data as Record<string, unknown>).companyId = companyId;
                         }
                     }
                     return query(args);

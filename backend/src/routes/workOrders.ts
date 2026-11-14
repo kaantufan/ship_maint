@@ -202,12 +202,16 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         // Personnel only see work orders in facilities they are still assigned to.
         // Being the assignee is not enough: RBAC-03 — removing a user from a facility
-        // must also end their read access to work orders of that facility.
+        // must also end their read access to work orders of that facility. The facility
+        // must be live (same predicate as assertFacilityAccess, used by the detail route),
+        // or the list would show rows whose detail is refused. A work order with no
+        // facility is governed by assignment alone (REV-S-05). Keep search.ts in sync.
         // SB (V7.5 run-2): VIEWER and REQUESTER must be scoped too — previously only
         // TECHNICIAN was, so a VIEWER/REQUESTER saw every facility's work orders.
         if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
             const personnelFilter = [
-                { facility: { assignments: { some: { userId: user.id } } } }
+                { facility: { deletedAt: null, isActive: true, assignments: { some: { userId: user.id } } } },
+                { facilityId: null, assignedToId: user.id },
             ];
 
             if (whereClause.OR) {
@@ -470,9 +474,11 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         // deletedAt filter, so any VIEWER/REQUESTER could read any work order by UUID.
         // Enforce facility access for non-admins. Being the assignee is not enough
         // (RBAC-03): revoking a facility also ends read access to its work orders.
+        // Only a work order with no facility is governed by assignment alone (REV-S-05).
         const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
         if (!isAdmin) {
-            if (!(await assertFacilityAccess(user, workOrder.facilityId))) {
+            const assignedWithoutFacility = workOrder.facilityId == null && workOrder.assignedToId === user.id;
+            if (!assignedWithoutFacility && !(await assertFacilityAccess(user, workOrder.facilityId))) {
                 res.status(403).json({ error: { code: 'WORK_ORDER_FORBIDDEN', message: 'No access to this work order' } });
                 return;
             }

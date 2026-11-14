@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const { extendsMock } = vi.hoisted(() => ({ extendsMock: vi.fn((config: unknown) => config) }));
+type ExtensionConfig = {
+    query: {
+        $allModels: Record<string, (params: {
+            model: string;
+            operation: string;
+            args: unknown;
+            query: (args: unknown) => unknown;
+        }) => Promise<unknown>>;
+    };
+};
+const { extendsMock } = vi.hoisted(() => ({ extendsMock: vi.fn((config: ExtensionConfig) => config) }));
 vi.mock('./database', () => ({ prisma: { $extends: extendsMock } }));
 
 import { getTenantPrisma } from './tenantPrisma';
 
 describe('tenant extension fail-closed default (TEN-03)', () => {
-    const allModels = (getTenantPrisma('tenant-1') as any).query.$allModels;
+    getTenantPrisma('tenant-1');
+    // The mocked `$extends` hands back the extension config it received.
+    const allModels = extendsMock.mock.calls.at(-1)![0].query.$allModels;
 
     it('refuses an operation the extension does not know on a tenant-scoped model', async () => {
         const query = vi.fn();

@@ -102,6 +102,15 @@ function includeDeletedUserWhere<T extends Prisma.UserWhereInput>(
 const DUMMY_BCRYPT_HASH =
     '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
 
+// Lockout identifier for password re-authentication (change-password / change-email).
+// Derived from the authenticated user id, so no unauthenticated request can write it.
+const REAUTH_LOCK_PREFIX = 'reauth:';
+const reauthLockKey = (userId: string): string => `${REAUTH_LOCK_PREFIX}${userId}`;
+
+// REV-S-02: 8 password compares (MAX_PASSWORD_COMPARISONS) x ~220 ms (bcrypt cost 12,
+// main thread) = ~1760 ms worst case, plus ~25% headroom for queries and event-loop jitter.
+const SHARED_LOGIN_FAILURE_FLOOR_MS = 2200;
+
 async function resolveAuthenticationCompanyId(
     req: Request,
     organizationValue: unknown,
@@ -257,6 +266,7 @@ router.post('/login',
                 : identifierInput.toLowerCase();
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] || '';
+            const requestStartedAt = Date.now();
 
             // Cloudflare Turnstile bot protection (active when TURNSTILE_SECRET_KEY set)
             const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress, 'user-login');
@@ -277,9 +287,17 @@ router.post('/login',
             // durable, one-use workspace challenge. Tenant hosts retain the
             // existing username/email and optional matching organization rules.
             if (!req.tenantId) {
+                // Every failed response (wrong password, locked, malformed) leaves at the
+                // same fixed floor from request start, so timing reveals neither the lock
+                // state nor the number of workspaces behind the e-mail (REV-S-02).
+                const rejectSharedLogin = async () => {
+                    const remainingMs = SHARED_LOGIN_FAILURE_FLOOR_MS - (Date.now() - requestStartedAt);
+                    if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
+                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                };
                 if (!isEmail || !identifier || (typeof organization === 'string' && organization.trim().length > 0)) {
                     await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 // No company is known before the password verifies, so failures
@@ -291,14 +309,14 @@ router.post('/login',
                 const sharedLock = await authService.checkAccountLock(sharedKey, null, ipAddress);
                 if (sharedLock.locked) {
                     await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 const workspaceNonce = crypto.randomBytes(32).toString('base64url');
                 const workspaceLogin = await workspaceLoginService.prepare(identifier, password, workspaceNonce);
                 if (!workspaceLogin || workspaceLogin.kind === 'invalid') {
                     await authService.recordLoginAttempt(sharedKey, ipAddress, false, null, userAgent);
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 if (workspaceLogin.kind === 'selection_required') {
@@ -322,7 +340,7 @@ router.post('/login',
                     ipAddress,
                 );
                 if (directLock.locked) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 const tokens = await authService.generateWorkspaceSelectionLoginSession(
@@ -332,12 +350,20 @@ router.post('/login',
                     req,
                 );
                 if (!tokens) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 await authService.recordLoginAttempt(sharedKey, ipAddress, true, null, userAgent);
                 await authService.recordLoginAttempt(identifier, ipAddress, true, tokens.user.companyId, userAgent);
                 sendAuthenticatedLoginResponse(res, tokens);
+                return;
+            }
+
+            // The re-authentication lockout namespace must stay unwritable from this
+            // unauthenticated endpoint (failures are recorded under the raw identifier).
+            if (identifier.startsWith(REAUTH_LOCK_PREFIX)) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
 
@@ -1004,9 +1030,10 @@ router.post('/change-password',
                 return;
             }
 
-            // Re-authentication shares the login lockout counters (AUTHN-12).
+            // Re-authentication is throttled in its own lockout namespace (AUTHN-12,
+            // REV-S-01): anonymous login failures must not block a signed-in user.
             const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
-            const reauthLock = await authService.checkAccountLock(req.user!.email, req.user!.companyId, ipAddress);
+            const reauthLock = await authService.checkAccountLock(reauthLockKey(req.user!.id), req.user!.companyId, ipAddress);
             if (reauthLock.locked) {
                 res.status(429).json(buildErrorResponse(
                     'ACCOUNT_LOCKED',
@@ -1028,7 +1055,7 @@ router.post('/change-password',
             const isPasswordValid = await bcrypt.compare(currentPassword, user.passwordHash);
             if (!isPasswordValid) {
                 await authService.recordLoginAttempt(
-                    req.user!.email, ipAddress, false, req.user!.companyId, req.headers['user-agent'] || '',
+                    reauthLockKey(req.user!.id), ipAddress, false, req.user!.companyId, req.headers['user-agent'] || '',
                 );
                 res.status(401).json(buildErrorResponse(
                     'CURRENT_PASSWORD_INVALID',
@@ -1134,7 +1161,7 @@ router.post('/change-password',
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
                 // Raised inside the locked transaction (password changed concurrently).
                 await authService.recordLoginAttempt(
-                    req.user!.email,
+                    reauthLockKey(req.user!.id),
                     req.ip || req.socket?.remoteAddress || 'unknown',
                     false,
                     req.user!.companyId,
@@ -1179,9 +1206,10 @@ router.post('/change-email',
                 return;
             }
 
-            // Re-authentication shares the login lockout counters (AUTHN-12).
+            // Re-authentication is throttled in its own lockout namespace (AUTHN-12,
+            // REV-S-01): anonymous login failures must not block a signed-in user.
             const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
-            const reauthLock = await authService.checkAccountLock(req.user!.email, req.user!.companyId, ipAddress);
+            const reauthLock = await authService.checkAccountLock(reauthLockKey(req.user!.id), req.user!.companyId, ipAddress);
             if (reauthLock.locked) {
                 res.status(429).json(buildErrorResponse(
                     'ACCOUNT_LOCKED',
@@ -1291,7 +1319,7 @@ router.post('/change-email',
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
                 // Recorded after the transaction so the failure survives its rollback.
                 await authService.recordLoginAttempt(
-                    req.user!.email,
+                    reauthLockKey(req.user!.id),
                     req.ip || req.socket?.remoteAddress || 'unknown',
                     false,
                     req.user!.companyId,

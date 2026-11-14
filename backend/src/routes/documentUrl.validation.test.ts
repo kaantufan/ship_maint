@@ -49,7 +49,6 @@ describe.each(ROUTES)('documentUrl validation on %s', (_name, router, method, pa
         'file:///etc/passwd',
         'ftp://files.example.com/a.pdf',
         '//evil.example/a.pdf',
-        'uploads/javascript:alert(1)',
         'uploads\\cert.pdf',
         'https://',
     ])('rejects %j', async (documentUrl) => {
@@ -67,6 +66,15 @@ describe.each(ROUTES)('documentUrl validation on %s', (_name, router, method, pa
         '  https://example.com/padded.pdf  ',
         // What CertificateCreate.tsx submits for an attached file.
         'uploads/Safety Equipment Certificate 2026.pdf',
+        'uploads/ISM: Annual.pdf',
+        // A relative path, not a scheme: the `/` precedes the colon, so a browser never
+        // parses `uploads/javascript:` as a javascript: URL, and the frontend only
+        // renders http(s) values as links (plain text otherwise).
+        'uploads/javascript:alert(1)',
+        // Legacy stored shapes must stay re-submittable.
+        'certs/2024.pdf',
+        'www.example.com/x.pdf',
+        '/uploads/legacy.pdf',
         '',
         null,
         undefined,

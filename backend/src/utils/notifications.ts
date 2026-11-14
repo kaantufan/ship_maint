@@ -199,7 +199,7 @@ export async function checkMaintenanceNotifications() {
 
         const bulkNotifications: Array<{
             userId: string; type: NotificationType; title: string;
-            message: string; metadata: Record<string, any>; companyId: string;
+            message: string; metadata: Prisma.InputJsonObject; companyId: string;
         }> = [];
 
         for (const part of parts) {
@@ -306,7 +306,7 @@ export async function checkMaintenanceNotifications() {
 
         const hoursBulk: Array<{
             userId: string; type: NotificationType; title: string;
-            message: string; metadata: Record<string, any>; companyId: string;
+            message: string; metadata: Prisma.InputJsonObject; companyId: string;
         }> = [];
 
         for (const part of parts) {

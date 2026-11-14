@@ -21,9 +21,10 @@ if (!tenantNegativeConfigured) {
         const companyB = crypto.randomUUID();
         const facilityA = crypto.randomUUID();
         const facilityB = crypto.randomUUID();
-        let dbA: ReturnType<typeof import('../../config/tenantPrisma').getTenantPrisma>;
+        type TenantDb = ReturnType<typeof import('../../config/tenantPrisma').getTenantPrisma>;
+        let dbA: TenantDb;
         // Scoped model reached only through the extension's generic operation list.
-        const modelOps = (db: unknown) => (db as any).facility;
+        const modelOps = (db: TenantDb) => db.facility;
 
         beforeAll(async () => {
             // Lazy: importing the app config needs env that an unconfigured run does not have.
@@ -73,7 +74,7 @@ if (!tenantNegativeConfigured) {
 
         it('findUnique by id never returns another tenant row (TEN-10)', async () => {
             expect(await modelOps(dbA).findUnique({ where: { id: facilityB } })).toBeNull();
-            expect((await modelOps(dbA).findUnique({ where: { id: facilityA } })).id).toBe(facilityA);
+            expect((await modelOps(dbA).findUnique({ where: { id: facilityA } }))?.id).toBe(facilityA);
         });
 
         it('OrThrow reads hide soft-deleted rows like their non-throwing siblings', async () => {
@@ -91,8 +92,8 @@ if (!tenantNegativeConfigured) {
         it.fails('findUnique inside an interactive transaction sees its own uncommitted write', async () => {
             const id = crypto.randomUUID();
             await dbA.$transaction(async (tx) => {
-                await (tx as any).facility.create({ data: { id, name: `tn-tx-${suffix}`, sector: 'MARITIME' } });
-                const seen = await (tx as any).facility.findUnique({ where: { id } });
+                await tx.facility.create({ data: { id, companyId: companyA, name: `tn-tx-${suffix}`, sector: 'MARITIME' } });
+                const seen = await tx.facility.findUnique({ where: { id } });
                 expect(seen?.id).toBe(id);
             });
         });

@@ -42,7 +42,10 @@ import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
  * default MODELS list (billOfMaterial, stockMovement, photo).
  */
 function createMockDb() {
-    const db = createMockPrisma();
+    // `workOrderAudit` is not in the shared mock's model list; add it with its type.
+    const db = Object.assign(createMockPrisma(), {
+        workOrderAudit: { create: vi.fn().mockResolvedValue({}) },
+    });
 
     // Add billOfMaterial model
     (db as any).billOfMaterial = {
@@ -57,8 +60,6 @@ function createMockDb() {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         count: vi.fn().mockResolvedValue(0),
     };
-
-    (db as any).workOrderAudit = { create: vi.fn().mockResolvedValue({}) };
 
     // Ensure photo model exists
     (db as any).photo = (db as any).photo || {
@@ -516,8 +517,8 @@ describe('maintenanceService', () => {
             it.each(['APPROVED', 'REJECTED'] as const)('writes one APPROVAL row for the linked work order on %s', async (status) => {
                 const record = reviewFixture({ id: 'wo-1' });
                 await run(record, status);
-                expect((db as any).workOrderAudit.create).toHaveBeenCalledTimes(1);
-                expect((db as any).workOrderAudit.create.mock.calls[0][0].data).toEqual(expect.objectContaining({
+                expect(db.workOrderAudit.create).toHaveBeenCalledTimes(1);
+                expect(db.workOrderAudit.create.mock.calls[0][0].data).toEqual(expect.objectContaining({
                     workOrderId: 'wo-1',
                     companyId: 'company-1',
                     action: 'APPROVAL',
@@ -533,12 +534,12 @@ describe('maintenanceService', () => {
             it('writes nothing for a record with no work order, or when the review claim loses', async () => {
                 const unlinked = reviewFixture(null);
                 await run(unlinked, 'APPROVED');
-                expect((db as any).workOrderAudit.create).not.toHaveBeenCalled();
+                expect(db.workOrderAudit.create).not.toHaveBeenCalled();
 
                 const linked = reviewFixture({ id: 'wo-1' });
                 db.maintenanceRecord.updateMany.mockResolvedValue({ count: 0 });
                 await expect(run(linked, 'APPROVED')).rejects.toThrow(OptimisticLockError);
-                expect((db as any).workOrderAudit.create).not.toHaveBeenCalled();
+                expect(db.workOrderAudit.create).not.toHaveBeenCalled();
             });
         });
 
@@ -1106,7 +1107,7 @@ describe('maintenanceService', () => {
             db.maintenanceRecord.findFirst.mockResolvedValue(record);
             db.user.findFirst.mockResolvedValue({ id: 'admin-1', role: UserRole.SUPER_ADMIN });
 
-            await deleteMaintenanceRecord(db as any, 'mr-1', buildAdminUser({ role: UserRole.SUPER_ADMIN }));
+            await deleteMaintenanceRecord(db as unknown as Parameters<typeof deleteMaintenanceRecord>[0], 'mr-1', buildAdminUser({ role: UserRole.SUPER_ADMIN }));
             expect(db.maintenanceRecord.delete).toHaveBeenCalledWith({ where: { id: 'mr-1' } });
         });
 

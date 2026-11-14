@@ -1,6 +1,6 @@
 import { NextFunction, Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
 import { Prisma, Sector, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
@@ -57,7 +57,7 @@ function requireSlaConfigureCapability(req: Request, res: Response, next: NextFu
  * TEN-01: facility_types.id is a single-column FK, so the database does not stop a
  * facility from pointing at another tenant's type. The tenant client scopes this lookup.
  */
-async function assertFacilityTypeInTenant(tx: any, facilityTypeId: unknown): Promise<void> {
+async function assertFacilityTypeInTenant(tx: Pick<TenantPrismaClient, 'facilityType'>, facilityTypeId: unknown): Promise<void> {
     if (!facilityTypeId) return;
     const type = typeof facilityTypeId === 'string'
         ? await tx.facilityType.findFirst({ where: { id: facilityTypeId }, select: { id: true } })

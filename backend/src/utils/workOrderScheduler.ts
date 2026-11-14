@@ -11,7 +11,7 @@ import logger from '../config/logger';
 
 // ON_HOLD is paused but still open work, so it blocks a duplicate planned work order
 // (the same view getWorkOrderStats takes). It is never reported overdue, hence the
-// shorter list in the overdue scan below.
+// shorter list in the overdue scan below. Every status that is not COMPLETED or CANCELLED.
 const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
 
 /**
@@ -22,12 +22,15 @@ const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as 
  * one rule: every query and write below is keyed by the companyId of the facility row of the
  * part being processed, and the part, its assignee and its admins must all carry that same id.
  *
- * Idempotency: one planned work order per part per due cycle (part.nextMaintenanceDate). The
- * existence check and the create run in one transaction behind a per-part advisory lock, so
- * repeated runs, a boot run overlapping the cron run, or several replicas cannot double-create.
- * The cycle only advances when the maintenance record is approved, so a COMPLETED (awaiting
- * approval) or CANCELLED work order for the same due date still counts as "already generated".
- * Soft-deleted work orders do not count: deleting a generated order re-generates it.
+ * Idempotency: a part gets a new planned work order only when it has no non-deleted PLANNED
+ * order that is (1) open, (2) COMPLETED with its maintenance record still PENDING or not created
+ * yet (awaiting a decision), or (3) CANCELLED for the current due date. The check and the create
+ * run in one transaction behind a per-part advisory lock, so repeated runs, a boot run overlapping
+ * the cron run, or several replicas cannot double-create. Rules 1 and 2 do not look at any date
+ * (scheduledDate is user-editable). Approval advances part.nextMaintenanceDate, so an order whose
+ * record is APPROVED stops blocking; a REJECTED record leaves the part due, so it does not block
+ * either and a replacement is generated. Soft-deleted orders do not count: deleting a generated
+ * order re-generates it.
  *
  * Follow-up (not applied: needs product approval, because it also forbids a user from creating a
  * second PLANNED work order for the same part and date, and a pre-check for existing duplicates):
@@ -135,9 +138,17 @@ export async function generatePlannedWorkOrders() {
                             companyId,
                             partId: part.id,
                             deletedAt: null,
+                            type: 'PLANNED',
                             OR: [
                                 { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
-                                { type: 'PLANNED', scheduledDate: part.nextMaintenanceDate }
+                                // Completed, record not yet approved/rejected. A completed order with
+                                // no record does not block: completion creates the record in the same
+                                // transaction, so a missing one is legacy data or a deleted record and
+                                // the part is still due.
+                                { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
+                                // shortcut: this one case still keys on the user-editable scheduledDate
+                                // (the owner has not decided otherwise); a cancelled cycle is not regenerated.
+                                { status: 'CANCELLED', scheduledDate: part.nextMaintenanceDate }
                             ]
                         },
                         select: { id: true }

@@ -7,23 +7,23 @@ export const MAX_EXPORT_CELLS = 100_000;
 
 /**
  * Number/date formatting for PDF exports. The Company model has no locale or currency field yet,
- * so callers cannot pass a tenant's own; the default is neutral (en-US, the backend's other
- * date formatting) and amounts are shown without a currency symbol rather than a wrong one.
- * Once the Company gains those fields, routes/reports.ts only needs to pass them here.
+ * so every tenant gets the defaults below (the historical output: tr-TR dates/numbers, TRY amounts).
+ * Once the Company gains those fields, routes/reports.ts only needs to pass them here (FUN-I18N-04).
  */
 export interface ReportFormatOptions {
   locale?: string;
-  /** ISO 4217 code. Omitted: amounts render as plain decimals, no symbol. */
+  /** ISO 4217 code. */
   currency?: string;
 }
-type ReportFormat = Required<Pick<ReportFormatOptions, 'locale'>> & Pick<ReportFormatOptions, 'currency'>;
+type ReportFormat = Required<ReportFormatOptions>;
 
-const DEFAULT_REPORT_LOCALE = 'en-US';
+const DEFAULT_REPORT_LOCALE = 'tr-TR';
+const DEFAULT_REPORT_CURRENCY = 'TRY';
 
-/** Fall back to the neutral default when a locale/currency is not valid (Intl would throw). */
+/** Fall back to the defaults when a locale/currency is not valid (Intl would throw). */
 function resolveFormat(options: ReportFormatOptions): ReportFormat {
   let locale = DEFAULT_REPORT_LOCALE;
-  let currency: string | undefined;
+  let currency = DEFAULT_REPORT_CURRENCY;
   try {
     if (options.locale) locale = Intl.getCanonicalLocales(options.locale)[0];
   } catch { /* keep default */ }
@@ -279,7 +279,7 @@ function buildGenericContent(report: ReportResult): string {
 
 // ─── Helper Components ────────────────────────────────────────────────────
 
-function buildMetricsGrid(summary: Record<string, any>, fmt: ReportFormat): string {
+function buildMetricsGrid(summary: Record<string, unknown>, fmt: ReportFormat): string {
   const metrics = Object.entries(summary).slice(0, 6);
 
   return `
@@ -353,16 +353,14 @@ function renderBadge(value: any, type: 'success' | 'warning' | 'danger' | 'info'
   return `<span class="badge badge-${type}">${escapeHtml(String(value))}</span>`;
 }
 
-function formatCurrency(value: any, fmt: ReportFormat): string {
+function formatCurrency(value: unknown, fmt: ReportFormat): string {
   if (value === null || value === undefined) return '-';
-  const num = typeof value === 'string' ? parseFloat(value) : value;
+  const num = typeof value === 'string' ? parseFloat(value) : Number(value);
   if (isNaN(num)) return '-';
-  return new Intl.NumberFormat(fmt.locale, fmt.currency
-    ? { style: 'currency', currency: fmt.currency }
-    : { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(num);
+  return new Intl.NumberFormat(fmt.locale, { style: 'currency', currency: fmt.currency }).format(num);
 }
 
-function formatMetric(value: any, fmt: ReportFormat): string {
+function formatMetric(value: unknown, fmt: ReportFormat): string {
   if (value === null || value === undefined) return '-';
   if (typeof value === 'number') {
     if (Number.isInteger(value)) return value.toLocaleString(fmt.locale);

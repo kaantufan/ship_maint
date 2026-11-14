@@ -17,7 +17,8 @@ const router = Router();
  *
  * Tenant isolation: every query runs through the tenant-scoped Prisma client.
  * Facility isolation: every non-admin result is limited to assigned facilities;
- * a technician additionally needs a live facility assignment (being the assignee is not enough).
+ * personnel additionally need a live facility assignment (being the assignee is not enough),
+ * except for work orders with no facility, which are governed by assignment alone.
  * Personnel results are only returned to MANAGER and above.
  */
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -32,7 +33,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         // Defensive cap — ILIKE on pathological input
         const query = q.slice(0, 100);
         const db = getTenantPrisma(user.companyId);
-        const isTechnician = user.role === UserRole.TECHNICIAN;
+        const isPersonnel = user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER;
         const isTenantAdmin = user.role === UserRole.ADMIN || user.role === UserRole.SUPER_ADMIN;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
@@ -42,12 +43,18 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             deletedAt: null,
             OR: [{ title: contains }, { description: contains }],
         };
-        if (accessibleFacilityIds !== null) {
+        if (accessibleFacilityIds !== null && isPersonnel) {
+            // Assignee alone never grants visibility (RBAC-03): the (live) facility assignment is
+            // required, same predicate as the work-order list and detail routes. A work order with
+            // no facility is governed by assignment alone (REV-S-05).
+            workOrderWhere.AND = [{
+                OR: [
+                    { facilityId: { in: accessibleFacilityIds } },
+                    { facilityId: null, assignedToId: user.id },
+                ],
+            }];
+        } else if (accessibleFacilityIds !== null) {
             workOrderWhere.facilityId = { in: accessibleFacilityIds };
-        }
-        if (isTechnician) {
-            // Assignee alone never grants visibility (RBAC-03): the facility assignment is required.
-            workOrderWhere.AND = [{ facility: { assignments: { some: { userId: user.id } } } }];
         }
 
         const facilityWhere: any = { deletedAt: null, name: contains };

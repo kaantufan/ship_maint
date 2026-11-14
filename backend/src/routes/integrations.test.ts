@@ -281,7 +281,7 @@ describe('incoming webhook idempotency (INT-04 / DB-06)', () => {
     const { workOrders } = fakeStore();
     mocks.db.externalWorkOrderMapping.findFirst.mockResolvedValue(null);
     const original = mocks.db.$transaction.getMockImplementation()!;
-    mocks.db.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => original(async (tx: any) => {
+    mocks.db.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => original(async (tx: { externalWorkOrderMapping: { create: () => Promise<unknown> } }) => {
       tx.externalWorkOrderMapping.create = async () => { throw new Error('db down'); };
       return fn(tx);
     }));

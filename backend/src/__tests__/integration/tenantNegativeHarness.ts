@@ -83,7 +83,9 @@ export async function mintToken(companyId: string, userId: string): Promise<stri
     );
 }
 
-export interface ApiResult { status: number; body: any; text: string }
+/** The `{ data: { ... } }` envelope the tenant-negative tests read from success responses. */
+export interface ApiBody { data: { id: string; facilityTypeId?: string | null } }
+export interface ApiResult { status: number; body: ApiBody | null; text: string }
 
 export function makeClient(baseUrl: string) {
     return async function call(token: string | null, method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<ApiResult> {
@@ -94,7 +96,7 @@ export function makeClient(baseUrl: string) {
             method, headers, body: body === undefined ? undefined : JSON.stringify(body),
         });
         const text = await response.text();
-        const parse = (): any => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
+        const parse = (): ApiBody | null => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
         return { status: response.status, body: parse(), text };
     };
 }

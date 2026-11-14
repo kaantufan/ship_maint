@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 
 // ============================================
@@ -264,6 +264,19 @@ import { PASSWORD_POLICY_MESSAGE } from '../utils/passwordPolicy';
 // ============================================
 // Helper: extract a route handler from the Express router
 // ============================================
+// Failed shared-host logins are padded to a fixed response-time floor (REV-S-02);
+// run those calls on fake timers so the suite does not wait in real time.
+async function callLogin(req: unknown, res: unknown): Promise<void> {
+    vi.useFakeTimers();
+    try {
+        const pending = getHandler('post', '/login')(req, res);
+        await vi.advanceTimersByTimeAsync(3000);
+        await pending;
+    } finally {
+        vi.useRealTimers();
+    }
+}
+
 function getHandler(method: string, path: string): (...args: unknown[]) => unknown {
     const layer = (router as any).stack.find((l: any) =>
         l.route?.path === path && l.route?.methods[method]
@@ -496,7 +509,7 @@ describe('Auth Routes', () => {
             });
             const res = buildRes();
 
-            await handler(req, res);
+            await callLogin(req, res);
 
             expect(res.statusCode).toBe(401);
             expect(res.body.error.message).toBe('Invalid credentials');
@@ -586,7 +599,7 @@ describe('Auth Routes', () => {
             });
             const res = buildRes();
 
-            await handler(req, res);
+            await callLogin(req, res);
 
             expect(res.statusCode).toBe(401);
             expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
@@ -1878,7 +1891,7 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Current password is incorrect');
         });
 
-        // AUTHN-12: re-authentication failures feed the same lockout counters as login.
+        // AUTHN-12 / REV-S-01: re-authentication failures feed their own `reauth:<userId>` lockout counters.
         it('records a failed re-authentication attempt for a wrong current password', async () => {
             mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(false);
@@ -1893,7 +1906,7 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(401);
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
-                'test@example.com', '127.0.0.1', false, 'company-1', expect.any(String),
+                'reauth:user-1', '127.0.0.1', false, 'company-1', expect.any(String),
             );
         });
 
@@ -1911,7 +1924,7 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(429);
             expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
-            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1', '127.0.0.1');
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('reauth:user-1', 'company-1', '127.0.0.1');
             expect(mockBcrypt.compare).not.toHaveBeenCalled();
             expect(mockPrisma.user.update).not.toHaveBeenCalled();
         });
@@ -2084,7 +2097,7 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(401);
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
-                'test@example.com', '127.0.0.1', false, 'company-1', expect.any(String),
+                'reauth:user-1', '127.0.0.1', false, 'company-1', expect.any(String),
             );
         });
 
@@ -3455,7 +3468,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({ success: true, data: expect.objectContaining({
@@ -3484,7 +3497,7 @@ describe('Auth Routes', () => {
 
             for (let attempt = 0; attempt < 5; attempt += 1) {
                 const res = buildRes();
-                await getHandler('post', '/login')(sharedLoginReq(), res);
+                await callLogin(sharedLoginReq(), res);
                 expect(res.statusCode).toBe(401);
                 expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
             }
@@ -3500,7 +3513,7 @@ describe('Auth Routes', () => {
             mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
 
             const res = buildRes();
-            await getHandler('post', '/login')(sharedLoginReq(), res);
+            await callLogin(sharedLoginReq(), res);
 
             expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('shared:duplicate@example.com', null, '127.0.0.1');
             expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
@@ -3525,7 +3538,7 @@ describe('Auth Routes', () => {
 
             for (let attempt = 0; attempt < 7; attempt += 1) {
                 const res = buildRes();
-                await getHandler('post', '/login')(sharedLoginReq(), res);
+                await callLogin(sharedLoginReq(), res);
                 expect(res.statusCode).toBe(401);
             }
 
@@ -3536,7 +3549,7 @@ describe('Auth Routes', () => {
 
         it('does not record attempts for identifiers that are not a valid email (no attacker-keyed rows)', async () => {
             const res = buildRes();
-            await getHandler('post', '/login')(sharedLoginReq('not-an-email-just-a-username'), res);
+            await callLogin(sharedLoginReq('not-an-email-just-a-username'), res);
 
             expect(res.statusCode).toBe(401);
             expect(mockAuthService.checkAccountLock).not.toHaveBeenCalled();
@@ -3553,7 +3566,7 @@ describe('Auth Routes', () => {
             });
 
             const res = buildRes();
-            await getHandler('post', '/login')(sharedLoginReq(), res);
+            await callLogin(sharedLoginReq(), res);
 
             expect(res.statusCode).toBe(200);
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
@@ -3574,7 +3587,7 @@ describe('Auth Routes', () => {
             mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
 
             const res = buildRes();
-            await getHandler('post', '/login')(sharedLoginReq(), res);
+            await callLogin(sharedLoginReq(), res);
 
             expect(res.statusCode).toBe(200);
             const calls = mockAuthService.recordLoginAttempt.mock.calls;
@@ -3618,7 +3631,7 @@ describe('Auth Routes', () => {
             });
             const res = buildRes();
             responses.push(res);
-            await getHandler('post', '/login')(req, res);
+            await callLogin(req, res);
         }
 
         expect(responses.slice(0, 5).map((response) => response.statusCode)).toEqual([401, 401, 401, 401, 401]);
@@ -3650,7 +3663,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
@@ -3667,7 +3680,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(401);
         expect(res.body).toEqual({
@@ -3754,8 +3767,8 @@ describe('Auth Routes', () => {
         const tenantOneRes = buildRes();
         const tenantTwoRes = buildRes();
 
-        await getHandler('post', '/login')(tenantOneReq, tenantOneRes);
-        await getHandler('post', '/login')(tenantTwoReq, tenantTwoRes);
+        await callLogin(tenantOneReq, tenantOneRes);
+        await callLogin(tenantTwoReq, tenantTwoRes);
 
         expect(tenantOneRes.statusCode).toBe(429);
         expect(tenantTwoRes.statusCode).toBe(401);
@@ -3787,7 +3800,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
@@ -3951,5 +3964,194 @@ describe('Auth Routes', () => {
         expect(res.body.error.code).toBe('INVALID_PASSWORD_POLICY');
         expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(mockBcrypt.compare).not.toHaveBeenCalled();
+    });
+
+    // REV-S-01: re-authentication (change-password / change-email) has its own
+    // lockout namespace keyed by the authenticated user id, so anonymous login
+    // failures cannot block a logged-in user and re-auth failures cannot lock login.
+    describe('re-authentication lockout namespace (REV-S-01)', () => {
+        const THRESHOLD = 5;
+        let failures: Map<string, number>;
+        const storeKey = (identifier: string, companyId: string | null) => `${identifier.trim().toLowerCase()}|${companyId}`;
+        const failuresFor = (identifier: string, companyId: string | null) => failures.get(storeKey(identifier, companyId)) ?? 0;
+
+        beforeEach(() => {
+            failures = new Map();
+            mockAuthService.recordLoginAttempt.mockImplementation(async (
+                identifier: string, _ip: string, success: boolean, companyId: string | null,
+            ) => {
+                if (success) return;
+                failures.set(storeKey(identifier, companyId), failuresFor(identifier, companyId) + 1);
+            });
+            mockAuthService.checkAccountLock.mockImplementation(async (identifier: string, companyId: string | null) => (
+                failuresFor(identifier, companyId) >= THRESHOLD
+                    ? { locked: true, retryAfterMs: 900000, scope: 'source' }
+                    : { locked: false }
+            ));
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+        });
+
+        const changePasswordReq = (currentPassword: string) => createMockReq({
+            method: 'POST',
+            body: { currentPassword, newPassword: 'NewPass123' },
+            user: createMockUser(),
+        });
+        const loginReq = (identifier: string, ip = '127.0.0.1') => createMockReq({
+            method: 'POST',
+            tenantId: 'company-1',
+            tenantSubdomain: 'fleet-one',
+            body: { identifier, password: 'wrong-password' },
+            ip,
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+
+        it('lets the authenticated user change the password while the login keys are locked', async () => {
+            // Anonymous attacker trips both login namespaces for the victim's e-mail.
+            failures.set(storeKey('test@example.com', 'company-1'), THRESHOLD);
+            failures.set(storeKey('shared:test@example.com', null), THRESHOLD);
+            mockBcrypt.compare
+                .mockResolvedValueOnce(true)
+                .mockResolvedValueOnce(true)
+                .mockResolvedValueOnce(false);
+            mockBcrypt.hash.mockResolvedValue('new-hashed-password');
+            const res = buildRes();
+
+            await getHandler('post', '/change-password')(changePasswordReq('oldpass123'), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+        });
+
+        it('lets the authenticated user start an e-mail change while the login keys are locked', async () => {
+            failures.set(storeKey('test@example.com', 'company-1'), THRESHOLD);
+            failures.set(storeKey('shared:test@example.com', null), THRESHOLD);
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(buildMockDbUser())
+                .mockResolvedValueOnce(null);
+            mockBcrypt.compare.mockResolvedValue(true);
+            const res = buildRes();
+
+            await getHandler('post', '/change-email')(createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'StrongPassword1', newEmail: 'new@example.com' },
+            }), res);
+
+            expect(res.statusCode).toBe(202);
+        });
+
+        it('throttles repeated wrong current passwords after the threshold with the unchanged error shape', async () => {
+            mockBcrypt.compare.mockResolvedValue(false);
+            const responses = [];
+            for (let attempt = 0; attempt < THRESHOLD + 1; attempt += 1) {
+                const res = buildRes();
+                responses.push(res);
+                await getHandler('post', '/change-password')(changePasswordReq('wrongpass123'), res);
+            }
+
+            expect(responses.slice(0, THRESHOLD).map((r) => r.statusCode)).toEqual(Array(THRESHOLD).fill(401));
+            expect(responses[0].body.error).toEqual({
+                code: 'CURRENT_PASSWORD_INVALID',
+                message: 'Current password is incorrect',
+            });
+            expect(responses[THRESHOLD].statusCode).toBe(429);
+            expect(responses[THRESHOLD].body.error).toEqual({
+                code: 'ACCOUNT_LOCKED',
+                message: 'Too many failed password attempts. Try again later.',
+            });
+            expect(failuresFor('reauth:user-1', 'company-1')).toBe(THRESHOLD);
+        });
+
+        it('does not let re-authentication failures lock the login of the same account', async () => {
+            mockBcrypt.compare.mockResolvedValue(false);
+            for (let attempt = 0; attempt < THRESHOLD; attempt += 1) {
+                await getHandler('post', '/change-password')(changePasswordReq('wrongpass123'), buildRes());
+            }
+            expect(failuresFor('test@example.com', 'company-1')).toBe(0);
+            expect(failuresFor('shared:test@example.com', null)).toBe(0);
+
+            const res = buildRes();
+            await getHandler('post', '/login')(loginReq('test@example.com'), res);
+
+            expect(res.statusCode).toBe(401); // wrong credentials, not the 429 lock
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+        });
+
+        it('keeps the re-authentication key unwritable through the login endpoint', async () => {
+            const res = buildRes();
+            await getHandler('post', '/login')(loginReq('reauth:user-1'), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(failuresFor('reauth:user-1', 'company-1')).toBe(0);
+            expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+        });
+    });
+
+    // REV-S-02: every failed shared-host login response is delayed to one fixed
+    // floor from request start, so response time reveals neither "locked" nor the
+    // number of workspaces behind the e-mail (one bcrypt compare each).
+    describe('shared-host failure timing floor (REV-S-02)', () => {
+        const FLOOR_MS = 2200;
+        const COMPARE_MS = 220; // measured bcrypt cost-12 compare on the main thread
+        const sharedReq = () => createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier: 'multi@example.com', password: 'wrong-password' },
+            ip: '127.0.0.1',
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const prepareAfterCompares = (compares: number, result: unknown) => {
+            mockWorkspaceLoginService.prepare.mockImplementation(async () => {
+                await new Promise((resolve) => setTimeout(resolve, compares * COMPARE_MS));
+                return result;
+            });
+        };
+        /** Virtual ms until the handler resolves (10 ms granularity, capped at 10 s). */
+        async function resolveTimeMs(): Promise<{ at: number; res: ReturnType<typeof buildRes> }> {
+            const res = buildRes();
+            let done = false;
+            const pending = Promise.resolve(getHandler('post', '/login')(sharedReq(), res)).then(() => { done = true; });
+            let at = 0;
+            while (!done && at < 10_000) {
+                await vi.advanceTimersByTimeAsync(10);
+                at += 10;
+            }
+            await pending;
+            return { at, res };
+        }
+
+        beforeEach(() => { vi.useFakeTimers(); });
+        afterEach(() => { vi.useRealTimers(); });
+
+        it.each([0, 1, 4, 8])('delays an invalid-credentials failure with %i candidate compares to the fixed floor', async (compares) => {
+            prepareAfterCompares(compares, { kind: 'invalid' });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.statusCode).toBe(401);
+            expect(at).toBe(FLOOR_MS);
+        });
+
+        it('delays a locked identity to the same floor', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'account' });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(at).toBe(FLOOR_MS);
+        });
+
+        it('does not pad a successful shared-host login step', async () => {
+            prepareAfterCompares(1, {
+                kind: 'selection_required',
+                workspaceSelectionToken: 'token',
+                workspaces: [],
+                expiresInSeconds: 300,
+            });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.body.success).toBe(true);
+            expect(at).toBe(COMPARE_MS);
+        });
     });
 });

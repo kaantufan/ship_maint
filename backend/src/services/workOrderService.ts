@@ -416,7 +416,7 @@ export async function retryOnWorkOrderNumberCollision<T>(
  * records, after the change has been claimed, so history cannot diverge from state.
  */
 async function recordWorkOrderAudit(
-    tx: any,
+    tx: WorkOrderTransactionClient,
     entry: {
         workOrderId: string;
         companyId: string;

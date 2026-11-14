@@ -256,12 +256,13 @@ describe('GET / - list work orders', () => {
         await handler(req, res);
 
         const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
-        // RBAC-03: personnel see only work orders of facilities they are still assigned to;
-        // being the assignee does not widen that scope.
+        // RBAC-03: personnel see only work orders of facilities they are still assigned to (live
+        // facility, same predicate as the detail route); being the assignee does not widen that
+        // scope, except for a work order with no facility (REV-S-05).
         expect(callArgs.where.OR).toEqual([
-            { facility: { assignments: { some: { userId: personnelUser.id } } } },
+            { facility: { deletedAt: null, isActive: true, assignments: { some: { userId: personnelUser.id } } } },
+            { facilityId: null, assignedToId: personnelUser.id },
         ]);
-        expect(JSON.stringify(callArgs.where)).not.toContain('assignedToId');
     });
 
     it('should apply query filters (status, priority, facilityId)', async () => {
@@ -545,6 +546,51 @@ describe('GET /:id - get work order detail', () => {
         expect(JSON.stringify(res.body)).not.toContain('private-storage-key');
         const query = mockPrisma.workOrder.findFirst.mock.calls[0][0];
         expect(query.include.documents.select).not.toHaveProperty('filePath');
+    });
+
+    it('REV-S-05: shows the assignee a work order that has no facility, without a facility lookup', async () => {
+        const personnel = createMockPersonnel({ id: 'tech-1' });
+        const wo = buildWorkOrder({
+            id: 'wo-1', facilityId: null, assignedToId: 'tech-1', checklist: [], documents: [], stockMovements: [],
+        });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await handler(createMockReq({ user: personnel, params: { id: 'wo-1' } }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mockPrisma.facilityAssignment.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('REV-S-05: still refuses a work order with no facility that is assigned to someone else', async () => {
+        const personnel = createMockPersonnel({ id: 'tech-1' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            id: 'wo-1', facilityId: null, assignedToId: 'tech-2', checklist: [], documents: [], stockMovements: [],
+        }));
+        const res = createMockRes();
+
+        await handler(createMockReq({ user: personnel, params: { id: 'wo-1' } }), res);
+
+        expect(res.statusCode).toBe(403);
+    });
+
+    it('REV-S-05: detail checks the same live-facility predicate the list filters on', async () => {
+        const personnel = createMockPersonnel({ id: 'tech-1' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            id: 'wo-1', facilityId: 'facility-1', assignedToId: 'tech-1', checklist: [], documents: [], stockMovements: [],
+        }));
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+
+        await handler(createMockReq({ user: personnel, params: { id: 'wo-1' } }), createMockRes());
+
+        expect(mockPrisma.facilityAssignment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                userId: 'tech-1',
+                facilityId: 'facility-1',
+                facility: { deletedAt: null, isActive: true },
+            }),
+        }));
     });
 
     it('RBAC-03: denies the assignee a work order once their facility assignment is gone', async () => {
